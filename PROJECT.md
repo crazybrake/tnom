@@ -532,6 +532,7 @@ loss or duplicate display.
 
 ## 13. links and references
 
+- [design handoff](docs/handoff.md)
 - [single incoming queue per client](docs/adr/0001-single-client-inbox.md)
 - [contact invitations](docs/adr/0002-one-time-contact-invitations.md)
 - [MLS specification (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420)

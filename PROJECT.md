@@ -72,6 +72,11 @@ addresses, connection times, queue accesses, and traffic patterns.
     consent to establish a contact. the other user selects a new chat and
     imports the invitation. no second approval is required. possession of
     an invitation alone does not verify the holder's real-world identity.
+16. **visible key verification:** every client, including ncurses, must
+    show a contact key verification status and provide a cryptographic
+    value users can compare. do not present an encrypted connection alone
+    as proof that a peer's key was not replaced. the display format,
+    verification method, and sending policy still need design.
 
 ## 3. non-goals for MVP
 
@@ -230,6 +235,11 @@ and consequences.
   must specify which identity information each participant can observe.
 - define rules for device loss, identity rotation, blocked contacts, and
   revoked credentials.
+- provide a key verification view in the terminal client and later GUIs.
+  define what is compared, how users compare it through a trusted method,
+  and how a key change affects the displayed status. keep verification
+  status in encrypted local storage. define group verification separately;
+  checking one contact does not check all members of a group.
 
 ### 5.4 chats and MLS
 
@@ -455,6 +465,8 @@ loss or duplicate display.
   no false delivery receipts and no duplicate user-visible message.
 - end-to-end test with multiple independent client processes and a real
   conventional TLS server; later repeat over Tor.
+- verification UI tests must reject false claims of verified peer keys
+  based only on server responses or a successful transport connection.
 
 ## 10. open questions / design risks
 
@@ -486,6 +498,9 @@ loss or duplicate display.
 12. what is the minimum protocol feature set that preserves future support
     for Tor and encrypted media signaling without adding unused complexity
     now?
+13. which key verification value and display format should the clients
+    use? may users send before the first comparison, and what happens when
+    a verified key changes? how is current group membership checked?
 
 ## 11. engineering expectations
 
@@ -521,3 +536,6 @@ loss or duplicate display.
 - [contact invitations](docs/adr/0002-one-time-contact-invitations.md)
 - [MLS specification (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420)
 - [OpenMLS implementation](https://github.com/openmls/openmls)
+- [Signal safety numbers][signal-keys]
+
+[signal-keys]: https://support.signal.org/hc/en-us/articles/360007060632

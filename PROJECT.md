@@ -50,7 +50,8 @@ addresses, connection times, queue accesses, and traffic patterns.
    platform-specific design before the mobile stage.
 10. **terminal interaction:** show a chat list; allow selecting an existing
     chat or creating a new one; open the selected conversation for reading
-    and composing messages. contact identification remains to be designed.
+    and composing messages. use a one-time invitation to start a chat with
+    a new contact; its protocol and encoding remain to be designed.
 11. **encrypted persistence:** no user data or secrets may be persisted in
     plaintext. this includes history, drafts, contacts, chat metadata,
     identity keys, MLS state, delivery state, and connection settings.
@@ -67,6 +68,10 @@ addresses, connection times, queue accesses, and traffic patterns.
     group chats. keep read and write permissions separate. accept that the
     server can correlate traffic addressed to the same queue; the queue
     identifier is distinct from the user's permanent identity.
+15. **contact consent:** creating and sharing a one-time invitation gives
+    consent to establish a contact. the other user selects a new chat and
+    imports the invitation. no second approval is required. possession of
+    an invitation alone does not verify the holder's real-world identity.
 
 ## 3. non-goals for MVP
 
@@ -210,8 +215,12 @@ and consequences.
 
 - client-generated long-lived authentication credentials, stored securely
   on device.
-- contact onboarding by invitation link or QR code with out-of-band
-  verification/fingerprints.
+- contact onboarding uses one-time invitations shared outside the
+  messenger. creating and sharing an invitation and importing it express
+  consent; do not add a second approval step. the terminal client supports
+  importing invitation text through the new-chat action. other encodings
+  and identity verification still need design. see
+  [the invitation decision](docs/adr/0002-one-time-contact-invitations.md).
 - avoid equating an app-level identity key, a server account, a storage
   queue ID, and a Tor onion address.
 - design for rotation of transport endpoints without changing the
@@ -460,8 +469,9 @@ loss or duplicate display.
    participants authenticate newly published KeyPackages?
 5. what is the exact ordering/concurrency strategy for MLS commits and
    simultaneous membership changes?
-6. how are invitation links, group Welcome messages, and rotated queue
-   capabilities delivered to offline recipients?
+6. how are one-time invitations encoded, authenticated, consumed, and
+   revoked? how are contact setup, group Welcome messages, and rotated
+   queue credentials handled when recipients are offline?
 7. how many devices may share a user identity, if any? (MVP can explicitly
    support one device per identity.)
 8. how are group history, expiration, local encryption, backup/restore, and
@@ -508,5 +518,6 @@ loss or duplicate display.
 ## 13. links and references
 
 - [single incoming queue per client](docs/adr/0001-single-client-inbox.md)
+- [contact invitations](docs/adr/0002-one-time-contact-invitations.md)
 - [MLS specification (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420)
 - [OpenMLS implementation](https://github.com/openmls/openmls)

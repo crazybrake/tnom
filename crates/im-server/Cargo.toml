@@ -1,0 +1,22 @@
+[package]
+name = "im-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+im-core = { path = "../im-core" }
+im-wire = { path = "../im-wire" }
+im-net = { path = "../im-net" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+rcgen.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rpassword.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

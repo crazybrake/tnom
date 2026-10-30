@@ -1,0 +1,308 @@
+use anyhow::Result;
+use im_core::mailbox::Mailbox;
+use im_net::RemoteMailbox;
+use im_wire::{Fixed, Operation, Outcome, Reply, Request, Response};
+use rustls::pki_types::PrivatePkcs8KeyDer;
+use sha2::{Digest, Sha256};
+use std::{net::TcpListener, sync::Arc, thread};
+
+fn serve(
+    outcome: Outcome,
+    version: u16,
+    id_offset: u64,
+    requests: usize,
+) -> (String, im_wire::Token, thread::JoinHandle<()>) {
+    let key =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+            .unwrap();
+    let cert = key.cert.der().clone();
+    let pin = Fixed(Sha256::digest(cert.as_ref()).into());
+    let provider = rustls::crypto::ring::default_provider();
+    let config =
+        rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                PrivatePkcs8KeyDer::from(key.signing_key.serialize_der())
+                    .into(),
+            )
+            .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let worker = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let timeout = Some(std::time::Duration::from_secs(3));
+        socket.set_read_timeout(timeout).unwrap();
+        socket.set_write_timeout(timeout).unwrap();
+        let connection =
+            rustls::ServerConnection::new(Arc::new(config)).unwrap();
+        let mut stream = rustls::StreamOwned::new(connection, socket);
+        for index in 0..requests {
+            let request: Request = match im_wire::read_frame(&mut stream) {
+                Ok(request) => request,
+                Err(_) => return,
+            };
+            assert_eq!(request.version, 1);
+            assert_eq!(request.request_id, index as u64 + 1);
+            let response = Response {
+                version,
+                request_id: request.request_id + id_offset,
+                outcome: outcome.clone(),
+            };
+            im_wire::write_frame(&mut stream, &response).unwrap();
+        }
+    });
+    (endpoint, pin, worker)
+}
+
+fn fetch() -> Operation {
+    Operation::Fetch {
+        queue: Fixed([1; 16]),
+        read: Fixed([2; 32]),
+        limit: 32,
+    }
+}
+
+#[test]
+fn pinned_tls_roundtrip_and_incremented_ids() -> Result<()> {
+    let (endpoint, pin, worker) =
+        serve(Outcome::Ok(Reply::Items { entries: vec![] }), 1, 0, 2);
+    let result = RemoteMailbox::connect(&endpoint, pin);
+    assert!(result.is_ok(), "valid pinned TLS must connect");
+    let mut mailbox = result?;
+    for _ in 0..2 {
+        assert!(matches!(mailbox.request(fetch())?, Reply::Items { .. }));
+    }
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn wrong_certificate_pin_rejects_handshake() {
+    let (endpoint, _, worker) = serve(Outcome::Ok(Reply::Done), 1, 0, 1);
+    let result = RemoteMailbox::connect(&endpoint, Fixed([0; 32]));
+    assert!(result.is_err());
+    worker.join().unwrap();
+}
+
+#[test]
+fn mismatched_response_id_is_rejected() -> Result<()> {
+    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 1, 1, 1);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(mailbox.request(fetch()).is_err());
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn unsupported_response_version_is_rejected() -> Result<()> {
+    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 2, 0, 1);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(mailbox.request(fetch()).is_err());
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn oversized_fetch_batch_is_rejected() -> Result<()> {
+    let entry = im_wire::Entry {
+        envelope_id: Fixed([3; 32]),
+        position: 1,
+        stored_at: 2,
+        payload: im_wire::Blob::new(vec![5])?,
+    };
+    let (endpoint, pin, worker) = serve(
+        Outcome::Ok(Reply::Items { entries: vec![entry; 33] }),
+        1,
+        0,
+        1,
+    );
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(mailbox.request(fetch()).is_err());
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn wire_error_is_sanitized() -> Result<()> {
+    let (endpoint, pin, worker) =
+        serve(Outcome::Error(im_wire::Code::Unauthorized), 1, 0, 1);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    let error = mailbox.request(fetch()).unwrap_err();
+    assert_eq!(error.to_string(), "unauthorized");
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn malformed_endpoints_are_rejected_without_connecting() {
+    for endpoint in [
+        "https://localhost:443",
+        "localhost",
+        "localhost:0",
+        "localhost:65536",
+        "localhost:443/private",
+        "secret@localhost:443",
+        "localhost: 443",
+        "::1:443",
+        "localhost:+443",
+    ] {
+        assert!(RemoteMailbox::connect(endpoint, Fixed([0; 32])).is_err());
+    }
+}
+
+#[test]
+fn server_adapter_performs_real_tls_exchange() -> Result<()> {
+    let key =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let cert = key.cert.der().to_vec();
+    let pin = Fixed(Sha256::digest(&cert).into());
+    let config =
+        im_net::server_config(cert, key.signing_key.serialize_der())?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = listener.local_addr()?.to_string();
+    let worker = thread::spawn(move || -> Result<()> {
+        let (socket, _) = listener.accept()?;
+        let mut stream = im_net::accept(socket, config)?;
+        assert_eq!(
+            stream.sock.read_timeout()?,
+            Some(std::time::Duration::from_secs(10))
+        );
+        assert_eq!(
+            stream.sock.write_timeout()?,
+            Some(std::time::Duration::from_secs(10))
+        );
+        let request: Request = im_wire::read_frame(&mut stream)?;
+        assert!(matches!(request.operation, Operation::Ack { .. }));
+        im_wire::write_frame(
+            &mut stream,
+            &Response {
+                version: 1,
+                request_id: request.request_id,
+                outcome: Outcome::Ok(Reply::Done),
+            },
+        )?;
+        Ok(())
+    });
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(matches!(
+        mailbox.request(Operation::Ack {
+            queue: Fixed([1; 16]),
+            read: Fixed([2; 32]),
+            envelope_id: Fixed([3; 32]),
+        })?,
+        Reply::Done
+    ));
+    worker.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn tls_rejects_invalid_handshake_signature_with_correct_pin() -> Result<()>
+{
+    #[derive(Debug)]
+    struct WrongSigner(Arc<rustls::sign::CertifiedKey>);
+
+    impl rustls::server::ResolvesServerCert for WrongSigner {
+        fn resolve(
+            &self,
+            _hello: rustls::server::ClientHello<'_>,
+        ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    let certified =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let unrelated = rcgen::KeyPair::generate()?;
+    let cert = certified.cert.der().clone();
+    let pin = Fixed(Sha256::digest(cert.as_ref()).into());
+    let private_key = PrivatePkcs8KeyDer::from(unrelated.serialize_der());
+    let signer = rustls::crypto::ring::sign::any_supported_type(
+        &private_key.into(),
+    )?;
+    let key = rustls::sign::CertifiedKey::new(vec![cert], signer);
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_no_client_auth()
+    .with_cert_resolver(Arc::new(WrongSigner(Arc::new(key))));
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = listener.local_addr()?.to_string();
+    let worker = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        assert!(im_net::accept(socket, Arc::new(config)).is_err());
+    });
+    assert!(RemoteMailbox::connect(&endpoint, pin).is_err());
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn reply_kind_must_match_requested_operation() -> Result<()> {
+    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 1, 0, 1);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(mailbox.request(fetch()).is_err());
+    worker.join().unwrap();
+    Ok(())
+}
+
+fn serve_raw(
+    bytes: Vec<u8>,
+) -> (String, im_wire::Token, thread::JoinHandle<()>) {
+    let key =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+            .unwrap();
+    let cert = key.cert.der().to_vec();
+    let pin = Fixed(Sha256::digest(&cert).into());
+    let config =
+        im_net::server_config(cert, key.signing_key.serialize_der())
+            .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let worker = thread::spawn(move || {
+        use std::io::Write;
+
+        let (socket, _) = listener.accept().unwrap();
+        let mut stream = im_net::accept(socket, config).unwrap();
+        let _: Request = im_wire::read_frame(&mut stream).unwrap();
+        stream.write_all(&bytes).unwrap();
+        stream.flush().unwrap();
+    });
+    (endpoint, pin, worker)
+}
+
+#[test]
+fn frame_length_is_rejected_before_waiting_for_body() -> Result<()> {
+    let bytes = (im_wire::MAX_FRAME as u32 + 1).to_be_bytes().to_vec();
+    let (endpoint, pin, worker) = serve_raw(bytes);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(mailbox.request(fetch()).is_err());
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn fetched_oversized_envelope_is_rejected() -> Result<()> {
+    let token = "A".repeat(43);
+    let payload = "A".repeat(174764);
+    let body = format!(
+        concat!(
+            "{{\"version\":1,\"request_id\":1,\"outcome\":{{",
+            "\"status\":\"ok\",\"value\":{{\"kind\":\"items\",",
+            "\"entries\":[{{\"envelope_id\":\"{}\",",
+            "\"position\":1,\"stored_at\":2,\"payload\":\"{}\"}}]}}}}}}"
+        ),
+        token, payload
+    );
+    let mut bytes = (body.len() as u32).to_be_bytes().to_vec();
+    bytes.extend_from_slice(body.as_bytes());
+    let (endpoint, pin, worker) = serve_raw(bytes);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    assert!(mailbox.request(fetch()).is_err());
+    worker.join().unwrap();
+    Ok(())
+}

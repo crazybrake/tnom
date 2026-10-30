@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+im-wire = { path = "../im-wire" }
 anyhow.workspace = true
 argon2.workspace = true
 base64.workspace = true

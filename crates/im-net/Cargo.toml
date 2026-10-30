@@ -1,0 +1,15 @@
+[package]
+name = "im-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+im-core = { path = "../im-core" }
+im-wire = { path = "../im-wire" }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+sha2.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

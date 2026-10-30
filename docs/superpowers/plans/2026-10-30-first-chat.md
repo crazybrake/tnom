@@ -115,19 +115,19 @@ produce `QueueService::handle(request: Request) -> Result<Response>` and
 `RemoteMailbox::connect(endpoint, certificate_pin) -> Result<Self>`.
 the latter implements the core's logical mailbox request interface.
 
-- [ ] write failing behavior tests for oversized headers before body read,
+- [x] write failing behavior tests for oversized headers before body read,
   unknown or duplicate fields, and response request-ID mismatches.
-- [ ] implement protocol version 1, length framing, strict schema parsing,
+- [x] implement protocol version 1, length framing, strict schema parsing,
   and canonical base64url fields with the approved limits.
-- [ ] write service tests proving a writer cannot fetch, ACK, revoke,
+- [x] write service tests proving a writer cannot fetch, ACK, revoke,
   or manage another queue, and enrollment cannot read existing queues.
-- [ ] implement encrypted server initialization, capability hashes, scoped
+- [x] implement encrypted server initialization, capability hashes, scoped
   grants, expiry, quotas, idempotent put, and ACK tombstones.
-- [ ] write a real TLS test that rejects a wrong certificate pin and
+- [x] write a real TLS test that rejects a wrong certificate pin and
   checks accepted ciphertext survives server-store reopen.
-- [ ] implement bounded TLS connections and masked server startup. private
+- [x] implement bounded TLS connections and masked server startup. private
   enrollment is shown only in an explicit setup view, never routine logs.
-- [ ] run `cargo test -p im-wire -p im-net -p im-server`, then `cargo
+- [x] run `cargo test -p im-wire -p im-net -p im-server`, then `cargo
   test`.
   require real endpoint and durable-state assertions. commit the service.
 

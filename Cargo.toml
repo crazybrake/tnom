@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/im-core"]
+members = [
+    "crates/im-core",
+    "crates/im-wire",
+    "crates/im-net",
+    "crates/im-server",
+]
 resolver = "2"
 
 [workspace.package]
@@ -26,6 +31,9 @@ sha2 = "0.10"
 tls_codec = "0.5"
 zeroize = { version = "1", features = ["derive"] }
 tempfile = "3"
+rustls = { version = "0.23", default-features = false }
+rcgen = "0.14"
+rpassword = "7"
 
 [workspace.dependencies.rusqlite]
 version = "=0.37.0"

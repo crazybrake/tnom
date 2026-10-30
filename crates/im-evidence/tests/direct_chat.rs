@@ -1,6 +1,8 @@
 use anyhow::{bail, Result};
 use im_core::{
-    client::{Client, ConnectionInfo, Delivery, Setup, Verification},
+    client::{
+        Client, ConnectionInfo, Delivery, Problem, Setup, Verification,
+    },
     identity::load_identity,
     mailbox::Mailbox,
     mls::Provider,
@@ -11,7 +13,7 @@ use im_wire::{Blob, Fixed, Operation, Outcome, Reply, Request, Token};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::{types::SignatureScheme, OpenMlsProvider};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{tempdir, TempDir};
 
@@ -34,7 +36,9 @@ impl Mailbox for Direct {
         });
         match response.outcome {
             Outcome::Ok(reply) => Ok(reply),
-            Outcome::Error(_) => bail!("service rejected operation"),
+            Outcome::Error(code) => {
+                Err(im_core::mailbox::ServiceError(code).into())
+            }
         }
     }
 }
@@ -465,6 +469,15 @@ fn lost_put_response_retries_exact_durable_ciphertext() -> Result<()> {
         alice.snapshot()?.chats[0].messages[0].delivery,
         Delivery::Queued
     );
+    drop(alice);
+    let mut alice = Client::open(
+        Vault::open(&fixture.root.path().join("a"), PASSWORD)?,
+        Box::new(LostReply {
+            inner: fixture.mailbox(),
+            remaining: remaining.clone(),
+        }),
+    )?;
+    assert!(alice.sync().is_err());
     bob.sync()?;
     alice.sync()?;
     let puts = fixture.puts.lock().unwrap();
@@ -480,7 +493,7 @@ fn lost_put_response_retries_exact_durable_ciphertext() -> Result<()> {
             if envelope_id == first_id && payload.data() == first.data())
         })
         .count();
-    assert_eq!(repeated, 3);
+    assert_eq!(repeated, 2);
     assert_eq!(
         alice.snapshot()?.chats[0].messages[0].delivery,
         Delivery::PeerReceived
@@ -591,5 +604,201 @@ fn pending_epoch_batch_does_not_hide_the_required_commit() -> Result<()> {
         32,
         "a pending batch must not permanently hide a later commit"
     );
+    Ok(())
+}
+
+struct HideAcceptance {
+    inner: Box<dyn Mailbox>,
+    held: Arc<Mutex<Option<Token>>>,
+}
+
+impl Mailbox for HideAcceptance {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let mut reply = self.inner.request(operation)?;
+        if let Reply::Items { entries } = &mut reply {
+            let held = self.held.lock().unwrap();
+            entries
+                .retain(|entry| held.as_ref() != Some(&entry.envelope_id));
+        }
+        Ok(reply)
+    }
+}
+
+#[test]
+fn text_before_acceptance_survives_pending_and_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let held = Arc::new(Mutex::new(None));
+    let mailbox = || {
+        Box::new(HideAcceptance {
+            inner: fixture.mailbox(),
+            held: held.clone(),
+        }) as Box<dyn Mailbox>
+    };
+    let mut bob = Client::initialize(
+        Vault::create(&fixture.root.path().join("b"), PASSWORD)?,
+        mailbox(),
+        ConnectionInfo {
+            endpoint: "127.0.0.1:1".into(),
+            pin: Fixed([9; 32]),
+        },
+        fixture.enrollment.clone(),
+    )?;
+    let chat = bob.import_invitation(&alice.create_invitation()?)?;
+    bob.sync()?;
+    alice.sync()?;
+    let Operation::Put { envelope_id, .. } =
+        fixture.puts.lock().unwrap()[1].clone()
+    else {
+        unreachable!()
+    };
+    *held.lock().unwrap() = Some(envelope_id);
+    alice.send(chat, "text may precede setup acceptance")?;
+    alice.sync()?;
+    bob.sync()?;
+    assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
+    assert!(bob.snapshot()?.chats[0].messages.is_empty());
+    let vault = Vault::open(&fixture.root.path().join("b"), PASSWORD)?;
+    let state: serde_json::Value = vault.get("client-state-v1")?.unwrap();
+    let Reply::Items { entries } =
+        fixture.mailbox().request(Operation::Fetch {
+            queue: serde_json::from_value(state["queue"].clone())?,
+            read: serde_json::from_value(state["read"].clone())?,
+            limit: 32,
+            after_position: 0,
+        })?
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        entries.len(),
+        2,
+        "pending authenticated text must not be ACKed"
+    );
+    drop(bob);
+    let mut bob = Client::open(vault, mailbox())?;
+    *held.lock().unwrap() = None;
+    pump(&mut alice, &mut bob)?;
+    assert_eq!(bob.snapshot()?.chats[0].messages.len(), 1);
+    assert_eq!(
+        alice.snapshot()?.chats[0].messages[0].delivery,
+        Delivery::PeerReceived
+    );
+    Ok(())
+}
+
+struct OfflinePuts {
+    inner: Box<dyn Mailbox>,
+    offline: Arc<AtomicBool>,
+    attempts: Arc<AtomicUsize>,
+}
+
+impl Mailbox for OfflinePuts {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        if self.offline.load(Ordering::SeqCst)
+            && matches!(operation, Operation::Put { .. })
+        {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            bail!("synthetic transport failure");
+        }
+        self.inner.request(operation)
+    }
+}
+
+#[test]
+fn one_offline_turn_does_not_retry_every_queued_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let offline = Arc::new(AtomicBool::new(false));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let mut alice = Client::initialize(
+        Vault::create(&fixture.root.path().join("a"), PASSWORD)?,
+        Box::new(OfflinePuts {
+            inner: fixture.mailbox(),
+            offline: offline.clone(),
+            attempts: attempts.clone(),
+        }),
+        ConnectionInfo {
+            endpoint: "127.0.0.1:1".into(),
+            pin: Fixed([9; 32]),
+        },
+        fixture.enrollment.clone(),
+    )?;
+    let mut bob = fixture.client("b")?;
+    let chat = bob.import_invitation(&alice.create_invitation()?)?;
+    pump(&mut alice, &mut bob)?;
+    for _ in 0..20 {
+        alice.send(chat.clone(), "bounded retry work")?;
+    }
+    offline.store(true, Ordering::SeqCst);
+    assert!(alice.sync().is_err());
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        1,
+        "a failing network must not consume the whole actor turn"
+    );
+    alice.set_draft(chat, "commands remain serviceable")?;
+    assert!(
+        alice.snapshot()?.chats[0].draft == "commands remain serviceable"
+    );
+    Ok(())
+}
+
+#[test]
+fn expired_route_rejects_new_sends_and_preserves_draft() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let chat = bob.import_invitation(&alice.create_invitation()?)?;
+    pump(&mut alice, &mut bob)?;
+    alice.set_draft(chat.clone(), "preserved expired-route draft")?;
+    let mut vault = Vault::open(&fixture.root.path().join("a"), PASSWORD)?;
+    vault.transaction(|conn| {
+        let mut state: serde_json::Value =
+            im_core::vault::record_get(conn, "client-state-v1")?.unwrap();
+        state["chats"][0]["route"]["expires_at"] = 1.into();
+        im_core::vault::record_put(conn, "client-state-v1", &state)
+    })?;
+    assert!(alice.send(chat, "cannot send after grant expiry").is_err());
+    let view = alice.snapshot()?.chats.remove(0);
+    assert_eq!(view.problem, Some(Problem::Expired));
+    assert!(view.messages.is_empty());
+    assert!(view.draft == "preserved expired-route draft");
+    Ok(())
+}
+
+#[test]
+fn revoked_route_is_visible_persistent_and_stops_new_sends() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let chat = bob.import_invitation(&alice.create_invitation()?)?;
+    pump(&mut alice, &mut bob)?;
+    let vault = Vault::open(&fixture.root.path().join("a"), PASSWORD)?;
+    let state: serde_json::Value = vault.get("client-state-v1")?.unwrap();
+    fixture.mailbox().request(Operation::RevokeGrant {
+        queue: serde_json::from_value(state["queue"].clone())?,
+        read: serde_json::from_value(state["read"].clone())?,
+        grant_id: serde_json::from_value(
+            state["invitations"][0]["grant"]["grant_id"].clone(),
+        )?,
+    })?;
+    bob.send(chat.clone(), "first send discovers revoked permission")?;
+    let error = bob.sync().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Unauthorized));
+    assert_eq!(
+        bob.snapshot()?.chats[0].problem,
+        Some(Problem::Unauthorized)
+    );
+    bob.set_draft(chat.clone(), "preserved rejected-route draft")?;
+    assert!(bob.send(chat.clone(), "must not accept new send").is_err());
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    let view = bob.snapshot()?.chats.remove(0);
+    assert_eq!(view.problem, Some(Problem::Unauthorized));
+    assert!(view.draft == "preserved rejected-route draft");
+    assert_eq!(view.messages.len(), 1);
+    assert_eq!(view.messages[0].delivery, Delivery::Queued);
+    assert!(bob.send(chat, "still rejected after reopen").is_err());
     Ok(())
 }

@@ -5,7 +5,7 @@ use crate::{
     chat_crypto,
     identity::load_identity,
     invite::Invitation,
-    mailbox::Mailbox,
+    mailbox::{Mailbox, ServiceError},
     mls::Provider,
     vault::{record_get, Vault},
 };
@@ -15,6 +15,11 @@ use openmls::prelude::*;
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
 use state::*;
+use std::{
+    collections::HashMap,
+    fmt,
+    time::{Duration, Instant},
+};
 use tls_codec::Serialize as TlsSerialize;
 
 pub type ChatId = String;
@@ -48,6 +53,60 @@ pub enum Setup {
     Expired,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Problem {
+    Unauthorized,
+    Expired,
+    Quota,
+    Unavailable,
+    Invalid,
+    Conflict,
+    RetentionExpired,
+    ProfileFull,
+    OutboxFull,
+}
+
+impl Problem {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "Write permission rejected",
+            Self::Expired => "Write grant expired; create a new chat",
+            Self::Quota => "Service quota reached",
+            Self::Unavailable => "Service unavailable",
+            Self::Invalid => "Service rejected request",
+            Self::Conflict => "Envelope conflict; delivery stopped",
+            Self::RetentionExpired => "Outbox retention expired",
+            Self::ProfileFull => "Local profile capacity reached",
+            Self::OutboxFull => "Local outbox is full",
+        }
+    }
+
+    pub fn from_error(error: &anyhow::Error) -> Option<Self> {
+        if let Some(ClientProblem(problem)) = error.downcast_ref() {
+            return Some(*problem);
+        }
+        error.downcast_ref::<ServiceError>().map(|error| match &error.0 {
+            im_wire::Code::Unauthorized => Self::Unauthorized,
+            im_wire::Code::Expired => Self::Expired,
+            im_wire::Code::Quota => Self::Quota,
+            im_wire::Code::Unavailable => Self::Unavailable,
+            im_wire::Code::Invalid => Self::Invalid,
+            im_wire::Code::Conflict => Self::Conflict,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct ClientProblem(pub Problem);
+
+impl fmt::Display for ClientProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.description())
+    }
+}
+
+impl std::error::Error for ClientProblem {}
+
 #[derive(Clone)]
 pub struct MessageView {
     pub id: MessageId,
@@ -65,6 +124,7 @@ pub struct ChatView {
     pub verification_code: String,
     pub messages: Vec<MessageView>,
     pub draft: String,
+    pub problem: Option<Problem>,
 }
 
 #[derive(Clone)]
@@ -76,6 +136,8 @@ pub struct Client {
     vault: Vault,
     mailbox: Box<dyn Mailbox>,
     fetch_after: u64,
+    post_after: Option<Token>,
+    retry_at: HashMap<Token, Instant>,
 }
 
 impl Client {
@@ -122,7 +184,13 @@ impl Client {
             };
             state.save(conn)
         })?;
-        Ok(Self { vault, mailbox, fetch_after: 0 })
+        Ok(Self {
+            vault,
+            mailbox,
+            fetch_after: 0,
+            post_after: None,
+            retry_at: HashMap::new(),
+        })
     }
 
     pub fn open(
@@ -140,7 +208,13 @@ impl Client {
             );
             Ok(())
         })?;
-        Ok(Self { vault, mailbox, fetch_after: 0 })
+        Ok(Self {
+            vault,
+            mailbox,
+            fetch_after: 0,
+            post_after: None,
+            retry_at: HashMap::new(),
+        })
     }
 
     pub fn create_invitation(&mut self) -> Result<String> {
@@ -249,6 +323,7 @@ impl Client {
                 candidate: None,
                 messages: Vec::new(),
                 draft: String::new(),
+                problem: None,
             };
             state.enqueue(&chat, envelope, Purpose::Setup, None)?;
             state.chats.push(chat);
@@ -258,7 +333,14 @@ impl Client {
     }
 
     pub fn sync(&mut self) -> Result<()> {
-        let send_error = self.flush().err();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        self.mailbox.set_deadline(Some(deadline));
+        let result = self.sync_until(deadline);
+        self.mailbox.set_deadline(None);
+        result
+    }
+
+    fn sync_until(&mut self, deadline: Instant) -> Result<()> {
         let state = self.state()?;
         let Reply::Items { entries } =
             self.mailbox.request(Operation::Fetch {
@@ -274,6 +356,9 @@ impl Client {
         let mut cursor = self.fetch_after;
         let empty = entries.is_empty();
         for entry in entries {
+            if Instant::now() >= deadline {
+                break;
+            }
             ensure!(entry.position > cursor, "invalid queue order");
             cursor = entry.position;
             if self.receive(entry.payload.data())? {
@@ -291,9 +376,8 @@ impl Client {
             }
         }
         self.fetch_after = if empty { 0 } else { cursor };
-        self.flush()?;
-        if let Some(error) = send_error {
-            return Err(error);
+        if Instant::now() < deadline {
+            self.flush()?;
         }
         Ok(())
     }
@@ -304,6 +388,17 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
+            if let Some(problem) = chat.delivery_problem(now()?) {
+                if matches!(
+                    problem,
+                    Problem::Unauthorized
+                        | Problem::Expired
+                        | Problem::RetentionExpired
+                        | Problem::Conflict
+                ) {
+                    return Err(ClientProblem(problem).into());
+                }
+            }
             ensure!(
                 chat.setup == Setup::Ready && chat.candidate.is_none(),
                 "chat is not ready for sending"
@@ -403,6 +498,7 @@ impl Client {
                     })
                     .collect(),
                 draft: chat.draft.clone(),
+                problem: chat.delivery_problem(now()?),
             });
         }
         Ok(Snapshot { chats })

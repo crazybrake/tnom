@@ -158,6 +158,7 @@ fn serve_connection(
 ) -> Result<()> {
     let mut channel = im_net::accept(socket, config)?;
     loop {
+        channel.begin_frame()?;
         let request: Request = read_frame(&mut channel)?;
         let response = service
             .lock()

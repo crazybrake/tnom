@@ -51,6 +51,12 @@ the direct-chat suite checks:
   receipt and creates no second history entry.
 - a full page of future-epoch packets does not hide the required creator
   commit. all 32 messages apply after that commit, without early ACK.
+- authenticated text that precedes setup acceptance stays pending,
+  survives client reopen, and is delivered exactly once after acceptance.
+- one failed transport turn makes one post attempt for 20 queued messages,
+  then allows the same client to save a draft.
+- expired and revoked routes reject new sends, preserve drafts and queued
+  history, and expose typed delivery problems after profile reopen.
 
 the real TLS test closes both clients and the encrypted service store
 while one message is server accepted and another exists only in a durable
@@ -85,6 +91,8 @@ tests exposed three additional issues:
    the bounded optional fetch cursor now visits later pages and wraps
    after an empty page. pending entries remain unacknowledged.
 
+the independent review added setup-order, bounded-work, and expiry/status
+regressions. their failures and fixes are recorded in the review report.
 each regression was observed failing before its fix and then passing.
 compiler and formatting failures are not counted as behavioral failures.
 
@@ -115,3 +123,4 @@ swap, dumps, terminal recording, power failure, or hostile old backups.
 - [storage](../storage.md)
 - [foundation evidence](02-storage.md)
 - [service evidence](service.md)
+- [independent review and fixes](review.md)

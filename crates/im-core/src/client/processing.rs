@@ -1,10 +1,11 @@
-use super::{state::*, Client, Delivery, Setup};
+use super::{state::*, Client, ClientProblem, Delivery, Problem, Setup};
 use crate::chat_crypto::{self, KeyChange, PendingEpoch};
 use anyhow::{anyhow, ensure, Result};
 use im_wire::{Operation, Reply, MAX_TEXT};
 use openmls::prelude::MlsMessageIn;
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
 use tls_codec::Deserialize;
 use zeroize::Zeroizing;
 
@@ -26,15 +27,60 @@ impl Client {
             state.save(conn)
         })?;
         let state = self.state()?;
-        let mut failure = None;
-        for item in state.outbox.iter().filter(|item| !item.posted) {
+        self.retry_at.retain(|id, _| {
+            state.outbox.iter().any(|item| &item.id == id)
+        });
+        let start = self
+            .post_after
+            .as_ref()
+            .and_then(|id| {
+                state.outbox.iter().position(|item| &item.id == id)
+            })
+            .map_or(0, |index| index + 1);
+        let mut attempts = 0;
+        for item in state
+            .outbox
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(state.outbox.len())
+        {
+            if item.posted
+                || self
+                    .retry_at
+                    .get(&item.id)
+                    .is_some_and(|at| *at > Instant::now())
+            {
+                continue;
+            }
             let chat = &state.chats[state.chat_index(&item.chat)?];
             if chat.candidate.is_some() || chat.setup == Setup::Expired {
                 continue;
             }
-            if item.expires_at <= now()? {
-                failure = Some(anyhow!("outbox retention expired"));
+            if matches!(
+                chat.delivery_problem(now()?),
+                Some(
+                    Problem::Unauthorized
+                        | Problem::Expired
+                        | Problem::RetentionExpired
+                        | Problem::Conflict
+                )
+            ) {
                 continue;
+            }
+            if attempts >= 8 {
+                break;
+            }
+            attempts += 1;
+            self.post_after = Some(item.id.clone());
+            if item.expires_at <= now()? {
+                self.delivery_failure(
+                    &item.chat,
+                    Problem::RetentionExpired,
+                )?;
+                return Err(
+                    ClientProblem(Problem::RetentionExpired).into()
+                );
             }
             match self.mailbox.request(Operation::Put {
                 queue: item.route.queue.clone(),
@@ -51,6 +97,8 @@ impl Client {
                             .find(|entry| entry.id == item.id)
                             .ok_or_else(|| anyhow!("outbox missing"))?;
                         entry.posted = true;
+                        let chat_index = state.chat_index(&item.chat)?;
+                        state.chats[chat_index].problem = None;
                         if let Purpose::Text { message } = &item.purpose {
                             let index = state.chat_index(&item.chat)?;
                             if let Some(record) = state.chats[index]
@@ -69,14 +117,33 @@ impl Client {
                         state.save(conn)
                     })?;
                 }
-                Ok(_) => failure = Some(anyhow!("unexpected reply")),
-                Err(error) => failure = Some(error),
+                Ok(_) => return Err(anyhow!("unexpected reply")),
+                Err(error) => {
+                    self.retry_at.insert(
+                        item.id.clone(),
+                        Instant::now() + Duration::from_secs(1),
+                    );
+                    if let Some(problem) = Problem::from_error(&error) {
+                        self.delivery_failure(&item.chat, problem)?;
+                    }
+                    return Err(error);
+                }
             }
         }
-        if let Some(error) = failure {
-            return Err(error);
-        }
         Ok(())
+    }
+
+    fn delivery_failure(
+        &mut self,
+        id: &str,
+        problem: Problem,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            state.chats[index].problem = Some(problem);
+            state.save(conn)
+        })
     }
 
     pub(super) fn receive(&mut self, payload: &[u8]) -> Result<bool> {
@@ -225,6 +292,7 @@ fn setup(
         candidate: None,
         messages: Vec::new(),
         draft: String::new(),
+        problem: None,
     };
     let body = seal(
         conn,
@@ -282,10 +350,14 @@ fn incoming(
             });
         }
         App::Text { version: 1, message_id, text, timestamp }
-            if chat.setup == Setup::Ready
-                && text.len() <= MAX_TEXT
-                && !text.is_empty() =>
+            if text.len() <= MAX_TEXT && !text.is_empty() =>
         {
+            if chat.setup == Setup::Pending {
+                return Err(PendingEpoch.into());
+            }
+            if chat.setup != Setup::Ready {
+                return Err(invalid());
+            }
             let message = hex::encode(message_id.0);
             if !chat
                 .messages

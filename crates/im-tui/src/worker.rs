@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use im_core::{
-    client::{ChatId, Client, ConnectionInfo, Snapshot},
-    mailbox::Mailbox,
+    client::{ChatId, Client, ConnectionInfo, Problem, Snapshot},
+    mailbox::{Mailbox, ServiceError},
     vault::Vault,
 };
 use im_net::RemoteMailbox;
@@ -49,6 +49,7 @@ pub enum Event {
 struct LazyMailbox {
     connection: ConnectionInfo,
     remote: Option<RemoteMailbox>,
+    deadline: Option<Instant>,
 }
 
 enum Unlocked {
@@ -58,24 +59,39 @@ enum Unlocked {
 
 impl LazyMailbox {
     fn new(connection: ConnectionInfo) -> Self {
-        Self { connection, remote: None }
+        Self { connection, remote: None, deadline: None }
     }
 }
 
 impl Mailbox for LazyMailbox {
+    fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+        if let Some(remote) = self.remote.as_mut() {
+            remote.set_deadline(deadline);
+        }
+    }
+
     fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let local = Instant::now() + Duration::from_secs(10);
+        let deadline =
+            self.deadline.map_or(local, |outer| outer.min(local));
         if self.remote.is_none() {
-            self.remote = Some(RemoteMailbox::connect(
+            self.remote = Some(RemoteMailbox::connect_with_deadline(
                 &self.connection.endpoint,
                 self.connection.pin.clone(),
+                Some(deadline),
             )?);
+        }
+        if let Some(remote) = self.remote.as_mut() {
+            remote.set_deadline(Some(deadline));
         }
         let result = self
             .remote
             .as_mut()
             .ok_or_else(|| anyhow!("connection unavailable"))?
             .request(operation);
-        if result.is_err() {
+        if result.as_ref().is_err_and(|error| !error.is::<ServiceError>())
+        {
             self.remote = None;
         }
         result
@@ -152,6 +168,20 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         }
     };
     Ok(Some(event))
+}
+
+fn action_failure_message(error: &anyhow::Error) -> &'static str {
+    Problem::from_error(error).map_or(
+        "Action could not complete; check chat status",
+        Problem::description,
+    )
+}
+
+fn sync_online(result: &Result<()>) -> bool {
+    result.is_ok()
+        || result
+            .as_ref()
+            .is_err_and(|error| Problem::from_error(error).is_some())
 }
 
 fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
@@ -244,11 +274,11 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                             }
                         }
                         Ok(None) => {}
-                        Err(_) => {
+                        Err(error) => {
                             if events
                                 .send(Event::Failed(
                                     false,
-                                    "Action failed; retry when connected",
+                                    action_failure_message(&error),
                                 ))
                                 .is_err()
                             {
@@ -263,7 +293,21 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
         }
         if last_sync.elapsed() >= Duration::from_secs(1) {
             if let Some(client) = client.as_mut() {
-                let online = client.sync().is_ok();
+                let result = client.sync();
+                let online = sync_online(&result);
+                if let Err(error) = &result {
+                    if let Some(problem) = Problem::from_error(error) {
+                        if events
+                            .send(Event::Failed(
+                                false,
+                                problem.description(),
+                            ))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
                 if let Ok(snapshot) = client.snapshot() {
                     if events
                         .send(Event::Update(snapshot, online))
@@ -275,5 +319,27 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             }
             last_sync = Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use im_core::{client::Problem, mailbox::ServiceError};
+    use im_wire::Code;
+
+    #[test]
+    fn permanent_service_failure_is_not_an_offline_connection() {
+        let failure = Err(ServiceError(Code::Expired).into());
+        assert!(sync_online(&failure));
+    }
+
+    #[test]
+    fn quota_action_reports_quota_instead_of_reconnection_advice() {
+        let failure = ServiceError(Code::Quota).into();
+        assert_eq!(
+            action_failure_message(&failure),
+            Problem::Quota.description()
+        );
     }
 }

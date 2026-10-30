@@ -81,6 +81,19 @@ fn pinned_tls_roundtrip_and_incremented_ids() -> Result<()> {
 }
 
 #[test]
+fn hostname_endpoints_use_bounded_resolution_and_pinned_tls() -> Result<()>
+{
+    let (endpoint, pin, worker) =
+        serve(Outcome::Ok(Reply::Items { entries: vec![] }), 1, 0, 1);
+    let port = endpoint.rsplit_once(':').unwrap().1;
+    let mut mailbox =
+        RemoteMailbox::connect(&format!("localhost:{port}"), pin)?;
+    assert!(matches!(mailbox.request(fetch())?, Reply::Items { .. }));
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn wrong_certificate_pin_rejects_handshake() {
     let (endpoint, _, worker) = serve(Outcome::Ok(Reply::Done), 1, 0, 1);
     let result = RemoteMailbox::connect(&endpoint, Fixed([0; 32]));
@@ -127,12 +140,15 @@ fn oversized_fetch_batch_is_rejected() -> Result<()> {
 }
 
 #[test]
-fn wire_error_is_sanitized() -> Result<()> {
+fn wire_error_retains_typed_service_code() -> Result<()> {
     let (endpoint, pin, worker) =
         serve(Outcome::Error(im_wire::Code::Unauthorized), 1, 0, 1);
     let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
     let error = mailbox.request(fetch()).unwrap_err();
-    assert_eq!(error.to_string(), "unauthorized");
+    let rejected = error
+        .downcast_ref::<im_core::mailbox::ServiceError>()
+        .expect("service errors must retain their type");
+    assert_eq!(rejected.0, im_wire::Code::Unauthorized);
     worker.join().unwrap();
     Ok(())
 }
@@ -167,14 +183,7 @@ fn server_adapter_performs_real_tls_exchange() -> Result<()> {
     let worker = thread::spawn(move || -> Result<()> {
         let (socket, _) = listener.accept()?;
         let mut stream = im_net::accept(socket, config)?;
-        assert_eq!(
-            stream.sock.read_timeout()?,
-            Some(std::time::Duration::from_secs(10))
-        );
-        assert_eq!(
-            stream.sock.write_timeout()?,
-            Some(std::time::Duration::from_secs(10))
-        );
+        stream.begin_frame()?;
         let request: Request = im_wire::read_frame(&mut stream)?;
         assert!(matches!(request.operation, Operation::Ack { .. }));
         im_wire::write_frame(

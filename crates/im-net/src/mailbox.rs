@@ -1,19 +1,37 @@
-use crate::{Channel, Connector, TlsConnector};
-use anyhow::{anyhow, ensure, Result};
-use im_core::mailbox::Mailbox;
-use im_wire::{
-    read_frame, write_frame, Code, Operation, Outcome, Reply, Request,
-    Response, Token, MAX_ENVELOPE,
+use crate::{
+    deadline::{operation_deadline, remaining},
+    Channel, Connector, TlsConnector,
 };
+use anyhow::{anyhow, ensure, Result};
+use im_core::mailbox::{Mailbox, ServiceError};
+use im_wire::{
+    read_frame, write_frame, Operation, Outcome, Reply, Request, Response,
+    Token, MAX_ENVELOPE,
+};
+use std::time::Instant;
 
 pub struct RemoteMailbox {
     channel: Option<Box<dyn Channel>>,
     next_id: u64,
+    deadline: Option<Instant>,
 }
 
 impl RemoteMailbox {
     pub fn connect(endpoint: &str, pin: Token) -> Result<Self> {
-        Self::with_connector(&TlsConnector, endpoint, pin)
+        Self::connect_with_deadline(endpoint, pin, None)
+    }
+
+    pub fn connect_with_deadline(
+        endpoint: &str,
+        pin: Token,
+        deadline: Option<Instant>,
+    ) -> Result<Self> {
+        let channel = TlsConnector.connect_deadline(
+            endpoint,
+            pin,
+            operation_deadline(deadline),
+        )?;
+        Ok(Self { channel: Some(channel), next_id: 1, deadline })
     }
 
     pub fn with_connector(
@@ -22,14 +40,25 @@ impl RemoteMailbox {
         pin: Token,
     ) -> Result<Self> {
         Ok(Self {
-            channel: Some(connector.connect(endpoint, pin)?),
+            channel: Some(connector.connect_deadline(
+                endpoint,
+                pin,
+                operation_deadline(None),
+            )?),
             next_id: 1,
+            deadline: None,
         })
     }
 }
 
 impl Mailbox for RemoteMailbox {
+    fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+    }
+
     fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let deadline = operation_deadline(self.deadline);
+        remaining(deadline)?;
         let limit = match &operation {
             Operation::Fetch { limit, .. } => {
                 ensure!((1..=32).contains(limit), "invalid fetch limit");
@@ -45,11 +74,13 @@ impl Mailbox for RemoteMailbox {
             .channel
             .take()
             .ok_or_else(|| anyhow!("connection unavailable"))?;
+        channel.set_deadline(Some(deadline))?;
         let request = Request { version: 1, request_id: id, operation };
         write_frame(&mut channel, &request)
             .map_err(|_| anyhow!("request write failed"))?;
         let response: Response = read_frame(&mut channel)
             .map_err(|_| anyhow!("invalid service response"))?;
+        remaining(deadline)?;
         ensure!(response.version == 1, "unsupported response version");
         ensure!(response.request_id == id, "response ID mismatch");
         if let Outcome::Ok(reply) = &response.outcome {
@@ -81,18 +112,7 @@ impl Mailbox for RemoteMailbox {
         self.channel = Some(channel);
         match response.outcome {
             Outcome::Ok(reply) => Ok(reply),
-            Outcome::Error(code) => Err(anyhow!(code_name(code))),
+            Outcome::Error(code) => Err(ServiceError(code).into()),
         }
-    }
-}
-
-fn code_name(code: Code) -> &'static str {
-    match code {
-        Code::Unauthorized => "unauthorized",
-        Code::Invalid => "invalid",
-        Code::Quota => "quota",
-        Code::Expired => "expired",
-        Code::Conflict => "conflict",
-        Code::Unavailable => "unavailable",
     }
 }

@@ -1,10 +1,10 @@
-use super::{ConnectionInfo, Delivery, Setup};
+use super::{ClientProblem, ConnectionInfo, Delivery, Problem, Setup};
 use crate::{
     chat_crypto,
     identity::verification_code,
     vault::{random_bytes, record_get, record_put},
 };
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, Result};
 use im_wire::{Blob, Fixed, QueueId, Token};
 use openmls::prelude::Ciphersuite;
 use rusqlite::Connection;
@@ -74,6 +74,8 @@ pub(super) struct Chat {
     pub candidate: Option<Token>,
     pub messages: Vec<History>,
     pub draft: String,
+    #[serde(default)]
+    pub problem: Option<Problem>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -163,7 +165,9 @@ impl State {
 
     pub fn save(&self, conn: &Connection) -> Result<()> {
         let bytes = Zeroizing::new(serde_json::to_vec(self)?);
-        ensure!(bytes.len() <= 16 * 1024 * 1024, "profile record limit");
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err(ClientProblem(Problem::ProfileFull).into());
+        }
         record_put(conn, STATE, self)
     }
 
@@ -181,10 +185,9 @@ impl State {
         purpose: Purpose,
         trigger: Option<String>,
     ) -> Result<()> {
-        ensure!(
-            self.outbox.iter().filter(|item| !item.posted).count() < 1000,
-            "outbox limit"
-        );
+        if self.outbox.iter().filter(|item| !item.posted).count() >= 1000 {
+            return Err(ClientProblem(Problem::OutboxFull).into());
+        }
         let payload = Blob::new(serde_json::to_vec(&envelope)?)?;
         self.outbox.push(Outgoing {
             id: token()?,
@@ -213,6 +216,16 @@ impl State {
             reply,
             rejection: rejection.map(str::to_owned),
         });
+    }
+}
+
+impl Chat {
+    pub fn delivery_problem(&self, now: u64) -> Option<Problem> {
+        if self.route.expires_at != 0 && self.route.expires_at <= now {
+            Some(Problem::Expired)
+        } else {
+            self.problem
+        }
     }
 }
 

@@ -39,6 +39,13 @@ limits are:
 - maximum pending queue entries: 1000; maximum retention: seven days.
 - maximum concurrent service connections: 64; request timeout: 10 seconds.
 
+network timeouts are absolute budgets, not renewed per socket call.
+connection attempts, DNS waiting, and the TLS handshake share a client
+connection budget. request writes and the complete response share one
+request budget. the server starts a new budget for each request and its
+response. client synchronization also applies one outer network budget
+and bounded post work so draft, send, and quit commands can run.
+
 reject messages whose encoded inner payload exceeds the envelope limit,
 even when their text fits the text limit. malformed input errors must
 never echo the rejected body, secrets, or decrypted data.

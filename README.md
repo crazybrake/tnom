@@ -18,9 +18,9 @@ TLS have executable tests and recorded evidence.
 
 the terminal client now supports invitations, bidirectional text, durable
 history and drafts, delivery receipts, and local identity verification.
-the real macOS terminal flow passes its process-level proof. Linux runtime
-checks and the whole-branch review are in progress. this PoC is not ready
-for production use.
+the native workspace passes 118 tests after the independent review fixes.
+final macOS and Linux process checks are in progress. this PoC is not
+ready for production use.
 
 ## components and dependencies
 
@@ -212,11 +212,17 @@ the chat workflow is:
 | chat list | `v` | open identity verification |
 | conversation | Enter | send the draft |
 | conversation | Ctrl-V | open identity verification |
+| conversation | Up / Down, Page Up / Down | scroll complete history |
 | verification | Enter or `y` | confirm the displayed code |
 | invitation | Up / Down, Page Up / Down | scroll the invitation |
 | other views | Esc | return or cancel |
 | chat list | `q` | quit |
 | any view | Ctrl-C / Ctrl-D | quit |
+
+each displayed history line carries its sender and delivery gutter,
+including wrapped lines. `Delivery problem:` shows expiry, permission,
+or quota failures separately from connection and verification status.
+known expired or rejected routes keep drafts and refuse new sends.
 
 ## storage and security scope
 
@@ -266,6 +272,8 @@ repository instructions for checks and commit messages.
 - [storage evidence](docs/evidence/02-storage.md)
 - [service evidence](docs/evidence/service.md)
 - [client evidence](docs/evidence/client.md)
+- [terminal and platform evidence](docs/evidence/03-first-chat.md)
+- [independent review and fixes](docs/evidence/review.md)
 - [OpenMLS]
 - [SQLCipher]
 - [rusqlite]

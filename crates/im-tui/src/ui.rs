@@ -3,11 +3,10 @@ use crate::{
     worker::{self, Command, Event},
 };
 use anyhow::Result;
-use im_core::client::{
-    ChatId, ChatView, Delivery, Setup, Snapshot, Verification,
-};
+use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
 use im_tui::{
-    cell_width, clean_text, erase_last, verification_visible, wrap_text,
+    cell_width, clean_text, erase_last, history_page, message_lines,
+    verification_visible, wrap_text, HistoryMessage, HistoryPage,
 };
 use ncurses::*;
 use std::{
@@ -96,6 +95,7 @@ struct App {
     note: &'static str,
     drafts: BTreeMap<ChatId, Zeroizing<String>>,
     pending_drafts: BTreeMap<ChatId, Zeroizing<String>>,
+    history_scroll: BTreeMap<ChatId, usize>,
     action_pending: bool,
     closing: bool,
     quit_sent: bool,
@@ -120,6 +120,7 @@ impl App {
             note: "",
             drafts: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
+            history_scroll: BTreeMap::new(),
             action_pending: false,
             closing: false,
             quit_sent: false,
@@ -153,6 +154,31 @@ impl App {
 
     fn adopt(&mut self, snapshot: Snapshot) {
         for chat in &snapshot.chats {
+            let offset =
+                self.history_scroll.get(&chat.id).copied().unwrap_or(0);
+            if offset > 0 {
+                let previous = self
+                    .chat(&chat.id)
+                    .map_or(0, |old| old.messages.len());
+                let added: usize = chat
+                    .messages
+                    .iter()
+                    .skip(previous)
+                    .map(|message| {
+                        message_lines(
+                            HistoryMessage {
+                                outgoing: message.outgoing,
+                                delivery: message.delivery,
+                                text: &message.text,
+                            },
+                            self.width,
+                        )
+                        .len()
+                    })
+                    .sum();
+                self.history_scroll
+                    .insert(chat.id.clone(), offset.saturating_add(added));
+            }
             self.drafts
                 .entry(chat.id.clone())
                 .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
@@ -191,6 +217,7 @@ impl App {
                     self.note = "Invitation imported; setup pending";
                 }
                 Event::Sent(chat, text, snapshot) => {
+                    self.history_scroll.insert(chat.clone(), 0);
                     if self.drafts.get(&chat).is_some_and(|draft| {
                         draft.as_str() == text.as_str()
                     }) {
@@ -379,6 +406,26 @@ impl App {
             self.screen = Screen::Chats;
             return;
         }
+        if matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown)
+        {
+            let current =
+                chat_page(self, &id, self.width, self.rows).offset;
+            let step = if matches!(key, Key::PageUp | Key::PageDown) {
+                self.rows.saturating_sub(11).clamp(1, 1024)
+            } else {
+                1
+            };
+            let requested = if matches!(key, Key::Up | Key::PageUp) {
+                current.saturating_add(step)
+            } else {
+                current.saturating_sub(step)
+            };
+            self.history_scroll.insert(id.clone(), requested);
+            let clamped =
+                chat_page(self, &id, self.width, self.rows).offset;
+            self.history_scroll.insert(id, clamped);
+            return;
+        }
         let empty =
             self.drafts.get(&id).is_none_or(|text| text.is_empty());
         if matches!(key, Key::Verify) {
@@ -455,14 +502,6 @@ fn setup_name(value: Setup) -> &'static str {
         Setup::Pending => "pending",
         Setup::Ready => "ready",
         Setup::Expired => "expired",
-    }
-}
-
-fn delivery_name(value: Delivery) -> &'static str {
-    match value {
-        Delivery::Queued => "queued",
-        Delivery::ServerAccepted => "server accepted",
-        Delivery::PeerReceived => "peer received",
     }
 }
 
@@ -629,29 +668,10 @@ fn render_chat(app: &App, id: &str, rows: i32, width: usize) {
         ),
         width,
     );
-    let available = rows.saturating_sub(11) as usize;
-    let mut lines = Vec::new();
-    for message in chat.messages.iter().rev() {
-        let direction = if message.outgoing { "You" } else { "Peer" };
-        let text = format!(
-            "{} [{}]: {}",
-            direction,
-            delivery_name(message.delivery),
-            clean_text(&message.text)
-        );
-        let mut message_lines = wrap_text(&text, width);
-        if message_lines.len() > available {
-            message_lines.truncate(available);
-        }
-        message_lines.reverse();
-        lines.extend(message_lines);
-        if lines.len() >= available {
-            break;
-        }
-    }
-    lines.truncate(available);
-    lines.reverse();
-    for (index, line) in lines.iter().enumerate() {
+    let problem = chat.problem.map_or("none", |value| value.description());
+    draw(5, &format!("Delivery problem: {}", problem), width);
+    let page = chat_page(app, id, width, rows.max(0) as usize);
+    for (index, line) in page.lines.iter().enumerate() {
         draw(6 + index as i32, line, width);
     }
     let draft = app.drafts.get(id).map_or("", |draft| draft.as_str());
@@ -662,7 +682,47 @@ fn render_chat(app: &App, id: &str, rows: i32, width: usize) {
         tail = &tail[tail.chars().next().map_or(0, char::len_utf8)..];
     }
     draw(rows - 3, tail, width);
-    draw(rows - 1, "Enter: send | Ctrl-V: verify | Esc: chats", width);
+    let history = if page.offset == 0 {
+        "latest"
+    } else if page.has_older {
+        "older"
+    } else {
+        "oldest"
+    };
+    draw(
+        2,
+        &format!(
+            "History: {} | {} lines from latest",
+            history, page.offset
+        ),
+        width,
+    );
+    draw(
+        rows - 1,
+        concat!(
+            "Up/Down/PgUp/PgDn scroll | Enter send | ",
+            "^V verify | Esc chats"
+        ),
+        width,
+    );
+}
+
+fn chat_page(
+    app: &App,
+    id: &str,
+    width: usize,
+    rows: usize,
+) -> HistoryPage {
+    let Some(chat) = app.chat(id) else {
+        return HistoryPage { lines: vec![], offset: 0, has_older: false };
+    };
+    let messages = chat.messages.iter().map(|message| HistoryMessage {
+        outgoing: message.outgoing,
+        delivery: message.delivery,
+        text: &message.text,
+    });
+    let offset = app.history_scroll.get(id).copied().unwrap_or(0);
+    history_page(messages, width, rows.saturating_sub(11), offset)
 }
 
 pub fn run(profile: PathBuf) -> Result<()> {
@@ -689,7 +749,7 @@ pub fn run(profile: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use im_core::client::ChatView;
+    use im_core::client::{ChatView, Delivery, MessageView};
     use std::sync::mpsc;
 
     fn app() -> (App, Receiver<Command>) {
@@ -703,6 +763,7 @@ mod tests {
             verification_code: "old displayed identity".into(),
             messages: vec![],
             draft: String::new(),
+            problem: None,
         };
         let mut app = App {
             profile: PathBuf::from("unused"),
@@ -716,6 +777,7 @@ mod tests {
             note: "",
             drafts: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
+            history_scroll: BTreeMap::new(),
             action_pending: false,
             closing: false,
             quit_sent: false,
@@ -792,5 +854,54 @@ mod tests {
             Command::Send(_, _)
         ));
         assert!(app.pending_drafts.is_empty());
+    }
+
+    #[test]
+    fn history_keys_scroll_without_changing_the_unicode_draft() {
+        let (mut app, receiver) = app();
+        app.snapshot.as_mut().unwrap().chats[0].messages = (0..100)
+            .map(|index| MessageView {
+                id: format!("message-{index}"),
+                outgoing: false,
+                text: format!("message {index}"),
+                delivery: Delivery::PeerReceived,
+            })
+            .collect();
+        app.key(Key::Text('界'));
+        app.key(Key::PageUp);
+        assert_eq!(app.history_scroll.get("chat"), Some(&39));
+        app.key(Key::Up);
+        assert_eq!(app.history_scroll.get("chat"), Some(&40));
+        app.key(Key::PageDown);
+        app.key(Key::Down);
+        assert_eq!(app.history_scroll.get("chat"), Some(&0));
+        assert_eq!(app.drafts["chat"].as_str(), "界");
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn new_messages_do_not_move_a_scrolled_history_view() {
+        let (mut app, _) = app();
+        let messages =
+            &mut app.snapshot.as_mut().unwrap().chats[0].messages;
+        *messages = (0..100)
+            .map(|index| MessageView {
+                id: format!("message-{index}"),
+                outgoing: false,
+                text: format!("message {index}"),
+                delivery: Delivery::PeerReceived,
+            })
+            .collect();
+        app.history_scroll.insert("chat".into(), 10);
+        let before = chat_page(&app, "chat", 160, 50).lines;
+        let mut snapshot = app.snapshot.clone().unwrap();
+        snapshot.chats[0].messages.push(MessageView {
+            id: "new".into(),
+            outgoing: false,
+            text: "new message ".repeat(100),
+            delivery: Delivery::PeerReceived,
+        });
+        app.adopt(snapshot);
+        assert!(chat_page(&app, "chat", 160, 50).lines == before);
     }
 }

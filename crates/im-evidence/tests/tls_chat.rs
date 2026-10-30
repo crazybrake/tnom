@@ -72,6 +72,7 @@ impl RunningService {
                     let mut stream = accept(stream, config)?;
                     let mut requests = 0;
                     while requests < 512 {
+                        stream.begin_frame()?;
                         let request =
                             match read_frame::<_, Request>(&mut stream) {
                                 Ok(request) => request,

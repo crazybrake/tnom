@@ -1,0 +1,6 @@
+/target/
+/.superpowers/
+/.cache/
+*.swp
+*.swo
+.DS_Store

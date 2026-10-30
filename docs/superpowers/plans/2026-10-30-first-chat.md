@@ -84,20 +84,20 @@ rusqlite connection. the closure borrows that same connection for the
 OpenMLS provider and application SQL. produce stable identity loading and
 `verification_code(local: &[u8; 32], peer: &[u8; 32]) -> Result<String>`.
 
-- [ ] write a failing test for wrong-password rejection and an encrypted
+- [x] write a failing test for wrong-password rejection and an encrypted
   real profile. check absent plaintext markers in all profile files.
-- [ ] run the focused test and retain the expected missing-behavior result.
-- [ ] implement the exact 96-byte wrapper and keyed database opening from
+- [x] run the focused test and retain the expected missing-behavior result.
+- [x] implement the exact 96-byte wrapper and keyed database opening from
   the storage contract. reject malformed wrappers before KDF work.
-- [ ] write real two-participant MLS tests. reload both groups and decrypt
+- [x] write real two-participant MLS tests. reload both groups and decrypt
   a new message after reopening their encrypted profiles.
-- [ ] add transaction rollback tests that fail if a mutated group is
+- [x] add transaction rollback tests that fail if a mutated group is
   reused.
   add child-process termination before and after commit; prove application
   records and working MLS ratchets recover together.
-- [ ] run `cargo test -p im-core --test foundation`, then `cargo test`.
+- [x] run `cargo test -p im-core --test foundation`, then `cargo test`.
   require passing normal, rollback, crash, and live-journal marker checks.
-- [ ] record the actual dependency graph, versions, commands, expected
+- [x] record the actual dependency graph, versions, commands, expected
   failures, successful results, and limits. commit this foundation task.
 
 the tests may use generated synthetic data. never print raw test passwords,

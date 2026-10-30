@@ -1,0 +1,105 @@
+use anyhow::{anyhow, Result};
+use im_core::{
+    identity::load_identity,
+    mls::Provider,
+    vault::{record_get, record_put, Vault},
+};
+use openmls::prelude::tls_codec::Deserialize;
+use openmls::prelude::*;
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::OpenMlsProvider;
+use rusqlite::Connection;
+use std::path::Path;
+
+pub const PASSWORD: &[u8] = b"synthetic test password";
+pub const SUITE: Ciphersuite =
+    Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+
+pub fn credential(signer: &SignatureKeyPair) -> CredentialWithKey {
+    CredentialWithKey {
+        credential: BasicCredential::new(signer.to_public_vec()).into(),
+        signature_key: signer.to_public_vec().into(),
+    }
+}
+
+pub fn pair(root: &Path) -> Result<(Vault, Vault)> {
+    let mut alice = Vault::create(&root.join("a"), PASSWORD)?;
+    let mut bob = Vault::create(&root.join("b"), PASSWORD)?;
+    let package = bob.transaction(|conn| {
+        let provider = Provider::new(conn);
+        let signer = load_identity(conn)?;
+        Ok(KeyPackage::builder()
+            .build(SUITE, &provider, &signer, credential(&signer))?
+            .key_package()
+            .clone())
+    })?;
+    let (group_id, welcome) = alice.transaction(|conn| {
+        let provider = Provider::new(conn);
+        let signer = load_identity(conn)?;
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(SUITE)
+            .use_ratchet_tree_extension(true)
+            .build();
+        let mut group = MlsGroup::new(
+            &provider,
+            &signer,
+            &config,
+            credential(&signer),
+        )?;
+        let (_, welcome, _) =
+            group.add_members(&provider, &signer, &[package])?;
+        group.merge_pending_commit(&provider)?;
+        let id = group.group_id().as_slice().to_vec();
+        record_put(conn, "group", &id)?;
+        Ok((id, welcome.to_bytes()?))
+    })?;
+    bob.transaction(|conn| {
+        let provider = Provider::new(conn);
+        let message = MlsMessageIn::tls_deserialize_exact(&welcome)?;
+        let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
+            return Err(anyhow!("expected Welcome"));
+        };
+        let config = MlsGroupJoinConfig::builder().build();
+        ProcessedWelcome::new_from_welcome(&provider, &config, welcome)?
+            .into_staged_welcome(&provider, None)?
+            .into_group(&provider)?;
+        record_put(conn, "group", &group_id)?;
+        Ok(())
+    })?;
+    Ok((alice, bob))
+}
+
+pub fn send(conn: &Connection, text: &[u8]) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let signer = load_identity(conn)?;
+    let id: Vec<u8> = record_get(conn, "group")?.unwrap();
+    let mut group =
+        MlsGroup::load(provider.storage(), &GroupId::from_slice(&id))?
+            .ok_or_else(|| anyhow!("group missing"))?;
+    let ciphertext =
+        group.create_message(&provider, &signer, text)?.to_bytes()?;
+    record_put(conn, "outbox", &ciphertext)?;
+    record_put(conn, "history", &String::from_utf8_lossy(text))?;
+    Ok(ciphertext)
+}
+
+pub fn receive(conn: &Connection, ciphertext: &[u8]) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let id: Vec<u8> = record_get(conn, "group")?.unwrap();
+    let mut group =
+        MlsGroup::load(provider.storage(), &GroupId::from_slice(&id))?
+            .ok_or_else(|| anyhow!("group missing"))?;
+    let message = MlsMessageIn::tls_deserialize_exact(ciphertext)?;
+    let processed = group.process_message(
+        &provider,
+        message.try_into_protocol_message()?,
+    )?;
+    match processed.into_content() {
+        ProcessedMessageContent::ApplicationMessage(message) => {
+            let bytes = message.into_bytes();
+            record_put(conn, "received", &bytes)?;
+            Ok(bytes)
+        }
+        _ => Err(anyhow!("expected application message")),
+    }
+}

@@ -9,6 +9,7 @@ and deliver the first direct chat through two ncurses clients and a server.
 existing accepted decisions in `PROJECT.md` and ADRs remain in force.
 new choices below are the assistant's proposals, not prior owner approval.
 no implementation starts until the owner approves the M0 design outcome.
+the supporting threat model maps trust boundaries to required evidence.
 
 the review must settle these proposed defaults:
 
@@ -334,6 +335,7 @@ encrypted storage or MLS to obtain a passing demo.
 
 ## links and references
 
+- [threat model](../../threat-model.md)
 - [project](../../../PROJECT.md)
 - [queue ADR](../../adr/0001-single-client-inbox.md)
 - [invitation ADR](../../adr/0002-one-time-contact-invitations.md)

@@ -534,6 +534,7 @@ loss or duplicate display.
 
 - [first chat design][first-chat-design]
 - [design evidence](docs/evidence/01-design.md)
+- [first-chat threat model](docs/threat-model.md)
 - [design handoff](docs/handoff.md)
 - [single incoming queue per client](docs/adr/0001-single-client-inbox.md)
 - [contact invitations](docs/adr/0002-one-time-contact-invitations.md)

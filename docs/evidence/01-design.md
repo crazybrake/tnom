@@ -94,6 +94,8 @@ MLS atomicity is an experiment to run, not a conclusion from those docs.
 
 ## pending evidence
 
+- the supporting STRIDE analysis maps threats to required behavioral
+  proofs. its named tests do not exist yet and are not passing evidence.
 - owner approval of the proposed M0 design and first-chat defaults.
 - a reviewed implementation plan with exact formats and test commands.
 - all executable foundation, protocol, server, and terminal proofs.
@@ -101,6 +103,7 @@ MLS atomicity is an experiment to run, not a conclusion from those docs.
 ## links and references
 
 - [design][first-chat-design]
+- [threat model](../threat-model.md)
 - [project](../../PROJECT.md)
 - [published SQLite provider source][sqlite-provider-source]
 - [SQLCipher design](https://www.zetetic.net/sqlcipher/design/)

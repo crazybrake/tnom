@@ -104,6 +104,12 @@ custom blocking transports must implement the deadline-aware connector
 and channel methods. the nonblocking defaults support test channels.
 the future Tor adapter must honor this contract too.
 
+Linux also exposed small-packet delay in the short-budget positive test:
+120 ms client idle plus a 92 ms RPC exceeded its unchanged 200 ms frame
+budget. enabling TCP_NODELAY on both TLS sockets reduced measured RPCs
+to 0-1 ms and later frame reads to 124-126 ms. the native and Linux network
+suites then passed with all deadline and idle limits unchanged.
+
 ## links and references
 
 - [approved design][design]

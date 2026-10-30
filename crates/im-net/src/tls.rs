@@ -164,6 +164,7 @@ pub(crate) fn connect_deadline(
         }
     }
     let socket = socket.ok_or_else(|| anyhow!("connection failed"))?;
+    socket.set_nodelay(true)?;
     let config = ClientConfig::builder_with_provider(Arc::new(
         ring::default_provider(),
     ))
@@ -217,6 +218,7 @@ fn accept_for(
     config: Arc<ServerConfig>,
     budget: Duration,
 ) -> Result<ServerChannel> {
+    stream.set_nodelay(true)?;
     let connection = ServerConnection::new(config)?;
     let mut stream = StreamOwned::new(
         connection,
@@ -420,9 +422,17 @@ mod tests {
         let worker = thread::spawn(move || -> Result<()> {
             let (socket, _) = listener.accept()?;
             let mut stream = accept_for(socket, config, BUDGET)?;
-            for _ in 0..3 {
+            for index in 0..3 {
                 stream.begin_frame()?;
-                let request: Request = im_wire::read_frame(&mut stream)?;
+                let start = Instant::now();
+                let request =
+                    im_wire::read_frame::<_, Request>(&mut stream);
+                eprintln!(
+                    "server frame {index} read_ms={} ok={}",
+                    start.elapsed().as_millis(),
+                    request.is_ok()
+                );
+                let request = request?;
                 im_wire::write_frame(
                     &mut stream,
                     &Response {
@@ -431,13 +441,24 @@ mod tests {
                         outcome: Outcome::Ok(Reply::Done),
                     },
                 )?;
+                eprintln!(
+                    "server frame {index} total_ms={}",
+                    start.elapsed().as_millis()
+                );
             }
             Ok(())
         });
         let mut mailbox = crate::RemoteMailbox::connect(&address, pin)?;
         let start = Instant::now();
-        for _ in 0..3 {
-            assert!(matches!(mailbox.request(ack())?, Reply::Done));
+        for index in 0..3 {
+            let request_start = Instant::now();
+            let reply = mailbox.request(ack());
+            eprintln!(
+                "client frame {index} roundtrip_ms={} ok={}",
+                request_start.elapsed().as_millis(),
+                reply.is_ok()
+            );
+            assert!(matches!(reply?, Reply::Done));
             thread::sleep(Duration::from_millis(120));
         }
         assert!(start.elapsed() > BUDGET);

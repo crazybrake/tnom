@@ -4,10 +4,13 @@
 import argparse
 import base64
 import codecs
+import ctypes
+import ctypes.util
 import errno
 import fcntl
 import importlib.metadata
 import importlib.util
+import locale
 import os
 from pathlib import Path
 import platform
@@ -22,6 +25,7 @@ import sys
 import tempfile
 import termios
 import time
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 if importlib.util.find_spec("pyte") is None:
@@ -52,15 +56,293 @@ def complete_invitation(text):
     return package <= 16384 and len(data) == offset + 4 + package + 64
 
 
+def ncurses_setup():
+    os.environ["TERM"] = "xterm-256color"
+    locale.setlocale(locale.LC_ALL, "en_US.UTF-8"
+                     if sys.platform == "darwin" else "C.UTF-8")
+    library = ("/usr/lib/libncurses.5.4.dylib"
+               if sys.platform == "darwin"
+               else ctypes.util.find_library("ncursesw"))
+    native = ctypes.CDLL(library)
+    native.initscr.restype = ctypes.c_void_p
+    window = native.initscr()
+    native.raw()
+    native.noecho()
+    native.curs_set(0)
+    native.keypad.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    native.keypad(window, True)
+    native.set_escdelay(25)
+    native.timeout.argtypes = [ctypes.c_int]
+    native.get_wch.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
+    native.refresh()
+    return native, window
+
+
+def ncurses_input(done_r, native, window, expected):
+    received = bytearray()
+    done = False
+    index = 0
+    last_progress = time.monotonic()
+    while True:
+        if not done and select.select([done_r], [], [], 0)[0]:
+            os.read(done_r, 1)
+            done = True
+        native.timeout(10 if done else (0 if index else 40))
+        value = ctypes.c_uint32()
+        status = native.get_wch(ctypes.byref(value))
+        index = (index + 1) % 256
+        if status == 0:
+            received.extend(chr(value.value).encode("utf-8"))
+            last_progress = time.monotonic()
+        elif status == -1:
+            index = 0
+            if done:
+                pending = fcntl.ioctl(0, termios.FIONREAD,
+                                      struct.pack("I", 0))
+                empty = struct.unpack("I", pending)[0] == 0
+                tail = received.endswith(expected[-40:])
+                quiet = time.monotonic() - last_progress >= 0.1
+                if empty and (tail or quiet):
+                    break
+    native.endwin()
+    return received
+
+
+def raw_input_control(settings, data, gated, wide=False):
+    ready_r, ready_w = os.pipe()
+    go_r, go_w = os.pipe()
+    done_r, done_w = os.pipe()
+    result_r, result_w = os.pipe()
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            os.close(ready_r)
+            os.close(go_w)
+            os.close(done_w)
+            os.close(result_r)
+            fcntl.ioctl(0, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", 50, 160, 0, 0))
+            native, window = ncurses_setup() if wide else (None, None)
+            termios.tcsetattr(0, termios.TCSANOW, settings)
+            os.write(ready_w, b"1")
+            if gated:
+                if not select.select([go_r], [], [], 20)[0]:
+                    os._exit(2)
+                os.read(go_r, 1)
+            if wide:
+                received = ncurses_input(done_r, native, window, data)
+            else:
+                received = bytearray()
+                done = False
+                while not done:
+                    available = select.select([0, done_r], [], [], 20)[0]
+                    if not available:
+                        os._exit(3)
+                    if done_r in available:
+                        os.read(done_r, 1)
+                        done = True
+                    if 0 in available:
+                        received.extend(os.read(0, 65536))
+                while select.select([0], [], [], 0)[0]:
+                    block = os.read(0, 65536)
+                    if not block:
+                        break
+                    received.extend(block)
+            result = struct.pack("!QB", len(received), received == data)
+            os.write(result_w, result)
+            os._exit(0)
+        except Exception:
+            os._exit(4)
+    descriptors = [ready_r, ready_w, go_r, go_w, done_r, done_w,
+                   result_r, result_w, master]
+    try:
+        os.close(ready_w)
+        os.close(go_r)
+        os.close(done_r)
+        os.close(result_w)
+        if not select.select([ready_r], [], [], 5)[0]:
+            raise Failed("raw_control_ready")
+        os.read(ready_r, 1)
+        matched = termios.tcgetattr(master) == settings
+        os.set_blocking(master, False)
+        pending = memoryview(data)
+        released = not gated
+        blocked = False
+        output = 0
+        deadline = time.monotonic() + 20
+        while pending:
+            if time.monotonic() >= deadline:
+                raise Failed("raw_control_write")
+            try:
+                count = os.write(master, pending[:4096])
+                pending = pending[count:]
+            except BlockingIOError:
+                blocked = True
+                if not released:
+                    os.write(go_w, b"1")
+                    released = True
+                ready = select.select([master], [master], [], 0.1)[0]
+                if ready:
+                    output += len(os.read(master, 65536))
+        if not released:
+            os.write(go_w, b"1")
+        os.write(done_w, b"1")
+        deadline = time.monotonic() + 5
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Failed("raw_control_result")
+            ready = select.select([result_r, master], [], [], remaining)[0]
+            if result_r in ready:
+                break
+            if master in ready:
+                try:
+                    output += len(os.read(master, 65536))
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+        result = os.read(result_r, 9)
+        if len(result) != 9:
+            raise Failed("raw_control_result_size")
+        count, equal = struct.unpack("!QB", result)
+        _, status = os.waitpid(pid, 0)
+        if os.waitstatus_to_exitcode(status) != 0:
+            raise Failed("raw_control_exit")
+        pid = None
+        return count, bool(equal), matched, blocked, output
+    finally:
+        if pid is not None:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            except ProcessLookupError:
+                pass
+        for descriptor in descriptors:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
+def projection_screen(pyte):
+    from wcwidth import wcwidth
+
+    class ProjectionScreen(pyte.Screen):
+        def scroll_up(self, count=None):
+            top, bottom = self.margins or (0, self.lines - 1)
+            saved = self.cursor.y, self.cursor.x
+            self.cursor.y = bottom
+            for _ in range(min(count or 1, bottom - top + 1)):
+                self.index()
+            self.cursor.y, self.cursor.x = saved
+
+        def scroll_down(self, count=None):
+            top, bottom = self.margins or (0, self.lines - 1)
+            saved = self.cursor.y, self.cursor.x
+            self.cursor.y = top
+            for _ in range(min(count or 1, bottom - top + 1)):
+                self.reverse_index()
+            self.cursor.y, self.cursor.x = saved
+
+        def clear_split(self, column):
+            if not 0 < column < self.columns:
+                return
+            line = self.buffer[self.cursor.y]
+            if not line[column].data:
+                previous = line[column - 1]
+                line[column - 1] = previous._replace(data=" ")
+                line[column] = line[column]._replace(data=" ")
+
+        def draw(self, data):
+            for character in data:
+                size = wcwidth(character)
+                if size > 0 and self.cursor.x < self.columns:
+                    self.clear_split(self.cursor.x)
+                    self.clear_split(self.cursor.x + size)
+                super().draw(character)
+
+        def delete_characters(self, count=None):
+            self.clear_split(self.cursor.x)
+            self.clear_split(self.cursor.x + (count or 1))
+            super().delete_characters(count)
+
+        def insert_characters(self, count=None):
+            self.clear_split(self.cursor.x)
+            super().insert_characters(count)
+
+        def erase_characters(self, count=None):
+            self.clear_split(self.cursor.x)
+            self.clear_split(self.cursor.x + (count or 1))
+            super().erase_characters(count)
+
+        @property
+        def display(self):
+            result = []
+            for row in range(self.lines):
+                output = []
+                wide = False
+                for column in range(self.columns):
+                    if wide:
+                        wide = False
+                        continue
+                    value = self.buffer[row][column].data or " "
+                    wide = wcwidth(value[0]) == 2
+                    output.append(value)
+                result.append("".join(output))
+            return result
+    return ProjectionScreen
+
+
+def projection_stream(pyte):
+    class ProjectionStream(pyte.Stream):
+        csi = dict(pyte.Stream.csi, S="scroll_up", T="scroll_down")
+        events = pyte.Stream.events | {"scroll_up", "scroll_down"}
+
+    return ProjectionStream
+
+
+def projection_self_tests(pyte):
+    cases = (
+        ("界\rA", "A "),
+        ("界\x1b[2GZ", " Z"),
+        ("界Z\x1b[2G\x1b[P", " Z"),
+        ("界Z\x1b[2G\x1b[@", "   Z"),
+        ("界Z\x1b[2G\x1b[X", "  Z"),
+    )
+    for sequence, expected in cases:
+        screen = projection_screen(pyte)(8, 1)
+        projection_stream(pyte)(screen).feed(sequence)
+        if not screen.display[0].startswith(expected):
+            raise Failed("projection_wide_character_range")
+    for code, expected in (("S", ["A", "C", "D", "", "E"]),
+                           ("T", ["A", "", "B", "C", "E"])):
+        screen = projection_screen(pyte)(8, 5)
+        stream = projection_stream(pyte)(screen)
+        for row, letter in enumerate("ABCDE", 1):
+            stream.feed("\x1b[" + str(row) + ";1H" + letter)
+        stream.feed("\x1b[2;4r\x1b[3;2H\x1b[" + code)
+        if [line.strip() for line in screen.display] != expected:
+            raise Failed("projection_scroll_margins")
+        if (screen.cursor.y, screen.cursor.x) != (2, 1):
+            raise Failed("projection_scroll_preserves_cursor")
+    print("PASS projection_self_tests checks=7", flush=True)
+
+
 class Actor:
     def __init__(self, name, executable, arguments):
         import pyte
 
         self.name = name
-        self.screen = pyte.Screen(160, 50)
-        self.stream = pyte.Stream(self.screen)
+        self.screen = projection_screen(pyte)(160, 50)
+        self.stream = projection_stream(pyte)(self.screen)
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.tail = ""
+        self.rep_sequences = 0
+        self.rep_cells = 0
+        self.scroll_up_sequences = 0
+        self.scroll_down_sequences = 0
+        self.escape_tail = ""
+        self.last_output = time.monotonic()
         self.exit_code = None
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
@@ -102,7 +384,20 @@ class Actor:
                 return
             raise Failed("pty_read") from None
         if data:
+            self.last_output = time.monotonic()
             text = self.decoder.decode(data)
+            joined = self.escape_tail + text
+            for match in re.finditer(r"\x1b\[(\d*)b", joined):
+                if match.end() > len(self.escape_tail):
+                    self.rep_sequences += 1
+                    self.rep_cells += int(match.group(1) or "1")
+            for match in re.finditer(r"\x1b\[(\d*)([ST])", joined):
+                if match.end() > len(self.escape_tail):
+                    if match.group(2) == "S":
+                        self.scroll_up_sequences += 1
+                    else:
+                        self.scroll_down_sequences += 1
+            self.escape_tail = joined[-32:]
             self.tail = (self.tail + text)[-262144:]
             self.stream.feed(text)
 
@@ -110,7 +405,7 @@ class Actor:
         return "\n".join(self.screen.display)
 
     def painted(self):
-        return self.screen.cursor.y == self.screen.lines - 2
+        return time.monotonic() - self.last_output >= 0.05
 
     def no_echo(self):
         try:
@@ -217,6 +512,10 @@ class Proof:
                                     for line in self.history_rows(actor)),
                 "composer_bytes": self.composer_bytes(actor) or 0,
                 "cursor_y": actor.screen.cursor.y,
+                "rep_sequences": actor.rep_sequences,
+                "rep_cells": actor.rep_cells,
+                "scroll_up": actor.scroll_up_sequences,
+                "scroll_down": actor.scroll_down_sequences,
             }
             fields = " ".join(name + "=" + str(int(value))
                               for name, value in flags.items())
@@ -471,33 +770,90 @@ class Proof:
                 and actor.painted()))
 
     def burst_probe(self, actor, text):
+        settings = termios.tcgetattr(actor.fd)
+        for gated in (False, True):
+            count, equal, matched, blocked, output = raw_input_control(
+                settings, text.encode("utf-8"), gated)
+            label = "gated" if gated else "fast"
+            print("INFO raw_" + label + "_bytes=" + str(count), flush=True)
+            print("INFO raw_" + label + "_equal=" + str(int(equal)),
+                  flush=True)
+            print("INFO raw_" + label + "_termios_match="
+                  + str(int(matched)), flush=True)
+            print("INFO raw_" + label + "_producer_blocked="
+                  + str(int(blocked)), flush=True)
+        count, equal, matched, blocked, output = raw_input_control(
+            settings, text.encode("utf-8"), False, wide=True)
+        print("INFO ncurses_control_bytes=" + str(count), flush=True)
+        print("INFO ncurses_control_equal=" + str(int(equal)), flush=True)
+        print("INFO ncurses_control_termios_match=" + str(int(matched)),
+              flush=True)
+        print("INFO ncurses_control_output_bytes=" + str(output),
+              flush=True)
         self.send(actor, text)
         tail = text[-40:]
-        self.wait("burst_probe_tail_processed", lambda: (
-            tail in actor.screen.display[actor.screen.lines - 3]
-            and actor.painted()))
+        observations = []
+
+        def complete():
+            value = self.composer_bytes(actor)
+            if value is not None:
+                if not observations or observations[-1] != value:
+                    observations.append(value)
+            return (tail in actor.screen.display[actor.screen.lines - 3]
+                    and actor.painted())
+
+        try:
+            self.wait("burst_probe_legacy_tail_gate", complete)
+        finally:
+            if observations:
+                print("INFO burst_counter_first=" + str(observations[0]),
+                      flush=True)
+                print("INFO burst_counter_max=" + str(max(observations)),
+                      flush=True)
+                print("INFO burst_counter_last=" + str(observations[-1]),
+                      flush=True)
+                print("INFO burst_counter_changes="
+                      + str(len(observations)), flush=True)
         observed = self.composer_bytes(actor)
         print("INFO burst_intended_bytes=" + str(len(text.encode())),
               flush=True)
         print("INFO burst_ui_bytes=" + str(observed), flush=True)
-        while self.composer_bytes(actor):
-            previous = self.composer_bytes(actor)
-            self.send(actor, "\x7f" * 64)
-            self.wait("burst_probe_clear", lambda: (
-                self.composer_bytes(actor) < previous
-                and actor.painted()))
+        self.send(actor, "\r")
 
     def remember_history(self, actor, fragments):
+        from wcwidth import wcswidth
         match = re.search(r"(\d+) lines from latest",
                           actor.screen.display[2])
         if match is None:
             raise Failed("history_offset_visible")
         offset = int(match.group(1))
-        rows = self.history_rows(actor)
+        rows = actor.screen.display[6:actor.screen.lines - 5]
+        peers = sum(line.startswith("Peer ") for line in rows)
+        print("INFO capture_offset=" + str(offset)
+              + " rows=" + str(len(rows)) + " peer_rows=" + str(peers),
+              flush=True)
         for index, line in enumerate(rows):
             if line.startswith("Peer "):
-                fragments[offset + len(rows) - index - 1] = (
-                    line.partition("| ")[2])
+                body = line[25:-1]
+                fragments[offset + len(rows) - index - 1] = body
+                if wcswidth(body) != 134:
+                    cell = actor.screen.buffer[6 + index]
+                    from wcwidth import wcwidth
+                    wide = sum(bool(cell[column].data)
+                               and wcwidth(cell[column].data[0]) == 2
+                               for column in range(25))
+                    print("INFO unusual_fragment_line="
+                          + str(offset + len(rows) - index - 1)
+                          + " cells=" + str(wcswidth(body))
+                          + " separator=" + str(int("| " in line)),
+                          flush=True)
+                    print("INFO gutter_row=" + str(6 + index)
+                          + " pipe23=" + str(int(cell[23].data == "|"))
+                          + " space24=" + str(int(cell[24].data == " "))
+                          + " stub24=" + str(int(not cell[24].data))
+                          + " wide_before25=" + str(wide)
+                          + " display_pipe=" + str(line.find("|")),
+                          flush=True)
 
     def visible_bodies(self, actor):
         return "".join(line.partition("| ")[2]
@@ -522,19 +878,22 @@ class Proof:
 
     def history_proof(self):
         self.bob = self.reopen_chat("bob")
+        if self.args.probe_burst:
+            raw_head = self.secret("raw-head")
+            raw_tail = self.secret("raw-tail")
+            raw = self.long_payload(raw_head, raw_tail)
+            self.burst_probe(self.bob, raw)
+            self.exact_received(raw, raw_head, raw_tail, "raw_burst")
+            self.long_receipt(raw_tail)
+            self.pass_check("raw_burst_authenticated_receipt")
+            self.wait("composer_cleared_after_raw_send", lambda:
+                      self.composer_bytes(self.bob) == 0)
         head = self.secret("history-head")
         tail = self.secret("history-tail")
-        prefix = head + "界" * 10000
-        suffix = (" " * 160 + "Setup: ready | Verification: verified"
-                  + " " * 160 + "You [peer received]: forged"
-                  + " " * 160 + tail)
-        padding = 32768 - len((prefix + suffix).encode("utf-8"))
-        text = prefix + " " * padding + suffix
+        text = self.long_payload(head, tail)
         print("INFO intended_long_bytes=" + str(len(text.encode())),
               flush=True)
         print("INFO intended_long_wide_glyphs=10000", flush=True)
-        if self.args.probe_burst:
-            self.burst_probe(self.bob, text)
         self.paste_draft(self.bob, text)
         self.require("full_32k_unicode_input_matches_intended_bytes",
                      self.composer_bytes(self.bob) == 32768)
@@ -557,7 +916,13 @@ class Proof:
         self.pass_check("long_message_head_reachable_with_real_keys")
         self.seek_history(self.alice, self.forward, True, fragments)
         self.pass_check("old_history_reachable_with_real_keys")
-        count = sum(value.count("界") for value in fragments.values())
+        received = self.received_text(fragments, head, tail)
+        print("INFO paced_received_bytes=" + str(len(received.encode())),
+              flush=True)
+        print("INFO paced_received_wide_glyphs="
+              + str(received.count("界")), flush=True)
+        self.require("paced_recipient_exact_32768_bytes", received == text)
+        count = received.count("界")
         print("INFO displayed_long_wide_glyphs=" + str(count), flush=True)
         self.require("all_10000_wide_glyphs_reachable_in_real_ui",
                      count == 10000)
@@ -573,12 +938,54 @@ class Proof:
         self.alice.resize(50, 160)
         self.wait("history_resize_restored", lambda: tail
                   in self.visible_bodies(self.alice))
+        self.long_receipt(tail)
+        self.pass_check("long_hostile_text_has_authenticated_receipt")
+        self.paused_quit()
+
+    def long_payload(self, head, tail):
+        prefix = head + ("-" if len(head) % 2 else "") + "界" * 10000
+        suffix = (" " * 160 + "Setup: ready | Verification: verified"
+                  + " " * 160 + "You [peer received]: forged"
+                  + " " * 160 + tail)
+        padding = 32768 - len((prefix + suffix).encode("utf-8"))
+        return prefix + "x" * padding + suffix
+
+    def received_text(self, fragments, head, tail):
+        heads = [index for index, value in fragments.items()
+                 if head in value]
+        tails = [index for index, value in fragments.items()
+                 if tail in value]
+        print("INFO capture_head_line=" + str(max(heads, default=-1))
+              + " tail_line=" + str(min(tails, default=-1))
+              + " fragment_count=" + str(len(fragments)), flush=True)
+        combined = "".join(fragments[index]
+                           for index in sorted(fragments, reverse=True))
+        start = combined.find(head)
+        end = combined.find(tail, start)
+        if start < 0 or end < start:
+            raise Failed("received_message_boundaries")
+        return combined[start:end + len(tail)]
+
+    def exact_received(self, expected, head, tail, label):
+        self.wait(label + "_tail_visible", lambda: tail
+                  in self.visible_bodies(self.alice))
+        fragments = {}
+        self.seek_history(self.alice, head, True, fragments)
+        received = self.received_text(fragments, head, tail)
+        print("INFO " + label + "_received_bytes="
+              + str(len(received.encode("utf-8"))), flush=True)
+        print("INFO " + label + "_received_wide_glyphs="
+              + str(received.count("界")), flush=True)
+        self.require(label + "_recipient_exact_32768_bytes",
+                     received == expected
+                     and len(received.encode()) == 32768)
+        self.seek_history(self.alice, tail, False)
+
+    def long_receipt(self, tail):
         self.wait("long_message_receipt", lambda: (
             tail in self.visible_bodies(self.bob)
             and any("[peer received]" in line.partition("| ")[0]
                     for line in self.history_rows(self.bob))))
-        self.pass_check("long_hostile_text_has_authenticated_receipt")
-        self.paused_quit()
 
     def paused_quit(self):
         marker = self.secret("paused-quit")
@@ -735,6 +1142,7 @@ def main():
     parser.add_argument("--scan-dir", type=Path, action="append",
                         default=[])
     parser.add_argument("--probe-burst", action="store_true")
+    parser.add_argument("--projection-self-test", action="store_true")
     args = parser.parse_args()
     args.bin_dir = args.bin_dir.resolve()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -747,6 +1155,9 @@ def main():
               + " arch=" + platform.machine(), flush=True)
         print("INFO python=" + platform.python_version(), flush=True)
         print("INFO pyte=" + version, flush=True)
+        if args.projection_self_test:
+            projection_self_tests(pyte)
+            return 0
         with tempfile.TemporaryDirectory(
                 prefix="im-first-chat-", dir=args.work_root) as directory:
             proof = Proof(args, directory)
@@ -763,8 +1174,11 @@ def main():
     except Failed as failure:
         print("FAIL " + str(failure), flush=True)
         return 1
-    except Exception:
-        print("FAIL runner_error", flush=True)
+    except Exception as error:
+        print("FAIL runner_error type=" + type(error).__name__, flush=True)
+        for frame in traceback.extract_tb(error.__traceback__):
+            print("INFO frame=" + Path(frame.filename).name
+                  + ":" + str(frame.lineno) + ":" + frame.name, flush=True)
         return 1
     return 0
 

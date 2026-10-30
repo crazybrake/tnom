@@ -134,12 +134,14 @@ the optional terminal proof runner needs Python 3 and its pinned packages:
 ```sh
 python3 -m venv .cache/pty-venv
 .cache/pty-venv/bin/pip install -r scripts/requirements-pty.txt
-.cache/pty-venv/bin/python scripts/prove_first_chat.py
+.cache/pty-venv/bin/python scripts/prove_first_chat.py --probe-burst
 ```
 
 the runner starts a real server and two ncurses clients in separate PTYs.
 its report contains named checks, without raw terminal captures or
 generated secrets. a complete run must end with `PASS first_chat_complete`.
+the burst option also compares the complete raw-paste message at the
+recipient. `--projection-self-test` runs seven terminal-model checks.
 
 ## usage
 
@@ -275,6 +277,7 @@ repository instructions for checks and commit messages.
 - [client evidence](docs/evidence/client.md)
 - [terminal and platform evidence](docs/evidence/03-first-chat.md)
 - [independent review and fixes](docs/evidence/review.md)
+- [execution decisions and limits](docs/evidence/decisions.md)
 - [OpenMLS]
 - [SQLCipher]
 - [rusqlite]

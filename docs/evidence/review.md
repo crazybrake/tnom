@@ -110,6 +110,16 @@ budget. enabling TCP_NODELAY on both TLS sockets reduced measured RPCs
 to 0-1 ms and later frame reads to 124-126 ms. the native and Linux network
 suites then passed with all deadline and idle limits unchanged.
 
+the expanded test exposed driver defects too. a single intake-counter
+sample was not evidence of the accepted message size. the final proof
+submits raw and paced text separately and compares all 32768 bytes at
+the recipient. pyte 0.8.2 also lacked CSI-S/CSI-T scrolling and mishandled
+wide-cell overwrites. tested terminal-model repairs preserve real output
+characters, scrolling margins, and cursor position. the driver waits for
+output to settle before copying a page. seven standalone projection
+checks and strict full-message equality guard these repairs; the driver
+does not invent missing message data or read the client's database.
+
 ## links and references
 
 - [approved design][design]

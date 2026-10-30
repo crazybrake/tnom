@@ -18,9 +18,10 @@ TLS have executable tests and recorded evidence.
 
 the terminal client now supports invitations, bidirectional text, durable
 history and drafts, delivery receipts, and local identity verification.
-the native workspace passes 119 tests after the independent review fixes.
-final macOS and Linux process checks are in progress. this PoC is not
-ready for production use.
+macOS and Linux each pass 119 Rust tests and 81 real terminal-process
+checks after the independent review fixes. the proof covers complete
+32768-byte raw and paced messages, verification, restart, and recovery.
+this PoC is not ready for production use.
 
 ## components and dependencies
 

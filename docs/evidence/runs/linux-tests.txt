@@ -1,0 +1,272 @@
+product_commit: ed9709f1e7c026504df5f198602619eb5e32d093
+exit_code: 0
+
+   Compiling im-net v0.1.0 (/src/crates/im-net)
+   Compiling im-server v0.1.0 (/src/crates/im-server)
+   Compiling im-tui v0.1.0 (/src/crates/im-tui)
+   Compiling im-evidence v0.1.0 (/src/crates/im-evidence)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.36s
+     Running unittests src/lib.rs (/target/debug/deps/im_core-b9348dd189007f98)
+
+running 11 tests
+test chat_crypto::tests::authenticated_update_proposal_blocks_key_change ... ok
+test chat_crypto::tests::bounded_out_of_order_messages_remain_decryptable ... ok
+test chat_crypto::tests::future_epoch_is_pending_until_authenticated_commit ... ok
+test chat_crypto::tests::joining_three_member_roster_is_rejected_and_keys_roll_back ... ok
+test chat_crypto::tests::modified_rotation_never_creates_a_key_change ... ok
+test chat_crypto::tests::noncreator_cannot_commit_normal_updates ... ok
+test chat_crypto::tests::normal_creator_update_advances_epoch_and_allows_text ... ok
+test chat_crypto::tests::real_groups_reopen_and_exchange_authenticated_text ... ok
+test chat_crypto::tests::real_signed_key_rotation_is_blocked_before_merge ... ok
+test vault::tests::key_setup_never_exposes_raw_key_in_sql_trace ... ok
+test chat_crypto::tests::storage_failure_never_becomes_a_discardable_packet ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.19s
+
+     Running tests/foundation.rs (/target/debug/deps/foundation-718b91b2d3c20a8a)
+
+running 13 tests
+test actual_mls_groups_reload_and_decrypt_after_reopen ... ok
+test crash_after_commit_recovers_mls_and_app ... ok
+test crash_after_mls_only_restores_old_state ... ok
+test crash_child ... ignored
+test crash_before_commit_restores_old_mls_and_application_state ... ok
+test encrypted_profile_reopens_and_rejects_wrong_password ... ok
+test identity_survives_encrypted_profile_restart ... ok
+test live_profile_and_journal_hide_plaintext_markers ... ok
+test malformed_wrapper_is_rejected_before_key_derivation ... ok
+test private_profile_outputs_reject_symbolic_links ... ok
+test transaction_rolls_back_application_records ... ok
+test verification_matches_independent_vector_and_key_pair ... ok
+test real_mls_rollback_reloads_a_working_ratchet ... ok
+
+test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 35.63s
+
+     Running tests/invites.rs (/target/debug/deps/invites-fe615fc6e70af12e)
+
+running 11 tests
+test basic_credential_identity_must_match_signature_key ... ok
+test changing_any_signed_region_or_signature_is_rejected ... ok
+test expiry_ranges_and_future_skew_are_enforced ... ok
+test endpoint_and_key_package_bounds_are_checked ... ok
+test noncanonical_base64_unused_bits_are_rejected ... ok
+test invitation_cannot_outlive_real_key_package ... ok
+test trailing_bytes_truncation_padding_and_non_ascii_fail ... ok
+test real_persisted_package_roundtrips_exact_signed_binary ... ok
+test valid_signature_cannot_bind_another_identity_key_package ... ok
+test valid_outer_signature_does_not_hide_invalid_key_package_signature ... ok
+test wrong_suite_and_key_package_trailing_data_are_rejected ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.25s
+
+     Running unittests src/lib.rs (/target/debug/deps/im_evidence-507d2eadf8407207)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/direct_chat.rs (/target/debug/deps/direct_chat-a90dd686a8ea5794)
+
+running 15 tests
+test a_consumed_invitation_cannot_add_a_second_identity ... ok
+test direct_chat_delivers_verifies_and_reopens_real_encrypted_profiles ... ok
+test expired_route_rejects_new_sends_and_preserves_draft ... ok
+test duplicate_authenticated_message_resends_the_original_receipt ... ok
+test failed_receive_does_not_ack_or_emit_receipt ... ok
+test failed_send_discards_mutated_ratchet_and_preserves_draft ... ok
+test invitation_grant_can_be_revoked_using_persisted_owner_data ... ok
+test lost_put_response_retries_exact_durable_ciphertext ... ok
+test one_offline_turn_does_not_retry_every_queued_message ... ok
+test only_authenticated_rotation_blocks_and_block_survives_restart ... ok
+test pending_epoch_batch_does_not_hide_the_required_commit ... ok
+test replayed_setup_and_text_do_not_duplicate_state ... ok
+test server_acceptance_is_not_an_authenticated_peer_receipt ... ok
+test revoked_route_is_visible_persistent_and_stops_new_sends ... ok
+test text_before_acceptance_survives_pending_and_restart ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 86.78s
+
+     Running tests/tls_chat.rs (/target/debug/deps/tls_chat-bc7eeb869eeee1d8)
+
+running 1 test
+test real_tls_chat_receipts_and_all_profiles_survive_service_restart ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.56s
+
+     Running unittests src/lib.rs (/target/debug/deps/im_net-501bb8608108daeb)
+
+running 6 tests
+test tls::tests::fragmented_handshake_cannot_renew_server_budget ... ok
+test tls::tests::fragmented_request_cannot_renew_server_frame_budget ... ok
+test tls::tests::fragmented_server_hello_cannot_renew_client_deadline ... ok
+test tls::tests::fragmented_response_obeys_outer_request_deadline ... ok
+test tls::tests::new_frames_reset_budget_without_capping_connection_lifetime ... ok
+test tls::tests::write_and_flush_obey_deadline_under_real_tcp_backpressure ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests/tls.rs (/target/debug/deps/tls-ae11e99c6931fb4d)
+
+running 13 tests
+test frame_length_is_rejected_before_waiting_for_body ... ok
+test fetched_oversized_envelope_is_rejected ... ok
+test malformed_endpoints_are_rejected_without_connecting ... ok
+test mismatched_response_id_is_rejected ... ok
+test hostname_endpoints_use_bounded_resolution_and_pinned_tls ... ok
+test oversized_fetch_batch_is_rejected ... ok
+test reply_kind_must_match_requested_operation ... ok
+test server_adapter_performs_real_tls_exchange ... ok
+test tls_rejects_invalid_handshake_signature_with_correct_pin ... ok
+test unsupported_response_version_is_rejected ... ok
+test wire_error_retains_typed_service_code ... ok
+test wrong_certificate_pin_rejects_handshake ... ok
+test pinned_tls_roundtrip_and_incremented_ids ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (/target/debug/deps/im_server-60c5735f630fbff0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/target/debug/deps/im_server-29950abd7e55fa68)
+
+running 1 test
+test tests::connection_limit_releases_a_slot_after_disconnect ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/queue.rs (/target/debug/deps/queue-3f3d356797ed35dd)
+
+running 17 tests
+test creates_distinct_queues_and_scoped_capabilities ... ok
+test encrypted_store_persists_only_hashes_of_capabilities ... ok
+test enrollment_quota_and_rotation_are_persistent ... ok
+test enrollment_rotation_applies_to_already_open_service ... ok
+test fetch_budget_allows_progress_for_large_envelopes ... ok
+test expiry_cleanup_is_bounded_and_auth_failure_does_no_cleanup ... ok
+test invalid_version_and_limits_do_not_mutate_queue ... ok
+test grant_expiry_is_checked_on_creation_and_put ... ok
+test no_enrollment_hash_fails_closed ... ok
+test paged_fetch_can_pass_pending_entries_without_acknowledging_them ... ok
+test pending_count_quota_bounds_small_envelopes ... ok
+test pending_byte_quota_recovers_after_ack ... ok
+test put_retry_conflict_and_ack_tombstone_are_durable ... ok
+test reopening_preserves_queue_grants_payload_and_ack_hash ... ok
+test revoked_grant_cannot_put_and_other_grants_keep_working ... ok
+test write_grants_cannot_cross_queue_scope ... ok
+test writer_and_enrollment_cannot_read_ack_or_manage ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.49s
+
+     Running tests/server_process.rs (/target/debug/deps/server_process-141750b765b30056)
+
+running 3 tests
+test help_explains_required_operator_options ... ok
+test first_creation_requires_explicit_setup_without_secret_prompt ... ok
+test invalid_arguments_never_echo_supplied_secret_text ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/target/debug/deps/im_tui-6f627634017fb0d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/target/debug/deps/im_tui-813d069549957d7f)
+
+running 9 tests
+test ui::tests::confirmation_uses_the_code_that_was_displayed ... ok
+test ui::tests::changed_identity_blocks_send_and_keeps_draft ... ok
+test ui::tests::new_messages_do_not_move_a_scrolled_history_view ... ok
+test ui::tests::history_keys_scroll_without_changing_the_unicode_draft ... ok
+test ui::tests::ordinary_conversation_text_can_start_with_v ... ok
+test ui::tests::send_persists_draft_before_send_can_clear_it ... ok
+test ui::tests::typing_coalesces_the_latest_unicode_draft ... ok
+test worker::tests::permanent_service_failure_is_not_an_offline_connection ... ok
+test worker::tests::quota_action_reports_quota_instead_of_reconnection_advice ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (/target/debug/deps/cli-35d2c0431b1745cb)
+
+running 3 tests
+test help_runs_without_opening_a_terminal ... ok
+test passwords_cannot_be_supplied_as_arguments ... ok
+test unknown_arguments_are_rejected_without_echoing_secrets ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/view.rs (/target/debug/deps/view-f2af070cd6f5b977)
+
+running 11 tests
+test backspace_keeps_unicode_valid ... ok
+test a_small_terminal_cannot_confirm_a_partly_hidden_identity_code ... ok
+test every_wrapped_peer_line_keeps_an_immutable_origin_gutter ... ok
+test history_viewport_memory_stays_bounded_for_large_terminals ... ok
+test clipped_long_peer_tail_cannot_hide_its_origin ... ok
+test maximum_unicode_draft_tail_stays_responsive_and_in_bounds ... ok
+test remote_controls_cannot_create_fake_status_lines ... ok
+test tiny_terminal_wrap_is_bounded_and_does_not_panic ... ok
+test unicode_paragraph_and_direction_controls_cannot_escape_the_gutter ... ok
+test unicode_wrap_uses_terminal_columns_without_losing_text ... ok
+test scrolling_reaches_old_history_and_every_part_of_long_text ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (/target/debug/deps/im_wire-782d82c76f0f82d5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/frames.rs (/target/debug/deps/frames-38162968e5cb9820)
+
+running 6 tests
+test a_framed_request_roundtrip_preserves_id_and_operation ... ok
+test fixed_credentials_reject_wrong_size_and_noncanonical_base64 ... ok
+test private_credentials_are_redacted_from_debug_output ... ok
+test reject_oversized_frame_before_reading_its_body ... ok
+test strict_request_schema_rejects_duplicate_and_unknown_fields ... ok
+test ciphertext_limits_apply_before_allocating_decoded_data ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests im_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests im_evidence
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests im_net
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests im_server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests im_tui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests im_wire
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

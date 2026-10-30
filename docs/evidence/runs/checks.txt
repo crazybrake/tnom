@@ -1,0 +1,12 @@
+cargo fmt --all --check: exit0
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings:
+exit0
+    Blocking waiting for file lock on build directory
+    Checking im-net v0.1.0 (/Users/fam/src/im/crates/im-net)
+    Checking im-server v0.1.0 (/Users/fam/src/im/crates/im-server)
+    Checking im-tui v0.1.0 (/Users/fam/src/im/crates/im-tui)
+    Checking im-evidence v0.1.0 (/Users/fam/src/im/crates/im-evidence)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.18s
+
+Markdown lint, local links,75-column and comment limits: passed
+Python compile: exit0

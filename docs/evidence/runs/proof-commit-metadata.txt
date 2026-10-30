@@ -1,0 +1,4 @@
+INFO commit=0fd1f0b26b88281a79b847ac83f73d5f441ca6f6
+PASS committed_driver_matches
+INFO driver_sha256=8e1c0e16d14dc9cfbbf916015c14715d1f2d6d9428cd117996046416c722d3fb
+PASS rust_tree_unchanged_since_verified_ed9709f

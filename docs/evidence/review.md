@@ -12,9 +12,10 @@ its verdict was not ready to merge. the reviewer independently reproduced
 the setup-order message loss using production libraries. it did not claim
 to rerun the complete workspace or either complete platform proof.
 
-the fixes below have focused regression evidence. the integrated suite
-and both post-fix terminal proofs remain completion gates. there is one
-coordinated fix pass, followed by tests, not a second independent review.
+the fixes below have focused regression evidence and passing integrated
+results: 119 Rust tests and 81 real process checks on each platform.
+there is one coordinated fix pass followed by tests, without a second
+independent review of the fixes. no Important finding remains open.
 
 ## important findings and fixes
 

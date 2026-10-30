@@ -1,0 +1,8 @@
+INFO system=Linux 6.8.0-90-generic aarch64
+INFO rust=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+INFO ncursesw=6.4.20221231
+INFO swap_entries=0
+INFO swap_size_kib=0
+INFO swap_used_kib=0
+INFO distro=Debian GNU/Linux 12 (bookworm)
+INFO linkage=libncursesw.so.6 => /lib/aarch64-linux-gnu/libncursesw.so.6 (0x0000faa304250000)

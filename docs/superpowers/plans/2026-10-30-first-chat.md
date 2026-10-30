@@ -145,23 +145,23 @@ trait. produce `Client::create_invitation() -> Result<String>`,
 `Client::verify(chat: ChatId, snapshot: &str) -> Result<()>`.
 produce immutable UI snapshots without private signing or read keys.
 
-- [ ] write failing tests for modified invitation bytes, wrong credential
+- [x] write failing tests for modified invitation bytes, wrong credential
   bindings, and importing a second identity through a used invitation.
-- [ ] implement the canonical signed invitation and transactional
+- [x] implement the canonical signed invitation and transactional
   KeyPackage lifecycle from the protocol contract.
-- [ ] implement Welcome plus encrypted setup control data, one-time
+- [x] implement Welcome plus encrypted setup control data, one-time
   consumption, return credentials, and authenticated setup acceptance.
-- [ ] write a replay test: import and deliver setup twice, restart both
+- [x] write a replay test: import and deliver setup twice, restart both
   profiles, and assert one chat with the original verification binding.
-- [ ] implement send, receive, durable outbox, deduplication, draft
+- [x] implement send, receive, durable outbox, deduplication, draft
   storage,
   setup progress, receipts, and server-accepted versus peer-received
 states.
-- [ ] add stale-display verification and key-replacement tests. invalid
+- [x] add stale-display verification and key-replacement tests. invalid
   packets must neither set verified nor permanently block a pinned contact.
-- [ ] add basic real-service bidirectional text, restart/history, replay,
+- [x] add basic real-service bidirectional text, restart/history, replay,
   malformed ciphertext, and grant-revocation tests.
-- [ ] run the direct-chat tests and the whole suite. commit the core slice.
+- [x] run the direct-chat tests and the whole suite. commit the core slice.
 
 full group UI and the larger delivery fault campaign remain later steps.
 this does not permit weakening atomic writes or authentication here.
@@ -181,23 +181,23 @@ selection and scrolling, `v` for verification, Escape for back, and `q`
 to quit from the list. text-entry views treat letters as input, not global
 shortcuts. verification confirmation uses the displayed snapshot.
 
-- [ ] write a failing PTY scenario that starts an actual server and two
+- [x] write a failing PTY scenario that starts an actual server and two
   actual TUI binaries, initializes profiles, shares an invitation in
   memory, selects the chat, and exchanges messages in both directions.
-- [ ] implement actual ncurses setup/unlock, list, import/export view,
+- [x] implement actual ncurses setup/unlock, list, import/export view,
   conversation, composition, verification, resize, and safe exit.
-- [ ] keep network polling and password derivation off the UI thread.
+- [x] keep network polling and password derivation off the UI thread.
   sanitize remote control characters and keep status outside message text.
-- [ ] extend PTY evidence to compare both real verification codes and
+- [x] extend PTY evidence to compare both real verification codes and
   confirm through UI keys. restart both clients and prove saved history,
   verification, and one visible copy of each received message.
-- [ ] add a hostile-text UI test that cannot forge a verified status line.
+- [x] add a hostile-text UI test that cannot forge a verified status line.
   validate UTF-8 text, a narrow terminal, and a resize while composing.
-- [ ] run `cargo fmt --check`, `cargo test`, and the PTY runner natively.
+- [x] run `cargo fmt --check`, `cargo test`, and the PTY runner natively.
   build and repeat the suite and actual PTY flow inside local Linux.
-- [ ] scan generated client and server files for independent plaintext
+- [x] scan generated client and server files for independent plaintext
   markers and inspect actual allowed service fields in memory.
-- [ ] record sanitized results, native ncurses linkage, platform versions,
+- [x] record sanitized results, native ncurses linkage, platform versions,
   and limits. commit the working direct-chat PoC and evidence.
 
 ## final review and completion audit

@@ -220,9 +220,9 @@ snapshot differs, reject that confirmation and show the current value.
 verification on one device is a local action, not a server-authorized
 property. ordinary MLS epoch updates do not change this identity code.
 
-the sending-before-comparison and identity-change rules remain the
-proposed owner-review choices in the design. this format does not turn
-an unanswered policy question into approval.
+the owner-approved M0 policy permits sending before comparison while
+clearly showing unverified status. an authenticated identity replacement
+blocks the old chat and requires a new invitation and comparison.
 
 ## group state contract
 

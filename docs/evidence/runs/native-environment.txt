@@ -1,0 +1,8 @@
+INFO system=Darwin 25.6.0 arm64
+INFO rust=rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)
+INFO linkage=/usr/lib/libncurses.5.4.dylib
+INFO FileVault=On
+INFO swap_total_mib=2048.00
+INFO swap_used_mib=884.88
+INFO swap_free_mib=1163.12
+INFO swap_encrypted=true

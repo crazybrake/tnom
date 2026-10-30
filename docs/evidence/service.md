@@ -2,13 +2,13 @@
 
 ## result
 
-the integrated native workspace passes 51 behavioral tests and one
+at service commit `ffdab50`, the native workspace passed 51 tests and one
 explicit child helper remains ignored at top level. that helper is run
 by the foundation crash tests. formatting and clippy with denied warnings
 also pass.
 
-these checks prove the queue and TLS building blocks. they do not yet
-prove a conversation through two terminal clients; that remains required.
+these checks prove the queue and TLS building blocks. the later complete
+chat and platform results are recorded in the terminal evidence report.
 
 ## commands and environment
 
@@ -21,7 +21,8 @@ cargo clippy --offline --workspace --all-targets -- -D warnings
 
 the real localhost TLS tests needed execution outside the sandbox's
 socket restriction. the test endpoints bound loopback only. the run used
-Darwin arm64 and Rust 1.99.1; Linux runtime proof is still pending.
+Darwin arm64 and Rust 1.99.1. Linux runtime proof was pending at that
+stage; the final terminal report records the later passing Linux runs.
 
 ## protocol checks
 
@@ -74,8 +75,8 @@ the controlling terminal on explicit `--setup`. routine output contains
 only the public certificate pin and selected listening address. TLS
 private DER remains in the encrypted server vault; no PEM export exists.
 
-full operator startup, restart, and client setup must still be driven by
-the independent-process terminal evidence runner.
+full operator startup, restart, and client setup are driven by the later
+independent-process terminal evidence runner.
 
 ## links and references
 
@@ -85,3 +86,4 @@ the independent-process terminal evidence runner.
 - [TLS tests](../../crates/im-net/tests/tls.rs)
 - [queue tests](../../crates/im-server/tests/queue.rs)
 - [operator tests](../../crates/im-server/tests/server_process.rs)
+- [later terminal evidence](03-first-chat.md)

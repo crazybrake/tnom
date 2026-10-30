@@ -6,10 +6,10 @@ the native macOS foundation passes 13 behavioral tests: one key-trace test
 and 12 foundation tests. the suite includes three parent-driven SIGKILL
 scenarios, real OpenMLS groups, and actual
 SQLCipher files. the ignored `crash_child` entry is a child-process helper
-that both crash tests launch explicitly; it is not a skipped requirement.
+that the crash tests launch explicitly; it is not a skipped requirement.
 
-Linux runtime and terminal evidence remain part of the final chat step.
-this document does not claim those later checks have already passed.
+Linux runtime and terminal evidence are recorded in the final chat report.
+this document covers the native storage foundation at its own stage.
 
 ## native commands
 
@@ -147,6 +147,7 @@ swap; application marker scans do not replace deployment requirements.
 - [foundation tests](../../crates/im-core/tests/foundation.rs)
 - [real MLS fixtures](../../crates/im-core/tests/common/mod.rs)
 - [vault implementation](../../crates/im-core/src/vault.rs)
+- [final platform and terminal evidence](03-first-chat.md)
 
 [design]: ../superpowers/specs/2026-10-30-first-chat-design.md
 [plan]: ../superpowers/plans/2026-10-30-first-chat.md

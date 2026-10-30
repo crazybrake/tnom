@@ -4,7 +4,7 @@
 
 the owner explicitly approved M0 on 2026-10-30. the design, independent
 builder check, and self-reviewed implementation plan are complete.
-executable evidence remains the next work item.
+executable evidence is recorded in the implementation reports below.
 
 the first implementation task now has native executable foundation
 evidence. the owner installed Rust separately during this work.
@@ -93,20 +93,23 @@ SQLCipher's design documents encrypted database and journal pages, and
 the need to disable other file-based temporary stores. application and
 MLS atomicity is an experiment to run, not a conclusion from those docs.
 
-## pending evidence
+## implementation evidence
 
-- draft protocol and storage contracts now define exact invitation and
+- the reviewed protocol and storage contracts define exact invitation and
   wrapper bytes, queue rights, setup acceptance, receipts, verification
-  snapshots, and transaction boundaries. these remain unimplemented.
+  snapshots, and transaction boundaries. the implementation and its
+  regressions are recorded in the client evidence.
 - the supporting STRIDE analysis maps threats to required behavioral
-  proofs. its named tests do not exist yet and are not passing evidence.
+  proofs. use the evidence reports and executable tests for actual results,
+  rather than treating a threat-model requirement as passing evidence.
 - owner approval is recorded above; it no longer blocks implementation.
 - the self-reviewed implementation plan defines task interfaces, owned
   files, behavioral tests, completion checks, and the final code review.
-- executable protocol, server, and terminal proofs.
+- executable protocol, server, client, and terminal proofs have separate
+  evidence reports linked below.
 
-the native foundation is recorded in the storage evidence below. service
-and terminal proofs remain pending.
+the foundation is recorded in the storage evidence below. the terminal
+report tracks the final cross-platform completion status.
 
 ## links and references
 
@@ -116,6 +119,9 @@ and terminal proofs remain pending.
 - [protocol contract](../protocol.md)
 - [storage contract](../storage.md)
 - [native storage evidence](02-storage.md)
+- [service evidence](service.md)
+- [client evidence](client.md)
+- [terminal evidence](03-first-chat.md)
 - [project](../../PROJECT.md)
 - [published SQLite provider source][sqlite-provider-source]
 - [SQLCipher design](https://www.zetetic.net/sqlcipher/design/)

@@ -1,0 +1,11 @@
+native_exit_code: 0
+INFO platform=Darwin arch=arm64
+INFO python=3.14.6
+INFO pyte=0.8.2
+PASS projection_self_tests checks=7
+
+linux_exit_code: 0
+INFO platform=Linux arch=aarch64
+INFO python=3.11.2
+INFO pyte=0.8.2
+PASS projection_self_tests checks=7

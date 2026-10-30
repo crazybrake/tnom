@@ -124,3 +124,4 @@ swap, dumps, terminal recording, power failure, or hostile old backups.
 - [foundation evidence](02-storage.md)
 - [service evidence](service.md)
 - [independent review and fixes](review.md)
+- [complete terminal and platform proof](03-first-chat.md)

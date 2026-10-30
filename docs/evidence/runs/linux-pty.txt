@@ -1,0 +1,136 @@
+proof_commit: 0fd1f0b26b88281a79b847ac83f73d5f441ca6f6
+exit_code: 0
+
+INFO platform=Linux arch=aarch64
+INFO python=3.11.2
+INFO pyte=0.8.2
+PASS native_binaries_available
+PASS public_listener_fields
+PASS explicit_setup_enrollment
+PASS server_password_not_echoed
+PASS alice_native_chat_list
+PASS alice_password_not_echoed
+PASS alice_enrollment_not_echoed
+PASS bob_native_chat_list
+PASS bob_password_not_echoed
+PASS bob_enrollment_not_echoed
+PASS complete_invitation_from_ui
+PASS initial_identity_unverified
+PASS server_accepted_before_peer_received
+PASS bidirectional_russian_utf8_and_receipts
+PASS full_real_identity_code
+PASS full_real_identity_code
+PASS both_real_codes_match
+PASS real_resize_preserves_unconfirmed_snapshot
+PASS both_ui_confirmations_verified
+PASS real_resize_preserves_composed_unicode_draft
+PASS normal_client_exit
+PASS normal_client_exit
+PASS plaintext_absent_after_normal_client_exit
+INFO encrypted_files_scanned=176
+PASS public_listener_fields
+PASS stable_certificate_pin
+PASS stable_listening_port
+PASS ordinary_start_has_no_enrollment
+PASS server_password_not_echoed
+PASS alice_native_chat_list
+PASS alice_password_not_echoed
+PASS history_present_once
+PASS history_present_once
+PASS verified_status_restored
+PASS bob_native_chat_list
+PASS bob_password_not_echoed
+PASS history_present_once
+PASS history_present_once
+PASS verified_status_restored
+PASS encrypted_draft_restored
+PASS full_real_identity_code
+PASS identity_code_stable_after_restart
+PASS history_present_once
+PASS history_present_once
+PASS plaintext_absent_with_offline_clients
+INFO encrypted_files_scanned=180
+PASS public_listener_fields
+PASS stable_certificate_pin
+PASS stable_listening_port
+PASS ordinary_start_has_no_enrollment
+PASS server_password_not_echoed
+PASS real_clients_reconnect_after_server_restart
+PASS normal_client_exit
+PASS plaintext_absent_after_abrupt_client_exit
+INFO encrypted_files_scanned=178
+PASS alice_native_chat_list
+PASS alice_password_not_echoed
+PASS history_present_once
+PASS history_present_once
+PASS verified_status_restored
+PASS history_present_once
+PASS history_present_once
+PASS reconnected_history_once
+PASS draft_survives_abrupt_exit
+PASS bob_native_chat_list
+PASS bob_password_not_echoed
+PASS history_present_once
+PASS history_present_once
+PASS verified_status_restored
+INFO raw_fast_bytes=32768
+INFO raw_fast_equal=1
+INFO raw_fast_termios_match=1
+INFO raw_fast_producer_blocked=1
+INFO raw_gated_bytes=32768
+INFO raw_gated_equal=1
+INFO raw_gated_termios_match=1
+INFO raw_gated_producer_blocked=1
+INFO ncurses_control_bytes=32768
+INFO ncurses_control_equal=1
+INFO ncurses_control_termios_match=1
+INFO ncurses_control_output_bytes=59
+INFO burst_counter_first=13724
+INFO burst_counter_max=32768
+INFO burst_counter_last=32768
+INFO burst_counter_changes=33
+INFO burst_intended_bytes=32768
+INFO burst_ui_bytes=32768
+INFO capture_offset=0 rows=39 peer_rows=39
+INFO capture_offset=39 rows=39 peer_rows=39
+INFO capture_offset=78 rows=39 peer_rows=39
+INFO capture_offset=117 rows=39 peer_rows=39
+INFO capture_offset=134 rows=39 peer_rows=38
+INFO capture_head_line=169 tail_line=0 fragment_count=172
+INFO raw_burst_received_bytes=32768
+INFO raw_burst_received_wide_glyphs=10000
+PASS raw_burst_recipient_exact_32768_bytes
+PASS raw_burst_authenticated_receipt
+INFO intended_long_bytes=32768
+INFO intended_long_wide_glyphs=10000
+PASS full_32k_unicode_input_matches_intended_bytes
+PASS wrapped_hostile_peer_gutter_on_every_line
+PASS peer_body_cannot_replace_runtime_status
+INFO capture_offset=0 rows=39 peer_rows=39
+INFO capture_offset=39 rows=39 peer_rows=39
+INFO capture_offset=78 rows=39 peer_rows=39
+INFO capture_offset=117 rows=39 peer_rows=39
+INFO capture_offset=156 rows=39 peer_rows=39
+PASS long_message_head_reachable_with_real_keys
+INFO capture_offset=156 rows=39 peer_rows=39
+INFO capture_offset=195 rows=39 peer_rows=39
+INFO capture_offset=234 rows=39 peer_rows=39
+INFO capture_offset=273 rows=39 peer_rows=39
+INFO capture_offset=304 rows=39 peer_rows=38
+PASS old_history_reachable_with_real_keys
+INFO capture_head_line=169 tail_line=0 fragment_count=342
+INFO paced_received_bytes=32768
+INFO paced_received_wide_glyphs=10000
+PASS paced_recipient_exact_32768_bytes
+INFO displayed_long_wide_glyphs=10000
+PASS all_10000_wide_glyphs_reachable_in_real_ui
+PASS long_message_tail_reachable_with_real_keys
+PASS unicode_history_resize_keeps_peer_gutter
+PASS long_hostile_text_has_authenticated_receipt
+PASS paused_service_quit_is_bounded
+PASS normal_client_exit
+PASS final_plaintext_markers_absent
+INFO encrypted_files_scanned=176
+PASS first_chat_complete checks=81
+PASS cleanup_plaintext_markers_absent
+INFO encrypted_files_scanned=176

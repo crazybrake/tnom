@@ -94,6 +94,9 @@ MLS atomicity is an experiment to run, not a conclusion from those docs.
 
 ## pending evidence
 
+- draft protocol and storage contracts now define exact invitation and
+  wrapper bytes, queue rights, setup acceptance, receipts, verification
+  snapshots, and transaction boundaries. these remain unimplemented.
 - the supporting STRIDE analysis maps threats to required behavioral
   proofs. its named tests do not exist yet and are not passing evidence.
 - owner approval of the proposed M0 design and first-chat defaults.
@@ -104,6 +107,8 @@ MLS atomicity is an experiment to run, not a conclusion from those docs.
 
 - [design][first-chat-design]
 - [threat model](../threat-model.md)
+- [protocol contract](../protocol.md)
+- [storage contract](../storage.md)
 - [project](../../PROJECT.md)
 - [published SQLite provider source][sqlite-provider-source]
 - [SQLCipher design](https://www.zetetic.net/sqlcipher/design/)

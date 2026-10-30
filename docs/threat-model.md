@@ -72,8 +72,9 @@ and sender authenticity in that case.
   context, exact parsing, version checks, and size limits.
 - evidence: `tampered_message_never_enters_history`,
   `changed_invitation_is_rejected`, and `bad_frame_is_bounded`.
-- evidence must assert unchanged durable state and no remote ACK on
-  failure, not merely an error return from a parser.
+- evidence must assert no accepted history, trusted identity change, or
+  success receipt on failure. an ACK that discards invalid transport data
+  is allowed only after a bounded rejection record is durable.
 
 ### t2: crash leaves MLS and history out of sync
 

@@ -10,6 +10,7 @@ existing accepted decisions in `PROJECT.md` and ADRs remain in force.
 new choices below are the assistant's proposals, not prior owner approval.
 no implementation starts until the owner approves the M0 design outcome.
 the supporting threat model maps trust boundaries to required evidence.
+the draft protocol and storage contracts fix formats and transitions.
 
 the review must settle these proposed defaults:
 
@@ -325,8 +326,8 @@ required message format. leave later plan steps separate and explicit.
 ## builder choices and open checks
 
 the implementation plan must specify exact Rust and dependency versions,
-key-wrapper and invitation formats, database schema, message state
-transitions, setup acknowledgements, and TUI keys before source code.
+SQL schemas and TUI keys, and use the protocol and storage contracts for
+key wrappers, invitation formats, transitions, and setup acknowledgements.
 minor module names and test utility layout remain builder choices.
 
 dependency compatibility is provisional until the foundation experiment.
@@ -336,6 +337,8 @@ encrypted storage or MLS to obtain a passing demo.
 ## links and references
 
 - [threat model](../../threat-model.md)
+- [protocol contract](../../protocol.md)
+- [storage contract](../../storage.md)
 - [project](../../../PROJECT.md)
 - [queue ADR](../../adr/0001-single-client-inbox.md)
 - [invitation ADR](../../adr/0002-one-time-contact-invitations.md)

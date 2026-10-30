@@ -532,6 +532,8 @@ loss or duplicate display.
 
 ## 13. links and references
 
+- [first chat design][first-chat-design]
+- [design evidence](docs/evidence/01-design.md)
 - [design handoff](docs/handoff.md)
 - [single incoming queue per client](docs/adr/0001-single-client-inbox.md)
 - [contact invitations](docs/adr/0002-one-time-contact-invitations.md)
@@ -540,3 +542,5 @@ loss or duplicate display.
 - [Signal safety numbers][signal-keys]
 
 [signal-keys]: https://support.signal.org/hc/en-us/articles/360007060632
+[first-chat-design]:
+  docs/superpowers/specs/2026-10-30-first-chat-design.md

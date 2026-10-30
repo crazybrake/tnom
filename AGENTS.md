@@ -2,6 +2,7 @@
 
 1. project language: English (Simplified Technical English)
 1. markdown docs see docs/rules/markdown.md
+1. coding style see docs/rules/code.md
 
 # git
 

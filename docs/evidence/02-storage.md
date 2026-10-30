@@ -2,8 +2,9 @@
 
 ## result and scope
 
-the native macOS foundation passes 11 behavioral tests. the suite includes
-two parent-driven SIGKILL scenarios, real OpenMLS groups, and actual
+the native macOS foundation passes 13 behavioral tests: one key-trace test
+and 12 foundation tests. the suite includes three parent-driven SIGKILL
+scenarios, real OpenMLS groups, and actual
 SQLCipher files. the ignored `crash_child` entry is a child-process helper
 that both crash tests launch explicitly; it is not a skipped requirement.
 
@@ -48,6 +49,9 @@ need network access to download that locked graph and a C build toolchain.
 - `real_mls_rollback_reloads_a_working_ratchet`: a failed operation that
   wrote MLS and application state is rolled back; the next operation
   reloads a group that the independent recipient can still decrypt.
+  exact in-memory digests of actual OpenMLS group rows must match the
+  pre-operation state after rollback and differ during the aborted write.
+  the receiving test group rejects skipped generations.
 - `live_profile_and_journal_hide_plaintext_markers`: the runtime reports
   SQLCipher and memory temporary storage. a small page cache forces a
   nonempty live WAL; marker scans cover the live transaction, committed
@@ -59,8 +63,14 @@ need network access to download that locked graph and a C build toolchain.
 - `crash_after_commit_recovers_mls_and_app`: a real child commits first,
   then is killed. both its application record and queued MLS ciphertext
   survive; the peer decrypts that ciphertext and the next new message.
+- `crash_after_mls_only_restores_old_state`: kill after real MLS writes
+  but before application records. the recovered MLS row digest exactly
+  matches its prior value and no application message appears.
+- `key_setup_never_exposes_raw_key_in_sql_trace`: a live SQL trace sees
+  ordinary schema SQL, but never the synthetic raw key. the regression
+  failed with PRAGMA key setup and passes with the SQLCipher C API.
 
-both crash scenarios scan the killed profile before recovery for the
+all crash scenarios scan the killed profile before recovery for the
 synthetic plaintext message and large padding markers. raw terminal
 captures, private keys, and passwords are not included in this report.
 
@@ -96,6 +106,26 @@ tests both pass with that platform handling.
   stub; the exact domain-separated full hash then passed.
 - identity restart initially failed with the missing-feature stub; the
   persisted real signer then passed.
+- the raw-key trace regression failed against the PRAGMA implementation,
+  proving an extra secret-bearing SQL statement existed. key setup now
+  passes only a zeroizing key buffer through SQLCipher's C API.
+- an intentional skipped-generation mutation made the strengthened
+  rollback test fail with a future-generation error. after restoring the
+  correct fixture, that test and the full suite passed. the transient
+  mutation was not retained in the source tree.
+
+## independent review
+
+a fresh reviewer independently ran the original 11 foundation tests and
+identified two important issues: a weak ratchet rollback assertion and
+an unwiped extra raw-key SQL string. the fixes above strengthen the proof
+and remove the secret SQL path. regression tests, exact state checks,
+the extra MLS-only crash checkpoint, and the green suite verify them.
+
+two minor observations are deferred: early validation of a missing
+application schema during unlock, and UTF-8 password enforcement at the
+vault's byte-oriented API boundary. later callers must still fail safely
+on corrupt state and accept password text through a UTF-8 UI.
 
 compiler errors while matching upstream APIs were not counted as
 behavioral RED evidence. full local logs remain in the git-ignored plan

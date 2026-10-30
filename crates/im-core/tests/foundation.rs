@@ -80,11 +80,14 @@ fn actual_mls_groups_reload_and_decrypt_after_reopen() -> Result<()> {
 fn real_mls_rollback_reloads_a_working_ratchet() -> Result<()> {
     let root = tempdir()?;
     let (mut alice, mut bob) = common::pair(root.path())?;
+    let before = alice.transaction(common::mls_snapshot)?;
     let aborted: Result<()> = alice.transaction(|conn| {
         common::send(conn, b"aborted synthetic message")?;
+        assert!(common::mls_snapshot(conn)? != before);
         bail!("injected failure after MLS and application writes")
     });
     assert!(aborted.is_err());
+    assert!(alice.transaction(common::mls_snapshot)? == before);
     assert!(alice.get::<String>("history")?.is_none());
     let ciphertext = alice.transaction(|conn| {
         common::send(conn, b"committed synthetic message")
@@ -151,7 +154,7 @@ fn malformed_wrapper_is_rejected_before_key_derivation() -> Result<()> {
     Ok(())
 }
 
-fn crash_scenario(after_commit: bool) -> Result<()> {
+fn crash_scenario(phase: u8) -> Result<()> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::process::ExitStatusExt,
@@ -161,7 +164,8 @@ fn crash_scenario(after_commit: bool) -> Result<()> {
         time::Duration,
     };
     let root = tempdir()?;
-    let (alice, bob) = common::pair(root.path())?;
+    let (mut alice, bob) = common::pair(root.path())?;
+    let before = alice.transaction(common::mls_snapshot)?;
     drop((alice, bob));
     let mut child = Command::new(std::env::current_exe()?)
         .args(["--exact", "crash_child", "--ignored", "--nocapture"])
@@ -169,7 +173,7 @@ fn crash_scenario(after_commit: bool) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let config = (root.path().join("a"), after_commit);
+    let config = (root.path().join("a"), phase);
     child
         .stdin
         .take()
@@ -197,6 +201,9 @@ fn crash_scenario(after_commit: bool) -> Result<()> {
     scan_profile(&root.path().join("a"), "synthetic crash padding")?;
     let mut alice = Vault::open(&root.path().join("a"), common::PASSWORD)?;
     let mut bob = Vault::open(&root.path().join("b"), common::PASSWORD)?;
+    let recovered = alice.transaction(common::mls_snapshot)?;
+    let after_commit = phase == 2;
+    assert!((recovered != before) == after_commit);
     let history = alice.get::<String>("history")?;
     assert_eq!(history.is_some(), after_commit);
     if after_commit {
@@ -218,12 +225,17 @@ fn crash_scenario(after_commit: bool) -> Result<()> {
 #[test]
 fn crash_before_commit_restores_old_mls_and_application_state(
 ) -> Result<()> {
-    crash_scenario(false)
+    crash_scenario(1)
 }
 
 #[test]
 fn crash_after_commit_recovers_mls_and_app() -> Result<()> {
-    crash_scenario(true)
+    crash_scenario(2)
+}
+
+#[test]
+fn crash_after_mls_only_restores_old_state() -> Result<()> {
+    crash_scenario(0)
 }
 
 #[test]
@@ -232,7 +244,7 @@ fn crash_child() -> Result<()> {
     use std::io::{Read, Write};
     let mut config = Vec::new();
     std::io::stdin().read_to_end(&mut config)?;
-    let (path, after): (std::path::PathBuf, bool) =
+    let (path, phase): (std::path::PathBuf, u8) =
         serde_json::from_slice(&config)?;
     let mut vault = Vault::open(&path, common::PASSWORD)?;
     let checkpoint = || -> ! {
@@ -244,13 +256,19 @@ fn crash_child() -> Result<()> {
     };
     vault.transaction(|conn| {
         conn.pragma_update(None, "cache_size", 2)?;
-        common::send(conn, b"crash synthetic payload")?;
+        let cipher =
+            common::encrypt_only(conn, b"crash synthetic payload")?;
+        if phase == 0 {
+            checkpoint();
+        }
+        record_put(conn, "outbox", &cipher)?;
+        record_put(conn, "history", &"crash synthetic payload")?;
         record_put(
             conn,
             "padding",
             &"synthetic crash padding".repeat(8192),
         )?;
-        if !after {
+        if phase == 1 {
             checkpoint();
         }
         Ok(())

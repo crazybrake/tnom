@@ -59,7 +59,11 @@ pub fn pair(root: &Path) -> Result<(Vault, Vault)> {
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(anyhow!("expected Welcome"));
         };
-        let config = MlsGroupJoinConfig::builder().build();
+        let config = MlsGroupJoinConfig::builder()
+            .sender_ratchet_configuration(SenderRatchetConfiguration::new(
+                0, 0,
+            ))
+            .build();
         ProcessedWelcome::new_from_welcome(&provider, &config, welcome)?
             .into_staged_welcome(&provider, None)?
             .into_group(&provider)?;
@@ -70,6 +74,13 @@ pub fn pair(root: &Path) -> Result<(Vault, Vault)> {
 }
 
 pub fn send(conn: &Connection, text: &[u8]) -> Result<Vec<u8>> {
+    let ciphertext = encrypt_only(conn, text)?;
+    record_put(conn, "outbox", &ciphertext)?;
+    record_put(conn, "history", &String::from_utf8_lossy(text))?;
+    Ok(ciphertext)
+}
+
+pub fn encrypt_only(conn: &Connection, text: &[u8]) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
     let signer = load_identity(conn)?;
     let id: Vec<u8> = record_get(conn, "group")?.unwrap();
@@ -78,9 +89,33 @@ pub fn send(conn: &Connection, text: &[u8]) -> Result<Vec<u8>> {
             .ok_or_else(|| anyhow!("group missing"))?;
     let ciphertext =
         group.create_message(&provider, &signer, text)?.to_bytes()?;
-    record_put(conn, "outbox", &ciphertext)?;
-    record_put(conn, "history", &String::from_utf8_lossy(text))?;
     Ok(ciphertext)
+}
+
+pub fn mls_snapshot(conn: &Connection) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    use zeroize::Zeroizing;
+    let mut query = conn.prepare(
+        "SELECT group_id, data_type, group_data FROM openmls_group_data
+         ORDER BY hex(group_id), data_type",
+    )?;
+    let rows = query.query_map([], |row| {
+        Ok((
+            row.get::<_, Vec<u8>>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
+    })?;
+    let mut hash = Sha256::new();
+    for row in rows {
+        let (id, kind, data) = row?;
+        let data = Zeroizing::new(data);
+        for bytes in [&id[..], kind.as_bytes(), &data[..]] {
+            hash.update((bytes.len() as u64).to_be_bytes());
+            hash.update(bytes);
+        }
+    }
+    Ok(hash.finalize().into())
 }
 
 pub fn receive(conn: &Connection, ciphertext: &[u8]) -> Result<Vec<u8>> {

@@ -52,9 +52,29 @@ fn keyed_connection(path: &Path, key: &[u8; 32]) -> Result<Connection> {
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let conn = Connection::open_with_flags(path, flags)?;
-    let hex_key = Zeroizing::new(hex::encode(key));
-    let raw = Zeroizing::new(format!("x'{}'", *hex_key));
-    conn.pragma_update(None, "key", &*raw)?;
+    apply_key(&conn, key)?;
+    configure_connection(conn)
+}
+
+fn apply_key(conn: &Connection, key: &[u8; 32]) -> Result<()> {
+    let mut raw = Zeroizing::new([0u8; 67]);
+    raw[..2].copy_from_slice(b"x'");
+    hex::encode_to_slice(key, &mut raw[2..66])?;
+    raw[66] = b'\'';
+    // Both pointers are valid for this synchronous SQLCipher call.
+    // SQL text never contains the borrowed key material.
+    let status = unsafe {
+        rusqlite::ffi::sqlite3_key(
+            conn.handle(),
+            raw.as_ptr().cast(),
+            raw.len() as i32,
+        )
+    };
+    ensure!(status == rusqlite::ffi::SQLITE_OK, "database key failed");
+    Ok(())
+}
+
+fn configure_connection(conn: Connection) -> Result<Connection> {
     let version: String =
         conn.pragma_query_value(None, "cipher_version", |row| row.get(0))?;
     ensure!(!version.is_empty(), "SQLCipher is required");
@@ -246,4 +266,39 @@ pub fn harden_process() -> Result<()> {
         bail!("cannot disable core dumps");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static KEY_IN_SQL: AtomicBool = AtomicBool::new(false);
+    static SQL_OBSERVED: AtomicBool = AtomicBool::new(false);
+
+    fn observe_sql(event: TraceEvent<'_>) {
+        if let TraceEvent::Stmt(_, sql) = event {
+            SQL_OBSERVED.store(true, Ordering::SeqCst);
+            if sql.contains("424242424242") {
+                KEY_IN_SQL.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[test]
+    fn key_setup_never_exposes_raw_key_in_sql_trace() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        KEY_IN_SQL.store(false, Ordering::SeqCst);
+        SQL_OBSERVED.store(false, Ordering::SeqCst);
+        conn.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(observe_sql),
+        );
+        apply_key(&conn, &[0x42; 32])?;
+        conn.execute_batch("CREATE TABLE probe (id INTEGER);")?;
+        assert!(SQL_OBSERVED.load(Ordering::SeqCst));
+        assert!(!KEY_IN_SQL.load(Ordering::SeqCst));
+        Ok(())
+    }
 }

@@ -154,3 +154,17 @@ where
     lines.reverse();
     HistoryPage { lines, offset, has_older }
 }
+
+pub fn tail_text(text: &str, width: usize) -> &str {
+    let mut start = text.len();
+    let mut columns = 0usize;
+    for (index, character) in text.char_indices().rev() {
+        let size = character.width().unwrap_or(0);
+        if columns.saturating_add(size) > width {
+            break;
+        }
+        start = index;
+        columns += size;
+    }
+    &text[start..]
+}

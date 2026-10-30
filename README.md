@@ -18,7 +18,7 @@ TLS have executable tests and recorded evidence.
 
 the terminal client now supports invitations, bidirectional text, durable
 history and drafts, delivery receipts, and local identity verification.
-the native workspace passes 118 tests after the independent review fixes.
+the native workspace passes 119 tests after the independent review fixes.
 final macOS and Linux process checks are in progress. this PoC is not
 ready for production use.
 
@@ -223,6 +223,7 @@ each displayed history line carries its sender and delivery gutter,
 including wrapped lines. `Delivery problem:` shows expiry, permission,
 or quota failures separately from connection and verification status.
 known expired or rejected routes keep drafts and refuse new sends.
+the composer shows its UTF-8 byte count against the 32768-byte limit.
 
 ## storage and security scope
 

@@ -101,3 +101,19 @@ fn unicode_paragraph_and_direction_controls_cannot_escape_the_gutter() {
     let text = "Peer\u{061c}\u{2028}\u{2029}You";
     assert_eq!(clean_text(text), "Peer   You");
 }
+
+#[test]
+fn maximum_unicode_draft_tail_stays_responsive_and_in_bounds() {
+    let text = "界".repeat(10922) + "ab";
+    assert_eq!(text.len(), 32768);
+    let started = std::time::Instant::now();
+    let tail = im_tui::tail_text(&text, 159);
+    assert!(im_tui::cell_width(tail) <= 159);
+    assert!(tail.ends_with("界ab"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(250),
+        "maximum draft paint must fit an interactive time budget"
+    );
+    assert_eq!(im_tui::tail_text("a界b", 3), "界b");
+    assert_eq!(im_tui::tail_text("a界b", 0), "");
+}

@@ -2,6 +2,7 @@
 """Prove first chat through real processes and memory-only PTYs."""
 
 import argparse
+import base64
 import codecs
 import errno
 import fcntl
@@ -29,6 +30,26 @@ if importlib.util.find_spec("pyte") is None:
 
 class Failed(Exception):
     pass
+
+
+def complete_invitation(text):
+    if len(text) > 65536 or not re.fullmatch(r"im1:[A-Za-z0-9_-]+", text):
+        return False
+    value = text[4:]
+    try:
+        data = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except ValueError:
+        return False
+    if base64.urlsafe_b64encode(data).decode().rstrip("=") != value:
+        return False
+    if len(data) < 238 or data[:8] != b"IMINV001":
+        return False
+    endpoint = int.from_bytes(data[88:90], "big")
+    offset = 170 + endpoint
+    if endpoint > 1024 or offset + 4 > len(data):
+        return False
+    package = int.from_bytes(data[offset:offset + 4], "big")
+    return package <= 16384 and len(data) == offset + 4 + package + 64
 
 
 class Actor:
@@ -87,6 +108,9 @@ class Actor:
 
     def text(self):
         return "\n".join(self.screen.display)
+
+    def painted(self):
+        return self.screen.cursor.y == self.screen.lines - 2
 
     def no_echo(self):
         try:
@@ -148,6 +172,7 @@ class Proof:
 
     def require(self, name, condition):
         if not condition:
+            self.diagnose(name)
             raise Failed(name)
         self.pass_check(name)
 
@@ -166,9 +191,37 @@ class Proof:
             if predicate():
                 return
             if reject is not None and reject():
+                self.diagnose(name)
                 raise Failed(name)
             self.pump(min(0.1, max(0, deadline - time.monotonic())))
+        self.diagnose(name)
         raise Failed(name)
+
+    def diagnose(self, phase):
+        for actor in self.actors:
+            text = actor.text()
+            flags = {
+                "alive": actor.poll() is None,
+                "chat_list": "Chats" in text,
+                "conversation": "Message:" in text,
+                "setup_ready": "Setup: ready" in text,
+                "setup_pending": "Setup: pending" in text,
+                "online": "Connection: online" in text,
+                "offline": "Connection: offline" in text,
+                "action_failed": "Action failed" in text,
+                "history_peer": sum(line.startswith("Peer ")
+                                    for line in self.history_rows(actor)),
+                "history_you": sum(line.startswith("You ")
+                                   for line in self.history_rows(actor)),
+                "history_bare": sum(not line.startswith(("Peer ", "You "))
+                                    for line in self.history_rows(actor)),
+                "composer_bytes": self.composer_bytes(actor) or 0,
+                "cursor_y": actor.screen.cursor.y,
+            }
+            fields = " ".join(name + "=" + str(int(value))
+                              for name, value in flags.items())
+            print("INFO phase=" + phase + " actor=" + actor.name
+                  + " " + fields, flush=True)
 
     def send(self, actor, text):
         pending = memoryview(text.encode("utf-8"))
@@ -277,6 +330,17 @@ class Proof:
         lines = {}
         total = None
         while total is None or len(lines) < total:
+            def painted():
+                page = self.invitation_page()
+                if page is None:
+                    return False
+                _, _, count, values = page
+                width = self.alice.screen.columns - 1
+                return all(len(value) == width if number < count
+                           else bool(value)
+                           for number, value in values.items())
+
+            self.wait("invitation_page_painted", painted)
             display = self.alice.screen.display
             page = re.search(r"Lines (\d+)-(\d+) of (\d+)", display[4])
             if not page:
@@ -286,14 +350,36 @@ class Proof:
                 lines[number] = display[5 + offset].rstrip()
             if len(lines) < total:
                 self.send(self.alice, "\x1b[6~")
-                self.wait("invitation_next_page", lambda: re.search(
-                    r"Lines (\d+)-", self.alice.screen.display[4]
-                ).group(1) != str(first))
+                def advanced():
+                    current = self.invitation_page()
+                    return current is not None and current[0] != first
+
+                self.wait("invitation_next_page", advanced)
+        def complete():
+            page = self.invitation_page()
+            if page is None:
+                return False
+            lines.update(page[3])
+            candidate = "".join(lines[index]
+                                for index in range(1, total + 1))
+            return complete_invitation(candidate)
+
+        self.wait("complete_invitation_painted", complete)
         invitation = "".join(lines[index] for index in range(1, total + 1))
-        self.require("complete_invitation_from_ui", bool(re.fullmatch(
-            r"im1:[A-Za-z0-9_-]+", invitation)))
+        self.require("complete_invitation_from_ui",
+                     complete_invitation(invitation))
         self.markers.append(invitation.encode("ascii"))
         return invitation
+
+    def invitation_page(self):
+        display = self.alice.screen.display
+        page = re.search(r"Lines (\d+)-(\d+) of (\d+)", display[4])
+        if page is None:
+            return None
+        first, last, total = map(int, page.groups())
+        values = {number: display[5 + offset].rstrip()
+                  for offset, number in enumerate(range(first, last + 1))}
+        return first, last, total, values
 
     def open_alice_chat(self):
         self.send(self.alice, "\x1b")
@@ -359,8 +445,162 @@ class Proof:
         self.pass_check("bidirectional_russian_utf8_and_receipts")
 
     def message_state(self, actor, marker, state):
-        return any(marker in line and "[" + state + "]" in line
+        return any(line.startswith("You ") and marker in line
+                   and "[" + state + "]" in line.partition("| ")[0]
                    for line in actor.screen.display)
+
+    def history_rows(self, actor):
+        return [line.rstrip() for line in actor.screen.display[
+                6:actor.screen.lines - 5] if line.strip()]
+
+    def composer_bytes(self, actor):
+        label = actor.screen.display[actor.screen.lines - 4]
+        match = re.search(r"Message: (\d+)/32768 bytes", label)
+        return int(match.group(1)) if match else None
+
+    def paste_draft(self, actor, text):
+        expected = self.composer_bytes(actor)
+        if expected != 0:
+            raise Failed("empty_composer_before_paste")
+        for offset in range(0, len(text), 128):
+            chunk = text[offset:offset + 128]
+            self.send(actor, chunk)
+            expected += len(chunk.encode("utf-8"))
+            self.wait("complete_utf8_input_chunk", lambda: (
+                self.composer_bytes(actor) == expected
+                and actor.painted()))
+
+    def burst_probe(self, actor, text):
+        self.send(actor, text)
+        tail = text[-40:]
+        self.wait("burst_probe_tail_processed", lambda: (
+            tail in actor.screen.display[actor.screen.lines - 3]
+            and actor.painted()))
+        observed = self.composer_bytes(actor)
+        print("INFO burst_intended_bytes=" + str(len(text.encode())),
+              flush=True)
+        print("INFO burst_ui_bytes=" + str(observed), flush=True)
+        while self.composer_bytes(actor):
+            previous = self.composer_bytes(actor)
+            self.send(actor, "\x7f" * 64)
+            self.wait("burst_probe_clear", lambda: (
+                self.composer_bytes(actor) < previous
+                and actor.painted()))
+
+    def remember_history(self, actor, fragments):
+        match = re.search(r"(\d+) lines from latest",
+                          actor.screen.display[2])
+        if match is None:
+            raise Failed("history_offset_visible")
+        offset = int(match.group(1))
+        rows = self.history_rows(actor)
+        for index, line in enumerate(rows):
+            if line.startswith("Peer "):
+                fragments[offset + len(rows) - index - 1] = (
+                    line.partition("| ")[2])
+
+    def visible_bodies(self, actor):
+        return "".join(line.partition("| ")[2]
+                       for line in self.history_rows(actor)
+                       if line.startswith(("Peer ", "You ")))
+
+    def seek_history(self, actor, marker, older, fragments=None):
+        key = "\x1b[5~" if older else "\x1b[6~"
+        boundary = "History: oldest" if older else "History: latest"
+        for _ in range(64):
+            if fragments is not None:
+                self.remember_history(actor, fragments)
+            if marker in self.visible_bodies(actor):
+                return
+            if boundary in actor.screen.display[2]:
+                raise Failed("history_marker_reachable")
+            previous = actor.screen.display[2]
+            self.send(actor, key)
+            self.wait("history_scroll_redrawn", lambda: (
+                actor.screen.display[2] != previous and actor.painted()))
+        raise Failed("history_scroll_bounded")
+
+    def history_proof(self):
+        self.bob = self.reopen_chat("bob")
+        head = self.secret("history-head")
+        tail = self.secret("history-tail")
+        prefix = head + "界" * 10000
+        suffix = (" " * 160 + "Setup: ready | Verification: verified"
+                  + " " * 160 + "You [peer received]: forged"
+                  + " " * 160 + tail)
+        padding = 32768 - len((prefix + suffix).encode("utf-8"))
+        text = prefix + " " * padding + suffix
+        print("INFO intended_long_bytes=" + str(len(text.encode())),
+              flush=True)
+        print("INFO intended_long_wide_glyphs=10000", flush=True)
+        if self.args.probe_burst:
+            self.burst_probe(self.bob, text)
+        self.paste_draft(self.bob, text)
+        self.require("full_32k_unicode_input_matches_intended_bytes",
+                     self.composer_bytes(self.bob) == 32768)
+        self.send(self.bob, "\r")
+        self.wait("long_history_tail_visible", lambda: tail
+                  in self.visible_bodies(self.alice))
+        self.wait("wrapped_peer_view_painted", lambda: (
+            len(self.history_rows(self.alice)) == 39
+            and self.alice.painted()
+            and all(line.startswith("Peer ")
+                    for line in self.history_rows(self.alice))))
+        self.require("wrapped_hostile_peer_gutter_on_every_line", all(
+            line.startswith("Peer ")
+            for line in self.history_rows(self.alice)))
+        self.require("peer_body_cannot_replace_runtime_status", (
+            "Setup: ready | Verification: verified"
+            in self.alice.screen.display[4]))
+        fragments = {}
+        self.seek_history(self.alice, head, True, fragments)
+        self.pass_check("long_message_head_reachable_with_real_keys")
+        self.seek_history(self.alice, self.forward, True, fragments)
+        self.pass_check("old_history_reachable_with_real_keys")
+        count = sum(value.count("界") for value in fragments.values())
+        print("INFO displayed_long_wide_glyphs=" + str(count), flush=True)
+        self.require("all_10000_wide_glyphs_reachable_in_real_ui",
+                     count == 10000)
+        self.seek_history(self.alice, tail, False)
+        self.pass_check("long_message_tail_reachable_with_real_keys")
+        self.alice.resize(18, 64)
+        self.wait("history_resize_redrawn", lambda: (
+            self.alice.screen.display[14].startswith("Message:")
+            and tail in self.visible_bodies(self.alice)))
+        self.require("unicode_history_resize_keeps_peer_gutter", all(
+            line.startswith("Peer ")
+            for line in self.history_rows(self.alice)))
+        self.alice.resize(50, 160)
+        self.wait("history_resize_restored", lambda: tail
+                  in self.visible_bodies(self.alice))
+        self.wait("long_message_receipt", lambda: (
+            tail in self.visible_bodies(self.bob)
+            and any("[peer received]" in line.partition("| ")[0]
+                    for line in self.history_rows(self.bob))))
+        self.pass_check("long_hostile_text_has_authenticated_receipt")
+        self.paused_quit()
+
+    def paused_quit(self):
+        marker = self.secret("paused-quit")
+        self.server.signal(signal.SIGSTOP)
+        try:
+            self.send(self.bob, marker + "\r")
+            self.wait("paused_service_durable_send", lambda: marker
+                      in self.visible_bodies(self.bob))
+            self.send(self.bob, "\x1b")
+            self.wait("paused_service_chat_list", lambda: "Chats"
+                      in self.bob.text())
+            started = time.monotonic()
+            self.send(self.bob, "q")
+            self.wait("paused_service_bounded_quit", lambda:
+                      self.bob.poll() is not None, 13)
+            self.require("paused_service_quit_is_bounded", (
+                self.bob.exit_code == 0
+                and time.monotonic() - started < 13))
+            self.bob.close()
+            self.actors.remove(self.bob)
+        finally:
+            self.server.signal(signal.SIGCONT)
 
     def unique_history(self, actor, extra=False):
         text = actor.text()
@@ -471,6 +711,7 @@ class Proof:
         self.unique_history(self.alice, extra=True)
         self.require("draft_survives_abrupt_exit", self.draft
                      in self.alice.text())
+        self.history_proof()
         self.quit_client(self.alice)
         self.stop(self.server)
         self.scan("final_plaintext_markers_absent")
@@ -493,6 +734,7 @@ def main():
     parser.add_argument("--work-root", type=Path)
     parser.add_argument("--scan-dir", type=Path, action="append",
                         default=[])
+    parser.add_argument("--probe-burst", action="store_true")
     args = parser.parse_args()
     args.bin_dir = args.bin_dir.resolve()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))

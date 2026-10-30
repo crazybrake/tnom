@@ -57,6 +57,13 @@ before their fixes and passing afterward. the lost-response test now also
 reopens the encrypted client between failed replies, proving the retry
 uses persisted ciphertext rather than an in-memory cache.
 
+the extended real-terminal proof also exposed a quadratic scan when
+displaying the tail of a maximum-size Unicode draft. the 32768-byte test
+took 1.99 seconds and failed its 250 ms responsiveness budget. reverse
+UTF-8-boundary traversal now visits only the visible tail. the regression
+passes, and the real UI accepts all 32768 bytes and exposes all 10000 wide
+glyphs through history scrolling. the composer displays its byte count.
+
 ## deferred minor findings
 
 - an authenticated queue owner can create arbitrarily many grants.

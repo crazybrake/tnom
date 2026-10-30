@@ -5,7 +5,7 @@ use crate::{
 use anyhow::Result;
 use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
 use im_tui::{
-    cell_width, clean_text, erase_last, history_page, message_lines,
+    clean_text, erase_last, history_page, message_lines, tail_text,
     verification_visible, wrap_text, HistoryMessage, HistoryPage,
 };
 use ncurses::*;
@@ -675,12 +675,13 @@ fn render_chat(app: &App, id: &str, rows: i32, width: usize) {
         draw(6 + index as i32, line, width);
     }
     let draft = app.drafts.get(id).map_or("", |draft| draft.as_str());
-    draw(rows - 4, "Message:", width);
+    draw(
+        rows - 4,
+        &format!("Message: {}/{} bytes", draft.len(), im_wire::MAX_TEXT),
+        width,
+    );
     let draft = clean_text(draft);
-    let mut tail = draft.as_str();
-    while cell_width(tail) > width {
-        tail = &tail[tail.chars().next().map_or(0, char::len_utf8)..];
-    }
+    let tail = tail_text(&draft, width);
     draw(rows - 3, tail, width);
     let history = if page.offset == 0 {
         "latest"

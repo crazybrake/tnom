@@ -6,7 +6,7 @@ the reviewed candidate was commit `e7f7034`. it passed 98 workspace tests
 on macOS and Linux and 63 native PTY checks. its Linux PTY run failed at
 `alice_chat_ready`; that result is not counted as a Linux process proof.
 
-after the independent review fixes, the native workspace passes 118 tests
+after the independent review fixes, the native workspace passes 119 tests
 with no failures. one ignored entry is the crash-child helper launched
 explicitly by its parent tests. formatting and clippy with denied warnings
 pass. both expanded post-fix platform proofs remain completion gates.

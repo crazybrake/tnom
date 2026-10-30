@@ -2,17 +2,17 @@
 
 ## status and review scope
 
-proposed for owner review. this document covers the first three steps of
+approved by the owner on 2026-10-30 through explicit M0 approval.
+this document covers the first three steps of
 the requested plan: complete the design, prove the storage foundation,
 and deliver the first direct chat through two ncurses clients and a server.
 
 existing accepted decisions in `PROJECT.md` and ADRs remain in force.
-new choices below are the assistant's proposals, not prior owner approval.
-no implementation starts until the owner approves the M0 design outcome.
+the owner approved the following defaults and the linked contracts.
 the supporting threat model maps trust boundaries to required evidence.
 the draft protocol and storage contracts fix formats and transitions.
 
-the review must settle these proposed defaults:
+the approved defaults are:
 
 - allow a first chat before manual key comparison, with a visible
   unverified status. stop new application sends after a valid identity key
@@ -38,8 +38,8 @@ the server must never receive plaintext messages, private identity keys,
 or MLS group secrets. it sees network addresses, access timing, queue
 identifiers, envelope sizes, and queue relationships. standard MLS headers
 can expose group IDs, epochs, message types, and KeyPackage references.
-the shared incoming queue can link contacts. queue linkage was accepted;
-the explicit MLS header allowance above still needs owner approval.
+the shared incoming queue can link contacts. queue linkage and the
+explicit MLS header allowance above are approved first-version limits.
 
 the first-chat step includes profile creation, password unlock, a chat
 list, one-time invitations, a direct chat, encrypted history, and manual

@@ -2,9 +2,9 @@
 
 ## status
 
-draft that supports the pending M0 review. it defines testable formats and
-state transitions for the first chat. it does not authorize implementation
-or claim that these formats have executable interoperability evidence.
+part of the M0 design approved by the owner on 2026-10-30. it defines
+testable formats and transitions for the first chat. executable
+interoperability evidence must still be produced.
 
 ## encoding and limits
 

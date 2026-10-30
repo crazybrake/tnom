@@ -2,9 +2,9 @@
 
 ## status
 
-draft that supports the pending M0 review. SQLCipher and the key-wrapper
-algorithms are proposed choices. no experiment has yet proved the combined
-OpenMLS and application persistence boundary.
+part of the M0 design approved by the owner on 2026-10-30. SQLCipher and
+the key-wrapper algorithms are approved choices. the combined OpenMLS
+and application persistence boundary still needs executable evidence.
 
 ## profile files and key wrapper
 

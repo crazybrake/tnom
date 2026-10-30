@@ -1,7 +1,8 @@
 # private messenger: architecture and implementation plan
 
-**status:** initial design draft for review. **do not start implementation
-until the architecture and first milestone are reviewed.**
+**status:** M0 approved by the owner on 2026-10-30. implement the first
+three steps through the linked first-chat design and implementation plan.
+the broader architecture remains a roadmap for later milestones.
 
 ## 1. vision
 
@@ -378,7 +379,7 @@ likely runtime). keep application code independent of the exact Tor stack
 5. define terminal demo scenarios, protocol schemas, and test criteria;
    write ADRs for major choices.
 
-**gate:** no source code until the owner approves M0 outcomes.
+**gate:** satisfied by explicit owner approval of M0 on 2026-10-30.
 
 ### M1: E2EE chat via conventional server
 
@@ -533,6 +534,7 @@ loss or duplicate display.
 ## 13. links and references
 
 - [first chat design][first-chat-design]
+- [first chat implementation plan][first-chat-plan]
 - [design evidence](docs/evidence/01-design.md)
 - [first-chat threat model](docs/threat-model.md)
 - [first-chat protocol](docs/protocol.md)
@@ -547,3 +549,5 @@ loss or duplicate display.
 [signal-keys]: https://support.signal.org/hc/en-us/articles/360007060632
 [first-chat-design]:
   docs/superpowers/specs/2026-10-30-first-chat-design.md
+[first-chat-plan]:
+  docs/superpowers/plans/2026-10-30-first-chat.md

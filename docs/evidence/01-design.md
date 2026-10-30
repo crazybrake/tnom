@@ -2,8 +2,9 @@
 
 ## current result
 
-design draft and independent builder check are complete. owner approval
-is pending. step one of the requested goal is not yet complete.
+the owner explicitly approved M0 on 2026-10-30. the design, independent
+builder check, and self-reviewed implementation plan are complete.
+executable evidence remains the next work item.
 
 no implementation, dependency installation, or project scaffolding has
 been performed. the owner installed Rust separately during this work.
@@ -38,7 +39,7 @@ the revised design answers both. the first chat rejects in-place identity
 rotation and reports authenticated replacement attempts for pinned group
 members. an arbitrary server assertion cannot change trusted identity.
 the draft explicitly proposes allowing standard MLS header metadata.
-these new policy choices still require owner approval.
+the owner approved these policy choices as part of M0.
 
 ## observed toolchain and host
 
@@ -99,13 +100,15 @@ MLS atomicity is an experiment to run, not a conclusion from those docs.
   snapshots, and transaction boundaries. these remain unimplemented.
 - the supporting STRIDE analysis maps threats to required behavioral
   proofs. its named tests do not exist yet and are not passing evidence.
-- owner approval of the proposed M0 design and first-chat defaults.
-- a reviewed implementation plan with exact formats and test commands.
+- owner approval is recorded above; it no longer blocks implementation.
+- the self-reviewed implementation plan defines task interfaces, owned
+  files, behavioral tests, completion checks, and the final code review.
 - all executable foundation, protocol, server, and terminal proofs.
 
 ## links and references
 
 - [design][first-chat-design]
+- [implementation plan][first-chat-plan]
 - [threat model](../threat-model.md)
 - [protocol contract](../protocol.md)
 - [storage contract](../storage.md)
@@ -115,5 +118,7 @@ MLS atomicity is an experiment to run, not a conclusion from those docs.
 
 [first-chat-design]:
   ../superpowers/specs/2026-10-30-first-chat-design.md
+[first-chat-plan]:
+  ../superpowers/plans/2026-10-30-first-chat.md
 [sqlite-provider-source]:
   https://docs.rs/crate/openmls_sqlite_storage/0.3.0/source/Cargo.toml

@@ -232,13 +232,15 @@ fn dispatch(
             writer(conn, &queue, &write, now)?;
             store(conn, &queue, &envelope_id, &payload, now)
         }
-        Operation::Fetch { queue, read, limit } => {
+        Operation::Fetch { queue, read, limit, after_position } => {
             owner(conn, &queue, &read)?;
-            if !(1..=32).contains(&limit) {
+            if !(1..=32).contains(&limit)
+                || after_position > i64::MAX as u64
+            {
                 return reject(Code::Invalid);
             }
             cleanup(conn, &queue, now)?;
-            fetch(conn, &queue, limit, now, request_id)
+            fetch(conn, &queue, limit, after_position, now, request_id)
         }
         Operation::Ack { queue, read, envelope_id } => {
             owner(conn, &queue, &read)?;
@@ -314,16 +316,21 @@ fn fetch(
     conn: &Connection,
     queue: &QueueId,
     limit: u32,
+    after_position: u64,
     now: u64,
     request_id: u64,
 ) -> Result<Reply> {
     let mut statement = conn.prepare(
         "SELECT id,position,stored_at,payload FROM queue_envelopes
          WHERE queue_id=?1 AND payload IS NOT NULL AND expires_at>?2
-         ORDER BY position LIMIT ?3",
+         AND position>?3 ORDER BY position LIMIT ?4",
     )?;
-    let mut rows =
-        statement.query(params![queue.0.as_slice(), now, limit])?;
+    let mut rows = statement.query(params![
+        queue.0.as_slice(),
+        now,
+        after_position,
+        limit
+    ])?;
     let mut entries = Vec::new();
     let empty = Response {
         version: 1,

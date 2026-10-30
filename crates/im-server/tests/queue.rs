@@ -96,6 +96,7 @@ fn items(
             queue: queue.clone(),
             read: read.clone(),
             limit: 32,
+            after_position: 0,
         },
     ) {
         Reply::Items { entries } => entries,
@@ -112,9 +113,49 @@ fn creates_distinct_queues_and_scoped_capabilities() {
     assert_ne!(read, other_read);
     denied(
         &mut service,
-        Operation::Fetch { queue: second, read, limit: 1 },
+        Operation::Fetch {
+            queue: second,
+            read,
+            limit: 1,
+            after_position: 0,
+        },
         Code::Unauthorized,
     );
+}
+
+#[test]
+fn paged_fetch_can_pass_pending_entries_without_acknowledging_them() {
+    let (_dir, mut service) = service();
+    let (queue, read) = queue(&mut service);
+    let (_, write) = grant(&mut service, &queue, &read);
+    success(&mut service, put(&queue, &write, 21, vec![1]));
+    success(&mut service, put(&queue, &write, 22, vec![2]));
+    let entries = items(&mut service, &queue, &read);
+    let Reply::Items { entries: page } = success(
+        &mut service,
+        Operation::Fetch {
+            queue: queue.clone(),
+            read: read.clone(),
+            limit: 1,
+            after_position: entries[0].position,
+        },
+    ) else {
+        panic!("expected fetch page");
+    };
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].envelope_id, Fixed([22; 32]));
+    assert_eq!(items(&mut service, &queue, &read).len(), 2);
+    denied(
+        &mut service,
+        Operation::Fetch {
+            queue: queue.clone(),
+            read: read.clone(),
+            limit: 1,
+            after_position: u64::MAX,
+        },
+        Code::Invalid,
+    );
+    assert_eq!(items(&mut service, &queue, &read).len(), 2);
 }
 
 #[test]
@@ -129,6 +170,7 @@ fn writer_and_enrollment_cannot_read_ack_or_manage() {
                 queue: queue.clone(),
                 read: token.clone(),
                 limit: 1,
+                after_position: 0,
             },
             Operation::Ack {
                 queue: queue.clone(),
@@ -309,6 +351,7 @@ fn fetch_budget_allows_progress_for_large_envelopes() {
                 queue: queue.clone(),
                 read: read.clone(),
                 limit: 32,
+                after_position: 0,
             },
         );
         assert!(serde_json::to_vec(&response).unwrap().len() < MAX_FRAME);
@@ -392,6 +435,7 @@ fn invalid_version_and_limits_do_not_mutate_queue() {
         queue: queue.clone(),
         read: read.clone(),
         limit: 1,
+        after_position: 0,
     };
     let response =
         service.handle(Request { version: 2, request_id: 7, operation });
@@ -404,6 +448,7 @@ fn invalid_version_and_limits_do_not_mutate_queue() {
                 queue: queue.clone(),
                 read: read.clone(),
                 limit,
+                after_position: 0,
             },
             Code::Invalid,
         );
@@ -518,6 +563,7 @@ fn expiry_cleanup_is_bounded_and_auth_failure_does_no_cleanup(
             queue: queue.clone(),
             read: Fixed([0; 32]),
             limit: 32,
+            after_position: 0,
         },
         Code::Unauthorized,
     );

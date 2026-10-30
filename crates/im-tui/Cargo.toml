@@ -1,0 +1,16 @@
+[package]
+name = "im-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+im-core = { path = "../im-core" }
+im-net = { path = "../im-net" }
+im-wire = { path = "../im-wire" }
+serde_json.workspace = true
+zeroize.workspace = true
+libc.workspace = true
+ncurses = { version = "6.0.1", features = ["wide"] }
+unicode-width = "0.2"

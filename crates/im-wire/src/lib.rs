@@ -150,6 +150,8 @@ pub enum Operation {
         queue: QueueId,
         read: Token,
         limit: u32,
+        #[serde(default)]
+        after_position: u64,
     },
     Ack {
         queue: QueueId,

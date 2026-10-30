@@ -1,0 +1,21 @@
+[package]
+name = "im-evidence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dev-dependencies]
+anyhow.workspace = true
+im-core = { path = "../im-core" }
+im-net = { path = "../im-net" }
+im-server = { path = "../im-server" }
+im-wire = { path = "../im-wire" }
+tempfile.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rcgen.workspace = true
+openmls.workspace = true
+openmls_traits.workspace = true
+openmls_basic_credential.workspace = true
+tls_codec.workspace = true

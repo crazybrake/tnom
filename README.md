@@ -16,14 +16,11 @@ this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the queue service, and pinned
 TLS have executable tests and recorded evidence.
 
-the terminal interface and invitation code are present in the working
-tree. the client orchestration API still contains explicit missing-feature
-stubs. a complete conversation between two terminal clients does not work
-yet. the direct-chat integration tests and terminal proof are expected to
-fail until that work is complete. Linux chat runtime proof is pending.
-
-the usage section below separates server commands from the intended chat
-workflow. this PoC is not ready for production use.
+the terminal client now supports invitations, bidirectional text, durable
+history and drafts, delivery receipts, and local identity verification.
+the real macOS terminal flow passes its process-level proof. Linux runtime
+checks and the whole-branch review are in progress. this PoC is not ready
+for production use.
 
 ## components and dependencies
 
@@ -122,10 +119,7 @@ TERM=xterm cargo clippy --locked --workspace --all-targets -- -D warnings
 TERM=xterm cargo test --locked --workspace
 ```
 
-the current build emits dead-code warnings from the unconnected chat
-adapter, so clippy with denied warnings also fails. the workspace test
-command includes failing direct-chat tests for the unfinished client API.
-run the storage foundation separately:
+run the storage foundation separately when investigating storage changes:
 
 ```sh
 TERM=xterm cargo test --locked -p im-core --test foundation
@@ -144,8 +138,8 @@ python3 -m venv .cache/pty-venv
 ```
 
 the runner starts a real server and two ncurses clients in separate PTYs.
-it currently fails at the unfinished client flow. its report contains
-named checks, without raw terminal captures or generated secrets.
+its report contains named checks, without raw terminal captures or
+generated secrets. a complete run must end with `PASS first_chat_complete`.
 
 ## usage
 
@@ -182,8 +176,7 @@ that secret. the example binds loopback for use on the same machine.
 
 ### start terminal clients
 
-these commands open the implemented terminal UI. profile initialization
-and chat operations remain blocked by the missing client orchestration:
+open each client in a separate UTF-8 terminal:
 
 ```sh
 TERM=xterm-256color ./target/debug/im-tui \
@@ -201,7 +194,7 @@ the initial UI asks for a password and confirmation, an endpoint such as
 `127.0.0.1:7443`, the TLS pin, and the enrollment value. an existing
 profile asks for its password. passwords and enrollment input are masked.
 
-the intended chat workflow after integration is complete is:
+the chat workflow is:
 
 1. Alice presses `i` in the chat list and shares the full `im1:` invitation
    with Bob through another channel.
@@ -239,6 +232,12 @@ reach disk in plaintext. the foundation tests scan real profile files
 and exercise process crashes. they do not prove protection against all
 OS dumps, terminal recordings, hibernation, or hostile profile rollback.
 
+the current resource limits include 128 chats, 256 issued invitations,
+1000 unsubmitted outbox entries, and a 16 MiB serialized client record.
+invitations expire after 24 hours. write grants and service retention are
+limited to seven days; grant renewal is not implemented. a rejected or
+expired grant cannot produce a peer-received delivery state.
+
 the service can observe queue traffic and standard MLS header metadata.
 peer-code comparison checks identity binding; it is not a guarantee that
 no interception or endpoint compromise has occurred. see the threat model
@@ -266,6 +265,7 @@ repository instructions for checks and commit messages.
 - [design evidence](docs/evidence/01-design.md)
 - [storage evidence](docs/evidence/02-storage.md)
 - [service evidence](docs/evidence/service.md)
+- [client evidence](docs/evidence/client.md)
 - [OpenMLS]
 - [SQLCipher]
 - [rusqlite]

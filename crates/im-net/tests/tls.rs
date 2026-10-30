@@ -62,6 +62,7 @@ fn fetch() -> Operation {
         queue: Fixed([1; 16]),
         read: Fixed([2; 32]),
         limit: 32,
+        after_position: 0,
     }
 }
 

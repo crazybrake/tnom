@@ -67,10 +67,18 @@ the service operations are:
 - `revoke_grant(queue, read, grant_id)`: revoke that queue's grant.
 - `put(queue, write, envelope_id, payload)`: persist the bounded opaque
   payload before returning accepted. reject a revoked or expired grant.
-- `fetch(queue, read, limit)`: return up to 32 pending entries, with
+- `fetch(queue, read, limit, after_position)`: return up to 32 pending
+  entries after that position, with
   envelope ID, delivery position, stored time, and opaque payload.
 - `ack(queue, read, envelope_id)`: remove the pending entry idempotently.
   ACK does not assert peer decryption or a human reading the message.
+
+`after_position` is an optional unsigned cursor, defaulting to zero.
+reject values above the signed 64-bit database position range. clients
+advance through nonempty pages and return to zero after an empty page.
+this lets a required commit pass a full page of future-epoch messages
+without ACKing or dropping those messages. the cursor is transport state,
+not an authenticated group order or authority decision.
 
 for an honest server, repeated put of the same queue, envelope ID, and
 payload is idempotent. reuse with different payload bytes returns conflict.

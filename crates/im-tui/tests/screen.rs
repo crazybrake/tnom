@@ -512,3 +512,65 @@ fn osc52_encodes_base64_and_has_no_raw_code() {
     assert!(!text.contains("secret"));
     assert!(text.contains("aW0xOnNlY3JldA=="));
 }
+
+#[test]
+fn a_long_identity_code_wraps_only_between_groups() {
+    let code = vec!["abcd"; 16].join(" ");
+    let mut view = chat("a", "bob");
+    view.verification_code = code;
+    let (mut state, mut ui) = open(vec![view]);
+    state.dispatch(im_app::action::Action::ShowVerify);
+    let lines = screen(80, 24, &state, &mut ui);
+    let groups: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| line.split('│').nth(1))
+        .flat_map(str::split_whitespace)
+        .filter(|word| word.len() > 1)
+        .filter(|word| word.chars().all(|c| "abcd".contains(c)))
+        .collect();
+    assert_eq!(groups.len(), 16, "{groups:?}");
+    assert!(groups.iter().all(|group| group.len() == 4), "{groups:?}");
+}
+
+#[test]
+fn clipboard_tools_follow_the_session_type() {
+    use im_tui::clipboard::tools;
+    let local_mac = tools("macos", false, false, false);
+    assert_eq!(local_mac[0][0], "/usr/bin/pbcopy");
+    assert!(tools("macos", true, false, false).is_empty());
+    let wayland = tools("linux", false, true, true);
+    assert_eq!(wayland[0][0], "wl-copy");
+    let x11 = tools("linux", false, false, true);
+    assert_eq!(x11[0][0], "xclip");
+    assert_eq!(x11[1][0], "xsel");
+    assert!(tools("linux", false, false, false).is_empty());
+}
+
+#[test]
+fn a_clipboard_tool_gets_the_text_on_standard_input() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("out");
+    let script = format!("cat > {}", target.display());
+    let command = ["sh", "-c", script.as_str()];
+    assert!(im_tui::clipboard::run_tool(&command, "im1:code"));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "im1:code");
+    assert!(!im_tui::clipboard::run_tool(&["false"], "x"));
+    assert!(!im_tui::clipboard::run_tool(&["no-such-tool-here"], "x"));
+}
+
+#[test]
+fn a_scrolled_view_shows_its_position_on_the_bottom_line() {
+    let mut view = chat("a", "bob");
+    view.messages = (0..40)
+        .map(|i| message(&format!("line {i}"), false, Delivery::Queued))
+        .collect();
+    let (state, mut ui) = open(vec![view]);
+    let lines = screen(80, 14, &state, &mut ui);
+    assert!(!lines.last().unwrap().contains('↑'));
+    ui.feed.scroll = 10;
+    let lines = screen(80, 14, &state, &mut ui);
+    assert!(lines.last().unwrap().contains("↑ 10 rows"));
+    ui.feed.scroll = 100_000;
+    let lines = screen(80, 14, &state, &mut ui);
+    assert!(lines.last().unwrap().contains("↑ oldest"));
+}

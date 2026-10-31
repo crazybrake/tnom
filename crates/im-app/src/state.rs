@@ -75,9 +75,10 @@ pub struct AppState {
 
 // Text typed as a command can hold a secret, so it stays in memory.
 fn is_command_text(text: &str) -> bool {
-    text.starts_with('/')
-        && !text.starts_with("//")
-        && !text.contains('\n')
+    commands::is_join_text(text)
+        || (text.starts_with('/')
+            && !text.starts_with("//")
+            && !text.contains('\n'))
 }
 
 impl AppState {

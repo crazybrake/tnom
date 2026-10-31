@@ -50,6 +50,35 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("quit", "", "quit", Availability::Always),
 ];
 
+const JOIN: &str = "/join";
+
+// The text after the command name, if the input is a join command.
+fn join_rest(input: &str) -> Option<&str> {
+    let rest = input.strip_prefix(JOIN)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        .then_some(rest)
+}
+
+/// True for text that holds an invitation code, on any number of lines.
+pub fn is_join_text(input: &str) -> bool {
+    join_rest(input).is_some()
+}
+
+// A code copied from a panel can hold line breaks and box characters.
+fn parse_join(rest: &str) -> Parsed {
+    let code: Zeroizing<String> = Zeroizing::new(
+        rest.chars().filter(|c| !c.is_whitespace() && *c != '│').collect(),
+    );
+    if code.is_empty() {
+        match find("join") {
+            Some(spec) => Parsed::Usage(spec),
+            None => Parsed::Empty,
+        }
+    } else {
+        Parsed::Run(Action::Join(code))
+    }
+}
+
 pub enum Parsed {
     Empty,
     Text(Zeroizing<String>),
@@ -70,9 +99,6 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("chats", true) => Action::ShowChats,
         ("open", false) => Action::Open(rest.to_owned()),
         ("invite", true) => Action::Invite,
-        ("join", false) if single => {
-            Action::Join(Zeroizing::new(rest.to_owned()))
-        }
         ("verify", true) => Action::ShowVerify,
         ("rename", false) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),
@@ -86,9 +112,14 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
 
 /// Only one line of text can be a command. A text with line breaks that
 /// starts with `/` is a message, so that a paste cannot run a command.
+/// `/join` is the exception: its code is a secret that must never become a
+/// message, and a copied code can have line breaks.
 pub fn parse(input: &str) -> Parsed {
     if input.trim().is_empty() {
         return Parsed::Empty;
+    }
+    if let Some(rest) = join_rest(input) {
+        return parse_join(rest);
     }
     if let Some(text) = input.strip_prefix("//") {
         return Parsed::Text(Zeroizing::new(format!("/{text}")));

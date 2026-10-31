@@ -1,5 +1,6 @@
 //! The event loop. It joins terminal input, the session, and the view.
 
+use crate::clipboard::copy_with_system_tool;
 use crate::keys::{map_key, ComposerEdit, KeyContext, LocalEdit, UiEvent};
 use crate::setup::Wizard;
 use crate::terminal::{restore_terminal, TerminalGuard};
@@ -279,12 +280,22 @@ impl App {
         let Panel::Invitation(code) = &self.session.state.panel else {
             return;
         };
+        if copy_with_system_tool(code) {
+            self.notice("Copied to the clipboard".to_owned(), false);
+            return;
+        }
+        // No program can report if a terminal accepted this request.
         let sequence = Zeroizing::new(osc52(code));
         let mut out = stdout();
         let written =
             out.write_all(sequence.as_bytes()).and_then(|()| out.flush());
         match written {
-            Ok(()) => self.notice("Copy requested".to_owned(), false),
+            Ok(()) => self.notice(
+                "Asked the terminal to copy. If paste is empty, select \
+                 the code with the mouse"
+                    .to_owned(),
+                false,
+            ),
             Err(_) => self.notice("Copy failed".to_owned(), true),
         }
     }
@@ -336,9 +347,19 @@ impl App {
         }
     }
 
+    fn handle_all(&mut self) -> Result<()> {
+        for _ in 0..MAX_EVENTS_PER_FRAME {
+            self.handle(event::read()?);
+            if !event::poll(Duration::ZERO)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     // Keeps view-local state in step with the application state.
-    fn sync(&mut self) {
-        self.session.tick();
+    fn sync(&mut self) -> bool {
+        let changed = self.session.tick();
         if let Some(text) = self.session.state.take_composer_update() {
             if self.saved_draft.is_none() {
                 self.ui.composer.set(&text);
@@ -375,6 +396,7 @@ impl App {
         if matches!(self.session.state.panel, Panel::None) {
             self.session.perform(Action::MarkRead);
         }
+        changed
     }
 
     // A password from a descriptor fills the password steps of the form.
@@ -420,6 +442,7 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         quit_at: None,
     };
     app.sync();
+    let mut dirty = true;
     if let Some(password) = &options.password {
         app.feed_password(password);
     }
@@ -430,19 +453,25 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         if app.quit_at.is_some_and(|at| at.elapsed() > QUIT_LIMIT) {
             break;
         }
-        app.sync();
+        dirty |= app.sync();
         let area = terminal.size()?;
+        dirty |= app.size != (area.width, area.height);
         app.size = (area.width, area.height);
-        terminal
-            .draw(|frame| draw(frame, &app.session.state, &mut app.ui))?;
-        if !event::poll(POLL)? {
-            continue;
+        // A draw writes to the terminal, so draw only after a change.
+        if dirty {
+            let started = Instant::now();
+            terminal.draw(|frame| {
+                draw(frame, &app.session.state, &mut app.ui);
+            })?;
+            tracing::trace!(
+                spent_us = started.elapsed().as_micros() as u64,
+                "draw"
+            );
+            dirty = false;
         }
-        for _ in 0..MAX_EVENTS_PER_FRAME {
-            app.handle(event::read()?);
-            if !event::poll(Duration::ZERO)? {
-                break;
-            }
+        if event::poll(POLL)? {
+            dirty = true;
+            app.handle_all()?;
         }
     }
     Ok(())

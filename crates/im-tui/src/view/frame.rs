@@ -1,4 +1,4 @@
-use super::{feed, Style, UiState};
+use super::{feed, Feed, Style, UiState};
 use crate::cell_width;
 use im_app::commands::{suggestions, usage};
 use im_app::state::{AppState, Panel, Unread};
@@ -82,10 +82,18 @@ fn top_line(state: &AppState, style: Style, width: u16) -> Line<'static> {
     Line::from(spans)
 }
 
+fn position(feed: &Feed) -> Option<String> {
+    (feed.scroll > 0).then(|| {
+        let oldest = if feed.at_oldest { "oldest " } else { "" };
+        format!("↑ {oldest}{} rows", feed.scroll)
+    })
+}
+
 fn status_line(
     state: &AppState,
     style: Style,
     width: u16,
+    feed: &Feed,
 ) -> Line<'static> {
     let (mark, mark_style) = match state.online {
         Some(true) => ("● online", style.good()),
@@ -96,6 +104,10 @@ fn status_line(
         vec![Span::raw(" "), Span::styled(mark.to_owned(), mark_style)];
     let dim = style.dim();
     spans.push(Span::styled(" · ", dim));
+    if let Some(text) = position(feed) {
+        spans.push(Span::styled(text, style.accent()));
+        spans.push(Span::styled(" · ", dim));
+    }
     if let Some(notice) = &state.notice {
         let tone =
             if notice.error { style.error() } else { style.accent() };
@@ -238,7 +250,7 @@ pub(super) fn draw_main(
     draw_composer(frame, chunks[4], ui, inner_width);
     frame.render_widget(Paragraph::new(shown), chunks[5]);
     frame.render_widget(
-        Paragraph::new(status_line(state, style, area.width)),
+        Paragraph::new(status_line(state, style, area.width, &ui.feed)),
         chunks[6],
     );
 }

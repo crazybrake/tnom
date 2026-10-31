@@ -174,6 +174,15 @@ fn edit_draft_with_slash_text_is_not_stored() {
 }
 
 #[test]
+fn a_multi_line_join_draft_is_not_stored() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("/join im1:x\ny")));
+    assert!(state.take_draft_command().is_none());
+    state.dispatch(Action::EditDraft(secret("/join\nim1:x")));
+    assert!(state.take_draft_command().is_none());
+}
+
+#[test]
 fn a_double_slash_draft_is_stored() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::EditDraft(secret("//text")));

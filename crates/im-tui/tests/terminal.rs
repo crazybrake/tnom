@@ -173,6 +173,27 @@ fn check_terminal_reports_keyboard_color_and_size_and_exits_0() {
 }
 
 #[test]
+fn an_idle_client_writes_nothing_to_the_terminal() {
+    let (mut child, _root) = spawn(None);
+    assert!(child.read_until(|out| contains(out, b"Password")));
+    std::thread::sleep(Duration::from_millis(300));
+    let drain = Instant::now() + Duration::from_millis(100);
+    let mut buffer = [0u8; 4096];
+    while Instant::now() < drain {
+        // SAFETY: the buffer pointer and length are valid.
+        unsafe {
+            libc::read(child.master, buffer.as_mut_ptr().cast(), 4096)
+        };
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    // SAFETY: the buffer pointer and length are valid.
+    let count = unsafe {
+        libc::read(child.master, buffer.as_mut_ptr().cast(), 4096)
+    };
+    assert!(count <= 0, "idle output: {count} bytes");
+}
+
+#[test]
 fn sigterm_restores_the_terminal() {
     let (mut child, _root) = spawn(None);
     child.signal_and_check(libc::SIGTERM);

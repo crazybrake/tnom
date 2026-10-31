@@ -80,7 +80,6 @@ fn help_takes_an_optional_argument() {
 #[test]
 fn extra_arguments_are_a_usage_error() {
     assert!(matches!(parse("/quit now"), Parsed::Usage(_)));
-    assert!(matches!(parse("/join a b"), Parsed::Usage(_)));
 }
 
 #[test]
@@ -124,4 +123,30 @@ fn rename_keeps_inner_spaces() {
         panic!("expected rename");
     };
     assert_eq!(name, "Bob Smith");
+}
+
+#[test]
+fn join_accepts_a_code_with_line_breaks_and_box_characters() {
+    for input in [
+        "/join im1:abc\ndef\n",
+        "/join im1:abc def",
+        "/join │ im1:abc │\n│ def │",
+        "/join\nim1:abcdef",
+    ] {
+        let Parsed::Run(Action::Join(code)) = parse(input) else {
+            panic!("expected join for {input:?}");
+        };
+        assert_eq!(code.as_str(), "im1:abcdef");
+    }
+}
+
+#[test]
+fn a_join_with_only_box_characters_gives_usage() {
+    assert!(matches!(parse("/join │ │\n"), Parsed::Usage(_)));
+}
+
+#[test]
+fn other_words_that_start_with_join_are_not_join() {
+    assert!(matches!(parse("/joined x"), Parsed::Unknown(_)));
+    assert!(matches!(parse("/joined\nx"), Parsed::Text(_)));
 }

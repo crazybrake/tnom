@@ -32,10 +32,13 @@ impl Session {
         self.flush();
     }
 
-    /// Applies new events and sends waiting commands.
-    pub fn tick(&mut self) {
+    /// Applies new events and sends waiting commands. Returns true when
+    /// an event changed the state, so that a view can redraw only then.
+    pub fn tick(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(event) = self.events.try_recv() {
             self.state.apply(event);
+            changed = true;
         }
         while let Some(command) = self.state.take_draft_command() {
             self.outbox.push_back(command);
@@ -45,6 +48,7 @@ impl Session {
         if let Some(debug) = self.state.debug.as_mut() {
             debug.queue = waiting;
         }
+        changed
     }
 
     fn flush(&mut self) {

@@ -41,7 +41,24 @@ pub fn verify_ready(state: &AppState, width: u16, height: u16) -> bool {
         return false;
     };
     let inner = panel_width(width).saturating_sub(4) as usize;
-    verification_visible(code, inner, height as usize)
+    let height = height as usize;
+    verification_visible(code, inner, height)
+        && code_rows(code, inner).len() <= height.saturating_sub(12)
+}
+
+// Breaks only between groups, so that a person can compare whole groups.
+fn code_rows(code: &str, width: usize) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for group in code.split_whitespace() {
+        match rows.last_mut() {
+            Some(row) if row.len() + 1 + group.len() <= width => {
+                row.push(' ');
+                row.push_str(group);
+            }
+            _ => rows.push(group.to_owned()),
+        }
+    }
+    rows
 }
 
 /// The sequence that asks the terminal to copy text to the clipboard.
@@ -197,7 +214,7 @@ fn draw_verify(
             plain(""),
         ];
         lines.extend(
-            wrap_text(code, room)
+            code_rows(code, room)
                 .into_iter()
                 .map(|row| Line::styled(row, style.warning())),
         );

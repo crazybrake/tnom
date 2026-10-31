@@ -20,6 +20,7 @@ const MAX_NAME_CELLS: usize = 10;
 #[derive(Default)]
 pub struct Feed {
     pub scroll: usize,
+    pub at_oldest: bool,
     chat: Option<String>,
     count: usize,
     hit: Option<(usize, usize, usize)>,
@@ -258,15 +259,18 @@ pub(super) fn draw(
     let wanted = ui.feed.scroll.saturating_add(height);
     let mut blocks: Vec<Vec<Line>> = Vec::new();
     let mut total = 0;
+    let mut reached_first = false;
     for (index, message) in chat.messages.iter().enumerate().rev() {
         let rows = message_rows(index, message, &context);
         total += rows.len();
         blocks.push(rows);
+        reached_first = index == 0;
         if total >= wanted {
             break;
         }
     }
     ui.feed.scroll = ui.feed.scroll.min(total.saturating_sub(height));
+    ui.feed.at_oldest = reached_first && ui.feed.scroll + height >= total;
     let rows: Vec<Line> = blocks.into_iter().rev().flatten().collect();
     let end = rows.len() - ui.feed.scroll;
     let start = end.saturating_sub(height);

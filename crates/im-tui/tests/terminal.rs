@@ -194,6 +194,29 @@ fn an_idle_client_writes_nothing_to_the_terminal() {
 }
 
 #[test]
+fn closing_the_terminal_stops_in_order() {
+    let (mut child, _root) = spawn(None);
+    assert!(child.read_until(|out| contains(out, b"Password")));
+    // SAFETY: master is open, and it is not used after this close.
+    unsafe { libc::close(child.master) };
+    child.master = -1;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut status = 0;
+    while Instant::now() < deadline {
+        // SAFETY: pid is the child from forkpty.
+        let done = unsafe {
+            libc::waitpid(child.pid, &mut status, libc::WNOHANG)
+        };
+        if done != 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(libc::WIFEXITED(status), "status {status}");
+    assert_eq!(libc::WEXITSTATUS(status), 0);
+}
+
+#[test]
 fn sigterm_restores_the_terminal() {
     let (mut child, _root) = spawn(None);
     child.signal_and_check(libc::SIGTERM);

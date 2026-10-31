@@ -5,7 +5,7 @@ use crate::keys::{map_key, ComposerEdit, KeyContext, LocalEdit, UiEvent};
 use crate::setup::Wizard;
 use crate::terminal::{restore_terminal, TerminalGuard};
 use crate::view::{draw, osc52, picker_chats, verify_ready, UiState};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use crossterm::event::{self, Event as TermEvent, KeyCode};
 use im_app::action::Action;
 use im_app::commands::{parse, suggestions, usage, Parsed};
@@ -75,6 +75,8 @@ impl App {
             invitation: matches!(state.panel, Panel::Invitation(_)),
             verify: matches!(state.panel, Panel::Verify { .. }),
             search: state.search.is_some(),
+            search_prompt: self.saved_draft.is_some(),
+            command_text: self.ui.composer.is_command_text(),
         }
     }
 
@@ -88,6 +90,18 @@ impl App {
             self.quit_at.get_or_insert_with(Instant::now);
         }
         self.session.perform(action);
+        self.apply_composer_update();
+    }
+
+    // A later key in one batch must see the composer of the new chat.
+    fn apply_composer_update(&mut self) {
+        if let Some(text) = self.session.state.take_composer_update() {
+            if self.saved_draft.is_none() {
+                self.ui.composer.set(&text);
+            } else {
+                self.saved_draft = Some(text);
+            }
+        }
     }
 
     // Writes the composer text as the draft of the active chat.
@@ -110,12 +124,22 @@ impl App {
         let parsed = parse(self.ui.composer.text());
         match parsed {
             Parsed::Empty => {}
+            Parsed::Text(_) if self.saved_draft.is_some() => {
+                self.notice(
+                    "Search takes one line; Esc cancels".to_owned(),
+                    true,
+                );
+            }
             Parsed::Text(text) => self.perform(Action::Send(text)),
             Parsed::Run(action) => {
-                self.ui.composer.clear();
-                self.composer_changed();
+                // The draft returns to its chat before a chat change.
+                if self.saved_draft.is_some() {
+                    self.restore_saved_draft();
+                } else {
+                    self.ui.composer.clear();
+                    self.composer_changed();
+                }
                 self.perform(action);
-                self.restore_saved_draft();
             }
             Parsed::Unknown(name) => {
                 let clean = im_app::text::clean_text(&name);
@@ -348,6 +372,20 @@ impl App {
         }
     }
 
+    fn finish_with_no_terminal(&mut self) {
+        if self.quit_at.is_none() {
+            self.perform(Action::Quit);
+        }
+        let stopped =
+            |app: &Self| matches!(app.session.state.phase, Phase::Stopped);
+        while !stopped(self)
+            && self.quit_at.is_none_or(|at| at.elapsed() <= QUIT_LIMIT)
+        {
+            self.session.tick();
+            std::thread::sleep(POLL);
+        }
+    }
+
     fn handle_all(&mut self) -> Result<()> {
         for _ in 0..MAX_EVENTS_PER_FRAME {
             self.handle(event::read()?);
@@ -362,13 +400,7 @@ impl App {
     // Keeps view-local state in step with the application state.
     fn sync(&mut self) -> bool {
         let changed = self.session.tick();
-        if let Some(text) = self.session.state.take_composer_update() {
-            if self.saved_draft.is_none() {
-                self.ui.composer.set(&text);
-            } else {
-                self.saved_draft = Some(text);
-            }
-        }
+        self.apply_composer_update();
         let state = &self.session.state;
         let failed = state.startup_failures != self.failures;
         self.failures = state.startup_failures;
@@ -444,10 +476,27 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         quit_at: None,
     };
     app.sync();
-    let mut dirty = true;
     if let Some(password) = &options.password {
         app.feed_password(password);
     }
+    if event_loop(&mut app, &mut terminal, &stop).is_err() {
+        // The terminal is gone, as after a closed window. Drafts still go
+        // to the worker, with no drawing.
+        tracing::info!("terminal lost");
+        app.finish_with_no_terminal();
+    }
+    if app.session.worker_lost() {
+        return Err(anyhow!("profile worker ended"));
+    }
+    Ok(())
+}
+
+fn event_loop(
+    app: &mut App,
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let mut dirty = true;
     while !matches!(app.session.state.phase, Phase::Stopped) {
         if stop.load(Ordering::SeqCst) && app.quit_at.is_none() {
             app.perform(Action::Quit);
@@ -456,6 +505,9 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
             break;
         }
         dirty |= app.sync();
+        if matches!(app.session.state.phase, Phase::Stopped) {
+            break;
+        }
         let area = terminal.size()?;
         dirty |= app.size != (area.width, area.height);
         app.size = (area.width, area.height);
@@ -477,4 +529,99 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use im_app::worker::Event;
+    use im_core::client::{ChatView, Setup, Snapshot, Verification};
+
+    fn chat(id: &str, draft: &str) -> ChatView {
+        ChatView {
+            id: id.into(),
+            label: id.into(),
+            setup: Setup::Ready,
+            verification: Verification::Verified,
+            verification_code: "1111".into(),
+            messages: Vec::new(),
+            draft: draft.into(),
+            problem: None,
+            unread: 0,
+            first_unread: None,
+        }
+    }
+
+    fn app(root: &tempfile::TempDir) -> App {
+        let path = root.path().join("p");
+        let mut session = Session::new(path, false).unwrap();
+        session.state.apply(Event::Ready(Snapshot {
+            chats: vec![chat("a", "mine"), chat("b", "bee")],
+            own_label: String::new(),
+            server: String::new(),
+        }));
+        let mut app = App {
+            session,
+            ui: UiState::new(false),
+            saved_draft: None,
+            size: (80, 24),
+            failures: 0,
+            quit_at: None,
+        };
+        app.apply_composer_update();
+        app
+    }
+
+    #[test]
+    fn a_chat_change_updates_the_composer_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        assert_eq!(app.ui.composer.text(), "mine");
+        app.perform(Action::SelectChat("b".into()));
+        assert_eq!(app.ui.composer.text(), "bee");
+        app.edit_composer(ComposerEdit::Insert('x'));
+        assert_eq!(app.session.state.draft("b"), "beex");
+        assert_eq!(app.session.state.draft("a"), "mine");
+    }
+
+    #[test]
+    fn the_search_prompt_cannot_send_text() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.edit(LocalEdit::StartSearch);
+        app.ui.composer.insert_paste("foo\nbar");
+        app.submit_composer();
+        let state = &mut app.session.state;
+        assert!(state.notice.as_ref().is_some_and(|n| n.error));
+        let probe = Action::Send(Zeroizing::new("x".to_owned()));
+        assert!(!state.dispatch(probe).is_empty());
+        assert_eq!(state.draft("a"), "x");
+        assert!(app.saved_draft.is_some());
+    }
+
+    #[test]
+    fn open_from_the_search_prompt_keeps_each_draft_in_its_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.edit(LocalEdit::StartSearch);
+        app.ui.composer.set("/open b");
+        app.submit_composer();
+        let state = &app.session.state;
+        assert_eq!(state.active.as_deref(), Some("b"));
+        assert_eq!(app.ui.composer.text(), "bee");
+        assert_eq!(state.draft("a"), "mine");
+        assert_eq!(state.draft("b"), "bee");
+        assert!(app.saved_draft.is_none());
+    }
+
+    #[test]
+    fn a_search_from_the_prompt_restores_the_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.edit(LocalEdit::StartSearch);
+        app.ui.composer.set("/search zzz");
+        app.submit_composer();
+        assert_eq!(app.ui.composer.text(), "mine");
+        assert_eq!(app.session.state.draft("a"), "mine");
+    }
 }

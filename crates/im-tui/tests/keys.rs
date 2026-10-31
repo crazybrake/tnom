@@ -122,10 +122,28 @@ fn search_keys_move_between_matches_with_an_empty_composer() {
 }
 
 #[test]
-fn search_does_not_take_keys_from_composer_text() {
+fn enter_in_a_search_never_sends_composer_text() {
     let search = KeyContext { search: true, ..typed() };
-    let event = map_key(plain(KeyCode::Enter), &search);
-    assert!(matches!(event, UiEvent::Local(LocalEdit::SubmitComposer)));
+    let next = map_key(plain(KeyCode::Enter), &search);
+    assert!(matches!(next, UiEvent::Action(Action::SearchNext)));
+    let down = map_key(plain(KeyCode::Down), &search);
+    assert!(matches!(down, UiEvent::Action(Action::SearchNext)));
+    let up = map_key(plain(KeyCode::Up), &search);
+    assert!(matches!(up, UiEvent::Action(Action::SearchPrevious)));
+}
+
+#[test]
+fn a_command_runs_during_a_search() {
+    for search in [
+        KeyContext { search: true, command_text: true, ..typed() },
+        KeyContext { search: true, search_prompt: true, ..typed() },
+    ] {
+        let event = map_key(plain(KeyCode::Enter), &search);
+        assert!(matches!(
+            event,
+            UiEvent::Local(LocalEdit::SubmitComposer)
+        ));
+    }
 }
 
 #[test]

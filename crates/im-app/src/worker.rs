@@ -50,6 +50,8 @@ pub enum Event {
     Read(Snapshot),
     Synced(u64),
     Failed(bool, &'static str),
+    /// A failure with no link to the action that the user waits for.
+    Problem(&'static str),
     Stopped,
 }
 
@@ -289,6 +291,10 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             }
             Ok(command) => {
                 if let Some(client) = client.as_mut() {
+                    let background = matches!(
+                        command,
+                        Command::Draft(..) | Command::MarkRead(_)
+                    );
                     match apply(client, command) {
                         Ok(Some(event)) => {
                             if events.send(event).is_err() {
@@ -299,10 +305,12 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                         Err(error) => {
                             let problem = action_failure_message(&error);
                             tracing::info!(problem, "action failed");
-                            if events
-                                .send(Event::Failed(false, problem))
-                                .is_err()
-                            {
+                            let event = if background {
+                                Event::Problem(problem)
+                            } else {
+                                Event::Failed(false, problem)
+                            };
+                            if events.send(event).is_err() {
                                 return;
                             }
                         }
@@ -323,10 +331,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 if let Err(error) = &result {
                     if let Some(problem) = Problem::from_error(error) {
                         if events
-                            .send(Event::Failed(
-                                false,
-                                problem.description(),
-                            ))
+                            .send(Event::Problem(problem.description()))
                             .is_err()
                         {
                             return;

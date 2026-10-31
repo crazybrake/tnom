@@ -4,7 +4,7 @@ use crate::worker::{self, Command, Event};
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
 
 /// Connects state to the worker, with ordered commands that wait while
 /// the worker channel is full. A later GUI uses this type too.
@@ -13,6 +13,7 @@ pub struct Session {
     commands: SyncSender<Command>,
     events: Receiver<Event>,
     outbox: VecDeque<Command>,
+    worker_lost: bool,
 }
 
 impl Session {
@@ -24,6 +25,7 @@ impl Session {
             commands,
             events,
             outbox: VecDeque::new(),
+            worker_lost: false,
         })
     }
 
@@ -36,9 +38,18 @@ impl Session {
     /// an event changed the state, so that a view can redraw only then.
     pub fn tick(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(event) = self.events.try_recv() {
-            self.state.apply(event);
-            changed = true;
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => {
+                    self.state.apply(event);
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    changed |= self.lose_worker();
+                    break;
+                }
+            }
         }
         while let Some(command) = self.state.take_draft_command() {
             self.outbox.push_back(command);
@@ -51,6 +62,20 @@ impl Session {
         changed
     }
 
+    /// True when the worker ended with no normal stop.
+    pub fn worker_lost(&self) -> bool {
+        self.worker_lost
+    }
+
+    fn lose_worker(&mut self) -> bool {
+        if matches!(self.state.phase, Phase::Stopped) {
+            return false;
+        }
+        self.state.phase = Phase::Stopped;
+        self.worker_lost = true;
+        true
+    }
+
     fn flush(&mut self) {
         while let Some(command) = self.outbox.pop_front() {
             match self.commands.try_send(command) {
@@ -60,10 +85,51 @@ impl Session {
                     return;
                 }
                 Err(TrySendError::Disconnected(_)) => {
-                    self.state.phase = Phase::Stopped;
+                    self.lose_worker();
                     return;
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    fn with_channels(
+        events: Receiver<Event>,
+    ) -> (Session, Receiver<Command>) {
+        let (commands, incoming) = mpsc::sync_channel(4);
+        let session = Session {
+            state: AppState::new(false, PathBuf::from("/p"), false),
+            commands,
+            events,
+            outbox: VecDeque::new(),
+            worker_lost: false,
+        };
+        (session, incoming)
+    }
+
+    #[test]
+    fn a_lost_worker_stops_the_session_at_the_next_tick() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let (mut session, _incoming) = with_channels(receiver);
+        drop(sender);
+        assert!(session.tick());
+        assert!(matches!(session.state.phase, Phase::Stopped));
+        assert!(session.worker_lost());
+    }
+
+    #[test]
+    fn a_normal_stop_is_not_a_lost_worker() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let (mut session, _incoming) = with_channels(receiver);
+        sender.send(Event::Stopped).unwrap();
+        drop(sender);
+        session.tick();
+        assert!(matches!(session.state.phase, Phase::Stopped));
+        assert!(!session.worker_lost());
     }
 }

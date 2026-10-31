@@ -168,7 +168,9 @@ chat panel. message text does not stay in terminal scrollback after exit.
   text.
 - `/join` accepts a code with line breaks and box characters. multi-line
   `/join` text is not a message and is not stored as a draft, because the
-  code is a secret.
+  code is a secret. a text that starts with `im1:` is refused with a hint.
+- while a search is open, Enter, Down, and Up move between matches, so that
+  Enter cannot send a draft. a command still runs. Esc closes the search.
 
 ## keys
 

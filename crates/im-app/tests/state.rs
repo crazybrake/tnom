@@ -545,3 +545,23 @@ fn several_new_chats_add_to_the_total() {
     ));
     assert!(matches!(state.other_unread(), Unread::Many { count: 3 }));
 }
+
+#[test]
+fn text_with_an_invitation_code_is_not_stored() {
+    for text in [" /join im1:x", "/JOIN im1:x", "im1:x", "\n im1:x"] {
+        let mut state = open(vec![chat("a", "ann")]);
+        state.dispatch(Action::EditDraft(secret(text)));
+        assert!(state.take_draft_command().is_none(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_sync_problem_does_not_unlock_a_pending_send() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
+    state.apply(Event::Problem("Service quota reached"));
+    assert!(errored(&state));
+    assert!(state.dispatch(Action::Send(secret("one"))).is_empty());
+    state.apply(Event::Failed(false, "Action failed"));
+    assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
+}

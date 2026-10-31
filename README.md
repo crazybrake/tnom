@@ -208,7 +208,11 @@ message. `//text` sends text that starts with `/`. a text with line breaks
 that starts with `/` is a message, so that a paste cannot run a command.
 `/join` is the exception: it accepts a code with line breaks and box
 characters, because a copied code can have them and must never become a
-message.
+message. for the same reason, a text that starts with `im1:` is refused
+with a hint, and it is not stored as a draft.
+
+while a search is open, Enter, Down, and Up move between matches, and a
+command still runs. press Esc to close the search before you send text.
 
 ### keys
 

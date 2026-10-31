@@ -78,7 +78,7 @@ pub struct AppState {
 
 // Text typed as a command can hold a secret, so it stays in memory.
 fn is_command_text(text: &str) -> bool {
-    commands::is_join_text(text)
+    commands::is_secret_text(text)
         || (text.starts_with('/')
             && !text.starts_with("//")
             && !text.contains('\n'))
@@ -288,6 +288,16 @@ impl AppState {
                 if let Some(debug) = self.debug.as_mut() {
                     debug.last_sync_ms = Some(spent);
                 }
+            }
+            Event::Problem(message) => {
+                if let Some(debug) = self.debug.as_mut() {
+                    if debug.errors.len() == MAX_DEBUG_ERRORS {
+                        debug.errors.pop_front();
+                    }
+                    debug.errors.push_back(message);
+                }
+                self.read_pending = false;
+                self.fail(message);
             }
             Event::Failed(startup, message) => {
                 if let Some(debug) = self.debug.as_mut() {

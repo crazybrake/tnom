@@ -51,17 +51,27 @@ pub const REGISTRY: &[CommandSpec] = &[
 ];
 
 const JOIN: &str = "/join";
+const CODE_PREFIX: &str = "im1:";
+
+// A copied code can start with white space or a panel border.
+fn without_frame(input: &str) -> &str {
+    input.trim_start_matches(|c: char| c.is_whitespace() || c == '│')
+}
 
 // The text after the command name, if the input is a join command.
 fn join_rest(input: &str) -> Option<&str> {
-    let rest = input.strip_prefix(JOIN)?;
-    (rest.is_empty() || rest.starts_with(char::is_whitespace))
-        .then_some(rest)
+    let text = without_frame(input);
+    let name = text.get(..JOIN.len())?;
+    let rest = &text[JOIN.len()..];
+    let ends = rest.is_empty() || rest.starts_with(char::is_whitespace);
+    (name.eq_ignore_ascii_case(JOIN) && ends).then_some(rest)
 }
 
 /// True for text that holds an invitation code, on any number of lines.
-pub fn is_join_text(input: &str) -> bool {
+/// Such text is never stored as a draft and never sent as a message.
+pub fn is_secret_text(input: &str) -> bool {
     join_rest(input).is_some()
+        || without_frame(input).starts_with(CODE_PREFIX)
 }
 
 // A code copied from a panel can hold line breaks and box characters.
@@ -120,6 +130,9 @@ pub fn parse(input: &str) -> Parsed {
     }
     if let Some(rest) = join_rest(input) {
         return parse_join(rest);
+    }
+    if without_frame(input).starts_with(CODE_PREFIX) {
+        return parse_join("");
     }
     if let Some(text) = input.strip_prefix("//") {
         return Parsed::Text(Zeroizing::new(format!("/{text}")));

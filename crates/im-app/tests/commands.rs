@@ -150,3 +150,30 @@ fn other_words_that_start_with_join_are_not_join() {
     assert!(matches!(parse("/joined x"), Parsed::Unknown(_)));
     assert!(matches!(parse("/joined\nx"), Parsed::Text(_)));
 }
+
+#[test]
+fn join_is_found_after_space_and_in_any_case() {
+    for input in [
+        " /join im1:abc",
+        "\n/join im1:abc",
+        "│ /join im1:abc │",
+        "/JOIN im1:abc",
+        "/Join\nim1:abc",
+    ] {
+        let Parsed::Run(Action::Join(code)) = parse(input) else {
+            panic!("expected join for {input:?}");
+        };
+        assert_eq!(code.as_str(), "im1:abc");
+    }
+}
+
+#[test]
+fn a_bare_invitation_code_is_never_a_message() {
+    for input in ["im1:abc", "  im1:abc\n", "│ im1:abc │"] {
+        let Parsed::Usage(spec) = parse(input) else {
+            panic!("expected usage for {input:?}");
+        };
+        assert_eq!(spec.name, "join");
+    }
+    assert!(matches!(parse("see im1:abc"), Parsed::Text(_)));
+}

@@ -53,6 +53,8 @@ pub struct KeyContext {
     pub invitation: bool,
     pub verify: bool,
     pub search: bool,
+    pub search_prompt: bool,
+    pub command_text: bool,
 }
 
 fn local(edit: LocalEdit) -> UiEvent {
@@ -146,7 +148,8 @@ pub fn map_key(key: KeyEvent, context: &KeyContext) -> UiEvent {
     if context.panel {
         return map_panel(key, context, control);
     }
-    if context.search && context.composer_empty {
+    // Enter in a search moves to a match, so that it cannot send a draft.
+    if context.search && !context.search_prompt && !context.command_text {
         match key.code {
             KeyCode::Enter | KeyCode::Down => {
                 return UiEvent::Action(Action::SearchNext);

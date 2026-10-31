@@ -3,7 +3,7 @@ use super::{Style, UiState};
 use crate::{cell_width, wrap_text};
 use im_app::state::AppState;
 use im_app::text::clean_text;
-use im_core::client::{ChatView, Delivery, MessageView};
+use im_core::client::{ChatView, Delivery, MessageView, Setup};
 use ratatui::{
     layout::Rect,
     style::Modifier,
@@ -250,7 +250,16 @@ pub(super) fn draw(
     };
     update_position(&mut ui.feed, state, chat, &context);
     if chat.messages.is_empty() {
-        let text = vec![" No messages yet.".to_owned()];
+        let text = if chat.setup == Setup::Pending {
+            vec![
+                " Waiting for the other person.".to_owned(),
+                " An invitation works once. If it was used before, ask"
+                    .to_owned(),
+                " for a new code from /invite.".to_owned(),
+            ]
+        } else {
+            vec![" No messages yet.".to_owned()]
+        };
         empty_chat(area, frame, style, text);
         return;
     }

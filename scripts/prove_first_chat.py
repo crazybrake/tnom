@@ -372,6 +372,7 @@ class Proof:
                 "you_rows": sum(bool(YOU_ROW.match(line))
                                 for line in rows),
                 "cursor_y": actor.screen.cursor.y,
+                "composer_bytes": self.composer_bytes(actor),
             }
             fields = " ".join(name + "=" + str(int(value))
                               for name, value in flags.items())
@@ -382,8 +383,13 @@ class Proof:
         pending = memoryview(text.encode("utf-8"))
         deadline = time.monotonic() + 30
         while pending:
-            if actor.poll() is not None or time.monotonic() >= deadline:
-                raise Failed("pty_write")
+            if actor.poll() is not None:
+                print("INFO exit_code=" + str(actor.exit_code), flush=True)
+                raise Failed("pty_write_process_ended")
+            if time.monotonic() >= deadline:
+                print("INFO unwritten_bytes=" + str(len(pending)),
+                      flush=True)
+                raise Failed("pty_write_timeout")
             try:
                 count = os.write(actor.fd, pending[:4096])
                 pending = pending[count:]
@@ -635,6 +641,10 @@ class Proof:
         return "".join(self.body(actor, line)
                        for line in self.history_rows(actor))
 
+    def composer_bytes(self, actor):
+        match = re.search(r"(\d+)/32768", actor.text())
+        return int(match.group(1)) if match else 0
+
     def composer_full(self, actor):
         return "32768/32768" in actor.text()
 
@@ -881,6 +891,17 @@ class Proof:
             wrapped[:20] not in alice.text()
             and wrapped[20:] not in alice.text()))
 
+        self.passwords["carol"] = self.secret("pw")
+        carol = self.start_client("carol", True)
+        code = self.invitation()
+        self.send(alice, ESC)
+        self.send(carol, "/join " + code + "\r")
+        self.wait("parallel_join_is_announced", lambda: (
+            "new ●" in alice.screen.display[0]
+            and "New chat with" in alice.text()))
+        self.pass_check("parallel_join_is_announced")
+        self.quit_client(carol)
+
         self.send(bob, CTRL_K)
         self.wait("picker_open", lambda: "╭ Chats" in bob.text())
         self.send(bob, "zzzz")
@@ -907,13 +928,14 @@ class Proof:
                   in bob.screen.display[0])
         self.pass_check("rename_visible")
 
-        code = self.secret("slash-secret")
-        self.send(bob, "/join " + code)
-        self.wait("slash_secret_visible", lambda: code in bob.text())
+        secret = self.secret("slash-secret")
+        self.send(bob, "/join " + secret)
+        self.wait("slash_secret_visible", lambda: secret in bob.text())
         self.settle(1.5)
         self.scan("slash_text_is_not_stored")
         self.send(bob, CTRL_C)
-        self.wait("slash_secret_cleared", lambda: code not in bob.text())
+        self.wait("slash_secret_cleared", lambda:
+                  secret not in bob.text())
 
         kept = self.secret("signal-draft")
         self.send(bob, kept)

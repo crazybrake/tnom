@@ -143,6 +143,8 @@ fn draw_chats(
     {
         let count = if chat.unread > 0 {
             format!(" {} ●", chat.unread)
+        } else if state.is_new(&chat.id) {
+            " new ●".to_owned()
         } else {
             String::new()
         };

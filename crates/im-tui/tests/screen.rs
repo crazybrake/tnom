@@ -574,3 +574,31 @@ fn a_scrolled_view_shows_its_position_on_the_bottom_line() {
     let lines = screen(80, 14, &state, &mut ui);
     assert!(lines.last().unwrap().contains("↑ oldest"));
 }
+
+#[test]
+fn a_pending_chat_explains_what_to_do() {
+    let mut view = chat("a", "bob");
+    view.setup = Setup::Pending;
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 14, &state, &mut ui).join("\n");
+    assert!(text.contains("Waiting for the other person"), "{text}");
+    assert!(text.contains("works once"), "{text}");
+}
+
+#[test]
+fn a_new_chat_is_marked_on_the_top_line_and_in_the_picker() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.apply(im_app::worker::Event::Update(
+        snapshot(vec![chat("a", "bob"), chat("b", "carol")]),
+        true,
+    ));
+    let lines = screen(80, 16, &state, &mut ui);
+    assert!(lines[0].contains("carol new ●"), "{}", lines[0]);
+    assert!(lines.last().unwrap().contains("carol"));
+    state.dispatch(im_app::action::Action::ShowChats);
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    let row = text
+        .lines()
+        .find(|line| line.contains("carol") && line.contains('│'));
+    assert!(row.is_some_and(|row| row.contains("new ●")), "{text}");
+}

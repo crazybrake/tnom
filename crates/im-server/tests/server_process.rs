@@ -161,7 +161,9 @@ mod operator {
     fn start(mut command: Command) -> Child {
         let mut child = command.spawn().unwrap();
         let line = format!("{PASSWORD}\n");
-        child.stdin.take().unwrap().write_all(line.as_bytes()).unwrap();
+        // A process that stops early does not read this, which is not an
+        // error here. The test checks the exit code.
+        let _ = child.stdin.take().unwrap().write_all(line.as_bytes());
         child
     }
 

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const POLL: Duration = Duration::from_millis(40);
+const NEXT_EVENT: Duration = Duration::from_millis(1);
 const MAX_EVENTS_PER_FRAME: usize = 256;
 const QUIT_LIMIT: Duration = Duration::from_secs(12);
 const SEARCH_PREFIX: &str = "/search ";
@@ -350,7 +351,8 @@ impl App {
     fn handle_all(&mut self) -> Result<()> {
         for _ in 0..MAX_EVENTS_PER_FRAME {
             self.handle(event::read()?);
-            if !event::poll(Duration::ZERO)? {
+            // A zero timeout does not return events that are already read.
+            if !event::poll(NEXT_EVENT)? {
                 break;
             }
         }

@@ -1,10 +1,11 @@
 use crate::action::Action;
 use crate::commands::{self, help_lines};
 pub use crate::search::{find, Hit};
+use crate::text::clean_text;
 use crate::worker::{Command, Event};
 use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
 use im_wire::MAX_TEXT;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
@@ -65,6 +66,8 @@ pub struct AppState {
     pub at_bottom: bool,
     pub new_marker: Option<usize>,
     pub startup_failures: u32,
+    known_chats: Option<BTreeSet<ChatId>>,
+    new_chats: BTreeSet<ChatId>,
     drafts: BTreeMap<ChatId, Zeroizing<String>>,
     stored: BTreeMap<ChatId, Zeroizing<String>>,
     pending_drafts: BTreeMap<ChatId, Zeroizing<String>>,
@@ -100,6 +103,8 @@ impl AppState {
             at_bottom: true,
             new_marker: None,
             startup_failures: 0,
+            known_chats: None,
+            new_chats: BTreeSet::new(),
             drafts: BTreeMap::new(),
             stored: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
@@ -131,13 +136,38 @@ impl AppState {
         Some(Command::Draft(id, text))
     }
 
+    /// True for a chat that appeared in this run and is not opened yet.
+    pub fn is_new(&self, id: &str) -> bool {
+        self.new_chats.contains(id)
+    }
+
+    // Notes each chat that appears after the first snapshot.
+    fn note_new_chats(&mut self, snapshot: &Snapshot) {
+        let Some(known) = self.known_chats.as_mut() else {
+            self.known_chats = Some(
+                snapshot.chats.iter().map(|c| c.id.clone()).collect(),
+            );
+            return;
+        };
+        let mut arrived = None;
+        for chat in &snapshot.chats {
+            if known.insert(chat.id.clone()) {
+                self.new_chats.insert(chat.id.clone());
+                arrived = Some(clean_text(&chat.label));
+            }
+        }
+        if let Some(label) = arrived {
+            self.say(format!("New chat with {label}; Ctrl-K opens chats"));
+        }
+    }
+
     pub fn other_unread(&self) -> Unread {
         let mut others = self
             .snapshot
             .chats
             .iter()
             .filter(|chat| Some(&chat.id) != self.active.as_ref())
-            .filter(|chat| chat.unread > 0);
+            .filter(|chat| chat.unread > 0 || self.is_new(&chat.id));
         let Some(first) = others.next() else {
             return Unread::None;
         };
@@ -148,8 +178,11 @@ impl AppState {
                 count: first.unread,
             };
         }
-        let count = first.unread
-            + rest.iter().map(|chat| chat.unread).sum::<usize>();
+        let count = rest
+            .iter()
+            .chain(std::iter::once(&first))
+            .map(|chat| chat.unread.max(1))
+            .sum::<usize>();
         Unread::Many { count }
     }
 
@@ -164,6 +197,7 @@ impl AppState {
     fn select(&mut self, id: ChatId) {
         self.composer_update =
             Some(Zeroizing::new(self.draft(&id).to_owned()));
+        self.new_chats.remove(&id);
         self.active = Some(id);
         self.search = None;
         self.read_pending = false;
@@ -173,6 +207,7 @@ impl AppState {
     }
 
     fn adopt(&mut self, snapshot: Snapshot) {
+        self.note_new_chats(&snapshot);
         for chat in &snapshot.chats {
             self.drafts
                 .entry(chat.id.clone())

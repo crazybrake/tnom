@@ -469,3 +469,79 @@ fn stats_are_ignored_without_debug() {
     state.apply(Event::Synced(25));
     assert!(state.debug.is_none());
 }
+
+#[test]
+fn a_new_chat_gives_a_notice_and_a_lasting_mark() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.notice = None;
+    state.apply(Event::Update(
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+        true,
+    ));
+    assert!(notice(&state).contains("bob"));
+    assert!(state.is_new("b"));
+    state.notice = None;
+    let Unread::One { label, count } = state.other_unread() else {
+        panic!("expected one chat");
+    };
+    assert_eq!((label.as_str(), count), ("bob", 0));
+    state.apply(Event::Update(
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+        true,
+    ));
+    assert!(state.notice.is_none());
+    assert!(state.is_new("b"));
+}
+
+#[test]
+fn opening_a_new_chat_clears_its_mark() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Update(
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+        true,
+    ));
+    state.dispatch(Action::SelectChat("b".into()));
+    assert!(!state.is_new("b"));
+    assert!(matches!(state.other_unread(), Unread::None));
+}
+
+#[test]
+fn chats_that_exist_at_unlock_are_not_new() {
+    let state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    assert!(!state.is_new("b"));
+    assert!(matches!(state.other_unread(), Unread::None));
+}
+
+#[test]
+fn a_chat_from_your_own_join_is_not_new() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Imported(
+        "b".into(),
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+    ));
+    assert!(!state.is_new("b"));
+    assert_eq!(state.active.as_deref(), Some("b"));
+    assert!(notice(&state).contains("accepted"));
+}
+
+#[test]
+fn a_first_chat_opens_and_is_reported() {
+    let mut state = open(Vec::new());
+    state.notice = None;
+    state.apply(Event::Update(snapshot(vec![chat("b", "bob")]), true));
+    assert_eq!(state.active.as_deref(), Some("b"));
+    assert!(notice(&state).contains("bob"));
+    assert!(!state.is_new("b"));
+}
+
+#[test]
+fn several_new_chats_add_to_the_total() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut noisy = chat("b", "bob");
+    noisy.unread = 2;
+    state.apply(Event::Update(
+        snapshot(vec![chat("a", "ann"), noisy, chat("c", "cid")]),
+        true,
+    ));
+    assert!(matches!(state.other_unread(), Unread::Many { count: 3 }));
+}

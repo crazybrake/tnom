@@ -53,10 +53,12 @@ fn top_line(state: &AppState, style: Style, width: u16) -> Line<'static> {
     let right = match state.other_unread() {
         Unread::None => String::new(),
         Unread::One { label, count } => {
-            format!(
-                "{} {count} ●",
-                fit(&im_app::text::clean_text(&label), 16)
-            )
+            let name = fit(&im_app::text::clean_text(&label), 16);
+            if count == 0 {
+                format!("{name} new ●")
+            } else {
+                format!("{name} {count} ●")
+            }
         }
         Unread::Many { count } => format!("{count} ●"),
     };

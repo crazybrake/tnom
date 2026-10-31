@@ -831,6 +831,39 @@ each line has a test in the named task.
 
 - [ ] **step 3: commit**
 
+## next cycle: groups
+
+the owner asked for this on 2026-11-01. it is not part of this plan. it
+changes the protocol and an accepted decision, so it needs its own design
+and approval before implementation.
+
+### owner requirements
+
+- a command creates a new group.
+- other members join a group by invitation. this must not affect other
+  private groups.
+- a member can leave a group.
+- a member with the right can give group management rights to others.
+- the identity of a member changes from group to group, so that nobody can
+  recognize a member outside a group, such as in another group.
+
+### what the design must decide
+
+- `PROJECT.md` items 13 and 14 have one stable identity and one incoming
+  queue for each client. a separate identity for each group replaces item
+  13. it needs an ADR, and existing direct chats need a rule.
+- one incoming queue for each client links groups at the server.
+  unlinkable identities need a separate queue and separate credentials for
+  each group. a shared endpoint and timing can still link a client, so the
+  design must state the limit that it accepts.
+- identity verification and the compared code become values for each
+  group. the invitation must not expose an identity from another group.
+- rights need a model: who can invite, remove, and give rights, how MLS
+  commits enforce it, and what happens when the last manager leaves.
+- MLS commit order and removal need rules for members who are offline.
+- the commands `/group`, `/leave`, and a rights command go in the registry,
+  so that a later GUI gets the same actions.
+
 ## links and references
 
 - [console interface design][spec]

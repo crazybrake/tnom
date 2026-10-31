@@ -1,5 +1,8 @@
 # design handoff
 
+this file describes the project before the code existed. for the current
+state, see the status section in the [README](../README.md).
+
 ## status
 
 saved on 2026-10-30 at the owner's request. stop work after saving and

@@ -1,7 +1,7 @@
 # im
 
 a Rust proof of concept for a private messenger. the first target is a
-wide-character ncurses client for macOS and Linux, with a separate queue
+slash-command terminal client for macOS and Linux, with a separate queue
 server. native graphical clients for macOS and iPhone come later. Tor
 transport is a later step.
 
@@ -16,11 +16,12 @@ this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the queue service, and pinned
 TLS have executable tests and recorded evidence.
 
-the terminal client now supports invitations, bidirectional text, durable
-history and drafts, delivery receipts, and local identity verification.
-macOS and Linux each pass 119 Rust tests and 81 real terminal-process
-checks after the independent review fixes. the proof covers complete
-32768-byte raw and paced messages, verification, restart, and recovery.
+the terminal client supports slash commands, invitations, bidirectional
+text, multi-line input, durable history and drafts, unread counts, search,
+delivery receipts, and local identity verification. macOS and Linux each
+pass 291 Rust tests and 117 real terminal-process checks. the proof covers
+complete 32768-byte raw and paced messages, verification, restart, and
+recovery. chats have two members; groups are the next planned step.
 this PoC is not ready for production use.
 
 ## components and dependencies
@@ -28,10 +29,12 @@ this PoC is not ready for production use.
 | crate | role |
 | --- | --- |
 | `im-core` | encrypted profiles, identity, MLS, invitations, client API |
+| `im-app` | actions, commands, state, and search, with no terminal types |
+| `im-cli` | common options, logs, exit codes, and password input |
 | `im-wire` | bounded frames, requests, replies, and capability types |
 | `im-net` | TCP and pinned TLS mailbox adapter |
-| `im-server` | encrypted queue service and server executable |
-| `im-tui` | ncurses terminal client executable |
+| `im-server` | encrypted queue service and the `imd` executable |
+| `im-tui` | terminal view and the `im` executable |
 | `im-evidence` | integration tests across components |
 
 the main libraries are:
@@ -39,21 +42,20 @@ the main libraries are:
 - [OpenMLS] 0.9.2 for MLS, with its SQLite storage provider 0.3.0.
 - [rusqlite] 0.37.0 with bundled [SQLCipher] and vendored OpenSSL.
 - [rustls] 0.23 for TLS; the client pins the server certificate hash.
-- [ncurses-rs] 6.0.1 with wide-character support for the terminal UI.
+- [ratatui] and [crossterm] for the terminal UI.
 - Argon2id for password key derivation and XChaCha20-Poly1305 for wrapping
   the random database key.
 
 `Cargo.lock` records the exact dependency graph. SQLCipher and OpenSSL
 are built from bundled sources. a separate system SQLCipher or OpenSSL
-installation is not required. ncurses is a native system dependency.
+installation is not required.
 
 ## build requirements
 
 - Rust and Cargo; the manifests declare Rust 1.91 or later. native checks
   used Rust 1.99.1. the minimum version has not been independently tested.
 - a C compiler, linker, make, Perl, and pkg-config for native dependencies.
-- ncurses development headers and libraries with wide-character support.
-- a UTF-8 terminal and an installed terminal definition, such as `xterm`.
+- a UTF-8 terminal.
 - network access for the first Cargo dependency download.
 
 ### macOS
@@ -73,8 +75,7 @@ rustc --version
 cargo --version
 ```
 
-the native macOS build uses the ncurses headers and library supplied by
-the developer SDK. the observed build platform is Apple Silicon.
+the observed build platform is Apple Silicon.
 
 ### Linux
 
@@ -82,7 +83,7 @@ on Debian or Ubuntu, install the native build dependencies:
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential perl pkg-config libncurses-dev
+sudo apt-get install build-essential perl pkg-config
 ```
 
 install a suitable Rust toolchain using the [Rust installation guide].
@@ -94,18 +95,17 @@ rustup component add rustfmt clippy
 
 ## build and checks
 
-run these commands from the repository root. set `TERM` during the build
-because the ncurses build script generates terminal constants:
+run these commands from the repository root:
 
 ```sh
-TERM=xterm cargo build --locked --workspace
+cargo build --locked --workspace
 ```
 
-the executables are `target/debug/im-server` and `target/debug/im-tui`.
+the executables are `target/debug/imd` and `target/debug/im`.
 to build optimized executables in `target/release`:
 
 ```sh
-TERM=xterm cargo build --locked --release --workspace
+cargo build --locked --release --workspace
 ```
 
 use `--locked` to keep dependency resolution consistent with `Cargo.lock`.
@@ -116,14 +116,14 @@ the full development checks are:
 
 ```sh
 cargo fmt --all --check
-TERM=xterm cargo clippy --locked --workspace --all-targets -- -D warnings
-TERM=xterm cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 ```
 
 run the storage foundation separately when investigating storage changes:
 
 ```sh
-TERM=xterm cargo test --locked -p im-core --test foundation
+cargo test --locked -p im-core --test foundation
 ```
 
 some tests start local TCP listeners and need permission to bind loopback
@@ -138,7 +138,7 @@ python3 -m venv .cache/pty-venv
 .cache/pty-venv/bin/python scripts/prove_first_chat.py --probe-burst
 ```
 
-the runner starts a real server and two ncurses clients in separate PTYs.
+the runner starts a real server and two clients in separate PTYs.
 its report contains named checks, without raw terminal captures or
 generated secrets. a complete run must end with `PASS first_chat_complete`.
 the burst option also compares the complete raw-paste message at the
@@ -146,87 +146,133 @@ recipient. `--projection-self-test` runs seven terminal-model checks.
 
 ## usage
 
-### create and restart a local server
-
-create a private parent directory outside the source tree. leave each
-profile directory absent so that the application can create it:
+### start a local server
 
 ```sh
-mkdir -p "$HOME/.local/share/im-poc"
-chmod 700 "$HOME/.local/share/im-poc"
-./target/debug/im-server \
-  --profile "$HOME/.local/share/im-poc/server" \
-  --listen 127.0.0.1:7443 --setup
+./target/debug/imd --setup
 ```
 
-enter a profile password of 12 to 1024 bytes at the masked prompt. initial
-setup prints `Enrollment:` to the controlling terminal. public output
-contains `Pin:` and `Listening:`. give the endpoint, pin, and enrollment
-value to each client operator through a trusted channel.
+with no options, `imd` listens on `127.0.0.1:7443` and uses the profile
+`~/.local/share/imd/default`. enter a profile password of 12 to 1024 bytes
+at the masked prompt. initial setup prints `Enrollment:` to the controlling
+terminal. public output contains `Pin:` and `Listening:`. give the
+endpoint, pin, and enrollment value to each client operator through a
+trusted channel.
 
-restart with the same profile and address, without `--setup`:
+restart with no `--setup`. using `--setup` again rotates the enrollment
+secret. the pin is the SHA-256 hash of the server certificate in DER form,
+and it stays the same across restart.
+
+### start a client
 
 ```sh
-./target/debug/im-server \
-  --profile "$HOME/.local/share/im-poc/server" \
-  --listen 127.0.0.1:7443
+./target/debug/im
 ```
 
-the pin is the SHA-256 hash of the server certificate in DER form.
-the stored certificate preserves the pin across restart. using `--setup`
-again rotates the enrollment secret. ordinary restart does not display
-that secret. the example binds loopback for use on the same machine.
+with no options, `im` uses the profile `~/.local/share/im/default`, or
+`$XDG_DATA_HOME/im/default` when that variable is set. missing parent
+directories get mode 0700. the first start opens a form that asks for a
+password, the endpoint, the TLS pin, and the enrollment value.
 
-### start terminal clients
+use `-p NAME` for another profile, such as a second client on one machine.
+a value with `/` is a path. the name stays visible on disk, so do not use a
+personal name.
 
-open each client in a separate UTF-8 terminal:
+### start a chat
 
-```sh
-TERM=xterm-256color ./target/debug/im-tui \
-  --profile "$HOME/.local/share/im-poc/alice"
-```
+1. the first person runs `/invite`, presses `y` to copy the one-time code,
+   and gives it to the other person through another channel.
+2. the other person runs `/join CODE`.
+3. each person runs `/verify` and compares the code through an independent
+   trusted channel, then presses Enter to confirm it.
+4. type a message and press Enter to send it.
 
-in another terminal, use a separate profile:
+### commands
 
-```sh
-TERM=xterm-256color ./target/debug/im-tui \
-  --profile "$HOME/.local/share/im-poc/bob"
-```
+| command | action |
+| --- | --- |
+| `/help [CMD]` | show all commands or one command |
+| `/chats` | open the chat list |
+| `/open NAME` | open a chat |
+| `/invite` | create an invitation |
+| `/join CODE` | accept an invitation |
+| `/verify` | compare and confirm the identity code |
+| `/rename NAME` | set the local chat name |
+| `/search TEXT` | search in the current chat |
+| `/status` | show connection, server, profile, and version |
+| `/debug` | show debug data, only with `--debug` |
+| `/quit` | quit |
 
-the initial UI asks for a password and confirmation, an endpoint such as
-`127.0.0.1:7443`, the TLS pin, and the enrollment value. an existing
-profile asks for its password. passwords and enrollment input are masked.
+a command must start the composer. an unknown command is not sent as a
+message. `//text` sends text that starts with `/`. a text with line breaks
+that starts with `/` is a message, so that a paste cannot run a command.
+`/join` is the exception: it accepts a code with line breaks and box
+characters, because a copied code can have them and must never become a
+message.
 
-the chat workflow is:
+### keys
 
-1. Alice presses `i` in the chat list and shares the full `im1:` invitation
-   with Bob through another channel.
-2. Bob presses `n`, enters the invitation, and presses Enter to import it.
-3. each person selects the chat and presses Enter to open it.
-4. they compare the full identity code through an independent trusted
-   channel, then explicitly confirm it in the verification view.
-5. they type messages and press Enter to send them.
+| key | action |
+| --- | --- |
+| Enter | send |
+| Shift-Enter, Alt-Enter, Ctrl-J | new line |
+| Tab | complete a command |
+| Up, Down | move the cursor in a multi-line composer |
+| Page Up, Page Down | scroll the message view |
+| Ctrl-K | select a chat, with a name filter |
+| Ctrl-F | search; Enter or Down: next match; Up: previous match |
+| Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U | edit as in readline |
+| Esc | close the overlay or search |
+| Ctrl-C | clear the composer; quit if it is empty |
+| Ctrl-Q | quit and keep the draft |
 
-| view | key | action |
+many terminals cannot send Shift-Enter as a separate key. `im
+--check-terminal` shows what your terminal supports. Ctrl-J always works.
+
+in the invitation panel, `y` copies the code with `pbcopy`, `wl-copy`,
+`xclip`, or `xsel`. over SSH, or with no such program, it asks the terminal
+to copy with OSC 52. a program cannot see if a terminal accepted this
+request, so select the code with the mouse if a paste is empty. `/join`
+removes the box characters and line breaks from such a selection.
+
+### options
+
+| option | program | meaning |
 | --- | --- | --- |
-| chat list | Up / Down | select a chat |
-| chat list | Enter | open the selected chat |
-| chat list | `i` / `n` | create / import an invitation |
-| chat list | `v` | open identity verification |
-| conversation | Enter | send the draft |
-| conversation | Ctrl-V | open identity verification |
-| conversation | Up / Down, Page Up / Down | scroll complete history |
-| verification | Enter or `y` | confirm the displayed code |
-| invitation | Up / Down, Page Up / Down | scroll the invitation |
-| other views | Esc | return or cancel |
-| chat list | `q` | quit |
-| any view | Ctrl-C / Ctrl-D | quit |
+| `-h`, `--help` | both | show help with the resolved default profile |
+| `-V`, `--version` | both | show version and commit |
+| `-p`, `--profile NAME-OR-PATH` | both | select a profile |
+| `-v` up to `-vvv`, `-q` | both | info, debug, trace; errors only |
+| `--log-file PATH` | both | write the log to a file, with mode 0600 |
+| `--log-format text\|json` | both | select the log format |
+| `--color auto\|always\|never` | both | select color use |
+| `--password-fd N` | both | read the password from a descriptor |
+| `--completions SHELL` | both | print shell completion |
+| `--man` | both | print the manual page |
+| `-l`, `--listen HOST:PORT` | `imd` | select the listen address |
+| `--setup` | `imd` | create or rotate the enrollment secret |
+| `--check` | `imd` | validate the setup and exit |
+| `--print-pin` | `imd` | print the TLS pin and exit |
+| `--debug` | `im` | enable the `/debug` panel |
+| `--check-terminal` | `im` | report terminal capabilities and exit |
 
-each displayed history line carries its sender and delivery gutter,
-including wrapped lines. `Delivery problem:` shows expiry, permission,
-or quota failures separately from connection and verification status.
-known expired or rejected routes keep drafts and refuse new sends.
-the composer shows its UTF-8 byte count against the 32768-byte limit.
+the environment values are `IM_PROFILE`, `IM_LOG`, `IMD_PROFILE`,
+`IMD_LOG`, `IMD_LISTEN`, and `NO_COLOR`. under systemd, `imd` uses
+`$STATE_DIRECTORY/profile` by default. passwords are not accepted as
+arguments.
+
+`imd` stays in the foreground and logs to stderr. SIGTERM and SIGINT stop
+it, SIGHUP opens the log file again, and SIGUSR1 writes counters to the
+log. `im -v` needs `--log-file` on a terminal, because log lines would
+damage the screen. exit codes are 64 for usage, 69 for an unavailable
+service or no terminal, 70 for an internal failure, 77 for no permission,
+and 78 for configuration.
+
+logs contain operation types, sizes, durations, error codes, and hashes
+with a new key for each process. they never contain message text, typed
+characters, names, client server addresses, passwords, codes, tokens, or
+keys. `IM_LOG` and `IMD_LOG` can enable only modules of this project,
+because dependency logs at trace level can contain key material.
 
 ## storage and security scope
 
@@ -236,6 +282,13 @@ transaction. no Apple key-storage service is required. `key.bin` contains
 the encrypted key wrapper; `vault.db` and its journal hold encrypted data.
 stop all processes that use a profile before copying the entire profile
 for backup.
+
+the vault is the only store for user names, chat names, messages, drafts,
+read markers, and server addresses. two names stay visible on disk. the
+profile directory name is visible, because the program must find a profile
+before it can unlock it, so do not use a personal name with `-p`. a log
+file is readable, so it exists only after `--log-file` and contains no user
+data.
 
 the requirement is that application secrets and message content do not
 reach disk in plaintext. the foundation tests scan real profile files
@@ -268,6 +321,9 @@ repository instructions for checks and commit messages.
 - [coding style](docs/rules/code.md)
 - [Markdown rules](docs/rules/markdown.md)
 - [approved first-chat design][design]
+- [console interface design][console]
+- [terminal library decision](docs/adr/0003-terminal-library.md)
+- [console interface evidence](docs/evidence/04-console-ui.md)
 - [implementation plan][plan]
 - [protocol](docs/protocol.md)
 - [storage](docs/storage.md)
@@ -283,17 +339,20 @@ repository instructions for checks and commit messages.
 - [SQLCipher]
 - [rusqlite]
 - [rustls]
-- [ncurses-rs]
+- [ratatui]
+- [crossterm]
 - [Rust installation guide]
 - [Cargo build documentation]
 
 [design]: docs/superpowers/specs/2026-10-30-first-chat-design.md
 [plan]: docs/superpowers/plans/2026-10-30-first-chat.md
+[console]: docs/superpowers/specs/2026-10-31-console-ui-design.md
 [OpenMLS]: https://openmls.tech/
 [SQLCipher]: https://www.zetetic.net/sqlcipher/
 [rusqlite]: https://github.com/rusqlite/rusqlite
 [rustls]: https://rustls.dev/
-[ncurses-rs]: https://github.com/jeaye/ncurses-rs
+[ratatui]: https://ratatui.rs/
+[crossterm]: https://github.com/crossterm-rs/crossterm
 [Rust installation guide]: https://rust-lang.org/tools/install/
 [Cargo build documentation]:
   https://doc.rust-lang.org/cargo/commands/cargo-build.html

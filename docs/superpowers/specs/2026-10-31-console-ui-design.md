@@ -121,7 +121,8 @@ chat panel. message text does not stay in terminal scrollback after exit.
   is open and its view is at the bottom.
 - the composer grows up to one third of the screen height. it shows a byte
   count near the 32768-byte limit and refuses to send above the limit.
-- the bottom line shows connection state, profile name, and key hints.
+- the bottom line shows connection state, a short identity value from the
+  vault, the scroll position, and key hints.
 
 ### other states
 
@@ -130,7 +131,8 @@ chat panel. message text does not stay in terminal scrollback after exit.
 - no chats: a short text that names `/invite` and `/join`.
 - changed peer key: a red line below the top line. send is blocked, and
   the draft stays.
-- `/invite`: an overlay shows the code. `y` copies the code with OSC 52.
+- `/invite`: an overlay shows the code. `y` copies the code with a system
+  clipboard program. over SSH, or with no such program, it uses OSC 52.
   only this explicit key copies the code.
 - the client does not capture the mouse, so terminal selection works.
 - below 40 columns or 10 rows, the client asks for a larger window. state
@@ -162,6 +164,11 @@ chat panel. message text does not stay in terminal scrollback after exit.
 - an unknown command is not sent as a message. the client shows an error
   and keeps the text, so that a typing error does not reach the peer.
 - `//text` sends text that starts with `/`.
+- a command must start the composer. a command after a draft is message
+  text.
+- `/join` accepts a code with line breaks and box characters. multi-line
+  `/join` text is not a message and is not stored as a draft, because the
+  code is a secret.
 
 ## keys
 
@@ -176,6 +183,7 @@ chat panel. message text does not stay in terminal scrollback after exit.
 | Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U | edit as in readline |
 | Esc | close the overlay or search |
 | Ctrl-C | clear the composer; quit if it is empty |
+| Ctrl-Q | quit and keep the draft |
 
 many terminals cannot send Shift-Enter as a separate key. the client asks
 for the kitty keyboard protocol when it is available. Ctrl-J always works.
@@ -258,8 +266,8 @@ all user data is encrypted on disk.
 - `key.bin` contains only the wrapped database key and its parameters.
 - the client writes no cache, history, state, or scratch file outside the
   vault. new fields in this cycle use the vault.
-- the name on the bottom line comes from the vault, not from the directory
-  name of the profile.
+- the identity value on the bottom line comes from the vault, not from the
+  directory name of the profile. the vault has no user name yet.
 
 the program must find a profile before it can unlock it, so one name stays
 visible: the profile directory name. the default is `default`, which shows

@@ -33,8 +33,13 @@ do not read whole directories. read only the lines that the task needs.
 | TCP and pinned TLS | `crates/im-net/src/{tls,connector,mailbox}.rs` |
 | queue service | `crates/im-server/src/lib.rs` |
 | server executable | `crates/im-server/src/main.rs` |
-| terminal UI | `crates/im-tui/src/{ui,setup}.rs` |
-| terminal worker thread | `crates/im-tui/src/worker.rs` |
+| terminal view | `crates/im-tui/src/view/` |
+| keys and event loop | `crates/im-tui/src/{keys,app}.rs` |
+| composer | `crates/im-tui/src/composer.rs` |
+| commands and state | `crates/im-app/src/{commands,state}.rs` |
+| worker thread | `crates/im-app/src/worker.rs` |
+| options and logs | `crates/im-cli/src/` |
+| product name, paths | `crates/im-core/src/{brand,paths}.rs` |
 | tests across crates | `crates/im-evidence/tests/` |
 | terminal proof | `scripts/prove_first_chat.py` |
 | protocol, storage, threats | `docs/{protocol,storage,threat-model}.md` |

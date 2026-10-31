@@ -45,13 +45,14 @@ addresses, connection times, queue accesses, and traffic patterns.
 8. **calls are future work**. reserve architectural separation for call
    signaling, media encryption, and independent pluggable media transports;
    do not implement them in the initial MVP.
-9. **platform order:** an interactive ncurses terminal client on Linux and
+9. **platform order:** an interactive terminal client on Linux and
    macOS first, then a macOS GUI, then an iPhone app (iOS). use Rust for
    the shared core. mobile UI integration and background restrictions need
    platform-specific design before the mobile stage.
-10. **terminal interaction:** show a chat list; allow selecting an existing
-    chat or creating a new one; open the selected conversation for reading
-    and composing messages. use a one-time invitation to start a chat with
+10. **terminal interaction:** open a chat list with Ctrl-K and `/chats`;
+    allow selecting an existing chat or creating a new one; open the
+    selected conversation for reading and composing messages. use a
+    one-time invitation to start a chat with
     a new contact; its protocol and encoding remain to be designed.
 11. **encrypted persistence:** no user data or secrets may be persisted in
     plaintext. this includes history, drafts, contacts, chat metadata,
@@ -73,9 +74,10 @@ addresses, connection times, queue accesses, and traffic patterns.
     consent to establish a contact. the other user selects a new chat and
     imports the invitation. no second approval is required. possession of
     an invitation alone does not verify the holder's real-world identity.
-16. **visible key verification:** every client, including ncurses, must
-    show a contact key verification status and provide a cryptographic
-    value users can compare. do not present an encrypted connection alone
+16. **visible key verification:** every client, including the terminal
+    client, must show a contact key verification status and provide a
+    cryptographic value users can compare. do not present an encrypted
+    connection alone
     as proof that a peer's key was not replaced. the display format,
     verification method, and sending policy still need design.
 
@@ -139,7 +141,7 @@ explicitly.
 ## 5. conceptual architecture
 
 ```text
-ncurses TUI / later GUI
+terminal client / later GUI
       |
 Chat/Application API  ------ Contacts / Invitation / Group Management
       |

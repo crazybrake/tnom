@@ -6,7 +6,7 @@ proposed support for the M0 design review. this is an analysis of threats
 and required evidence, not proof that an implementation is secure.
 
 the current goal covers design, the encrypted storage experiment, and a
-direct chat through two ncurses clients and a conventional server. group
+direct chat through two terminal clients and a conventional server. group
 authority is designed now; general group UI and fault campaigns are later
 steps. no Tor anonymity claim is made for this goal.
 
@@ -132,6 +132,16 @@ and sender authenticity in that case.
 - evidence must include all files under the tested profile and configured
   temporary directory, with public fixture markers chosen independently.
   marker absence supports only that tested file boundary.
+- accepted exposure: a profile directory name is visible, because the
+  program must find a profile before it can unlock it. the default name is
+  `default`, and documents warn against a personal name. a value from `-p`
+  also stays in shell history.
+- accepted exposure: a log file is not encrypted, so that it stays readable
+  when a profile does not open. it exists only after `--log-file`, has mode
+  0600, and contains no user data. its hashes use a new key in each
+  process. evidence: `log_has_no_user_data` and `disk_has_no_user_data`.
+- text that starts as a slash command can hold an invitation code, so it
+  is never stored as a draft. evidence: `slash_text_is_not_stored`.
 
 ### i2: unlocked memory reaches OS-managed storage
 
@@ -146,6 +156,11 @@ and sender authenticity in that case.
   do not replace the owner's disk requirement with a database-only claim.
 
 ### i3: exposed metadata or forwarded plaintext
+
+- accepted exposure: `y` in the invitation panel gives the code to a system
+  clipboard program from `PATH`, or to the terminal with OSC 52. the
+  clipboard is outside this model. only this explicit key copies a code,
+  and the code is one-time.
 
 - attack: the service links queue accesses and MLS headers, or an
   authorized recipient shares content.

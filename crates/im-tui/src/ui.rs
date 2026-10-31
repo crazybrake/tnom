@@ -789,7 +789,11 @@ mod tests {
             width: 160,
             rows: 50,
         };
-        app.adopt(Snapshot { chats: vec![chat] });
+        app.adopt(Snapshot {
+            own_label: String::new(),
+            server: String::new(),
+            chats: vec![chat],
+        });
         (app, receiver)
     }
 

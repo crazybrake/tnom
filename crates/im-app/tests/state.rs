@@ -1,0 +1,436 @@
+use im_app::action::Action;
+use im_app::state::{find, AppState, Panel, Phase, Unread};
+use im_app::worker::{Command, Event};
+use im_core::client::{
+    ChatView, Delivery, MessageView, Setup, Snapshot, Verification,
+};
+use std::path::PathBuf;
+use zeroize::Zeroizing;
+
+fn message(text: &str, outgoing: bool) -> MessageView {
+    MessageView {
+        id: text.into(),
+        outgoing,
+        text: text.into(),
+        timestamp: 1000,
+        delivery: Delivery::PeerReceived,
+    }
+}
+
+fn chat(id: &str, label: &str) -> ChatView {
+    ChatView {
+        id: id.into(),
+        label: label.into(),
+        setup: Setup::Ready,
+        verification: Verification::Verified,
+        verification_code: format!("code-{id}"),
+        messages: Vec::new(),
+        draft: String::new(),
+        problem: None,
+        unread: 0,
+        first_unread: None,
+    }
+}
+
+fn snapshot(chats: Vec<ChatView>) -> Snapshot {
+    Snapshot {
+        chats,
+        own_label: "id 00000000".into(),
+        server: "127.0.0.1:7443".into(),
+    }
+}
+
+fn open(chats: Vec<ChatView>) -> AppState {
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    state.apply(Event::Ready(snapshot(chats)));
+    state
+}
+
+fn secret(text: &str) -> Zeroizing<String> {
+    Zeroizing::new(text.to_owned())
+}
+
+fn notice(state: &AppState) -> String {
+    state.notice.as_ref().map(|n| n.text.clone()).unwrap_or_default()
+}
+
+fn errored(state: &AppState) -> bool {
+    state.notice.as_ref().is_some_and(|n| n.error)
+}
+
+#[test]
+fn the_first_chat_opens_after_unlock() {
+    let state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    assert!(matches!(state.phase, Phase::Open));
+    assert_eq!(state.active.as_deref(), Some("a"));
+}
+
+#[test]
+fn send_is_refused_for_a_changed_key_and_keeps_the_draft() {
+    let mut changed = chat("a", "ann");
+    changed.verification = Verification::KeyChanged;
+    let mut state = open(vec![changed]);
+    let commands = state.dispatch(Action::Send(secret("hello")));
+    assert!(commands.is_empty());
+    assert!(errored(&state));
+    assert_eq!(state.draft("a"), "hello");
+}
+
+#[test]
+fn send_is_refused_until_setup_is_ready() {
+    let mut pending = chat("a", "ann");
+    pending.setup = Setup::Pending;
+    let mut state = open(vec![pending]);
+    assert!(state.dispatch(Action::Send(secret("hello"))).is_empty());
+    assert!(notice(&state).contains("Setup"));
+}
+
+#[test]
+fn send_over_32768_bytes_gives_an_error_notice_and_no_command() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let text = "x".repeat(32769);
+    assert!(state.dispatch(Action::Send(secret(&text))).is_empty());
+    assert!(notice(&state).contains("32768"));
+    assert!(errored(&state));
+    let text = "x".repeat(32768);
+    assert!(!state.dispatch(Action::Send(secret(&text))).is_empty());
+}
+
+#[test]
+fn send_stores_the_draft_before_the_send_command() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::Send(secret("hello")));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, _), Command::Send(_, _)]
+    ));
+}
+
+#[test]
+fn a_second_send_waits_for_the_first_one() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
+    assert!(state.dispatch(Action::Send(secret("two"))).is_empty());
+}
+
+#[test]
+fn a_sent_message_clears_the_matching_composer() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Send(secret("hello")));
+    state.apply(Event::Sent(
+        "a".into(),
+        secret("hello"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert_eq!(state.draft("a"), "");
+    assert_eq!(state.take_composer_update().unwrap().as_str(), "");
+}
+
+#[test]
+fn a_sent_message_keeps_newer_composer_text() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.take_composer_update();
+    state.dispatch(Action::Send(secret("hello")));
+    state.dispatch(Action::EditDraft(secret("hello more")));
+    state.apply(Event::Sent(
+        "a".into(),
+        secret("hello"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert_eq!(state.draft("a"), "hello more");
+    assert!(state.take_composer_update().is_none());
+}
+
+#[test]
+fn verify_uses_the_code_that_was_displayed() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::ShowVerify);
+    let mut changed = chat("a", "ann");
+    changed.verification_code = "newer".into();
+    state.apply(Event::Update(snapshot(vec![changed]), true));
+    let commands = state.dispatch(Action::ConfirmVerify);
+    let [Command::Verify(_, code)] = commands.as_slice() else {
+        panic!("expected a verify command");
+    };
+    assert_eq!(code, "code-a");
+}
+
+#[test]
+fn edit_draft_with_slash_text_is_not_stored() {
+    let mut stored = chat("a", "ann");
+    stored.draft = "a".into();
+    let mut state = open(vec![stored]);
+    state.dispatch(Action::EditDraft(secret("/join im1:x")));
+    let command = state.take_draft_command().expect("clears stored draft");
+    let Command::Draft(_, text) = command else {
+        panic!("expected a draft command");
+    };
+    assert_eq!(text.as_str(), "");
+    assert!(state.take_draft_command().is_none());
+    state.dispatch(Action::EditDraft(secret("/join im1:xy")));
+    assert!(state.take_draft_command().is_none());
+    assert_eq!(state.draft("a"), "/join im1:xy");
+}
+
+#[test]
+fn a_double_slash_draft_is_stored() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("//text")));
+    assert!(state.take_draft_command().is_some());
+}
+
+#[test]
+fn a_multi_line_slash_draft_is_stored() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("/x\ny")));
+    assert!(state.take_draft_command().is_some());
+}
+
+#[test]
+fn edit_draft_with_plain_text_is_stored_with_coalescing() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("h")));
+    state.dispatch(Action::EditDraft(secret("he")));
+    let command = state.take_draft_command().expect("latest draft");
+    let Command::Draft(_, text) = command else {
+        panic!("expected a draft command");
+    };
+    assert_eq!(text.as_str(), "he");
+    assert!(state.take_draft_command().is_none());
+}
+
+#[test]
+fn an_over_limit_draft_is_kept_in_memory_only() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let text = "x".repeat(32769);
+    state.dispatch(Action::EditDraft(secret(&text)));
+    assert!(state.take_draft_command().is_none());
+    assert_eq!(state.draft("a").len(), 32769);
+}
+
+#[test]
+fn quit_flushes_the_last_draft_before_command_quit() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("last")));
+    let commands = state.dispatch(Action::Quit);
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, _), Command::Quit]
+    ));
+}
+
+#[test]
+fn open_selects_an_exact_name_then_a_unique_prefix() {
+    let mut state =
+        open(vec![chat("a", "ann"), chat("b", "bob"), chat("c", "bobby")]);
+    state.dispatch(Action::Open("bob".into()));
+    assert_eq!(state.active.as_deref(), Some("b"));
+    state.dispatch(Action::Open("BOBB".into()));
+    assert_eq!(state.active.as_deref(), Some("c"));
+}
+
+#[test]
+fn open_with_an_ambiguous_name_selects_nothing_and_gives_a_notice() {
+    let mut state =
+        open(vec![chat("a", "ann"), chat("b", "bob"), chat("c", "bob")]);
+    state.dispatch(Action::Open("bob".into()));
+    assert_eq!(state.active.as_deref(), Some("a"));
+    assert!(errored(&state));
+    state.dispatch(Action::Open("nobody".into()));
+    assert_eq!(state.active.as_deref(), Some("a"));
+    assert!(errored(&state));
+}
+
+#[test]
+fn selecting_a_chat_gives_its_draft_to_the_composer() {
+    let mut stored = chat("b", "bob");
+    stored.draft = "saved".into();
+    let mut state = open(vec![chat("a", "ann"), stored]);
+    state.take_composer_update();
+    state.dispatch(Action::SelectChat("b".into()));
+    assert_eq!(state.take_composer_update().unwrap().as_str(), "saved");
+}
+
+#[test]
+fn other_unread_shows_one_chat_or_a_total() {
+    let unread = |id: &str, label: &str, count: usize| {
+        let mut view = chat(id, label);
+        view.unread = count;
+        view
+    };
+    let state = open(vec![unread("a", "ann", 9), chat("b", "bob")]);
+    assert!(matches!(state.other_unread(), Unread::None));
+    let state = open(vec![chat("a", "ann"), unread("b", "bob", 2)]);
+    let Unread::One { label, count } = state.other_unread() else {
+        panic!("expected one chat");
+    };
+    assert_eq!((label.as_str(), count), ("bob", 2));
+    let state = open(vec![
+        chat("a", "ann"),
+        unread("b", "bob", 2),
+        unread("c", "cid", 3),
+    ]);
+    assert!(matches!(state.other_unread(), Unread::Many { count: 5 }));
+}
+
+#[test]
+fn mark_read_is_sent_only_when_active_at_bottom_with_unread() {
+    let mut view = chat("a", "ann");
+    view.unread = 1;
+    view.first_unread = Some(0);
+    view.messages.push(message("hi", false));
+    let mut state = open(vec![view.clone()]);
+    state.at_bottom = false;
+    assert!(state.dispatch(Action::MarkRead).is_empty());
+    state.at_bottom = true;
+    let commands = state.dispatch(Action::MarkRead);
+    assert!(matches!(commands.as_slice(), [Command::MarkRead(_)]));
+    assert!(state.dispatch(Action::MarkRead).is_empty());
+    state.apply(Event::Read(snapshot(vec![view])));
+    assert!(!state.dispatch(Action::MarkRead).is_empty());
+    let mut state = open(vec![chat("a", "ann")]);
+    state.at_bottom = true;
+    assert!(state.dispatch(Action::MarkRead).is_empty());
+}
+
+#[test]
+fn the_new_marker_stays_after_the_chat_is_read() {
+    let mut view = chat("a", "ann");
+    view.messages.push(message("old", false));
+    view.messages.push(message("new", false));
+    view.unread = 1;
+    view.first_unread = Some(1);
+    let mut state = open(vec![view.clone(), chat("b", "bob")]);
+    assert_eq!(state.new_marker, Some(1));
+    view.unread = 0;
+    view.first_unread = None;
+    state.apply(Event::Read(snapshot(vec![view, chat("b", "bob")])));
+    assert_eq!(state.new_marker, Some(1));
+    state.dispatch(Action::SelectChat("b".into()));
+    assert_eq!(state.new_marker, None);
+}
+
+#[test]
+fn invitation_panel_keeps_the_code_until_closed() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Invitation(
+        secret("im1:code"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
+    assert!(matches!(&state.panel, Panel::Invitation(code)
+        if code.as_str() == "im1:code"));
+    state.dispatch(Action::ClosePanel);
+    assert!(matches!(state.panel, Panel::None));
+}
+
+#[test]
+fn unavailable_debug_gives_a_notice_and_keeps_state() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Debug);
+    assert!(matches!(state.panel, Panel::None));
+    assert!(errored(&state));
+    let mut state = AppState::new(false, PathBuf::from("/p"), true);
+    state.apply(Event::Ready(snapshot(vec![chat("a", "ann")])));
+    state.dispatch(Action::Debug);
+    assert!(matches!(state.panel, Panel::Debug));
+}
+
+#[test]
+fn chat_actions_need_an_active_chat() {
+    let mut state = open(Vec::new());
+    for action in [
+        Action::Rename("x".into()),
+        Action::Search("x".into()),
+        Action::ShowVerify,
+        Action::Send(secret("x")),
+    ] {
+        state.notice = None;
+        assert!(state.dispatch(action).is_empty());
+        assert!(errored(&state));
+    }
+}
+
+#[test]
+fn rename_refused_by_the_worker_reports_the_failure() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::Rename("x".into()));
+    assert!(matches!(commands.as_slice(), [Command::Rename(_, _)]));
+    state.apply(Event::Failed(false, "Action could not complete"));
+    assert!(errored(&state));
+    assert_eq!(state.snapshot.chats[0].label, "ann");
+}
+
+#[test]
+fn help_for_one_command_shows_only_that_command() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Help(Some("verify".into())));
+    let Panel::Help(lines) = &state.panel else {
+        panic!("expected help");
+    };
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("/verify"));
+    state.dispatch(Action::Help(Some("nope".into())));
+    assert!(errored(&state));
+}
+
+#[test]
+fn a_failed_unlock_returns_to_the_locked_phase() {
+    let mut state = AppState::new(false, PathBuf::from("/missing"), false);
+    state.apply(Event::Failed(true, "Unlock or setup failed"));
+    assert!(matches!(state.phase, Phase::Locked { .. }));
+    assert!(errored(&state));
+}
+
+#[test]
+fn search_is_case_insensitive_for_unicode() {
+    let messages = [message("сказал привет!", false)];
+    let hits = find(&messages, "ПРИВЕТ");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message, 0);
+    let start = hits[0].start;
+    assert!(messages[0].text[start..].starts_with("привет"));
+}
+
+#[test]
+fn search_finds_each_hit_and_an_empty_query_finds_nothing() {
+    let messages = [message("aa a", false), message("b", true)];
+    assert_eq!(find(&messages, "a").len(), 3);
+    assert!(find(&messages, "").is_empty());
+    assert!(find(&messages, "zzz").is_empty());
+}
+
+#[test]
+fn search_next_and_previous_wrap_around() {
+    let mut view = chat("a", "ann");
+    view.messages.push(message("x", false));
+    view.messages.push(message("x", true));
+    let mut state = open(vec![view]);
+    state.dispatch(Action::Search("x".into()));
+    let current = |s: &AppState| s.search.as_ref().unwrap().current;
+    assert_eq!(current(&state), 1);
+    state.dispatch(Action::SearchNext);
+    assert_eq!(current(&state), 0);
+    state.dispatch(Action::SearchPrevious);
+    assert_eq!(current(&state), 1);
+    state.dispatch(Action::ClosePanel);
+    assert!(state.search.is_none());
+}
+
+#[test]
+fn a_session_reaches_stopped_after_quit() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("profile");
+    let mut session = im_app::session::Session::new(path, false).unwrap();
+    assert!(matches!(session.state.phase, Phase::Locked { first: true }));
+    session.perform(Action::Quit);
+    for _ in 0..500 {
+        session.tick();
+        if matches!(session.state.phase, Phase::Stopped) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the worker did not stop");
+}

@@ -133,6 +133,8 @@ pub struct ChatView {
 #[derive(Clone)]
 pub struct Snapshot {
     pub chats: Vec<ChatView>,
+    pub own_label: String,
+    pub server: String,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -564,7 +566,11 @@ impl Client {
                 first_unread: chat.first_unread(),
             });
         }
-        Ok(Snapshot { chats })
+        Ok(Snapshot {
+            chats,
+            own_label: format!("id {}", hex::encode(&state.own.0[..4])),
+            server: state.connection.endpoint.clone(),
+        })
     }
 
     fn state(&self) -> Result<State> {

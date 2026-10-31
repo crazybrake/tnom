@@ -3,5 +3,8 @@
 
 pub mod action;
 pub mod commands;
+pub mod search;
+pub mod session;
+pub mod state;
 pub mod text;
 pub mod worker;

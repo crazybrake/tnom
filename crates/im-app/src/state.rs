@@ -1,0 +1,480 @@
+use crate::action::Action;
+use crate::commands::{self, help_lines};
+pub use crate::search::{find, Hit};
+use crate::worker::{Command, Event};
+use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
+use im_wire::MAX_TEXT;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use zeroize::Zeroizing;
+
+const SELECT_FIRST: &str = "Open a chat first";
+
+pub enum Phase {
+    Locked { first: bool },
+    NeedsSetup,
+    Open,
+    Stopped,
+}
+
+pub enum Panel {
+    None,
+    Help(Vec<String>),
+    Chats { filter: String },
+    Invitation(Zeroizing<String>),
+    Verify { chat: ChatId, code: String },
+    Status,
+    Debug,
+}
+
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+}
+
+pub struct Matches {
+    pub query: String,
+    pub hits: Vec<Hit>,
+    pub current: usize,
+}
+
+#[derive(Clone, Default)]
+pub struct DebugStats {
+    pub queue: usize,
+    pub last_sync_ms: Option<u64>,
+    pub errors: VecDeque<&'static str>,
+}
+
+pub enum Unread {
+    None,
+    One { label: String, count: usize },
+    Many { count: usize },
+}
+
+pub struct AppState {
+    pub phase: Phase,
+    pub panel: Panel,
+    pub snapshot: Snapshot,
+    pub active: Option<ChatId>,
+    pub online: Option<bool>,
+    pub path: PathBuf,
+    pub notice: Option<Notice>,
+    pub search: Option<Matches>,
+    pub debug: Option<DebugStats>,
+    pub at_bottom: bool,
+    pub new_marker: Option<usize>,
+    drafts: BTreeMap<ChatId, Zeroizing<String>>,
+    stored: BTreeMap<ChatId, Zeroizing<String>>,
+    pending_drafts: BTreeMap<ChatId, Zeroizing<String>>,
+    composer_update: Option<Zeroizing<String>>,
+    action_pending: bool,
+    read_pending: bool,
+}
+
+// Text typed as a command can hold a secret, so it stays in memory.
+fn is_command_text(text: &str) -> bool {
+    text.starts_with('/')
+        && !text.starts_with("//")
+        && !text.contains('\n')
+}
+
+impl AppState {
+    pub fn new(first: bool, path: PathBuf, debug: bool) -> Self {
+        Self {
+            phase: Phase::Locked { first },
+            panel: Panel::None,
+            snapshot: Snapshot {
+                chats: Vec::new(),
+                own_label: String::new(),
+                server: String::new(),
+            },
+            active: None,
+            online: None,
+            path,
+            notice: None,
+            search: None,
+            debug: debug.then(DebugStats::default),
+            at_bottom: true,
+            new_marker: None,
+            drafts: BTreeMap::new(),
+            stored: BTreeMap::new(),
+            pending_drafts: BTreeMap::new(),
+            composer_update: None,
+            action_pending: false,
+            read_pending: false,
+        }
+    }
+
+    pub fn active_chat(&self) -> Option<&ChatView> {
+        let id = self.active.as_ref()?;
+        self.snapshot.chats.iter().find(|chat| &chat.id == id)
+    }
+
+    pub fn draft(&self, id: &str) -> &str {
+        self.drafts.get(id).map_or("", |text| text.as_str())
+    }
+
+    /// New composer text after a chat change or a completed send.
+    pub fn take_composer_update(&mut self) -> Option<Zeroizing<String>> {
+        self.composer_update.take()
+    }
+
+    /// The next draft write, with coalesced text.
+    pub fn take_draft_command(&mut self) -> Option<Command> {
+        let id = self.pending_drafts.keys().next()?.clone();
+        let text = self.pending_drafts.remove(&id)?;
+        self.stored.insert(id.clone(), text.clone());
+        Some(Command::Draft(id, text))
+    }
+
+    pub fn other_unread(&self) -> Unread {
+        let mut others = self
+            .snapshot
+            .chats
+            .iter()
+            .filter(|chat| Some(&chat.id) != self.active.as_ref())
+            .filter(|chat| chat.unread > 0);
+        let Some(first) = others.next() else {
+            return Unread::None;
+        };
+        let rest: Vec<&ChatView> = others.collect();
+        if rest.is_empty() {
+            return Unread::One {
+                label: first.label.clone(),
+                count: first.unread,
+            };
+        }
+        let count = first.unread
+            + rest.iter().map(|chat| chat.unread).sum::<usize>();
+        Unread::Many { count }
+    }
+
+    fn say(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice { text: text.into(), error: false });
+    }
+
+    fn fail(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice { text: text.into(), error: true });
+    }
+
+    fn select(&mut self, id: ChatId) {
+        self.composer_update =
+            Some(Zeroizing::new(self.draft(&id).to_owned()));
+        self.active = Some(id);
+        self.search = None;
+        self.read_pending = false;
+        self.at_bottom = true;
+        self.new_marker =
+            self.active_chat().and_then(|chat| chat.first_unread);
+    }
+
+    fn adopt(&mut self, snapshot: Snapshot) {
+        for chat in &snapshot.chats {
+            self.drafts
+                .entry(chat.id.clone())
+                .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
+            self.stored
+                .entry(chat.id.clone())
+                .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
+        }
+        self.snapshot = snapshot;
+        if self.active_chat().is_none() {
+            match self.snapshot.chats.first().map(|c| c.id.clone()) {
+                Some(id) => self.select(id),
+                None => self.active = None,
+            }
+        }
+        if self.new_marker.is_none() {
+            self.new_marker =
+                self.active_chat().and_then(|chat| chat.first_unread);
+        }
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::NeedsSetup => {
+                self.phase = Phase::NeedsSetup;
+                self.say("Complete the service setup");
+            }
+            Event::Ready(snapshot) => {
+                self.phase = Phase::Open;
+                self.adopt(snapshot);
+                self.say("Profile unlocked");
+            }
+            Event::Update(snapshot, online) => {
+                self.adopt(snapshot);
+                self.online = Some(online);
+            }
+            Event::Invitation(text, snapshot) => {
+                self.adopt(snapshot);
+                self.panel = Panel::Invitation(text);
+                self.action_pending = false;
+            }
+            Event::Imported(chat, snapshot) => {
+                self.adopt(snapshot);
+                self.select(chat);
+                self.action_pending = false;
+                self.say("Invitation accepted; setup pending");
+            }
+            Event::Sent(chat, text, snapshot) => {
+                let matches = self.draft(&chat) == text.as_str();
+                if matches {
+                    let empty = Zeroizing::new(String::new());
+                    self.drafts.insert(chat.clone(), empty.clone());
+                    self.stored.insert(chat.clone(), empty.clone());
+                    if self.active.as_ref() == Some(&chat) {
+                        self.composer_update = Some(empty);
+                    }
+                }
+                self.adopt(snapshot);
+                self.action_pending = false;
+                self.at_bottom = true;
+                self.new_marker = None;
+            }
+            Event::Verified(snapshot) => {
+                self.adopt(snapshot);
+                self.panel = Panel::None;
+                self.action_pending = false;
+                self.say("Displayed identity code verified locally");
+            }
+            Event::Renamed(snapshot) => {
+                self.adopt(snapshot);
+                self.action_pending = false;
+            }
+            Event::Read(snapshot) => {
+                self.adopt(snapshot);
+                self.read_pending = false;
+            }
+            Event::Failed(startup, message) => {
+                if startup {
+                    self.phase =
+                        Phase::Locked { first: !self.path.exists() };
+                }
+                self.action_pending = false;
+                self.read_pending = false;
+                self.fail(message);
+            }
+            Event::Stopped => self.phase = Phase::Stopped,
+        }
+    }
+
+    fn edit_draft(&mut self, text: Zeroizing<String>) {
+        let Some(id) = self.active.clone() else {
+            return;
+        };
+        let target = if is_command_text(&text) {
+            Some(Zeroizing::new(String::new()))
+        } else if text.len() <= MAX_TEXT {
+            Some(text.clone())
+        } else {
+            None
+        };
+        self.drafts.insert(id.clone(), text);
+        let Some(target) = target else {
+            return;
+        };
+        let same = self
+            .stored
+            .get(&id)
+            .is_some_and(|stored| stored.as_str() == target.as_str());
+        if same {
+            self.pending_drafts.remove(&id);
+        } else {
+            self.pending_drafts.insert(id, target);
+        }
+    }
+
+    fn send(&mut self, text: Zeroizing<String>) -> Vec<Command> {
+        let Some(chat) = self.active_chat() else {
+            self.fail(SELECT_FIRST);
+            return Vec::new();
+        };
+        let id = chat.id.clone();
+        let verification = chat.verification;
+        let setup = chat.setup;
+        self.drafts.insert(id.clone(), text.clone());
+        if verification == Verification::KeyChanged {
+            self.fail("Identity changed; sending is blocked");
+            return Vec::new();
+        }
+        if setup != Setup::Ready {
+            self.fail("Setup pending; draft kept");
+            return Vec::new();
+        }
+        if text.len() > MAX_TEXT {
+            self.fail(format!("Message is above {MAX_TEXT} bytes"));
+            return Vec::new();
+        }
+        if self.action_pending {
+            return Vec::new();
+        }
+        self.action_pending = true;
+        self.pending_drafts.remove(&id);
+        self.stored.insert(id.clone(), text.clone());
+        vec![
+            Command::Draft(id.clone(), text.clone()),
+            Command::Send(id, text),
+        ]
+    }
+
+    fn open_name(&mut self, name: &str) {
+        let chats = &self.snapshot.chats;
+        let exact: Vec<&ChatView> =
+            chats.iter().filter(|chat| chat.label == name).collect();
+        let lower = name.to_lowercase();
+        let prefix: Vec<&ChatView> = chats
+            .iter()
+            .filter(|chat| chat.label.to_lowercase().starts_with(&lower))
+            .collect();
+        let found = match (exact.as_slice(), prefix.as_slice()) {
+            ([one], _) => Ok(one.id.clone()),
+            ([], [one]) => Ok(one.id.clone()),
+            ([], []) => Err("No chat has this name"),
+            _ => Err("More than one chat has this name"),
+        };
+        match found {
+            Ok(id) => self.select(id),
+            Err(text) => self.fail(text),
+        }
+    }
+
+    fn help(&mut self, name: Option<String>) {
+        let Some(name) = name else {
+            self.panel = Panel::Help(help_lines());
+            return;
+        };
+        let name = name.trim_start_matches('/');
+        let line = commands::REGISTRY
+            .iter()
+            .position(|spec| spec.name == name)
+            .map(|index| help_lines().swap_remove(index));
+        match line {
+            Some(line) => self.panel = Panel::Help(vec![line]),
+            None => self.fail("Unknown command"),
+        }
+    }
+
+    fn move_search(&mut self, forward: bool) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        let count = search.hits.len();
+        if count > 0 {
+            let step = if forward { 1 } else { count - 1 };
+            search.current = (search.current + step) % count;
+        }
+    }
+
+    /// Changes state and returns the worker commands, with no input or
+    /// output, so that a test can check each transition.
+    pub fn dispatch(&mut self, action: Action) -> Vec<Command> {
+        match action {
+            Action::Help(name) => self.help(name),
+            Action::ShowChats => {
+                self.panel = Panel::Chats { filter: String::new() };
+            }
+            Action::Open(name) => {
+                self.open_name(&name);
+                self.panel = Panel::None;
+            }
+            Action::SelectChat(id) => {
+                if self.snapshot.chats.iter().any(|chat| chat.id == id) {
+                    self.select(id);
+                }
+                self.panel = Panel::None;
+            }
+            Action::Invite => {
+                self.action_pending = true;
+                return vec![Command::CreateInvite];
+            }
+            Action::Join(code) => {
+                self.action_pending = true;
+                return vec![Command::Import(code)];
+            }
+            Action::ShowVerify => match self.active_chat() {
+                Some(chat) => {
+                    self.panel = Panel::Verify {
+                        chat: chat.id.clone(),
+                        code: chat.verification_code.clone(),
+                    };
+                }
+                None => self.fail(SELECT_FIRST),
+            },
+            Action::ConfirmVerify => {
+                if let Panel::Verify { chat, code } = &self.panel {
+                    self.action_pending = true;
+                    return vec![Command::Verify(
+                        chat.clone(),
+                        code.clone(),
+                    )];
+                }
+            }
+            Action::Rename(name) => match self.active.clone() {
+                Some(id) => {
+                    self.action_pending = true;
+                    return vec![Command::Rename(id, name)];
+                }
+                None => self.fail(SELECT_FIRST),
+            },
+            Action::Search(query) => match self.active_chat() {
+                Some(chat) => {
+                    let hits = find(&chat.messages, &query);
+                    if hits.is_empty() {
+                        self.search = None;
+                        self.fail("No matches");
+                    } else {
+                        let current = hits.len() - 1;
+                        self.search =
+                            Some(Matches { query, hits, current });
+                    }
+                }
+                None => self.fail(SELECT_FIRST),
+            },
+            Action::SearchNext => self.move_search(true),
+            Action::SearchPrevious => self.move_search(false),
+            Action::ClosePanel => {
+                if matches!(self.panel, Panel::None) {
+                    self.search = None;
+                }
+                self.panel = Panel::None;
+            }
+            Action::Status => self.panel = Panel::Status,
+            Action::Debug => {
+                if self.debug.is_some() {
+                    self.panel = Panel::Debug;
+                } else {
+                    self.fail("Start with --debug to use this command");
+                }
+            }
+            Action::Quit => {
+                let mut commands = Vec::new();
+                while let Some(command) = self.take_draft_command() {
+                    commands.push(command);
+                }
+                commands.push(Command::Quit);
+                return commands;
+            }
+            Action::Send(text) => return self.send(text),
+            Action::EditDraft(text) => self.edit_draft(text),
+            Action::MarkRead => {
+                let chat = self.active_chat();
+                let unread = chat.is_some_and(|chat| chat.unread > 0);
+                if self.at_bottom && unread && !self.read_pending {
+                    if let Some(id) = self.active.clone() {
+                        self.read_pending = true;
+                        return vec![Command::MarkRead(id)];
+                    }
+                }
+            }
+            Action::Unlock { password, setup } => {
+                return vec![Command::Unlock {
+                    path: self.path.clone(),
+                    password,
+                    setup,
+                }];
+            }
+            Action::Setup(setup) => return vec![Command::Setup(setup)],
+        }
+        Vec::new()
+    }
+}

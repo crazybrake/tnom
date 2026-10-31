@@ -11,6 +11,7 @@ im-core = { path = "../im-core" }
 im-net = { path = "../im-net" }
 im-wire = { path = "../im-wire" }
 serde_json.workspace = true
+base64.workspace = true
 zeroize.workspace = true
 libc.workspace = true
 ncurses = { version = "6.0.1", features = ["wide"] }

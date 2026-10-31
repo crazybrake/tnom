@@ -1,7 +1,7 @@
-use crate::setup::Wizard;
 use anyhow::Result;
 use im_app::worker::{self, Command, Event};
 use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
+use im_tui::setup::Wizard;
 use im_tui::{
     clean_text, erase_last, history_page, message_lines, tail_text,
     verification_visible, wrap_text, HistoryMessage, HistoryPage,

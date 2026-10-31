@@ -1,4 +1,3 @@
-mod setup;
 mod ui;
 
 use anyhow::{anyhow, Result};

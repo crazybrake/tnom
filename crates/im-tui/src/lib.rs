@@ -1,4 +1,5 @@
 pub mod composer;
+pub mod setup;
 pub use im_app::text::clean_text;
 use unicode_width::UnicodeWidthChar;
 

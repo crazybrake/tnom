@@ -343,3 +343,172 @@ fn no_color_uses_no_color_styles() {
         .iter()
         .any(|cell| cell.fg != ratatui::style::Color::Reset));
 }
+
+#[test]
+fn form_masks_secret_fields() {
+    let mut state = im_app::state::AppState::new(
+        false,
+        std::path::PathBuf::from("/p"),
+        false,
+    );
+    state.notice = None;
+    let mut ui = im_tui::view::UiState::new(true);
+    let mut wizard = im_tui::setup::Wizard::new(false);
+    wizard.input.push_str("topsecret");
+    let label = wizard.label();
+    ui.form = Some(wizard);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains(label), "{text}");
+    assert!(!text.contains("topsecret"), "{text}");
+    assert!(text.contains("•••"), "{text}");
+}
+
+#[test]
+fn form_shows_a_failure_notice() {
+    let mut state = im_app::state::AppState::new(
+        false,
+        std::path::PathBuf::from("/p"),
+        false,
+    );
+    state.notice = Some(im_app::state::Notice {
+        text: "Unlock or setup failed".into(),
+        error: true,
+    });
+    let mut ui = im_tui::view::UiState::new(true);
+    ui.form = Some(im_tui::setup::Wizard::new(false));
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("Unlock or setup failed"), "{text}");
+}
+
+#[test]
+fn suggestions_show_below_the_composer_for_slash_text() {
+    let (state, mut ui) = open(vec![chat("a", "bob")]);
+    ui.composer.set("/re");
+    let lines = screen(80, 16, &state, &mut ui);
+    let at = |needle: &str| {
+        lines.iter().position(|line| line.contains(needle)).unwrap()
+    };
+    assert!(at("/rename NAME") > at("› /re"));
+    assert!(lines[at("/rename NAME")].contains("set the local name"));
+    ui.composer.set("/rename bob");
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(!text.contains("set the local name"));
+}
+
+#[test]
+fn chat_picker_filters_by_name_and_shows_unread() {
+    let mut carol = chat("b", "carol");
+    carol.unread = 4;
+    let (mut state, mut ui) = open(vec![chat("a", "bob"), carol]);
+    state.dispatch(im_app::action::Action::ShowChats);
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("bob") && text.contains("carol"), "{text}");
+    assert!(text.contains('4'), "{text}");
+    ui.picker.filter.push_str("CAR");
+    let found = im_tui::view::picker_chats(&state, &ui.picker);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].label, "carol");
+}
+
+#[test]
+fn help_panel_lists_each_registry_entry() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.dispatch(im_app::action::Action::Help(None));
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    for spec in im_app::commands::REGISTRY {
+        assert!(text.contains(&format!("/{}", spec.name)), "{text}");
+    }
+}
+
+#[test]
+fn invitation_panel_shows_the_complete_code_when_scrolled() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    let body: String =
+        (0..2000).map(|i| ((i % 26) as u8 + b'a') as char).collect();
+    let code = format!("im1:{body}");
+    state.apply(im_app::worker::Event::Invitation(
+        zeroize::Zeroizing::new(code.clone()),
+        snapshot(vec![chat("a", "bob")]),
+    ));
+    let code_rows = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| line.split('│').nth(1))
+            .map(|row| row.trim().to_owned())
+            .filter(|row| !row.is_empty() && !row.contains(' '))
+            .collect()
+    };
+    let mut seen = String::new();
+    for scroll in 0..200 {
+        ui.panel_scroll = scroll;
+        let rows = code_rows(screen(80, 14, &state, &mut ui));
+        if ui.panel_scroll < scroll {
+            break;
+        }
+        seen.push_str(&rows[0]);
+        if ui.panel_scroll == scroll && seen.len() >= code.len() {
+            break;
+        }
+    }
+    let rows = code_rows(screen(80, 14, &state, &mut ui));
+    seen.push_str(&rows[1..].concat());
+    assert!(seen.starts_with(&code), "{}", seen.len());
+    assert!(screen(80, 14, &state, &mut ui).join("").contains("y copy"));
+}
+
+#[test]
+fn small_terminal_cannot_confirm_a_hidden_verification_code() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.dispatch(im_app::action::Action::ShowVerify);
+    let code = "11111 22222 33333";
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    assert!(text.contains(code), "{text}");
+    assert!(text.contains("Enter"), "{text}");
+    assert!(im_tui::view::verify_ready(&state, 80, 24));
+    let text = screen(80, 10, &state, &mut ui).join("\n");
+    assert!(!text.contains("Enter"), "{text}");
+    assert!(!im_tui::view::verify_ready(&state, 80, 10));
+}
+
+#[test]
+fn status_panel_shows_profile_server_state_and_version() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.online = Some(true);
+    state.dispatch(im_app::action::Action::Status);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("/p/default"), "{text}");
+    assert!(text.contains("127.0.0.1:7443"), "{text}");
+    assert!(text.contains("online"), "{text}");
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+}
+
+#[test]
+fn debug_panel_shows_stats() {
+    let mut state = im_app::state::AppState::new(
+        false,
+        std::path::PathBuf::from("/p"),
+        true,
+    );
+    state.apply(im_app::worker::Event::Ready(snapshot(vec![chat(
+        "a", "bob",
+    )])));
+    if let Some(debug) = state.debug.as_mut() {
+        debug.queue = 7;
+        debug.last_sync_ms = Some(12);
+        debug.errors.push_back("Quota");
+    }
+    state.dispatch(im_app::action::Action::Debug);
+    let mut ui = im_tui::view::UiState::new(true);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains('7') && text.contains("12 ms"), "{text}");
+    assert!(text.contains("Quota"), "{text}");
+}
+
+#[test]
+fn osc52_encodes_base64_and_has_no_raw_code() {
+    let text = im_tui::view::osc52("im1:secret");
+    assert!(text.starts_with("\u{1b}]52;c;"));
+    assert!(text.ends_with('\u{7}'));
+    assert!(!text.contains("secret"));
+    assert!(text.contains("aW0xOnNlY3JldA=="));
+}

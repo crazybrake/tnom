@@ -1,14 +1,17 @@
 //! Draws application state. This module holds no application rules.
 
 mod feed;
+mod forms;
 mod frame;
+mod panels;
 
 pub use feed::Feed;
+pub use panels::{osc52, picker_chats, verify_ready, ChatPicker};
 
 use crate::composer::Composer;
+use crate::setup::Wizard;
 use im_app::state::{AppState, Phase};
 use ratatui::{
-    layout::Rect,
     style::{Color, Modifier, Style as CellStyle},
     widgets::{Paragraph, Wrap},
     Frame,
@@ -57,6 +60,9 @@ pub struct UiState {
     pub feed: Feed,
     pub composer: Composer,
     pub style: Style,
+    pub form: Option<Wizard>,
+    pub picker: ChatPicker,
+    pub panel_scroll: usize,
 }
 
 impl UiState {
@@ -65,6 +71,9 @@ impl UiState {
             feed: Feed::default(),
             composer: Composer::default(),
             style: Style { color },
+            form: None,
+            picker: ChatPicker::default(),
+            panel_scroll: 0,
         }
     }
 }
@@ -80,7 +89,13 @@ pub fn draw(frame: &mut Frame, state: &AppState, ui: &mut UiState) {
         return;
     }
     match state.phase {
-        Phase::Open => frame::draw_main(frame, area, state, ui),
-        _ => frame.render_widget(Paragraph::new(""), Rect::default()),
+        Phase::Open => {
+            frame::draw_main(frame, area, state, ui);
+            panels::draw(frame, area, state, ui);
+        }
+        Phase::Locked { .. } | Phase::NeedsSetup => {
+            forms::draw(frame, area, state, ui);
+        }
+        Phase::Stopped => {}
     }
 }

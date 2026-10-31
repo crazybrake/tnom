@@ -1,6 +1,7 @@
 use super::{feed, Style, UiState};
 use crate::cell_width;
-use im_app::state::{AppState, Unread};
+use im_app::commands::{suggestions, usage};
+use im_app::state::{AppState, Panel, Unread};
 use im_core::brand;
 use im_core::client::{ChatView, Setup, Verification};
 use ratatui::{
@@ -12,6 +13,7 @@ use ratatui::{
 };
 
 const WIDE_STATUS: u16 = 50;
+const MAX_SUGGESTIONS: usize = 5;
 
 /// Cuts text to a number of terminal cells.
 pub(super) fn fit(text: &str, cells: usize) -> String {
@@ -119,6 +121,33 @@ fn status_line(
     Line::from(spans)
 }
 
+fn suggestion_lines(
+    state: &AppState,
+    ui: &UiState,
+    width: u16,
+) -> Vec<Line<'static>> {
+    if !matches!(state.panel, Panel::None) {
+        return Vec::new();
+    }
+    let found = suggestions(
+        ui.composer.text(),
+        state.active.is_some(),
+        state.debug.is_some(),
+    );
+    found
+        .iter()
+        .take(MAX_SUGGESTIONS)
+        .map(|spec| {
+            let name = format!("   {:<15} ", usage(spec));
+            let room = (width as usize).saturating_sub(cell_width(&name));
+            Line::from(vec![
+                Span::styled(name, ui.style.accent()),
+                Span::styled(fit(spec.summary, room), ui.style.dim()),
+            ])
+        })
+        .collect()
+}
+
 fn draw_composer(
     frame: &mut Frame,
     area: Rect,
@@ -175,6 +204,7 @@ pub(super) fn draw_main(
     let style = ui.style;
     let inner_width = area.width.saturating_sub(4);
     let composer_rows = ui.composer.height(inner_width, area.height / 3);
+    let shown = suggestion_lines(state, ui, area.width);
     let warning = state
         .active_chat()
         .is_some_and(|chat| chat.verification == Verification::KeyChanged);
@@ -184,6 +214,7 @@ pub(super) fn draw_main(
         Constraint::Length(u16::from(warning)),
         Constraint::Min(1),
         Constraint::Length(composer_rows + 2),
+        Constraint::Length(shown.len() as u16),
         Constraint::Length(1),
     ])
     .split(area);
@@ -196,8 +227,7 @@ pub(super) fn draw_main(
         chunks[1],
     );
     if warning {
-        let text =
-            " Identity changed; sending is blocked. Use /verify to compare.";
+        let text = " Identity changed; sending is blocked. Use /verify.";
         frame.render_widget(
             Paragraph::new(fit(text, area.width as usize))
                 .style(style.error().add_modifier(Modifier::BOLD)),
@@ -206,8 +236,9 @@ pub(super) fn draw_main(
     }
     feed::draw(frame, chunks[3], state, ui);
     draw_composer(frame, chunks[4], ui, inner_width);
+    frame.render_widget(Paragraph::new(shown), chunks[5]);
     frame.render_widget(
         Paragraph::new(status_line(state, style, area.width)),
-        chunks[5],
+        chunks[6],
     );
 }

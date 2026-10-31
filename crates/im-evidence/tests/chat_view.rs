@@ -1,6 +1,6 @@
 use anyhow::Result;
 use im_core::{
-    client::{ChatId, Client, ConnectionInfo},
+    client::{ChatId, Client, ConnectionInfo, JoinProblem},
     mailbox::Mailbox,
     vault::{random_bytes, record_get, record_put, Vault},
 };
@@ -195,5 +195,54 @@ fn old_profile_messages_count_as_read() -> Result<()> {
     alice.send(chat, "new")?;
     pump(&mut alice, &mut bob)?;
     assert_eq!(bob.snapshot()?.chats[0].unread, 1);
+    Ok(())
+}
+
+fn join_problem(error: anyhow::Error) -> Option<JoinProblem> {
+    error.downcast_ref::<JoinProblem>().copied()
+}
+
+#[test]
+fn joining_your_own_invitation_names_the_reason() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let invitation = alice.create_invitation()?;
+    let error = alice.import_invitation(&invitation).unwrap_err();
+    assert_eq!(join_problem(error), Some(JoinProblem::OwnInvitation));
+    Ok(())
+}
+
+#[test]
+fn joining_a_damaged_invitation_names_the_reason() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let invitation = alice.create_invitation()?;
+    for text in
+        ["im1:abc", "not a code", &invitation[..invitation.len() / 2]]
+    {
+        let error = bob.import_invitation(text).unwrap_err();
+        assert_eq!(join_problem(error), Some(JoinProblem::Invalid));
+    }
+    Ok(())
+}
+
+#[test]
+fn joining_with_another_endpoint_names_the_reason() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let vault = Vault::create(&fixture.root.path().join("b"), PASSWORD)?;
+    let mut bob = Client::initialize(
+        vault,
+        fixture.mailbox(),
+        ConnectionInfo {
+            endpoint: "localhost:1".into(),
+            pin: Fixed([9; 32]),
+        },
+        fixture.enrollment.clone(),
+    )?;
+    let invitation = alice.create_invitation()?;
+    let error = bob.import_invitation(&invitation).unwrap_err();
+    assert_eq!(join_problem(error), Some(JoinProblem::OtherService));
     Ok(())
 }

@@ -139,6 +139,39 @@ pub struct Snapshot {
 
 pub const MAX_LABEL: usize = 64;
 
+/// Why an invitation cannot be used. A person can act on each reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinProblem {
+    Invalid,
+    OwnInvitation,
+    OtherService,
+}
+
+impl JoinProblem {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Invalid => {
+                "Invitation is damaged or expired; ask for a new code"
+            }
+            Self::OwnInvitation => {
+                "This is your own invitation; use it in the other client"
+            }
+            Self::OtherService => {
+                "Invitation is for another endpoint or pin; \
+                 both clients must use the same values"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for JoinProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for JoinProblem {}
+
 // Characters that can change how a terminal or a list shows nearby text.
 pub fn unsafe_display_char(character: char) -> bool {
     character.is_control()
@@ -299,13 +332,14 @@ impl Client {
 
     pub fn import_invitation(&mut self, text: &str) -> Result<ChatId> {
         let now = now()?;
-        let invite = Invitation::decode(text, now)?;
+        let invite = Invitation::decode(text, now)
+            .map_err(|_| JoinProblem::Invalid)?;
         let state = self.state()?;
+        ensure!(invite.identity != state.own, JoinProblem::OwnInvitation);
         ensure!(
             invite.fields.endpoint == state.connection.endpoint
-                && invite.fields.pin == state.connection.pin
-                && invite.identity != state.own,
-            "invitation belongs to another service or identity"
+                && invite.fields.pin == state.connection.pin,
+            JoinProblem::OtherService
         );
         if let Some(chat) = state.chats.iter().find(|chat| {
             chat.creator == state.own

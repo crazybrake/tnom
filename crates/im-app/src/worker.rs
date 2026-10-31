@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Result};
 use im_core::{
-    client::{ChatId, Client, ConnectionInfo, Problem, Snapshot},
+    client::{
+        ChatId, Client, ConnectionInfo, JoinProblem, Problem, Snapshot,
+    },
     mailbox::{Mailbox, ServiceError},
     vault::Vault,
 };
@@ -185,8 +187,11 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
 }
 
 fn action_failure_message(error: &anyhow::Error) -> &'static str {
+    if let Some(problem) = error.downcast_ref::<JoinProblem>() {
+        return problem.description();
+    }
     Problem::from_error(error).map_or(
-        "Action could not complete; check chat status",
+        "Action could not complete; check the connection with /status",
         Problem::description,
     )
 }

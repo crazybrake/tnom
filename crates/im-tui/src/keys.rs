@@ -137,6 +137,9 @@ pub fn map_key(key: KeyEvent, context: &KeyContext) -> UiEvent {
         return UiEvent::None;
     }
     let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    if control && key.code == KeyCode::Char('q') {
+        return UiEvent::Action(Action::Quit);
+    }
     if context.form {
         return map_form(key, control);
     }

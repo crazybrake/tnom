@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 const POLL: Duration = Duration::from_millis(40);
 const MAX_EVENTS_PER_FRAME: usize = 256;
-const QUIT_LIMIT: Duration = Duration::from_secs(5);
+const QUIT_LIMIT: Duration = Duration::from_secs(12);
 const SEARCH_PREFIX: &str = "/search ";
 
 pub struct RunOptions {

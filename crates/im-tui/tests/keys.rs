@@ -185,3 +185,16 @@ fn key_release_events_do_nothing() {
     release.kind = KeyEventKind::Release;
     assert!(matches!(map_key(release, &base()), UiEvent::None));
 }
+
+#[test]
+fn ctrl_q_quits_and_keeps_composer_text() {
+    for context in [
+        typed(),
+        base(),
+        KeyContext { panel: true, ..typed() },
+        KeyContext { form: true, ..typed() },
+    ] {
+        let event = map_key(ctrl('q'), &context);
+        assert!(matches!(event, UiEvent::Action(Action::Quit)));
+    }
+}

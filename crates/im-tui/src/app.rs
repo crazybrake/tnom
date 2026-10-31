@@ -5,7 +5,7 @@ use crate::setup::Wizard;
 use crate::terminal::{restore_terminal, TerminalGuard};
 use crate::view::{draw, osc52, picker_chats, verify_ready, UiState};
 use anyhow::Result;
-use crossterm::event::{self, Event as TermEvent};
+use crossterm::event::{self, Event as TermEvent, KeyCode};
 use im_app::action::Action;
 use im_app::commands::{parse, suggestions, usage, Parsed};
 use im_app::session::Session;
@@ -39,6 +39,18 @@ pub fn install_panic_hook() {
         );
         eprintln!("Internal failure at {location}");
     }));
+}
+
+// Names only the kind of key, because a typed character is user data.
+fn key_kind(code: KeyCode) -> &'static str {
+    match code {
+        KeyCode::Char(_) => "text",
+        KeyCode::Enter => "enter",
+        KeyCode::Esc => "escape",
+        KeyCode::Tab => "tab",
+        KeyCode::Backspace => "backspace",
+        _ => "other",
+    }
 }
 
 struct App {
@@ -304,6 +316,7 @@ impl App {
     fn handle(&mut self, event: TermEvent) {
         match event {
             TermEvent::Key(key) => {
+                tracing::trace!(key = key_kind(key.code), "key");
                 self.session.state.notice = None;
                 match map_key(key, &self.context()) {
                     UiEvent::Action(Action::ClosePanel) => {
@@ -390,6 +403,7 @@ impl App {
 
 pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
     install_panic_hook();
+    tracing::info!("start");
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(libc::SIGTERM, stop.clone())?;
     signal_hook::flag::register(libc::SIGHUP, stop.clone())?;

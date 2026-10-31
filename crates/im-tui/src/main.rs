@@ -80,6 +80,15 @@ fn run() -> Exit {
         eprintln!("This program needs a terminal");
         return Exit::Unavailable;
     }
+    if cli.check_terminal {
+        return match im_tui::terminal::report() {
+            Ok(report) => {
+                print!("{report}");
+                Exit::Ok
+            }
+            Err(_) => Exit::Unavailable,
+        };
+    }
     #[cfg(debug_assertions)]
     if let Some(value) = std::env::var_os("IM_TEST_PANIC") {
         app::install_panic_hook();

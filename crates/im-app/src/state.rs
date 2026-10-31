@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use zeroize::Zeroizing;
 
 const SELECT_FIRST: &str = "Open a chat first";
+const MAX_DEBUG_ERRORS: usize = 8;
 
 pub enum Phase {
     Locked { first: bool },
@@ -247,7 +248,18 @@ impl AppState {
                 self.adopt(snapshot);
                 self.read_pending = false;
             }
+            Event::Synced(spent) => {
+                if let Some(debug) = self.debug.as_mut() {
+                    debug.last_sync_ms = Some(spent);
+                }
+            }
             Event::Failed(startup, message) => {
+                if let Some(debug) = self.debug.as_mut() {
+                    if debug.errors.len() == MAX_DEBUG_ERRORS {
+                        debug.errors.pop_front();
+                    }
+                    debug.errors.push_back(message);
+                }
                 if startup {
                     self.startup_failures += 1;
                     self.phase =

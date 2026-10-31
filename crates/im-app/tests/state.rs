@@ -434,3 +434,29 @@ fn a_session_reaches_stopped_after_quit() {
     }
     panic!("the worker did not stop");
 }
+
+#[test]
+fn stats_update_the_debug_data() {
+    let mut state = AppState::new(false, PathBuf::from("/p"), true);
+    state.apply(Event::Synced(25));
+    state.apply(Event::Failed(false, "Service quota reached"));
+    let debug = state.debug.as_ref().unwrap();
+    assert_eq!(debug.last_sync_ms, Some(25));
+    assert_eq!(debug.errors, ["Service quota reached"]);
+}
+
+#[test]
+fn stats_keep_only_recent_errors() {
+    let mut state = AppState::new(false, PathBuf::from("/p"), true);
+    for _ in 0..20 {
+        state.apply(Event::Failed(false, "Service quota reached"));
+    }
+    assert_eq!(state.debug.as_ref().unwrap().errors.len(), 8);
+}
+
+#[test]
+fn stats_are_ignored_without_debug() {
+    let mut state = AppState::new(false, PathBuf::from("/p"), false);
+    state.apply(Event::Synced(25));
+    assert!(state.debug.is_none());
+}

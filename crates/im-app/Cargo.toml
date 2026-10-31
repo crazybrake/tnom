@@ -9,6 +9,7 @@ anyhow.workspace = true
 im-core = { path = "../im-core" }
 im-net = { path = "../im-net" }
 im-wire = { path = "../im-wire" }
+tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

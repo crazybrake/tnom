@@ -1362,6 +1362,7 @@ dependencies = [
  "im-server",
  "im-wire",
  "tempfile",
+ "tracing",
  "zeroize",
 ]
 
@@ -1478,6 +1479,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "tracing",
  "unicode-width",
  "zeroize",
 ]

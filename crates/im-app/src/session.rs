@@ -41,6 +41,10 @@ impl Session {
             self.outbox.push_back(command);
         }
         self.flush();
+        let waiting = self.outbox.len();
+        if let Some(debug) = self.state.debug.as_mut() {
+            debug.queue = waiting;
+        }
     }
 
     fn flush(&mut self) {

@@ -109,3 +109,9 @@ fn completions_and_man_print_the_brand_name() {
     assert!(page.contains(".TH"), "{page}");
     assert!(page.contains(brand::NAME), "{page}");
 }
+
+#[test]
+fn check_terminal_without_a_terminal_exits_69() {
+    let output = im().arg("--check-terminal").output().unwrap();
+    assert_eq!(output.status.code(), Some(69));
+}

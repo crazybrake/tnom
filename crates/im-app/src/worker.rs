@@ -46,6 +46,7 @@ pub enum Event {
     Verified(Snapshot),
     Renamed(Snapshot),
     Read(Snapshot),
+    Synced(u64),
     Failed(bool, &'static str),
     Stopped,
 }
@@ -76,6 +77,7 @@ impl Mailbox for LazyMailbox {
     }
 
     fn request(&mut self, operation: Operation) -> Result<Reply> {
+        tracing::debug!(operation = operation.kind(), "request");
         let local = Instant::now() + Duration::from_secs(10);
         let deadline =
             self.deadline.map_or(local, |outer| outer.min(local));
@@ -205,7 +207,9 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             Ok(Command::Unlock { path, password, setup })
                 if client.is_none() =>
             {
-                match unlock(path, password, setup) {
+                let result = unlock(path, password, setup);
+                tracing::info!(opened = result.is_ok(), "unlock");
+                match result {
                     Ok(Unlocked::Client(opened)) => {
                         match opened.snapshot() {
                             Ok(snapshot) => {
@@ -274,6 +278,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 }
             }
             Ok(Command::Quit) => {
+                tracing::info!("stop");
                 let _ = events.send(Event::Stopped);
                 return;
             }
@@ -287,11 +292,10 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                         }
                         Ok(None) => {}
                         Err(error) => {
+                            let problem = action_failure_message(&error);
+                            tracing::info!(problem, "action failed");
                             if events
-                                .send(Event::Failed(
-                                    false,
-                                    action_failure_message(&error),
-                                ))
+                                .send(Event::Failed(false, problem))
                                 .is_err()
                             {
                                 return;
@@ -305,8 +309,12 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
         }
         if last_sync.elapsed() >= Duration::from_secs(1) {
             if let Some(client) = client.as_mut() {
+                let started = Instant::now();
                 let result = client.sync();
                 let online = sync_online(&result);
+                let spent = started.elapsed().as_millis() as u64;
+                let _ = events.try_send(Event::Synced(spent));
+                tracing::debug!(spent_ms = spent, online, "sync");
                 if let Err(error) = &result {
                     if let Some(problem) = Problem::from_error(error) {
                         if events

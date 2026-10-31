@@ -99,6 +99,8 @@ impl QueueService {
 
     pub fn handle(&mut self, request: Request) -> Response {
         let Request { version, request_id, operation } = request;
+        let kind = operation.kind();
+        let started = std::time::Instant::now();
         let outcome = if version != 1 {
             Outcome::Error(Code::Invalid)
         } else {
@@ -116,6 +118,16 @@ impl QueueService {
                 }
             }
         };
+        let code = match &outcome {
+            Outcome::Ok(_) => None,
+            Outcome::Error(code) => Some(*code),
+        };
+        tracing::debug!(
+            operation = kind,
+            spent_us = started.elapsed().as_micros() as u64,
+            error = ?code,
+            "request"
+        );
         Response { version: 1, request_id, outcome }
     }
 }

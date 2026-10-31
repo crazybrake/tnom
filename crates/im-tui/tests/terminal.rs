@@ -158,6 +158,21 @@ fn verbose_without_log_file_on_a_terminal_exits_64() {
 }
 
 #[test]
+fn check_terminal_reports_keyboard_color_and_size_and_exits_0() {
+    let (mut child, _root) = spawn_with(&["--check-terminal"], None);
+    child.read_until(|_| false);
+    let mut status = 0;
+    // SAFETY: pid is the child from forkpty.
+    unsafe { libc::waitpid(child.pid, &mut status, 0) };
+    assert_eq!(libc::WEXITSTATUS(status), 0);
+    for name in ["kitty-keyboard", "color", "size", "bracketed-paste"] {
+        assert!(contains(&child.output, name.as_bytes()), "{name}");
+    }
+    assert!(contains(&child.output, b"80x24"));
+    assert!(!contains(&child.output, ENTER_ALT));
+}
+
+#[test]
 fn sigterm_restores_the_terminal() {
     let (mut child, _root) = spawn(None);
     child.signal_and_check(libc::SIGTERM);

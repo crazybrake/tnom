@@ -240,3 +240,17 @@ fn version_one<'de, D: serde::Deserializer<'de>>(
     }
     Ok(version)
 }
+
+impl Operation {
+    /// A name that is safe for logs. It holds no field of the operation.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::CreateQueue { .. } => "create_queue",
+            Self::CreateGrant { .. } => "create_grant",
+            Self::RevokeGrant { .. } => "revoke_grant",
+            Self::Put { .. } => "put",
+            Self::Fetch { .. } => "fetch",
+            Self::Ack { .. } => "ack",
+        }
+    }
+}

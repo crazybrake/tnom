@@ -60,3 +60,22 @@ pub fn restore_terminal() {
     let _ = disable_raw_mode();
     let _ = out.flush();
 }
+
+/// A report for `--check-terminal`. It starts no screen mode that stays.
+pub fn report() -> Result<String> {
+    enable_raw_mode()?;
+    let keyboard = supports_keyboard_enhancement().unwrap_or(false);
+    disable_raw_mode()?;
+    let (columns, rows) = crossterm::terminal::size()?;
+    let term = std::env::var("TERM").unwrap_or_default();
+    let truecolor = std::env::var("COLORTERM").unwrap_or_default();
+    let term = im_app::text::clean_text(&term);
+    let truecolor = im_app::text::clean_text(&truecolor);
+    Ok(format!(
+        "kitty-keyboard: {}\n\
+         bracketed-paste: requested at start\n\
+         color: TERM={term} COLORTERM={truecolor}\n\
+         size: {columns}x{rows}\n",
+        if keyboard { "yes" } else { "no; use Ctrl-J for a new line" },
+    ))
+}

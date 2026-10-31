@@ -228,7 +228,7 @@ pub(super) fn draw(
         let text = vec![
             String::new(),
             " No chats yet.".to_owned(),
-            " /invite creates an invitation for another person."
+            " /invite creates an invitation for a person."
                 .to_owned(),
             " /join CODE accepts an invitation.".to_owned(),
         ];

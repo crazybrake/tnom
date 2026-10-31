@@ -181,7 +181,7 @@ fn draw_composer(
         .skip(first as usize)
         .take(inner.height as usize)
         .map(|(index, text)| {
-            let prompt = if index == 0 { "› " } else { "  " };
+            let prompt = if index == 0 { " › " } else { "   " };
             Line::from(vec![
                 Span::styled(prompt, style.accent()),
                 Span::raw(text),
@@ -190,7 +190,7 @@ fn draw_composer(
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
     frame.set_cursor_position(Position::new(
-        inner.x + 2 + column,
+        inner.x + 3 + column,
         inner.y + (row - first),
     ));
 }
@@ -202,7 +202,7 @@ pub(super) fn draw_main(
     ui: &mut UiState,
 ) {
     let style = ui.style;
-    let inner_width = area.width.saturating_sub(4);
+    let inner_width = area.width.saturating_sub(5);
     let composer_rows = ui.composer.height(inner_width, area.height / 3);
     let shown = suggestion_lines(state, ui, area.width);
     let warning = state

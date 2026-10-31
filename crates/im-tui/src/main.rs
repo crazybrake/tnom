@@ -1,5 +1,3 @@
-mod ui;
-
 use anyhow::{anyhow, Result};
 use im_core::vault::harden_process;
 use std::path::PathBuf;
@@ -27,7 +25,20 @@ fn run() -> Result<()> {
         return Ok(());
     };
     harden_process()?;
-    ui::run(profile)
+    #[cfg(debug_assertions)]
+    if let Some(value) = std::env::var_os("IM_TEST_PANIC") {
+        im_tui::app::install_panic_hook();
+        let _guard = im_tui::terminal::TerminalGuard::start()?;
+        panic!("{}", value.to_string_lossy());
+    }
+    im_tui::app::run(
+        profile,
+        im_tui::app::RunOptions {
+            debug: false,
+            color: true,
+            password: None,
+        },
+    )
 }
 
 fn main() {

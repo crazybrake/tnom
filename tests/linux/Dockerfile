@@ -3,7 +3,7 @@ ARG DIGEST_TAIL=26d30aa7fac3c91141dd033f49a7fc8b
 FROM rust:1.99.1-bookworm@sha256:${DIGEST_HEAD}${DIGEST_TAIL}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libncurses-dev pkg-config python3 python3-pip \
+    pkg-config python3 python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
 COPY scripts/requirements-pty.txt /tmp/requirements-pty.txt

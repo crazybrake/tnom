@@ -63,6 +63,7 @@ pub struct AppState {
     pub debug: Option<DebugStats>,
     pub at_bottom: bool,
     pub new_marker: Option<usize>,
+    pub startup_failures: u32,
     drafts: BTreeMap<ChatId, Zeroizing<String>>,
     stored: BTreeMap<ChatId, Zeroizing<String>>,
     pending_drafts: BTreeMap<ChatId, Zeroizing<String>>,
@@ -96,6 +97,7 @@ impl AppState {
             debug: debug.then(DebugStats::default),
             at_bottom: true,
             new_marker: None,
+            startup_failures: 0,
             drafts: BTreeMap::new(),
             stored: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
@@ -247,6 +249,7 @@ impl AppState {
             }
             Event::Failed(startup, message) => {
                 if startup {
+                    self.startup_failures += 1;
                     self.phase =
                         Phase::Locked { first: !self.path.exists() };
                 }

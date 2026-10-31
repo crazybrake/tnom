@@ -1,7 +1,7 @@
-use im_app::worker::{Command, SetupInput};
+use im_app::action::Action;
+use im_app::worker::SetupInput;
 use im_core::client::ConnectionInfo;
 use im_wire::Token;
-use std::path::Path;
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
@@ -43,6 +43,14 @@ impl Wizard {
         wizard
     }
 
+    pub fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+
+    pub fn takes_password(&self) -> bool {
+        matches!(self.stage, Stage::Password | Stage::Confirmation)
+    }
+
     pub fn title(&self) -> &'static str {
         if self.incomplete {
             "Complete encrypted profile"
@@ -70,10 +78,7 @@ impl Wizard {
         )
     }
 
-    pub fn submit(
-        &mut self,
-        path: &Path,
-    ) -> Result<Option<Command>, &'static str> {
+    pub fn submit(&mut self) -> Result<Option<Action>, &'static str> {
         match self.stage {
             Stage::Password => {
                 if self.input.is_empty()
@@ -86,8 +91,7 @@ impl Wizard {
                 if self.first {
                     self.stage = Stage::Confirmation;
                 } else {
-                    return Ok(Some(Command::Unlock {
-                        path: path.to_path_buf(),
+                    return Ok(Some(Action::Unlock {
                         password: std::mem::replace(
                             &mut self.password,
                             Zeroizing::new(String::new()),
@@ -127,10 +131,9 @@ impl Wizard {
                     enrollment,
                 };
                 if self.incomplete {
-                    return Ok(Some(Command::Setup(setup)));
+                    return Ok(Some(Action::Setup(setup)));
                 }
-                return Ok(Some(Command::Unlock {
-                    path: path.to_path_buf(),
+                return Ok(Some(Action::Unlock {
                     password: std::mem::replace(
                         &mut self.password,
                         Zeroizing::new(String::new()),

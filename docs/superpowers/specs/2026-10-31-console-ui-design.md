@@ -55,8 +55,15 @@ im-tui (ratatui)      later GUI
   work continue to stay out of the input and draw thread.
 - search runs on decrypted history in process memory. it writes no index,
   so it adds no data at rest.
-- default profile paths are resolved here, so that a later GUI uses the
-  same profile.
+- default profile paths come from `im_core::paths`, because `imd` needs the
+  same rules and must not depend on `im-app`. a later GUI uses this module
+  and gets the same profile.
+
+### `im-cli`, a new crate
+
+this crate holds what only executables need: common options, log setup,
+exit codes, and password input from a descriptor. `im-app` does not depend
+on it, so that a later GUI gets no command-line code.
 
 ### `im-tui`
 
@@ -348,6 +355,7 @@ each step leaves the project in a working state with passing tests.
   completion and manual pages.
 - `tracing` and `tracing-subscriber` write logs. no bridge from the `log`
   crate is installed.
+- `signal-hook` handles signals in `im` and `imd`.
 
 ## links and references
 

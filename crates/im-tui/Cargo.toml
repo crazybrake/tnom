@@ -4,7 +4,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "im"
+path = "src/main.rs"
+
 [dependencies]
+im-cli = { path = "../im-cli" }
+clap.workspace = true
 anyhow.workspace = true
 im-app = { path = "../im-app" }
 im-core = { path = "../im-core" }
@@ -14,7 +20,10 @@ serde_json.workspace = true
 base64.workspace = true
 zeroize.workspace = true
 libc.workspace = true
-ncurses = { version = "6.0.1", features = ["wide"] }
+signal-hook = "0.3"
 unicode-width = "0.2"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
+
+[dev-dependencies]
+tempfile.workspace = true

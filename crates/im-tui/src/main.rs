@@ -1,49 +1,122 @@
-use anyhow::{anyhow, Result};
-use im_core::vault::harden_process;
-use std::path::PathBuf;
+use clap::{Command, CommandFactory, Parser};
+use im_cli::{
+    color_enabled, init_logs, parse_args, print_meta, read_password_fd,
+    CommonArgs, Exit, VERSION,
+};
+use im_core::paths::{client_profile, ensure_parent, Env, ProfileError};
+use im_core::{brand, vault::harden_process};
+use im_tui::app::{self, RunOptions};
+use std::ffi::OsString;
+use std::io::IsTerminal;
 
-fn profile() -> Result<Option<PathBuf>> {
-    let mut args = std::env::args_os().skip(1);
-    match args.next().as_deref().and_then(|arg| arg.to_str()) {
-        Some("--help") if args.next().is_none() => {
-            println!("Usage: im-tui --profile PATH");
-            Ok(None)
-        }
-        Some("--profile") => {
-            let path = args.next().ok_or_else(|| anyhow!("arguments"))?;
-            if path.is_empty() || args.next().is_some() {
-                return Err(anyhow!("arguments"));
-            }
-            Ok(Some(path.into()))
-        }
-        _ => Err(anyhow!("arguments")),
-    }
+/// Private messenger terminal client
+#[derive(Parser, Debug)]
+#[command(name = brand::NAME, version = VERSION)]
+struct Cli {
+    /// Profile name or path. A name stays visible on disk, so do not use
+    /// a personal name
+    #[arg(
+        short,
+        long,
+        env = brand::PROFILE_ENV,
+        value_name = "NAME-OR-PATH",
+        hide_env_values = true
+    )]
+    profile: Option<OsString>,
+    /// Enable the /debug panel
+    #[arg(long)]
+    debug: bool,
+    /// Report terminal capabilities and exit
+    #[arg(long)]
+    check_terminal: bool,
+    #[command(flatten)]
+    common: CommonArgs,
 }
 
-fn run() -> Result<()> {
-    let Some(profile) = profile()? else {
-        return Ok(());
+fn command(env: &Env) -> Command {
+    let default = match client_profile(None, env) {
+        Ok(path) => path.display().to_string(),
+        Err(_) => "unknown; set HOME or use --profile".to_owned(),
     };
-    harden_process()?;
+    Cli::command().after_help(format!("Default profile: {default}"))
+}
+
+fn run() -> Exit {
+    let env = Env::current();
+    let cli: Cli = parse_args(command(&env));
+    if print_meta(&cli.common, command(&env)) {
+        return Exit::Ok;
+    }
+    let profile = match client_profile(cli.profile.as_deref(), &env) {
+        Ok(profile) => profile,
+        Err(ProfileError::MissingHome) => {
+            eprintln!("HOME is not set; set HOME or use --profile PATH");
+            return Exit::Config;
+        }
+        Err(ProfileError::BadName) => {
+            eprintln!("Invalid profile name");
+            return Exit::Usage;
+        }
+    };
+    let stderr_free = !std::io::stderr().is_terminal();
+    let _logs = match init_logs(&cli.common, brand::LOG_ENV, stderr_free) {
+        Ok(guard) => guard,
+        Err(Exit::Usage) => {
+            eprintln!("Use --log-file with -v on a terminal");
+            return Exit::Usage;
+        }
+        Err(exit) => {
+            eprintln!("The log file could not open");
+            return exit;
+        }
+    };
+    if harden_process().is_err() {
+        eprintln!("Process protection could not start");
+        return Exit::Internal;
+    }
+    let is_terminal =
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if !is_terminal {
+        eprintln!("This program needs a terminal");
+        return Exit::Unavailable;
+    }
     #[cfg(debug_assertions)]
     if let Some(value) = std::env::var_os("IM_TEST_PANIC") {
-        im_tui::app::install_panic_hook();
-        let _guard = im_tui::terminal::TerminalGuard::start()?;
+        app::install_panic_hook();
+        let _guard = im_tui::terminal::TerminalGuard::start();
         panic!("{}", value.to_string_lossy());
     }
-    im_tui::app::run(
-        profile,
-        im_tui::app::RunOptions {
-            debug: false,
-            color: true,
-            password: None,
+    let password = match cli.common.password_fd {
+        Some(fd) => match read_password_fd(fd) {
+            Ok(password) => Some(password),
+            Err(exit) => {
+                eprintln!("The password descriptor could not be read");
+                return exit;
+            }
         },
-    )
+        None => None,
+    };
+    if ensure_parent(&profile).is_err() {
+        eprintln!("The profile directory could not be created");
+        return Exit::NoPermission;
+    }
+    let color = color_enabled(
+        cli.common.color,
+        true,
+        std::env::var_os("NO_COLOR").is_some(),
+    );
+    let options = RunOptions { debug: cli.debug, color, password };
+    match app::run(profile, options) {
+        Ok(()) => Exit::Ok,
+        Err(_) => {
+            eprintln!(
+                "Client failed; check profile and terminal settings"
+            );
+            Exit::Internal
+        }
+    }
 }
 
 fn main() {
-    if run().is_err() {
-        eprintln!("Client failed; check profile and terminal settings");
-        std::process::exit(1);
-    }
+    run().exit();
 }

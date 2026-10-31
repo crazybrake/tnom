@@ -1,0 +1,17 @@
+[package]
+name = "im-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+clap.workspace = true
+clap_complete = "4"
+clap_mangen = "0.2"
+libc.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "json", "std"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

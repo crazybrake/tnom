@@ -3,6 +3,7 @@ pub(crate) mod chat_crypto;
 pub mod client;
 pub mod identity;
 pub mod invite;
+pub mod logging;
 pub mod mailbox;
 pub mod mls;
 pub mod paths;

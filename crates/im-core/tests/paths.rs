@@ -103,3 +103,12 @@ fn ensure_parent_creates_private_directories() {
     assert_eq!(mode(&keep), 0o755);
     assert!(!target.exists());
 }
+
+#[test]
+fn id_hash_uses_the_key_and_is_stable_in_a_process() {
+    use im_core::logging::{hash_with, id_hash};
+    assert_ne!(hash_with(b"one", b"name"), hash_with(b"two", b"name"));
+    assert_eq!(id_hash(b"name"), id_hash(b"name"));
+    assert_ne!(id_hash(b"name"), id_hash(b"other"));
+    assert!(!id_hash(b"name").contains("name"));
+}

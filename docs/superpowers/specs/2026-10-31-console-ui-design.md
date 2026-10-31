@@ -241,14 +241,55 @@ passwords are not accepted as arguments.
 - `--password-fd` reads to a line break or end of file and clears the
   buffer after use. the setup form still asks for other values.
 
+## data at rest
+
+all user data is encrypted on disk.
+
+- the encrypted `vault.db` is the only store for user names, chat names,
+  messages, drafts, read markers, and server addresses. this includes
+  SQLite WAL and journal content, which SQLCipher encrypts.
+- `key.bin` contains only the wrapped database key and its parameters.
+- the client writes no cache, history, state, or scratch file outside the
+  vault. new fields in this cycle use the vault.
+- the name on the bottom line comes from the vault, not from the directory
+  name of the profile.
+
+the program must find a profile before it can unlock it, so one name stays
+visible: the profile directory name. the default is `default`, which shows
+no personal data. help and the README tell the user not to use a personal
+name with `-p`. a value from `-p` also stays in shell history.
+
+## product name
+
+`im` is a working name. a later rename must not need a code search.
+
+- one `brand` module in `im-core` is the only definition of the product
+  name, the server name, the display name, and the environment variable
+  prefixes.
+- help, version text, manual pages, completion, user interface text,
+  default paths, and environment variable names use this module.
+- Cargo must have the executable names in `[[bin]]`. a test checks that
+  these names are equal to the `brand` values.
+- format identifiers are not part of the brand: `im1:`, `IMKEY001`,
+  `IMINV001`, `im-peer-verification-v1`, and similar values. a change to
+  them breaks existing profiles, invitations, or identity codes. a rename
+  keeps them.
+- crate and module names such as `im-core` and `im_*` are internal, and a
+  rename can keep them.
+
 ## logs and debug
 
-logs must not expose secrets at any level.
+logs must not expose secrets or user data at any level. a log file is the
+only file that is not encrypted, because a person must be able to read it
+when a profile does not open. the file exists only after an explicit
+`--log-file`, and it has mode 0600.
 
 - logs contain operation types, sizes, durations, error codes, and short
-  hashes of identifiers.
-- logs never contain message text, typed characters, passwords, invitation
-  codes, tokens, or keys.
+  hashes of identifiers. the hash uses a random value for each process, so
+  that two runs cannot be linked and known names cannot be tested.
+- logs never contain message text, typed characters, user names, chat
+  names, server addresses of a client, passwords, invitation codes, tokens,
+  or keys.
 - key events are logged by kind only.
 - dependency logs from `openmls`, `rustls`, and similar crates are not
   connected, because their trace output can contain key material. `IM_LOG`
@@ -274,14 +315,22 @@ logs must not expose secrets at any level.
   profile argument. it runs on macOS and in the Linux container.
 - command line: exit codes, help, refusal of password arguments,
   `--password-fd`, default profile paths, and `imd` signals.
-- secrets: a full scenario runs with `-vvv` and known secret values. the
-  test fails if the log contains one of these values.
+- secrets in logs: a full scenario runs with `-vvv` and known values. the
+  test fails if the log contains a known message, draft, chat name, peer
+  name, server address, password, invitation, or token.
+- data at rest: the same scenario scans the raw bytes of all files in the
+  data directories, while the client runs and after it exits. the test
+  fails if a file contains one of these values. the only allowed plain
+  name is the profile directory name.
+- product name: a test checks the `[[bin]]` names and the help output
+  against the `brand` values.
 
 ## migration steps
 
 each step leaves the project in a working state with passing tests.
 
-1. `im-core`: timestamps, chat rename, and read markers.
+1. `im-core`: the `brand` module, timestamps, chat rename, and read
+   markers, all stored in the vault.
 2. `im-app`: move the worker and the logic. the old interface temporarily
    uses this layer, so that current checks prove the move.
 3. new `im-tui`: replace the interface and remove ncurses.

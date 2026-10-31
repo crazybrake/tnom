@@ -147,3 +147,4 @@ pub fn tail_text(text: &str, width: usize) -> &str {
     }
     &text[start..]
 }
+pub mod view;

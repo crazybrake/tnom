@@ -1,0 +1,213 @@
+use super::{feed, Style, UiState};
+use crate::cell_width;
+use im_app::state::{AppState, Unread};
+use im_core::brand;
+use im_core::client::{ChatView, Setup, Verification};
+use ratatui::{
+    layout::{Constraint, Layout, Position, Rect},
+    style::Modifier,
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders, Paragraph},
+    Frame,
+};
+
+const WIDE_STATUS: u16 = 50;
+
+/// Cuts text to a number of terminal cells.
+pub(super) fn fit(text: &str, cells: usize) -> String {
+    let mut used = 0;
+    let mut output = String::new();
+    for character in text.chars() {
+        let size =
+            unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+        if used + size > cells {
+            break;
+        }
+        used += size;
+        output.push(character);
+    }
+    output
+}
+
+fn chat_state(chat: &ChatView, style: Style) -> Span<'static> {
+    if chat.setup == Setup::Pending {
+        return Span::styled("… setup pending", style.warning());
+    }
+    if chat.setup == Setup::Expired {
+        return Span::styled("✗ setup expired", style.error());
+    }
+    match chat.verification {
+        Verification::Verified => Span::styled("✓ verified", style.good()),
+        Verification::Unverified => {
+            Span::styled("! unverified", style.warning())
+        }
+        Verification::KeyChanged => {
+            Span::styled("✗ key changed", style.error())
+        }
+    }
+}
+
+fn top_line(state: &AppState, style: Style, width: u16) -> Line<'static> {
+    let right = match state.other_unread() {
+        Unread::None => String::new(),
+        Unread::One { label, count } => {
+            format!(
+                "{} {count} ●",
+                fit(&im_app::text::clean_text(&label), 16)
+            )
+        }
+        Unread::Many { count } => format!("{count} ●"),
+    };
+    let mut spans = Vec::new();
+    match state.active_chat() {
+        Some(chat) => {
+            let mark = chat_state(chat, style);
+            let room = (width as usize).saturating_sub(
+                cell_width(&right) + cell_width(&mark.content) + 4,
+            );
+            let label = fit(&im_app::text::clean_text(&chat.label), room);
+            spans.push(Span::raw(format!(" {label} ")));
+            spans.push(mark);
+        }
+        None => spans.push(Span::raw(format!(" {}", brand::DISPLAY_NAME))),
+    }
+    let used: usize =
+        spans.iter().map(|span| cell_width(&span.content)).sum();
+    let gap =
+        (width as usize).saturating_sub(used + cell_width(&right) + 1);
+    spans.push(Span::raw(" ".repeat(gap)));
+    spans.push(Span::styled(right, style.accent()));
+    Line::from(spans)
+}
+
+fn status_line(
+    state: &AppState,
+    style: Style,
+    width: u16,
+) -> Line<'static> {
+    let (mark, mark_style) = match state.online {
+        Some(true) => ("● online", style.good()),
+        Some(false) => ("● offline", style.error()),
+        None => ("● connecting", style.warning()),
+    };
+    let mut spans =
+        vec![Span::raw(" "), Span::styled(mark.to_owned(), mark_style)];
+    let dim = style.dim();
+    spans.push(Span::styled(" · ", dim));
+    if let Some(notice) = &state.notice {
+        let tone =
+            if notice.error { style.error() } else { style.accent() };
+        spans.push(Span::styled(notice.text.clone(), tone));
+        return Line::from(spans);
+    }
+    if let Some(search) = &state.search {
+        let position = search.current + 1;
+        let text = format!(
+            "search {position}/{} · Enter next · Esc close",
+            search.hits.len()
+        );
+        spans.push(Span::styled(text, style.accent()));
+        return Line::from(spans);
+    }
+    let own = state.snapshot.own_label.clone();
+    let hints = if width >= WIDE_STATUS {
+        format!("{own} · ^K chats · / commands")
+    } else {
+        format!("{own} · / commands")
+    };
+    spans.push(Span::styled(hints, dim));
+    Line::from(spans)
+}
+
+fn draw_composer(
+    frame: &mut Frame,
+    area: Rect,
+    ui: &UiState,
+    inner_width: u16,
+) {
+    let style = ui.style;
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded);
+    if let Some(note) = ui.composer.byte_note() {
+        let tone = if ui.composer.over_limit() {
+            style.error()
+        } else {
+            style.warning()
+        };
+        block = block.title_top(
+            Line::from(Span::styled(format!(" {note} "), tone))
+                .right_aligned(),
+        );
+    }
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let (column, row) = ui.composer.cursor(inner_width);
+    let first = row.saturating_sub(inner.height.saturating_sub(1));
+    let lines: Vec<Line> = ui
+        .composer
+        .lines(inner_width)
+        .into_iter()
+        .enumerate()
+        .skip(first as usize)
+        .take(inner.height as usize)
+        .map(|(index, text)| {
+            let prompt = if index == 0 { "› " } else { "  " };
+            Line::from(vec![
+                Span::styled(prompt, style.accent()),
+                Span::raw(text),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+    frame.set_cursor_position(Position::new(
+        inner.x + 2 + column,
+        inner.y + (row - first),
+    ));
+}
+
+pub(super) fn draw_main(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    ui: &mut UiState,
+) {
+    let style = ui.style;
+    let inner_width = area.width.saturating_sub(4);
+    let composer_rows = ui.composer.height(inner_width, area.height / 3);
+    let warning = state
+        .active_chat()
+        .is_some_and(|chat| chat.verification == Verification::KeyChanged);
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(u16::from(warning)),
+        Constraint::Min(1),
+        Constraint::Length(composer_rows + 2),
+        Constraint::Length(1),
+    ])
+    .split(area);
+    frame.render_widget(
+        Paragraph::new(top_line(state, style, area.width)),
+        chunks[0],
+    );
+    frame.render_widget(
+        Paragraph::new("─".repeat(area.width as usize)).style(style.dim()),
+        chunks[1],
+    );
+    if warning {
+        let text =
+            " Identity changed; sending is blocked. Use /verify to compare.";
+        frame.render_widget(
+            Paragraph::new(fit(text, area.width as usize))
+                .style(style.error().add_modifier(Modifier::BOLD)),
+            chunks[2],
+        );
+    }
+    feed::draw(frame, chunks[3], state, ui);
+    draw_composer(frame, chunks[4], ui, inner_width);
+    frame.render_widget(
+        Paragraph::new(status_line(state, style, area.width)),
+        chunks[5],
+    );
+}

@@ -1,0 +1,279 @@
+use super::frame::fit;
+use super::{Style, UiState};
+use crate::{cell_width, wrap_text};
+use im_app::state::AppState;
+use im_app::text::clean_text;
+use im_core::client::{ChatView, Delivery, MessageView};
+use ratatui::{
+    layout::Rect,
+    style::Modifier,
+    text::{Line, Span},
+    widgets::Paragraph,
+    Frame,
+};
+
+const TIME_CELLS: usize = 5;
+const MARK_CELLS: usize = 3;
+const MAX_NAME_CELLS: usize = 10;
+
+/// The scroll position in rows from the bottom. Zero follows new messages.
+#[derive(Default)]
+pub struct Feed {
+    pub scroll: usize,
+    chat: Option<String>,
+    count: usize,
+    hit: Option<(usize, usize, usize)>,
+}
+
+fn local_time(timestamp: u64) -> libc::tm {
+    let time = timestamp as libc::time_t;
+    // SAFETY: an all-zero tm is valid, and both pointers stay valid here.
+    unsafe {
+        let mut output: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&time, &mut output);
+        output
+    }
+}
+
+fn day(timestamp: u64) -> String {
+    let time = local_time(timestamp);
+    format!(
+        "{:04}-{:02}-{:02}",
+        time.tm_year + 1900,
+        time.tm_mon + 1,
+        time.tm_mday
+    )
+}
+
+fn clock(timestamp: u64) -> String {
+    let time = local_time(timestamp);
+    format!("{:02}:{:02}", time.tm_hour, time.tm_min)
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+fn divider(text: &str, width: usize, style: Style) -> Line<'static> {
+    let label = format!(" {text} ");
+    let rest = width.saturating_sub(cell_width(&label));
+    let left = rest / 2;
+    Line::styled(
+        format!("{}{label}{}", "─".repeat(left), "─".repeat(rest - left)),
+        style.dim(),
+    )
+}
+
+fn mark(delivery: Delivery, style: Style) -> Span<'static> {
+    match delivery {
+        Delivery::Queued => Span::styled("·", style.dim()),
+        Delivery::ServerAccepted => Span::styled("✓", style.dim()),
+        Delivery::PeerReceived => Span::styled("✓✓", style.good()),
+    }
+}
+
+struct Context<'a> {
+    chat: &'a ChatView,
+    width: usize,
+    style: Style,
+    marker: Option<usize>,
+    hit: Option<usize>,
+    today: String,
+    last_outgoing: Option<usize>,
+}
+
+// Each row repeats the sender, so that peer text cannot look like a new
+// message from another person.
+fn message_rows(
+    index: usize,
+    message: &MessageView,
+    context: &Context,
+) -> Vec<Line<'static>> {
+    let Context { width, style, .. } = *context;
+    let mut rows = Vec::new();
+    let date = day(message.timestamp);
+    let previous = index
+        .checked_sub(1)
+        .and_then(|before| context.chat.messages.get(before));
+    let new_day = match previous {
+        Some(before) => day(before.timestamp) != date,
+        None => date != context.today,
+    };
+    if new_day {
+        rows.push(divider(&date, width, style));
+    }
+    if context.marker == Some(index) {
+        rows.push(divider("new", width, style));
+    }
+    let name_cells = (width / 5).min(MAX_NAME_CELLS);
+    let label = clean_text(&context.chat.label);
+    let name =
+        fit(if message.outgoing { "you" } else { &label }, name_cells);
+    let pad = " ".repeat(name_cells - cell_width(&name).min(name_cells));
+    let name_style =
+        if message.outgoing { style.dim() } else { style.accent() };
+    let gutter = TIME_CELLS + 1 + name_cells + 2;
+    let text_cells = width.saturating_sub(gutter + MARK_CELLS).max(1);
+    let wrapped: Vec<String> = message
+        .text
+        .split('\n')
+        .flat_map(|line| wrap_text(&clean_text(line), text_cells))
+        .collect();
+    let last = wrapped.len().saturating_sub(1);
+    let highlighted = context.hit == Some(index);
+    for (row, text) in wrapped.into_iter().enumerate() {
+        let time = if row == 0 {
+            clock(message.timestamp)
+        } else {
+            " ".repeat(TIME_CELLS)
+        };
+        let used = cell_width(&text);
+        let mut text_style = ratatui::style::Style::default();
+        if highlighted {
+            text_style = text_style.add_modifier(Modifier::REVERSED);
+        }
+        let mut spans = vec![
+            Span::styled(time, style.dim()),
+            Span::raw(" "),
+            Span::styled(format!("{name}{pad}"), name_style),
+            Span::raw("  "),
+            Span::styled(text, text_style),
+        ];
+        if message.outgoing && row == last {
+            spans.push(Span::raw(
+                " ".repeat(text_cells.saturating_sub(used) + 1),
+            ));
+            spans.push(mark(message.delivery, style));
+        }
+        rows.push(Line::from(spans));
+    }
+    if context.last_outgoing == Some(index) {
+        if let Some(problem) = context.chat.problem {
+            let text = format!(
+                "{}Delivery problem: {}",
+                " ".repeat(gutter),
+                problem.description()
+            );
+            rows.push(Line::styled(fit(&text, width), style.error()));
+        }
+    }
+    rows
+}
+
+fn empty_chat(
+    area: Rect,
+    frame: &mut Frame,
+    style: Style,
+    text: Vec<String>,
+) {
+    let lines: Vec<Line> = text
+        .into_iter()
+        .map(|line| Line::styled(line, style.dim()))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+// Keeps a scrolled view on the same rows, and moves it to a new search hit.
+fn update_position(
+    feed: &mut Feed,
+    state: &AppState,
+    chat: &ChatView,
+    context: &Context,
+) {
+    if feed.chat.as_deref() != Some(chat.id.as_str()) {
+        feed.chat = Some(chat.id.clone());
+        feed.scroll = 0;
+        feed.count = chat.messages.len();
+        feed.hit = None;
+    }
+    if chat.messages.len() > feed.count && feed.scroll > 0 {
+        let added: usize = chat.messages[feed.count..]
+            .iter()
+            .enumerate()
+            .map(|(offset, message)| {
+                message_rows(feed.count + offset, message, context).len()
+            })
+            .sum();
+        feed.scroll += added;
+    }
+    feed.count = chat.messages.len();
+    let hit = state.search.as_ref().and_then(|search| {
+        let found = search.hits.get(search.current)?;
+        Some((found.message, found.start, search.current))
+    });
+    if hit != feed.hit {
+        if let Some((message, _, _)) = hit {
+            feed.scroll = chat.messages[message + 1..]
+                .iter()
+                .enumerate()
+                .map(|(offset, view)| {
+                    message_rows(message + 1 + offset, view, context).len()
+                })
+                .sum();
+        }
+        feed.hit = hit;
+    }
+}
+
+pub(super) fn draw(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    ui: &mut UiState,
+) {
+    let style = ui.style;
+    let Some(chat) = state.active_chat() else {
+        let text = vec![
+            String::new(),
+            " No chats yet.".to_owned(),
+            " /invite creates an invitation for another person."
+                .to_owned(),
+            " /join CODE accepts an invitation.".to_owned(),
+        ];
+        empty_chat(area, frame, style, text);
+        return;
+    };
+    let context = Context {
+        chat,
+        width: area.width as usize,
+        style,
+        marker: state.new_marker,
+        hit: state
+            .search
+            .as_ref()
+            .and_then(|search| search.hits.get(search.current))
+            .map(|hit| hit.message),
+        today: day(now()),
+        last_outgoing: chat.messages.iter().rposition(|m| m.outgoing),
+    };
+    update_position(&mut ui.feed, state, chat, &context);
+    if chat.messages.is_empty() {
+        let text = vec![" No messages yet.".to_owned()];
+        empty_chat(area, frame, style, text);
+        return;
+    }
+    // Build only the rows that the view needs, from the newest message.
+    let height = area.height as usize;
+    let wanted = ui.feed.scroll.saturating_add(height);
+    let mut blocks: Vec<Vec<Line>> = Vec::new();
+    let mut total = 0;
+    for (index, message) in chat.messages.iter().enumerate().rev() {
+        let rows = message_rows(index, message, &context);
+        total += rows.len();
+        blocks.push(rows);
+        if total >= wanted {
+            break;
+        }
+    }
+    ui.feed.scroll = ui.feed.scroll.min(total.saturating_sub(height));
+    let rows: Vec<Line> = blocks.into_iter().rev().flatten().collect();
+    let end = rows.len() - ui.feed.scroll;
+    let start = end.saturating_sub(height);
+    let visible = rows[start..end].to_vec();
+    let top = height.saturating_sub(visible.len());
+    let mut lines = vec![Line::raw(""); top];
+    lines.extend(visible);
+    frame.render_widget(Paragraph::new(lines), area);
+}

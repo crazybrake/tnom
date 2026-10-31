@@ -175,7 +175,7 @@ fn empty_chat(
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-// Keeps a scrolled view on the same rows, and moves it to a new search hit.
+// Keeps a scrolled view on its rows, and moves it to a new search hit.
 fn update_position(
     feed: &mut Feed,
     state: &AppState,

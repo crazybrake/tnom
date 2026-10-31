@@ -4,7 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "imd"
+path = "src/main.rs"
+
 [dependencies]
+clap.workspace = true
+im-cli = { path = "../im-cli" }
+libc.workspace = true
+signal-hook = "0.3"
+tracing.workspace = true
 anyhow.workspace = true
 im-core = { path = "../im-core" }
 im-wire = { path = "../im-wire" }
@@ -19,4 +28,5 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rpassword.workspace = true
 
 [dev-dependencies]
+im-core = { path = "../im-core" }
 tempfile.workspace = true

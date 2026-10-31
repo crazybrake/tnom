@@ -2,7 +2,7 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn help_explains_required_operator_options() {
-    let output = Command::new(env!("CARGO_BIN_EXE_im-server"))
+    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
         .arg("--help")
         .output()
         .unwrap();
@@ -17,7 +17,7 @@ fn help_explains_required_operator_options() {
 fn first_creation_requires_explicit_setup_without_secret_prompt() {
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("private-profile-marker");
-    let output = Command::new(env!("CARGO_BIN_EXE_im-server"))
+    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
         .arg("--profile")
         .arg(&profile)
         .args(["--listen", "127.0.0.1:0"])
@@ -34,11 +34,301 @@ fn first_creation_requires_explicit_setup_without_secret_prompt() {
 
 #[test]
 fn invalid_arguments_never_echo_supplied_secret_text() {
-    let output = Command::new(env!("CARGO_BIN_EXE_im-server"))
+    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
         .arg("private-argument-marker")
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(!stderr.contains("private-argument-marker"));
+}
+
+mod operator {
+    use std::ffi::CString;
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const PASSWORD: &str = "synthetic operator password";
+
+    fn cstring(text: &[u8]) -> CString {
+        CString::new(text).unwrap()
+    }
+
+    // Runs setup in a PTY, because the enrollment value goes only to the
+    // controlling terminal. Returns the pin that the server printed.
+    fn setup(home: &Path, profile: Option<&Path>) -> String {
+        let binary = cstring(env!("CARGO_BIN_EXE_imd").as_bytes());
+        let mut owned = vec![binary.clone(), cstring(b"--setup")];
+        owned.push(cstring(b"-l"));
+        owned.push(cstring(b"127.0.0.1:0"));
+        if let Some(profile) = profile {
+            owned.push(cstring(b"-p"));
+            owned.push(cstring(profile.as_os_str().as_bytes()));
+        }
+        let mut pointers: Vec<*const libc::c_char> =
+            owned.iter().map(|arg| arg.as_ptr()).collect();
+        pointers.push(std::ptr::null());
+        let home_entry =
+            [b"HOME=".as_slice(), home.as_os_str().as_bytes()].concat();
+        let env = [cstring(&home_entry)];
+        let env_pointers = [env[0].as_ptr(), std::ptr::null()];
+        let mut master = 0;
+        // SAFETY: the child calls only execve and _exit, and all pointers
+        // stay valid until the call returns.
+        let pid = unsafe {
+            let pid = libc::forkpty(
+                &mut master,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            if pid == 0 {
+                libc::execve(
+                    binary.as_ptr(),
+                    pointers.as_ptr().cast(),
+                    env_pointers.as_ptr().cast(),
+                );
+                libc::_exit(127);
+            }
+            libc::fcntl(master, libc::F_SETFL, libc::O_NONBLOCK);
+            pid
+        };
+        let mut output = Vec::new();
+        let read_until = |output: &mut Vec<u8>, needle: &[u8]| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let mut buffer = [0u8; 1024];
+            while Instant::now() < deadline {
+                if output.windows(needle.len()).any(|p| p == needle) {
+                    return;
+                }
+                // SAFETY: the buffer pointer and length are valid.
+                let count = unsafe {
+                    libc::read(master, buffer.as_mut_ptr().cast(), 1024)
+                };
+                if count > 0 {
+                    output.extend_from_slice(&buffer[..count as usize]);
+                } else {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            panic!("no {needle:?} in output");
+        };
+        read_until(&mut output, b"Password:");
+        let line = format!("{PASSWORD}\n");
+        // SAFETY: the pointer and length describe the line.
+        unsafe { libc::write(master, line.as_ptr().cast(), line.len()) };
+        read_until(&mut output, b"Listening:");
+        let text = String::from_utf8_lossy(&output).into_owned();
+        let pin = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Pin: "))
+            .unwrap()
+            .to_owned();
+        // SAFETY: pid is the child from forkpty.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+            let mut buffer = [0u8; 1024];
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut status = 0;
+            while Instant::now() < deadline {
+                libc::read(master, buffer.as_mut_ptr().cast(), 1024);
+                if libc::waitpid(pid, &mut status, libc::WNOHANG) != 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            libc::kill(pid, libc::SIGKILL);
+            libc::close(master);
+        }
+        pin
+    }
+
+    fn imd(home: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_imd"));
+        command
+            .env_clear()
+            .env("HOME", home)
+            .args(["--password-fd", "0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn start(mut command: Command) -> Child {
+        let mut child = command.spawn().unwrap();
+        let line = format!("{PASSWORD}\n");
+        child.stdin.take().unwrap().write_all(line.as_bytes()).unwrap();
+        child
+    }
+
+    fn finish(command: Command) -> std::process::Output {
+        start(command).wait_with_output().unwrap()
+    }
+
+    fn signal(child: &Child, value: libc::c_int) {
+        // SAFETY: the pid belongs to the running child.
+        unsafe { libc::kill(child.id() as libc::pid_t, value) };
+    }
+
+    fn wait_for(path: &Path, needle: &str) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if text.contains(needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        false
+    }
+
+    fn prepared() -> (tempfile::TempDir, PathBuf, String) {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("server");
+        let pin = setup(root.path(), Some(&profile));
+        (root, profile, pin)
+    }
+
+    #[test]
+    fn help_shows_defaults() {
+        let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+            .arg("--help")
+            .env("HOME", "/h")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("STATE_DIRECTORY")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("/h/.local/share/imd/default"), "{text}");
+        assert!(text.contains("127.0.0.1:7443"), "{text}");
+    }
+
+    #[test]
+    fn default_profile_is_created_in_the_home_directory() {
+        let root = tempfile::tempdir().unwrap();
+        setup(root.path(), None);
+        let profile = root.path().join(".local/share/imd/default");
+        assert!(profile.join("vault.db").exists());
+    }
+
+    #[test]
+    fn imd_listen_env_is_used() {
+        let (root, profile, _) = prepared();
+        let log = root.path().join("log");
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile);
+        command.env(im_core::brand::LISTEN_ENV, "127.0.0.1:0");
+        command.arg("--log-file").arg(&log).arg("-v");
+        let child = start(command);
+        assert!(wait_for(&log, "listening"));
+        signal(&child, libc::SIGTERM);
+        let output = child.wait_with_output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Listening: 127.0.0.1:"), "{text}");
+    }
+
+    #[test]
+    fn check_validates_and_exits_0_without_a_listener() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains("Listening"), "{text}");
+    }
+
+    #[test]
+    fn check_with_a_missing_profile_exits_78() {
+        let root = tempfile::tempdir().unwrap();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(root.path().join("none")).arg("--check");
+        assert_eq!(finish(command).status.code(), Some(78));
+    }
+
+    #[test]
+    fn print_pin_is_equal_to_the_listening_pin() {
+        let (root, profile, pin) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--print-pin");
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.trim(), pin);
+    }
+
+    #[test]
+    fn wrong_password_exits_77() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        let mut child = command.spawn().unwrap();
+        let wrong = b"another synthetic password\n";
+        child.stdin.take().unwrap().write_all(wrong).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(77));
+    }
+
+    #[test]
+    fn password_arguments_are_rejected() {
+        let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+            .args(["--password", "secret-marker"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(64));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(!text.contains("secret-marker"));
+    }
+
+    fn running(log: &Path, root: &Path, profile: &Path) -> Child {
+        let mut command = imd(root);
+        command.arg("-p").arg(profile);
+        command.args(["-l", "127.0.0.1:0", "-v"]);
+        command.arg("--log-file").arg(log);
+        let child = start(command);
+        assert!(wait_for(log, "listening"));
+        child
+    }
+
+    #[test]
+    fn sigterm_stops_with_exit_0() {
+        let (root, profile, _) = prepared();
+        let log = root.path().join("log");
+        let child = running(&log, root.path(), &profile);
+        signal(&child, libc::SIGTERM);
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+    }
+
+    #[test]
+    fn sighup_opens_the_log_file_again() {
+        let (root, profile, _) = prepared();
+        let log = root.path().join("log");
+        let moved = root.path().join("log.1");
+        let child = running(&log, root.path(), &profile);
+        std::fs::rename(&log, &moved).unwrap();
+        signal(&child, libc::SIGHUP);
+        assert!(wait_for(&log, "log file opened again"));
+        signal(&child, libc::SIGTERM);
+        child.wait_with_output().unwrap();
+        assert!(!std::fs::read_to_string(&moved)
+            .unwrap()
+            .contains("log file opened again"));
+    }
+
+    #[test]
+    fn sigusr1_writes_counters_to_the_log() {
+        let (root, profile, _) = prepared();
+        let log = root.path().join("log");
+        let child = running(&log, root.path(), &profile);
+        signal(&child, libc::SIGUSR1);
+        assert!(wait_for(&log, "active"));
+        assert!(wait_for(&log, "accepted"));
+        signal(&child, libc::SIGTERM);
+        child.wait_with_output().unwrap();
+    }
 }

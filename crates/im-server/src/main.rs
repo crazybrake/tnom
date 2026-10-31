@@ -1,4 +1,11 @@
 use anyhow::{anyhow, Result};
+use clap::{Command, CommandFactory, Parser};
+use im_cli::{
+    init_logs, parse_args, print_meta, read_password_fd, CommonArgs, Exit,
+    LogGuard, VERSION,
+};
+use im_core::brand;
+use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
 use im_core::vault::{harden_process, random_bytes, record_put, Vault};
 use im_server::QueueService;
 use im_wire::{read_frame, write_frame, Fixed, Request, Token};
@@ -6,45 +13,72 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
-    fmt,
     fs::OpenOptions,
     io::{self, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
+    time::Duration,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const MAX_CONNECTIONS: usize = 64;
 
-struct Options {
-    profile: PathBuf,
+const POLL: Duration = Duration::from_millis(50);
+
+/// Private messenger queue server
+#[derive(Parser, Debug)]
+#[command(name = brand::SERVER_NAME, version = VERSION)]
+struct Cli {
+    /// Profile name or path
+    #[arg(
+        short,
+        long,
+        env = brand::SERVER_PROFILE_ENV,
+        value_name = "NAME-OR-PATH",
+        hide_env_values = true
+    )]
+    profile: Option<OsString>,
+    /// Listen address
+    #[arg(
+        short,
+        long,
+        env = brand::LISTEN_ENV,
+        default_value = brand::DEFAULT_LISTEN,
+        value_name = "HOST:PORT"
+    )]
     listen: String,
+    /// Create the profile, or rotate the enrollment secret
+    #[arg(long, conflicts_with_all = ["check", "print_pin"])]
     setup: bool,
+    /// Validate the setup and exit
+    #[arg(long, conflicts_with = "print_pin")]
+    check: bool,
+    /// Print the TLS pin and exit
+    #[arg(long)]
+    print_pin: bool,
+    #[command(flatten)]
+    common: CommonArgs,
 }
 
-#[derive(Debug)]
-enum OperatorError {
-    Arguments,
-    SetupRequired,
-}
+struct SetupRequired;
 
-impl fmt::Display for OperatorError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Arguments => "Invalid arguments; use --help",
-            Self::SetupRequired => {
-                "Initial setup is required; use --setup"
-            }
-        })
+impl std::fmt::Debug for SetupRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("setup required")
     }
 }
 
-impl std::error::Error for OperatorError {}
+impl std::fmt::Display for SetupRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Initial setup is required; use --setup")
+    }
+}
+
+impl std::error::Error for SetupRequired {}
 
 #[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(deny_unknown_fields)]
@@ -81,61 +115,12 @@ fn reserve_connection(
     }
 }
 
-fn options() -> Result<Option<Options>> {
-    let mut args = std::env::args_os().skip(1);
-    let mut profile = None;
-    let mut listen = None;
-    let mut setup = false;
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--help") if profile.is_none() && listen.is_none() => {
-                if setup || args.next().is_some() {
-                    return Err(OperatorError::Arguments.into());
-                }
-                println!(concat!(
-                    "Usage: im-server --profile PATH ",
-                    "--listen HOST:PORT [--setup]\n",
-                    "--setup creates or rotates the enrollment secret."
-                ));
-                return Ok(None);
-            }
-            Some("--profile") if profile.is_none() => {
-                profile = Some(PathBuf::from(argument_value(&mut args)?));
-            }
-            Some("--listen") if listen.is_none() => {
-                listen = Some(
-                    argument_value(&mut args)?
-                        .into_string()
-                        .map_err(|_| OperatorError::Arguments)?,
-                );
-            }
-            Some("--setup") if !setup => setup = true,
-            _ => return Err(OperatorError::Arguments.into()),
-        }
-    }
-    Ok(Some(Options {
-        profile: profile.ok_or(OperatorError::Arguments)?,
-        listen: listen.ok_or(OperatorError::Arguments)?,
-        setup,
-    }))
-}
-
-fn argument_value(
-    args: &mut impl Iterator<Item = OsString>,
-) -> Result<OsString> {
-    let value = args.next().ok_or(OperatorError::Arguments)?;
-    if value.is_empty() || value.to_string_lossy().starts_with("--") {
-        return Err(OperatorError::Arguments.into());
-    }
-    Ok(value)
-}
-
 fn tls_record(vault: &mut Vault, setup: bool) -> Result<TlsRecord> {
     if let Some(record) = vault.get("server-tls")? {
         return Ok(record);
     }
     if !setup {
-        return Err(OperatorError::SetupRequired.into());
+        return Err(SetupRequired.into());
     }
     let generated = rcgen::generate_simple_self_signed(vec![
         "localhost".to_owned(),
@@ -168,21 +153,75 @@ fn serve_connection(
     }
 }
 
+struct Signals {
+    stop: Arc<AtomicBool>,
+    reopen: Arc<AtomicBool>,
+    counters: Arc<AtomicBool>,
+}
+
+impl Signals {
+    fn register() -> io::Result<Self> {
+        let signals = Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            reopen: Arc::new(AtomicBool::new(false)),
+            counters: Arc::new(AtomicBool::new(false)),
+        };
+        signal_hook::flag::register(libc::SIGTERM, signals.stop.clone())?;
+        signal_hook::flag::register(libc::SIGINT, signals.stop.clone())?;
+        signal_hook::flag::register(libc::SIGHUP, signals.reopen.clone())?;
+        signal_hook::flag::register(
+            libc::SIGUSR1,
+            signals.counters.clone(),
+        )?;
+        Ok(signals)
+    }
+}
+
 fn listen(
     listener: TcpListener,
     config: Arc<rustls::ServerConfig>,
     service: QueueService,
+    signals: &Signals,
+    logs: &LogGuard,
 ) -> Result<()> {
     let service = Arc::new(Mutex::new(service));
     let active = Arc::new(AtomicUsize::new(0));
-    for incoming in listener.incoming() {
-        let socket = match incoming {
-            Ok(socket) => socket,
+    let mut accepted = 0u64;
+    let mut rejected = 0u64;
+    listener.set_nonblocking(true)?;
+    tracing::info!("listening");
+    while !signals.stop.load(Ordering::SeqCst) {
+        if signals.reopen.swap(false, Ordering::SeqCst) {
+            match logs.reopen() {
+                Ok(()) => tracing::info!("log file opened again"),
+                Err(_) => eprintln!("The log file could not open"),
+            }
+        }
+        if signals.counters.swap(false, Ordering::SeqCst) {
+            tracing::warn!(
+                accepted,
+                rejected,
+                active = active.load(Ordering::Acquire),
+                "counters"
+            );
+        }
+        let socket = match listener.accept() {
+            Ok((socket, _)) => socket,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(POLL);
+                continue;
+            }
             Err(_) => continue,
         };
+        if socket.set_nonblocking(false).is_err() {
+            continue;
+        }
         let Some(slot) = reserve_connection(&active) else {
+            rejected += 1;
+            tracing::warn!("connection limit reached");
             continue;
         };
+        accepted += 1;
         let config = config.clone();
         let service = service.clone();
         let _ = thread::Builder::new()
@@ -192,37 +231,52 @@ fn listen(
                 let _ = serve_connection(socket, config, service);
             });
     }
+    tracing::info!("stopping");
     Ok(())
 }
 
-fn run() -> Result<()> {
-    let Some(options) = options()? else {
-        return Ok(());
+fn command(env: &Env) -> Command {
+    let default = match server_profile(None, env) {
+        Ok(path) => path.display().to_string(),
+        Err(_) => "unknown; set HOME or use --profile".to_owned(),
     };
-    harden_process()?;
-    let exists = options.profile.try_exists()?;
-    if !exists && !options.setup {
-        return Err(OperatorError::SetupRequired.into());
+    Cli::command().after_help(format!("Default profile: {default}"))
+}
+
+fn password(common: &CommonArgs) -> Result<Zeroizing<String>, Exit> {
+    if let Some(fd) = common.password_fd {
+        return read_password_fd(fd);
     }
-    let password =
-        Zeroizing::new(rpassword::prompt_password("Password: ")?);
-    let mut vault = if exists {
-        Vault::open(&options.profile, password.as_bytes())?
-    } else {
-        Vault::create(&options.profile, password.as_bytes())?
-    };
-    drop(password);
-    let mut tls = tls_record(&mut vault, options.setup)?;
+    rpassword::prompt_password("Password: ")
+        .map(Zeroizing::new)
+        .map_err(|_| Exit::Unavailable)
+}
+
+fn fail(exit: Exit, text: &str) -> Exit {
+    eprintln!("{text}");
+    exit
+}
+
+fn serve(
+    cli: &Cli,
+    vault: Vault,
+    tls: &mut TlsRecord,
+    logs: &LogGuard,
+) -> Result<Exit> {
     let pin = Fixed(Sha256::digest(&tls.certificate).into());
     let config = im_net::server_config(
         tls.certificate.clone(),
         std::mem::take(&mut tls.private_key),
     )?;
-    drop(tls);
     let enrollment: Option<Token> =
-        if options.setup { Some(Fixed(random_bytes()?)) } else { None };
+        if cli.setup { Some(Fixed(random_bytes()?)) } else { None };
     let service = QueueService::new(vault, enrollment.clone())?;
-    let listener = TcpListener::bind(&options.listen)?;
+    let Ok(listener) = TcpListener::bind(&cli.listen) else {
+        return Ok(fail(
+            Exit::Unavailable,
+            "The listen address could not open",
+        ));
+    };
     if let Some(enrollment) = enrollment {
         let mut terminal =
             OpenOptions::new().write(true).open("/dev/tty")?;
@@ -233,18 +287,83 @@ fn run() -> Result<()> {
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);
     io::stdout().flush()?;
-    listen(listener, config, service)
+    let signals = Signals::register()?;
+    listen(listener, config, service, &signals, logs)?;
+    Ok(Exit::Ok)
+}
+
+fn run() -> Exit {
+    let env = Env::current();
+    let cli: Cli = parse_args(command(&env));
+    if print_meta(&cli.common, command(&env)) {
+        return Exit::Ok;
+    }
+    let profile = match server_profile(cli.profile.as_deref(), &env) {
+        Ok(profile) => profile,
+        Err(ProfileError::MissingHome) => {
+            return fail(
+                Exit::Config,
+                "HOME is not set; set HOME or use --profile PATH",
+            );
+        }
+        Err(ProfileError::BadName) => {
+            return fail(Exit::Usage, "Invalid profile name");
+        }
+    };
+    let logs = match init_logs(&cli.common, brand::SERVER_LOG_ENV, true) {
+        Ok(logs) => logs,
+        Err(exit) => return fail(exit, "The log file could not open"),
+    };
+    if harden_process().is_err() {
+        return fail(Exit::Internal, "Process protection could not start");
+    }
+    let Ok(exists) = profile.try_exists() else {
+        return fail(Exit::NoPermission, "The profile cannot be read");
+    };
+    if !exists && !cli.setup {
+        return fail(Exit::Config, &SetupRequired.to_string());
+    }
+    let secret = match password(&cli.common) {
+        Ok(secret) => secret,
+        Err(exit) => return fail(exit, "The password could not be read"),
+    };
+    let vault = if exists {
+        Vault::open(&profile, secret.as_bytes())
+    } else if ensure_parent(&profile).is_err() {
+        return fail(
+            Exit::NoPermission,
+            "The profile directory could not be created",
+        );
+    } else {
+        Vault::create(&profile, secret.as_bytes())
+    };
+    drop(secret);
+    let Ok(mut vault) = vault else {
+        return fail(Exit::NoPermission, "The profile could not open");
+    };
+    let mut tls = match tls_record(&mut vault, cli.setup) {
+        Ok(record) => record,
+        Err(error) if error.is::<SetupRequired>() => {
+            return fail(Exit::Config, &SetupRequired.to_string());
+        }
+        Err(_) => return fail(Exit::Internal, "Server failed"),
+    };
+    if cli.check {
+        return Exit::Ok;
+    }
+    if cli.print_pin {
+        let pin: Token = Fixed(Sha256::digest(&tls.certificate).into());
+        println!("{}", pin.encode());
+        return Exit::Ok;
+    }
+    match serve(&cli, vault, &mut tls, &logs) {
+        Ok(exit) => exit,
+        Err(_) => fail(Exit::Internal, "Server failed"),
+    }
 }
 
 fn main() {
-    if let Err(error) = run() {
-        if let Some(error) = error.downcast_ref::<OperatorError>() {
-            eprintln!("{error}");
-        } else {
-            eprintln!("Server failed");
-        }
-        std::process::exit(1);
-    }
+    run().exit();
 }
 
 #[cfg(test)]

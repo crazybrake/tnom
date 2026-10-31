@@ -1441,9 +1441,12 @@ name = "im-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
+ "im-cli",
  "im-core",
  "im-net",
  "im-wire",
+ "libc",
  "rcgen",
  "rpassword",
  "rusqlite",
@@ -1451,7 +1454,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "signal-hook",
  "tempfile",
+ "tracing",
  "zeroize",
 ]
 

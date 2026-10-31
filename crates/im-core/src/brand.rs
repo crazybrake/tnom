@@ -1,0 +1,14 @@
+//! The only definition of user-visible product names.
+//!
+//! Format identifiers such as `im1:` are not product names.
+//! A rename keeps them, so existing data stays valid.
+
+pub const NAME: &str = "im";
+pub const SERVER_NAME: &str = "imd";
+pub const DISPLAY_NAME: &str = "im";
+pub const PROFILE_ENV: &str = "IM_PROFILE";
+pub const LOG_ENV: &str = "IM_LOG";
+pub const SERVER_PROFILE_ENV: &str = "IMD_PROFILE";
+pub const SERVER_LOG_ENV: &str = "IMD_LOG";
+pub const LISTEN_ENV: &str = "IMD_LISTEN";
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:7443";

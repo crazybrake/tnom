@@ -4,8 +4,45 @@
 1. markdown docs see docs/rules/markdown.md
 1. coding style see docs/rules/code.md
 
+# navigation
+
+do not read whole directories. read only the lines that the task needs.
+
+1. find a symbol: `rg '^Name\t' tags`. if the result is missing or old, use
+   `rg -n Name crates` or run `ctags -R --languages=Rust crates`.
+1. see a file outline before you read a large file:
+   `rg -n '^\s*(pub )?(fn|struct|enum|trait|impl)\b' FILE`. then read a
+   line range.
+1. see a document outline first: `rg -n '^#' FILE`. then read one section.
+1. test one crate: `cargo test -q -p CRATE 2>&1 | tail -n 30`. test the
+   full workspace only before a commit.
+1. do not start a subagent for a search that `rg` or `tags` can do.
+1. generated files are blocked for file reads: `target/`, `.cache/`,
+   `.superpowers/`, `docs/evidence/runs/`, `Cargo.lock`, and `tags`.
+1. current status: README.md, section "current status".
+   `docs/handoff.md` describes the project before the code existed. do not
+   use it as the current state.
+
+| area | start here |
+| --- | --- |
+| profiles and storage | `crates/im-core/src/vault.rs` |
+| identity and invites | `crates/im-core/src/{identity,invite}.rs` |
+| MLS and chat crypto | `crates/im-core/src/{mls,chat_crypto}.rs` |
+| client API | `crates/im-core/src/client.rs`, `client/` |
+| wire types and frames | `crates/im-wire/src/lib.rs` |
+| TCP and pinned TLS | `crates/im-net/src/{tls,connector,mailbox}.rs` |
+| queue service | `crates/im-server/src/lib.rs` |
+| server executable | `crates/im-server/src/main.rs` |
+| terminal UI | `crates/im-tui/src/{ui,setup}.rs` |
+| terminal worker thread | `crates/im-tui/src/worker.rs` |
+| tests across crates | `crates/im-evidence/tests/` |
+| terminal proof | `scripts/prove_first_chat.py` |
+| protocol, storage, threats | `docs/{protocol,storage,threat-model}.md` |
+| design and open questions | `PROJECT.md` (read by section) |
+
 # git
 
 1. commit messages: one line summary, after empty line: short description,
    then bullet list with *why*, not only *what* was changed. line length <=
    75
+1. README.md should be updated on each significant changes

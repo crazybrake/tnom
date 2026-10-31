@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 /.superpowers/
 /.cache/
+/tags
 *.swp
 *.swo
 .DS_Store

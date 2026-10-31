@@ -9,11 +9,11 @@ result of the final branch review.
 
 ## results
 
-both platforms ran the same commit, `ac7d68d`.
+both platforms ran the same commit, `78715cc`.
 
 | check | macOS (Apple Silicon) | Linux (container, aarch64) |
 | --- | --- | --- |
-| `cargo test --workspace` | 291 passed | 291 passed |
+| `cargo test --workspace` | 303 passed | 303 passed |
 | `prove_first_chat.py --probe-burst` | 117 checks passed | 117 checks |
 | final proof line | `PASS first_chat_complete` | the same |
 
@@ -43,6 +43,42 @@ found it. each now has a test.
 - a failed `/join` named no reason.
 - a person who joined by another invitation was not visible.
 - a chat that waited for a used invitation gave no explanation.
+
+## final review
+
+one fresh reviewer read the whole branch. it reported one critical, six
+important, and twelve minor defects. the worst ones sent text by accident:
+Enter in a search sent the draft, and a batch of keys could send a draft to
+the wrong chat. commit `78715cc` fixes the critical and important defects,
+and one minor defect that was graded up: a sync failure allowed a duplicate
+send. each fix has a test.
+
+the reviewer traced these chat scenarios in the code and did not reproduce
+them end to end. its hangup check ran on a real PTY.
+
+the minor defects that remain:
+
+- SIGINT or SIGQUIT from outside leaves the terminal broken.
+- `//text` loses a slash in a draft after a refused send, so
+  `//join im1:x` can reach the vault as `/join im1:x`.
+- a sent message can return as a draft if its text changes and changes back
+  before the send completes.
+- a second Enter during a pending action gives no notice.
+- a refused `/rename` blames the connection.
+- text above the limit is not kept after quit, with no warning.
+- text typed with no chat is replaced when the first chat appears.
+- a failed read marker write retries on each loop pass.
+- chats are marked read in a window too small to show them.
+- a send while scrolled up does not return to the bottom.
+- long notices are cut at the screen edge, such as the endpoint hint.
+- `--help` shows the default profile, not one from `-p` or `IM_PROFILE`.
+- `/debug` has no connection state.
+- `imd --check` proves only that the vault opens and a TLS record exists.
+- no test checks the `imd` executable name against `brand`.
+- the `imd` accept loop can spin on an accept error.
+- the proof check `search_moves_between_hits` cannot detect movement.
+- `y` can block the interface for up to 6 seconds if clipboard programs
+  hang.
 
 ## limits
 

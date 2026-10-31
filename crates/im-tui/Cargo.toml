@@ -15,3 +15,5 @@ zeroize.workspace = true
 libc.workspace = true
 ncurses = { version = "6.0.1", features = ["wide"] }
 unicode-width = "0.2"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+crossterm = "0.29"

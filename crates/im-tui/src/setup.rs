@@ -1,4 +1,4 @@
-use crate::worker::{Command, SetupInput};
+use im_app::worker::{Command, SetupInput};
 use im_core::client::ConnectionInfo;
 use im_wire::Token;
 use std::path::Path;

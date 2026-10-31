@@ -112,6 +112,7 @@ pub struct MessageView {
     pub id: MessageId,
     pub outgoing: bool,
     pub text: String,
+    pub timestamp: u64,
     pub delivery: Delivery,
 }
 
@@ -125,11 +126,29 @@ pub struct ChatView {
     pub messages: Vec<MessageView>,
     pub draft: String,
     pub problem: Option<Problem>,
+    pub unread: usize,
+    pub first_unread: Option<usize>,
 }
 
 #[derive(Clone)]
 pub struct Snapshot {
     pub chats: Vec<ChatView>,
+}
+
+pub const MAX_LABEL: usize = 64;
+
+// Characters that can change how a terminal or a list shows nearby text.
+pub fn unsafe_display_char(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{2029}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+        )
 }
 
 pub struct Client {
@@ -198,7 +217,7 @@ impl Client {
         mailbox: Box<dyn Mailbox>,
     ) -> Result<Self> {
         vault.transaction(|conn| {
-            let state = State::load(conn)?;
+            let mut state = State::load(conn)?;
             let public: Vec<u8> = record_get(conn, "identity-public")?
                 .ok_or_else(|| anyhow!("stored identity missing"))?;
             ensure!(public == state.own.0, "stored identity mismatch");
@@ -206,6 +225,17 @@ impl Client {
                 load_identity(conn)?.public() == state.own.0,
                 "stored signer mismatch"
             );
+            // Messages from before read markers count as read.
+            let mut changed = false;
+            for chat in &mut state.chats {
+                if chat.read_count.is_none() {
+                    chat.read_count = Some(chat.messages.len() as u64);
+                    changed = true;
+                }
+            }
+            if changed {
+                state.save(conn)?;
+            }
             Ok(())
         })?;
         Ok(Self {
@@ -323,6 +353,8 @@ impl Client {
                 candidate: None,
                 messages: Vec::new(),
                 draft: String::new(),
+                label: None,
+                read_count: Some(0),
                 problem: None,
             };
             state.enqueue(&chat, envelope, Purpose::Setup, None)?;
@@ -466,6 +498,32 @@ impl Client {
         })
     }
 
+    pub fn rename(&mut self, id: ChatId, name: &str) -> Result<()> {
+        let name = name.trim();
+        ensure!(
+            !name.is_empty()
+                && name.len() <= MAX_LABEL
+                && !name.chars().any(unsafe_display_char),
+            "invalid chat name"
+        );
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&id)?;
+            state.chats[index].label = Some(name.to_owned());
+            state.save(conn)
+        })
+    }
+
+    pub fn mark_read(&mut self, id: ChatId) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&id)?;
+            let chat = &mut state.chats[index];
+            chat.read_count = Some(chat.messages.len() as u64);
+            state.save(conn)
+        })
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
         let mut chats = Vec::new();
@@ -483,7 +541,9 @@ impl Client {
             };
             chats.push(ChatView {
                 id: chat.id.clone(),
-                label: format!("peer {}", hex::encode(&chat.peer.0[..4])),
+                label: chat.label.clone().unwrap_or_else(|| {
+                    format!("peer {}", hex::encode(&chat.peer.0[..4]))
+                }),
                 setup: chat.setup,
                 verification,
                 verification_code: code(&state.own, &chat.peer)?,
@@ -494,11 +554,14 @@ impl Client {
                         id: message.id.clone(),
                         outgoing: message.outgoing,
                         text: message.text.clone(),
+                        timestamp: message.timestamp,
                         delivery: message.delivery,
                     })
                     .collect(),
                 draft: chat.draft.clone(),
                 problem: chat.delivery_problem(now()?),
+                unread: chat.unread(),
+                first_unread: chat.first_unread(),
             });
         }
         Ok(Snapshot { chats })

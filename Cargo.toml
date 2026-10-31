@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/im-app",
     "crates/im-core",
     "crates/im-wire",
     "crates/im-net",

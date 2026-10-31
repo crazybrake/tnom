@@ -1,0 +1,16 @@
+[package]
+name = "im-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+im-core = { path = "../im-core" }
+im-net = { path = "../im-net" }
+im-wire = { path = "../im-wire" }
+zeroize.workspace = true
+
+[dev-dependencies]
+im-server = { path = "../im-server" }
+tempfile.workspace = true

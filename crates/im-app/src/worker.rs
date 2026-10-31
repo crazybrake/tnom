@@ -31,6 +31,8 @@ pub enum Command {
     Send(ChatId, Zeroizing<String>),
     Verify(ChatId, String),
     Draft(ChatId, Zeroizing<String>),
+    Rename(ChatId, String),
+    MarkRead(ChatId),
     Quit,
 }
 
@@ -42,6 +44,8 @@ pub enum Event {
     Imported(ChatId, Snapshot),
     Sent(ChatId, Zeroizing<String>, Snapshot),
     Verified(Snapshot),
+    Renamed(Snapshot),
+    Read(Snapshot),
     Failed(bool, &'static str),
     Stopped,
 }
@@ -161,6 +165,14 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::Draft(chat, text) => {
             client.set_draft(chat, text.as_str())?;
             return Ok(None);
+        }
+        Command::Rename(chat, name) => {
+            client.rename(chat, &name)?;
+            Event::Renamed(client.snapshot()?)
+        }
+        Command::MarkRead(chat) => {
+            client.mark_read(chat)?;
+            Event::Read(client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
         Command::Unlock { .. } | Command::Setup(_) => {
@@ -326,7 +338,85 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
 mod tests {
     use super::*;
     use im_core::{client::Problem, mailbox::ServiceError};
-    use im_wire::Code;
+    use im_server::QueueService;
+    use im_wire::{Code, Fixed, Outcome, Request};
+    use std::sync::{Arc, Mutex};
+
+    const PASSWORD: &[u8] = b"synthetic worker password";
+
+    struct Direct(Arc<Mutex<QueueService>>);
+
+    impl Mailbox for Direct {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            let response = self.0.lock().unwrap().handle(Request {
+                version: 1,
+                request_id: 1,
+                operation,
+            });
+            match response.outcome {
+                Outcome::Ok(reply) => Ok(reply),
+                Outcome::Error(code) => Err(ServiceError(code).into()),
+            }
+        }
+    }
+
+    fn pair() -> (tempfile::TempDir, Client, Client, ChatId) {
+        let root = tempfile::tempdir().unwrap();
+        let enrollment: Token = Fixed([7; 32]);
+        let vault =
+            Vault::create(&root.path().join("s"), PASSWORD).unwrap();
+        let service = Arc::new(Mutex::new(
+            QueueService::new(vault, Some(enrollment.clone())).unwrap(),
+        ));
+        let client = |name: &str| {
+            Client::initialize(
+                Vault::create(&root.path().join(name), PASSWORD).unwrap(),
+                Box::new(Direct(service.clone())),
+                ConnectionInfo {
+                    endpoint: "127.0.0.1:1".into(),
+                    pin: Fixed([9; 32]),
+                },
+                enrollment.clone(),
+            )
+            .unwrap()
+        };
+        let mut alice = client("a");
+        let mut bob = client("b");
+        let invitation = alice.create_invitation().unwrap();
+        let chat = bob.import_invitation(&invitation).unwrap();
+        for _ in 0..6 {
+            alice.sync().unwrap();
+            bob.sync().unwrap();
+        }
+        (root, alice, bob, chat)
+    }
+
+    #[test]
+    fn rename_command_returns_the_new_label() {
+        let (_root, _alice, mut bob, chat) = pair();
+        let event = apply(&mut bob, Command::Rename(chat, "Ann".into()));
+        let Ok(Some(Event::Renamed(snapshot))) = event else {
+            panic!("expected a rename event");
+        };
+        assert_eq!(snapshot.chats[0].label, "Ann");
+    }
+
+    #[test]
+    fn mark_read_command_clears_unread() {
+        let (_root, mut alice, mut bob, chat) = pair();
+        let peer = alice.snapshot().unwrap().chats[0].id.clone();
+        alice.send(peer, "hello").unwrap();
+        for _ in 0..6 {
+            alice.sync().unwrap();
+            bob.sync().unwrap();
+        }
+        assert_eq!(bob.snapshot().unwrap().chats[0].unread, 1);
+        let event = apply(&mut bob, Command::MarkRead(chat));
+        let Ok(Some(Event::Read(snapshot))) = event else {
+            panic!("expected a read event");
+        };
+        assert_eq!(snapshot.chats[0].unread, 0);
+    }
 
     #[test]
     fn permanent_service_failure_is_not_an_offline_connection() {

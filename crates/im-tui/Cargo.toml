@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+im-app = { path = "../im-app" }
 im-core = { path = "../im-core" }
 im-net = { path = "../im-net" }
 im-wire = { path = "../im-wire" }

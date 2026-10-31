@@ -1,8 +1,6 @@
-use crate::{
-    setup::Wizard,
-    worker::{self, Command, Event},
-};
+use crate::setup::Wizard;
 use anyhow::Result;
+use im_app::worker::{self, Command, Event};
 use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
 use im_tui::{
     clean_text, erase_last, history_page, message_lines, tail_text,
@@ -249,6 +247,9 @@ impl App {
                     }
                     self.action_pending = false;
                     self.note = message;
+                }
+                Event::Renamed(snapshot) | Event::Read(snapshot) => {
+                    self.adopt(snapshot);
                 }
                 Event::Stopped => self.stopped = true,
             }
@@ -765,6 +766,8 @@ mod tests {
             messages: vec![],
             draft: String::new(),
             problem: None,
+            unread: 0,
+            first_unread: None,
         };
         let mut app = App {
             profile: PathBuf::from("unused"),
@@ -865,6 +868,7 @@ mod tests {
                 id: format!("message-{index}"),
                 outgoing: false,
                 text: format!("message {index}"),
+                timestamp: 0,
                 delivery: Delivery::PeerReceived,
             })
             .collect();
@@ -890,6 +894,7 @@ mod tests {
                 id: format!("message-{index}"),
                 outgoing: false,
                 text: format!("message {index}"),
+                timestamp: 0,
                 delivery: Delivery::PeerReceived,
             })
             .collect();
@@ -900,6 +905,7 @@ mod tests {
             id: "new".into(),
             outgoing: false,
             text: "new message ".repeat(100),
+            timestamp: 0,
             delivery: Delivery::PeerReceived,
         });
         app.adopt(snapshot);

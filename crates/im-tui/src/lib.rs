@@ -1,27 +1,5 @@
+pub use im_app::text::clean_text;
 use unicode_width::UnicodeWidthChar;
-
-pub fn clean_text(input: &str) -> String {
-    input
-        .chars()
-        .map(|character| {
-            if character.is_control()
-                || matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200b}'..='\u{200f}'
-                        | '\u{2028}'..='\u{2029}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2060}'..='\u{206f}'
-                        | '\u{feff}'
-                )
-            {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect()
-}
 
 pub fn wrap_text(input: &str, width: usize) -> Vec<String> {
     if width == 0 {

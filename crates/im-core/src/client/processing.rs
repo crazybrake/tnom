@@ -292,6 +292,8 @@ fn setup(
         candidate: None,
         messages: Vec::new(),
         draft: String::new(),
+        label: None,
+        read_count: Some(0),
         problem: None,
     };
     let body = seal(

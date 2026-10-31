@@ -1,6 +1,5 @@
 mod setup;
 mod ui;
-mod worker;
 
 use anyhow::{anyhow, Result};
 use im_core::vault::harden_process;

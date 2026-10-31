@@ -76,6 +76,10 @@ pub(super) struct Chat {
     pub draft: String,
     #[serde(default)]
     pub problem: Option<Problem>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub read_count: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -220,6 +224,29 @@ impl State {
 }
 
 impl Chat {
+    // Index of the first message that the user has not read.
+    fn read_index(&self) -> usize {
+        let count = self.read_count.unwrap_or(u64::MAX);
+        usize::try_from(count)
+            .unwrap_or(usize::MAX)
+            .min(self.messages.len())
+    }
+
+    pub fn first_unread(&self) -> Option<usize> {
+        let start = self.read_index();
+        self.messages[start..]
+            .iter()
+            .position(|message| !message.outgoing)
+            .map(|offset| start + offset)
+    }
+
+    pub fn unread(&self) -> usize {
+        self.messages[self.read_index()..]
+            .iter()
+            .filter(|message| !message.outgoing)
+            .count()
+    }
+
     pub fn delivery_problem(&self, now: u64) -> Option<Problem> {
         if self.route.expires_at != 0 && self.route.expires_at <= now {
             Some(Problem::Expired)

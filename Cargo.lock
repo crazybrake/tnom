@@ -1076,6 +1076,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "im-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "im-core",
+ "im-net",
+ "im-server",
+ "im-wire",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "im-core"
 version = "0.1.0"
 dependencies = [
@@ -1156,6 +1169,7 @@ name = "im-tui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "im-app",
  "im-core",
  "im-net",
  "im-wire",

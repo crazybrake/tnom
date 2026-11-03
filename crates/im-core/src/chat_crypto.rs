@@ -1,4 +1,8 @@
-use crate::{identity::load_identity, mls::Provider, vault::random_bytes};
+use crate::{
+    group::{extension, GroupState},
+    mls::Provider,
+    vault::random_bytes,
+};
 use anyhow::{anyhow, ensure, Result};
 use im_wire::{Fixed, Token, MAX_ENVELOPE};
 use openmls::prelude::*;
@@ -54,13 +58,6 @@ fn invalid() -> anyhow::Error {
     InvalidPacket.into()
 }
 
-fn credential(signer: &SignatureKeyPair) -> CredentialWithKey {
-    CredentialWithKey {
-        credential: BasicCredential::new(signer.to_public_vec()).into(),
-        signature_key: signer.to_public_vec().into(),
-    }
-}
-
 fn member_key(credential: &Credential, signature: &[u8]) -> Result<Token> {
     let basic = BasicCredential::try_from(credential.clone())
         .map_err(|_| invalid())?;
@@ -113,12 +110,61 @@ fn welcome(bytes: &[u8]) -> Result<Welcome> {
     Ok(welcome)
 }
 
-pub(crate) fn create(
+/// A key package for one chat identity. Its leaf lists the extension
+/// of the group state, which each member must support.
+pub(crate) fn key_package(
     conn: &Connection,
+    signer: &SignatureKeyPair,
+    credential: CredentialWithKey,
+) -> Result<KeyPackage> {
+    let provider = Provider::new(conn);
+    Ok(KeyPackage::builder()
+        .leaf_node_capabilities(extension::capabilities())
+        .build(SUITE, &provider, signer, credential)?
+        .key_package()
+        .clone())
+}
+
+/// Creates a group with one member and the group state.
+pub(crate) fn create_group(
+    conn: &Connection,
+    signer: &SignatureKeyPair,
+    credential: CredentialWithKey,
+    state: &GroupState,
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let gid = random_bytes::<32>()?.to_vec();
+    let config =
+        MlsGroupCreateConfig::builder()
+            .ciphersuite(SUITE)
+            .use_ratchet_tree_extension(true)
+            .capabilities(extension::capabilities())
+            .with_group_context_extensions(extension::context_extensions(
+                state,
+            )?)
+            .sender_ratchet_configuration(
+                SenderRatchetConfiguration::default(),
+            )
+            .build();
+    MlsGroup::new_with_group_id(
+        &provider,
+        signer,
+        &config,
+        GroupId::from_slice(&gid),
+        credential,
+    )?;
+    Ok(gid)
+}
+
+/// Adds a member. The commit stays pending until the server log accepts
+/// it, so that a refused commit never changes the group.
+pub(crate) fn add_member(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
     peer: &KeyPackage,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let provider = Provider::new(conn);
-    let signer = load_identity(conn)?;
     if peer.ciphersuite() != SUITE {
         return Err(invalid());
     }
@@ -128,33 +174,39 @@ pub(crate) fn create(
     if peer_key.0.as_slice() == signer.public() {
         return Err(invalid());
     }
-    let gid = random_bytes::<32>()?.to_vec();
-    let config =
-        MlsGroupCreateConfig::builder()
-            .ciphersuite(SUITE)
-            .use_ratchet_tree_extension(true)
-            .sender_ratchet_configuration(
-                SenderRatchetConfiguration::default(),
-            )
-            .build();
-    let mut group = MlsGroup::new_with_group_id(
-        &provider,
-        &signer,
-        &config,
-        GroupId::from_slice(&gid),
-        credential(&signer),
-    )?;
-    let (_, welcome, _) = group.add_members(
-        &provider,
-        &signer,
-        std::slice::from_ref(peer),
-    )?;
-    group.merge_pending_commit(&provider)?;
+    let mut group = load(conn, gid)?;
+    let (commit, welcome, _) = group
+        .add_members(&provider, signer, std::slice::from_ref(peer))
+        .map_err(|_| invalid())?;
+    let commit = commit.to_bytes()?;
     let welcome = welcome.to_bytes()?;
-    ensure!(welcome.len() <= MAX_ENVELOPE, "setup exceeds envelope limit");
-    Ok((gid, welcome))
+    ensure!(
+        commit.len() <= MAX_ENVELOPE && welcome.len() <= MAX_ENVELOPE,
+        "setup exceeds envelope limit"
+    );
+    Ok((commit, welcome))
 }
 
+/// The pending commit of this group, if one exists.
+pub(crate) fn pending_commit(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<bool> {
+    Ok(load(conn, gid)?.pending_commit().is_some())
+}
+
+pub(crate) fn merge_pending(conn: &Connection, gid: &[u8]) -> Result<()> {
+    let provider = Provider::new(conn);
+    load(conn, gid)?.merge_pending_commit(&provider)?;
+    Ok(())
+}
+
+/// The group state of a stored group.
+pub(crate) fn state(conn: &Connection, gid: &[u8]) -> Result<GroupState> {
+    GroupState::from_group(&load(conn, gid)?)
+}
+
+#[cfg(test)]
 pub(crate) fn welcome_refs(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
     Ok(welcome(bytes)?
         .secrets()
@@ -230,13 +282,13 @@ fn load(conn: &Connection, gid: &[u8]) -> Result<MlsGroup> {
 pub(crate) fn seal(
     conn: &Connection,
     gid: &[u8],
+    signer: &SignatureKeyPair,
     plaintext: &[u8],
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
-    let signer = load_identity(conn)?;
     let mut group = load(conn, gid)?;
     let ciphertext =
-        group.create_message(&provider, &signer, plaintext)?.to_bytes()?;
+        group.create_message(&provider, signer, plaintext)?.to_bytes()?;
     ensure!(
         ciphertext.len() <= MAX_ENVELOPE,
         "message exceeds envelope limit"
@@ -353,7 +405,8 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{identity::load_identity, mls::Provider, vault::Vault};
+    use crate::group::{new_identity, MemberId};
+    use crate::{mls::Provider, vault::Vault};
     use im_wire::Fixed;
     use openmls_basic_credential::SignatureKeyPair;
     use openmls_traits::types::SignatureScheme;
@@ -379,34 +432,100 @@ mod tests {
         }
     }
 
-    fn identity(conn: &Connection) -> Result<Token> {
-        Ok(Fixed(load_identity(conn)?.public().try_into()?))
+    fn tokens() -> GroupState {
+        GroupState::direct(Fixed([4; 32]), Fixed([5; 32]), Fixed([6; 32]))
+    }
+
+    fn signer_of(conn: &Connection, key: &Token) -> SignatureKeyPair {
+        crate::group::load_signer(conn, &MemberId(key.clone())).unwrap()
     }
 
     fn pair() -> Result<Pair> {
         let directory = tempfile::tempdir()?;
         let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
         let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
-        let package = b.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let signer = load_identity(conn)?;
-            Ok(KeyPackage::builder()
-                .build(SUITE, &provider, &signer, credential(&signer))?
-                .key_package()
-                .clone())
+        let (package, b_key) = b.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            Ok((key_package(conn, &signer, credential)?, id.0))
         })?;
-        let (gid, welcome) =
-            a.transaction(|conn| create(conn, &package))?;
+        let (gid, welcome, a_key) = a.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            let gid = create_group(conn, &signer, credential, &tokens())?;
+            let (_, welcome) = add_member(conn, &gid, &signer, &package)?;
+            assert!(pending_commit(conn, &gid)?);
+            merge_pending(conn, &gid)?;
+            Ok((gid, welcome, id.0))
+        })?;
         assert_eq!(gid.len(), 32);
         let refs = welcome_refs(&welcome)?;
         assert_eq!(refs.len(), 1);
-        let a_key = a.transaction(identity)?;
-        let b_key = b.transaction(identity)?;
         let (joined, peer) =
             b.transaction(|conn| join(conn, &welcome, &b_key))?;
         assert!(gid == joined);
         assert_eq!(peer, a_key);
         Ok(Pair { directory, a, b, gid, a_key, b_key })
+    }
+
+    #[test]
+    fn each_identity_is_new() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut vault =
+            Vault::create(&directory.path().join("v"), PASSWORD)?;
+        let (first, second) = vault.transaction(|conn| {
+            Ok((new_identity(conn)?.2, new_identity(conn)?.2))
+        })?;
+        assert!(first != second);
+        Ok(())
+    }
+
+    #[test]
+    fn a_signer_reopens_from_the_vault() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("v");
+        let mut vault = Vault::create(&path, PASSWORD)?;
+        let id = vault.transaction(|conn| Ok(new_identity(conn)?.2))?;
+        drop(vault);
+        let mut vault = Vault::open(&path, PASSWORD)?;
+        let signer = vault
+            .transaction(|conn| crate::group::load_signer(conn, &id))?;
+        assert_eq!(signer.public(), id.0 .0.as_slice());
+        Ok(())
+    }
+
+    #[test]
+    fn group_state_round_trips_through_a_real_group() -> Result<()> {
+        let mut pair = pair()?;
+        let gid = pair.gid.clone();
+        for vault in [&mut pair.a, &mut pair.b] {
+            let found = vault.transaction(|conn| state(conn, &gid))?;
+            assert!(found.read == Fixed([5; 32]));
+            assert!(found.write == Fixed([6; 32]));
+            assert_eq!(found.kind, crate::group::GroupKind::Direct);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_key_package_without_the_extension_capability_cannot_join(
+    ) -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
+        let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
+        let package = b.transaction(|conn| {
+            let provider = Provider::new(conn);
+            let (signer, credential, _) = new_identity(conn)?;
+            Ok(KeyPackage::builder()
+                .build(SUITE, &provider, &signer, credential)?
+                .key_package()
+                .clone())
+        })?;
+        a.transaction(|conn| {
+            let (signer, credential, _) = new_identity(conn)?;
+            let gid = create_group(conn, &signer, credential, &tokens())?;
+            assert!(add_member(conn, &gid, &signer, &package).is_err());
+            assert!(!pending_commit(conn, &gid)?);
+            Ok(())
+        })
     }
 
     fn update(
@@ -416,7 +535,19 @@ mod tests {
     ) -> Result<(Vec<u8>, Option<Token>)> {
         vault.transaction(|conn| {
             let provider = Provider::new(conn);
-            let signer = load_identity(conn)?;
+            let own: Token = Fixed(
+                MlsGroup::load(
+                    provider.storage(),
+                    &GroupId::from_slice(gid),
+                )?
+                .unwrap()
+                .own_leaf()
+                .unwrap()
+                .signature_key()
+                .as_slice()
+                .try_into()?,
+            );
+            let signer = signer_of(conn, &own);
             let mut group = MlsGroup::load(
                 provider.storage(),
                 &GroupId::from_slice(gid),
@@ -455,12 +586,16 @@ mod tests {
         drop((a, b));
         let mut a = Vault::open(&directory.path().join("a"), PASSWORD)?;
         let mut b = Vault::open(&directory.path().join("b"), PASSWORD)?;
-        let packet = a.transaction(|conn| seal(conn, &gid, b"hello"))?;
+        let packet = a.transaction(|conn| {
+            seal(conn, &gid, &signer_of(conn, &a_key), b"hello")
+        })?;
         let plaintext = b.transaction(|conn| {
             open(conn, &gid, &b_key, &a_key, &a_key, &packet)
         })?;
         assert!(plaintext.as_deref() == Some(b"hello".as_slice()));
-        let packet = b.transaction(|conn| seal(conn, &gid, b"reply"))?;
+        let packet = b.transaction(|conn| {
+            seal(conn, &gid, &signer_of(conn, &b_key), b"reply")
+        })?;
         let plaintext = a.transaction(|conn| {
             open(conn, &gid, &a_key, &b_key, &a_key, &packet)
         })?;
@@ -472,7 +607,12 @@ mod tests {
     fn real_signed_key_rotation_is_blocked_before_merge() -> Result<()> {
         let mut pair = pair()?;
         let old = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, b"old authenticated identity")
+            seal(
+                conn,
+                &pair.gid,
+                &signer_of(conn, &pair.a_key),
+                b"old authenticated identity",
+            )
         })?;
         let (packet, replacement) = update(&mut pair.a, &pair.gid, true)?;
         let error = pair
@@ -513,7 +653,12 @@ mod tests {
     fn modified_rotation_never_creates_a_key_change() -> Result<()> {
         let mut pair = pair()?;
         let old = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, b"intact trusted state")
+            seal(
+                conn,
+                &pair.gid,
+                &signer_of(conn, &pair.a_key),
+                b"intact trusted state",
+            )
         })?;
         let (mut packet, _) = update(&mut pair.a, &pair.gid, true)?;
         let last = packet.len() - 1;
@@ -567,7 +712,12 @@ mod tests {
         })?;
         assert!(content.is_none());
         let packet = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, b"new epoch text")
+            seal(
+                conn,
+                &pair.gid,
+                &signer_of(conn, &pair.a_key),
+                b"new epoch text",
+            )
         })?;
         let plaintext = pair.b.transaction(|conn| {
             open(
@@ -590,7 +740,12 @@ mod tests {
         let mut pair = pair()?;
         let (commit, _) = update(&mut pair.a, &pair.gid, false)?;
         let packet = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, b"future epoch text")
+            seal(
+                conn,
+                &pair.gid,
+                &signer_of(conn, &pair.a_key),
+                b"future epoch text",
+            )
         })?;
         let error = pair
             .b
@@ -657,7 +812,12 @@ mod tests {
     fn storage_failure_never_becomes_a_discardable_packet() -> Result<()> {
         let mut pair = pair()?;
         let packet = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, b"retry after storage failure")
+            seal(
+                conn,
+                &pair.gid,
+                &signer_of(conn, &pair.a_key),
+                b"retry after storage failure",
+            )
         })?;
         let error = pair
             .b
@@ -701,10 +861,12 @@ mod tests {
     #[test]
     fn bounded_out_of_order_messages_remain_decryptable() -> Result<()> {
         let mut pair = pair()?;
-        let first =
-            pair.a.transaction(|conn| seal(conn, &pair.gid, b"first"))?;
-        let second =
-            pair.a.transaction(|conn| seal(conn, &pair.gid, b"second"))?;
+        let first = pair.a.transaction(|conn| {
+            seal(conn, &pair.gid, &signer_of(conn, &pair.a_key), b"first")
+        })?;
+        let second = pair.a.transaction(|conn| {
+            seal(conn, &pair.gid, &signer_of(conn, &pair.a_key), b"second")
+        })?;
         for (packet, expected) in [
             (&second, b"second".as_slice()),
             (&first, b"first".as_slice()),
@@ -729,7 +891,7 @@ mod tests {
         let mut pair = pair()?;
         let (packet, candidate) = pair.b.transaction(|conn| {
             let provider = Provider::new(conn);
-            let signer = load_identity(conn)?;
+            let signer = signer_of(conn, &pair.b_key);
             let replacement =
                 SignatureKeyPair::new(SignatureScheme::ED25519)?;
             let mut group = load(conn, &pair.gid)?;
@@ -771,18 +933,13 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
         let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
-        let package = b.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let signer = load_identity(conn)?;
-            Ok(KeyPackage::builder()
-                .build(SUITE, &provider, &signer, credential(&signer))?
-                .key_package()
-                .clone())
+        let (package, own) = b.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            Ok((key_package(conn, &signer, credential)?, id.0))
         })?;
-        let own = b.transaction(identity)?;
         let welcome = a.transaction(|conn| {
             let provider = Provider::new(conn);
-            let signer = load_identity(conn)?;
+            let (signer, _, _) = new_identity(conn)?;
             let extra = SignatureKeyPair::new(SignatureScheme::ED25519)?;
             let extra_package = KeyPackage::builder().build(
                 SUITE,
@@ -817,7 +974,13 @@ mod tests {
         let error =
             b.transaction(|conn| join(conn, &welcome, &own)).unwrap_err();
         assert!(error.downcast_ref::<InvalidPacket>().is_some());
-        let (_, valid) = a.transaction(|conn| create(conn, &package))?;
+        let valid = a.transaction(|conn| {
+            let (signer, credential, _) = new_identity(conn)?;
+            let gid = create_group(conn, &signer, credential, &tokens())?;
+            let (_, welcome) = add_member(conn, &gid, &signer, &package)?;
+            merge_pending(conn, &gid)?;
+            Ok(welcome)
+        })?;
         b.transaction(|conn| join(conn, &valid, &own))?;
         Ok(())
     }

@@ -1,26 +1,25 @@
-mod processing;
 mod state;
+mod sync;
 
 use crate::{
     chat_crypto,
-    identity::load_identity,
-    invite::Invitation,
+    group::{
+        contact::{seal_request, ContactCode, JoinRequest, LIFETIME},
+        new_identity, GroupState, LogRef, MemberId,
+    },
     mailbox::{Mailbox, ServiceError},
-    mls::Provider,
-    vault::{record_get, Vault},
+    vault::Vault,
 };
 use anyhow::{anyhow, ensure, Result};
-use im_wire::{Fixed, Operation, Reply, Token, MAX_TEXT};
-use openmls::prelude::*;
-use openmls_traits::OpenMlsProvider;
-use serde::{Deserialize, Serialize};
-use state::*;
-use std::{
-    collections::HashMap,
-    fmt,
-    time::{Duration, Instant},
+use im_wire::{
+    Blob, Code, Fixed, Hash, Operation, Reply, Token, MAX_TEXT,
 };
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use state::*;
+use std::fmt;
 use tls_codec::Serialize as TlsSerialize;
+use zeroize::Zeroizing;
 
 pub type ChatId = String;
 pub type MessageId = String;
@@ -92,6 +91,8 @@ impl Problem {
             im_wire::Code::Unavailable => Self::Unavailable,
             im_wire::Code::Invalid => Self::Invalid,
             im_wire::Code::Conflict => Self::Conflict,
+            im_wire::Code::StaleEpoch => Self::Conflict,
+            im_wire::Code::Closed => Self::Expired,
         })
     }
 }
@@ -145,6 +146,7 @@ pub enum JoinProblem {
     Invalid,
     OwnInvitation,
     OtherService,
+    Used,
 }
 
 impl JoinProblem {
@@ -156,6 +158,7 @@ impl JoinProblem {
             Self::OwnInvitation => {
                 "This is your own invitation; use it in the other client"
             }
+            Self::Used => "This invitation was already used",
             Self::OtherService => {
                 "Invitation is for another endpoint or pin; \
                  both clients must use the same values"
@@ -189,9 +192,33 @@ pub fn unsafe_display_char(character: char) -> bool {
 pub struct Client {
     vault: Vault,
     mailbox: Box<dyn Mailbox>,
-    fetch_after: u64,
-    post_after: Option<Token>,
-    retry_at: HashMap<Token, Instant>,
+}
+
+fn hash(token: &Token) -> Hash {
+    Fixed(Sha256::digest(token.0).into())
+}
+
+/// Creates a server log. The client keeps the tokens and the server keeps
+/// only their hashes.
+fn create_log(
+    mailbox: &mut dyn Mailbox,
+    enrollment: &Token,
+    epoch: u64,
+) -> Result<(LogRef, Token)> {
+    let read = token()?;
+    let write = token()?;
+    let manage = token()?;
+    let Reply::Log { log } = mailbox.request(Operation::CreateLog {
+        enrollment: enrollment.clone(),
+        read_hash: hash(&read),
+        write_hash: hash(&write),
+        manage_hash: hash(&manage),
+        epoch,
+    })?
+    else {
+        return Err(anyhow!("unexpected service response"));
+    };
+    Ok((LogRef { log, read, write }, manage))
 }
 
 impl Client {
@@ -206,301 +233,220 @@ impl Client {
         enrollment: Token,
     ) -> Result<Self> {
         ensure!(
-            vault.get::<State>(STATE)?.is_none(),
-            "client already initialized"
+            !vault.transaction(state::has_foreign_records)?,
+            "profile could not open"
         );
+        let reply = mailbox.request(Operation::CheckEnrollment {
+            enrollment: enrollment.clone(),
+        })?;
         ensure!(
-            vault.get::<Vec<u8>>("server.enrollment.hash")?.is_none(),
-            "profile belongs to a service"
+            matches!(reply, Reply::Done),
+            "unexpected service response"
         );
-        ensure!(
-            !connection.endpoint.is_empty()
-                && connection.endpoint.len() <= 1024,
-            "invalid endpoint"
-        );
-        let Reply::Queue { queue, read } =
-            mailbox.request(Operation::CreateQueue { enrollment })?
-        else {
-            return Err(anyhow!("unexpected service response"));
-        };
         vault.transaction(|conn| {
-            let signer = load_identity(conn)?;
-            let own = Fixed(signer.public().try_into()?);
-            let state = State {
+            State {
                 connection,
-                queue,
-                read,
-                own,
-                invitations: Vec::new(),
+                enrollment,
                 chats: Vec::new(),
                 outbox: Vec::new(),
-                processed: Vec::new(),
-            };
-            state.save(conn)
+            }
+            .save(conn)
         })?;
-        Ok(Self {
-            vault,
-            mailbox,
-            fetch_after: 0,
-            post_after: None,
-            retry_at: HashMap::new(),
-        })
+        Ok(Self { vault, mailbox })
     }
 
     pub fn open(
         mut vault: Vault,
         mailbox: Box<dyn Mailbox>,
     ) -> Result<Self> {
-        vault.transaction(|conn| {
-            let mut state = State::load(conn)?;
-            let public: Vec<u8> = record_get(conn, "identity-public")?
-                .ok_or_else(|| anyhow!("stored identity missing"))?;
-            ensure!(public == state.own.0, "stored identity mismatch");
-            ensure!(
-                load_identity(conn)?.public() == state.own.0,
-                "stored signer mismatch"
-            );
-            // Messages from before read markers count as read.
-            let mut changed = false;
-            for chat in &mut state.chats {
-                if chat.read_count.is_none() {
-                    chat.read_count = Some(chat.messages.len() as u64);
-                    changed = true;
-                }
-            }
-            if changed {
-                state.save(conn)?;
-            }
-            Ok(())
-        })?;
-        Ok(Self {
-            vault,
-            mailbox,
-            fetch_after: 0,
-            post_after: None,
-            retry_at: HashMap::new(),
-        })
+        vault.transaction(|conn| State::load(conn).map(|_| ()))?;
+        Ok(Self { vault, mailbox })
     }
 
-    pub fn create_invitation(&mut self) -> Result<String> {
+    fn state(&self) -> Result<State> {
+        self.vault
+            .get(STATE)?
+            .ok_or_else(|| anyhow!("stored client missing"))
+    }
+
+    /// Creates a code for a new direct chat. The chat waits for one join
+    /// request in its join box.
+    pub fn create_contact(&mut self) -> Result<String> {
         let state = self.state()?;
-        ensure!(state.invitations.len() < 256, "invitation limit");
-        let now = now()?;
-        let route = self.grant(&state, now)?;
+        ensure!(
+            state.chats.len() < MAX_CHATS,
+            ClientProblem(Problem::ProfileFull)
+        );
+        let (log, manage) =
+            create_log(self.mailbox.as_mut(), &state.enrollment, 0)?;
+        let Reply::JoinBox { join_box, write } =
+            self.mailbox.request(Operation::CreateJoinBox {
+                enrollment: state.enrollment.clone(),
+                log: log.log.clone(),
+                manage: manage.clone(),
+            })?
+        else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        let secret = token()?;
+        let expires_at = now()? + LIFETIME;
+        let code = ContactCode {
+            endpoint: state.connection.endpoint.clone(),
+            pin: state.connection.pin.clone(),
+            join_box: join_box.clone(),
+            write,
+            secret: Zeroizing::new(secret.0),
+            expires_at,
+        };
+        let text = code.encode()?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let provider = Provider::new(conn);
-            let signer = load_identity(conn)?;
-            let credential = CredentialWithKey {
-                credential: BasicCredential::new(signer.to_public_vec())
-                    .into(),
-                signature_key: signer.to_public_vec().into(),
-            };
-            let bundle = KeyPackage::builder()
-                .key_package_lifetime(Lifetime::new(RETENTION))
-                .build(SUITE, &provider, &signer, credential)?;
-            let package = bundle.key_package();
-            let id = token()?;
-            let expires_at = now + INVITE_LIFETIME;
-            let invitation = Invitation::issue(
-                crate::invite::InviteFields {
-                    id: id.clone(),
-                    issued_at: now,
-                    expires_at,
-                    endpoint: state.connection.endpoint.clone(),
-                    pin: state.connection.pin.clone(),
-                    queue: state.queue.clone(),
-                    write: route.write.clone(),
-                    key_package: package.tls_serialize_detached()?,
-                },
+            let (signer, credential, own) = new_identity(conn)?;
+            let group_state = GroupState::direct(
+                log.log.clone(),
+                log.read.clone(),
+                log.write.clone(),
+            );
+            let gid = chat_crypto::create_group(
+                conn,
                 &signer,
+                credential,
+                &group_state,
             )?;
-            state.invitations.push(InviteRecord {
-                id,
-                expires_at,
-                used: false,
-                grant: route,
-                key_ref: package
-                    .hash_ref(provider.crypto())?
-                    .as_slice()
-                    .to_vec(),
-            });
-            state.save(conn)?;
-            invitation.encode()
-        })
+            let mut chat = Chat::new(
+                own.clone(),
+                Stage::Creating {
+                    join_box: join_box.clone(),
+                    secret: secret.clone(),
+                    expires_at,
+                    after: 0,
+                    pending: None,
+                },
+            )?;
+            chat.group = Some(gid);
+            chat.creator = Some(own);
+            chat.log = Some(log.clone());
+            chat.manage = Some(manage.clone());
+            state.chats.push(chat);
+            state.save(conn)
+        })?;
+        Ok(text.to_string())
     }
 
-    pub fn import_invitation(&mut self, text: &str) -> Result<ChatId> {
-        let now = now()?;
-        let invite = Invitation::decode(text, now)
+    /// Sends a join request for a contact code. The chat is ready when the
+    /// creator answers in the reply log of this chat.
+    pub fn join(&mut self, text: &str) -> Result<ChatId> {
+        let code = ContactCode::decode(text.trim(), now()?)
             .map_err(|_| JoinProblem::Invalid)?;
         let state = self.state()?;
-        ensure!(invite.identity != state.own, JoinProblem::OwnInvitation);
+        let own_box = state.chats.iter().any(|chat| {
+            matches!(&chat.stage, Stage::Creating { join_box, .. }
+                if *join_box == code.join_box)
+        });
+        ensure!(!own_box, JoinProblem::OwnInvitation);
         ensure!(
-            invite.fields.endpoint == state.connection.endpoint
-                && invite.fields.pin == state.connection.pin,
+            code.endpoint == state.connection.endpoint
+                && code.pin == state.connection.pin,
             JoinProblem::OtherService
         );
-        if let Some(chat) = state.chats.iter().find(|chat| {
-            chat.creator == state.own
-                && chat.invitation_id == invite.fields.id
-        }) {
-            return Ok(chat.id.clone());
+        ensure!(
+            state.chats.len() < MAX_CHATS,
+            ClientProblem(Problem::ProfileFull)
+        );
+        let (own, package) = self.vault.transaction(|conn| {
+            let (signer, credential, own) = new_identity(conn)?;
+            let package =
+                chat_crypto::key_package(conn, &signer, credential)?
+                    .tls_serialize_detached()?;
+            Ok((own, package))
+        })?;
+        let (reply, _) =
+            create_log(self.mailbox.as_mut(), &state.enrollment, 0)?;
+        let request = seal_request(
+            &code.secret,
+            &JoinRequest { key_package: package, reply: reply.clone() },
+        )?;
+        let posted = self.mailbox.request(Operation::PostJoin {
+            join_box: code.join_box.clone(),
+            write: code.write.clone(),
+            request: Blob::new(request)?,
+        });
+        match posted {
+            Ok(Reply::Posted { .. }) => {}
+            Ok(_) => return Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                return Err(match error.downcast_ref::<ServiceError>() {
+                    Some(ServiceError(Code::Closed)) => {
+                        JoinProblem::Used.into()
+                    }
+                    Some(ServiceError(Code::Unauthorized)) => {
+                        JoinProblem::Invalid.into()
+                    }
+                    _ => error,
+                });
+            }
         }
-        ensure!(state.chats.len() < 128, "chat limit");
-        let return_route = self.grant(&state, now)?;
-        let package = invite.key_package()?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let (gid, welcome) = chat_crypto::create(conn, &package)?;
-            let id = hex::encode(&gid);
-            let setup_id = token()?;
-            let app = App::Setup {
-                version: 1,
-                message_id: token()?,
-                setup_id: setup_id.clone(),
-                invitation_id: invite.fields.id.clone(),
-                creator: state.own.clone(),
-                queue: state.queue.clone(),
-                write: return_route.write.clone(),
-                expires_at: return_route.expires_at,
-            };
-            let control = seal(conn, &gid, &app)?;
-            let envelope = Envelope::Setup {
-                welcome: im_wire::Blob::new(welcome)?,
-                control,
-            };
-            let chat = Chat {
-                id: id.clone(),
-                peer: invite.identity.clone(),
-                creator: state.own.clone(),
-                setup: Setup::Pending,
-                setup_id,
-                invitation_id: invite.fields.id.clone(),
-                expires_at: invite.fields.expires_at,
-                route: Route {
-                    grant_id: None,
-                    queue: invite.fields.queue.clone(),
-                    write: invite.fields.write.clone(),
-                    expires_at: 0,
+            let chat = Chat::new(
+                own.clone(),
+                Stage::Joining {
+                    reply: reply.clone(),
+                    expires_at: code.expires_at,
                 },
-                incoming: return_route,
-                verified: None,
-                candidate: None,
-                messages: Vec::new(),
-                draft: String::new(),
-                label: None,
-                read_count: Some(0),
-                problem: None,
-            };
-            state.enqueue(&chat, envelope, Purpose::Setup, None)?;
+            )?;
+            let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
             Ok(id)
         })
     }
 
-    pub fn sync(&mut self) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        self.mailbox.set_deadline(Some(deadline));
-        let result = self.sync_until(deadline);
-        self.mailbox.set_deadline(None);
-        result
-    }
-
-    fn sync_until(&mut self, deadline: Instant) -> Result<()> {
-        let state = self.state()?;
-        let Reply::Items { entries } =
-            self.mailbox.request(Operation::Fetch {
-                queue: state.queue.clone(),
-                read: state.read.clone(),
-                limit: 32,
-                after_position: self.fetch_after,
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
-        };
-        ensure!(entries.len() <= 32, "fetch limit exceeded");
-        let mut cursor = self.fetch_after;
-        let empty = entries.is_empty();
-        for entry in entries {
-            if Instant::now() >= deadline {
-                break;
-            }
-            ensure!(entry.position > cursor, "invalid queue order");
-            cursor = entry.position;
-            if self.receive(entry.payload.data())? {
-                ensure!(
-                    matches!(
-                        self.mailbox.request(Operation::Ack {
-                            queue: state.queue.clone(),
-                            read: state.read.clone(),
-                            envelope_id: entry.envelope_id,
-                        })?,
-                        Reply::Done
-                    ),
-                    "unexpected service response"
-                );
-            }
-        }
-        self.fetch_after = if empty { 0 } else { cursor };
-        if Instant::now() < deadline {
-            self.flush()?;
-        }
-        Ok(())
-    }
-
     pub fn send(&mut self, id: ChatId, text: &str) -> Result<MessageId> {
-        ensure!(!text.is_empty() && text.len() <= MAX_TEXT, "text limit");
-        self.vault.transaction(|conn| {
+        ensure!(text.len() <= MAX_TEXT, "message limit");
+        let message = self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
+            ensure!(
+                state.outbox.len() < MAX_OUTBOX,
+                ClientProblem(Problem::OutboxFull)
+            );
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
-            if let Some(problem) = chat.delivery_problem(now()?) {
-                if matches!(
-                    problem,
-                    Problem::Unauthorized
-                        | Problem::Expired
-                        | Problem::RetentionExpired
-                        | Problem::Conflict
-                ) {
-                    return Err(ClientProblem(problem).into());
-                }
-            }
             ensure!(
-                chat.setup == Setup::Ready && chat.candidate.is_none(),
-                "chat is not ready for sending"
+                chat.ready() && chat.candidate.is_none(),
+                "chat is not ready"
             );
             let message_id = token()?;
-            let message = hex::encode(message_id.0);
-            let body = seal(
+            let timestamp = now()?;
+            let payload = seal(
                 conn,
-                &hex::decode(&id)?,
+                chat,
                 &App::Text {
                     version: 1,
-                    message_id,
+                    message_id: message_id.clone(),
                     text: text.to_owned(),
-                    timestamp: now()?,
+                    timestamp,
                 },
             )?;
-            let chat = chat.clone();
-            state.enqueue(
-                &chat,
-                Envelope::Mls { body },
-                Purpose::Text { message: message.clone() },
-                None,
-            )?;
+            let message = message_id.encode();
             state.chats[index].messages.push(History {
                 id: message.clone(),
                 outgoing: true,
                 text: text.to_owned(),
-                timestamp: now()?,
+                timestamp,
                 delivery: Delivery::Queued,
             });
             state.chats[index].draft.clear();
+            state.outbox.push(Outgoing {
+                chat: id.clone(),
+                payload,
+                purpose: Purpose::Text { message: message.clone() },
+            });
             state.save(conn)?;
             Ok(message)
-        })
+        })?;
+        let _ = self.flush();
+        Ok(message)
     }
 
     pub fn verify(&mut self, id: ChatId, snapshot: &str) -> Result<()> {
@@ -508,18 +454,15 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
+            let peer = chat.peer.clone().ok_or_else(invalid)?;
             ensure!(
-                chat.setup == Setup::Ready
+                chat.ready()
                     && chat.candidate.is_none()
-                    && code(&state.own, &chat.peer)? == snapshot,
+                    && code(&chat.own, &peer)? == snapshot,
                 "displayed identity is no longer current"
             );
-            state.chats[index].verified = Some(Compared {
-                own: state.own.clone(),
-                peer: chat.peer.clone(),
-                version: 1,
-                at: now()?,
-            });
+            state.chats[index].verified =
+                Some(Compared { own: chat.own.clone(), peer, at: now()? });
             state.save(conn)
         })
     }
@@ -567,22 +510,36 @@ impl Client {
             let verification = if chat.candidate.is_some() {
                 Verification::KeyChanged
             } else if chat.verified.as_ref().is_some_and(|record| {
-                record.version == 1
-                    && record.own == state.own
-                    && record.peer == chat.peer
+                Some(&record.peer) == chat.peer.as_ref()
+                    && record.own == chat.own
             }) {
                 Verification::Verified
             } else {
                 Verification::Unverified
             };
+            let setup = match chat.stage {
+                Stage::Creating { .. } | Stage::Joining { .. } => {
+                    Setup::Pending
+                }
+                Stage::Ready => Setup::Ready,
+                Stage::Closed => Setup::Expired,
+            };
+            let verification_code = match &chat.peer {
+                Some(peer) => code(&chat.own, peer)?,
+                None => String::new(),
+            };
+            let short = |member: &MemberId| hex::encode(&member.0 .0[..4]);
             chats.push(ChatView {
                 id: chat.id.clone(),
                 label: chat.label.clone().unwrap_or_else(|| {
-                    format!("peer {}", hex::encode(&chat.peer.0[..4]))
+                    chat.peer.as_ref().map_or_else(
+                        || "new chat".to_owned(),
+                        |peer| format!("peer {}", short(peer)),
+                    )
                 }),
-                setup: chat.setup,
+                setup,
                 verification,
-                verification_code: code(&state.own, &chat.peer)?,
+                verification_code,
                 messages: chat
                     .messages
                     .iter()
@@ -595,44 +552,15 @@ impl Client {
                     })
                     .collect(),
                 draft: chat.draft.clone(),
-                problem: chat.delivery_problem(now()?),
+                problem: chat.problem,
                 unread: chat.unread(),
                 first_unread: chat.first_unread(),
             });
         }
         Ok(Snapshot {
             chats,
-            own_label: format!("id {}", hex::encode(&state.own.0[..4])),
+            own_label: "no name".to_owned(),
             server: state.connection.endpoint.clone(),
-        })
-    }
-
-    fn state(&self) -> Result<State> {
-        self.vault
-            .get(STATE)?
-            .ok_or_else(|| anyhow!("stored client missing"))
-    }
-
-    fn grant(&mut self, state: &State, now: u64) -> Result<Route> {
-        let Reply::Grant { grant_id, write, expires_at } =
-            self.mailbox.request(Operation::CreateGrant {
-                queue: state.queue.clone(),
-                read: state.read.clone(),
-                expires_at: now + RETENTION,
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
-        };
-        ensure!(
-            expires_at >= now + INVITE_LIFETIME
-                && expires_at <= now + RETENTION,
-            "invalid grant expiry"
-        );
-        Ok(Route {
-            grant_id: Some(grant_id),
-            queue: state.queue.clone(),
-            write,
-            expires_at,
         })
     }
 }

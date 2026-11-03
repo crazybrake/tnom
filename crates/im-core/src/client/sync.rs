@@ -1,0 +1,431 @@
+use super::state::*;
+use super::{Client, Delivery, Problem};
+use crate::{
+    chat_crypto::{self, KeyChange},
+    group::{contact::open_request, load_signer, LogRef, MemberId},
+    mailbox::ServiceError,
+};
+use anyhow::{anyhow, Result};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use openmls::prelude::*;
+use openmls_rust_crypto::RustCrypto;
+use tls_codec::Deserialize as TlsDeserialize;
+
+fn member(key: &[u8]) -> Result<MemberId> {
+    Ok(MemberId(Fixed(key.try_into().map_err(|_| invalid())?)))
+}
+
+// Checks a key package from a join request with the MLS rules.
+fn valid_package(bytes: &[u8]) -> Result<KeyPackage> {
+    let package = KeyPackageIn::tls_deserialize_exact(bytes)
+        .map_err(|_| invalid())?;
+    package
+        .validate(&RustCrypto::default(), ProtocolVersion::Mls10)
+        .map_err(|_| invalid())
+}
+
+fn is_service(error: &anyhow::Error, code: Code) -> bool {
+    error
+        .downcast_ref::<ServiceError>()
+        .is_some_and(|found| found.0 == code)
+}
+
+impl Client {
+    /// Sends the waiting records in order. A network failure stops the
+    /// flush and leaves the rest for the next call.
+    pub(super) fn flush(&mut self) -> Result<()> {
+        loop {
+            let state = self.state()?;
+            let Some(next) = state.outbox.first().cloned() else {
+                return Ok(());
+            };
+            let index = state.chat_index(&next.chat)?;
+            let log =
+                state.chats[index].log.clone().ok_or_else(invalid)?;
+            let result = self.mailbox.request(Operation::Append {
+                log: log.log,
+                write: log.write,
+                record: next.payload.clone(),
+                commit_epoch: None,
+            });
+            let seq = match result {
+                Ok(Reply::Appended { seq }) => Some(seq),
+                Ok(_) => {
+                    return Err(anyhow!("unexpected service response"))
+                }
+                Err(error) => match Problem::from_error(&error) {
+                    Some(problem) if error.is::<ServiceError>() => {
+                        self.vault.transaction(|conn| {
+                            let mut state = State::load(conn)?;
+                            state.chats[index].problem = Some(problem);
+                            state.outbox.remove(0);
+                            state.save(conn)
+                        })?;
+                        None
+                    }
+                    _ => return Err(error),
+                },
+            };
+            let Some(seq) = seq else { continue };
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                let sent = state.outbox.remove(0);
+                let chat = &mut state.chats[index];
+                chat.note_own_record(seq);
+                if let Purpose::Text { message } = sent.purpose {
+                    if let Some(entry) =
+                        chat.messages.iter_mut().find(|m| m.id == message)
+                    {
+                        if entry.delivery == Delivery::Queued {
+                            entry.delivery = Delivery::ServerAccepted;
+                        }
+                    }
+                }
+                state.save(conn)
+            })?;
+        }
+    }
+
+    /// Sends waiting records and reads each chat log. The first network
+    /// error is the result; the other chats still get their turn.
+    pub fn sync(&mut self) -> Result<()> {
+        let mut first = self.flush().err();
+        let ids: Vec<String> =
+            self.state()?.chats.iter().map(|c| c.id.clone()).collect();
+        for id in ids {
+            let state = self.state()?;
+            let index = state.chat_index(&id)?;
+            let result = match state.chats[index].stage.clone() {
+                Stage::Creating { .. } => self.accept_join(&id),
+                Stage::Joining { reply, expires_at } => {
+                    self.await_welcome(&id, &reply, expires_at)
+                }
+                Stage::Ready => self.read_log(&id),
+                Stage::Closed => Ok(()),
+            };
+            if let Err(error) = result {
+                first.get_or_insert(error);
+            }
+        }
+        if first.is_none() {
+            first = self.flush().err();
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    fn accept_join(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(id)?;
+        let chat = state.chats[index].clone();
+        let Stage::Creating { join_box, secret, after, pending, .. } =
+            chat.stage.clone()
+        else {
+            return Ok(());
+        };
+        if let Some(pending) = pending {
+            return self.finish_add(id, pending);
+        }
+        let log = chat.log.clone().ok_or_else(invalid)?;
+        let manage = chat.manage.clone().ok_or_else(invalid)?;
+        let Reply::Joins { requests } =
+            self.mailbox.request(Operation::FetchJoins {
+                log: log.log.clone(),
+                manage,
+                join_box,
+                after,
+            })?
+        else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        for entry in requests {
+            let added = self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                let chat = &mut state.chats[index];
+                let Stage::Creating { after, pending, .. } =
+                    &mut chat.stage
+                else {
+                    return Ok(None);
+                };
+                *after = entry.number;
+                let request =
+                    open_request(&secret.0, entry.request.data());
+                let found = request.ok().and_then(|request| {
+                    valid_package(&request.key_package)
+                        .ok()
+                        .map(|package| (request.reply, package))
+                });
+                let Some((reply, package)) = found else {
+                    state.save(conn)?;
+                    return Ok(None);
+                };
+                let gid = chat.group.clone().ok_or_else(invalid)?;
+                let signer = load_signer(conn, &chat.own)?;
+                let peer = member(
+                    package.leaf_node().signature_key().as_slice(),
+                )?;
+                let Ok((commit, welcome)) =
+                    chat_crypto::add_member(conn, &gid, &signer, &package)
+                else {
+                    state.save(conn)?;
+                    return Ok(None);
+                };
+                let add = PendingAdd {
+                    commit: Blob::new(commit)?,
+                    welcome: Blob::new(welcome)?,
+                    reply,
+                    peer,
+                };
+                *pending = Some(add.clone());
+                state.save(conn)?;
+                Ok(Some(add))
+            })?;
+            if let Some(add) = added {
+                return self.finish_add(id, add);
+            }
+        }
+        Ok(())
+    }
+
+    // Appends the commit, then gives the welcome to the joiner. A stop at
+    // any point repeats only the steps that did not finish.
+    fn finish_add(&mut self, id: &str, add: PendingAdd) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(id)?;
+        let chat = state.chats[index].clone();
+        let log = chat.log.clone().ok_or_else(invalid)?;
+        let appended = self.mailbox.request(Operation::Append {
+            log: log.log.clone(),
+            write: log.write.clone(),
+            record: add.commit.clone(),
+            commit_epoch: Some(0),
+        });
+        let seq = match appended {
+            Ok(Reply::Appended { seq }) => seq,
+            Ok(_) => return Err(anyhow!("unexpected service response")),
+            Err(error) if is_service(&error, Code::StaleEpoch) => self
+                .stored_commit(&log, &add.commit)?
+                .ok_or_else(|| anyhow!("join commit conflict"))?,
+            Err(error) => return Err(error),
+        };
+        self.mailbox.request(Operation::Append {
+            log: add.reply.log.clone(),
+            write: add.reply.write.clone(),
+            record: add.welcome.clone(),
+            commit_epoch: None,
+        })?;
+        if let (Stage::Creating { join_box, .. }, Some(manage)) =
+            (&chat.stage, &chat.manage)
+        {
+            // A closed box stops later requests. A failure here only
+            // leaves requests that no client will add.
+            let _ = self.mailbox.request(Operation::CloseJoinBox {
+                log: log.log.clone(),
+                manage: manage.clone(),
+                join_box: join_box.clone(),
+            });
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let chat = &mut state.chats[index];
+            let gid = chat.group.clone().ok_or_else(invalid)?;
+            if chat_crypto::pending_commit(conn, &gid)? {
+                chat_crypto::merge_pending(conn, &gid)?;
+            }
+            chat.peer = Some(add.peer.clone());
+            chat.stage = Stage::Ready;
+            chat.cursor = seq;
+            chat.note_own_record(seq);
+            state.save(conn)
+        })
+    }
+
+    // Finds the number of a commit that the log already holds.
+    fn stored_commit(
+        &mut self,
+        log: &LogRef,
+        commit: &Blob,
+    ) -> Result<Option<u64>> {
+        let Reply::Records { records, .. } =
+            self.mailbox.request(Operation::Fetch {
+                log: log.log.clone(),
+                read: log.read.clone(),
+                after: 0,
+                limit: MAX_FETCH,
+            })?
+        else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        Ok(records
+            .iter()
+            .find(|record| record.payload.data() == commit.data())
+            .map(|record| record.seq))
+    }
+
+    fn await_welcome(
+        &mut self,
+        id: &str,
+        reply: &LogRef,
+        expires_at: u64,
+    ) -> Result<()> {
+        let Reply::Records { records, .. } =
+            self.mailbox.request(Operation::Fetch {
+                log: reply.log.clone(),
+                read: reply.read.clone(),
+                after: 0,
+                limit: MAX_FETCH,
+            })?
+        else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let chat = &mut state.chats[index];
+            for record in &records {
+                let own = chat.own.0.clone();
+                let Ok((gid, creator)) =
+                    chat_crypto::join(conn, record.payload.data(), &own)
+                else {
+                    continue;
+                };
+                let group = chat_crypto::state(conn, &gid)?;
+                chat.group = Some(gid);
+                chat.creator = Some(MemberId(creator.clone()));
+                chat.peer = Some(MemberId(creator));
+                chat.log = Some(LogRef {
+                    log: group.log,
+                    read: group.read,
+                    write: group.write,
+                });
+                chat.stage = Stage::Ready;
+                return state.save(conn);
+            }
+            // The creator can answer until the code expires. After one
+            // more day, the chat stops waiting.
+            if expires_at + WELCOME_WAIT <= now()? {
+                chat.stage = Stage::Closed;
+                state.save(conn)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn read_log(&mut self, id: &str) -> Result<()> {
+        loop {
+            let state = self.state()?;
+            let index = state.chat_index(id)?;
+            let chat = &state.chats[index];
+            let log = chat.log.clone().ok_or_else(invalid)?;
+            let cursor = chat.cursor;
+            let Reply::Records { records, oldest } =
+                self.mailbox.request(Operation::Fetch {
+                    log: log.log,
+                    read: log.read,
+                    after: cursor,
+                    limit: MAX_FETCH,
+                })?
+            else {
+                return Err(anyhow!("unexpected service response"));
+            };
+            let missed = cursor > 0 && oldest > cursor + 1;
+            let count = records.len();
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                if missed {
+                    state.chats[index].problem =
+                        Some(Problem::RetentionExpired);
+                }
+                for record in &records {
+                    receive(conn, &mut state, index, record)?;
+                }
+                state.save(conn)
+            })?;
+            if count < MAX_FETCH as usize {
+                return Ok(());
+            }
+        }
+    }
+}
+
+const WELCOME_WAIT: u64 = 24 * 60 * 60;
+
+// Handles one log record. A record that cannot be read is skipped, so
+// that it cannot stop the records after it.
+fn receive(
+    conn: &rusqlite::Connection,
+    state: &mut State,
+    index: usize,
+    record: &im_wire::Record,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    chat.cursor = chat.cursor.max(record.seq);
+    if chat.own_records.contains(&record.seq) {
+        return Ok(());
+    }
+    let (Some(gid), Some(peer), Some(creator)) =
+        (chat.group.clone(), chat.peer.clone(), chat.creator.clone())
+    else {
+        return Ok(());
+    };
+    let opened = chat_crypto::open(
+        conn,
+        &gid,
+        &chat.own.0,
+        &peer.0,
+        &creator.0,
+        record.payload.data(),
+    );
+    let plaintext = match opened {
+        Ok(Some(plaintext)) => plaintext,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            if let Some(change) = error.downcast_ref::<KeyChange>() {
+                chat.candidate = Some(change.candidate.clone());
+            }
+            if error.is::<rusqlite::Error>() {
+                return Err(error);
+            }
+            return Ok(());
+        }
+    };
+    match decode(&plaintext) {
+        Ok(App::Text { message_id, text, timestamp, .. }) => {
+            let id = message_id.encode();
+            if chat.messages.iter().any(|message| message.id == id) {
+                return Ok(());
+            }
+            chat.messages.push(History {
+                id,
+                outgoing: false,
+                text,
+                timestamp,
+                delivery: Delivery::PeerReceived,
+            });
+            let receipt = seal(
+                conn,
+                chat,
+                &App::Receipt { version: 1, acknowledged: message_id },
+            )?;
+            let chat_id = chat.id.clone();
+            if state.outbox.len() < MAX_OUTBOX {
+                state.outbox.push(Outgoing {
+                    chat: chat_id,
+                    payload: receipt,
+                    purpose: Purpose::Receipt,
+                });
+            }
+        }
+        Ok(App::Receipt { acknowledged, .. }) => {
+            let id = acknowledged.encode();
+            if let Some(message) = chat
+                .messages
+                .iter_mut()
+                .find(|message| message.outgoing && message.id == id)
+            {
+                message.delivery = Delivery::PeerReceived;
+            }
+        }
+        Err(_) => {}
+    }
+    Ok(())
+}

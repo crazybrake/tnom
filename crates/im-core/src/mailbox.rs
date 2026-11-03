@@ -14,6 +14,8 @@ impl fmt::Display for ServiceError {
             Code::Invalid => "service rejected request",
             Code::Conflict => "service envelope conflict",
             Code::Unavailable => "service unavailable",
+            Code::StaleEpoch => "group changed; try again",
+            Code::Closed => "join box closed",
         })
     }
 }

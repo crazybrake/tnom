@@ -111,13 +111,18 @@ impl<'de> Deserialize<'de> for Blob {
     }
 }
 
-pub type QueueId = Fixed<16>;
 pub type Token = Fixed<32>;
+pub type LogId = Fixed<32>;
+pub type Hash = Fixed<32>;
+
+pub const PROTOCOL_VERSION: u16 = 2;
+pub const MAX_JOIN_REQUEST: usize = 8192;
+pub const MAX_FETCH: u32 = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    #[serde(deserialize_with = "version_one")]
+    #[serde(deserialize_with = "supported_version")]
     pub version: u16,
     pub request_id: u64,
     pub operation: Operation,
@@ -127,56 +132,76 @@ pub struct Request {
 #[serde(tag = "op", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Operation {
-    CreateQueue {
+    CheckEnrollment {
         enrollment: Token,
     },
-    CreateGrant {
-        queue: QueueId,
-        read: Token,
-        expires_at: u64,
+    CreateLog {
+        enrollment: Token,
+        read_hash: Hash,
+        write_hash: Hash,
+        manage_hash: Hash,
+        epoch: u64,
     },
-    RevokeGrant {
-        queue: QueueId,
-        read: Token,
-        grant_id: QueueId,
-    },
-    Put {
-        queue: QueueId,
+    Append {
+        log: LogId,
         write: Token,
-        envelope_id: Token,
-        payload: Blob,
+        record: Blob,
+        commit_epoch: Option<u64>,
     },
     Fetch {
-        queue: QueueId,
+        log: LogId,
         read: Token,
+        after: u64,
         limit: u32,
-        #[serde(default)]
-        after_position: u64,
     },
-    Ack {
-        queue: QueueId,
-        read: Token,
-        envelope_id: Token,
+    CreateJoinBox {
+        enrollment: Token,
+        log: LogId,
+        manage: Token,
+    },
+    PostJoin {
+        join_box: LogId,
+        write: Token,
+        request: Blob,
+    },
+    FetchJoins {
+        log: LogId,
+        manage: Token,
+        join_box: LogId,
+        after: u64,
+    },
+    CloseJoinBox {
+        log: LogId,
+        manage: Token,
+        join_box: LogId,
     },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Entry {
-    pub envelope_id: Token,
-    pub position: u64,
+pub struct Record {
+    pub seq: u64,
     pub stored_at: u64,
     pub payload: Blob,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinEntry {
+    pub number: u64,
+    pub request: Blob,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
-    Queue { queue: QueueId, read: Token },
-    Grant { grant_id: QueueId, write: Token, expires_at: u64 },
-    Accepted { position: u64 },
-    Items { entries: Vec<Entry> },
     Done,
+    Log { log: LogId },
+    Appended { seq: u64 },
+    Records { records: Vec<Record>, oldest: u64 },
+    JoinBox { join_box: LogId, write: Token },
+    Posted { number: u64 },
+    Joins { requests: Vec<JoinEntry> },
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -188,6 +213,8 @@ pub enum Code {
     Expired,
     Conflict,
     Unavailable,
+    StaleEpoch,
+    Closed,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -201,7 +228,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
-    #[serde(deserialize_with = "version_one")]
+    #[serde(deserialize_with = "supported_version")]
     pub version: u16,
     pub request_id: u64,
     pub outcome: Outcome,
@@ -231,11 +258,11 @@ pub fn write_frame<W: Write, T: Serialize>(
     Ok(())
 }
 
-fn version_one<'de, D: serde::Deserializer<'de>>(
+fn supported_version<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<u16, D::Error> {
     let version = u16::deserialize(d)?;
-    if version != 1 {
+    if version != PROTOCOL_VERSION {
         return Err(serde::de::Error::custom("unsupported version"));
     }
     Ok(version)
@@ -245,12 +272,14 @@ impl Operation {
     /// A name that is safe for logs. It holds no field of the operation.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::CreateQueue { .. } => "create_queue",
-            Self::CreateGrant { .. } => "create_grant",
-            Self::RevokeGrant { .. } => "revoke_grant",
-            Self::Put { .. } => "put",
+            Self::CheckEnrollment { .. } => "check_enrollment",
+            Self::CreateLog { .. } => "create_log",
+            Self::Append { .. } => "append",
             Self::Fetch { .. } => "fetch",
-            Self::Ack { .. } => "ack",
+            Self::CreateJoinBox { .. } => "create_join_box",
+            Self::PostJoin { .. } => "post_join",
+            Self::FetchJoins { .. } => "fetch_joins",
+            Self::CloseJoinBox { .. } => "close_join_box",
         }
     }
 }

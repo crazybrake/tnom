@@ -1,8 +1,9 @@
 use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
-    Blob, Code, Entry, Fixed, Operation, Outcome, QueueId, Reply, Request,
-    Response, Token, MAX_FRAME,
+    Blob, Code, Fixed, Hash, JoinEntry, LogId, Operation, Outcome, Record,
+    Reply, Request, Response, Token, MAX_FETCH, MAX_JOIN_REQUEST,
+    PROTOCOL_VERSION,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -11,14 +12,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const RETENTION: u64 = 7 * 24 * 60 * 60;
-const MAX_QUEUES: i64 = 64;
-const MAX_PENDING: i64 = 1000;
-const MAX_BYTES: i64 = 16 * 1024 * 1024;
+const RETENTION: u64 = 14 * 24 * 60 * 60;
+const MAX_LOGS: i64 = 100_000;
+const LOG_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_JOIN_REQUESTS: i64 = 64;
 const ENROLLMENT: &str = "server.enrollment.hash";
 
 pub struct QueueService {
     vault: Vault,
+    clock: fn() -> u64,
+    log_limit: u64,
 }
 
 #[derive(Debug)]
@@ -26,7 +29,7 @@ struct Rejected(Code);
 
 impl fmt::Display for Rejected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("queue request rejected")
+        f.write_str("log request rejected")
     }
 }
 
@@ -40,10 +43,15 @@ fn hash(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn timestamp() -> Result<u64> {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    i64::try_from(seconds.saturating_add(RETENTION))?;
-    Ok(seconds)
+fn system_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+struct Limits {
+    now: u64,
+    log_bytes: u64,
 }
 
 impl QueueService {
@@ -51,63 +59,74 @@ impl QueueService {
         mut vault: Vault,
         enrollment: Option<Token>,
     ) -> Result<Self> {
-        let _: [u8; 32] = vault
+        vault
             .transaction(|conn| {
                 conn.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS queue_queues (
-                    id BLOB PRIMARY KEY NOT NULL,
-                    read_hash BLOB NOT NULL
-                 );
-                 CREATE TABLE IF NOT EXISTS queue_grants (
-                    id BLOB PRIMARY KEY NOT NULL,
-                    queue_id BLOB NOT NULL,
-                    write_hash BLOB NOT NULL,
-                    expires_at INTEGER NOT NULL,
-                    revoked INTEGER NOT NULL DEFAULT 0,
-                    FOREIGN KEY(queue_id) REFERENCES queue_queues(id),
-                    UNIQUE(queue_id, write_hash)
-                 );
-                 CREATE TABLE IF NOT EXISTS queue_envelopes (
-                    position INTEGER PRIMARY KEY AUTOINCREMENT,
-                    queue_id BLOB NOT NULL,
-                    id BLOB NOT NULL,
-                    payload_hash BLOB NOT NULL,
-                    payload BLOB,
-                    stored_at INTEGER NOT NULL,
-                    expires_at INTEGER NOT NULL,
-                    FOREIGN KEY(queue_id) REFERENCES queue_queues(id),
-                    UNIQUE(queue_id, id)
-                 );
-                 CREATE INDEX IF NOT EXISTS queue_expiry
-                    ON queue_envelopes(queue_id, expires_at);
-                 CREATE INDEX IF NOT EXISTS grant_expiry
-                    ON queue_grants(queue_id, expires_at);",
+                    "CREATE TABLE IF NOT EXISTS logs (
+                        id BLOB PRIMARY KEY NOT NULL,
+                        read_hash BLOB NOT NULL,
+                        write_hash BLOB NOT NULL,
+                        manage_hash BLOB NOT NULL,
+                        epoch INTEGER NOT NULL,
+                        next_seq INTEGER NOT NULL DEFAULT 1
+                    );
+                    CREATE TABLE IF NOT EXISTS records (
+                        log_id BLOB NOT NULL,
+                        seq INTEGER NOT NULL,
+                        stored_at INTEGER NOT NULL,
+                        payload BLOB NOT NULL,
+                        PRIMARY KEY(log_id, seq)
+                    );
+                    CREATE TABLE IF NOT EXISTS join_boxes (
+                        id BLOB PRIMARY KEY NOT NULL,
+                        log_id BLOB NOT NULL,
+                        write_hash BLOB NOT NULL,
+                        open INTEGER NOT NULL DEFAULT 1,
+                        next_number INTEGER NOT NULL DEFAULT 1
+                    );
+                    CREATE TABLE IF NOT EXISTS join_requests (
+                        box_id BLOB NOT NULL,
+                        number INTEGER NOT NULL,
+                        stored_at INTEGER NOT NULL,
+                        payload BLOB NOT NULL,
+                        PRIMARY KEY(box_id, number)
+                    );",
                 )?;
                 match enrollment {
                     Some(token) => {
-                        let digest = hash(&token.0);
-                        record_put(conn, ENROLLMENT, &digest)?;
-                        Ok(digest)
+                        record_put(conn, ENROLLMENT, &hash(&token.0))
                     }
-                    None => record_get(conn, ENROLLMENT)?
+                    None => record_get::<[u8; 32]>(conn, ENROLLMENT)?
+                        .map(|_| ())
                         .ok_or_else(|| anyhow!("enrollment is required")),
                 }
             })
-            .map_err(|_| anyhow!("queue initialization failed"))?;
-        Ok(Self { vault })
+            .map_err(|_| anyhow!("log initialization failed"))?;
+        Ok(Self { vault, clock: system_time, log_limit: LOG_BYTES })
+    }
+
+    /// Replaces the clock. Only tests call this.
+    pub fn set_clock(&mut self, clock: fn() -> u64) {
+        self.clock = clock;
+    }
+
+    /// Replaces the size limit of each log. Only tests call this.
+    pub fn set_log_limit(&mut self, bytes: u64) {
+        self.log_limit = bytes;
     }
 
     pub fn handle(&mut self, request: Request) -> Response {
         let Request { version, request_id, operation } = request;
         let kind = operation.kind();
         let started = std::time::Instant::now();
-        let outcome = if version != 1 {
+        let limits =
+            Limits { now: (self.clock)(), log_bytes: self.log_limit };
+        let outcome = if version != PROTOCOL_VERSION {
             Outcome::Error(Code::Invalid)
         } else {
-            let result = self.vault.transaction(|conn| {
-                let now = timestamp()?;
-                dispatch(conn, operation, now, request_id)
-            });
+            let result = self
+                .vault
+                .transaction(|conn| dispatch(conn, operation, &limits));
             match result {
                 Ok(reply) => Outcome::Ok(reply),
                 Err(error) => {
@@ -128,244 +147,326 @@ impl QueueService {
             error = ?code,
             "request"
         );
-        Response { version: 1, request_id, outcome }
+        Response { version: PROTOCOL_VERSION, request_id, outcome }
     }
 }
 
-fn owner(conn: &Connection, queue: &QueueId, read: &Token) -> Result<()> {
-    let allowed: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM queue_queues
-         WHERE id=?1 AND read_hash=?2)",
-        params![queue.0.as_slice(), hash(&read.0).as_slice()],
-        |row| row.get(0),
-    )?;
-    if !allowed {
+fn enrolled(conn: &Connection, token: &Token) -> Result<()> {
+    let stored: [u8; 32] = record_get(conn, ENROLLMENT)?
+        .ok_or_else(|| anyhow!("enrollment is required"))?;
+    if hash(&token.0) != stored {
         return reject(Code::Unauthorized);
     }
     Ok(())
 }
 
-fn writer(
+#[derive(Clone, Copy)]
+enum Access {
+    Read,
+    Write,
+    Manage,
+}
+
+// Checks a token against the stored hash of one log.
+fn authorize(
     conn: &Connection,
-    queue: &QueueId,
-    write: &Token,
-    now: u64,
+    log: &LogId,
+    token: &Token,
+    access: Access,
 ) -> Result<()> {
-    let allowed: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM queue_grants
-         WHERE queue_id=?1 AND write_hash=?2
-         AND revoked=0 AND expires_at>?3)",
-        params![queue.0.as_slice(), hash(&write.0).as_slice(), now],
-        |row| row.get(0),
-    )?;
-    if !allowed {
-        return reject(Code::Unauthorized);
+    let column = match access {
+        Access::Read => "read_hash",
+        Access::Write => "write_hash",
+        Access::Manage => "manage_hash",
+    };
+    let stored: Option<Vec<u8>> = conn
+        .query_row(
+            &format!("SELECT {column} FROM logs WHERE id=?1"),
+            [log.0.as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match stored {
+        Some(stored) if stored == hash(&token.0) => Ok(()),
+        _ => reject(Code::Unauthorized),
     }
-    Ok(())
 }
 
-fn cleanup(conn: &Connection, queue: &QueueId, now: u64) -> Result<()> {
+// Removes records past retention, then the oldest records over the size
+// limit of the log.
+fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
+    let cutoff = limits.now.saturating_sub(RETENTION) as i64;
     conn.execute(
-        "DELETE FROM queue_envelopes WHERE position IN (
-         SELECT position FROM queue_envelopes
-         WHERE queue_id=?1 AND expires_at<=?2 LIMIT 64)",
-        params![queue.0.as_slice(), now],
+        "DELETE FROM records WHERE log_id=?1 AND stored_at<?2",
+        params![log.0.as_slice(), cutoff],
+    )?;
+    loop {
+        let bytes: i64 = conn.query_row(
+            "SELECT coalesce(sum(length(payload)),0) FROM records
+             WHERE log_id=?1",
+            [log.0.as_slice()],
+            |row| row.get(0),
+        )?;
+        if bytes as u64 <= limits.log_bytes {
+            return Ok(());
+        }
+        conn.execute(
+            "DELETE FROM records WHERE log_id=?1 AND seq=(SELECT min(seq)
+             FROM records WHERE log_id=?1)",
+            [log.0.as_slice()],
+        )?;
+    }
+}
+
+fn append(
+    conn: &Connection,
+    log: &LogId,
+    record: &Blob,
+    commit_epoch: Option<u64>,
+    limits: &Limits,
+) -> Result<Reply> {
+    let (epoch, seq): (i64, i64) = conn.query_row(
+        "SELECT epoch, next_seq FROM logs WHERE id=?1",
+        [log.0.as_slice()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if let Some(commit) = commit_epoch {
+        if commit != epoch as u64 {
+            return reject(Code::StaleEpoch);
+        }
+        conn.execute(
+            "UPDATE logs SET epoch=epoch+1 WHERE id=?1",
+            [log.0.as_slice()],
+        )?;
+    }
+    conn.execute(
+        "INSERT INTO records(log_id,seq,stored_at,payload)
+         VALUES (?1,?2,?3,?4)",
+        params![log.0.as_slice(), seq, limits.now as i64, record.data()],
     )?;
     conn.execute(
-        "DELETE FROM queue_grants WHERE id IN (
-         SELECT id FROM queue_grants
-         WHERE queue_id=?1 AND expires_at<=?2 LIMIT 64)",
-        params![queue.0.as_slice(), now],
+        "UPDATE logs SET next_seq=next_seq+1 WHERE id=?1",
+        [log.0.as_slice()],
     )?;
-    Ok(())
+    trim(conn, log, limits)?;
+    Ok(Reply::Appended { seq: seq as u64 })
+}
+
+fn fetch(
+    conn: &Connection,
+    log: &LogId,
+    after: u64,
+    limit: u32,
+    limits: &Limits,
+) -> Result<Reply> {
+    trim(conn, log, limits)?;
+    let limit = limit.clamp(1, MAX_FETCH);
+    let mut statement = conn.prepare(
+        "SELECT seq, stored_at, payload FROM records
+         WHERE log_id=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
+    )?;
+    let records = statement
+        .query_map(
+            params![log.0.as_slice(), after as i64, limit as i64],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                ))
+            },
+        )?
+        .map(|row| {
+            let (seq, stored_at, payload) = row?;
+            Ok(Record {
+                seq: seq as u64,
+                stored_at: stored_at as u64,
+                payload: Blob::new(payload)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let oldest: i64 = conn.query_row(
+        "SELECT coalesce(min(seq), (SELECT next_seq FROM logs WHERE id=?1))
+         FROM records WHERE log_id=?1",
+        [log.0.as_slice()],
+        |row| row.get(0),
+    )?;
+    Ok(Reply::Records { records, oldest: oldest as u64 })
+}
+
+// Finds an open or closed join box that belongs to a log.
+fn join_box(
+    conn: &Connection,
+    log: &LogId,
+    join_box: &LogId,
+) -> Result<bool> {
+    let found: Option<bool> = conn
+        .query_row(
+            "SELECT open FROM join_boxes WHERE id=?1 AND log_id=?2",
+            params![join_box.0.as_slice(), log.0.as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    found.map_or_else(|| reject(Code::Unauthorized), Ok)
 }
 
 fn dispatch(
     conn: &Connection,
     operation: Operation,
-    now: u64,
-    request_id: u64,
+    limits: &Limits,
 ) -> Result<Reply> {
     match operation {
-        Operation::CreateQueue { enrollment: token } => {
-            let enrollment: [u8; 32] = record_get(conn, ENROLLMENT)?
-                .ok_or_else(|| anyhow!("enrollment is required"))?;
-            if hash(&token.0) != enrollment {
-                return reject(Code::Unauthorized);
-            }
-            let count: i64 = conn.query_row(
-                "SELECT count(*) FROM queue_queues",
-                [],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_QUEUES {
+        Operation::CheckEnrollment { enrollment } => {
+            enrolled(conn, &enrollment)?;
+            Ok(Reply::Done)
+        }
+        Operation::CreateLog {
+            enrollment,
+            read_hash,
+            write_hash,
+            manage_hash,
+            epoch,
+        } => {
+            enrolled(conn, &enrollment)?;
+            let count: i64 =
+                conn.query_row("SELECT count(*) FROM logs", [], |row| {
+                    row.get(0)
+                })?;
+            if count >= MAX_LOGS {
                 return reject(Code::Quota);
             }
-            let queue = Fixed(random_bytes()?);
-            let read = Fixed(random_bytes()?);
+            let log: LogId = Fixed(random_bytes()?);
+            let hashes: [&Hash; 3] =
+                [&read_hash, &write_hash, &manage_hash];
             conn.execute(
-                "INSERT INTO queue_queues(id,read_hash) VALUES (?1,?2)",
-                params![queue.0.as_slice(), hash(&read.0).as_slice()],
-            )?;
-            Ok(Reply::Queue { queue, read })
-        }
-        Operation::CreateGrant { queue, read, expires_at } => {
-            owner(conn, &queue, &read)?;
-            if expires_at <= now || expires_at > now + RETENTION {
-                return reject(Code::Invalid);
-            }
-            cleanup(conn, &queue, now)?;
-            let grant_id = Fixed(random_bytes()?);
-            let write = Fixed(random_bytes()?);
-            conn.execute(
-                "INSERT INTO queue_grants(
-                    id,queue_id,write_hash,expires_at)
-                 VALUES (?1,?2,?3,?4)",
+                "INSERT INTO logs(id,read_hash,write_hash,manage_hash,epoch)
+                 VALUES (?1,?2,?3,?4,?5)",
                 params![
-                    grant_id.0.as_slice(),
-                    queue.0.as_slice(),
-                    hash(&write.0).as_slice(),
-                    expires_at,
+                    log.0.as_slice(),
+                    hashes[0].0.as_slice(),
+                    hashes[1].0.as_slice(),
+                    hashes[2].0.as_slice(),
+                    epoch as i64
                 ],
             )?;
-            Ok(Reply::Grant { grant_id, write, expires_at })
+            Ok(Reply::Log { log })
         }
-        Operation::RevokeGrant { queue, read, grant_id } => {
-            owner(conn, &queue, &read)?;
-            cleanup(conn, &queue, now)?;
+        Operation::Append { log, write, record, commit_epoch } => {
+            authorize(conn, &log, &write, Access::Write)?;
+            append(conn, &log, &record, commit_epoch, limits)
+        }
+        Operation::Fetch { log, read, after, limit } => {
+            authorize(conn, &log, &read, Access::Read)?;
+            fetch(conn, &log, after, limit, limits)
+        }
+        Operation::CreateJoinBox { enrollment, log, manage } => {
+            enrolled(conn, &enrollment)?;
+            authorize(conn, &log, &manage, Access::Manage)?;
+            let id: LogId = Fixed(random_bytes()?);
+            let write: Token = Fixed(random_bytes()?);
             conn.execute(
-                "UPDATE queue_grants SET revoked=1
-                 WHERE queue_id=?1 AND id=?2",
-                params![queue.0.as_slice(), grant_id.0.as_slice()],
+                "INSERT INTO join_boxes(id,log_id,write_hash) VALUES (?1,?2,?3)",
+                params![
+                    id.0.as_slice(),
+                    log.0.as_slice(),
+                    hash(&write.0).as_slice()
+                ],
             )?;
-            Ok(Reply::Done)
+            Ok(Reply::JoinBox { join_box: id, write })
         }
-        Operation::Put { queue, write, envelope_id, payload } => {
-            writer(conn, &queue, &write, now)?;
-            store(conn, &queue, &envelope_id, &payload, now)
-        }
-        Operation::Fetch { queue, read, limit, after_position } => {
-            owner(conn, &queue, &read)?;
-            if !(1..=32).contains(&limit)
-                || after_position > i64::MAX as u64
-            {
+        Operation::PostJoin { join_box: id, write, request } => {
+            if request.data().len() > MAX_JOIN_REQUEST {
                 return reject(Code::Invalid);
             }
-            cleanup(conn, &queue, now)?;
-            fetch(conn, &queue, limit, after_position, now, request_id)
-        }
-        Operation::Ack { queue, read, envelope_id } => {
-            owner(conn, &queue, &read)?;
-            cleanup(conn, &queue, now)?;
+            let found: Option<(Vec<u8>, bool, i64)> = conn
+                .query_row(
+                    "SELECT write_hash, open, next_number FROM join_boxes
+                     WHERE id=?1",
+                    [id.0.as_slice()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((stored, open, number)) = found else {
+                return reject(Code::Unauthorized);
+            };
+            if stored != hash(&write.0) {
+                return reject(Code::Unauthorized);
+            }
+            if !open {
+                return reject(Code::Closed);
+            }
+            let cutoff = limits.now.saturating_sub(RETENTION) as i64;
             conn.execute(
-                "UPDATE queue_envelopes SET payload=NULL
-                 WHERE queue_id=?1 AND id=?2",
-                params![queue.0.as_slice(), envelope_id.0.as_slice()],
+                "DELETE FROM join_requests WHERE box_id=?1 AND stored_at<?2",
+                params![id.0.as_slice(), cutoff],
+            )?;
+            let count: i64 = conn.query_row(
+                "SELECT count(*) FROM join_requests WHERE box_id=?1",
+                [id.0.as_slice()],
+                |row| row.get(0),
+            )?;
+            if count >= MAX_JOIN_REQUESTS {
+                return reject(Code::Quota);
+            }
+            conn.execute(
+                "INSERT INTO join_requests(box_id,number,stored_at,payload)
+                 VALUES (?1,?2,?3,?4)",
+                params![
+                    id.0.as_slice(),
+                    number,
+                    limits.now as i64,
+                    request.data()
+                ],
+            )?;
+            conn.execute(
+                "UPDATE join_boxes SET next_number=next_number+1 WHERE id=?1",
+                [id.0.as_slice()],
+            )?;
+            Ok(Reply::Posted { number: number as u64 })
+        }
+        Operation::FetchJoins { log, manage, join_box: id, after } => {
+            authorize(conn, &log, &manage, Access::Manage)?;
+            join_box(conn, &log, &id)?;
+            let mut statement = conn.prepare(
+                "SELECT number, payload FROM join_requests
+                 WHERE box_id=?1 AND number>?2 ORDER BY number LIMIT ?3",
+            )?;
+            let requests = statement
+                .query_map(
+                    params![
+                        id.0.as_slice(),
+                        after as i64,
+                        MAX_FETCH as i64
+                    ],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, Vec<u8>>(1)?,
+                        ))
+                    },
+                )?
+                .map(|row| {
+                    let (number, payload) = row?;
+                    Ok(JoinEntry {
+                        number: number as u64,
+                        request: Blob::new(payload)?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Reply::Joins { requests })
+        }
+        Operation::CloseJoinBox { log, manage, join_box: id } => {
+            authorize(conn, &log, &manage, Access::Manage)?;
+            join_box(conn, &log, &id)?;
+            conn.execute(
+                "UPDATE join_boxes SET open=0 WHERE id=?1",
+                [id.0.as_slice()],
+            )?;
+            conn.execute(
+                "DELETE FROM join_requests WHERE box_id=?1",
+                [id.0.as_slice()],
             )?;
             Ok(Reply::Done)
         }
     }
-}
-
-fn store(
-    conn: &Connection,
-    queue: &QueueId,
-    id: &Token,
-    payload: &Blob,
-    now: u64,
-) -> Result<Reply> {
-    let digest = hash(payload.data());
-    let previous: Option<(u64, Vec<u8>)> = conn
-        .query_row(
-            "SELECT position,payload_hash FROM queue_envelopes
-         WHERE queue_id=?1 AND id=?2 AND expires_at>?3",
-            params![queue.0.as_slice(), id.0.as_slice(), now],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some((position, previous_hash)) = previous {
-        if previous_hash != digest {
-            return reject(Code::Conflict);
-        }
-        return Ok(Reply::Accepted { position });
-    }
-    let (count, bytes): (i64, i64) = conn.query_row(
-        "SELECT count(*),coalesce(sum(length(payload)),0)
-         FROM queue_envelopes
-         WHERE queue_id=?1 AND payload IS NOT NULL AND expires_at>?2",
-        params![queue.0.as_slice(), now],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if count >= MAX_PENDING
-        || bytes + payload.data().len() as i64 > MAX_BYTES
-    {
-        return reject(Code::Quota);
-    }
-    cleanup(conn, queue, now)?;
-    // Reusing an expired ID must work even beyond the cleanup batch.
-    conn.execute(
-        "DELETE FROM queue_envelopes
-         WHERE queue_id=?1 AND id=?2 AND expires_at<=?3",
-        params![queue.0.as_slice(), id.0.as_slice(), now],
-    )?;
-    conn.execute(
-        "INSERT INTO queue_envelopes(
-            queue_id,id,payload_hash,payload,stored_at,expires_at)
-         VALUES (?1,?2,?3,?4,?5,?6)",
-        params![
-            queue.0.as_slice(),
-            id.0.as_slice(),
-            digest.as_slice(),
-            payload.data(),
-            now,
-            now + RETENTION
-        ],
-    )?;
-    Ok(Reply::Accepted { position: conn.last_insert_rowid() as u64 })
-}
-
-fn fetch(
-    conn: &Connection,
-    queue: &QueueId,
-    limit: u32,
-    after_position: u64,
-    now: u64,
-    request_id: u64,
-) -> Result<Reply> {
-    let mut statement = conn.prepare(
-        "SELECT id,position,stored_at,payload FROM queue_envelopes
-         WHERE queue_id=?1 AND payload IS NOT NULL AND expires_at>?2
-         AND position>?3 ORDER BY position LIMIT ?4",
-    )?;
-    let mut rows = statement.query(params![
-        queue.0.as_slice(),
-        now,
-        after_position,
-        limit
-    ])?;
-    let mut entries = Vec::new();
-    let empty = Response {
-        version: 1,
-        request_id,
-        outcome: Outcome::Ok(Reply::Items { entries: vec![] }),
-    };
-    let mut size = serde_json::to_vec(&empty)?.len();
-    while let Some(row) = rows.next()? {
-        let id: Vec<u8> = row.get(0)?;
-        let bytes: Vec<u8> = row.get(3)?;
-        let entry = Entry {
-            envelope_id: Fixed(id.as_slice().try_into()?),
-            position: row.get(1)?,
-            stored_at: row.get(2)?,
-            payload: Blob::new(bytes)?,
-        };
-        let addition = serde_json::to_vec(&entry)?.len()
-            + usize::from(!entries.is_empty());
-        if size + addition >= MAX_FRAME {
-            break;
-        }
-        size += addition;
-        entries.push(entry);
-    }
-    Ok(Reply::Items { entries })
 }

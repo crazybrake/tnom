@@ -1,7 +1,8 @@
 mod common;
 
 use anyhow::{bail, Result};
-use im_core::identity::{load_identity, verification_code};
+use common::load_identity;
+use im_core::identity::verification_code;
 use im_core::vault::{record_put, Vault};
 use std::fs;
 use tempfile::tempdir;

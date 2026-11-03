@@ -1,0 +1,20 @@
+//! Groups: an identity and a server log for each chat.
+
+pub mod contact;
+pub mod extension;
+pub mod identity;
+
+pub use extension::{GroupKind, GroupState, EXTENSION_TYPE};
+pub use identity::{load_signer, new_identity, MemberId};
+
+use im_wire::{LogId, Token};
+use serde::{Deserialize, Serialize};
+
+/// The address and tokens of one server log.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogRef {
+    pub log: LogId,
+    pub read: Token,
+    pub write: Token,
+}

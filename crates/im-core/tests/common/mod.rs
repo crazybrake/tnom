@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Result};
 use im_core::{
-    identity::load_identity,
     mls::Provider,
     vault::{record_get, record_put, Vault},
 };
@@ -12,6 +11,25 @@ use rusqlite::Connection;
 use std::path::Path;
 
 pub const PASSWORD: &[u8] = b"synthetic test password";
+
+/// One signer for each test vault, as a fixture. The product makes a new
+/// signer for each chat.
+pub fn load_identity(conn: &Connection) -> Result<SignatureKeyPair> {
+    use openmls_traits::types::SignatureScheme;
+    let provider = Provider::new(conn);
+    if let Some(public) = record_get::<Vec<u8>>(conn, "test-identity")? {
+        return SignatureKeyPair::read(
+            provider.storage(),
+            &public,
+            SignatureScheme::ED25519,
+        )
+        .ok_or_else(|| anyhow!("stored signer missing"));
+    }
+    let signer = SignatureKeyPair::new(SignatureScheme::ED25519)?;
+    signer.store(provider.storage())?;
+    record_put(conn, "test-identity", &signer.to_public_vec())?;
+    Ok(signer)
+}
 pub const SUITE: Ciphersuite =
     Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 

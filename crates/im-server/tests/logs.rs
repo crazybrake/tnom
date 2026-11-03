@@ -1,0 +1,391 @@
+use anyhow::Result;
+use im_core::vault::Vault;
+use im_server::QueueService;
+use im_wire::{
+    Blob, Code, Fixed, Hash, LogId, Operation, Outcome, Record, Reply,
+    Request, Response, Token, MAX_JOIN_REQUEST,
+};
+use sha2::{Digest, Sha256};
+use std::cell::Cell;
+use tempfile::TempDir;
+
+const PASSWORD: &[u8] = b"log test password";
+const ENROLLMENT: Token = Fixed([1; 32]);
+const DAY: u64 = 24 * 60 * 60;
+
+// Each test runs in its own thread, so each test has its own clock.
+thread_local! {
+    static CLOCK: Cell<u64> = const { Cell::new(1_800_000_000) };
+}
+
+fn clock() -> u64 {
+    CLOCK.with(Cell::get)
+}
+
+fn service() -> (TempDir, QueueService) {
+    let dir = tempfile::tempdir().unwrap();
+    let vault =
+        Vault::create(&dir.path().join("profile"), PASSWORD).unwrap();
+    let mut service = QueueService::new(vault, Some(ENROLLMENT)).unwrap();
+    service.set_clock(clock);
+    (dir, service)
+}
+
+fn call(service: &mut QueueService, operation: Operation) -> Response {
+    let response =
+        service.handle(Request { version: 2, request_id: 9, operation });
+    assert_eq!(response.request_id, 9);
+    response
+}
+
+fn ok(service: &mut QueueService, operation: Operation) -> Reply {
+    match call(service, operation).outcome {
+        Outcome::Ok(reply) => reply,
+        Outcome::Error(code) => panic!("operation failed: {code:?}"),
+    }
+}
+
+fn denied(service: &mut QueueService, operation: Operation, code: Code) {
+    match call(service, operation).outcome {
+        Outcome::Error(actual) => assert_eq!(actual, code),
+        Outcome::Ok(_) => panic!("operation unexpectedly accepted"),
+    }
+}
+
+fn hash(token: &Token) -> Hash {
+    Fixed(Sha256::digest(token.0).into())
+}
+
+struct Log {
+    id: LogId,
+    read: Token,
+    write: Token,
+    manage: Token,
+}
+
+fn log(service: &mut QueueService) -> Log {
+    let read = Fixed([2; 32]);
+    let write = Fixed([3; 32]);
+    let manage = Fixed([4; 32]);
+    let reply = ok(
+        service,
+        Operation::CreateLog {
+            enrollment: ENROLLMENT,
+            read_hash: hash(&read),
+            write_hash: hash(&write),
+            manage_hash: hash(&manage),
+            epoch: 0,
+        },
+    );
+    let Reply::Log { log } = reply else { panic!("expected a log") };
+    Log { id: log, read, write, manage }
+}
+
+fn append(
+    service: &mut QueueService,
+    log: &Log,
+    bytes: Vec<u8>,
+    epoch: Option<u64>,
+) -> Response {
+    call(
+        service,
+        Operation::Append {
+            log: log.id.clone(),
+            write: log.write.clone(),
+            record: Blob::new(bytes).unwrap(),
+            commit_epoch: epoch,
+        },
+    )
+}
+
+fn fetch(
+    service: &mut QueueService,
+    log: &Log,
+    after: u64,
+    limit: u32,
+) -> (Vec<Record>, u64) {
+    let reply = ok(
+        service,
+        Operation::Fetch {
+            log: log.id.clone(),
+            read: log.read.clone(),
+            after,
+            limit,
+        },
+    );
+    let Reply::Records { records, oldest } = reply else {
+        panic!("expected records")
+    };
+    (records, oldest)
+}
+
+fn seq(response: Response) -> u64 {
+    match response.outcome {
+        Outcome::Ok(Reply::Appended { seq }) => seq,
+        other => panic!("expected an append: {other:?}"),
+    }
+}
+
+#[test]
+fn create_log_needs_enrollment() {
+    let (_dir, mut service) = service();
+    denied(
+        &mut service,
+        Operation::CreateLog {
+            enrollment: Fixed([9; 32]),
+            read_hash: Fixed([0; 32]),
+            write_hash: Fixed([0; 32]),
+            manage_hash: Fixed([0; 32]),
+            epoch: 0,
+        },
+        Code::Unauthorized,
+    );
+    let check = Operation::CheckEnrollment { enrollment: ENROLLMENT };
+    assert!(matches!(ok(&mut service, check), Reply::Done));
+    let wrong = Operation::CheckEnrollment { enrollment: Fixed([9; 32]) };
+    denied(&mut service, wrong, Code::Unauthorized);
+}
+
+#[test]
+fn append_and_fetch_keep_order_and_numbers() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    for (index, byte) in [7u8, 8, 9].into_iter().enumerate() {
+        let number = seq(append(&mut service, &log, vec![byte], None));
+        assert_eq!(number, index as u64 + 1);
+    }
+    let (records, oldest) = fetch(&mut service, &log, 0, 32);
+    let bytes: Vec<u8> =
+        records.iter().map(|r| r.payload.data()[0]).collect();
+    assert_eq!(bytes, [7, 8, 9]);
+    assert_eq!(oldest, 1);
+    let (records, _) = fetch(&mut service, &log, 1, 1);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].seq, 2);
+}
+
+#[test]
+fn wrong_tokens_are_unauthorized() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let wrong = Fixed([9; 32]);
+    let bad_write = Log { write: wrong.clone(), ..log };
+    let response = append(&mut service, &bad_write, vec![1], None);
+    assert!(matches!(
+        response.outcome,
+        Outcome::Error(Code::Unauthorized)
+    ));
+    denied(
+        &mut service,
+        Operation::Fetch {
+            log: bad_write.id.clone(),
+            read: wrong.clone(),
+            after: 0,
+            limit: 1,
+        },
+        Code::Unauthorized,
+    );
+    denied(
+        &mut service,
+        Operation::CreateJoinBox {
+            enrollment: ENROLLMENT,
+            log: bad_write.id.clone(),
+            manage: wrong,
+        },
+        Code::Unauthorized,
+    );
+}
+
+#[test]
+fn one_commit_for_each_epoch() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    assert_eq!(seq(append(&mut service, &log, vec![1], Some(0))), 1);
+    let stale = append(&mut service, &log, vec![2], Some(0));
+    assert!(matches!(stale.outcome, Outcome::Error(Code::StaleEpoch)));
+    let ahead = append(&mut service, &log, vec![2], Some(5));
+    assert!(matches!(ahead.outcome, Outcome::Error(Code::StaleEpoch)));
+    assert_eq!(seq(append(&mut service, &log, vec![3], Some(1))), 2);
+    assert_eq!(seq(append(&mut service, &log, vec![4], None)), 3);
+}
+
+#[test]
+fn records_older_than_14_days_are_removed() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    seq(append(&mut service, &log, vec![1], None));
+    CLOCK.with(|clock| clock.set(clock.get() + 14 * DAY + 1));
+    seq(append(&mut service, &log, vec![2], None));
+    let (records, oldest) = fetch(&mut service, &log, 0, 32);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].seq, 2);
+    assert_eq!(oldest, 2);
+}
+
+#[test]
+fn a_full_log_drops_the_oldest_records() {
+    let (_dir, mut service) = service();
+    service.set_log_limit(10);
+    let log = log(&mut service);
+    for byte in 0..4u8 {
+        seq(append(&mut service, &log, vec![byte; 4], None));
+    }
+    let (records, oldest) = fetch(&mut service, &log, 0, 32);
+    let numbers: Vec<u64> = records.iter().map(|r| r.seq).collect();
+    assert_eq!(numbers, [3, 4]);
+    assert_eq!(oldest, 3);
+}
+
+fn join_box(service: &mut QueueService, log: &Log) -> (LogId, Token) {
+    let reply = ok(
+        service,
+        Operation::CreateJoinBox {
+            enrollment: ENROLLMENT,
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+        },
+    );
+    let Reply::JoinBox { join_box, write } = reply else {
+        panic!("expected a join box")
+    };
+    (join_box, write)
+}
+
+fn post(
+    service: &mut QueueService,
+    join_box: &LogId,
+    write: &Token,
+    bytes: Vec<u8>,
+) -> Outcome {
+    call(
+        service,
+        Operation::PostJoin {
+            join_box: join_box.clone(),
+            write: write.clone(),
+            request: Blob::new(bytes).unwrap(),
+        },
+    )
+    .outcome
+}
+
+#[test]
+fn join_box_accepts_requests_until_closed() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let posted = post(&mut service, &join_box, &write, vec![1]);
+    assert!(matches!(posted, Outcome::Ok(Reply::Posted { number: 1 })));
+    let reply = ok(
+        &mut service,
+        Operation::FetchJoins {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box: join_box.clone(),
+            after: 0,
+        },
+    );
+    let Reply::Joins { requests } = reply else {
+        panic!("expected joins")
+    };
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].request.data(), [1]);
+    ok(
+        &mut service,
+        Operation::CloseJoinBox {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box: join_box.clone(),
+        },
+    );
+    let closed = post(&mut service, &join_box, &write, vec![2]);
+    assert!(matches!(closed, Outcome::Error(Code::Closed)));
+}
+
+#[test]
+fn join_box_limits() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let large = post(
+        &mut service,
+        &join_box,
+        &write,
+        vec![0; MAX_JOIN_REQUEST + 1],
+    );
+    assert!(matches!(large, Outcome::Error(Code::Invalid)));
+    for _ in 0..64 {
+        let posted = post(&mut service, &join_box, &write, vec![1]);
+        assert!(matches!(posted, Outcome::Ok(_)));
+    }
+    let full = post(&mut service, &join_box, &write, vec![1]);
+    assert!(matches!(full, Outcome::Error(Code::Quota)));
+    let wrong = post(&mut service, &join_box, &Fixed([9; 32]), vec![1]);
+    assert!(matches!(wrong, Outcome::Error(Code::Unauthorized)));
+}
+
+#[test]
+fn fetch_joins_needs_the_manage_token_of_its_log() {
+    let (_dir, mut service) = service();
+    let first = log(&mut service);
+    let second = log(&mut service);
+    let (join_box, _) = join_box(&mut service, &first);
+    denied(
+        &mut service,
+        Operation::FetchJoins {
+            log: second.id.clone(),
+            manage: second.manage.clone(),
+            join_box,
+            after: 0,
+        },
+        Code::Unauthorized,
+    );
+}
+
+#[test]
+fn tokens_are_stored_only_as_hashes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("profile");
+    let mut service = QueueService::new(
+        Vault::create(&path, PASSWORD)?,
+        Some(ENROLLMENT),
+    )?;
+    let log = log(&mut service);
+    let (_, box_write) = join_box(&mut service, &log);
+    drop(service);
+    let mut vault = Vault::open(&path, PASSWORD)?;
+    let tokens = [log.read, log.write, log.manage, box_write, ENROLLMENT];
+    vault.transaction(|conn| {
+        let mut tables = conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table'",
+        )?;
+        let names: Vec<String> = tables
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for name in names {
+            let mut rows =
+                conn.prepare(&format!("SELECT * FROM {name}"))?;
+            let width = rows.column_count();
+            let mut found = rows.query([])?;
+            while let Some(row) = found.next()? {
+                for column in 0..width {
+                    if let Ok(bytes) = row.get::<_, Vec<u8>>(column) {
+                        for token in &tokens {
+                            assert!(bytes
+                                .windows(32)
+                                .all(|part| part != token.0));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn version_one_requests_are_invalid() {
+    let text = br#"{"version":1,"request_id":1,"operation":
+        {"op":"check_enrollment","enrollment":
+        "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}}"#;
+    assert!(serde_json::from_slice::<Request>(text).is_err());
+}

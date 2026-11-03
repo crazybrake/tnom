@@ -4,12 +4,13 @@ use std::io::{Cursor, Read};
 
 fn request() -> Request {
     Request {
-        version: 1,
+        version: 2,
         request_id: 7,
-        operation: Operation::Ack {
-            queue: Fixed([1; 16]),
+        operation: Operation::Fetch {
+            log: Fixed([1; 32]),
             read: Fixed([2; 32]),
-            envelope_id: Fixed([3; 32]),
+            after: 3,
+            limit: 4,
         },
     }
 }
@@ -22,7 +23,7 @@ fn a_framed_request_roundtrip_preserves_id_and_operation() -> Result<()> {
     assert_eq!(declared as usize, bytes.len() - 4);
     let decoded: Request = read_frame(&mut Cursor::new(bytes))?;
     assert_eq!(decoded.request_id, 7);
-    assert!(matches!(decoded.operation, Operation::Ack { .. }));
+    assert!(matches!(decoded.operation, Operation::Fetch { .. }));
     Ok(())
 }
 
@@ -53,7 +54,7 @@ fn strict_request_schema_rejects_duplicate_and_unknown_fields(
 ) -> Result<()> {
     let valid = serde_json::to_vec(&request())?;
     assert!(parse_json(&valid).is_ok());
-    let mut duplicate = b"{\"version\":1,".to_vec();
+    let mut duplicate = b"{\"version\":2,".to_vec();
     duplicate.extend_from_slice(&valid[1..]);
     assert!(parse_json(&duplicate).is_err());
     let mut unknown = b"{\"unexpected\":0,".to_vec();
@@ -83,4 +84,125 @@ fn ciphertext_limits_apply_before_allocating_decoded_data() {
 fn private_credentials_are_redacted_from_debug_output() {
     let debug = format!("{:?}", request());
     assert!(!debug.contains(&Fixed([2; 32]).encode()));
+}
+
+fn token(byte: u8) -> Token {
+    Fixed([byte; 32])
+}
+
+fn operations() -> Vec<Operation> {
+    let blob = || Blob::new(vec![9; 40]).unwrap();
+    vec![
+        Operation::CheckEnrollment { enrollment: token(1) },
+        Operation::CreateLog {
+            enrollment: token(1),
+            read_hash: token(2),
+            write_hash: token(3),
+            manage_hash: token(4),
+            epoch: 0,
+        },
+        Operation::Append {
+            log: token(5),
+            write: token(6),
+            record: blob(),
+            commit_epoch: Some(3),
+        },
+        Operation::Fetch {
+            log: token(5),
+            read: token(7),
+            after: 1,
+            limit: 2,
+        },
+        Operation::CreateJoinBox {
+            enrollment: token(1),
+            log: token(5),
+            manage: token(8),
+        },
+        Operation::PostJoin {
+            join_box: token(9),
+            write: token(10),
+            request: blob(),
+        },
+        Operation::FetchJoins {
+            log: token(5),
+            manage: token(8),
+            join_box: token(9),
+            after: 0,
+        },
+        Operation::CloseJoinBox {
+            log: token(5),
+            manage: token(8),
+            join_box: token(9),
+        },
+    ]
+}
+
+#[test]
+fn each_operation_round_trips_exactly() -> Result<()> {
+    for operation in operations() {
+        let kind = operation.kind();
+        let request = Request { version: 2, request_id: 1, operation };
+        let text = serde_json::to_vec(&request)?;
+        let decoded: Request = serde_json::from_slice(&text)?;
+        assert_eq!(decoded.operation.kind(), kind);
+        assert_eq!(serde_json::to_vec(&decoded)?, text);
+    }
+    Ok(())
+}
+
+#[test]
+fn version_two_is_required() -> Result<()> {
+    let mut request = serde_json::to_value(request())?;
+    assert!(serde_json::from_value::<Request>(request.clone()).is_ok());
+    request["version"] = 1.into();
+    assert!(serde_json::from_value::<Request>(request).is_err());
+    Ok(())
+}
+
+#[test]
+fn unknown_fields_and_old_operations_are_rejected() -> Result<()> {
+    let mut request = serde_json::to_value(request())?;
+    request["operation"]["extra"] = 1.into();
+    assert!(serde_json::from_value::<Request>(request.clone()).is_err());
+    request["operation"] = serde_json::json!({"op": "put"});
+    assert!(serde_json::from_value::<Request>(request).is_err());
+    Ok(())
+}
+
+#[test]
+fn each_reply_round_trips() -> Result<()> {
+    let replies = vec![
+        Reply::Done,
+        Reply::Log { log: token(1) },
+        Reply::Appended { seq: 4 },
+        Reply::Records {
+            records: vec![Record {
+                seq: 1,
+                stored_at: 2,
+                payload: Blob::new(vec![1, 2])?,
+            }],
+            oldest: 1,
+        },
+        Reply::JoinBox { join_box: token(2), write: token(3) },
+        Reply::Posted { number: 5 },
+        Reply::Joins {
+            requests: vec![JoinEntry {
+                number: 1,
+                request: Blob::new(vec![3])?,
+            }],
+        },
+    ];
+    for reply in replies {
+        let response = Response {
+            version: 2,
+            request_id: 1,
+            outcome: Outcome::Ok(reply),
+        };
+        let text = serde_json::to_vec(&response)?;
+        let decoded: Response = serde_json::from_slice(&text)?;
+        assert_eq!(serde_json::to_vec(&decoded)?, text);
+    }
+    let stale = Outcome::Error(Code::StaleEpoch);
+    assert!(serde_json::to_string(&stale)?.contains("stale_epoch"));
+    Ok(())
 }

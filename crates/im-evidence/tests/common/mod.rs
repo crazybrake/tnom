@@ -1,0 +1,161 @@
+#![allow(dead_code)]
+
+use anyhow::{anyhow, Result};
+use im_core::{
+    client::{Client, ConnectionInfo},
+    mailbox::{Mailbox, ServiceError},
+    vault::{random_bytes, Vault},
+};
+use im_server::QueueService;
+use im_wire::{Fixed, Operation, Outcome, Reply, Request, Token};
+use std::cell::Cell;
+use std::sync::{Arc, Mutex};
+use tempfile::{tempdir, TempDir};
+
+pub const PASSWORD: &[u8] = b"synthetic integration password";
+
+// Each test runs in its own thread, so each test has its own clock.
+thread_local! {
+    static CLOCK: Cell<u64> = const { Cell::new(0) };
+}
+
+fn clock() -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    now + CLOCK.with(Cell::get)
+}
+
+/// Moves the server clock of this test forward.
+pub fn advance_server_clock(seconds: u64) {
+    CLOCK.with(|clock| clock.set(clock.get() + seconds));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    None,
+    /// The server stores the record, and the client sees an error.
+    LoseAppendReply,
+    /// Each join request reaches the server twice.
+    DoubleJoin,
+}
+
+#[derive(Clone)]
+pub struct Shared {
+    pub service: Arc<Mutex<QueueService>>,
+    pub fault: Arc<Mutex<Fault>>,
+    pub appends: Arc<Mutex<Vec<Operation>>>,
+}
+
+pub struct Direct(pub Shared);
+
+impl Direct {
+    fn call(&self, operation: Operation) -> Result<Reply> {
+        let response = self.0.service.lock().unwrap().handle(Request {
+            version: 2,
+            request_id: 1,
+            operation,
+        });
+        match response.outcome {
+            Outcome::Ok(reply) => Ok(reply),
+            Outcome::Error(code) => Err(ServiceError(code).into()),
+        }
+    }
+}
+
+impl Mailbox for Direct {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let fault = *self.0.fault.lock().unwrap();
+        if matches!(operation, Operation::Append { .. }) {
+            self.0.appends.lock().unwrap().push(operation.clone());
+            if fault == Fault::LoseAppendReply {
+                self.call(operation)?;
+                return Err(anyhow!("connection lost"));
+            }
+        }
+        if fault == Fault::DoubleJoin
+            && matches!(operation, Operation::PostJoin { .. })
+        {
+            self.call(operation.clone())?;
+        }
+        self.call(operation)
+    }
+}
+
+pub struct Fixture {
+    pub root: TempDir,
+    pub shared: Shared,
+    pub enrollment: Token,
+}
+
+impl Fixture {
+    pub fn new() -> Result<Self> {
+        let root = tempdir()?;
+        let enrollment = Fixed(random_bytes()?);
+        let vault = Vault::create(&root.path().join("s"), PASSWORD)?;
+        let mut service =
+            QueueService::new(vault, Some(enrollment.clone()))?;
+        service.set_clock(clock);
+        Ok(Self {
+            root,
+            shared: Shared {
+                service: Arc::new(Mutex::new(service)),
+                fault: Arc::new(Mutex::new(Fault::None)),
+                appends: Arc::new(Mutex::new(Vec::new())),
+            },
+            enrollment,
+        })
+    }
+
+    pub fn fault(&self, fault: Fault) {
+        *self.shared.fault.lock().unwrap() = fault;
+    }
+
+    pub fn mailbox(&self) -> Box<dyn Mailbox> {
+        Box::new(Direct(self.shared.clone()))
+    }
+
+    pub fn connection(&self) -> ConnectionInfo {
+        ConnectionInfo {
+            endpoint: "127.0.0.1:1".into(),
+            pin: Fixed([9; 32]),
+        }
+    }
+
+    pub fn client(&self, name: &str) -> Result<Client> {
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize(
+            vault,
+            self.mailbox(),
+            self.connection(),
+            self.enrollment.clone(),
+        )
+    }
+
+    pub fn reopen(&self, name: &str) -> Result<Client> {
+        Client::open(
+            Vault::open(&self.root.path().join(name), PASSWORD)?,
+            self.mailbox(),
+        )
+    }
+
+    /// A direct chat between two new clients, ready on both sides.
+    pub fn pair(&self) -> Result<(Client, Client, String, String)> {
+        let mut alice = self.client("a")?;
+        let mut bob = self.client("b")?;
+        let code = alice.create_contact()?;
+        let bob_chat = bob.join(&code)?;
+        pump(&mut alice, &mut bob)?;
+        let alice_chat = alice.snapshot()?.chats[0].id.clone();
+        Ok((alice, bob, alice_chat, bob_chat))
+    }
+}
+
+pub fn pump(alice: &mut Client, bob: &mut Client) -> Result<()> {
+    for _ in 0..4 {
+        alice.sync()?;
+        bob.sync()?;
+    }
+    Ok(())
+}

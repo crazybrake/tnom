@@ -1,4 +1,4 @@
-# first-chat storage contract
+# storage contract
 
 ## status
 
@@ -70,22 +70,20 @@ transaction.
 
 application tables, all inside the encrypted database, represent:
 
-- profile identity: the stable public key and its stored signer reference.
-  the private signer uses the provider's encrypted key storage.
-- service settings: endpoint, pinned certificate, enrollment state,
-  queue ID, and the private read/manage capability.
-- invitations: invitation ID, KeyPackage reference, write grant, expiry,
-  setup state, accepted setup ID, and accepted payload hash.
-- contacts and chats: pinned peer keys, queue write credentials, group ID,
-  setup status, creator identity, and current blocked reason if any.
+- service settings: endpoint, pinned certificate, and the enrollment
+  token.
+- chats: a local chat ID, the MLS group ID, the own signature key of this
+  chat, the peer and creator keys, the log ID with its read and write
+  tokens, the manage token of a creator, the cursor, the numbers of own
+  records, and the stage: creating, joining, ready, or closed.
+- a creating chat also holds its join box, join secret, expiry, request
+  cursor, and a pending add with its commit, welcome, and reply log.
+- signers: the private key of each chat in the encrypted MLS key storage.
 - verification: exact local and remote key snapshots, code format
   version, local comparison result, and time.
 - history and drafts: authenticated message ID, group, peer, text,
   direction, timestamp, and delivery state; drafts are encrypted here.
-- outbox: immutable envelope ID and ciphertext, destination, message or
-  setup relation, submission state, and retry schedule.
-- inbox: envelope hash, processing or pending status, authenticated
-  message ID if known, durable ACK intent, and bounded rejection reason.
+- outbox: the chat ID, the sealed record, and its purpose.
 
 use a unique authenticated message ID within each group for visible
 history. a duplicate envelope must not create another record or repeat
@@ -95,17 +93,14 @@ authenticated identity.
 ## server records
 
 the encrypted server store contains its TLS private key and certificate,
-enrollment hash and limits, queues and read-capability hashes, grant IDs,
-write-capability hashes, expiry, pending envelope bytes, and tombstones.
+the enrollment hash, logs with the hashes of their read, write, and
+manage tokens, the epoch and next number of each log, records with their
+time, join boxes with the hash of their write token, and join requests.
 
-capability checks happen before mutable queue operations. failed checks
-must not reveal another queue's existence or contents. enrollment cannot
-fetch a queue, acknowledge it, or create grants for it.
-
-perform put and tombstone changes in one server transaction before
-acceptance. ACK removes pending data while retaining the payload hash
-until its original expiry. cleanup is bounded and cannot remove a newer
-entry because a reused ID carried different bytes.
+token checks happen before each change. a failed check does not show if
+another log or box exists. records leave after 14 days, and the oldest
+records leave when a log is above 64 MiB. closing a box removes its open
+requests.
 
 unlock the server profile through a masked operator prompt. the initial
 TLS key is generated locally and never exported as a plaintext PEM file.

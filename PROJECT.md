@@ -63,13 +63,13 @@ addresses, connection times, queue accesses, and traffic patterns.
     persist neither the password nor the unwrapped database key. do not
     depend on Apple Keychain for key storage. exact algorithms, recovery,
     and system-level persistence requirements still need review.
-13. **identity scope:** use one stable client-generated identity per user
-    for the first version. it is distinct from a server account, queue ID,
-    or transport endpoint; pairwise identities are outside this version.
-14. **inbound queue:** use one incoming queue per client for all direct and
-    group chats. keep read and write permissions separate. accept that the
-    server can correlate traffic addressed to the same queue; the queue
-    identifier is distinct from the user's permanent identity.
+13. **identity scope:** each chat has its own identity for each member.
+    no identity is shared between chats. see ADR 0004, which replaces the
+    earlier rule of one identity for each user.
+14. **chat logs:** each chat has its own log on the server, with separate
+    read, write, and manage tokens. the server sees one network address
+    for the logs of one client. see ADR 0004, which replaces the earlier
+    rule of one incoming queue for each client.
 15. **contact consent:** creating and sharing a one-time invitation gives
     consent to establish a contact. the other user selects a new chat and
     imports the invitation. no second approval is required. possession of

@@ -1,19 +1,19 @@
 # im
 
 a Rust proof of concept for a private messenger. the first target is a
-slash-command terminal client for macOS and Linux, with a separate queue
+slash-command terminal client for macOS and Linux, with a separate log
 server. native graphical clients for macOS and iPhone come later. Tor
 transport is a later step.
 
 the first version uses one permanent identity per client profile.
-contacts exchange one-time invitations through another channel. direct
+contacts exchange one-time codes through another channel. direct
 chats use two-member MLS groups. clients compare a shared identity code
 through an independent trusted channel before marking a peer verified.
 
 ## current status
 
 this project is under development. the design has owner approval.
-encrypted storage, real MLS persistence, the queue service, and pinned
+encrypted storage, real MLS persistence, the log service, and pinned
 TLS have executable tests and recorded evidence.
 
 the terminal client supports slash commands, invitations, bidirectional
@@ -33,7 +33,7 @@ this PoC is not ready for production use.
 | `im-cli` | common options, logs, exit codes, and password input |
 | `im-wire` | bounded frames, requests, replies, and capability types |
 | `im-net` | TCP and pinned TLS mailbox adapter |
-| `im-server` | encrypted queue service and the `imd` executable |
+| `im-server` | encrypted log service and the `imd` executable |
 | `im-tui` | terminal view and the `im` executable |
 | `im-evidence` | integration tests across components |
 
@@ -180,7 +180,7 @@ personal name.
 
 ### start a chat
 
-1. the first person runs `/invite`, presses `y` to copy the one-time code,
+1. the first person runs `/contact`, presses `y` to copy the one-time code,
    and gives it to the other person through another channel.
 2. the other person runs `/join CODE`.
 3. each person runs `/verify` and compares the code through an independent
@@ -194,7 +194,7 @@ personal name.
 | `/help [CMD]` | show all commands or one command |
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
-| `/invite` | create an invitation |
+| `/contact` | create a code for a new direct chat |
 | `/join CODE` | accept an invitation |
 | `/verify` | compare and confirm the identity code |
 | `/rename NAME` | set the local chat name |
@@ -299,13 +299,16 @@ reach disk in plaintext. the foundation tests scan real profile files
 and exercise process crashes. they do not prove protection against all
 OS dumps, terminal recordings, hibernation, or hostile profile rollback.
 
-the current resource limits include 128 chats, 256 issued invitations,
-1000 unsubmitted outbox entries, and a 16 MiB serialized client record.
-invitations expire after 24 hours. write grants and service retention are
-limited to seven days; grant renewal is not implemented. a rejected or
-expired grant cannot produce a peer-received delivery state.
+each chat has its own identity and its own log on the server, so members
+of one chat cannot recognize a person in another chat. the server can see
+that one network address reads several logs. profiles and codes of the
+earlier format do not open.
 
-the service can observe queue traffic and standard MLS header metadata.
+the current resource limits include 128 chats and 1000 waiting outgoing
+records. a contact code lives 24 hours. the server keeps records for 14
+days and at most 64 MiB for each log.
+
+the service can observe log traffic and standard MLS header metadata.
 peer-code comparison checks identity binding; it is not a guarantee that
 no interception or endpoint compromise has occurred. see the threat model
 and evidence reports for the exact scope.
@@ -327,6 +330,8 @@ repository instructions for checks and commit messages.
 - [approved first-chat design][design]
 - [console interface design][console]
 - [terminal library decision](docs/adr/0003-terminal-library.md)
+- [identity and log for each chat][adr4]
+- [groups design][groups]
 - [console interface evidence](docs/evidence/04-console-ui.md)
 - [implementation plan][plan]
 - [protocol](docs/protocol.md)
@@ -351,6 +356,8 @@ repository instructions for checks and commit messages.
 [design]: docs/superpowers/specs/2026-10-30-first-chat-design.md
 [plan]: docs/superpowers/plans/2026-10-30-first-chat.md
 [console]: docs/superpowers/specs/2026-10-31-console-ui-design.md
+[groups]: docs/superpowers/specs/2026-11-03-groups-design.md
+[adr4]: docs/adr/0004-identity-and-log-for-each-chat.md
 [OpenMLS]: https://openmls.tech/
 [SQLCipher]: https://www.zetetic.net/sqlcipher/
 [rusqlite]: https://github.com/rusqlite/rusqlite

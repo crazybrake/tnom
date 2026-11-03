@@ -55,8 +55,9 @@ and sender authenticity in that case.
 
 - attack: someone forwards or steals an unused invitation and uses it
   before the intended recipient.
-- control: signed bounded invitations, durable one-time consumption,
-  separate write grants, expiry, and independent peer verification.
+- control: a contact code with a join secret and expiry, a join box that
+  closes after the first valid request, and independent peer
+  verification.
 - limit: possession before first use can let a different person establish
   a contact. invitation possession alone must not produce verified status.
 - evidence: `completed_invitation_rejects_second_identity`,
@@ -157,6 +158,10 @@ and sender authenticity in that case.
 
 ### i3: exposed metadata or forwarded plaintext
 
+- accepted exposure: the server sees one network address for the logs of
+  one client and can guess that they have one reader. members of a chat
+  cannot see this. Tor will close it later. see ADR 0004.
+
 - accepted exposure: `y` in the invitation panel gives the code to a system
   clipboard program from `PATH`, or to the terminal with OSC 52. the
   clipboard is outside this model. only this explicit key copies a code,
@@ -199,15 +204,15 @@ and sender authenticity in that case.
 
 ## permission escalation threats
 
-### e1: a writer reads, manages, or deletes a queue
+### e1: a writer reads or manages a log
 
-- attack: a write grant is reused for fetch, ACK, revocation, or access
-  to another queue.
-- control: separate read/manage rights from scoped revocable write
-  grants. enrollment may create queues, but not read existing queues.
-- evidence: `writer_cannot_fetch_or_ack`,
-  `grant_is_bound_to_queue`, and `enrollment_cannot_read_queue` against
-  the real TLS service, with durable state checked after rejection.
+- attack: a write token is used to read a log, to read join requests, or
+  to close a join box.
+- control: separate read, write, and manage tokens for each log, stored
+  as hashes. the enrollment token creates logs but cannot read one.
+- evidence: `wrong_tokens_are_unauthorized`,
+  `fetch_joins_needs_the_manage_token_of_its_log`, and
+  `tokens_are_stored_only_as_hashes`.
 
 ### e2: unauthorized group control
 

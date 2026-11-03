@@ -71,8 +71,8 @@ has the same table of roles and rights.
 
 ### member identity
 
-- each member has a signature key and a `BasicCredential` with a random
-  32-byte value that exist only in this group.
+- each member has a signature key that exists only in this group. the
+  `BasicCredential` holds that key, so the key is the member identifier.
 - the key is the only identifier of a member. a name is only a label for
   people, and no name comes from the key.
 - the own client gives each other member a random local name when it
@@ -144,7 +144,7 @@ names, or roles.
 
 | operation | access | result |
 | --- | --- | --- |
-| `CreateLog` | none; rate limited | log ID; takes token hashes |
+| `CreateLog` | enrollment token | log ID; takes token hashes |
 | `Append` | write token | sequence number, or `StaleEpoch` |
 | `Fetch` | read token | records after a number; oldest number |
 | `RotateTokens` | manage token | new token hashes |

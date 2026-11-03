@@ -141,16 +141,20 @@ impl AppState {
         self.new_chats.contains(id)
     }
 
-    // Notes each chat that appears after the first snapshot.
+    // Notes each chat that becomes ready after the first snapshot. A chat
+    // from an own contact code appears early, so readiness is the event.
     fn note_new_chats(&mut self, snapshot: &Snapshot) {
+        let ready = snapshot
+            .chats
+            .iter()
+            .filter(|chat| chat.setup == Setup::Ready);
         let Some(known) = self.known_chats.as_mut() else {
-            self.known_chats = Some(
-                snapshot.chats.iter().map(|c| c.id.clone()).collect(),
-            );
+            self.known_chats =
+                Some(ready.map(|chat| chat.id.clone()).collect());
             return;
         };
         let mut arrived = None;
-        for chat in &snapshot.chats {
+        for chat in ready {
             if known.insert(chat.id.clone()) {
                 self.new_chats.insert(chat.id.clone());
                 arrived = Some(clean_text(&chat.label));

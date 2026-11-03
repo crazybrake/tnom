@@ -565,3 +565,23 @@ fn a_sync_problem_does_not_unlock_a_pending_send() {
     state.apply(Event::Failed(false, "Action failed"));
     assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
 }
+
+#[test]
+fn a_pending_chat_is_marked_when_it_becomes_ready() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut waiting = chat("b", "new chat");
+    waiting.setup = Setup::Pending;
+    state.notice = None;
+    state.apply(Event::Invitation(
+        secret("im:code"),
+        snapshot(vec![chat("a", "ann"), waiting]),
+    ));
+    assert!(!state.is_new("b"));
+    assert!(!notice(&state).contains("New chat"));
+    state.apply(Event::Update(
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+        true,
+    ));
+    assert!(state.is_new("b"));
+    assert!(notice(&state).contains("bob"));
+}

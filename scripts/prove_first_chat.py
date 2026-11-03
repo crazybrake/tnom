@@ -34,23 +34,19 @@ class Failed(Exception):
 
 
 def complete_invitation(text):
-    if len(text) > 65536 or not re.fullmatch(r"im1:[A-Za-z0-9_-]+", text):
+    if len(text) > 4096 or not re.fullmatch(r"im:[A-Za-z0-9_-]+", text):
         return False
-    value = text[4:]
+    value = text[3:]
     try:
         data = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
     except ValueError:
         return False
     if base64.urlsafe_b64encode(data).decode().rstrip("=") != value:
         return False
-    if len(data) < 238 or data[:8] != b"IMINV001":
+    if len(data) < 147 or data[:8] != b"IMCON001":
         return False
-    endpoint = int.from_bytes(data[88:90], "big")
-    offset = 170 + endpoint
-    if endpoint > 1024 or offset + 4 > len(data):
-        return False
-    package = int.from_bytes(data[offset:offset + 4], "big")
-    return package <= 16384 and len(data) == offset + 4 + package + 64
+    endpoint = int.from_bytes(data[144:146], "big")
+    return 0 < endpoint <= 1024 and len(data) == 146 + endpoint
 
 
 def projection_screen(pyte):
@@ -526,7 +522,7 @@ class Proof:
 
     def invitation(self):
         actor = self.alice
-        self.send(actor, "/invite\r")
+        self.send(actor, "/contact\r")
         self.wait("invitation_view", lambda: "y copy" in actor.text())
         self.wait("invitation_painted", lambda: (
             self.code_rows(actor) and actor.painted()))

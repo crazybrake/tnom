@@ -2,8 +2,8 @@ use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
     Blob, Code, Fixed, Hash, JoinEntry, LogId, Operation, Outcome, Record,
-    Reply, Request, Response, Token, MAX_FETCH, MAX_JOIN_REQUEST,
-    PROTOCOL_VERSION,
+    Reply, Request, Response, Token, MAX_FETCH, MAX_FRAME,
+    MAX_JOIN_REQUEST, PROTOCOL_VERSION,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -16,12 +16,19 @@ const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
 const LOG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_JOIN_REQUESTS: i64 = 64;
+const MAX_JOIN_BOXES: i64 = 16;
+const TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const IDLE_LOG: u64 = 4 * RETENTION;
+// Room for the JSON around the entries of one reply.
+const REPLY_OVERHEAD: usize = 1024;
+const ENTRY_OVERHEAD: usize = 96;
 const ENROLLMENT: &str = "server.enrollment.hash";
 
 pub struct QueueService {
     vault: Vault,
     clock: fn() -> u64,
     log_limit: u64,
+    total_limit: u64,
 }
 
 #[derive(Debug)]
@@ -52,6 +59,12 @@ fn system_time() -> u64 {
 struct Limits {
     now: u64,
     log_bytes: u64,
+    total_bytes: u64,
+}
+
+// The size of a binary field in a frame, as base64 with its entry fields.
+fn encoded_size(bytes: usize) -> usize {
+    bytes.div_ceil(3) * 4 + ENTRY_OVERHEAD
 }
 
 impl QueueService {
@@ -68,7 +81,8 @@ impl QueueService {
                         write_hash BLOB NOT NULL,
                         manage_hash BLOB NOT NULL,
                         epoch INTEGER NOT NULL,
-                        next_seq INTEGER NOT NULL DEFAULT 1
+                        next_seq INTEGER NOT NULL DEFAULT 1,
+                        touched INTEGER NOT NULL DEFAULT 0
                     );
                     CREATE TABLE IF NOT EXISTS records (
                         log_id BLOB NOT NULL,
@@ -102,7 +116,12 @@ impl QueueService {
                 }
             })
             .map_err(|_| anyhow!("log initialization failed"))?;
-        Ok(Self { vault, clock: system_time, log_limit: LOG_BYTES })
+        Ok(Self {
+            vault,
+            clock: system_time,
+            log_limit: LOG_BYTES,
+            total_limit: TOTAL_BYTES,
+        })
     }
 
     /// Replaces the clock. Only tests call this.
@@ -115,12 +134,20 @@ impl QueueService {
         self.log_limit = bytes;
     }
 
+    /// Replaces the size limit of all records. Only tests call this.
+    pub fn set_total_limit(&mut self, bytes: u64) {
+        self.total_limit = bytes;
+    }
+
     pub fn handle(&mut self, request: Request) -> Response {
         let Request { version, request_id, operation } = request;
         let kind = operation.kind();
         let started = std::time::Instant::now();
-        let limits =
-            Limits { now: (self.clock)(), log_bytes: self.log_limit };
+        let limits = Limits {
+            now: (self.clock)(),
+            log_bytes: self.log_limit,
+            total_bytes: self.total_limit,
+        };
         let outcome = if version != PROTOCOL_VERSION {
             Outcome::Error(Code::Invalid)
         } else {
@@ -192,6 +219,31 @@ fn authorize(
     }
 }
 
+fn touch(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
+    conn.execute(
+        "UPDATE logs SET touched=?2 WHERE id=?1",
+        params![log.0.as_slice(), limits.now as i64],
+    )?;
+    Ok(())
+}
+
+// Removes logs that nobody used for eight weeks, with their records and
+// join boxes. Their messages are already past retention.
+fn remove_idle_logs(conn: &Connection, limits: &Limits) -> Result<()> {
+    let cutoff = limits.now.saturating_sub(IDLE_LOG) as i64;
+    conn.execute_batch(&format!(
+        "DELETE FROM records WHERE log_id IN
+            (SELECT id FROM logs WHERE touched<{cutoff});
+         DELETE FROM join_requests WHERE box_id IN
+            (SELECT b.id FROM join_boxes b JOIN logs l ON b.log_id=l.id
+             WHERE l.touched<{cutoff});
+         DELETE FROM join_boxes WHERE log_id IN
+            (SELECT id FROM logs WHERE touched<{cutoff});
+         DELETE FROM logs WHERE touched<{cutoff};"
+    ))?;
+    Ok(())
+}
+
 // Removes records past retention, then the oldest records over the size
 // limit of the log.
 fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
@@ -230,6 +282,14 @@ fn append(
         [log.0.as_slice()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let total: i64 = conn.query_row(
+        "SELECT coalesce(sum(length(payload)),0) FROM records",
+        [],
+        |row| row.get(0),
+    )?;
+    if total as u64 + record.data().len() as u64 > limits.total_bytes {
+        return reject(Code::Quota);
+    }
     if let Some(commit) = commit_epoch {
         if commit != epoch as u64 {
             return reject(Code::StaleEpoch);
@@ -261,6 +321,7 @@ fn fetch(
 ) -> Result<Reply> {
     trim(conn, log, limits)?;
     let limit = limit.clamp(1, MAX_FETCH);
+    let mut budget = MAX_FRAME - REPLY_OVERHEAD;
     let mut statement = conn.prepare(
         "SELECT seq, stored_at, payload FROM records
          WHERE log_id=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
@@ -276,15 +337,23 @@ fn fetch(
                 ))
             },
         )?
-        .map(|row| {
-            let (seq, stored_at, payload) = row?;
-            Ok(Record {
-                seq: seq as u64,
-                stored_at: stored_at as u64,
-                payload: Blob::new(payload)?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // A reply must fit in one frame, or the client could never read past
+    // a large record.
+    let mut kept = Vec::new();
+    for (seq, stored_at, payload) in records {
+        let size = encoded_size(payload.len());
+        if size > budget && !kept.is_empty() {
+            break;
+        }
+        budget = budget.saturating_sub(size);
+        kept.push(Record {
+            seq: seq as u64,
+            stored_at: stored_at as u64,
+            payload: Blob::new(payload)?,
+        });
+    }
+    let records = kept;
     let oldest: i64 = conn.query_row(
         "SELECT coalesce(min(seq), (SELECT next_seq FROM logs WHERE id=?1))
          FROM records WHERE log_id=?1",
@@ -328,6 +397,7 @@ fn dispatch(
             epoch,
         } => {
             enrolled(conn, &enrollment)?;
+            remove_idle_logs(conn, limits)?;
             let count: i64 =
                 conn.query_row("SELECT count(*) FROM logs", [], |row| {
                     row.get(0)
@@ -339,29 +409,40 @@ fn dispatch(
             let hashes: [&Hash; 3] =
                 [&read_hash, &write_hash, &manage_hash];
             conn.execute(
-                "INSERT INTO logs(id,read_hash,write_hash,manage_hash,epoch)
-                 VALUES (?1,?2,?3,?4,?5)",
+                "INSERT INTO logs(id,read_hash,write_hash,manage_hash,epoch,
+                 touched) VALUES (?1,?2,?3,?4,?5,?6)",
                 params![
                     log.0.as_slice(),
                     hashes[0].0.as_slice(),
                     hashes[1].0.as_slice(),
                     hashes[2].0.as_slice(),
-                    epoch as i64
+                    epoch as i64,
+                    limits.now as i64
                 ],
             )?;
             Ok(Reply::Log { log })
         }
         Operation::Append { log, write, record, commit_epoch } => {
             authorize(conn, &log, &write, Access::Write)?;
+            touch(conn, &log, limits)?;
             append(conn, &log, &record, commit_epoch, limits)
         }
         Operation::Fetch { log, read, after, limit } => {
             authorize(conn, &log, &read, Access::Read)?;
+            touch(conn, &log, limits)?;
             fetch(conn, &log, after, limit, limits)
         }
         Operation::CreateJoinBox { enrollment, log, manage } => {
             enrolled(conn, &enrollment)?;
             authorize(conn, &log, &manage, Access::Manage)?;
+            let boxes: i64 = conn.query_row(
+                "SELECT count(*) FROM join_boxes WHERE log_id=?1",
+                [log.0.as_slice()],
+                |row| row.get(0),
+            )?;
+            if boxes >= MAX_JOIN_BOXES {
+                return reject(Code::Quota);
+            }
             let id: LogId = Fixed(random_bytes()?);
             let write: Token = Fixed(random_bytes()?);
             conn.execute(
@@ -426,6 +507,7 @@ fn dispatch(
         }
         Operation::FetchJoins { log, manage, join_box: id, after } => {
             authorize(conn, &log, &manage, Access::Manage)?;
+            touch(conn, &log, limits)?;
             join_box(conn, &log, &id)?;
             let mut statement = conn.prepare(
                 "SELECT number, payload FROM join_requests
@@ -445,15 +527,21 @@ fn dispatch(
                         ))
                     },
                 )?
-                .map(|row| {
-                    let (number, payload) = row?;
-                    Ok(JoinEntry {
-                        number: number as u64,
-                        request: Blob::new(payload)?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(Reply::Joins { requests })
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut budget = MAX_FRAME - REPLY_OVERHEAD;
+            let mut kept = Vec::new();
+            for (number, payload) in requests {
+                let size = encoded_size(payload.len());
+                if size > budget {
+                    break;
+                }
+                budget -= size;
+                kept.push(JoinEntry {
+                    number: number as u64,
+                    request: Blob::new(payload)?,
+                });
+            }
+            Ok(Reply::Joins { requests: kept })
         }
         Operation::CloseJoinBox { log, manage, join_box: id } => {
             authorize(conn, &log, &manage, Access::Manage)?;

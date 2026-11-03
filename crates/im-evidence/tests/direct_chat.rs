@@ -210,3 +210,74 @@ fn missed_records_after_retention_mark_the_chat() -> Result<()> {
     assert_eq!(chat.problem, Some(Problem::RetentionExpired));
     Ok(())
 }
+
+#[test]
+fn a_temporary_service_failure_keeps_the_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, _) = fixture.pair()?;
+    alice.send(alice_chat, "kept through a fault")?;
+    fixture.fault(Fault::Unavailable);
+    assert!(alice.sync().is_err());
+    let chat = &alice.snapshot()?.chats[0];
+    assert_eq!(chat.messages[0].delivery, Delivery::Queued);
+    fixture.fault(Fault::None);
+    pump(&mut alice, &mut bob)?;
+    assert_eq!(bob.snapshot()?.chats[0].messages.len(), 1);
+    assert_eq!(alice.snapshot()?.chats[0].problem, None);
+    Ok(())
+}
+
+#[test]
+fn an_expired_code_adds_nobody() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    drop(alice);
+    fixture.edit_state("a", |state| {
+        state["chats"][0]["stage"]["expires_at"] = 1.into();
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    pump(&mut alice, &mut bob)?;
+    assert_eq!(alice.snapshot()?.chats[0].setup, Setup::Expired);
+    assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
+    Ok(())
+}
+
+#[test]
+fn a_bad_reply_log_closes_the_chat_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    fixture.fault(Fault::RejectPlainAppends);
+    let _ = alice.sync();
+    let chat = &alice.snapshot()?.chats[0];
+    assert_eq!(chat.setup, Setup::Expired);
+    assert!(chat.problem.is_some());
+    let count = fixture.shared.appends.lock().unwrap().len();
+    alice.sync()?;
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), count);
+    Ok(())
+}
+
+#[test]
+fn a_changed_key_blocks_incoming_text() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, bob, alice_chat, bob_chat) = fixture.pair()?;
+    let code = bob.snapshot()?.chats[0].verification_code.clone();
+    let mut bob = bob;
+    bob.verify(bob_chat, &code)?;
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["chats"][0]["candidate"] =
+            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    alice.send(alice_chat, "after the change")?;
+    pump(&mut alice, &mut bob)?;
+    assert!(bob.snapshot()?.chats[0].messages.is_empty());
+    Ok(())
+}

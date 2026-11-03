@@ -6,7 +6,7 @@ use crate::{
     mailbox::ServiceError,
 };
 use anyhow::{anyhow, Result};
-use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH, MAX_TEXT};
 use openmls::prelude::*;
 use openmls_rust_crypto::RustCrypto;
 use tls_codec::Deserialize as TlsDeserialize;
@@ -36,9 +36,16 @@ impl Client {
     pub(super) fn flush(&mut self) -> Result<()> {
         loop {
             let state = self.state()?;
-            let Some(next) = state.outbox.first().cloned() else {
+            // A chat with a changed peer key sends nothing.
+            let position = state.outbox.iter().position(|item| {
+                state.chat_index(&item.chat).is_ok_and(|index| {
+                    state.chats[index].candidate.is_none()
+                })
+            });
+            let Some(position) = position else {
                 return Ok(());
             };
+            let next = state.outbox[position].clone();
             let index = state.chat_index(&next.chat)?;
             let log =
                 state.chats[index].log.clone().ok_or_else(invalid)?;
@@ -53,24 +60,45 @@ impl Client {
                 Ok(_) => {
                     return Err(anyhow!("unexpected service response"))
                 }
-                Err(error) => match Problem::from_error(&error) {
-                    Some(problem) if error.is::<ServiceError>() => {
-                        self.vault.transaction(|conn| {
-                            let mut state = State::load(conn)?;
-                            state.chats[index].problem = Some(problem);
-                            state.outbox.remove(0);
-                            state.save(conn)
-                        })?;
-                        None
+                Err(error) => {
+                    let Some(problem) = Problem::from_error(&error)
+                        .filter(|_| error.is::<ServiceError>())
+                    else {
+                        return Err(error);
+                    };
+                    let permanent = !matches!(
+                        error.downcast_ref::<ServiceError>(),
+                        Some(ServiceError(
+                            Code::Unavailable
+                                | Code::Quota
+                                | Code::StaleEpoch
+                        ))
+                    );
+                    // Only a final refusal drops a record. A temporary one
+                    // keeps it for the next sync.
+                    self.vault.transaction(|conn| {
+                        let mut state = State::load(conn)?;
+                        state.chats[index].problem = Some(problem);
+                        if permanent {
+                            state.outbox.remove(position);
+                        }
+                        state.save(conn)
+                    })?;
+                    if !permanent {
+                        return Err(error);
                     }
-                    _ => return Err(error),
-                },
+                    None
+                }
             };
             let Some(seq) = seq else { continue };
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
-                let sent = state.outbox.remove(0);
+                let sent = state.outbox.remove(position);
                 let chat = &mut state.chats[index];
+                // A send clears delivery problems, not missed history.
+                if chat.problem != Some(Problem::RetentionExpired) {
+                    chat.problem = None;
+                }
                 chat.note_own_record(seq);
                 if let Purpose::Text { message } = sent.purpose {
                     if let Some(entry) =
@@ -117,8 +145,13 @@ impl Client {
         let state = self.state()?;
         let index = state.chat_index(id)?;
         let chat = state.chats[index].clone();
-        let Stage::Creating { join_box, secret, after, pending, .. } =
-            chat.stage.clone()
+        let Stage::Creating {
+            join_box,
+            secret,
+            after,
+            pending,
+            expires_at,
+        } = chat.stage.clone()
         else {
             return Ok(());
         };
@@ -127,6 +160,16 @@ impl Client {
         }
         let log = chat.log.clone().ok_or_else(invalid)?;
         let manage = chat.manage.clone().ok_or_else(invalid)?;
+        // The creator enforces the expiry, because a changed joiner can
+        // skip its own check.
+        if expires_at <= now()? {
+            let _ = self.mailbox.request(Operation::CloseJoinBox {
+                log: log.log.clone(),
+                manage,
+                join_box,
+            });
+            return self.close(index, None);
+        }
         let Reply::Joins { requests } =
             self.mailbox.request(Operation::FetchJoins {
                 log: log.log.clone(),
@@ -207,12 +250,20 @@ impl Client {
                 .ok_or_else(|| anyhow!("join commit conflict"))?,
             Err(error) => return Err(error),
         };
-        self.mailbox.request(Operation::Append {
+        let welcome = self.mailbox.request(Operation::Append {
             log: add.reply.log.clone(),
             write: add.reply.write.clone(),
             record: add.welcome.clone(),
             commit_epoch: None,
-        })?;
+        });
+        if let Err(error) = welcome {
+            // A refused reply log is final: the joiner cannot get the
+            // welcome, and a retry would repeat for ever.
+            if !error.is::<ServiceError>() {
+                return Err(error);
+            }
+            return self.close(index, Problem::from_error(&error));
+        }
         if let (Stage::Creating { join_box, .. }, Some(manage)) =
             (&chat.stage, &chat.manage)
         {
@@ -235,6 +286,20 @@ impl Client {
             chat.stage = Stage::Ready;
             chat.cursor = seq;
             chat.note_own_record(seq);
+            state.save(conn)
+        })
+    }
+
+    fn close(
+        &mut self,
+        index: usize,
+        problem: Option<Problem>,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let chat = &mut state.chats[index];
+            chat.stage = Stage::Closed;
+            chat.problem = problem.or(chat.problem);
             state.save(conn)
         })
     }
@@ -359,7 +424,8 @@ fn receive(
 ) -> Result<()> {
     let chat = &mut state.chats[index];
     chat.cursor = chat.cursor.max(record.seq);
-    if chat.own_records.contains(&record.seq) {
+    // After a peer key change, nothing from this chat counts as the peer.
+    if chat.own_records.contains(&record.seq) || chat.candidate.is_some() {
         return Ok(());
     }
     let (Some(gid), Some(peer), Some(creator)) =
@@ -381,6 +447,7 @@ fn receive(
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {
                 chat.candidate = Some(change.candidate.clone());
+                chat.verified = None;
             }
             if error.is::<rusqlite::Error>() {
                 return Err(error);
@@ -389,7 +456,10 @@ fn receive(
         }
     };
     match decode(&plaintext) {
-        Ok(App::Text { message_id, text, timestamp, .. }) => {
+        Ok(App::Text { version, message_id, text, timestamp }) => {
+            if !valid_text(version, &text) {
+                return Ok(());
+            }
             let id = message_id.encode();
             if chat.messages.iter().any(|message| message.id == id) {
                 return Ok(());
@@ -401,11 +471,14 @@ fn receive(
                 timestamp,
                 delivery: Delivery::PeerReceived,
             });
-            let receipt = seal(
+            // A failed receipt must not stop later records.
+            let Ok(receipt) = seal(
                 conn,
                 chat,
                 &App::Receipt { version: 1, acknowledged: message_id },
-            )?;
+            ) else {
+                return Ok(());
+            };
             let chat_id = chat.id.clone();
             if state.outbox.len() < MAX_OUTBOX {
                 state.outbox.push(Outgoing {
@@ -428,4 +501,23 @@ fn receive(
         Err(_) => {}
     }
     Ok(())
+}
+
+// The bounds of an incoming text, as for an own text.
+fn valid_text(version: u16, text: &str) -> bool {
+    version == 1 && !text.is_empty() && text.len() <= MAX_TEXT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_text;
+
+    #[test]
+    fn incoming_text_must_be_version_one_and_in_bounds() {
+        assert!(valid_text(1, "hello"));
+        assert!(!valid_text(2, "hello"));
+        assert!(!valid_text(1, ""));
+        assert!(!valid_text(1, &"x".repeat(im_wire::MAX_TEXT + 1)));
+        assert!(valid_text(1, &"x".repeat(im_wire::MAX_TEXT)));
+    }
 }

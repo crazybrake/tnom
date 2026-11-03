@@ -39,6 +39,10 @@ pub enum Fault {
     LoseAppendReply,
     /// Each join request reaches the server twice.
     DoubleJoin,
+    /// Each append gets `unavailable`, and nothing is stored.
+    Unavailable,
+    /// Each append with no commit epoch gets `unauthorized`.
+    RejectPlainAppends,
 }
 
 #[derive(Clone)]
@@ -67,7 +71,18 @@ impl Direct {
 impl Mailbox for Direct {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
         let fault = *self.0.fault.lock().unwrap();
-        if matches!(operation, Operation::Append { .. }) {
+        if let Operation::Append { commit_epoch, .. } = &operation {
+            if fault == Fault::Unavailable {
+                return Err(
+                    ServiceError(im_wire::Code::Unavailable).into()
+                );
+            }
+            if fault == Fault::RejectPlainAppends && commit_epoch.is_none()
+            {
+                return Err(
+                    ServiceError(im_wire::Code::Unauthorized).into()
+                );
+            }
             self.0.appends.lock().unwrap().push(operation.clone());
             if fault == Fault::LoseAppendReply {
                 self.call(operation)?;
@@ -131,6 +146,23 @@ impl Fixture {
             self.connection(),
             self.enrollment.clone(),
         )
+    }
+
+    /// Changes the stored client state of a closed profile.
+    pub fn edit_state(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut serde_json::Value),
+    ) -> Result<()> {
+        let path = self.root.path().join(name);
+        let mut vault = Vault::open(&path, PASSWORD)?;
+        vault.transaction(|conn| {
+            let mut state: serde_json::Value =
+                im_core::vault::record_get(conn, "client-state-v2")?
+                    .unwrap();
+            change(&mut state);
+            im_core::vault::record_put(conn, "client-state-v2", &state)
+        })
     }
 
     pub fn reopen(&self, name: &str) -> Result<Client> {

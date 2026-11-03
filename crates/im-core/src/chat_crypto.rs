@@ -396,8 +396,9 @@ pub(crate) fn open(
                 return Err(invalid());
             };
             leaf_change(update.leaf_node(), sender)?;
-            group.store_pending_proposal(provider.storage(), *proposal)?;
-            Ok(None)
+            // A stored proposal would block each later own message until a
+            // commit, and this version makes no such commit.
+            Err(invalid())
         }
         _ => Err(invalid()),
     }
@@ -883,6 +884,41 @@ mod tests {
             })?;
             assert!(plaintext.as_deref() == Some(expected));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_proposal_does_not_block_later_messages() -> Result<()> {
+        let mut pair = pair()?;
+        let proposal = pair.b.transaction(|conn| {
+            let provider = Provider::new(conn);
+            let signer = signer_of(conn, &pair.b_key);
+            let mut group = load(conn, &pair.gid)?;
+            let (message, _) = group.propose_self_update(
+                &provider,
+                &signer,
+                LeafNodeParameters::default(),
+            )?;
+            group.clear_pending_proposals(provider.storage())?;
+            Ok(message.to_bytes()?)
+        })?;
+        let (a_key, b_key, gid) =
+            (pair.a_key.clone(), pair.b_key.clone(), pair.gid.clone());
+        let refused = pair.a.transaction(|conn| {
+            Ok(open(conn, &gid, &a_key, &b_key, &a_key, &proposal)
+                .is_err())
+        })?;
+        assert!(refused);
+        let text = pair.b.transaction(|conn| {
+            seal(conn, &gid, &signer_of(conn, &b_key), b"after")
+        })?;
+        let plaintext = pair.a.transaction(|conn| {
+            open(conn, &gid, &a_key, &b_key, &a_key, &text)
+        })?;
+        assert!(plaintext.as_deref() == Some(b"after".as_slice()));
+        pair.a.transaction(|conn| {
+            seal(conn, &gid, &signer_of(conn, &a_key), b"receipt")
+        })?;
         Ok(())
     }
 

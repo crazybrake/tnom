@@ -389,3 +389,115 @@ fn version_one_requests_are_invalid() {
         "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}}"#;
     assert!(serde_json::from_slice::<Request>(text).is_err());
 }
+
+fn reply_size(reply: &Reply) -> usize {
+    let response = Response {
+        version: 2,
+        request_id: u64::MAX,
+        outcome: Outcome::Ok(reply.clone()),
+    };
+    serde_json::to_vec(&response).unwrap().len() + 4
+}
+
+#[test]
+fn a_fetch_reply_fits_in_one_frame() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    for _ in 0..8 {
+        seq(append(
+            &mut service,
+            &log,
+            vec![7; im_wire::MAX_ENVELOPE],
+            None,
+        ));
+    }
+    let mut after = 0;
+    let mut seen = 0;
+    while seen < 8 {
+        let reply = ok(
+            &mut service,
+            Operation::Fetch {
+                log: log.id.clone(),
+                read: log.read.clone(),
+                after,
+                limit: 32,
+            },
+        );
+        assert!(reply_size(&reply) <= im_wire::MAX_FRAME);
+        let Reply::Records { records, .. } = reply else { panic!() };
+        assert!(!records.is_empty());
+        seen += records.len();
+        after = records.last().unwrap().seq;
+    }
+}
+
+#[test]
+fn a_join_reply_fits_in_one_frame() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    for _ in 0..40 {
+        post(&mut service, &join_box, &write, vec![1; MAX_JOIN_REQUEST]);
+    }
+    let reply = ok(
+        &mut service,
+        Operation::FetchJoins {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box,
+            after: 0,
+        },
+    );
+    assert!(reply_size(&reply) <= im_wire::MAX_FRAME);
+    let Reply::Joins { requests } = reply else { panic!() };
+    assert!(!requests.is_empty());
+}
+
+#[test]
+fn join_boxes_for_one_log_are_limited() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    for _ in 0..16 {
+        join_box(&mut service, &log);
+    }
+    denied(
+        &mut service,
+        Operation::CreateJoinBox {
+            enrollment: ENROLLMENT,
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+        },
+        Code::Quota,
+    );
+}
+
+#[test]
+fn the_server_has_a_total_size_limit() {
+    let (_dir, mut service) = service();
+    service.set_total_limit(10);
+    let log = log(&mut service);
+    seq(append(&mut service, &log, vec![1; 8], None));
+    let full = append(&mut service, &log, vec![1; 8], None);
+    assert!(matches!(full.outcome, Outcome::Error(Code::Quota)));
+}
+
+#[test]
+fn idle_logs_are_removed_after_eight_weeks() {
+    let (_dir, mut service) = service();
+    let old = log(&mut service);
+    CLOCK.with(|clock| clock.set(clock.get() + 57 * DAY));
+    let _fresh = log(&mut service);
+    let response = call(
+        &mut service,
+        Operation::Fetch {
+            log: old.id.clone(),
+            read: old.read.clone(),
+            after: 0,
+            limit: 1,
+        },
+    );
+    assert!(matches!(
+        response.outcome,
+        Outcome::Error(Code::Unauthorized)
+    ));
+}

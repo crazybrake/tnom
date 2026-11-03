@@ -73,22 +73,27 @@ has the same table of roles and rights.
 
 - each member has a signature key and a `BasicCredential` with a random
   32-byte value that exist only in this group.
-- each member has a generated name: three words from a list of 2048
-  words, chosen by SHA-256 over the signature key in this group, such as
-  `violet-badger-river`. a new key in each group gives a new name, so the
-  name does not link groups. finding a key for a chosen name needs about
-  2^33 attempts, so `/verify` stays the only strong check.
+- the key is the only identifier of a member. a name is only a label for
+  people, and no name comes from the key.
+- the own client gives each other member a random local name when it
+  first sees the member, such as `violet-badger-river`. the name stays in
+  the encrypted vault and never goes to the server or to other members.
+  nobody else knows it, so nobody can choose a key or a name to copy it.
+  two members of one group never get the same local name.
+- different people see different local names for the same member. this
+  is the cost of names that cannot be forged.
 - a member can set an own name for one group with `/name`. there is no
   own name by default. the leaf extension `im.member.v1` holds it, and an
   MLS update changes it. other members see it only as a grey hint after
-  the generated name, such as `violet-badger-river (anna)`, never alone.
+  the local name, such as `violet-badger-river (anna)`, never alone. when
+  two members of a group use the same own name, the client marks both
+  hints.
 - when a person sets an own name that the person already uses in another
   own group, the client warns that the name links these groups. this
   check uses only the local vault.
-- a reader can give any member a local alias with `/alias`. the alias
-  stays in the encrypted vault and never goes to the server or to other
-  members. an alias replaces the generated name on that client, and the
-  client marks it as an alias.
+- a reader can replace a local name with `/alias`. the alias also stays
+  in the encrypted vault and never goes to the server or to other
+  members.
 - the full key fingerprint is in `/members` and `/verify MEMBER`.
 
 ### roles and rights
@@ -279,17 +284,18 @@ again" and becomes read-only for that group.
 
 ## names
 
-- a member is shown by local alias, else by generated name. an own name
-  that the member set is only a grey hint after it.
+- a member is shown by alias, else by random local name. an own name that
+  the member set is only a grey hint after it.
 - `/name NAME` sets an own name in the active group. `/name` with no
   value removes it. no own name is set by default.
-- `/alias MEMBER NAME` sets a local alias. `/alias MEMBER` removes it.
+- `/alias MEMBER NAME` sets a local alias. `/alias MEMBER` removes it and
+  shows the random local name again.
 - `/title NAME` sets the group title for all members. it needs `edit`.
 - `/rename NAME` stays a local label for the chat that only the own client
   shows.
-- in a direct chat, the client shows the alias or the generated name of
-  the peer.
-- the bottom line shows the own generated name in the active chat.
+- in a direct chat, the client shows the alias or the local name of the
+  peer.
+- the bottom line shows the own name in the active chat, or "no name".
 
 ## commands and screen
 
@@ -316,7 +322,7 @@ new registry commands. a later GUI uses the same actions.
 
 - `/join CODE` accepts all codes: direct chat, one-time group, and link.
 - the old `/invite` for a direct chat becomes `/contact`.
-- `MEMBER` is an alias, a generated name, or a unique prefix of one.
+- `MEMBER` is an alias, a local name, or a unique prefix of one.
   an own name of a member does not select the member, because anyone can
   choose any own name. an ambiguous value selects nobody.
 - a command that needs a right is shown in suggestions only when the own
@@ -326,7 +332,7 @@ screen changes:
 
 - top line: title, member count, and own role, such as
   `team · 12 members · admin`.
-- each message shows the alias or generated name of the sender, with the
+- each message shows the alias or local name of the sender, with the
   own name as a grey hint when the sender set one. a verified member has
   `✓`.
 - changes of membership and roles are grey rows in the message view.
@@ -338,8 +344,8 @@ screen changes:
 ## data at rest
 
 - the client vault holds all group identities, MLS state, the state
-  extension, invitations, own names, aliases, cursors, chain hashes, and
-  drafts.
+  extension, invitations, own names, local names, aliases, cursors, chain
+  hashes, and drafts.
 - the server holds logs, join boxes, and token hashes. it holds no
   member list, name, title, or link between logs.
 - the profile format version changes. an old profile gives "this profile

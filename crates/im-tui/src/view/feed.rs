@@ -229,7 +229,7 @@ pub(super) fn draw(
         let text = vec![
             String::new(),
             " No chats yet.".to_owned(),
-            " /invite creates an invitation for a person.".to_owned(),
+            " /contact creates a code for a new direct chat.".to_owned(),
             " /join CODE accepts an invitation.".to_owned(),
         ];
         empty_chat(area, frame, style, text);
@@ -255,7 +255,7 @@ pub(super) fn draw(
                 " Waiting for the other person.".to_owned(),
                 " An invitation works once. If it was used before, ask"
                     .to_owned(),
-                " for a new code from /invite.".to_owned(),
+                " for a new code from /contact.".to_owned(),
             ]
         } else {
             vec![" No messages yet.".to_owned()]

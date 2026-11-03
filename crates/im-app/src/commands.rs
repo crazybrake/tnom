@@ -30,7 +30,12 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("help", "[CMD]", "show commands", Availability::Always),
     spec("chats", "", "open the chat list", Availability::Always),
     spec("open", "NAME", "open a chat", Availability::Always),
-    spec("invite", "", "create an invitation", Availability::Always),
+    spec(
+        "contact",
+        "",
+        "create a code for a new direct chat",
+        Availability::Always,
+    ),
     spec("join", "CODE", "accept an invitation", Availability::Always),
     spec("verify", "", "compare the identity code", Availability::InChat),
     spec(
@@ -108,7 +113,7 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("help", false) if single => Action::Help(Some(rest.to_owned())),
         ("chats", true) => Action::ShowChats,
         ("open", false) => Action::Open(rest.to_owned()),
-        ("invite", true) => Action::Invite,
+        ("contact", true) => Action::Contact,
         ("verify", true) => Action::ShowVerify,
         ("rename", false) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),

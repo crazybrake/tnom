@@ -317,10 +317,10 @@ fn every_size_from_1x1_to_130x50_does_not_panic() {
 }
 
 #[test]
-fn no_chats_names_invite_and_join() {
+fn no_chats_names_contact_and_join() {
     let (state, mut ui) = open(Vec::new());
     let text = screen(80, 14, &state, &mut ui).join("\n");
-    assert!(text.contains("/invite"), "{text}");
+    assert!(text.contains("/contact"), "{text}");
     assert!(text.contains("/join"), "{text}");
 }
 

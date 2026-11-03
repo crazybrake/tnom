@@ -9,7 +9,7 @@ pub enum Action {
     ShowChats,
     Open(String),
     SelectChat(ChatId),
-    Invite,
+    Contact,
     Join(Zeroizing<String>),
     ShowVerify,
     ConfirmVerify,

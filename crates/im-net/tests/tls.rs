@@ -44,7 +44,7 @@ fn serve(
                 Ok(request) => request,
                 Err(_) => return,
             };
-            assert_eq!(request.version, 1);
+            assert_eq!(request.version, 2);
             assert_eq!(request.request_id, index as u64 + 1);
             let response = Response {
                 version,
@@ -59,22 +59,29 @@ fn serve(
 
 fn fetch() -> Operation {
     Operation::Fetch {
-        queue: Fixed([1; 16]),
+        log: Fixed([1; 32]),
         read: Fixed([2; 32]),
+        after: 0,
         limit: 32,
-        after_position: 0,
     }
 }
 
 #[test]
 fn pinned_tls_roundtrip_and_incremented_ids() -> Result<()> {
-    let (endpoint, pin, worker) =
-        serve(Outcome::Ok(Reply::Items { entries: vec![] }), 1, 0, 2);
+    let (endpoint, pin, worker) = serve(
+        Outcome::Ok(Reply::Records { records: vec![], oldest: 1 }),
+        2,
+        0,
+        2,
+    );
     let result = RemoteMailbox::connect(&endpoint, pin);
     assert!(result.is_ok(), "valid pinned TLS must connect");
     let mut mailbox = result?;
     for _ in 0..2 {
-        assert!(matches!(mailbox.request(fetch())?, Reply::Items { .. }));
+        assert!(matches!(
+            mailbox.request(fetch())?,
+            Reply::Records { .. }
+        ));
     }
     worker.join().unwrap();
     Ok(())
@@ -83,19 +90,23 @@ fn pinned_tls_roundtrip_and_incremented_ids() -> Result<()> {
 #[test]
 fn hostname_endpoints_use_bounded_resolution_and_pinned_tls() -> Result<()>
 {
-    let (endpoint, pin, worker) =
-        serve(Outcome::Ok(Reply::Items { entries: vec![] }), 1, 0, 1);
+    let (endpoint, pin, worker) = serve(
+        Outcome::Ok(Reply::Records { records: vec![], oldest: 1 }),
+        2,
+        0,
+        1,
+    );
     let port = endpoint.rsplit_once(':').unwrap().1;
     let mut mailbox =
         RemoteMailbox::connect(&format!("localhost:{port}"), pin)?;
-    assert!(matches!(mailbox.request(fetch())?, Reply::Items { .. }));
+    assert!(matches!(mailbox.request(fetch())?, Reply::Records { .. }));
     worker.join().unwrap();
     Ok(())
 }
 
 #[test]
 fn wrong_certificate_pin_rejects_handshake() {
-    let (endpoint, _, worker) = serve(Outcome::Ok(Reply::Done), 1, 0, 1);
+    let (endpoint, _, worker) = serve(Outcome::Ok(Reply::Done), 2, 0, 1);
     let result = RemoteMailbox::connect(&endpoint, Fixed([0; 32]));
     assert!(result.is_err());
     worker.join().unwrap();
@@ -103,7 +114,7 @@ fn wrong_certificate_pin_rejects_handshake() {
 
 #[test]
 fn mismatched_response_id_is_rejected() -> Result<()> {
-    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 1, 1, 1);
+    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 2, 1, 1);
     let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
     assert!(mailbox.request(fetch()).is_err());
     worker.join().unwrap();
@@ -112,7 +123,7 @@ fn mismatched_response_id_is_rejected() -> Result<()> {
 
 #[test]
 fn unsupported_response_version_is_rejected() -> Result<()> {
-    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 2, 0, 1);
+    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 3, 0, 1);
     let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
     assert!(mailbox.request(fetch()).is_err());
     worker.join().unwrap();
@@ -121,14 +132,16 @@ fn unsupported_response_version_is_rejected() -> Result<()> {
 
 #[test]
 fn oversized_fetch_batch_is_rejected() -> Result<()> {
-    let entry = im_wire::Entry {
-        envelope_id: Fixed([3; 32]),
-        position: 1,
+    let entry = im_wire::Record {
+        seq: 1,
         stored_at: 2,
         payload: im_wire::Blob::new(vec![5])?,
     };
     let (endpoint, pin, worker) = serve(
-        Outcome::Ok(Reply::Items { entries: vec![entry; 33] }),
+        Outcome::Ok(Reply::Records {
+            records: vec![entry; 33],
+            oldest: 1,
+        }),
         1,
         0,
         1,
@@ -142,7 +155,7 @@ fn oversized_fetch_batch_is_rejected() -> Result<()> {
 #[test]
 fn wire_error_retains_typed_service_code() -> Result<()> {
     let (endpoint, pin, worker) =
-        serve(Outcome::Error(im_wire::Code::Unauthorized), 1, 0, 1);
+        serve(Outcome::Error(im_wire::Code::Unauthorized), 2, 0, 1);
     let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
     let error = mailbox.request(fetch()).unwrap_err();
     let rejected = error
@@ -185,11 +198,14 @@ fn server_adapter_performs_real_tls_exchange() -> Result<()> {
         let mut stream = im_net::accept(socket, config)?;
         stream.begin_frame()?;
         let request: Request = im_wire::read_frame(&mut stream)?;
-        assert!(matches!(request.operation, Operation::Ack { .. }));
+        assert!(matches!(
+            request.operation,
+            Operation::CheckEnrollment { .. }
+        ));
         im_wire::write_frame(
             &mut stream,
             &Response {
-                version: 1,
+                version: 2,
                 request_id: request.request_id,
                 outcome: Outcome::Ok(Reply::Done),
             },
@@ -198,10 +214,8 @@ fn server_adapter_performs_real_tls_exchange() -> Result<()> {
     });
     let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
     assert!(matches!(
-        mailbox.request(Operation::Ack {
-            queue: Fixed([1; 16]),
-            read: Fixed([2; 32]),
-            envelope_id: Fixed([3; 32]),
+        mailbox.request(Operation::CheckEnrollment {
+            enrollment: Fixed([3; 32]),
         })?,
         Reply::Done
     ));
@@ -253,7 +267,7 @@ fn tls_rejects_invalid_handshake_signature_with_correct_pin() -> Result<()>
 
 #[test]
 fn reply_kind_must_match_requested_operation() -> Result<()> {
-    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 1, 0, 1);
+    let (endpoint, pin, worker) = serve(Outcome::Ok(Reply::Done), 2, 0, 1);
     let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
     assert!(mailbox.request(fetch()).is_err());
     worker.join().unwrap();
@@ -297,16 +311,15 @@ fn frame_length_is_rejected_before_waiting_for_body() -> Result<()> {
 
 #[test]
 fn fetched_oversized_envelope_is_rejected() -> Result<()> {
-    let token = "A".repeat(43);
     let payload = "A".repeat(174764);
     let body = format!(
         concat!(
-            "{{\"version\":1,\"request_id\":1,\"outcome\":{{",
-            "\"status\":\"ok\",\"value\":{{\"kind\":\"items\",",
-            "\"entries\":[{{\"envelope_id\":\"{}\",",
-            "\"position\":1,\"stored_at\":2,\"payload\":\"{}\"}}]}}}}}}"
+            "{{\"version\":2,\"request_id\":1,\"outcome\":{{",
+            "\"status\":\"ok\",\"value\":{{\"kind\":\"records\",",
+            "\"records\":[{{\"seq\":1,\"stored_at\":2,",
+            "\"payload\":\"{}\"}}],\"oldest\":1}}}}}}"
         ),
-        token, payload
+        payload
     );
     let mut bytes = (body.len() as u32).to_be_bytes().to_vec();
     bytes.extend_from_slice(body.as_bytes());

@@ -444,9 +444,9 @@ impl AppState {
                 }
                 self.panel = Panel::None;
             }
-            Action::Invite => {
+            Action::Contact => {
                 self.action_pending = true;
-                return vec![Command::CreateInvite];
+                return vec![Command::CreateContact];
             }
             Action::Join(code) => {
                 self.action_pending = true;

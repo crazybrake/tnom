@@ -445,7 +445,6 @@ impl Client {
             state.save(conn)?;
             Ok(message)
         })?;
-        let _ = self.flush();
         Ok(message)
     }
 

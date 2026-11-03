@@ -28,7 +28,7 @@ pub enum Command {
         setup: Option<SetupInput>,
     },
     Setup(SetupInput),
-    CreateInvite,
+    CreateContact,
     Import(Zeroizing<String>),
     Send(ChatId, Zeroizing<String>),
     Verify(ChatId, String),
@@ -152,12 +152,12 @@ fn unlock(
 
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
-        Command::CreateInvite => {
-            let text = Zeroizing::new(client.create_invitation()?);
+        Command::CreateContact => {
+            let text = Zeroizing::new(client.create_contact()?);
             Event::Invitation(text, client.snapshot()?)
         }
         Command::Import(text) => {
-            let chat = client.import_invitation(text.as_str())?;
+            let chat = client.join(text.as_str())?;
             Event::Imported(chat, client.snapshot()?)
         }
         Command::Send(chat, text) => {
@@ -367,7 +367,7 @@ mod tests {
     impl Mailbox for Direct {
         fn request(&mut self, operation: Operation) -> Result<Reply> {
             let response = self.0.lock().unwrap().handle(Request {
-                version: 1,
+                version: 2,
                 request_id: 1,
                 operation,
             });
@@ -400,13 +400,22 @@ mod tests {
         };
         let mut alice = client("a");
         let mut bob = client("b");
-        let invitation = alice.create_invitation().unwrap();
-        let chat = bob.import_invitation(&invitation).unwrap();
+        let code = alice.create_contact().unwrap();
+        let chat = bob.join(&code).unwrap();
         for _ in 0..6 {
             alice.sync().unwrap();
             bob.sync().unwrap();
         }
         (root, alice, bob, chat)
+    }
+
+    #[test]
+    fn a_used_code_shows_its_reason() {
+        let error = anyhow::Error::from(JoinProblem::Used);
+        assert_eq!(
+            action_failure_message(&error),
+            "This invitation was already used"
+        );
     }
 
     #[test]

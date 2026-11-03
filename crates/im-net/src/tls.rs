@@ -260,11 +260,7 @@ mod tests {
     }
 
     fn ack() -> Operation {
-        Operation::Ack {
-            queue: Fixed([1; 16]),
-            read: Fixed([2; 32]),
-            envelope_id: Fixed([3; 32]),
-        }
+        Operation::CheckEnrollment { enrollment: Fixed([3; 32]) }
     }
 
     #[test]

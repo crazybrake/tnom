@@ -177,3 +177,11 @@ fn a_bare_invitation_code_is_never_a_message() {
     }
     assert!(matches!(parse("see im1:abc"), Parsed::Text(_)));
 }
+
+#[test]
+fn contact_creates_a_code_for_a_direct_chat() {
+    assert!(matches!(parse("/contact"), Parsed::Run(Action::Contact)));
+    assert!(matches!(parse("/invite"), Parsed::Unknown(_)));
+    let lines = help_lines().join("\n");
+    assert!(lines.contains("create a code for a new direct chat"));
+}

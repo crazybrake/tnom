@@ -235,42 +235,40 @@ fn real_tls_chat_receipts_and_all_profiles_survive_service_restart(
     let mut alice = client(alice_vault, &connection, &enrollment)?;
     let mut bob = client(bob_vault, &connection, &enrollment)?;
     let invitation =
-        alice.create_invitation().context("create TLS invitation")?;
-    let chat = bob
-        .import_invitation(&invitation)
-        .context("import TLS invitation")?;
+        alice.create_contact().context("create TLS contact code")?;
+    let bob_chat = bob.join(&invitation).context("join over TLS")?;
     assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
-    assert!(bob.send(chat.clone(), "blocked before setup").is_err());
-    bob.sync().context("submit TLS setup")?;
-    assert!(alice.snapshot()?.chats.is_empty());
-    alice.sync().context("join TLS setup")?;
+    assert!(bob.send(bob_chat.clone(), "blocked before setup").is_err());
+    assert_eq!(alice.snapshot()?.chats[0].setup, Setup::Pending);
+    alice.sync().context("accept the join over TLS")?;
     assert_eq!(alice.snapshot()?.chats[0].setup, Setup::Ready);
     assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
-    bob.sync().context("receive TLS setup acceptance")?;
+    bob.sync().context("receive the welcome over TLS")?;
     assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Ready);
+    let alice_chat = alice.snapshot()?.chats[0].id.clone();
     let code = alice.snapshot()?.chats[0].verification_code.clone();
     assert!(code == bob.snapshot()?.chats[0].verification_code);
-    alice.verify(chat.clone(), &code)?;
-    bob.verify(chat.clone(), &code)?;
+    alice.verify(alice_chat.clone(), &code)?;
+    bob.verify(bob_chat.clone(), &code)?;
     exchange(
         &mut alice,
         &mut bob,
-        &chat,
+        &alice_chat,
         "TLS private synthetic outbound: Привет",
     )?;
     exchange(
         &mut bob,
         &mut alice,
-        &chat,
+        &bob_chat,
         "TLS private synthetic return text",
     )?;
-    let pending_a =
-        alice.send(chat.clone(), "TLS durable pending text from Alice")?;
+    let pending_a = alice
+        .send(alice_chat.clone(), "TLS durable pending text from Alice")?;
     alice.sync().context("persist pending envelope over TLS")?;
     assert_eq!(delivery(&alice, &pending_a)?, Delivery::ServerAccepted);
     let pending_b =
-        bob.send(chat.clone(), "TLS durable pending text from Bob")?;
-    alice.set_draft(chat.clone(), "TLS durable unsent draft")?;
+        bob.send(bob_chat.clone(), "TLS durable pending text from Bob")?;
+    alice.set_draft(alice_chat.clone(), "TLS durable unsent draft")?;
     drop((alice, bob, invitation, enrollment));
     assert!(server.finish()? > 0);
 
@@ -308,13 +306,13 @@ fn real_tls_chat_receipts_and_all_profiles_survive_service_restart(
     exchange(
         &mut alice,
         &mut bob,
-        &chat,
+        &alice_chat,
         "TLS private text after full restart",
     )?;
     exchange(
         &mut bob,
         &mut alice,
-        &chat,
+        &bob_chat,
         "TLS private reply after full restart",
     )?;
     assert_eq!(alice.snapshot()?.chats[0].messages.len(), 6);

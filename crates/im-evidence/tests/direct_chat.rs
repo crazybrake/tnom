@@ -110,6 +110,9 @@ fn text_and_receipt_go_both_ways_on_the_log() -> Result<()> {
     let (mut alice, mut bob, alice_chat, bob_chat) = fixture.pair()?;
     alice.send(alice_chat, "привет")?;
     let sent = &alice.snapshot()?.chats[0].messages[0];
+    assert_eq!(sent.delivery, Delivery::Queued);
+    alice.sync()?;
+    let sent = &alice.snapshot()?.chats[0].messages[0];
     assert_eq!(sent.delivery, Delivery::ServerAccepted);
     pump(&mut alice, &mut bob)?;
     assert_eq!(bob.snapshot()?.chats[0].messages[0].text, "привет");
@@ -131,8 +134,9 @@ fn text_and_receipt_go_both_ways_on_the_log() -> Result<()> {
 fn a_resent_message_after_a_stop_shows_once() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, alice_chat, _) = fixture.pair()?;
-    fixture.fault(Fault::LoseAppendReply);
     alice.send(alice_chat, "only once")?;
+    fixture.fault(Fault::LoseAppendReply);
+    assert!(alice.sync().is_err());
     assert_eq!(
         alice.snapshot()?.chats[0].messages[0].delivery,
         Delivery::Queued
@@ -152,6 +156,7 @@ fn a_bad_record_does_not_stop_later_records() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, alice_chat, _) = fixture.pair()?;
     alice.send(alice_chat.clone(), "first")?;
+    alice.sync()?;
     let Some(Operation::Append { log, write, .. }) =
         fixture.shared.appends.lock().unwrap().last().cloned()
     else {
@@ -196,8 +201,10 @@ fn missed_records_after_retention_mark_the_chat() -> Result<()> {
     alice.send(alice_chat.clone(), "seen")?;
     pump(&mut alice, &mut bob)?;
     alice.send(alice_chat.clone(), "missed")?;
+    alice.sync()?;
     advance_server_clock(15 * 24 * 60 * 60);
     alice.send(alice_chat, "late")?;
+    alice.sync()?;
     bob.sync()?;
     let chat = &bob.snapshot()?.chats[0];
     assert_eq!(chat.problem, Some(Problem::RetentionExpired));

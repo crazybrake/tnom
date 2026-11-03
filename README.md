@@ -19,9 +19,10 @@ TLS have executable tests and recorded evidence.
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. macOS and Linux each
-pass 303 Rust tests and 117 real terminal-process checks. the proof covers
+pass 311 Rust tests and 117 real terminal-process checks. the proof covers
 complete 32768-byte raw and paced messages, verification, restart, and
-recovery. chats have two members; groups are the next planned step.
+recovery. each chat has its own identity and its own log on the server.
+chats have two members; groups with roles are the next step.
 this PoC is not ready for production use.
 
 ## components and dependencies

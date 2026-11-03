@@ -26,18 +26,20 @@ from the `chacha20poly1305` crate, SHA-256 from `sha2`.
 - each task ends with `cargo fmt --all --check`,
   `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
   `cargo test --locked --workspace`, all passing.
-- protocol version becomes 2. a request with version 1 gets `Invalid`.
+- no compatibility with the earlier protocol, profiles, or codes is
+  needed. the software was never published.
+- protocol version becomes 2, and the server accepts only 2. there is no
+  special handling of version 1.
 - the server stores only hashes of tokens: SHA-256 of the token bytes.
 - record retention is 14 days, and each log has at most 64 MiB of record
   payload. the oldest records go first.
 - each join box: at most 64 open requests, 8 KiB for each request.
 - IDs and tokens are random 32-byte values from `random_bytes`.
 - the vault is the only client store. no new plaintext file.
-- an old profile has the record `client-state-v1`. opening it gives the
-  error `OldProfile` with the text "This profile was made by an older
-  version; create a new profile".
-- the contact code prefix is `im2:`, and its binary magic is `IMCON002`.
-  `im1:` gives "This invitation was made by an older version".
+- a vault with no `client-state-v2` record and with other records does
+  not open. it never opens as an empty new profile. the client shows the
+  usual "Profile could not open".
+- the contact code prefix is `im:`, and its binary magic is `IMCON001`.
 - no identity, credential, or signature key is shared between chats.
 - the user interface text stays English, and names come from
   `im_core::brand`.
@@ -71,8 +73,8 @@ each line has a test in the named task.
 4. a record that cannot be decrypted, such as one from an earlier epoch
    beyond the kept keys, does not stop the processing of later records
    (task 7).
-5. a profile from the previous version never opens as an empty new
-   profile (task 4).
+5. a vault with unknown content never opens as an empty new profile
+   (task 4).
 
 ---
 
@@ -259,8 +261,7 @@ each line has a test in the named task.
 
 **interfaces:**
 
-- produces: `STATE = "client-state-v2"`; `ClientProblem` gets
-  `OldProfile`, with the text in the global constraints.
+- produces: `STATE = "client-state-v2"`.
 - produces the stored types:
 
   ```rust
@@ -288,9 +289,9 @@ each line has a test in the named task.
 
   - `a_new_profile_has_no_chats_and_no_server_log`.
   - `setup_with_a_wrong_enrollment_token_fails_and_stores_nothing`.
-  - `an_old_profile_gives_old_profile`: write a `client-state-v1`
-    record into a new vault, then `Client::open` fails with
-    `OldProfile`, and the vault is unchanged.
+  - `unknown_vault_content_does_not_open`: write a `client-state-v1`
+    record into a new vault, then `Client::open` fails, and the vault is
+    unchanged.
 
 - [ ] **step 2: run and see the failure**
 
@@ -337,15 +338,13 @@ each line has a test in the named task.
   the code lives 24 hours. the request key is SHA-256 over
   `"im-join-request-v1\0"` and the secret. the request uses
   XChaCha20-Poly1305 with a random 24-byte nonce in front.
-  `JoinProblem::Invalid` covers each decode failure; `im1:` gives
-  `JoinProblem::OldFormat` with the text in the global constraints.
+  `JoinProblem::Invalid` covers each decode failure.
 
 - [ ] **step 1: write the failing tests**
 
   - `a_code_round_trips_and_is_canonical`.
   - `changed_truncated_or_padded_codes_fail`.
   - `an_expired_code_fails`.
-  - `an_old_code_names_the_old_format`.
   - `a_request_opens_only_with_its_secret`, and a changed byte fails.
   - `a_request_above_8192_bytes_cannot_be_sealed`.
 
@@ -471,14 +470,13 @@ each line has a test in the named task.
 - produces: the command `/contact` replaces `/invite` in the registry,
   with the summary "create a code for a new direct chat".
   `Command::CreateInvite` becomes `Command::CreateContact`. the worker
-  maps `OldProfile`, `JoinProblem::OldFormat`, and `JoinProblem::Used`
-  to their texts.
+  maps `JoinProblem::Used` to its text.
 
 - [ ] **step 1: change the tests first**
 
   rename `/invite` to `/contact` in the command tests, the screen tests,
-  and the key tests. add `old_profile_shows_its_reason` to
-  `crates/im-app/tests/state.rs` and `a_used_code_shows_its_reason`.
+  and the key tests. add `a_used_code_shows_its_reason` to
+  `crates/im-app/tests/state.rs`.
 
 - [ ] **step 2: run and see the failure**
 
@@ -504,9 +502,7 @@ each line has a test in the named task.
 
   replace `/invite` with `/contact`. add the named checks
   `contact_chats_use_separate_identities` (two direct chats of one
-  client show different verification codes to the same peer) and
-  `old_profile_is_refused` (a vault with `client-state-v1` gives the
-  text, and the client exits with code 0 from the form).
+  client show different verification codes to the same peer).
 
 - [ ] **step 3: run on macOS and in the Linux container**
 
@@ -530,8 +526,8 @@ each line has a test in the named task.
     server sees one network address for the logs of one client.
   - `docs/protocol.md` describes version 2: operations, limits, the
     contact code, the join request, and the flow of task 6.
-  - the README names `/contact`, and says that profiles and codes of the
-    previous version do not open.
+  - the README names `/contact`, and says that earlier profiles and codes
+    do not open.
 
 - [ ] **step 2: check**
 

@@ -478,6 +478,7 @@ fn receive(
                 text,
                 timestamp,
                 delivery: Delivery::PeerReceived,
+                sender: None,
             });
             // A failed receipt must not stop later records.
             let Ok(receipt) = seal(

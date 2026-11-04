@@ -2,10 +2,12 @@ mod common;
 
 use anyhow::Result;
 use common::Fixture;
+use im_core::client::Delivery;
 use im_core::client::{
     ChatView, Client, GroupProblem, InviteOptions, JoinProblem, Setup,
 };
-use im_core::group::{GroupKind, InviteKind, MemberId, Role};
+use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
+use im_core::identity::SYMBOLS;
 
 fn once() -> InviteOptions {
     InviteOptions {
@@ -96,7 +98,7 @@ fn a_link_adds_several_people_until_used_up() -> Result<()> {
     dave.join(&code)?;
     sync_all(&mut [&mut alice, &mut dave])?;
     assert_eq!(view(&alice, &group).members.len(), 3);
-    assert_eq!(view(&alice, &group).invites, 0);
+    assert_eq!(view(&alice, &group).invites.len(), 0);
     let late = erin.join(&code).unwrap_err();
     assert_eq!(join_problem(late), Some(JoinProblem::Expired));
     assert_eq!(
@@ -114,10 +116,10 @@ fn a_revoked_link_adds_nobody() -> Result<()> {
     let group = alice.create_group("Team")?;
     let code = alice.create_invite(group.clone(), link(5, false))?;
     sync_all(&mut [&mut alice])?;
-    assert_eq!(view(&alice, &group).invites, 1);
+    assert_eq!(view(&alice, &group).invites.len(), 1);
     alice.revoke_invite(group.clone(), 1)?;
     sync_all(&mut [&mut alice])?;
-    assert_eq!(view(&alice, &group).invites, 0);
+    assert_eq!(view(&alice, &group).invites.len(), 0);
     let refused = carol.join(&code).unwrap_err();
     assert_eq!(join_problem(refused), Some(JoinProblem::Expired));
     assert_eq!(view(&alice, &group).members.len(), 1);
@@ -134,22 +136,22 @@ fn an_approval_link_waits_for_a_manager() -> Result<()> {
     let code = alice.create_invite(group.clone(), link(5, true))?;
     let carol_group = carol.join(&code)?;
     sync_all(&mut [&mut alice, &mut carol])?;
-    assert_eq!(view(&alice, &group).requests, 1);
+    assert_eq!(view(&alice, &group).requests.len(), 1);
     assert_eq!(view(&carol, &carol_group).setup, Setup::Pending);
     assert_eq!(view(&alice, &group).members.len(), 1);
 
     alice.approve(group.clone(), 1)?;
     sync_all(&mut [&mut alice, &mut carol])?;
     assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
-    assert_eq!(view(&alice, &group).requests, 0);
+    assert_eq!(view(&alice, &group).requests.len(), 0);
     assert_eq!(view(&alice, &group).members.len(), 2);
 
     let dave_group = dave.join(&code)?;
     sync_all(&mut [&mut alice, &mut dave])?;
-    assert_eq!(view(&alice, &group).requests, 1);
+    assert_eq!(view(&alice, &group).requests.len(), 1);
     alice.reject(group.clone(), 1)?;
     sync_all(&mut [&mut alice, &mut dave])?;
-    assert_eq!(view(&alice, &group).requests, 0);
+    assert_eq!(view(&alice, &group).requests.len(), 0);
     assert_eq!(view(&dave, &dave_group).setup, Setup::Pending);
     assert_eq!(view(&alice, &group).members.len(), 2);
     Ok(())
@@ -274,7 +276,7 @@ fn a_new_admin_gets_the_manage_token() -> Result<()> {
     sync_all(&mut [&mut alice, &mut bob])?;
     let carol_group = carol.join(&code)?;
     sync_all(&mut [&mut bob, &mut carol])?;
-    assert_eq!(view(&bob, &ids[1]).requests, 1);
+    assert_eq!(view(&bob, &ids[1]).requests.len(), 1);
     bob.approve(ids[1].clone(), 1)?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
@@ -300,13 +302,13 @@ fn two_managers_approve_the_same_request_once() -> Result<()> {
     assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
     for (client, id) in [(&alice, &ids[0]), (&bob, &ids[1])] {
         assert_eq!(view(client, id).members.len(), 3);
-        assert_eq!(view(client, id).requests, 0);
+        assert_eq!(view(client, id).requests.len(), 0);
     }
     bob.create_invite(ids[1].clone(), once())?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     alice.create_invite(ids[0].clone(), once())?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
-    assert_eq!(view(&carol, &carol_group).invites, 3);
+    assert_eq!(view(&carol, &carol_group).invites.len(), 3);
     Ok(())
 }
 
@@ -447,5 +449,121 @@ fn a_reader_has_no_write_token() -> Result<()> {
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     assert_eq!(incoming(&bob, &ids[1]), ["carol can send"]);
     assert_eq!(incoming(&alice, &ids[0]), ["carol can send"]);
+    Ok(())
+}
+
+#[test]
+fn a_reader_text_is_not_shown() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    // An admin without send still holds the write token for commits.
+    alice.set_admin_rights(
+        ids[0].clone(),
+        Rights(Rights::INVITE | Rights::REMOVE | Rights::EDIT),
+    )?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let error = bob.send(ids[1].clone(), "no right").unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    bob.send_unchecked(ids[1].clone(), "forged")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(incoming(&alice, &ids[0]).is_empty());
+    Ok(())
+}
+
+#[test]
+fn group_texts_get_no_receipts() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "hello")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let before = fixture.shared.appends.lock().unwrap().len();
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
+    let own = view(&alice, &ids[0]).messages.remove(0);
+    assert_eq!(own.delivery, Delivery::ServerAccepted);
+    assert_eq!(own.sender, None);
+    Ok(())
+}
+
+fn names(client: &Client, id: &str) -> Vec<String> {
+    view(client, id).members.into_iter().map(|m| m.name).collect()
+}
+
+#[test]
+fn local_names_are_unique_and_stable_across_reopen() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let first = names(&alice, &ids[0]);
+    assert_eq!(first.len(), 3);
+    let mut unique = first.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 3);
+    for name in &first {
+        let words: Vec<_> = name.split('-').collect();
+        assert_eq!(words.len(), 2, "{name}");
+        for word in words {
+            assert!(SYMBOLS.iter().any(|(_, w)| *w == word), "{name}");
+        }
+    }
+    drop(alice);
+    let alice = fixture.reopen("a")?;
+    assert_eq!(names(&alice, &ids[0]), first);
+
+    bob.send(ids[1].clone(), "named")?;
+    sync_all(&mut [&mut bob, &mut carol])?;
+    let message = view(&carol, &ids[2]).messages.remove(0);
+    let bob_id = own_id(&bob, &ids[1]);
+    let bob_name = view(&carol, &ids[2])
+        .members
+        .into_iter()
+        .find(|m| m.id == bob_id)
+        .map(|m| m.name);
+    assert_eq!(message.sender, bob_name);
+    Ok(())
+}
+
+#[test]
+fn local_names_differ_between_clients() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_ne!(names(&alice, &ids[0]), names(&bob, &ids[1]));
+    Ok(())
+}
+
+#[test]
+fn members_view_lists_roles_and_own_entry() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let seen = view(&bob, &ids[1]);
+    assert_eq!(seen.title, "Team");
+    assert_eq!(seen.role, Some(Role::Member));
+    assert_eq!(view(&alice, &ids[0]).role, Some(Role::Owner));
+    let own: Vec<_> = seen.members.iter().filter(|m| m.own).collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].role, Role::Member);
+    let owner = seen.members.iter().find(|m| !m.own).expect("owner");
+    assert_eq!(owner.role, Role::Owner);
+    assert!(!owner.verified);
+    assert_eq!(owner.code.len(), 79);
+    bob.verify_member(ids[1].clone(), &owner.id, &owner.code)?;
+    let owner_id = owner.id.clone();
+    let after = view(&bob, &ids[1]);
+    let owner = after.members.iter().find(|m| m.id == owner_id).unwrap();
+    assert!(owner.verified);
+    assert!(bob.verify_member(ids[1].clone(), &owner_id, "0000").is_err());
     Ok(())
 }

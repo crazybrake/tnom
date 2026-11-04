@@ -25,6 +25,7 @@ pub fn message(
             .unwrap()
             .as_secs(),
         delivery,
+        sender: None,
     }
 }
 
@@ -42,8 +43,10 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         first_unread: None,
         kind: im_core::group::GroupKind::Direct,
         members: Vec::new(),
-        requests: 0,
-        invites: 0,
+        title: String::new(),
+        role: None,
+        requests: Vec::new(),
+        invites: Vec::new(),
     }
 }
 

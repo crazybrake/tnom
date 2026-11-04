@@ -209,6 +209,7 @@ impl Client {
             chat.log = Some(log.clone());
             chat.manage = Some(manage.clone());
             chat.group_state = Some(group_state);
+            chat.name_members()?;
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
@@ -529,6 +530,7 @@ impl Client {
                             });
                         }
                     }
+                    chat.name_members()?;
                     chat.box_cursors
                         .retain(|(invite, _)| *invite != record.id);
                     chat.box_cursors.push((record.id.clone(), after));
@@ -650,7 +652,13 @@ pub(super) fn receive_group(
         Ok(Opened::Text(plaintext, from)) => match decode(&plaintext) {
             Ok(App::Text { version, message_id, text, timestamp }) => {
                 let id = message_id.encode();
-                if super::sync::valid_text(version, &text)
+                // A text counts only from a member with `send`.
+                let allowed =
+                    chat.group_state.as_ref().is_some_and(|group| {
+                        group.rights_of(&from).has(Rights::SEND)
+                    });
+                if allowed
+                    && super::sync::valid_text(version, &text)
                     && !chat
                         .messages
                         .iter()
@@ -662,6 +670,7 @@ pub(super) fn receive_group(
                         text,
                         timestamp,
                         delivery: super::Delivery::PeerReceived,
+                        sender: Some(from),
                     });
                 }
                 Ok(())
@@ -762,6 +771,7 @@ fn merged(
         group.invites.iter().any(|record| record.id == *invite)
     });
     chat.group_state = Some(group.clone());
+    chat.name_members()?;
     let chat_id = chat.id.clone();
     if !group.roles.contains_key(&chat.own) {
         // This member was removed: the chat ends here.
@@ -907,6 +917,7 @@ pub(super) fn join_from_welcome(
     chat.writable = false;
     chat.cursor = seq;
     chat.group_state = Some(group);
+    chat.name_members()?;
     chat.stage = Stage::Ready;
     Ok(true)
 }

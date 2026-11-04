@@ -10,8 +10,8 @@ use crate::{
         contact::{
             seal_request, ContactCode, ExpiredCode, JoinRequest, LIFETIME,
         },
-        new_identity, GroupKind, GroupState, LogRef, MemberId, Rights,
-        Role,
+        new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
+        Rights, Role,
     },
     mailbox::{Mailbox, ServiceError},
     vault::Vault,
@@ -124,14 +124,28 @@ pub struct MessageView {
     pub text: String,
     pub timestamp: u64,
     pub delivery: Delivery,
+    /// The local name of the sender of an incoming group text.
+    pub sender: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct MemberView {
     pub id: MemberId,
+    /// A local name; it never leaves this device.
     pub name: String,
     pub role: Role,
+    pub verified: bool,
     pub own: bool,
+    /// The verification code with this member; empty for the own entry.
+    pub code: String,
+}
+
+#[derive(Clone)]
+pub struct InviteView {
+    pub kind: InviteKind,
+    pub uses_left: u32,
+    pub expires_at: u64,
+    pub approval: bool,
 }
 
 #[derive(Clone)]
@@ -147,10 +161,14 @@ pub struct ChatView {
     pub unread: usize,
     pub first_unread: Option<usize>,
     pub kind: GroupKind,
+    /// The group title; empty for a direct chat.
+    pub title: String,
+    /// The own role in a group.
+    pub role: Option<Role>,
     pub members: Vec<MemberView>,
-    /// Join requests that wait for approval.
-    pub requests: usize,
-    pub invites: usize,
+    /// Local names of the people whose join requests wait for approval.
+    pub requests: Vec<String>,
+    pub invites: Vec<InviteView>,
 }
 
 #[derive(Clone)]
@@ -443,6 +461,25 @@ impl Client {
     }
 
     pub fn send(&mut self, id: ChatId, text: &str) -> Result<MessageId> {
+        self.send_text(id, text, true)
+    }
+
+    /// Sends with no check of own rights, as a modified client would.
+    #[cfg(feature = "test-hooks")]
+    pub fn send_unchecked(
+        &mut self,
+        id: ChatId,
+        text: &str,
+    ) -> Result<MessageId> {
+        self.send_text(id, text, false)
+    }
+
+    fn send_text(
+        &mut self,
+        id: ChatId,
+        text: &str,
+        check: bool,
+    ) -> Result<MessageId> {
         ensure!(text.len() <= MAX_TEXT, "message limit");
         let message = self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -461,7 +498,7 @@ impl Client {
                     chat.group_state.as_ref().is_some_and(|group| {
                         group.rights_of(&chat.own).has(Rights::SEND)
                     });
-                ensure!(allowed, GroupProblem::NotAllowed);
+                ensure!(allowed || !check, GroupProblem::NotAllowed);
                 ensure!(chat.writable, "chat is not ready");
             }
             let message_id = token()?;
@@ -483,6 +520,7 @@ impl Client {
                 text: text.to_owned(),
                 timestamp,
                 delivery: Delivery::Queued,
+                sender: None,
             });
             state.chats[index].draft.clear();
             state.outbox.push(Outgoing {
@@ -511,6 +549,34 @@ impl Client {
             );
             state.chats[index].verified =
                 Some(Compared { own: chat.own.clone(), peer, at: now()? });
+            state.save(conn)
+        })
+    }
+
+    /// Marks one group member as compared. The code must be the one on
+    /// the screen; a changed code refuses it.
+    pub fn verify_member(
+        &mut self,
+        id: ChatId,
+        member: &MemberId,
+        shown: &str,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&id)?;
+            let chat = &mut state.chats[index];
+            let present = chat
+                .group_state
+                .as_ref()
+                .is_some_and(|group| group.roles.contains_key(member));
+            ensure!(
+                present
+                    && *member != chat.own
+                    && code(&chat.own, member)? == shown,
+                "displayed identity is no longer current"
+            );
+            chat.checked.retain(|(known, _)| known != member);
+            chat.checked.push((member.clone(), now()?));
             state.save(conn)
         })
     }
@@ -583,20 +649,36 @@ impl Client {
                     group
                         .roles
                         .iter()
-                        .map(|(member, role)| MemberView {
-                            id: member.clone(),
-                            name: short(member),
-                            role: *role,
-                            own: *member == chat.own,
+                        .map(|(member, role)| {
+                            let own = *member == chat.own;
+                            Ok(MemberView {
+                                id: member.clone(),
+                                name: chat.name_of(member),
+                                role: *role,
+                                verified: chat
+                                    .checked
+                                    .iter()
+                                    .any(|(known, _)| known == member),
+                                own,
+                                code: if own {
+                                    String::new()
+                                } else {
+                                    code(&chat.own, member)?
+                                },
+                            })
                         })
-                        .collect()
+                        .collect::<Result<Vec<_>>>()
                 })
+                .transpose()?
                 .unwrap_or_default();
             let title = group
                 .filter(|group| group.kind == GroupKind::Group)
                 .map(|group| group.title.clone());
             chats.push(ChatView {
                 id: chat.id.clone(),
+                title: title.clone().unwrap_or_default(),
+                role: group
+                    .and_then(|group| group.roles.get(&chat.own).copied()),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),
@@ -615,6 +697,10 @@ impl Client {
                         text: message.text.clone(),
                         timestamp: message.timestamp,
                         delivery: message.delivery,
+                        sender: message
+                            .sender
+                            .as_ref()
+                            .map(|member| chat.name_of(member)),
                     })
                     .collect(),
                 draft: chat.draft.clone(),
@@ -623,8 +709,26 @@ impl Client {
                 first_unread: chat.first_unread(),
                 kind: chat.kind,
                 members,
-                requests: chat.requests.iter().filter(|r| !r.auto).count(),
-                invites: group.map_or(0, |group| group.invites.len()),
+                requests: chat
+                    .requests
+                    .iter()
+                    .filter(|r| !r.auto)
+                    .map(|r| chat.name_of(&r.member))
+                    .collect(),
+                invites: group
+                    .map(|group| {
+                        group
+                            .invites
+                            .iter()
+                            .map(|record| InviteView {
+                                kind: record.kind,
+                                uses_left: record.uses_left,
+                                expires_at: record.expires_at,
+                                approval: record.approval,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             });
         }
         Ok(Snapshot {

@@ -7,7 +7,7 @@ publish = false
 
 [dev-dependencies]
 anyhow.workspace = true
-im-core = { path = "../im-core" }
+im-core = { path = "../im-core", features = ["test-hooks"] }
 im-net = { path = "../im-net" }
 im-server = { path = "../im-server" }
 im-wire = { path = "../im-wire" }

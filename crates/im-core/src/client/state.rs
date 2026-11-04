@@ -2,7 +2,7 @@ use super::{ClientProblem, ConnectionInfo, Delivery, Problem};
 use crate::{
     chat_crypto,
     group::{load_signer, GroupKind, GroupState, LogRef, MemberId},
-    identity::verification_code,
+    identity::{verification_code, SYMBOLS},
     vault::{random_bytes, record_get, record_put},
 };
 use anyhow::{anyhow, Result};
@@ -115,6 +115,9 @@ pub(super) struct History {
     pub text: String,
     pub timestamp: u64,
     pub delivery: Delivery,
+    /// The group member that sent an incoming text.
+    #[serde(default)]
+    pub sender: Option<MemberId>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -159,6 +162,12 @@ pub(super) struct Chat {
     pub leaving: bool,
     #[serde(default)]
     pub rotation: Option<Rotation>,
+    /// Local names of group members. They never leave this device.
+    #[serde(default)]
+    pub names: Vec<(MemberId, String)>,
+    /// Members whose code this person compared, with the time.
+    #[serde(default)]
+    pub checked: Vec<(MemberId, u64)>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -274,7 +283,45 @@ impl Chat {
             closing: Vec::new(),
             leaving: false,
             rotation: None,
+            names: Vec::new(),
+            checked: Vec::new(),
         })
+    }
+
+    /// Gives each group member and each waiting person a local name of
+    /// two random words, unique in this chat.
+    pub fn name_members(&mut self) -> Result<()> {
+        let mut members: Vec<MemberId> = self
+            .group_state
+            .as_ref()
+            .map(|group| group.roles.keys().cloned().collect())
+            .unwrap_or_default();
+        members.extend(self.requests.iter().map(|r| r.member.clone()));
+        for member in members {
+            if self.names.iter().any(|(known, _)| *known == member) {
+                continue;
+            }
+            loop {
+                let [first, second] = random_bytes::<2>()?;
+                let name = format!(
+                    "{}-{}",
+                    SYMBOLS[usize::from(first) % 64].1,
+                    SYMBOLS[usize::from(second) % 64].1
+                );
+                if !self.names.iter().any(|(_, used)| *used == name) {
+                    self.names.push((member.clone(), name));
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn name_of(&self, member: &MemberId) -> String {
+        self.names.iter().find(|(known, _)| known == member).map_or_else(
+            || hex::encode(&member.0 .0[..4]),
+            |(_, name)| name.clone(),
+        )
     }
 
     pub fn ready(&self) -> bool {

@@ -551,8 +551,10 @@ mod tests {
             first_unread: None,
             kind: im_core::group::GroupKind::Direct,
             members: Vec::new(),
-            requests: 0,
-            invites: 0,
+            title: String::new(),
+            role: None,
+            requests: Vec::new(),
+            invites: Vec::new(),
         }
     }
 

@@ -14,6 +14,7 @@ fn message(text: &str, outgoing: bool) -> MessageView {
         text: text.into(),
         timestamp: 1000,
         delivery: Delivery::PeerReceived,
+        sender: None,
     }
 }
 
@@ -31,8 +32,10 @@ fn chat(id: &str, label: &str) -> ChatView {
         first_unread: None,
         kind: im_core::group::GroupKind::Direct,
         members: Vec::new(),
-        requests: 0,
-        invites: 0,
+        title: String::new(),
+        role: None,
+        requests: Vec::new(),
+        invites: Vec::new(),
     }
 }
 

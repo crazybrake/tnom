@@ -26,6 +26,10 @@ sha2.workspace = true
 tls_codec.workspace = true
 zeroize.workspace = true
 
+[features]
+# Calls that skip own checks, so tests can act as a modified client.
+test-hooks = []
+
 [dev-dependencies]
 unicode-width = "0.2"
 tempfile.workspace = true

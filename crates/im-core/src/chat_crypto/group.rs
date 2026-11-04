@@ -1,0 +1,816 @@
+//! MLS for groups: commits with adds, removals, and a new group state;
+//! leave proposals; and records sealed to one member.
+
+use super::{
+    invalid, leaf_change, load, member_key, parse, pinned, welcome_error,
+    SUITE,
+};
+use crate::{
+    group::{
+        check, extension, Change, GroupKind, GroupState, MemberId, Role,
+    },
+    mls::Provider,
+};
+use anyhow::{anyhow, ensure, Result};
+use ed25519_dalek::{SigningKey, VerifyingKey};
+use im_wire::{Fixed, MAX_ENVELOPE};
+use openmls::prelude::*;
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::{
+    crypto::OpenMlsCrypto,
+    types::{
+        HpkeAeadType, HpkeCiphertext, HpkeConfig, HpkeKdfType, HpkeKemType,
+    },
+    OpenMlsProvider,
+};
+use rusqlite::Connection;
+use tls_codec::{Deserialize as _, Serialize as _};
+use zeroize::Zeroizing;
+
+const ACCESS_INFO: &[u8] = b"im-access-v1";
+const ACCESS_HPKE: HpkeConfig = HpkeConfig(
+    HpkeKemType::DhKem25519,
+    HpkeKdfType::HkdfSha256,
+    HpkeAeadType::ChaCha20Poly1305,
+);
+
+/// What one commit changes. `state` is the whole new group state.
+pub(crate) struct Plan {
+    pub adds: Vec<KeyPackage>,
+    pub removes: Vec<MemberId>,
+    pub state: Option<GroupState>,
+}
+
+pub(crate) struct CommitInfo {
+    pub committer: MemberId,
+    pub added: Vec<MemberId>,
+    pub removed: Vec<MemberId>,
+    pub leaving: Vec<MemberId>,
+    pub new_state: GroupState,
+}
+
+pub(crate) enum Opened {
+    Text(Vec<u8>, MemberId),
+    Commit(Box<CommitInfo>),
+    Leaving(MemberId),
+}
+
+fn member_id(member: &Member) -> Result<MemberId> {
+    Ok(MemberId(member_key(&member.credential, &member.signature_key)?))
+}
+
+fn package_id(package: &KeyPackage) -> Result<MemberId> {
+    let leaf = package.leaf_node();
+    Ok(MemberId(member_key(
+        leaf.credential(),
+        leaf.signature_key().as_slice(),
+    )?))
+}
+
+fn group_state(group: &MlsGroup) -> Result<GroupState> {
+    let state = GroupState::from_group(group)?;
+    ensure!(state.kind == GroupKind::Group, "not a group");
+    Ok(state)
+}
+
+/// Members whose own remove proposal waits in the proposal store.
+fn leaving_members(
+    group: &MlsGroup,
+    members: &[Member],
+) -> Result<Vec<MemberId>> {
+    let mut found = Vec::new();
+    for queued in group.pending_proposals() {
+        let Proposal::Remove(remove) = queued.proposal() else {
+            continue;
+        };
+        if queued.sender() == &Sender::Member(remove.removed()) {
+            let member = pinned(members, queued.sender())?;
+            found.push(member_id(member)?);
+        }
+    }
+    Ok(found)
+}
+
+/// Makes a commit and leaves it pending until the server log accepts it.
+/// The commit also holds each waiting leave proposal. The author checks
+/// the rules first, so that it never sends a commit that others refuse.
+pub(crate) fn commit(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    plan: Plan,
+    now: u64,
+) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    let members: Vec<_> = group.members().collect();
+    let old = group_state(&group)?;
+    let own = MemberId(Fixed(
+        signer.public().try_into().map_err(|_| invalid())?,
+    ));
+    let mut added = Vec::new();
+    for package in &plan.adds {
+        ensure!(package.ciphersuite() == SUITE, "invalid key package");
+        added.push(package_id(package)?);
+    }
+    let mut removals = Vec::new();
+    for id in &plan.removes {
+        let member = members
+            .iter()
+            .find(|member| member_id(member).ok().as_ref() == Some(id))
+            .ok_or_else(|| anyhow!("member missing"))?;
+        removals.push(member.index);
+    }
+    // The owner cannot leave while others stay, so its proposal is
+    // never committed.
+    let owner = old.owner().cloned();
+    let leaving: Vec<_> = leaving_members(&group, &members)?
+        .into_iter()
+        .filter(|id| Some(id) != owner.as_ref() || old.roles.len() == 1)
+        .collect();
+    let mut new = plan.state.unwrap_or_else(|| old.clone());
+    for id in &leaving {
+        new.roles.remove(id);
+    }
+    check(&Change {
+        old: &old,
+        new: &new,
+        committer: &own,
+        added: &added,
+        removed: &plan.removes,
+        leaving: &leaving,
+        now,
+    })
+    .map_err(|error| anyhow!("commit breaks a group rule: {error:?}"))?;
+    let mut builder = group
+        .commit_builder()
+        .propose_adds(plan.adds)
+        .propose_removals(removals);
+    if new != old {
+        builder = builder
+            .propose_group_context_extensions(
+                extension::context_extensions(&new)?,
+            )
+            .map_err(|_| invalid())?;
+    }
+    let owner_leaf = members
+        .iter()
+        .find(|member| member_id(member).ok() == owner)
+        .map(|member| member.index);
+    let bundle = builder
+        .load_psks(provider.storage())
+        .map_err(|_| invalid())?
+        .build(provider.rand(), provider.crypto(), signer, |queued| {
+            if queued.proposal_or_ref_type() == ProposalOrRefType::Proposal
+            {
+                return true;
+            }
+            match queued.proposal() {
+                Proposal::Remove(remove) => {
+                    queued.sender() == &Sender::Member(remove.removed())
+                        && (Some(remove.removed()) != owner_leaf
+                            || old.roles.len() == 1)
+                }
+                _ => false,
+            }
+        })
+        .map_err(|_| invalid())?
+        .stage_commit(&provider)
+        .map_err(|_| anyhow!("commit staging failed"))?;
+    let (commit, welcome, _) = bundle.into_messages();
+    let commit = commit.to_bytes()?;
+    let welcome = welcome.map(|welcome| welcome.to_bytes()).transpose()?;
+    ensure!(
+        commit.len() <= MAX_ENVELOPE
+            && welcome.as_ref().is_none_or(|w| w.len() <= MAX_ENVELOPE),
+        "commit exceeds envelope limit"
+    );
+    Ok((commit, welcome))
+}
+
+/// Commits the waiting leave proposals, if there are any.
+pub(crate) fn commit_proposals(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    now: u64,
+) -> Result<Option<Vec<u8>>> {
+    let group = load(conn, gid)?;
+    let members: Vec<_> = group.members().collect();
+    let old = group_state(&group)?;
+    let owner = old.owner().cloned();
+    let waiting = leaving_members(&group, &members)?
+        .into_iter()
+        .any(|id| Some(&id) != owner.as_ref() || old.roles.len() == 1);
+    if !waiting {
+        return Ok(None);
+    }
+    let plan = Plan { adds: Vec::new(), removes: Vec::new(), state: None };
+    Ok(Some(commit(conn, gid, signer, plan, now)?.0))
+}
+
+/// A proposal that removes the sender from the group.
+pub(crate) fn leave(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    group_state(&group)?;
+    let message = group
+        .leave_group(&provider, signer)
+        .map_err(|_| anyhow!("leave failed"))?
+        .to_bytes()?;
+    ensure!(message.len() <= MAX_ENVELOPE, "proposal exceeds limit");
+    Ok(message)
+}
+
+fn process_error(
+    error: ProcessMessageError<rusqlite::Error>,
+) -> anyhow::Error {
+    match error {
+        ProcessMessageError::StorageError(error) => error.into(),
+        _ => invalid(),
+    }
+}
+
+/// Opens one group record. A commit is merged only when it keeps the
+/// group rules; else the group stays in its epoch.
+pub(crate) fn open_group(
+    conn: &Connection,
+    gid: &[u8],
+    ciphertext: &[u8],
+    now: u64,
+) -> Result<Opened> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    ensure!(group.ciphersuite() == SUITE, "invalid group");
+    let old = group_state(&group)?;
+    let members: Vec<_> = group.members().collect();
+    let message = parse(ciphertext)?
+        .try_into_protocol_message()
+        .map_err(|_| invalid())?;
+    if message.group_id().as_slice() != gid {
+        return Err(invalid());
+    }
+    if message.epoch().as_u64() > group.epoch().as_u64() {
+        return Err(super::PendingEpoch.into());
+    }
+    let processed = group
+        .process_message(&provider, message)
+        .map_err(process_error)?;
+    let sender = pinned(&members, processed.sender())?;
+    let from = member_id(sender)?;
+    match processed.into_content() {
+        ProcessedMessageContent::ApplicationMessage(message) => {
+            Ok(Opened::Text(message.into_bytes(), from))
+        }
+        ProcessedMessageContent::ProposalMessage(proposal) => {
+            let Proposal::Remove(remove) = proposal.proposal() else {
+                return Err(invalid());
+            };
+            if Sender::Member(remove.removed()) != *proposal.sender() {
+                return Err(invalid());
+            }
+            group
+                .store_pending_proposal(provider.storage(), *proposal)
+                .map_err(anyhow::Error::from)?;
+            Ok(Opened::Leaving(from))
+        }
+        ProcessedMessageContent::StagedCommitMessage(staged) => {
+            let mut added = Vec::new();
+            let mut removed = Vec::new();
+            let mut leaving = Vec::new();
+            for queued in staged.queued_proposals() {
+                match queued.proposal() {
+                    Proposal::Add(add) => {
+                        added.push(package_id(add.key_package())?);
+                    }
+                    Proposal::Remove(remove) => {
+                        let target = members
+                            .iter()
+                            .find(|member| {
+                                member.index == remove.removed()
+                            })
+                            .ok_or_else(invalid)?;
+                        let id = member_id(target)?;
+                        if queued.sender()
+                            == &Sender::Member(remove.removed())
+                        {
+                            leaving.push(id);
+                        } else if queued.sender()
+                            == &Sender::Member(sender.index)
+                        {
+                            removed.push(id);
+                        } else {
+                            return Err(invalid());
+                        }
+                    }
+                    Proposal::GroupContextExtensions(_) => {}
+                    _ => return Err(invalid()),
+                }
+            }
+            if let Some(leaf) = staged.update_path_leaf_node() {
+                leaf_change(leaf, sender)?;
+            }
+            let new_state = GroupState::from_extensions(
+                staged.group_context().extensions(),
+            )
+            .map_err(|_| invalid())?;
+            check(&Change {
+                old: &old,
+                new: &new_state,
+                committer: &from,
+                added: &added,
+                removed: &removed,
+                leaving: &leaving,
+                now,
+            })
+            .map_err(|_| invalid())?;
+            group.merge_staged_commit(&provider, *staged)?;
+            Ok(Opened::Commit(Box::new(CommitInfo {
+                committer: from,
+                added,
+                removed,
+                leaving,
+                new_state,
+            })))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
+    let MlsMessageBodyIn::Welcome(welcome) = parse(bytes)?.extract()
+    else {
+        return Err(invalid());
+    };
+    if welcome.ciphersuite() != SUITE || welcome.secrets().is_empty() {
+        return Err(invalid());
+    }
+    Ok(welcome)
+}
+
+/// Joins a group from a welcome. The new member must be in the roles of
+/// the group state.
+pub(crate) fn join_group(
+    conn: &Connection,
+    bytes: &[u8],
+    own: &MemberId,
+) -> Result<(Vec<u8>, GroupState)> {
+    let provider = Provider::new(conn);
+    let config =
+        MlsGroupJoinConfig::builder()
+            .sender_ratchet_configuration(
+                SenderRatchetConfiguration::default(),
+            )
+            .build();
+    let staged = ProcessedWelcome::new_from_welcome(
+        &provider,
+        &config,
+        group_welcome(bytes)?,
+    )
+    .map_err(welcome_error)?
+    .into_staged_welcome(&provider, None)
+    .map_err(welcome_error)?;
+    let context = staged.group_context();
+    if context.protocol_version() != ProtocolVersion::Mls10
+        || context.group_id().as_slice().len() != 32
+    {
+        return Err(invalid());
+    }
+    let state = GroupState::from_extensions(context.extensions())
+        .map_err(|_| invalid())?;
+    let local = staged
+        .members()
+        .find(|member| member.index == staged.own_leaf_index())
+        .ok_or_else(invalid)?;
+    if member_id(&local)? != *own
+        || state.kind != GroupKind::Group
+        || state.roles.get(own) != Some(&Role::Member)
+    {
+        return Err(invalid());
+    }
+    let group = staged.into_group(&provider).map_err(welcome_error)?;
+    Ok((group.group_id().as_slice().to_vec(), state))
+}
+
+/// The X25519 form of an Ed25519 member key. HPKE to this key needs no
+/// key that MLS rotates, so a record opens in any later epoch.
+fn access_key(member: &MemberId) -> Result<[u8; 32]> {
+    let key =
+        VerifyingKey::from_bytes(&member.0 .0).map_err(|_| invalid())?;
+    Ok(key.to_montgomery().to_bytes())
+}
+
+/// Seals a record that only one member can open, such as the tokens of
+/// its rights.
+pub(crate) fn seal_to_member(
+    conn: &Connection,
+    gid: &[u8],
+    to: &MemberId,
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let group = load(conn, gid)?;
+    let present = group
+        .members()
+        .any(|member| member_id(&member).ok().as_ref() == Some(to));
+    ensure!(present, "member missing");
+    let sealed = provider
+        .crypto()
+        .hpke_seal(
+            ACCESS_HPKE,
+            &access_key(to)?,
+            ACCESS_INFO,
+            gid,
+            plaintext,
+        )
+        .map_err(|_| anyhow!("access record encryption failed"))?;
+    let bytes = sealed.tls_serialize_detached()?;
+    ensure!(bytes.len() <= MAX_ENVELOPE, "record exceeds envelope limit");
+    Ok(bytes)
+}
+
+/// The Ed25519 key of a signer. The key pair type has no public getter
+/// for it, so it comes from the TLS form, which starts with it.
+fn signing_key(signer: &SignatureKeyPair) -> Result<SigningKey> {
+    let encoded = Zeroizing::new(signer.tls_serialize_detached()?);
+    let private =
+        tls_codec::SecretVLBytes::tls_deserialize(&mut encoded.as_slice())
+            .map_err(|_| invalid())?;
+    let seed: &[u8; 32] =
+        private.as_slice().try_into().map_err(|_| invalid())?;
+    let key = SigningKey::from_bytes(seed);
+    ensure!(
+        key.verifying_key().as_bytes().as_slice() == signer.public(),
+        "signer key mismatch"
+    );
+    Ok(key)
+}
+
+pub(crate) fn open_from_group(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    sealed: &[u8],
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let secret = Zeroizing::new(signing_key(signer)?.to_scalar_bytes());
+    let input = HpkeCiphertext::tls_deserialize_exact(sealed)
+        .map_err(|_| invalid())?;
+    provider
+        .crypto()
+        .hpke_open(
+            ACCESS_HPKE,
+            &input,
+            secret.as_slice(),
+            ACCESS_INFO,
+            gid,
+        )
+        .map_err(|_| invalid())
+}
+
+/// A commit with no rule check, as a modified client would make it.
+#[cfg(test)]
+fn unchecked_commit(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    state: GroupState,
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    let bundle = group
+        .commit_builder()
+        .propose_group_context_extensions(extension::context_extensions(
+            &state,
+        )?)
+        .map_err(|_| invalid())?
+        .load_psks(provider.storage())
+        .map_err(|_| invalid())?
+        .build(provider.rand(), provider.crypto(), signer, |_| true)
+        .map_err(|_| invalid())?
+        .stage_commit(&provider)
+        .map_err(|_| invalid())?;
+    Ok(bundle.into_messages().0.to_bytes()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat_crypto::{create_group, key_package, seal};
+    use crate::group::{
+        load_signer, new_identity, GroupState, InviteKind, InviteRecord,
+        MemberId, Role,
+    };
+    use crate::vault::Vault;
+    use anyhow::Result;
+    use im_wire::Fixed;
+
+    const PASSWORD: &[u8] = b"synthetic group crypto password";
+    const NOW: u64 = 1_800_000_000;
+
+    struct Member {
+        vault: Vault,
+        id: MemberId,
+    }
+
+    struct Trio {
+        _directory: tempfile::TempDir,
+        gid: Vec<u8>,
+        a: Member,
+        b: Member,
+        c: Member,
+    }
+
+    fn invited(owner: &MemberId) -> GroupState {
+        let mut state = GroupState::group(
+            Fixed([4; 32]),
+            Fixed([5; 32]),
+            "team",
+            owner.clone(),
+        )
+        .unwrap();
+        state.invites.push(InviteRecord {
+            id: Fixed([7; 32]),
+            kind: InviteKind::Link,
+            uses_left: 5,
+            expires_at: NOW + 86_400,
+            approval: false,
+            join_box: Fixed([8; 32]),
+            creator: owner.clone(),
+        });
+        state
+    }
+
+    fn trio() -> Result<Trio> {
+        let directory = tempfile::tempdir()?;
+        let mut vaults = Vec::new();
+        for name in ["a", "b", "c"] {
+            vaults.push(Vault::create(
+                &directory.path().join(name),
+                PASSWORD,
+            )?);
+        }
+        let mut c_vault = vaults.pop().unwrap();
+        let mut b_vault = vaults.pop().unwrap();
+        let mut a_vault = vaults.pop().unwrap();
+        let package = |vault: &mut Vault| {
+            vault.transaction(|conn| {
+                let (signer, credential, id) = new_identity(conn)?;
+                Ok((key_package(conn, &signer, credential)?, id))
+            })
+        };
+        let (b_package, b_id) = package(&mut b_vault)?;
+        let (c_package, c_id) = package(&mut c_vault)?;
+        let (gid, welcome, a_id) = a_vault.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            let state = invited(&id);
+            let gid = create_group(conn, &signer, credential, &state)?;
+            let mut next = state.clone();
+            next.roles.insert(b_id.clone(), Role::Member);
+            next.roles.insert(c_id.clone(), Role::Member);
+            next.invites[0].uses_left = 3;
+            let plan = Plan {
+                adds: vec![b_package.clone(), c_package.clone()],
+                removes: Vec::new(),
+                state: Some(next),
+            };
+            let (_, welcome) = commit(conn, &gid, &signer, plan, NOW)?;
+            crate::chat_crypto::merge_pending(conn, &gid)?;
+            Ok((gid, welcome.expect("welcome"), id))
+        })?;
+        for (vault, id) in [(&mut b_vault, &b_id), (&mut c_vault, &c_id)] {
+            let (joined, state) = vault
+                .transaction(|conn| join_group(conn, &welcome, id))?;
+            assert!(joined == gid);
+            assert_eq!(state.roles.len(), 3);
+            assert_eq!(state.roles.get(id), Some(&Role::Member));
+        }
+        let trio = Trio {
+            _directory: directory,
+            gid,
+            a: Member { vault: a_vault, id: a_id },
+            b: Member { vault: b_vault, id: b_id },
+            c: Member { vault: c_vault, id: c_id },
+        };
+        Ok(trio)
+    }
+
+    fn text(
+        from: &mut Member,
+        gid: &[u8],
+        body: &[u8],
+    ) -> Result<Vec<u8>> {
+        let id = from.id.clone();
+        from.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            seal(conn, gid, &signer, body)
+        })
+    }
+
+    fn open(to: &mut Member, gid: &[u8], bytes: &[u8]) -> Result<Opened> {
+        to.vault.transaction(|conn| open_group(conn, gid, bytes, NOW))
+    }
+
+    fn epoch(member: &mut Member, gid: &[u8]) -> Result<u64> {
+        member.vault.transaction(|conn| {
+            Ok(crate::chat_crypto::load(conn, gid)?.epoch().as_u64())
+        })
+    }
+
+    fn make_commit(
+        from: &mut Member,
+        gid: &[u8],
+        plan: Plan,
+    ) -> Result<Vec<u8>> {
+        let id = from.id.clone();
+        from.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            let (commit, _) = commit(conn, gid, &signer, plan, NOW)?;
+            crate::chat_crypto::merge_pending(conn, gid)?;
+            Ok(commit)
+        })
+    }
+
+    fn current(member: &mut Member, gid: &[u8]) -> Result<GroupState> {
+        member
+            .vault
+            .transaction(|conn| crate::chat_crypto::state(conn, gid))
+    }
+
+    #[test]
+    fn a_group_of_three_exchanges_text() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let hello = text(&mut t.a, &gid, b"hello")?;
+        for member in [&mut t.b, &mut t.c] {
+            match open(member, &gid, &hello)? {
+                Opened::Text(body, from) => {
+                    assert_eq!(body, b"hello");
+                    assert!(from == t.a.id);
+                }
+                _ => panic!("expected text"),
+            }
+        }
+        let reply = text(&mut t.b, &gid, b"hi")?;
+        for member in [&mut t.a, &mut t.c] {
+            let Opened::Text(body, from) = open(member, &gid, &reply)?
+            else {
+                panic!("expected text");
+            };
+            assert_eq!(body, b"hi");
+            assert!(from == t.b.id);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_commit_that_breaks_a_rule_is_not_merged() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let mut bad = current(&mut t.b, &gid)?;
+        bad.roles.insert(t.c.id.clone(), Role::Admin);
+        let id = t.b.id.clone();
+        let forged = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            // A modified client skips its own check.
+            unchecked_commit(conn, &gid, &signer, bad.clone())
+        })?;
+        let before = epoch(&mut t.a, &gid)?;
+        assert!(open(&mut t.a, &gid, &forged).is_err());
+        assert!(open(&mut t.c, &gid, &forged).is_err());
+        assert_eq!(epoch(&mut t.a, &gid)?, before);
+        assert_eq!(epoch(&mut t.c, &gid)?, before);
+
+        let mut good = current(&mut t.a, &gid)?;
+        good.roles.insert(t.c.id.clone(), Role::Reader);
+        let plan = Plan {
+            adds: Vec::new(),
+            removes: Vec::new(),
+            state: Some(good),
+        };
+        let valid = make_commit(&mut t.a, &gid, plan)?;
+        let Opened::Commit(info) = open(&mut t.c, &gid, &valid)? else {
+            panic!("expected commit");
+        };
+        assert!(info.committer == t.a.id);
+        assert_eq!(info.new_state.roles.get(&t.c.id), Some(&Role::Reader));
+        assert_eq!(epoch(&mut t.c, &gid)?, before + 1);
+        let after = text(&mut t.a, &gid, b"after")?;
+        assert!(matches!(open(&mut t.c, &gid, &after)?, Opened::Text(..)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_commit_that_breaks_a_rule_is_refused_by_its_author() -> Result<()>
+    {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let mut bad = current(&mut t.b, &gid)?;
+        bad.roles.insert(t.c.id.clone(), Role::Admin);
+        let plan = Plan {
+            adds: Vec::new(),
+            removes: Vec::new(),
+            state: Some(bad),
+        };
+        assert!(make_commit(&mut t.b, &gid, plan).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_leave_proposal_is_committed_by_another_member() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let id = t.c.id.clone();
+        let proposal = t.c.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            leave(conn, &gid, &signer)
+        })?;
+        for member in [&mut t.a, &mut t.b] {
+            let Opened::Leaving(who) = open(member, &gid, &proposal)?
+            else {
+                panic!("expected leaving");
+            };
+            assert!(who == t.c.id);
+        }
+        let id = t.b.id.clone();
+        let committed = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            let found = commit_proposals(conn, &gid, &signer, NOW)?;
+            crate::chat_crypto::merge_pending(conn, &gid)?;
+            Ok(found.expect("a commit"))
+        })?;
+        let Opened::Commit(info) = open(&mut t.a, &gid, &committed)?
+        else {
+            panic!("expected commit");
+        };
+        assert_eq!(info.leaving, vec![t.c.id.clone()]);
+        assert!(info.removed.is_empty());
+        assert!(!info.new_state.roles.contains_key(&t.c.id));
+        let after = text(&mut t.a, &gid, b"after")?;
+        assert!(matches!(open(&mut t.b, &gid, &after)?, Opened::Text(..)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_member_cannot_read_the_next_text() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let mut next = current(&mut t.a, &gid)?;
+        next.roles.remove(&t.c.id);
+        next.read = Fixed([9; 32]);
+        let plan = Plan {
+            adds: Vec::new(),
+            removes: vec![t.c.id.clone()],
+            state: Some(next),
+        };
+        let removal = make_commit(&mut t.a, &gid, plan)?;
+        let Opened::Commit(info) = open(&mut t.b, &gid, &removal)? else {
+            panic!("expected commit");
+        };
+        assert_eq!(info.removed, vec![t.c.id.clone()]);
+        let _ = open(&mut t.c, &gid, &removal);
+        let secret = text(&mut t.a, &gid, b"secret")?;
+        assert!(matches!(
+            open(&mut t.b, &gid, &secret)?,
+            Opened::Text(..)
+        ));
+        assert!(open(&mut t.c, &gid, &secret).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_sealed_to_one_member_opens_only_for_it() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let to = t.b.id.clone();
+        let sealed = t.a.vault.transaction(|conn| {
+            seal_to_member(conn, &gid, &to, b"token")
+        })?;
+        let id = t.b.id.clone();
+        let opened = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            open_from_group(conn, &gid, &signer, &sealed)
+        })?;
+        assert_eq!(opened, b"token");
+        let id = t.c.id.clone();
+        let refused = t.c.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            Ok(open_from_group(conn, &gid, &signer, &sealed).is_err())
+        })?;
+        assert!(refused);
+        let mut changed = sealed.clone();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        let id = t.b.id.clone();
+        let refused = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            Ok(open_from_group(conn, &gid, &signer, &changed).is_err())
+        })?;
+        assert!(refused);
+        Ok(())
+    }
+}

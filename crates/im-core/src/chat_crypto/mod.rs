@@ -14,6 +14,17 @@ use tls_codec::Deserialize;
 const SUITE: Ciphersuite =
     Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
+// The client uses these from the group commands on; until then only
+// the tests do.
+#[allow(dead_code)]
+mod group;
+
+#[allow(unused_imports)]
+pub(crate) use group::{
+    commit, commit_proposals, join_group, leave, open_from_group,
+    open_group, seal_to_member, CommitInfo, Opened, Plan,
+};
+
 pub(crate) struct KeyChange {
     pub candidate: Token,
 }

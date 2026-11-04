@@ -341,6 +341,25 @@ screen changes:
 - message selection: Up in an empty composer selects messages. Up and
   Down move. Delete deletes after confirmation. Esc ends selection.
 
+## verification display
+
+the verification code is easier to compare as emoji or words than as 64
+hexadecimal characters.
+
+- the shown value is the first 128 bits of the verification code. a
+  static code allows an offline search for keys, so a shorter value is
+  not safe.
+- 128 bits are 22 symbols from a fixed list of 64 emoji. each emoji has
+  one English word for comparison by voice. the list is part of the
+  protocol, so each client and a later GUI show the same symbols.
+- the default view shows 22 emoji in rows of 6, with no words.
+- the key `h` in the verification panel cycles: emoji, words, hexadecimal
+  code, then emoji again. the hexadecimal view shows the full code.
+- when the terminal cannot show emoji (`TERM=linux`, or a locale with no
+  UTF-8), the cycle starts with words. `--check-terminal` reports the
+  default view.
+- this change belongs to phase 2.
+
 ## data at rest
 
 - the client vault holds all group identities, MLS state, the state

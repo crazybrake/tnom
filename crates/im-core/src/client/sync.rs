@@ -24,12 +24,6 @@ fn valid_package(bytes: &[u8]) -> Result<KeyPackage> {
         .map_err(|_| invalid())
 }
 
-fn is_service(error: &anyhow::Error, code: Code) -> bool {
-    error
-        .downcast_ref::<ServiceError>()
-        .is_some_and(|found| found.0 == code)
-}
-
 impl Client {
     /// Sends the waiting records in order. A network failure stops the
     /// flush and leaves the rest for the next call.
@@ -53,7 +47,6 @@ impl Client {
                 log: log.log,
                 write: log.write,
                 record: next.payload.clone(),
-                commit_epoch: None,
             });
             let seq = match result {
                 Ok(Reply::Appended { seq }) => Some(seq),
@@ -69,9 +62,7 @@ impl Client {
                     let permanent = !matches!(
                         error.downcast_ref::<ServiceError>(),
                         Some(ServiceError(
-                            Code::Unavailable
-                                | Code::Quota
-                                | Code::StaleEpoch
+                            Code::Unavailable | Code::Quota
                         ))
                     );
                     // Only a final refusal drops a record. A temporary one
@@ -240,21 +231,18 @@ impl Client {
             log: log.log.clone(),
             write: log.write.clone(),
             record: add.commit.clone(),
-            commit_epoch: Some(0),
         });
+        // A repeat after a stop stores the commit twice. Receivers skip
+        // the second copy, because its epoch is already over.
         let seq = match appended {
             Ok(Reply::Appended { seq }) => seq,
             Ok(_) => return Err(anyhow!("unexpected service response")),
-            Err(error) if is_service(&error, Code::StaleEpoch) => self
-                .stored_commit(&log, &add.commit)?
-                .ok_or_else(|| anyhow!("join commit conflict"))?,
             Err(error) => return Err(error),
         };
         let welcome = self.mailbox.request(Operation::Append {
             log: add.reply.log.clone(),
             write: add.reply.write.clone(),
             record: add.welcome.clone(),
-            commit_epoch: None,
         });
         if let Err(error) = welcome {
             // A refused reply log is final: the joiner cannot get the
@@ -302,28 +290,6 @@ impl Client {
             chat.problem = problem.or(chat.problem);
             state.save(conn)
         })
-    }
-
-    // Finds the number of a commit that the log already holds.
-    fn stored_commit(
-        &mut self,
-        log: &LogRef,
-        commit: &Blob,
-    ) -> Result<Option<u64>> {
-        let Reply::Records { records, .. } =
-            self.mailbox.request(Operation::Fetch {
-                log: log.log.clone(),
-                read: log.read.clone(),
-                after: 0,
-                limit: MAX_FETCH,
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
-        };
-        Ok(records
-            .iter()
-            .find(|record| record.payload.data() == commit.data())
-            .map(|record| record.seq))
     }
 
     fn await_welcome(

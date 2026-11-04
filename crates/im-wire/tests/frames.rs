@@ -99,13 +99,18 @@ fn operations() -> Vec<Operation> {
             read_hash: token(2),
             write_hash: token(3),
             manage_hash: token(4),
-            epoch: 0,
         },
         Operation::Append {
             log: token(5),
             write: token(6),
             record: blob(),
-            commit_epoch: Some(3),
+        },
+        Operation::RotateTokens {
+            log: token(5),
+            manage: token(8),
+            read_hash: token(2),
+            write_hash: token(3),
+            manage_hash: token(4),
         },
         Operation::Fetch {
             log: token(5),
@@ -202,7 +207,5 @@ fn each_reply_round_trips() -> Result<()> {
         let decoded: Response = serde_json::from_slice(&text)?;
         assert_eq!(serde_json::to_vec(&decoded)?, text);
     }
-    let stale = Outcome::Error(Code::StaleEpoch);
-    assert!(serde_json::to_string(&stale)?.contains("stale_epoch"));
     Ok(())
 }

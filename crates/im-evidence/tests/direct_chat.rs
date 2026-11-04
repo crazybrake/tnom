@@ -166,7 +166,6 @@ fn a_bad_record_does_not_stop_later_records() -> Result<()> {
         log,
         write,
         record: Blob::new(vec![0, 1, 2, 3])?,
-        commit_epoch: None,
     })?;
     alice.send(alice_chat, "second")?;
     pump(&mut alice, &mut bob)?;
@@ -279,5 +278,39 @@ fn a_changed_key_blocks_incoming_text() -> Result<()> {
     alice.send(alice_chat, "after the change")?;
     pump(&mut alice, &mut bob)?;
     assert!(bob.snapshot()?.chats[0].messages.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_rate_limited_message_is_sent_later() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, _) = fixture.pair()?;
+    alice.send(alice_chat.clone(), "first")?;
+    alice.sync()?;
+    let Some(Operation::Append { log, write, .. }) =
+        fixture.shared.appends.lock().unwrap().last().cloned()
+    else {
+        panic!("expected an append");
+    };
+    let mailbox = &mut fixture.mailbox();
+    for _ in 0..300 {
+        let _ = mailbox.request(Operation::Append {
+            log: log.clone(),
+            write: write.clone(),
+            record: Blob::new(vec![9])?,
+        });
+    }
+    alice.send(alice_chat, "later")?;
+    assert!(alice.sync().is_err());
+    let messages = &alice.snapshot()?.chats[0].messages;
+    assert_eq!(messages[1].delivery, Delivery::Queued);
+    advance_server_clock(61);
+    pump(&mut alice, &mut bob)?;
+    let texts: Vec<String> = bob.snapshot()?.chats[0]
+        .messages
+        .iter()
+        .map(|message| message.text.clone())
+        .collect();
+    assert_eq!(texts, ["first", "later"]);
     Ok(())
 }

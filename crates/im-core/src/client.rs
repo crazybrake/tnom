@@ -91,7 +91,6 @@ impl Problem {
             im_wire::Code::Unavailable => Self::Unavailable,
             im_wire::Code::Invalid => Self::Invalid,
             im_wire::Code::Conflict => Self::Conflict,
-            im_wire::Code::StaleEpoch => Self::Conflict,
             im_wire::Code::Closed => Self::Expired,
         })
     }
@@ -203,7 +202,6 @@ fn hash(token: &Token) -> Hash {
 fn create_log(
     mailbox: &mut dyn Mailbox,
     enrollment: &Token,
-    epoch: u64,
 ) -> Result<(LogRef, Token)> {
     let read = token()?;
     let write = token()?;
@@ -213,7 +211,6 @@ fn create_log(
         read_hash: hash(&read),
         write_hash: hash(&write),
         manage_hash: hash(&manage),
-        epoch,
     })?
     else {
         return Err(anyhow!("unexpected service response"));
@@ -278,7 +275,7 @@ impl Client {
             ClientProblem(Problem::ProfileFull)
         );
         let (log, manage) =
-            create_log(self.mailbox.as_mut(), &state.enrollment, 0)?;
+            create_log(self.mailbox.as_mut(), &state.enrollment)?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
                 enrollment: state.enrollment.clone(),
@@ -361,7 +358,7 @@ impl Client {
             Ok((own, package))
         })?;
         let (reply, _) =
-            create_log(self.mailbox.as_mut(), &state.enrollment, 0)?;
+            create_log(self.mailbox.as_mut(), &state.enrollment)?;
         let request = seal_request(
             &code.secret,
             &JoinRequest { key_package: package, reply: reply.clone() },

@@ -74,7 +74,6 @@ fn log(service: &mut QueueService) -> Log {
             read_hash: hash(&read),
             write_hash: hash(&write),
             manage_hash: hash(&manage),
-            epoch: 0,
         },
     );
     let Reply::Log { log } = reply else { panic!("expected a log") };
@@ -85,7 +84,6 @@ fn append(
     service: &mut QueueService,
     log: &Log,
     bytes: Vec<u8>,
-    epoch: Option<u64>,
 ) -> Response {
     call(
         service,
@@ -93,7 +91,6 @@ fn append(
             log: log.id.clone(),
             write: log.write.clone(),
             record: Blob::new(bytes).unwrap(),
-            commit_epoch: epoch,
         },
     )
 }
@@ -136,7 +133,6 @@ fn create_log_needs_enrollment() {
             read_hash: Fixed([0; 32]),
             write_hash: Fixed([0; 32]),
             manage_hash: Fixed([0; 32]),
-            epoch: 0,
         },
         Code::Unauthorized,
     );
@@ -151,7 +147,7 @@ fn append_and_fetch_keep_order_and_numbers() {
     let (_dir, mut service) = service();
     let log = log(&mut service);
     for (index, byte) in [7u8, 8, 9].into_iter().enumerate() {
-        let number = seq(append(&mut service, &log, vec![byte], None));
+        let number = seq(append(&mut service, &log, vec![byte]));
         assert_eq!(number, index as u64 + 1);
     }
     let (records, oldest) = fetch(&mut service, &log, 0, 32);
@@ -170,7 +166,7 @@ fn wrong_tokens_are_unauthorized() {
     let log = log(&mut service);
     let wrong = Fixed([9; 32]);
     let bad_write = Log { write: wrong.clone(), ..log };
-    let response = append(&mut service, &bad_write, vec![1], None);
+    let response = append(&mut service, &bad_write, vec![1]);
     assert!(matches!(
         response.outcome,
         Outcome::Error(Code::Unauthorized)
@@ -197,25 +193,100 @@ fn wrong_tokens_are_unauthorized() {
 }
 
 #[test]
-fn one_commit_for_each_epoch() {
+fn two_commits_for_one_epoch_are_both_stored() {
     let (_dir, mut service) = service();
     let log = log(&mut service);
-    assert_eq!(seq(append(&mut service, &log, vec![1], Some(0))), 1);
-    let stale = append(&mut service, &log, vec![2], Some(0));
-    assert!(matches!(stale.outcome, Outcome::Error(Code::StaleEpoch)));
-    let ahead = append(&mut service, &log, vec![2], Some(5));
-    assert!(matches!(ahead.outcome, Outcome::Error(Code::StaleEpoch)));
-    assert_eq!(seq(append(&mut service, &log, vec![3], Some(1))), 2);
-    assert_eq!(seq(append(&mut service, &log, vec![4], None)), 3);
+    assert_eq!(seq(append(&mut service, &log, vec![1])), 1);
+    assert_eq!(seq(append(&mut service, &log, vec![2])), 2);
+}
+
+#[test]
+fn rotate_tokens_replaces_all_three_hashes() {
+    let (_dir, mut service) = service();
+    let old = log(&mut service);
+    let fresh = Log {
+        id: old.id.clone(),
+        read: Fixed([12; 32]),
+        write: Fixed([13; 32]),
+        manage: Fixed([14; 32]),
+    };
+    ok(
+        &mut service,
+        Operation::RotateTokens {
+            log: old.id.clone(),
+            manage: old.manage.clone(),
+            read_hash: hash(&fresh.read),
+            write_hash: hash(&fresh.write),
+            manage_hash: hash(&fresh.manage),
+        },
+    );
+    let refused = append(&mut service, &old, vec![1]);
+    assert!(matches!(refused.outcome, Outcome::Error(Code::Unauthorized)));
+    assert_eq!(seq(append(&mut service, &fresh, vec![1])), 1);
+    fetch(&mut service, &fresh, 0, 1);
+    denied(
+        &mut service,
+        Operation::RotateTokens {
+            log: old.id.clone(),
+            manage: old.manage.clone(),
+            read_hash: hash(&old.read),
+            write_hash: hash(&old.write),
+            manage_hash: hash(&old.manage),
+        },
+        Code::Unauthorized,
+    );
+}
+
+#[test]
+fn rotate_tokens_needs_the_manage_token() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    denied(
+        &mut service,
+        Operation::RotateTokens {
+            log: log.id.clone(),
+            manage: log.write.clone(),
+            read_hash: hash(&log.read),
+            write_hash: hash(&log.write),
+            manage_hash: hash(&log.manage),
+        },
+        Code::Unauthorized,
+    );
+}
+
+#[test]
+fn append_rate_is_limited_for_each_log() {
+    let (_dir, mut service) = service();
+    let first = log(&mut service);
+    let second = log(&mut service);
+    for _ in 0..300 {
+        seq(append(&mut service, &first, vec![1]));
+    }
+    let limited = append(&mut service, &first, vec![1]);
+    assert!(matches!(limited.outcome, Outcome::Error(Code::Quota)));
+    seq(append(&mut service, &second, vec![1]));
+    CLOCK.with(|clock| clock.set(clock.get() + 61));
+    seq(append(&mut service, &first, vec![1]));
+}
+
+#[test]
+fn append_bytes_are_limited_for_each_log() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    for _ in 0..128 {
+        seq(append(&mut service, &log, vec![1; im_wire::MAX_ENVELOPE]));
+    }
+    let limited = append(&mut service, &log, vec![1; 1024]);
+    assert!(matches!(limited.outcome, Outcome::Error(Code::Quota)));
 }
 
 #[test]
 fn records_older_than_14_days_are_removed() {
     let (_dir, mut service) = service();
     let log = log(&mut service);
-    seq(append(&mut service, &log, vec![1], None));
+    seq(append(&mut service, &log, vec![1]));
     CLOCK.with(|clock| clock.set(clock.get() + 14 * DAY + 1));
-    seq(append(&mut service, &log, vec![2], None));
+    seq(append(&mut service, &log, vec![2]));
     let (records, oldest) = fetch(&mut service, &log, 0, 32);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].seq, 2);
@@ -228,7 +299,7 @@ fn a_full_log_drops_the_oldest_records() {
     service.set_log_limit(10);
     let log = log(&mut service);
     for byte in 0..4u8 {
-        seq(append(&mut service, &log, vec![byte; 4], None));
+        seq(append(&mut service, &log, vec![byte; 4]));
     }
     let (records, oldest) = fetch(&mut service, &log, 0, 32);
     let numbers: Vec<u64> = records.iter().map(|r| r.seq).collect();
@@ -404,12 +475,7 @@ fn a_fetch_reply_fits_in_one_frame() {
     let (_dir, mut service) = service();
     let log = log(&mut service);
     for _ in 0..8 {
-        seq(append(
-            &mut service,
-            &log,
-            vec![7; im_wire::MAX_ENVELOPE],
-            None,
-        ));
+        seq(append(&mut service, &log, vec![7; im_wire::MAX_ENVELOPE]));
     }
     let mut after = 0;
     let mut seen = 0;
@@ -476,8 +542,8 @@ fn the_server_has_a_total_size_limit() {
     let (_dir, mut service) = service();
     service.set_total_limit(10);
     let log = log(&mut service);
-    seq(append(&mut service, &log, vec![1; 8], None));
-    let full = append(&mut service, &log, vec![1; 8], None);
+    seq(append(&mut service, &log, vec![1; 8]));
+    let full = append(&mut service, &log, vec![1; 8]);
     assert!(matches!(full.outcome, Outcome::Error(Code::Quota)));
 }
 

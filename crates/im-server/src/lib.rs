@@ -16,6 +16,9 @@ const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
 const LOG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_JOIN_REQUESTS: i64 = 64;
+const RATE_WINDOW: u64 = 60;
+const RATE_APPENDS: i64 = 300;
+const RATE_BYTES: i64 = 16 * 1024 * 1024;
 const MAX_JOIN_BOXES: i64 = 16;
 const TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const IDLE_LOG: u64 = 4 * RETENTION;
@@ -80,7 +83,6 @@ impl QueueService {
                         read_hash BLOB NOT NULL,
                         write_hash BLOB NOT NULL,
                         manage_hash BLOB NOT NULL,
-                        epoch INTEGER NOT NULL,
                         next_seq INTEGER NOT NULL DEFAULT 1,
                         touched INTEGER NOT NULL DEFAULT 0
                     );
@@ -274,13 +276,12 @@ fn append(
     conn: &Connection,
     log: &LogId,
     record: &Blob,
-    commit_epoch: Option<u64>,
     limits: &Limits,
 ) -> Result<Reply> {
-    let (epoch, seq): (i64, i64) = conn.query_row(
-        "SELECT epoch, next_seq FROM logs WHERE id=?1",
+    let seq: i64 = conn.query_row(
+        "SELECT next_seq FROM logs WHERE id=?1",
         [log.0.as_slice()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
     let total: i64 = conn.query_row(
         "SELECT coalesce(sum(length(payload)),0) FROM records",
@@ -290,14 +291,19 @@ fn append(
     if total as u64 + record.data().len() as u64 > limits.total_bytes {
         return reject(Code::Quota);
     }
-    if let Some(commit) = commit_epoch {
-        if commit != epoch as u64 {
-            return reject(Code::StaleEpoch);
-        }
-        conn.execute(
-            "UPDATE logs SET epoch=epoch+1 WHERE id=?1",
-            [log.0.as_slice()],
-        )?;
+    // A member who floods the log slows down, so that real records are
+    // not pushed out before offline members read them.
+    let since = limits.now.saturating_sub(RATE_WINDOW) as i64;
+    let (count, bytes): (i64, i64) = conn.query_row(
+        "SELECT count(*), coalesce(sum(length(payload)),0) FROM records
+         WHERE log_id=?1 AND stored_at>?2",
+        params![log.0.as_slice(), since],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if count >= RATE_APPENDS
+        || bytes + record.data().len() as i64 > RATE_BYTES
+    {
+        return reject(Code::Quota);
     }
     conn.execute(
         "INSERT INTO records(log_id,seq,stored_at,payload)
@@ -394,7 +400,6 @@ fn dispatch(
             read_hash,
             write_hash,
             manage_hash,
-            epoch,
         } => {
             enrolled(conn, &enrollment)?;
             remove_idle_logs(conn, limits)?;
@@ -409,23 +414,22 @@ fn dispatch(
             let hashes: [&Hash; 3] =
                 [&read_hash, &write_hash, &manage_hash];
             conn.execute(
-                "INSERT INTO logs(id,read_hash,write_hash,manage_hash,epoch,
-                 touched) VALUES (?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO logs(id,read_hash,write_hash,manage_hash,
+                 touched) VALUES (?1,?2,?3,?4,?5)",
                 params![
                     log.0.as_slice(),
                     hashes[0].0.as_slice(),
                     hashes[1].0.as_slice(),
                     hashes[2].0.as_slice(),
-                    epoch as i64,
                     limits.now as i64
                 ],
             )?;
             Ok(Reply::Log { log })
         }
-        Operation::Append { log, write, record, commit_epoch } => {
+        Operation::Append { log, write, record } => {
             authorize(conn, &log, &write, Access::Write)?;
             touch(conn, &log, limits)?;
-            append(conn, &log, &record, commit_epoch, limits)
+            append(conn, &log, &record, limits)
         }
         Operation::Fetch { log, read, after, limit } => {
             authorize(conn, &log, &read, Access::Read)?;
@@ -542,6 +546,27 @@ fn dispatch(
                 });
             }
             Ok(Reply::Joins { requests: kept })
+        }
+        Operation::RotateTokens {
+            log,
+            manage,
+            read_hash,
+            write_hash,
+            manage_hash,
+        } => {
+            authorize(conn, &log, &manage, Access::Manage)?;
+            touch(conn, &log, limits)?;
+            conn.execute(
+                "UPDATE logs SET read_hash=?2, write_hash=?3, manage_hash=?4
+                 WHERE id=?1",
+                params![
+                    log.0.as_slice(),
+                    read_hash.0.as_slice(),
+                    write_hash.0.as_slice(),
+                    manage_hash.0.as_slice()
+                ],
+            )?;
+            Ok(Reply::Done)
         }
         Operation::CloseJoinBox { log, manage, join_box: id } => {
             authorize(conn, &log, &manage, Access::Manage)?;

@@ -41,7 +41,7 @@ pub enum Fault {
     DoubleJoin,
     /// Each append gets `unavailable`, and nothing is stored.
     Unavailable,
-    /// Each append with no commit epoch gets `unauthorized`.
+    /// Each append after the first stored one gets `unauthorized`.
     RejectPlainAppends,
 }
 
@@ -71,13 +71,14 @@ impl Direct {
 impl Mailbox for Direct {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
         let fault = *self.0.fault.lock().unwrap();
-        if let Operation::Append { commit_epoch, .. } = &operation {
+        if let Operation::Append { .. } = &operation {
             if fault == Fault::Unavailable {
                 return Err(
                     ServiceError(im_wire::Code::Unavailable).into()
                 );
             }
-            if fault == Fault::RejectPlainAppends && commit_epoch.is_none()
+            if fault == Fault::RejectPlainAppends
+                && !self.0.appends.lock().unwrap().is_empty()
             {
                 return Err(
                     ServiceError(im_wire::Code::Unauthorized).into()

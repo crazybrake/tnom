@@ -140,13 +140,11 @@ pub enum Operation {
         read_hash: Hash,
         write_hash: Hash,
         manage_hash: Hash,
-        epoch: u64,
     },
     Append {
         log: LogId,
         write: Token,
         record: Blob,
-        commit_epoch: Option<u64>,
     },
     Fetch {
         log: LogId,
@@ -174,6 +172,13 @@ pub enum Operation {
         log: LogId,
         manage: Token,
         join_box: LogId,
+    },
+    RotateTokens {
+        log: LogId,
+        manage: Token,
+        read_hash: Hash,
+        write_hash: Hash,
+        manage_hash: Hash,
     },
 }
 
@@ -213,7 +218,6 @@ pub enum Code {
     Expired,
     Conflict,
     Unavailable,
-    StaleEpoch,
     Closed,
 }
 
@@ -280,6 +284,7 @@ impl Operation {
             Self::PostJoin { .. } => "post_join",
             Self::FetchJoins { .. } => "fetch_joins",
             Self::CloseJoinBox { .. } => "close_join_box",
+            Self::RotateTokens { .. } => "rotate_tokens",
         }
     }
 }

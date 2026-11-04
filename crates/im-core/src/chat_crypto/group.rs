@@ -8,6 +8,7 @@ use super::{
 use crate::{
     group::{
         check, extension, Change, GroupKind, GroupState, MemberId, Role,
+        RuleError,
     },
     mls::Provider,
 };
@@ -41,6 +42,20 @@ pub(crate) struct Plan {
     pub state: Option<GroupState>,
 }
 
+/// An own change that breaks a group rule.
+#[derive(Debug)]
+pub(crate) struct RuleBroken(pub RuleError);
+
+impl std::fmt::Display for RuleBroken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "commit breaks a group rule: {:?}", self.0)
+    }
+}
+
+impl std::error::Error for RuleBroken {}
+
+// The client reads the merged state from MLS; the tests read these.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct CommitInfo {
     pub committer: MemberId,
     pub added: Vec<MemberId>,
@@ -49,6 +64,7 @@ pub(crate) struct CommitInfo {
     pub new_state: GroupState,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Opened {
     Text(Vec<u8>, MemberId),
     Commit(Box<CommitInfo>),
@@ -143,7 +159,7 @@ pub(crate) fn commit(
         removed: &plan.removes,
         leaving: &leaving,
     })
-    .map_err(|error| anyhow!("commit breaks a group rule: {error:?}"))?;
+    .map_err(RuleBroken)?;
     let mut builder = group
         .commit_builder()
         .propose_adds(plan.adds)
@@ -366,9 +382,13 @@ pub(crate) fn join_group(
     let provider = Provider::new(conn);
     let config =
         MlsGroupJoinConfig::builder()
+            // A member that joined adds others too, and its welcome must
+            // carry the tree.
+            .use_ratchet_tree_extension(true)
             .sender_ratchet_configuration(
                 SenderRatchetConfiguration::default(),
             )
+            .max_past_epochs(super::MAX_PAST_EPOCHS)
             .build();
     let staged = ProcessedWelcome::new_from_welcome(
         &provider,
@@ -757,6 +777,7 @@ mod tests {
         };
         assert_eq!(info.leaving, vec![t.c.id.clone()]);
         assert!(info.removed.is_empty());
+        assert!(info.added.is_empty());
         assert!(!info.new_state.roles.contains_key(&t.c.id));
         let after = text(&mut t.a, &gid, b"after")?;
         assert!(matches!(open(&mut t.b, &gid, &after)?, Opened::Text(..)));
@@ -898,6 +919,27 @@ mod tests {
             Ok(join_group(conn, &welcome, &b_id).is_err())
         })?;
         assert!(joined);
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_from_the_last_epoch_opens_after_a_commit() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let early = text(&mut t.b, &gid, b"early")?;
+        let mut next = current(&mut t.a, &gid)?;
+        next.title = "renamed".into();
+        let plan = Plan {
+            adds: Vec::new(),
+            removes: Vec::new(),
+            state: Some(next),
+        };
+        let change = make_commit(&mut t.a, &gid, plan)?;
+        assert!(matches!(
+            open(&mut t.c, &gid, &change)?,
+            Opened::Commit(_)
+        ));
+        assert!(matches!(open(&mut t.c, &gid, &early)?, Opened::Text(..)));
         Ok(())
     }
 }

@@ -63,6 +63,20 @@ pub(super) struct PendingCommit {
     pub close: Vec<LogId>,
     /// A person asked for this change, so a lost race shows a notice.
     pub user: bool,
+    /// The tokens changed before this commit, so each member that needs
+    /// them gets an access record.
+    #[serde(default)]
+    pub rotated: bool,
+}
+
+/// New write and manage tokens, saved before the service changes them,
+/// so that a stop cannot lose them.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Rotation {
+    pub write: Token,
+    pub manage: Token,
+    pub old_manage: Token,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -140,6 +154,11 @@ pub(super) struct Chat {
     /// Join boxes to close after their invitation ended.
     #[serde(default)]
     pub closing: Vec<LogId>,
+    /// A leave proposal waits for a commit.
+    #[serde(default)]
+    pub leaving: bool,
+    #[serde(default)]
+    pub rotation: Option<Rotation>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -253,6 +272,8 @@ impl Chat {
             box_cursors: Vec::new(),
             pending_commit: None,
             closing: Vec::new(),
+            leaving: false,
+            rotation: None,
         })
     }
 

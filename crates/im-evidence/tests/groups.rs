@@ -5,7 +5,7 @@ use common::Fixture;
 use im_core::client::{
     ChatView, Client, GroupProblem, InviteOptions, JoinProblem, Setup,
 };
-use im_core::group::{GroupKind, InviteKind, Role};
+use im_core::group::{GroupKind, InviteKind, MemberId, Role};
 
 fn once() -> InviteOptions {
     InviteOptions {
@@ -199,5 +199,253 @@ fn a_new_member_can_send_only_after_its_access_record() -> Result<()> {
     bob.sync()?;
     alice.sync()?;
     assert_eq!(incoming(&alice, &group), ["now"]);
+    Ok(())
+}
+
+fn member_id(client: &Client, id: &str, own: bool) -> Vec<MemberId> {
+    view(client, id)
+        .members
+        .into_iter()
+        .filter(|member| member.own == own)
+        .map(|member| member.id)
+        .collect()
+}
+
+fn own_id(client: &Client, id: &str) -> MemberId {
+    member_id(client, id, true).remove(0)
+}
+
+fn role_of(client: &Client, id: &str, member: &MemberId) -> Option<Role> {
+    view(client, id)
+        .members
+        .into_iter()
+        .find(|m| m.id == *member)
+        .map(|m| m.role)
+}
+
+/// A group of alice (owner) and the given clients, each joined by a
+/// one-time code. The result holds the chat ID of each client.
+fn group_of(clients: &mut [&mut Client]) -> Result<Vec<String>> {
+    let group = clients[0].create_group("Team")?;
+    let mut ids = vec![group.clone()];
+    for index in 1..clients.len() {
+        let code = clients[0].create_invite(group.clone(), once())?;
+        let joined = clients[index].join(&code)?;
+        ids.push(joined);
+        sync_all(clients)?;
+    }
+    sync_all(clients)?;
+    Ok(ids)
+}
+
+fn problem(error: &anyhow::Error) -> Option<GroupProblem> {
+    error.downcast_ref::<GroupProblem>().copied()
+}
+
+#[test]
+fn owner_gives_admin_and_admin_invites() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(role_of(&bob, &ids[1], &bob_id), Some(Role::Admin));
+    let code = bob.create_invite(ids[1].clone(), once())?;
+    let carol_group = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
+    assert_eq!(view(&alice, &ids[0]).members.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_new_admin_gets_the_manage_token() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    let code = alice.create_invite(ids[0].clone(), link(5, true))?;
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin).unwrap_err();
+    sync_all(&mut [&mut alice, &mut bob])?;
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let carol_group = carol.join(&code)?;
+    sync_all(&mut [&mut bob, &mut carol])?;
+    assert_eq!(view(&bob, &ids[1]).requests, 1);
+    bob.approve(ids[1].clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
+    Ok(())
+}
+
+#[test]
+fn two_managers_approve_the_same_request_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), link(5, true))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let carol_group = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    alice.approve(ids[0].clone(), 1)?;
+    bob.approve(ids[1].clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
+    for (client, id) in [(&alice, &ids[0]), (&bob, &ids[1])] {
+        assert_eq!(view(client, id).members.len(), 3);
+        assert_eq!(view(client, id).requests, 0);
+    }
+    bob.create_invite(ids[1].clone(), once())?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.create_invite(ids[0].clone(), once())?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&carol, &carol_group).invites, 3);
+    Ok(())
+}
+
+#[test]
+fn a_member_can_invite_when_members_invite_is_on() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.set_members_invite(ids[0].clone(), true)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = bob.create_invite(ids[1].clone(), once())?;
+    carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&alice, &ids[0]).members.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_member_without_grant_cannot_change_roles() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let carol_id = own_id(&carol, &ids[2]);
+    let error =
+        bob.set_role(ids[1].clone(), &carol_id, Role::Admin).unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    alice.set_role(ids[0].clone(), &carol_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(role_of(&bob, &ids[1], &carol_id), Some(Role::Admin));
+    Ok(())
+}
+
+#[test]
+fn owner_transfer_keeps_one_owner() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let alice_id = own_id(&alice, &ids[0]);
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Owner)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    for (client, id) in [(&alice, &ids[0]), (&bob, &ids[1])] {
+        assert_eq!(role_of(client, id, &bob_id), Some(Role::Owner));
+        assert_eq!(role_of(client, id, &alice_id), Some(Role::Admin));
+    }
+    Ok(())
+}
+
+#[test]
+fn owner_cannot_leave_while_others_stay() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let error = alice.leave(ids[0].clone()).unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::OwnerMustStay));
+    assert_eq!(
+        GroupProblem::OwnerMustStay.description(),
+        "Give the owner role to another member first"
+    );
+    assert_eq!(alice.snapshot()?.chats.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_last_member_can_leave() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let group = alice.create_group("Team")?;
+    alice.leave(group)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_leaving_member_is_committed_out() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let carol_id = own_id(&carol, &ids[2]);
+    carol.leave(ids[2].clone())?;
+    assert!(carol.snapshot()?.chats.is_empty());
+    sync_all(&mut [&mut alice, &mut bob])?;
+    for (client, id) in [(&alice, &ids[0]), (&bob, &ids[1])] {
+        assert_eq!(view(client, id).members.len(), 2);
+        assert_eq!(role_of(client, id, &carol_id), None);
+    }
+    bob.send(ids[1].clone(), "still here")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&alice, &ids[0]), ["still here"]);
+    Ok(())
+}
+
+#[test]
+fn a_removed_member_is_locked_out() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.remove_member(ids[0].clone(), &bob_id)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    bob.send(ids[1].clone(), "from outside")?;
+    bob.sync()?;
+    let seen = view(&bob, &ids[1]);
+    assert_eq!(seen.setup, Setup::Expired);
+    alice.send(ids[0].clone(), "after removal")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(incoming(&carol, &ids[2]), ["after removal"]);
+    assert!(incoming(&bob, &ids[1]).is_empty());
+    assert!(!incoming(&alice, &ids[0]).contains(&"from outside".into()));
+    carol.send(ids[2].clone(), "carol goes on")?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    assert_eq!(incoming(&alice, &ids[0]), ["carol goes on"]);
+    assert_eq!(fixture.unauthorized_appends(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_reader_has_no_write_token() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    bob.send(ids[1].clone(), "queued before")?;
+    alice.set_role(ids[0].clone(), &bob_id, Role::Reader)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    bob.sync()?;
+    assert_eq!(fixture.unauthorized_appends(), 1);
+    let error = bob.send(ids[1].clone(), "reader text").unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    carol.send(ids[2].clone(), "carol can send")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(incoming(&bob, &ids[1]), ["carol can send"]);
+    assert_eq!(incoming(&alice, &ids[0]), ["carol can send"]);
     Ok(())
 }

@@ -1,13 +1,14 @@
 //! Groups: create, invite, approve, and the group part of sync.
 
 use super::state::*;
-use super::{create_log, ChatId, Client, Problem};
+use super::{create_log, hash, ChatId, Client, Problem};
 use crate::{
     chat_crypto::{self, Opened, Plan},
     group::{
+        check,
         contact::{open_request, ContactCode, LIFETIME, MAX_LINK_LIFE},
-        load_signer, new_identity, GroupKind, GroupState, InviteKind,
-        InviteRecord, LogRef, MemberId, Rights, Role,
+        load_signer, new_identity, Change, GroupKind, GroupState,
+        InviteKind, InviteRecord, LogRef, MemberId, Rights, Role,
     },
 };
 use anyhow::{anyhow, ensure, Result};
@@ -31,6 +32,7 @@ pub enum GroupProblem {
     NotAllowed,
     Busy,
     Ended,
+    OwnerMustStay,
 }
 
 impl GroupProblem {
@@ -39,6 +41,9 @@ impl GroupProblem {
             Self::NotAllowed => "You do not have this right",
             Self::Busy => "Another group change is in progress; try again",
             Self::Ended => "This invitation is used up or expired",
+            Self::OwnerMustStay => {
+                "Give the owner role to another member first"
+            }
         }
     }
 }
@@ -120,8 +125,14 @@ fn start_commit(
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    let (commit, welcome) =
-        chat_crypto::commit(conn, &gid, &signer, plan)?;
+    let (commit, welcome) = chat_crypto::commit(conn, &gid, &signer, plan)
+        .map_err(|error| {
+            if error.is::<chat_crypto::RuleBroken>() {
+                GroupProblem::NotAllowed.into()
+            } else {
+                error
+            }
+        })?;
     chat.pending_commit = Some(PendingCommit {
         commit: Blob::new(commit)?,
         seq: None,
@@ -130,6 +141,7 @@ fn start_commit(
         access,
         close,
         user,
+        rotated: false,
     });
     Ok(())
 }
@@ -395,8 +407,13 @@ impl Client {
     /// The group part of sync: append a waiting commit, read the log,
     /// and read the join boxes.
     pub(super) fn sync_group(&mut self, id: &str) -> Result<()> {
+        self.rotate(id, true)?;
         self.append_commit(id)?;
         self.read_log(id)?;
+        if !self.state()?.chats[self.state()?.chat_index(id)?].ready() {
+            return Ok(());
+        }
+        self.commit_leaving(id)?;
         self.read_boxes(id)?;
         self.append_commit(id)?;
         self.read_log(id)?;
@@ -660,9 +677,18 @@ pub(super) fn receive_group(
             if lost.as_ref().is_some_and(|pending| pending.user) {
                 chat.problem = Some(Problem::Changed);
             }
-            merged(conn, state, index, None)
+            merged(conn, state, index, None)?;
+            // The tokens changed before the lost commit, so the others
+            // still need them.
+            if lost.is_some_and(|pending| pending.rotated) {
+                queue_access(conn, state, index, None)?;
+            }
+            Ok(())
         }
-        Ok(Opened::Leaving(_)) => Ok(()),
+        Ok(Opened::Leaving(_)) => {
+            chat.leaving = true;
+            Ok(())
+        }
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),
     }
@@ -736,44 +762,27 @@ fn merged(
         group.invites.iter().any(|record| record.id == *invite)
     });
     chat.group_state = Some(group.clone());
+    let chat_id = chat.id.clone();
+    if !group.roles.contains_key(&chat.own) {
+        // This member was removed: the chat ends here.
+        chat.stage = Stage::Closed;
+        chat.problem = Some(Problem::Removed);
+        chat.pending_commit = None;
+        state.outbox.retain(|item| item.chat != chat_id);
+        return Ok(());
+    }
+    let (write, manage) = tokens(&group, &chat.own);
+    if !write {
+        chat.writable = false;
+        state.outbox.retain(|item| item.chat != chat_id);
+    }
+    if !manage {
+        state.chats[index].manage = None;
+    }
     let Some((pending, seq)) = own else {
         return Ok(());
     };
-    let chat_id = chat.id.clone();
     let mut outgoing = Vec::new();
-    for member in &pending.access {
-        let rights = group.rights_of(member);
-        let log = chat.log.clone().ok_or_else(invalid)?;
-        let access = Access {
-            read: group.read.clone(),
-            write: (rights.has(Rights::SEND)
-                || group.holds_manage(member))
-            .then(|| log.write.clone()),
-            manage: group
-                .holds_manage(member)
-                .then(|| chat.manage.clone())
-                .flatten(),
-        };
-        let plaintext = Zeroizing::new(serde_json::to_vec(&access)?);
-        let sealed =
-            chat_crypto::seal_to_member(conn, &gid, member, &plaintext)?;
-        // MLS carries the record, so the receiver knows its sender.
-        let payload = seal(
-            conn,
-            chat,
-            &App::Access {
-                version: 1,
-                to: member.clone(),
-                sealed: Blob::new(sealed)?,
-            },
-        )?;
-        outgoing.push(Outgoing {
-            chat: chat_id.clone(),
-            payload,
-            purpose: Purpose::Access,
-            log: None,
-        });
-    }
     if let Some(welcome) = &pending.welcome {
         for reply in &pending.replies {
             let mut payload = WELCOME_MAGIC.to_vec();
@@ -797,6 +806,74 @@ fn merged(
     }
     let chat = &mut state.chats[index];
     chat.closing.extend(pending.close);
+    let members = if pending.rotated {
+        None
+    } else {
+        Some(pending.access.as_slice())
+    };
+    queue_access(conn, state, index, members)
+}
+
+/// Which tokens the rights of a member need: write, manage.
+fn tokens(group: &GroupState, member: &MemberId) -> (bool, bool) {
+    let manage = group.holds_manage(member);
+    (manage || group.rights_of(member).has(Rights::SEND), manage)
+}
+
+/// Queues an access record for each named member, or for each other
+/// member that needs a token.
+fn queue_access(
+    conn: &Connection,
+    state: &mut State,
+    index: usize,
+    members: Option<&[MemberId]>,
+) -> Result<()> {
+    let chat = &state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    let group = chat.group_state.clone().ok_or_else(invalid)?;
+    let log = chat.log.clone().ok_or_else(invalid)?;
+    let all: Vec<MemberId> = group
+        .roles
+        .keys()
+        .filter(|member| **member != chat.own)
+        .cloned()
+        .collect();
+    let mut outgoing = Vec::new();
+    for member in members.unwrap_or(&all) {
+        let (write, manage) = tokens(&group, member);
+        if !write && !manage {
+            continue;
+        }
+        let access = Access {
+            read: group.read.clone(),
+            write: write.then(|| log.write.clone()),
+            manage: manage.then(|| chat.manage.clone()).flatten(),
+        };
+        let plaintext = Zeroizing::new(serde_json::to_vec(&access)?);
+        let sealed =
+            chat_crypto::seal_to_member(conn, &gid, member, &plaintext)?;
+        // MLS carries the record, so the receiver knows its sender.
+        let payload = seal(
+            conn,
+            chat,
+            &App::Access {
+                version: 1,
+                to: member.clone(),
+                sealed: Blob::new(sealed)?,
+            },
+        )?;
+        outgoing.push(Outgoing {
+            chat: chat.id.clone(),
+            payload,
+            purpose: Purpose::Access,
+            log: None,
+        });
+    }
+    for item in outgoing {
+        if state.outbox.len() < MAX_OUTBOX {
+            state.outbox.push(item);
+        }
+    }
     Ok(())
 }
 
@@ -832,4 +909,256 @@ pub(super) fn join_from_welcome(
     chat.group_state = Some(group);
     chat.stage = Stage::Ready;
     Ok(true)
+}
+
+impl Client {
+    /// Gives a member a role. Giving `owner` makes the old owner an
+    /// admin.
+    pub fn set_role(
+        &mut self,
+        id: ChatId,
+        member: &MemberId,
+        role: Role,
+    ) -> Result<()> {
+        self.change(&id, |chat, current| {
+            ensure!(current.roles.contains_key(member), "member missing");
+            let mut next = current.clone();
+            next.roles.insert(member.clone(), role);
+            if role == Role::Owner {
+                next.roles.insert(chat.own.clone(), Role::Admin);
+            }
+            Ok((next, Vec::new()))
+        })
+    }
+
+    pub fn set_admin_rights(
+        &mut self,
+        id: ChatId,
+        rights: Rights,
+    ) -> Result<()> {
+        self.change(&id, |_, current| {
+            let mut next = current.clone();
+            next.admin_rights = rights;
+            Ok((next, Vec::new()))
+        })
+    }
+
+    pub fn set_members_invite(
+        &mut self,
+        id: ChatId,
+        on: bool,
+    ) -> Result<()> {
+        self.change(&id, |_, current| {
+            let mut next = current.clone();
+            next.members_invite = on;
+            Ok((next, Vec::new()))
+        })
+    }
+
+    pub fn remove_member(
+        &mut self,
+        id: ChatId,
+        member: &MemberId,
+    ) -> Result<()> {
+        self.change(&id, |_, current| {
+            ensure!(current.roles.contains_key(member), "member missing");
+            let mut next = current.clone();
+            next.roles.remove(member);
+            Ok((next, vec![member.clone()]))
+        })
+    }
+
+    /// Leaves a group: appends the own remove proposal, which another
+    /// member commits, and deletes the group on this device.
+    pub fn leave(&mut self, id: ChatId) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(&id)?;
+        let chat = state.chats[index].clone();
+        ensure!(chat.kind == GroupKind::Group, "not a group");
+        if let (Some(group), Some(gid), Some(log)) =
+            (&chat.group_state, &chat.group, &chat.log)
+        {
+            let others = group.roles.keys().any(|m| *m != chat.own);
+            if others {
+                ensure!(
+                    group.roles.get(&chat.own) != Some(&Role::Owner),
+                    GroupProblem::OwnerMustStay
+                );
+            }
+            // A reader has no write token; its entry stays until a
+            // manager removes it.
+            if others && chat.writable && chat.ready() {
+                let proposal = self.vault.transaction(|conn| {
+                    let signer = load_signer(conn, &chat.own)?;
+                    chat_crypto::leave(conn, gid, &signer)
+                })?;
+                self.mailbox.request(Operation::Append {
+                    log: log.log.clone(),
+                    write: log.write.clone(),
+                    record: Blob::new(proposal)?,
+                })?;
+            }
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&id)?;
+            state.chats.remove(index);
+            state.outbox.retain(|item| item.chat != id);
+            state.save(conn)
+        })
+    }
+
+    /// Changes the group state. When a member loses a token, the write
+    /// and manage tokens change first, so the member cannot append the
+    /// moment after, and a flood cannot block the commit.
+    fn change(
+        &mut self,
+        id: &str,
+        build: impl FnOnce(
+            &Chat,
+            &GroupState,
+        ) -> Result<(GroupState, Vec<MemberId>)>,
+    ) -> Result<()> {
+        let rotated = self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = group_chat(&state, id)?;
+            let chat = &mut state.chats[index];
+            ensure!(chat.pending_commit.is_none(), GroupProblem::Busy);
+            ensure!(chat.rotation.is_none(), GroupProblem::Busy);
+            let current = chat.group_state.clone().ok_or_else(invalid)?;
+            let (next, removes) = build(chat, &current)?;
+            check(&Change {
+                old: &current,
+                new: &next,
+                committer: &chat.own,
+                added: &[],
+                removed: &removes,
+                leaving: &[],
+            })
+            .map_err(|_| GroupProblem::NotAllowed)?;
+            let loses = current.roles.keys().any(|member| {
+                let (write, manage) = tokens(&current, member);
+                let (next_write, next_manage) =
+                    if next.roles.contains_key(member) {
+                        tokens(&next, member)
+                    } else {
+                        (false, false)
+                    };
+                (write && !next_write) || (manage && !next_manage)
+            });
+            let gains: Vec<MemberId> = next
+                .roles
+                .keys()
+                .filter(|member| {
+                    let before = tokens(&current, member);
+                    let after = tokens(&next, member);
+                    (after.0 && !before.0) || (after.1 && !before.1)
+                })
+                .cloned()
+                .collect();
+            if loses {
+                let old_manage =
+                    chat.manage.clone().ok_or(GroupProblem::NotAllowed)?;
+                chat.rotation = Some(Rotation {
+                    write: token()?,
+                    manage: token()?,
+                    old_manage,
+                });
+            }
+            let plan =
+                Plan { adds: Vec::new(), removes, state: Some(next) };
+            // The commit is made after the rotation; until then the plan
+            // waits here.
+            let saved = (plan, gains);
+            state.save(conn)?;
+            Ok((loses, saved))
+        })?;
+        let (loses, (plan, gains)) = rotated;
+        if loses {
+            self.rotate(id, false)?;
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = group_chat(&state, id)?;
+            let chat = &mut state.chats[index];
+            start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
+            if let Some(pending) = chat.pending_commit.as_mut() {
+                pending.rotated = loses;
+                pending.access = gains;
+            }
+            state.save(conn)
+        })
+    }
+
+    /// Sets the saved new tokens on the service. After a stop, `resume`
+    /// also sends the new tokens to each member that needs them.
+    fn rotate(&mut self, id: &str, resume: bool) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(id)?;
+        let chat = &state.chats[index];
+        let (Some(rotation), Some(log)) =
+            (chat.rotation.clone(), chat.log.clone())
+        else {
+            return Ok(());
+        };
+        let operation = |manage: &Token| Operation::RotateTokens {
+            log: log.log.clone(),
+            manage: manage.clone(),
+            read_hash: hash(&log.read),
+            write_hash: hash(&rotation.write),
+            manage_hash: hash(&rotation.manage),
+        };
+        // A lost reply leaves the service with the new tokens, which the
+        // second request proves.
+        if self.mailbox.request(operation(&rotation.old_manage)).is_err() {
+            self.mailbox.request(operation(&rotation.manage))?;
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let chat = &mut state.chats[index];
+            if let Some(log) = chat.log.as_mut() {
+                log.write = rotation.write.clone();
+            }
+            chat.manage = Some(rotation.manage.clone());
+            chat.rotation = None;
+            if resume {
+                queue_access(conn, &mut state, index, None)?;
+            }
+            state.save(conn)
+        })
+    }
+
+    /// Commits the waiting leave proposals. Any member with the write
+    /// token can do it, because leaving needs no right.
+    fn commit_leaving(&mut self, id: &str) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let chat = &mut state.chats[index];
+            if !chat.leaving
+                || chat.pending_commit.is_some()
+                || !chat.writable
+            {
+                return Ok(());
+            }
+            chat.leaving = false;
+            let gid = chat.group.clone().ok_or_else(invalid)?;
+            let signer = load_signer(conn, &chat.own)?;
+            if let Some(commit) =
+                chat_crypto::commit_proposals(conn, &gid, &signer)?
+            {
+                chat.pending_commit = Some(PendingCommit {
+                    commit: Blob::new(commit)?,
+                    seq: None,
+                    welcome: None,
+                    replies: Vec::new(),
+                    access: Vec::new(),
+                    close: Vec::new(),
+                    user: false,
+                    rotated: false,
+                });
+            }
+            state.save(conn)
+        })
+    }
 }

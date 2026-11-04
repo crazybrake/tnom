@@ -50,17 +50,28 @@ pub struct Shared {
     pub service: Arc<Mutex<QueueService>>,
     pub fault: Arc<Mutex<Fault>>,
     pub appends: Arc<Mutex<Vec<Operation>>>,
+    /// Appends that the service refused as unauthorized.
+    pub refused: Arc<Mutex<usize>>,
 }
 
 pub struct Direct(pub Shared);
 
 impl Direct {
     fn call(&self, operation: Operation) -> Result<Reply> {
+        let append = matches!(operation, Operation::Append { .. });
         let response = self.0.service.lock().unwrap().handle(Request {
             version: 2,
             request_id: 1,
             operation,
         });
+        if append
+            && matches!(
+                response.outcome,
+                Outcome::Error(im_wire::Code::Unauthorized)
+            )
+        {
+            *self.0.refused.lock().unwrap() += 1;
+        }
         match response.outcome {
             Outcome::Ok(reply) => Ok(reply),
             Outcome::Error(code) => Err(ServiceError(code).into()),
@@ -119,6 +130,7 @@ impl Fixture {
                 service: Arc::new(Mutex::new(service)),
                 fault: Arc::new(Mutex::new(Fault::None)),
                 appends: Arc::new(Mutex::new(Vec::new())),
+                refused: Arc::new(Mutex::new(0)),
             },
             enrollment,
         })
@@ -126,6 +138,11 @@ impl Fixture {
 
     pub fn fault(&self, fault: Fault) {
         *self.shared.fault.lock().unwrap() = fault;
+    }
+
+    #[allow(dead_code)]
+    pub fn unauthorized_appends(&self) -> usize {
+        *self.shared.refused.lock().unwrap()
     }
 
     pub fn mailbox(&self) -> Box<dyn Mailbox> {

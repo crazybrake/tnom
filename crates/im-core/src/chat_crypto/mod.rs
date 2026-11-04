@@ -13,17 +13,14 @@ use tls_codec::Deserialize;
 
 const SUITE: Ciphersuite =
     Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+/// A text sealed just before a commit still opens after it.
+const MAX_PAST_EPOCHS: usize = 4;
 
-// Parts of it serve the role commands, which come next.
-#[allow(dead_code)]
 mod group;
 
-// leave, commit_proposals, and CommitInfo come in with the role
-// commands.
-#[allow(unused_imports)]
 pub(crate) use group::{
     commit, commit_proposals, join_group, leave, open_from_group,
-    open_group, seal_to_member, CommitInfo, Opened, Plan,
+    open_group, seal_to_member, Opened, Plan, RuleBroken,
 };
 
 pub(crate) struct KeyChange {
@@ -157,6 +154,7 @@ pub(crate) fn create_group(
             .sender_ratchet_configuration(
                 SenderRatchetConfiguration::default(),
             )
+            .max_past_epochs(MAX_PAST_EPOCHS)
             .build();
     MlsGroup::new_with_group_id(
         &provider,

@@ -28,13 +28,16 @@ impl Client {
     /// Sends the waiting records in order. A network failure stops the
     /// flush and leaves the rest for the next call.
     pub(super) fn flush(&mut self) -> Result<()> {
+        // Group chats that wait for new tokens in this flush.
+        let mut blocked: Vec<String> = Vec::new();
         loop {
             let state = self.state()?;
             // A chat with a changed peer key sends nothing.
             let position = state.outbox.iter().position(|item| {
-                state.chat_index(&item.chat).is_ok_and(|index| {
-                    state.chats[index].candidate.is_none()
-                })
+                !blocked.contains(&item.chat)
+                    && state.chat_index(&item.chat).is_ok_and(|index| {
+                        state.chats[index].candidate.is_none()
+                    })
             });
             let Some(position) = position else {
                 return Ok(());
@@ -63,12 +66,22 @@ impl Client {
                     else {
                         return Err(error);
                     };
-                    let permanent = !matches!(
-                        error.downcast_ref::<ServiceError>(),
-                        Some(ServiceError(
-                            Code::Unavailable | Code::Quota
-                        ))
-                    );
+                    // In a group, new tokens can come in an access record
+                    // after a rotation, so a refusal waits for them.
+                    let waits = next.log.is_none()
+                        && state.chats[index].kind
+                            == crate::group::GroupKind::Group
+                        && matches!(
+                            error.downcast_ref::<ServiceError>(),
+                            Some(ServiceError(Code::Unauthorized))
+                        );
+                    let permanent = !waits
+                        && !matches!(
+                            error.downcast_ref::<ServiceError>(),
+                            Some(ServiceError(
+                                Code::Unavailable | Code::Quota
+                            ))
+                        );
                     // Only a final refusal drops a record. A temporary one
                     // keeps it for the next sync.
                     self.vault.transaction(|conn| {
@@ -79,6 +92,10 @@ impl Client {
                         }
                         state.save(conn)
                     })?;
+                    if waits {
+                        blocked.push(next.chat.clone());
+                        continue;
+                    }
                     if !permanent {
                         return Err(error);
                     }

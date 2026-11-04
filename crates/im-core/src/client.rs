@@ -70,6 +70,7 @@ pub enum Problem {
     ProfileFull,
     OutboxFull,
     Changed,
+    Removed,
 }
 
 impl Problem {
@@ -85,6 +86,7 @@ impl Problem {
             Self::ProfileFull => "Local profile capacity reached",
             Self::OutboxFull => "Local outbox is full",
             Self::Changed => "The group changed; try again",
+            Self::Removed => "You are no longer in this group",
         }
     }
 
@@ -126,6 +128,7 @@ pub struct MessageView {
 
 #[derive(Clone)]
 pub struct MemberView {
+    pub id: MemberId,
     pub name: String,
     pub role: Role,
     pub own: bool,
@@ -581,6 +584,7 @@ impl Client {
                         .roles
                         .iter()
                         .map(|(member, role)| MemberView {
+                            id: member.clone(),
                             name: short(member),
                             role: *role,
                             own: *member == chat.own,

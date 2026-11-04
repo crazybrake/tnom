@@ -294,6 +294,8 @@ impl Client {
             write,
             secret: Zeroizing::new(secret.0),
             expires_at,
+            kind: crate::group::GroupKind::Direct,
+            title: None,
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {

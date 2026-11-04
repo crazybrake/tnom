@@ -1,6 +1,7 @@
-//! The code for a new direct chat, and the join request it allows.
+//! The invitation code for a chat or a group, and the join request it
+//! allows.
 
-use super::LogRef;
+use super::{valid_title, GroupKind, LogRef};
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
@@ -14,11 +15,15 @@ use zeroize::Zeroizing;
 
 pub const PREFIX: &str = "im:";
 pub const LIFETIME: u64 = 24 * 60 * 60;
-const MAGIC: &[u8; 8] = b"IMCON001";
+/// The longest life of a group link: 30 days.
+pub const MAX_LINK_LIFE: u64 = 30 * LIFETIME;
+const MAGIC: &[u8; 8] = b"IMINV003";
 const MAX_ENDPOINT: usize = 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-join-request-v1\0";
+const TITLE_LABEL: &[u8] = b"im-invite-title-v1\0";
+const CLOCK_SKEW: u64 = 300;
 
 pub struct ContactCode {
     pub endpoint: String,
@@ -27,6 +32,9 @@ pub struct ContactCode {
     pub write: Token,
     pub secret: Zeroizing<[u8; 32]>,
     pub expires_at: u64,
+    pub kind: GroupKind,
+    /// The group title. A direct code has none.
+    pub title: Option<String>,
 }
 
 fn invalid() -> anyhow::Error {
@@ -40,8 +48,16 @@ impl ContactCode {
                 && self.endpoint.len() <= MAX_ENDPOINT,
             "invalid endpoint"
         );
+        let title = match (self.kind, &self.title) {
+            (GroupKind::Direct, None) => None,
+            (GroupKind::Group, Some(title)) if valid_title(title) => {
+                Some(title)
+            }
+            _ => return Err(anyhow!("invalid code title")),
+        };
         let mut bytes = Zeroizing::new(Vec::with_capacity(256));
         bytes.extend_from_slice(MAGIC);
+        bytes.push(kind_byte(self.kind));
         bytes.extend_from_slice(&self.expires_at.to_be_bytes());
         bytes.extend_from_slice(&self.pin.0);
         bytes.extend_from_slice(&self.join_box.0);
@@ -51,6 +67,9 @@ impl ContactCode {
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
         bytes.extend_from_slice(self.endpoint.as_bytes());
+        if let Some(title) = title {
+            bytes.extend_from_slice(&seal_title(&self.secret, title)?);
+        }
         let text = URL_SAFE_NO_PAD.encode(bytes.as_slice());
         Ok(Zeroizing::new(format!("{PREFIX}{text}")))
     }
@@ -74,6 +93,11 @@ impl ContactCode {
             Ok(head)
         };
         ensure!(take(8)? == MAGIC, "invalid code");
+        let kind = match take(1)?[0] {
+            0 => GroupKind::Direct,
+            1 => GroupKind::Group,
+            _ => return Err(invalid()),
+        };
         let expires_at = u64::from_be_bytes(take(8)?.try_into()?);
         let pin = Fixed(take(32)?.try_into()?);
         let join_box = Fixed(take(32)?.try_into()?);
@@ -84,13 +108,64 @@ impl ContactCode {
         let endpoint = std::str::from_utf8(take(length)?)
             .map_err(|_| invalid())?
             .to_owned();
-        ensure!(input.is_empty(), "invalid code");
+        let (title, life) = match kind {
+            GroupKind::Direct => {
+                ensure!(input.is_empty(), "invalid code");
+                (None, LIFETIME)
+            }
+            GroupKind::Group => {
+                (Some(open_title(&secret, input)?), MAX_LINK_LIFE)
+            }
+        };
         ensure!(
-            expires_at > now && expires_at <= now + LIFETIME + 300,
+            expires_at > now && expires_at <= now + life + CLOCK_SKEW,
             "expired code"
         );
-        Ok(Self { endpoint, pin, join_box, write, secret, expires_at })
+        Ok(Self {
+            endpoint,
+            pin,
+            join_box,
+            write,
+            secret,
+            expires_at,
+            kind,
+            title,
+        })
     }
+}
+
+fn kind_byte(kind: GroupKind) -> u8 {
+    match kind {
+        GroupKind::Direct => 0,
+        GroupKind::Group => 1,
+    }
+}
+
+fn title_cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
+    keyed(TITLE_LABEL, secret)
+}
+
+/// The title is sealed, so a code seen over a shoulder or in a log does
+/// not show the group name.
+fn seal_title(secret: &[u8; 32], title: &str) -> Result<Vec<u8>> {
+    let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
+    let ciphertext = title_cipher(secret)
+        .encrypt(XNonce::from_slice(&nonce), title.as_bytes())
+        .map_err(|_| anyhow!("title encryption failed"))?;
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(&ciphertext);
+    Ok(sealed)
+}
+
+fn open_title(secret: &[u8; 32], sealed: &[u8]) -> Result<String> {
+    ensure!(sealed.len() > NONCE, "invalid code");
+    let (nonce, ciphertext) = sealed.split_at(NONCE);
+    let plaintext = title_cipher(secret)
+        .decrypt(XNonce::from_slice(nonce), ciphertext)
+        .map_err(|_| invalid())?;
+    let title = String::from_utf8(plaintext).map_err(|_| invalid())?;
+    ensure!(valid_title(&title), "invalid code");
+    Ok(title)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,8 +176,12 @@ pub struct JoinRequest {
 }
 
 fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
+    keyed(KEY_LABEL, secret)
+}
+
+fn keyed(label: &[u8], secret: &[u8; 32]) -> XChaCha20Poly1305 {
     let mut hash = Sha256::new();
-    hash.update(KEY_LABEL);
+    hash.update(label);
     hash.update(secret);
     let key = Zeroizing::new(<[u8; 32]>::from(hash.finalize()));
     XChaCha20Poly1305::new(key.as_slice().into())

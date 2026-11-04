@@ -43,10 +43,14 @@ def complete_invitation(text):
         return False
     if base64.urlsafe_b64encode(data).decode().rstrip("=") != value:
         return False
-    if len(data) < 147 or data[:8] != b"IMCON001":
+    if len(data) < 148 or data[:8] != b"IMINV003" or data[8] > 1:
         return False
-    endpoint = int.from_bytes(data[144:146], "big")
-    return 0 < endpoint <= 1024 and len(data) == 146 + endpoint
+    endpoint = int.from_bytes(data[145:147], "big")
+    if not 0 < endpoint <= 1024:
+        return False
+    if data[8] == 0:
+        return len(data) == 147 + endpoint
+    return len(data) > 147 + endpoint + 24 + 16
 
 
 def projection_screen(pyte):

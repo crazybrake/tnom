@@ -82,6 +82,19 @@ pub fn verification_symbols(
     let hash = verification_hash(local, peer)?;
     let mut head = [0u8; 16];
     head.copy_from_slice(&hash[..16]);
+    Ok(indexes(head))
+}
+
+/// The symbols of a shown hexadecimal code, so that a screen can show
+/// the same value in another form.
+pub fn symbols_of_code(code: &str) -> Option<[usize; 22]> {
+    let digits: String =
+        code.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = hex::decode(digits.get(..32)?).ok()?;
+    Some(indexes(bytes.try_into().ok()?))
+}
+
+fn indexes(head: [u8; 16]) -> [usize; 22] {
     let value = u128::from_be_bytes(head);
     let mut found = [0usize; 22];
     for (index, slot) in found.iter_mut().enumerate() {
@@ -92,5 +105,5 @@ pub fn verification_symbols(
         };
         *slot = (group & 63) as usize;
     }
-    Ok(found)
+    found
 }

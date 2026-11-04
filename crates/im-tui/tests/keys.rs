@@ -178,6 +178,16 @@ fn enter_confirms_in_the_verify_panel() {
 }
 
 #[test]
+fn h_cycles_the_verification_view() {
+    let panel = KeyContext { panel: true, verify: true, ..base() };
+    let event = map_key(plain(KeyCode::Char('h')), &panel);
+    assert!(matches!(event, UiEvent::Local(LocalEdit::CycleVerifyView)));
+    let help = KeyContext { panel: true, ..base() };
+    let event = map_key(plain(KeyCode::Char('h')), &help);
+    assert!(!matches!(event, UiEvent::Local(LocalEdit::CycleVerifyView)));
+}
+
+#[test]
 fn the_chat_picker_takes_text_and_arrows() {
     let picker = KeyContext { panel: true, picker: true, ..typed() };
     let text = map_key(plain(KeyCode::Char('b')), &picker);

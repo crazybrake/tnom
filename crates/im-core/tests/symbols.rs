@@ -1,4 +1,6 @@
-use im_core::identity::{verification_symbols, SYMBOLS};
+use im_core::identity::{
+    symbols_of_code, verification_code, verification_symbols, SYMBOLS,
+};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use unicode_width::UnicodeWidthStr;
@@ -53,4 +55,15 @@ fn the_first_index_is_the_top_six_bits() {
     assert_eq!(found[0], usize::from(value[0] >> 2));
     assert_eq!(found[21], usize::from(value[15] & 3) << 4);
     assert!(found.iter().all(|index| *index < 64));
+}
+
+#[test]
+fn a_shown_code_gives_the_same_symbols() {
+    let (a, b) = ([5; 32], [6; 32]);
+    let shown = verification_code(&a, &b).unwrap();
+    assert_eq!(
+        symbols_of_code(&shown),
+        Some(verification_symbols(&a, &b).unwrap())
+    );
+    assert_eq!(symbols_of_code("abc"), None);
 }

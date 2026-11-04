@@ -269,9 +269,13 @@ impl App {
             LocalEdit::CopyInvitation => self.copy_invitation(),
             LocalEdit::ConfirmVerify => {
                 let (width, height) = self.size;
-                if verify_ready(&self.session.state, width, height) {
+                let view = self.ui.verify_view;
+                if verify_ready(&self.session.state, view, width, height) {
                     self.perform(Action::ConfirmVerify);
                 }
+            }
+            LocalEdit::CycleVerifyView => {
+                self.ui.verify_view = self.ui.verify_view.next();
             }
             LocalEdit::FormInsert(character) => {
                 if let Some(form) = self.ui.form.as_mut() {
@@ -465,7 +469,10 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
     let size = terminal.size()?;
     let mut app = App {
         session,
-        ui: UiState::new(options.color),
+        ui: UiState {
+            verify_view: crate::view::start_view_here(),
+            ..UiState::new(options.color)
+        },
         saved_draft: None,
         size: (size.width, size.height),
         failures: 0,

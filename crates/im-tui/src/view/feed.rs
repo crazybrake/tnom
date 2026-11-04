@@ -51,7 +51,7 @@ fn clock(timestamp: u64) -> String {
     format!("{:02}:{:02}", time.tm_hour, time.tm_min)
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())
@@ -109,7 +109,18 @@ fn message_rows(
         rows.push(divider("new", width, style));
     }
     let name_cells = (width / 5).min(MAX_NAME_CELLS);
-    let label = clean_text(&context.chat.label);
+    let label = match &message.sender {
+        // A group row names its sender; a verified member has a mark.
+        Some(sender) => {
+            let verified =
+                context.chat.members.iter().any(|member| {
+                    member.name == *sender && member.verified
+                });
+            let mark = if verified { " ✓" } else { "" };
+            format!("{}{mark}", clean_text(sender))
+        }
+        None => clean_text(&context.chat.label),
+    };
     let name =
         fit(if message.outgoing { "you" } else { &label }, name_cells);
     let pad = " ".repeat(name_cells - cell_width(&name).min(name_cells));

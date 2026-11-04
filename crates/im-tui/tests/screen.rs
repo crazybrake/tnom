@@ -1,8 +1,15 @@
 mod common;
 
 use common::*;
-use im_core::client::{Delivery, Problem, Setup, Verification};
+use im_core::client::{
+    ChatView, Delivery, InviteView, MemberView, Problem, Setup,
+    Verification,
+};
+use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
+use im_core::identity::SYMBOLS;
 use im_tui::composer::Composer;
+use im_tui::view::{start_view, UiState, VerifyView};
+use im_wire::Fixed;
 
 #[test]
 fn top_line_shows_label_verification_and_other_unread() {
@@ -468,15 +475,16 @@ fn invitation_panel_shows_the_complete_code_when_scrolled() {
 #[test]
 fn small_terminal_cannot_confirm_a_hidden_verification_code() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    ui.verify_view = VerifyView::Hex;
     state.dispatch(im_app::action::Action::ShowVerify(None));
     let code = "11111 22222 33333";
     let text = screen(80, 24, &state, &mut ui).join("\n");
     assert!(text.contains(code), "{text}");
     assert!(text.contains("Enter"), "{text}");
-    assert!(im_tui::view::verify_ready(&state, 80, 24));
+    assert!(im_tui::view::verify_ready(&state, VerifyView::Hex, 80, 24));
     let text = screen(80, 10, &state, &mut ui).join("\n");
     assert!(!text.contains("Enter"), "{text}");
-    assert!(!im_tui::view::verify_ready(&state, 80, 10));
+    assert!(!im_tui::view::verify_ready(&state, VerifyView::Hex, 80, 10));
 }
 
 #[test]
@@ -528,6 +536,7 @@ fn a_long_identity_code_wraps_only_between_groups() {
     let mut view = chat("a", "bob");
     view.verification_code = code;
     let (mut state, mut ui) = open(vec![view]);
+    ui.verify_view = VerifyView::Hex;
     state.dispatch(im_app::action::Action::ShowVerify(None));
     let lines = screen(80, 24, &state, &mut ui);
     let groups: Vec<&str> = lines
@@ -610,4 +619,185 @@ fn a_new_chat_is_marked_on_the_top_line_and_in_the_picker() {
         .lines()
         .find(|line| line.contains("carol") && line.contains('│'));
     assert!(row.is_some_and(|row| row.contains("new ●")), "{text}");
+}
+
+fn member_view(byte: u8, name: &str, role: Role, own: bool) -> MemberView {
+    MemberView {
+        id: MemberId(Fixed([byte; 32])),
+        name: name.into(),
+        role,
+        verified: false,
+        own,
+        code: String::new(),
+    }
+}
+
+fn group_chat(role: Role, rights: u8) -> ChatView {
+    let mut view = chat("g", "Team");
+    view.kind = GroupKind::Group;
+    view.title = "Team".into();
+    view.role = Some(role);
+    view.rights = Rights(rights);
+    view.members = vec![
+        member_view(1, "fox-owl", Role::Owner, false),
+        member_view(2, "bee-dog", Role::Member, false),
+        member_view(3, "cat-elk", role, true),
+    ];
+    view
+}
+
+#[test]
+fn group_top_line_shows_title_count_and_role() {
+    let mut view = group_chat(Role::Admin, Rights::ALL);
+    view.requests = vec!["owl-bee".into(), "dog-cat".into()];
+    let (state, mut ui) = open(vec![view]);
+    let lines = screen(80, 12, &state, &mut ui);
+    assert!(lines[0].contains("Team · 3 members · admin"), "{}", lines[0]);
+    assert!(lines[0].contains("2 requests"), "{}", lines[0]);
+    let (state, mut ui) =
+        open(vec![group_chat(Role::Member, Rights::SEND)]);
+    let lines = screen(80, 12, &state, &mut ui);
+    assert!(lines[0].contains("· member"), "{}", lines[0]);
+    assert!(!lines[0].contains("requests"), "{}", lines[0]);
+}
+
+#[test]
+fn group_rows_show_the_sender_name() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.members[1].verified = true;
+    let mut first = message("from owl", false, Delivery::PeerReceived);
+    first.sender = Some("fox-owl".into());
+    let mut second = message("from dog", false, Delivery::PeerReceived);
+    second.sender = Some("bee-dog".into());
+    view.messages = vec![first, second];
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 14, &state, &mut ui).join("\n");
+    let line = |needle: &str| -> String {
+        text.lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_default()
+            .into()
+    };
+    assert!(line("from owl").contains("fox-owl"), "{text}");
+    assert!(!line("from owl").contains('✓'), "{text}");
+    assert!(line("from dog").contains("bee-dog ✓"), "{text}");
+}
+
+#[test]
+fn a_reader_sees_read_only() {
+    let (state, mut ui) = open(vec![group_chat(Role::Reader, 0)]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    assert!(text.contains("read only"), "{text}");
+    let (state, mut ui) =
+        open(vec![group_chat(Role::Member, Rights::SEND)]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    assert!(!text.contains("read only"), "{text}");
+}
+
+fn verify_panel(ui: &mut UiState, width: u16) -> String {
+    let mut view = chat("a", "bob");
+    view.verification_code = (0..16)
+        .map(|i| format!("{:04x}", i * 4097))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (mut state, _) = open(vec![view]);
+    state.dispatch(im_app::action::Action::ShowVerify(None));
+    screen(width, 30, &state, ui).join("\n")
+}
+
+fn emoji_count(text: &str) -> usize {
+    text.chars()
+        .filter(|c| SYMBOLS.iter().any(|(e, _)| e.starts_with(*c)))
+        .count()
+}
+
+#[test]
+fn verification_cycles_emoji_words_hex() {
+    let mut ui = UiState::new(true);
+    ui.verify_view = VerifyView::Emoji;
+    let text = verify_panel(&mut ui, 80);
+    assert_eq!(emoji_count(&text), 22, "{text}");
+    ui.verify_view = ui.verify_view.next();
+    assert_eq!(ui.verify_view, VerifyView::Words);
+    let text = verify_panel(&mut ui, 80);
+    assert_eq!(emoji_count(&text), 0, "{text}");
+    let words = text
+        .split(|c: char| !c.is_ascii_lowercase())
+        .filter(|w| SYMBOLS.iter().any(|(_, word)| word == w))
+        .count();
+    assert!(words >= 22, "{text}");
+    ui.verify_view = ui.verify_view.next();
+    assert_eq!(ui.verify_view, VerifyView::Hex);
+    let text = verify_panel(&mut ui, 80);
+    let hex: usize = text
+        .split_whitespace()
+        .filter(|w| {
+            w.len() == 4 && w.chars().all(|c| c.is_ascii_hexdigit())
+        })
+        .count();
+    assert_eq!(hex * 4, 64, "{text}");
+    assert_eq!(ui.verify_view.next(), VerifyView::Emoji);
+}
+
+#[test]
+fn emoji_rows_never_cross_the_width() {
+    let mut ui = UiState::new(true);
+    ui.verify_view = VerifyView::Emoji;
+    let text = verify_panel(&mut ui, 40);
+    assert_eq!(emoji_count(&text), 22, "{text}");
+    for line in text.lines() {
+        assert!(
+            unicode_width::UnicodeWidthStr::width(line) <= 40,
+            "{line}"
+        );
+    }
+    ui.verify_view = VerifyView::Words;
+    let text = verify_panel(&mut ui, 40);
+    assert!(text.contains("Enter confirm"), "{text}");
+}
+
+#[test]
+fn the_start_view_is_words_on_a_plain_console() {
+    assert_eq!(start_view("linux", "en_US.UTF-8"), VerifyView::Words);
+    assert_eq!(start_view("xterm-256color", "C"), VerifyView::Words);
+    assert_eq!(
+        start_view("xterm-256color", "en_US.UTF-8"),
+        VerifyView::Emoji
+    );
+    assert_eq!(start_view("xterm", "ru_RU.utf8"), VerifyView::Emoji);
+}
+
+#[test]
+fn members_panel_marks_own_entry_and_roles() {
+    let mut view = group_chat(Role::Admin, Rights::ALL);
+    view.members[1].verified = true;
+    view.requests = vec!["owl-bee".into()];
+    view.invites = vec![InviteView {
+        kind: InviteKind::Link,
+        uses_left: 4,
+        expires_at: u64::MAX / 2,
+        approval: true,
+    }];
+    let (mut state, mut ui) = open(vec![view]);
+    state.dispatch(im_app::action::Action::ShowMembers);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    let line = |needle: &str| -> String {
+        text.lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_default()
+            .into()
+    };
+    assert!(line("fox-owl").contains("owner"), "{text}");
+    assert!(line("bee-dog").contains('✓'), "{text}");
+    assert!(line("cat-elk").contains("admin"), "{text}");
+    assert!(line("cat-elk").contains("you"), "{text}");
+    assert!(!line("fox-owl").contains("you"), "{text}");
+    state.dispatch(im_app::action::Action::ShowRequests);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("1  owl-bee"), "{text}");
+    state.dispatch(im_app::action::Action::ShowInvites);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("1  link"), "{text}");
+    assert!(text.contains("4 uses"), "{text}");
+    assert!(text.contains("approval"), "{text}");
 }

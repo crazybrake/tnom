@@ -75,7 +75,9 @@ pub fn report() -> Result<String> {
         "kitty-keyboard: {}\n\
          bracketed-paste: requested at start\n\
          color: TERM={term} COLORTERM={truecolor}\n\
-         size: {columns}x{rows}\n",
+         size: {columns}x{rows}\n\
+         verification: {}\n",
         if keyboard { "yes" } else { "no; use Ctrl-J for a new line" },
+        crate::view::start_view_here().name(),
     ))
 }

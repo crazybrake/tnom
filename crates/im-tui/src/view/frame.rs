@@ -4,6 +4,7 @@ use im_app::commands::{suggestions, usage};
 use im_app::state::{AppState, Panel, Unread};
 use im_core::brand;
 use im_core::client::{ChatView, Setup, Verification};
+use im_core::group::{GroupKind, Rights};
 use ratatui::{
     layout::{Constraint, Layout, Position, Rect},
     style::Modifier,
@@ -38,6 +39,9 @@ fn chat_state(chat: &ChatView, style: Style) -> Span<'static> {
     if chat.setup == Setup::Expired {
         return Span::styled("✗ setup expired", style.error());
     }
+    if chat.kind == GroupKind::Group {
+        return group_state(chat, style);
+    }
     match chat.verification {
         Verification::Verified => Span::styled("✓ verified", style.good()),
         Verification::Unverified => {
@@ -47,6 +51,30 @@ fn chat_state(chat: &ChatView, style: Style) -> Span<'static> {
             Span::styled("✗ key changed", style.error())
         }
     }
+}
+
+// Members, own role, and waiting requests for a manager. Each member
+// is verified one by one, so the group has no single mark.
+fn group_state(chat: &ChatView, style: Style) -> Span<'static> {
+    let role = chat
+        .role
+        .map(|role| format!("{role:?}").to_lowercase())
+        .unwrap_or_default();
+    let mut text = format!("· {} members · {role}", chat.members.len());
+    if chat.rights.has(Rights::INVITE) && !chat.requests.is_empty() {
+        text.push_str(&format!(" · {} requests", chat.requests.len()));
+        return Span::styled(text, style.warning());
+    }
+    Span::styled(text, style.dim())
+}
+
+/// True when the own role cannot send in the active group.
+pub(super) fn read_only(state: &AppState) -> bool {
+    state.active_chat().is_some_and(|chat| {
+        chat.kind == GroupKind::Group
+            && chat.setup == Setup::Ready
+            && !chat.rights.has(Rights::SEND)
+    })
 }
 
 fn top_line(state: &AppState, style: Style, width: u16) -> Line<'static> {
@@ -245,7 +273,20 @@ pub(super) fn draw_main(
         );
     }
     feed::draw(frame, chunks[3], state, ui);
-    draw_composer(frame, chunks[4], ui, inner_width);
+    if read_only(state) {
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(style.dim());
+        let inner = block.inner(chunks[4]);
+        frame.render_widget(block, chunks[4]);
+        frame.render_widget(
+            Paragraph::new(" read only").style(style.dim()),
+            inner,
+        );
+    } else {
+        draw_composer(frame, chunks[4], ui, inner_width);
+    }
     frame.render_widget(Paragraph::new(shown), chunks[5]);
     frame.render_widget(
         Paragraph::new(status_line(state, style, area.width, &ui.feed)),

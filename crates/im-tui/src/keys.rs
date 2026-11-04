@@ -29,6 +29,7 @@ pub enum LocalEdit {
     PickerOpen,
     CopyInvitation,
     ConfirmVerify,
+    CycleVerifyView,
     FormInsert(char),
     FormErase,
     SubmitForm,
@@ -109,6 +110,9 @@ fn map_panel(
         }
         KeyCode::Enter if context.verify => {
             local(LocalEdit::ConfirmVerify)
+        }
+        KeyCode::Char('h') if context.verify && !control => {
+            local(LocalEdit::CycleVerifyView)
         }
         KeyCode::Up => local(LocalEdit::PanelScroll(-LINE_SCROLL)),
         KeyCode::Down => local(LocalEdit::PanelScroll(LINE_SCROLL)),

@@ -55,6 +55,54 @@ impl Style {
     }
 }
 
+/// How the verification panel shows the code. `h` cycles the views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifyView {
+    Emoji,
+    Words,
+    Hex,
+}
+
+impl VerifyView {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Emoji => Self::Words,
+            Self::Words => Self::Hex,
+            Self::Hex => Self::Emoji,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Emoji => "emoji",
+            Self::Words => "words",
+            Self::Hex => "hex",
+        }
+    }
+}
+
+/// The first view: words on a console that cannot show emoji.
+pub fn start_view(term: &str, locale: &str) -> VerifyView {
+    let locale = locale.to_ascii_lowercase();
+    let utf8 = locale.contains("utf-8") || locale.contains("utf8");
+    if term == "linux" || !utf8 {
+        VerifyView::Words
+    } else {
+        VerifyView::Emoji
+    }
+}
+
+/// The view for this process, from `TERM` and the locale variables.
+pub fn start_view_here() -> VerifyView {
+    let term = std::env::var("TERM").unwrap_or_default();
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .unwrap_or_default();
+    start_view(&term, &locale)
+}
+
 /// State that exists only for this terminal view.
 pub struct UiState {
     pub feed: Feed,
@@ -63,6 +111,7 @@ pub struct UiState {
     pub form: Option<Wizard>,
     pub picker: ChatPicker,
     pub panel_scroll: usize,
+    pub verify_view: VerifyView,
 }
 
 impl UiState {
@@ -74,6 +123,7 @@ impl UiState {
             form: None,
             picker: ChatPicker::default(),
             panel_scroll: 0,
+            verify_view: VerifyView::Emoji,
         }
     }
 }

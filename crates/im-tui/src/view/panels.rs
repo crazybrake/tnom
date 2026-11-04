@@ -1,10 +1,12 @@
 use super::frame::fit;
-use super::{Style, UiState};
+use super::{Style, UiState, VerifyView};
 use crate::{cell_width, verification_visible, wrap_text};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use im_app::state::{AppState, Panel};
 use im_app::text::clean_text;
 use im_core::client::ChatView;
+use im_core::group::InviteKind;
+use im_core::identity::{symbols_of_code, SYMBOLS};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::Modifier,
@@ -36,14 +38,67 @@ pub fn picker_chats<'a>(
 }
 
 /// True when the screen can show the complete code in the panel.
-pub fn verify_ready(state: &AppState, width: u16, height: u16) -> bool {
+pub fn verify_ready(
+    state: &AppState,
+    view: VerifyView,
+    width: u16,
+    height: u16,
+) -> bool {
     let Panel::Verify { code, .. } = &state.panel else {
         return false;
     };
     let inner = panel_width(width).saturating_sub(4) as usize;
     let height = height as usize;
-    verification_visible(code, inner, height)
-        && code_rows(code, inner).len() <= height.saturating_sub(12)
+    let Some(rows) = view_rows(code, view, inner) else {
+        return false;
+    };
+    let fits = rows.iter().all(|row| cell_width(row) <= inner);
+    let visible = view != VerifyView::Hex
+        || verification_visible(code, inner, height);
+    fits && visible && rows.len() <= height.saturating_sub(12)
+}
+
+// Rows of up to six symbols. A narrow panel breaks a row of words in
+// two, so that no word is cut.
+fn symbol_rows(
+    code: &str,
+    words: bool,
+    width: usize,
+) -> Option<Vec<String>> {
+    let symbols = symbols_of_code(code)?;
+    let mut rows = Vec::new();
+    for chunk in symbols.chunks(6) {
+        let names: Vec<&str> = chunk
+            .iter()
+            .map(|index| {
+                let (emoji, word) = SYMBOLS[*index];
+                if words {
+                    word
+                } else {
+                    emoji
+                }
+            })
+            .collect();
+        let row = names.join(" ");
+        if cell_width(&row) <= width || !words {
+            rows.push(row);
+        } else {
+            rows.extend(names.chunks(3).map(|half| half.join(" ")));
+        }
+    }
+    Some(rows)
+}
+
+fn view_rows(
+    code: &str,
+    view: VerifyView,
+    width: usize,
+) -> Option<Vec<String>> {
+    match view {
+        VerifyView::Emoji => symbol_rows(code, false, width),
+        VerifyView::Words => symbol_rows(code, true, width),
+        VerifyView::Hex => Some(code_rows(code, width)),
+    }
 }
 
 // Breaks only between groups, so that a person can compare whole groups.
@@ -207,26 +262,99 @@ fn draw_verify(
     area: Rect,
     state: &AppState,
     code: &str,
-    style: Style,
+    ui: &UiState,
 ) {
+    let style = ui.style;
+    let view = ui.verify_view;
     let room = panel_width(area.width).saturating_sub(4) as usize;
-    let (lines, footer) = if verify_ready(state, area.width, area.height) {
+    let ready = verify_ready(state, view, area.width, area.height);
+    let (lines, footer) = if ready {
         let mut lines = vec![
             plain("Compare this code through a trusted channel:"),
             plain(""),
         ];
         lines.extend(
-            code_rows(code, room)
+            view_rows(code, view, room)
+                .unwrap_or_default()
                 .into_iter()
                 .map(|row| Line::styled(row, style.warning())),
         );
-        (lines, "Enter confirm · Esc cancel")
+        (lines, "Enter confirm · h view · Esc cancel")
     } else {
         let lines =
             vec![plain("Enlarge the window to see the full code.")];
         (lines, "Esc cancel")
     };
     text_panel(frame, area, "Verify identity", lines, footer, style);
+}
+
+fn draw_group_panel(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    style: Style,
+) {
+    let Some(chat) = state.active_chat() else {
+        return;
+    };
+    let room = panel_width(area.width).saturating_sub(4) as usize;
+    let row = |text: String| plain(fit(&text, room));
+    let (title, mut lines): (&str, Vec<Line<'static>>) = match state.panel
+    {
+        Panel::Members => (
+            "Members",
+            chat.members
+                .iter()
+                .map(|member| {
+                    let role = format!("{:?}", member.role).to_lowercase();
+                    let check = if member.verified { "✓" } else { " " };
+                    let own = if member.own { "you" } else { "" };
+                    row(format!(
+                        "{:<18} {role:<7} {check} {own}",
+                        clean_text(&member.name)
+                    ))
+                })
+                .collect(),
+        ),
+        Panel::Requests => (
+            "Join requests",
+            chat.requests
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    row(format!("{}  {}", index + 1, clean_text(name)))
+                })
+                .collect(),
+        ),
+        _ => (
+            "Invitations",
+            chat.invites
+                .iter()
+                .enumerate()
+                .map(|(index, invite)| {
+                    let kind = match invite.kind {
+                        InviteKind::Once => "code",
+                        InviteKind::Link => "link",
+                    };
+                    let days = invite
+                        .expires_at
+                        .saturating_sub(super::feed::now())
+                        .div_ceil(86_400);
+                    let approval =
+                        if invite.approval { "  approval" } else { "" };
+                    row(format!(
+                        "{}  {kind}  {} uses  {days} days{approval}",
+                        index + 1,
+                        invite.uses_left
+                    ))
+                })
+                .collect(),
+        ),
+    };
+    if lines.is_empty() {
+        lines.push(plain("None"));
+    }
+    text_panel(frame, area, title, lines, "Esc close", style);
 }
 
 fn draw_status(
@@ -295,11 +423,12 @@ pub(super) fn draw(
         Panel::Chats { .. } => draw_chats(frame, area, state, ui),
         Panel::Invitation(code) => draw_invitation(frame, area, code, ui),
         Panel::Verify { code, .. } => {
-            draw_verify(frame, area, state, code, style);
+            draw_verify(frame, area, state, code, ui);
         }
         Panel::Status => draw_status(frame, area, state, style),
         Panel::Debug => draw_debug(frame, area, state, style),
-        // The group panels come with the group screen.
-        Panel::Members | Panel::Requests | Panel::Invites => {}
+        Panel::Members | Panel::Requests | Panel::Invites => {
+            draw_group_panel(frame, area, state, style);
+        }
     }
 }

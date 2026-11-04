@@ -43,6 +43,12 @@ HPKE through the provider crypto), SQLCipher, ratatui.
 - a direct chat has no roles, no invitations, and no commands for them.
 - the manage token goes only to members with `invite`, `remove`, or
   `delete`, or to all members with `send` when `members_invite` is on.
+- in a group, the write token goes only to members with `send`. a reader
+  has the read token only. a direct chat keeps the write token in the
+  group state, because both members send.
+- the server allows each log at most 300 appends and 16 MiB of records in
+  one minute. above that, `append` gets `quota`, and the client keeps the
+  record for the next sync.
 - the verification display shows the first 128 bits as 22 symbols from a
   fixed list of 64 emoji, each with one English word.
 - no plaintext leaves the vault. names and titles never go to the server.
@@ -70,6 +76,9 @@ HPKE through the provider crypto), SQLCipher, ratatui.
 - a member who is removed while it holds the manage token can rotate the
   tokens before the committer does and so block the log. the threat model
   records this limit; the remedy is a new group.
+- a member with `send` can still fill the log, more slowly because of the
+  rate limit. the threat model records this; the remedy is removal. a
+  reader cannot, because it has no write token.
 
 ## review focus
 
@@ -82,8 +91,8 @@ each line has a test in the named task.
    (tasks 8 and 9).
 3. the owner tries to leave while others stay: refused with a reason; the
    last member can leave (task 8).
-4. a removed member: cannot read new records, cannot append after the
-   rotation, and the group goes on (task 8).
+4. a removed member, or a member that becomes a reader: cannot append
+   after the rotation, and the group goes on (task 8).
 5. a link that is used up, expired, or revoked: a join fails with a clear
    reason, and nobody is added (task 7).
 
@@ -104,6 +113,8 @@ each line has a test in the named task.
 - produces `Operation::RotateTokens { log: LogId, manage: Token,
   read_hash: Hash, write_hash: Hash, manage_hash: Hash }` with reply
   `Reply::Done`. `kind()` is `"rotate_tokens"`.
+- produces the append rate limit of the global constraints: a count and
+  a byte sum of the appends of each log in the last 60 seconds.
 - the direct chat setup no longer uses `stored_commit`: a resent commit is
   a duplicate record that receivers skip.
 
@@ -114,6 +125,14 @@ each line has a test in the named task.
     tokens get `unauthorized`; new ones work.
   - `rotate_tokens_needs_the_manage_token`.
   - `two_commits_for_one_epoch_are_both_stored`.
+  - `append_rate_is_limited_for_each_log`: append 301 is `quota`, and a
+    second log is not affected; after 60 seconds on the test clock,
+    appends work again.
+  - `append_bytes_are_limited_for_each_log`: 16 MiB in one minute, then
+    `quota`.
+  - in `crates/im-evidence/tests/direct_chat.rs`,
+    `a_rate_limited_message_is_sent_later`: the message stays `Queued`
+    and arrives after the limit.
   - in `frames.rs`, `RotateTokens` in `each_operation_round_trips_exactly`.
 
 - [ ] **step 2: run and see the failure**
@@ -151,7 +170,7 @@ each line has a test in the named task.
       pub uses_left: u32, pub expires_at: u64, pub approval: bool,
       pub join_box: LogId, pub creator: MemberId }
   pub struct GroupState { pub version: u16, pub kind: GroupKind,
-      pub log: LogId, pub read: Token, pub write: Token,
+      pub log: LogId, pub read: Token, pub write: Option<Token>,
       pub title: String, pub admin_rights: Rights,
       pub members_invite: bool,
       pub roles: BTreeMap<MemberId, Role>,
@@ -167,7 +186,8 @@ each line has a test in the named task.
   ```
 
   `MemberId` gets `Ord`. a title has 1 to 64 bytes with no character for
-  which `unsafe_display_char` is true.
+  which `unsafe_display_char` is true. `write` is `Some` only for a
+  direct chat; a group sends it in access records (task 6).
 
 - [ ] **step 1: write the failing tests**
 
@@ -179,6 +199,7 @@ each line has a test in the named task.
     of 65 bytes, and `"a\u{202e}b"` fail.
   - `state_round_trips_through_the_extension`.
   - `a_direct_state_has_no_roles_and_no_invites`.
+  - `a_group_state_holds_no_write_token`.
 
 - [ ] **step 2: run and see the failure**
 
@@ -233,7 +254,8 @@ each line has a test in the named task.
       the committer as creator, `uses_left` of 1 for `once` and 1 to 1000
       for `link`, and an expiry within 30 days (`Invitation`).
   11. a change of `title` or `members_invite` needs `edit`.
-  12. a change of `read` or `write` needs `remove` or `invite`.
+  12. a change of `read` needs `remove` or `invite`. a group state has no
+      `write` token, and a direct chat state cannot change it.
   13. `new.roles` has at most 1000 entries (`Size`).
 
 - [ ] **step 1: write the failing tests as a table**
@@ -370,7 +392,9 @@ each line has a test in the named task.
 - `open_group` stores only remove proposals that remove their own sender
   (`Leaving`). it refuses each other proposal.
 - `seal_to_member` uses HPKE to the leaf encryption key of the member,
-  with the info `"im-manage-v1"`.
+  with the info `"im-access-v1"`. an access record holds the write token
+  for a member with `send` and the manage token for a member that
+  `holds_manage`.
 - the direct chat functions of phase 1 stay for direct chats.
 
 - [ ] **step 1: write the failing tests with three vaults**
@@ -427,6 +451,9 @@ each line has a test in the named task.
   approval, it adds a valid request at once. with approval, it keeps the
   request in `requests` and shows "N requests". it keeps a request only
   while its invitation exists.
+- after an add, the committer appends an access record for the new
+  member: the write token when the role has `send`, and the manage token
+  when the member `holds_manage`.
 - a commit is appended, then merged only when the client reads its own
   record as the first valid commit of the epoch. otherwise the client
   drops it and records the notice "The group changed; try again".
@@ -443,6 +470,7 @@ each line has a test in the named task.
     both approve before syncing; the person is added once, and both
     managers can commit again later.
   - `a_member_cannot_invite_unless_members_invite_is_on`.
+  - `a_new_member_can_send_only_after_its_access_record`.
 
 - [ ] **step 2: run and see the failure**
 
@@ -479,12 +507,15 @@ each line has a test in the named task.
   `GroupProblem` with texts: `NotAllowed` "You do not have this right",
   `OwnerMustStay` "Give the owner role to another member first",
   `Changed` "The group changed; try again".
-- removal: one commit removes the member and puts new read and write
-  tokens in the state. after its own merge, the committer calls
-  `RotateTokens` with a new manage token, then appends a manage record
-  sealed to each member for which `holds_manage` is true.
+- removal: one commit removes the member and puts a new read token in
+  the state. after its own merge, the committer calls `RotateTokens` with
+  new write and manage tokens, then appends an access record for each
+  remaining member with `send` or the manage token.
+- a role change to `reader` rotates the tokens in the same way as a
+  removal, so the reader loses its write token. the other members with
+  `send` get the new write token in access records.
 - a change of rights that changes who holds the manage token also sends
-  manage records.
+  access records.
 - leave: append the own remove proposal, then delete the group on this
   device. any member that reads the proposal commits it.
 
@@ -501,6 +532,8 @@ each line has a test in the named task.
     text, its append gets `unauthorized` after rotation, and the others
     go on.
   - `a_new_admin_gets_the_manage_token` and can approve a request.
+  - `a_reader_has_no_write_token` (review focus 4): after the change to
+    `reader`, its append gets `unauthorized`, and the others can send.
   - `a_leaving_member_is_committed_out`.
 
 - [ ] **step 2: run and see the failure**
@@ -681,13 +714,14 @@ each line has a test in the named task.
 - [ ] **step 1: write the documents**
 
   - the protocol: `im.group.v2`, the rule list of task 3, commit order by
-    the log, `RotateTokens`, manage records, group codes, verification
-    symbols, and the 64-entry list.
+    the log, `RotateTokens`, the append rate limit, access records, group
+    codes, verification symbols, and the 64-entry list.
   - the spec: the server keeps no epoch rule; roles keyed by `MemberId`;
     local names move to phase 2.
-  - the threat model: read-only and rights depend on honest clients; a
-    removed manager can block the log before rotation; a person cannot be
-    blocked for all time.
+  - the threat model: rights depend on honest clients; a reader has no
+    write token; a member with `send` can fill the log at the rate limit;
+    a removed manager can block the log before rotation; a person cannot
+    be blocked for all time.
   - the README: the group commands and the verification views.
 
 - [ ] **step 2: check**

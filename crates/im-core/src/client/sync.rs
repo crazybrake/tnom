@@ -11,12 +11,12 @@ use openmls::prelude::*;
 use openmls_rust_crypto::RustCrypto;
 use tls_codec::Deserialize as TlsDeserialize;
 
-fn member(key: &[u8]) -> Result<MemberId> {
+pub(super) fn member(key: &[u8]) -> Result<MemberId> {
     Ok(MemberId(Fixed(key.try_into().map_err(|_| invalid())?)))
 }
 
 // Checks a key package from a join request with the MLS rules.
-fn valid_package(bytes: &[u8]) -> Result<KeyPackage> {
+pub(super) fn valid_package(bytes: &[u8]) -> Result<KeyPackage> {
     let package = KeyPackageIn::tls_deserialize_exact(bytes)
         .map_err(|_| invalid())?;
     package
@@ -41,8 +41,12 @@ impl Client {
             };
             let next = state.outbox[position].clone();
             let index = state.chat_index(&next.chat)?;
-            let log =
-                state.chats[index].log.clone().ok_or_else(invalid)?;
+            let log = match &next.log {
+                Some(log) => log.clone(),
+                None => {
+                    state.chats[index].log.clone().ok_or_else(invalid)?
+                }
+            };
             let result = self.mailbox.request(Operation::Append {
                 log: log.log,
                 write: log.write,
@@ -116,8 +120,14 @@ impl Client {
             let index = state.chat_index(&id)?;
             let result = match state.chats[index].stage.clone() {
                 Stage::Creating { .. } => self.accept_join(&id),
-                Stage::Joining { reply, expires_at } => {
+                Stage::Joining { reply, expires_at, .. } => {
                     self.await_welcome(&id, &reply, expires_at)
+                }
+                Stage::Ready
+                    if state.chats[index].kind
+                        == crate::group::GroupKind::Group =>
+                {
+                    self.sync_group(&id)
                 }
                 Stage::Ready => self.read_log(&id),
                 Stage::Closed => Ok(()),
@@ -312,7 +322,19 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(id)?;
             let chat = &mut state.chats[index];
+            let group =
+                matches!(chat.stage, Stage::Joining { group: true, .. });
             for record in &records {
+                if group {
+                    if super::group::join_from_welcome(
+                        conn,
+                        chat,
+                        record.payload.data(),
+                    )? {
+                        return state.save(conn);
+                    }
+                    continue;
+                }
                 let own = chat.own.0.clone();
                 let Ok((gid, creator)) =
                     chat_crypto::join(conn, record.payload.data(), &own)
@@ -341,7 +363,7 @@ impl Client {
         })
     }
 
-    fn read_log(&mut self, id: &str) -> Result<()> {
+    pub(super) fn read_log(&mut self, id: &str) -> Result<()> {
         loop {
             let state = self.state()?;
             let index = state.chat_index(id)?;
@@ -388,6 +410,9 @@ fn receive(
     index: usize,
     record: &im_wire::Record,
 ) -> Result<()> {
+    if state.chats[index].kind == crate::group::GroupKind::Group {
+        return super::group::receive_group(conn, state, index, record);
+    }
     let chat = &mut state.chats[index];
     chat.cursor = chat.cursor.max(record.seq);
     // After a peer key change, nothing from this chat counts as the peer.
@@ -451,6 +476,7 @@ fn receive(
                     chat: chat_id,
                     payload: receipt,
                     purpose: Purpose::Receipt,
+                    log: None,
                 });
             }
         }
@@ -464,13 +490,13 @@ fn receive(
                 message.delivery = Delivery::PeerReceived;
             }
         }
-        Err(_) => {}
+        Ok(App::Access { .. }) | Err(_) => {}
     }
     Ok(())
 }
 
 // The bounds of an incoming text, as for an own text.
-fn valid_text(version: u16, text: &str) -> bool {
+pub(super) fn valid_text(version: u16, text: &str) -> bool {
     version == 1 && !text.is_empty() && text.len() <= MAX_TEXT
 }
 

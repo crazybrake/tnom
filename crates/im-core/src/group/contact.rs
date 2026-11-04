@@ -37,6 +37,20 @@ pub struct ContactCode {
     pub title: Option<String>,
 }
 
+/// A code that is past its expiry.
+#[derive(Debug)]
+pub struct ExpiredCode {
+    pub kind: GroupKind,
+}
+
+impl std::fmt::Display for ExpiredCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("expired code")
+    }
+}
+
+impl std::error::Error for ExpiredCode {}
+
 fn invalid() -> anyhow::Error {
     anyhow!("invalid contact code")
 }
@@ -119,7 +133,7 @@ impl ContactCode {
         };
         ensure!(
             expires_at > now && expires_at <= now + life + CLOCK_SKEW,
-            "expired code"
+            ExpiredCode { kind }
         );
         Ok(Self {
             endpoint,

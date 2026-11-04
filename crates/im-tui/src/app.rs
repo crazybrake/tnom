@@ -549,6 +549,10 @@ mod tests {
             problem: None,
             unread: 0,
             first_unread: None,
+            kind: im_core::group::GroupKind::Direct,
+            members: Vec::new(),
+            requests: 0,
+            invites: 0,
         }
     }
 

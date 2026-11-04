@@ -14,11 +14,12 @@ use tls_codec::Deserialize;
 const SUITE: Ciphersuite =
     Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
-// The client uses these from the group commands on; until then only
-// the tests do.
+// Parts of it serve the role commands, which come next.
 #[allow(dead_code)]
 mod group;
 
+// leave, commit_proposals, and CommitInfo come in with the role
+// commands.
 #[allow(unused_imports)]
 pub(crate) use group::{
     commit, commit_proposals, join_group, leave, open_from_group,

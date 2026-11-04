@@ -1,11 +1,17 @@
+mod group;
 mod state;
 mod sync;
+
+pub use group::{GroupProblem, InviteOptions};
 
 use crate::{
     chat_crypto,
     group::{
-        contact::{seal_request, ContactCode, JoinRequest, LIFETIME},
-        new_identity, GroupState, LogRef, MemberId,
+        contact::{
+            seal_request, ContactCode, ExpiredCode, JoinRequest, LIFETIME,
+        },
+        new_identity, GroupKind, GroupState, LogRef, MemberId, Rights,
+        Role,
     },
     mailbox::{Mailbox, ServiceError},
     vault::Vault,
@@ -63,6 +69,7 @@ pub enum Problem {
     RetentionExpired,
     ProfileFull,
     OutboxFull,
+    Changed,
 }
 
 impl Problem {
@@ -77,6 +84,7 @@ impl Problem {
             Self::RetentionExpired => "Outbox retention expired",
             Self::ProfileFull => "Local profile capacity reached",
             Self::OutboxFull => "Local outbox is full",
+            Self::Changed => "The group changed; try again",
         }
     }
 
@@ -117,6 +125,13 @@ pub struct MessageView {
 }
 
 #[derive(Clone)]
+pub struct MemberView {
+    pub name: String,
+    pub role: Role,
+    pub own: bool,
+}
+
+#[derive(Clone)]
 pub struct ChatView {
     pub id: ChatId,
     pub label: String,
@@ -128,6 +143,11 @@ pub struct ChatView {
     pub problem: Option<Problem>,
     pub unread: usize,
     pub first_unread: Option<usize>,
+    pub kind: GroupKind,
+    pub members: Vec<MemberView>,
+    /// Join requests that wait for approval.
+    pub requests: usize,
+    pub invites: usize,
 }
 
 #[derive(Clone)]
@@ -146,6 +166,7 @@ pub enum JoinProblem {
     OwnInvitation,
     OtherService,
     Used,
+    Expired,
 }
 
 impl JoinProblem {
@@ -158,6 +179,7 @@ impl JoinProblem {
                 "This is your own invitation; use it in the other client"
             }
             Self::Used => "This invitation was already used",
+            Self::Expired => "This invitation is used up or expired",
             Self::OtherService => {
                 "Invitation is for another endpoint or pin; \
                  both clients must use the same values"
@@ -335,8 +357,16 @@ impl Client {
     /// Sends a join request for a contact code. The chat is ready when the
     /// creator answers in the reply log of this chat.
     pub fn join(&mut self, text: &str) -> Result<ChatId> {
-        let code = ContactCode::decode(text.trim(), now()?)
-            .map_err(|_| JoinProblem::Invalid)?;
+        let code =
+            ContactCode::decode(text.trim(), now()?).map_err(|error| {
+                match error.downcast_ref::<ExpiredCode>() {
+                    Some(ExpiredCode { kind: GroupKind::Group }) => {
+                        JoinProblem::Expired
+                    }
+                    _ => JoinProblem::Invalid,
+                }
+            })?;
+        let group = code.kind == GroupKind::Group;
         let state = self.state()?;
         let own_box = state.chats.iter().any(|chat| {
             matches!(&chat.stage, Stage::Creating { join_box, .. }
@@ -375,6 +405,9 @@ impl Client {
             Ok(_) => return Err(anyhow!("unexpected service response")),
             Err(error) => {
                 return Err(match error.downcast_ref::<ServiceError>() {
+                    Some(ServiceError(Code::Closed)) if group => {
+                        JoinProblem::Expired.into()
+                    }
                     Some(ServiceError(Code::Closed)) => {
                         JoinProblem::Used.into()
                     }
@@ -387,13 +420,18 @@ impl Client {
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let chat = Chat::new(
+            let mut chat = Chat::new(
                 own.clone(),
                 Stage::Joining {
                     reply: reply.clone(),
                     expires_at: code.expires_at,
+                    group,
                 },
             )?;
+            if group {
+                chat.kind = GroupKind::Group;
+                chat.label = code.title.clone();
+            }
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
@@ -415,6 +453,14 @@ impl Client {
                 chat.ready() && chat.candidate.is_none(),
                 "chat is not ready"
             );
+            if chat.kind == GroupKind::Group {
+                let allowed =
+                    chat.group_state.as_ref().is_some_and(|group| {
+                        group.rights_of(&chat.own).has(Rights::SEND)
+                    });
+                ensure!(allowed, GroupProblem::NotAllowed);
+                ensure!(chat.writable, "chat is not ready");
+            }
             let message_id = token()?;
             let timestamp = now()?;
             let payload = seal(
@@ -440,6 +486,7 @@ impl Client {
                 chat: id.clone(),
                 payload,
                 purpose: Purpose::Text { message: message.clone() },
+                log: None,
             });
             state.save(conn)?;
             Ok(message)
@@ -527,9 +574,26 @@ impl Client {
                 None => String::new(),
             };
             let short = |member: &MemberId| hex::encode(&member.0 .0[..4]);
+            let group = chat.group_state.as_ref();
+            let members = group
+                .map(|group| {
+                    group
+                        .roles
+                        .iter()
+                        .map(|(member, role)| MemberView {
+                            name: short(member),
+                            role: *role,
+                            own: *member == chat.own,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let title = group
+                .filter(|group| group.kind == GroupKind::Group)
+                .map(|group| group.title.clone());
             chats.push(ChatView {
                 id: chat.id.clone(),
-                label: chat.label.clone().unwrap_or_else(|| {
+                label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),
                         |peer| format!("peer {}", short(peer)),
@@ -553,6 +617,10 @@ impl Client {
                 problem: chat.problem,
                 unread: chat.unread(),
                 first_unread: chat.first_unread(),
+                kind: chat.kind,
+                members,
+                requests: chat.requests.iter().filter(|r| !r.auto).count(),
+                invites: group.map_or(0, |group| group.invites.len()),
             });
         }
         Ok(Snapshot {

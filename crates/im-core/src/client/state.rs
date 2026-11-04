@@ -1,7 +1,7 @@
 use super::{ClientProblem, ConnectionInfo, Delivery, Problem};
 use crate::{
     chat_crypto,
-    group::{load_signer, LogRef, MemberId},
+    group::{load_signer, GroupKind, GroupState, LogRef, MemberId},
     identity::verification_code,
     vault::{random_bytes, record_get, record_put},
 };
@@ -38,6 +38,33 @@ pub(super) struct PendingAdd {
     pub peer: MemberId,
 }
 
+/// A join request that waits for a manager, or for the add that the
+/// invitation allows without approval.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoredRequest {
+    pub invite: Token,
+    pub package: Blob,
+    pub reply: LogRef,
+    pub member: MemberId,
+    pub auto: bool,
+}
+
+/// A group commit that waits for the server log. It merges only when the
+/// client reads it as the first valid commit of its epoch.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PendingCommit {
+    pub commit: Blob,
+    pub seq: Option<u64>,
+    pub welcome: Option<Blob>,
+    pub replies: Vec<LogRef>,
+    pub access: Vec<MemberId>,
+    pub close: Vec<LogId>,
+    /// A person asked for this change, so a lost race shows a notice.
+    pub user: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Stage {
@@ -51,6 +78,8 @@ pub(super) enum Stage {
     Joining {
         reply: LogRef,
         expires_at: u64,
+        #[serde(default)]
+        group: bool,
     },
     Ready,
     Closed,
@@ -94,6 +123,31 @@ pub(super) struct Chat {
     pub label: Option<String>,
     pub read_count: Option<u64>,
     pub problem: Option<Problem>,
+    #[serde(default = "direct_kind")]
+    pub kind: GroupKind,
+    /// False until a group member gets the write token of its rights.
+    #[serde(default = "yes")]
+    pub writable: bool,
+    /// The group state of the last merged epoch.
+    #[serde(default)]
+    pub group_state: Option<GroupState>,
+    #[serde(default)]
+    pub requests: Vec<StoredRequest>,
+    #[serde(default)]
+    pub box_cursors: Vec<(Token, u64)>,
+    #[serde(default)]
+    pub pending_commit: Option<PendingCommit>,
+    /// Join boxes to close after their invitation ended.
+    #[serde(default)]
+    pub closing: Vec<LogId>,
+}
+
+fn direct_kind() -> GroupKind {
+    GroupKind::Direct
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -101,6 +155,8 @@ pub(super) struct Chat {
 pub(super) enum Purpose {
     Text { message: String },
     Receipt,
+    Welcome,
+    Access,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -109,6 +165,9 @@ pub(super) struct Outgoing {
     pub chat: String,
     pub payload: Blob,
     pub purpose: Purpose,
+    /// Another log, such as the reply log of a joiner.
+    #[serde(default)]
+    pub log: Option<LogRef>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,6 +182,12 @@ pub(super) enum App {
     Receipt {
         version: u16,
         acknowledged: Token,
+    },
+    /// Tokens sealed to one group member.
+    Access {
+        version: u16,
+        to: MemberId,
+        sealed: Blob,
     },
 }
 
@@ -181,6 +246,13 @@ impl Chat {
             label: None,
             read_count: Some(0),
             problem: None,
+            kind: GroupKind::Direct,
+            writable: true,
+            group_state: None,
+            requests: Vec::new(),
+            box_cursors: Vec::new(),
+            pending_commit: None,
+            closing: Vec::new(),
         })
     }
 

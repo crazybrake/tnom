@@ -1,10 +1,15 @@
+mod symbols;
+
+pub use symbols::{verification_symbols, SYMBOLS};
+
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 
-pub fn verification_code(
+/// SHA-256 over the domain and the two keys in byte order.
+fn verification_hash(
     local: &[u8; 32],
     peer: &[u8; 32],
-) -> Result<String> {
+) -> Result<[u8; 32]> {
     ensure!(local != peer, "identical peer keys are invalid");
     let (first, second) =
         if local < peer { (local, peer) } else { (peer, local) };
@@ -12,7 +17,14 @@ pub fn verification_code(
     hash.update(b"im-peer-verification-v1\0");
     hash.update(first);
     hash.update(second);
-    let value = hex::encode(hash.finalize());
+    Ok(hash.finalize().into())
+}
+
+pub fn verification_code(
+    local: &[u8; 32],
+    peer: &[u8; 32],
+) -> Result<String> {
+    let value = hex::encode(verification_hash(local, peer)?);
     Ok(value
         .as_bytes()
         .chunks(4)

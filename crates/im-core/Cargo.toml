@@ -26,4 +26,5 @@ tls_codec.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+unicode-width = "0.2"
 tempfile.workspace = true

@@ -299,5 +299,7 @@ pub(super) fn draw(
         }
         Panel::Status => draw_status(frame, area, state, style),
         Panel::Debug => draw_debug(frame, area, state, style),
+        // The group panels come with the group screen.
+        Panel::Members | Panel::Requests | Panel::Invites => {}
     }
 }

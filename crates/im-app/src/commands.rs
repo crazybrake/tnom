@@ -1,11 +1,28 @@
 use crate::action::Action;
+use im_core::group::{Rights, Role};
 use zeroize::Zeroizing;
+
+const LINK_USES: u32 = 50;
+const LINK_DAYS: u32 = 7;
+const MAX_LINK_USES: u32 = 1000;
+const MAX_LINK_DAYS: u32 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Availability {
     Always,
     InChat,
+    InGroup,
     WithDebug,
+}
+
+/// Where the user types: it decides which commands make sense.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub chat: bool,
+    pub group: bool,
+    /// The own rights in the group.
+    pub rights: Rights,
+    pub debug: bool,
 }
 
 #[derive(Debug)]
@@ -37,7 +54,40 @@ pub const REGISTRY: &[CommandSpec] = &[
         Availability::Always,
     ),
     spec("join", "CODE", "accept an invitation", Availability::Always),
-    spec("verify", "", "compare the identity code", Availability::InChat),
+    spec(
+        "verify",
+        "[MEMBER]",
+        "compare the identity code",
+        Availability::InChat,
+    ),
+    spec("group", "NAME", "create a group", Availability::Always),
+    spec(
+        "invite",
+        "",
+        "create a one-time code for this group",
+        Availability::InGroup,
+    ),
+    spec(
+        "link",
+        "[uses=N] [days=N] [approve]",
+        "reusable link",
+        Availability::InGroup,
+    ),
+    spec("invites", "", "show the invitations", Availability::InGroup),
+    spec("revoke", "N", "revoke an invitation", Availability::InGroup),
+    spec("requests", "", "show join requests", Availability::InGroup),
+    spec("approve", "N", "add a join request", Availability::InGroup),
+    spec("reject", "N", "drop a join request", Availability::InGroup),
+    spec("members", "", "show members and roles", Availability::InGroup),
+    spec("role", "MEMBER ROLE", "change a role", Availability::InGroup),
+    spec(
+        "rights",
+        "+RIGHT -RIGHT",
+        "change admin rights",
+        Availability::InGroup,
+    ),
+    spec("remove", "MEMBER", "remove a member", Availability::InGroup),
+    spec("leave", "", "leave this group", Availability::InGroup),
     spec(
         "rename",
         "NAME",
@@ -106,7 +156,104 @@ fn find(name: &str) -> Option<&'static CommandSpec> {
     REGISTRY.iter().find(|spec| spec.name == name)
 }
 
+fn number(text: &str) -> Option<usize> {
+    text.parse().ok().filter(|value| *value > 0)
+}
+
+fn role(text: &str) -> Option<Role> {
+    match text.to_ascii_lowercase().as_str() {
+        "owner" => Some(Role::Owner),
+        "admin" => Some(Role::Admin),
+        "member" => Some(Role::Member),
+        "reader" => Some(Role::Reader),
+        _ => None,
+    }
+}
+
+fn right(text: &str) -> Option<u8> {
+    Some(match text.to_ascii_lowercase().as_str() {
+        "send" => Rights::SEND,
+        "invite" => Rights::INVITE,
+        "remove" => Rights::REMOVE,
+        "delete" => Rights::DELETE,
+        "grant" => Rights::GRANT,
+        "edit" => Rights::EDIT,
+        _ => return None,
+    })
+}
+
+fn link(rest: &str) -> Option<Action> {
+    let (mut uses, mut days, mut approval) = (LINK_USES, LINK_DAYS, false);
+    for word in rest.split_whitespace() {
+        if let Some(value) = word.strip_prefix("uses=") {
+            uses = value.parse().ok()?;
+        } else if let Some(value) = word.strip_prefix("days=") {
+            days = value.parse().ok()?;
+        } else if word == "approve" {
+            approval = true;
+        } else {
+            return None;
+        }
+    }
+    let valid = (1..=MAX_LINK_USES).contains(&uses)
+        && (1..=MAX_LINK_DAYS).contains(&days);
+    valid.then_some(Action::Link { uses, days, approval })
+}
+
+fn rights(rest: &str) -> Option<Action> {
+    let changes = rest
+        .split_whitespace()
+        .map(|word| {
+            let (add, name) = match word.split_at_checked(1)? {
+                ("+", name) => (true, name),
+                ("-", name) => (false, name),
+                _ => return None,
+            };
+            Some((add, right(name)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!changes.is_empty()).then_some(Action::Rights(changes))
+}
+
+// Commands of groups, which take arguments with their own forms.
+fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    Some(match (name, words.as_slice()) {
+        ("group", [_, ..]) => Some(Action::CreateGroup(rest.to_owned())),
+        ("invite", []) => Some(Action::Invite),
+        ("link", _) => link(rest),
+        ("invites", []) => Some(Action::ShowInvites),
+        ("revoke", [n]) => number(n).map(Action::Revoke),
+        ("requests", []) => Some(Action::ShowRequests),
+        ("approve", [n]) => number(n).map(Action::Approve),
+        ("reject", [n]) => number(n).map(Action::Reject),
+        ("members", []) => Some(Action::ShowMembers),
+        ("role", [member, value]) => role(value)
+            .map(|role| Action::SetRole((*member).to_owned(), role)),
+        ("rights", _) => rights(rest),
+        ("remove", [member]) => Some(Action::Remove((*member).to_owned())),
+        ("leave", []) => Some(Action::Leave),
+        ("verify", []) => Some(Action::ShowVerify(None)),
+        ("verify", [member]) => {
+            Some(Action::ShowVerify(Some((*member).to_owned())))
+        }
+        (
+            "group" | "invite" | "invites" | "revoke" | "requests"
+            | "approve" | "reject" | "members" | "role" | "remove"
+            | "leave" | "verify",
+            _,
+        ) => None,
+        _ => return None,
+    })
+}
+
 fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
+    if let Some(found) = group_action(spec.name, rest) {
+        return match found {
+            Some(action) => Parsed::Run(action),
+            None => Parsed::Usage(spec),
+        };
+    }
     let single = !rest.contains(char::is_whitespace);
     let action = match (spec.name, rest.is_empty()) {
         ("help", true) => Action::Help(None),
@@ -114,7 +261,6 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("chats", true) => Action::ShowChats,
         ("open", false) => Action::Open(rest.to_owned()),
         ("contact", true) => Action::Contact,
-        ("verify", true) => Action::ShowVerify,
         ("rename", false) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),
         ("status", true) => Action::Status,
@@ -156,11 +302,22 @@ pub fn parse(input: &str) -> Parsed {
     }
 }
 
-/// Commands to show while the user types the command name.
+/// The right that a group command needs, if any.
+fn needs(name: &str) -> u8 {
+    match name {
+        "invite" | "link" | "invites" | "revoke" | "requests"
+        | "approve" | "reject" => Rights::INVITE,
+        "role" | "rights" => Rights::GRANT,
+        "remove" => Rights::REMOVE,
+        _ => 0,
+    }
+}
+
+/// Commands to show while the user types the command name. A group
+/// command shows only in a group and only with its right.
 pub fn suggestions(
     input: &str,
-    in_chat: bool,
-    debug: bool,
+    place: Place,
 ) -> Vec<&'static CommandSpec> {
     let Some(prefix) = input.strip_prefix('/') else {
         return Vec::new();
@@ -173,8 +330,11 @@ pub fn suggestions(
         .filter(|spec| spec.name.starts_with(prefix))
         .filter(|spec| match spec.availability {
             Availability::Always => true,
-            Availability::InChat => in_chat,
-            Availability::WithDebug => debug,
+            Availability::InChat => place.chat,
+            Availability::InGroup => {
+                place.group && place.rights.has(needs(spec.name))
+            }
+            Availability::WithDebug => place.debug,
         })
         .collect()
 }
@@ -187,9 +347,21 @@ pub fn usage(spec: &CommandSpec) -> String {
     }
 }
 
+fn help_line(spec: &CommandSpec) -> String {
+    format!("{:<16} {}", usage(spec), spec.summary)
+}
+
 pub fn help_lines() -> Vec<String> {
+    REGISTRY.iter().map(help_line).collect()
+}
+
+/// Help for the commands that make sense here, so that the list fits a
+/// small terminal.
+pub fn help_lines_for(place: Place) -> Vec<String> {
+    let usable = suggestions("/", place);
     REGISTRY
         .iter()
-        .map(|spec| format!("{:<16}{}", usage(spec), spec.summary))
+        .filter(|spec| usable.iter().any(|found| found.name == spec.name))
+        .map(help_line)
         .collect()
 }

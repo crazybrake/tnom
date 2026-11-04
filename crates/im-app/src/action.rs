@@ -1,5 +1,6 @@
 use crate::worker::SetupInput;
 use im_core::client::ChatId;
+use im_core::group::Role;
 use zeroize::Zeroizing;
 
 /// Each user operation. A slash command and a later GUI control make the
@@ -11,7 +12,8 @@ pub enum Action {
     SelectChat(ChatId),
     Contact,
     Join(Zeroizing<String>),
-    ShowVerify,
+    /// In a group, the value names a member.
+    ShowVerify(Option<String>),
     ConfirmVerify,
     Rename(String),
     Search(String),
@@ -24,6 +26,28 @@ pub enum Action {
     Send(Zeroizing<String>),
     EditDraft(Zeroizing<String>),
     MarkRead,
-    Unlock { password: Zeroizing<String>, setup: Option<SetupInput> },
+    Unlock {
+        password: Zeroizing<String>,
+        setup: Option<SetupInput>,
+    },
     Setup(SetupInput),
+    CreateGroup(String),
+    Invite,
+    Link {
+        uses: u32,
+        days: u32,
+        approval: bool,
+    },
+    ShowInvites,
+    Revoke(usize),
+    ShowRequests,
+    Approve(usize),
+    Reject(usize),
+    ShowMembers,
+    /// A member name or a unique prefix of one, and the new role.
+    SetRole(String, Role),
+    /// Admin rights to add (true) or take away (false).
+    Rights(Vec<(bool, u8)>),
+    Remove(String),
+    Leave,
 }

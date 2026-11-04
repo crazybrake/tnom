@@ -169,6 +169,10 @@ pub struct ChatView {
     /// Local names of the people whose join requests wait for approval.
     pub requests: Vec<String>,
     pub invites: Vec<InviteView>,
+    /// The own rights in a group; none in a direct chat.
+    pub rights: Rights,
+    /// The rights that the admin role gives in this group.
+    pub admin_rights: Rights,
 }
 
 #[derive(Clone)]
@@ -679,6 +683,11 @@ impl Client {
                 title: title.clone().unwrap_or_default(),
                 role: group
                     .and_then(|group| group.roles.get(&chat.own).copied()),
+                rights: group
+                    .filter(|group| group.kind == GroupKind::Group)
+                    .map_or(Rights(0), |group| group.rights_of(&chat.own)),
+                admin_rights: group
+                    .map_or(Rights(0), |group| group.admin_rights),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),

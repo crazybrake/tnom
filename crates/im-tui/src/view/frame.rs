@@ -143,11 +143,7 @@ fn suggestion_lines(
     if !matches!(state.panel, Panel::None) {
         return Vec::new();
     }
-    let found = suggestions(
-        ui.composer.text(),
-        state.active.is_some(),
-        state.debug.is_some(),
-    );
+    let found = suggestions(ui.composer.text(), state.place());
     found
         .iter()
         .take(MAX_SUGGESTIONS)

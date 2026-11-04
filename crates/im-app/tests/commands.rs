@@ -1,8 +1,34 @@
 use im_app::action::Action;
-use im_app::commands::{help_lines, parse, suggestions, Parsed, REGISTRY};
+use im_app::commands::{
+    help_lines, help_lines_for, parse, suggestions, Parsed, Place,
+    REGISTRY,
+};
+use im_core::group::{Rights, Role};
 
 fn names(input: &str, chat: bool, debug: bool) -> Vec<&'static str> {
-    suggestions(input, chat, debug).iter().map(|c| c.name).collect()
+    let place = Place { chat, group: false, rights: Rights(0), debug };
+    suggestions(input, place).iter().map(|c| c.name).collect()
+}
+
+fn in_group(input: &str, rights: u8) -> Vec<&'static str> {
+    let place = Place {
+        chat: true,
+        group: true,
+        rights: Rights(rights),
+        debug: false,
+    };
+    suggestions(input, place).iter().map(|c| c.name).collect()
+}
+
+fn run(input: &str) -> Action {
+    match parse(input) {
+        Parsed::Run(action) => action,
+        _ => panic!("{input} did not parse to an action"),
+    }
+}
+
+fn usage(input: &str) -> bool {
+    matches!(parse(input), Parsed::Usage(_))
 }
 
 #[test]
@@ -84,13 +110,16 @@ fn extra_arguments_are_a_usage_error() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 11);
+    assert_eq!(REGISTRY.len(), 24);
     for spec in REGISTRY {
-        let input = if spec.args.is_empty() {
-            format!("/{}", spec.name)
-        } else {
-            format!("/{} x", spec.name)
+        let sample = match spec.name {
+            "revoke" | "approve" | "reject" => "1",
+            "role" => "x admin",
+            "rights" => "+send",
+            _ if spec.args.starts_with('[') || spec.args.is_empty() => "",
+            _ => "x",
         };
+        let input = format!("/{} {sample}", spec.name);
         assert!(matches!(parse(&input), Parsed::Run(_)), "{input}");
     }
 }
@@ -181,7 +210,111 @@ fn a_bare_invitation_code_is_never_a_message() {
 #[test]
 fn contact_creates_a_code_for_a_direct_chat() {
     assert!(matches!(parse("/contact"), Parsed::Run(Action::Contact)));
-    assert!(matches!(parse("/invite"), Parsed::Unknown(_)));
+    assert!(matches!(parse("/invite"), Parsed::Run(Action::Invite)));
     let lines = help_lines().join("\n");
     assert!(lines.contains("create a code for a new direct chat"));
+}
+
+#[test]
+fn group_commands_parse_to_their_actions() {
+    assert!(
+        matches!(run("/group Team A"), Action::CreateGroup(n) if n == "Team A")
+    );
+    assert!(matches!(run("/invite"), Action::Invite));
+    assert!(matches!(
+        run("/link"),
+        Action::Link { uses: 50, days: 7, approval: false }
+    ));
+    assert!(matches!(
+        run("/link uses=3 days=2 approve"),
+        Action::Link { uses: 3, days: 2, approval: true }
+    ));
+    assert!(matches!(run("/invites"), Action::ShowInvites));
+    assert!(matches!(run("/revoke 2"), Action::Revoke(2)));
+    assert!(matches!(run("/requests"), Action::ShowRequests));
+    assert!(matches!(run("/approve 1"), Action::Approve(1)));
+    assert!(matches!(run("/reject 3"), Action::Reject(3)));
+    assert!(matches!(run("/members"), Action::ShowMembers));
+    assert!(matches!(
+        run("/role fox-owl admin"),
+        Action::SetRole(name, Role::Admin) if name == "fox-owl"
+    ));
+    let Action::Rights(changes) = run("/rights +invite -remove") else {
+        panic!("expected rights");
+    };
+    assert_eq!(changes, [(true, Rights::INVITE), (false, Rights::REMOVE)]);
+    assert!(matches!(run("/remove fox"), Action::Remove(n) if n == "fox"));
+    assert!(matches!(run("/leave"), Action::Leave));
+    assert!(matches!(run("/verify"), Action::ShowVerify(None)));
+    assert!(matches!(
+        run("/verify fox"),
+        Action::ShowVerify(Some(n)) if n == "fox"
+    ));
+}
+
+#[test]
+fn bad_group_arguments_give_usage() {
+    for bad in [
+        "/group",
+        "/link uses=0",
+        "/link uses=1001",
+        "/link days=31",
+        "/link days=0",
+        "/link fast",
+        "/revoke",
+        "/revoke x",
+        "/approve 0",
+        "/role fox",
+        "/role fox king",
+        "/rights +fly",
+        "/rights invite",
+        "/rights",
+        "/remove",
+    ] {
+        assert!(usage(bad), "{bad}");
+    }
+}
+
+#[test]
+fn group_commands_are_hidden_in_a_direct_chat() {
+    let direct = names("/", true, false);
+    for name in ["invite", "link", "members", "role", "remove", "leave"] {
+        assert!(!direct.contains(&name), "{name}");
+    }
+    assert!(direct.contains(&"group"));
+    let owner = in_group("/", Rights::ALL);
+    for name in ["invite", "link", "members", "role", "rights", "leave"] {
+        assert!(owner.contains(&name), "{name}");
+    }
+}
+
+#[test]
+fn suggestions_hide_commands_without_the_right() {
+    let reader = in_group("/", 0);
+    for name in ["invite", "link", "approve", "role", "rights", "remove"] {
+        assert!(!reader.contains(&name), "{name}");
+    }
+    for name in ["members", "leave", "verify"] {
+        assert!(reader.contains(&name), "{name}");
+    }
+    let member = in_group("/", Rights::SEND | Rights::INVITE);
+    assert!(member.contains(&"invite"));
+    assert!(!member.contains(&"role"));
+}
+
+#[test]
+fn help_for_a_place_lists_only_its_commands() {
+    let direct = Place {
+        chat: true,
+        group: false,
+        rights: Rights(0),
+        debug: false,
+    };
+    let lines = help_lines_for(direct).join("\n");
+    assert!(lines.contains("/verify [MEMBER] compare"));
+    assert!(lines.contains("/group NAME"));
+    assert!(!lines.contains("/invite"));
+    let owner =
+        Place { group: true, rights: Rights(Rights::ALL), ..direct };
+    assert!(help_lines_for(owner).join("\n").contains("/invite"));
 }

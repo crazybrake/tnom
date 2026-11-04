@@ -156,11 +156,7 @@ impl App {
 
     fn complete(&mut self) {
         let state = &self.session.state;
-        let found = suggestions(
-            self.ui.composer.text(),
-            state.active.is_some(),
-            state.debug.is_some(),
-        );
+        let found = suggestions(self.ui.composer.text(), state.place());
         if let Some(spec) = found.first() {
             let tail = if spec.args.is_empty() { "" } else { " " };
             self.ui.composer.set(&format!("/{}{tail}", spec.name));
@@ -555,6 +551,8 @@ mod tests {
             role: None,
             requests: Vec::new(),
             invites: Vec::new(),
+            rights: im_core::group::Rights(0),
+            admin_rights: im_core::group::Rights(0),
         }
     }
 

@@ -2,8 +2,11 @@ use im_app::action::Action;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
 use im_app::worker::{Command, Event};
 use im_core::client::{
-    ChatView, Delivery, MessageView, Setup, Snapshot, Verification,
+    ChatView, Delivery, MemberView, MessageView, Setup, Snapshot,
+    Verification,
 };
+use im_core::group::{GroupKind, MemberId, Rights, Role};
+use im_wire::Fixed;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
@@ -36,6 +39,8 @@ fn chat(id: &str, label: &str) -> ChatView {
         role: None,
         requests: Vec::new(),
         invites: Vec::new(),
+        rights: Rights(0),
+        admin_rights: Rights(0),
     }
 }
 
@@ -152,7 +157,7 @@ fn a_sent_message_keeps_newer_composer_text() {
 #[test]
 fn verify_uses_the_code_that_was_displayed() {
     let mut state = open(vec![chat("a", "ann")]);
-    state.dispatch(Action::ShowVerify);
+    state.dispatch(Action::ShowVerify(None));
     let mut changed = chat("a", "ann");
     changed.verification_code = "newer".into();
     state.apply(Event::Update(snapshot(vec![changed]), true));
@@ -359,7 +364,7 @@ fn chat_actions_need_an_active_chat() {
     for action in [
         Action::Rename("x".into()),
         Action::Search("x".into()),
-        Action::ShowVerify,
+        Action::ShowVerify(None),
         Action::Send(secret("x")),
     ] {
         state.notice = None;
@@ -591,4 +596,112 @@ fn a_pending_chat_is_marked_when_it_becomes_ready() {
     ));
     assert!(state.is_new("b"));
     assert!(notice(&state).contains("bob"));
+}
+
+fn member(byte: u8, name: &str, own: bool) -> MemberView {
+    MemberView {
+        id: MemberId(Fixed([byte; 32])),
+        name: name.into(),
+        role: Role::Member,
+        verified: false,
+        own,
+        code: format!("code-{name}"),
+    }
+}
+
+fn group(role: Role, rights: u8) -> ChatView {
+    let mut view = chat("g", "Team");
+    view.kind = GroupKind::Group;
+    view.title = "Team".into();
+    view.role = Some(role);
+    view.rights = Rights(rights);
+    view.members = vec![
+        member(1, "fox-owl", false),
+        member(2, "fox-cat", false),
+        member(3, "bee-dog", true),
+    ];
+    view
+}
+
+#[test]
+fn member_names_resolve_by_unique_prefix() {
+    let mut state = open(vec![group(Role::Admin, Rights::ALL)]);
+    let commands = state.dispatch(Action::Remove("fox".into()));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "More than one member has this name");
+    assert!(errored(&state));
+    let commands = state.dispatch(Action::Remove("zz".into()));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "No member has this name");
+    let commands = state.dispatch(Action::Remove("FOX-O".into()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Remove(chat, id)]
+            if chat == "g" && *id == MemberId(Fixed([1; 32]))
+    ));
+    let commands =
+        state.dispatch(Action::SetRole("fox-cat".into(), Role::Reader));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetRole(_, id, Role::Reader)]
+            if *id == MemberId(Fixed([2; 32]))
+    ));
+}
+
+#[test]
+fn a_reader_sees_no_send_suggestion_and_send_is_refused() {
+    let mut state = open(vec![group(Role::Reader, 0)]);
+    let place = state.place();
+    assert!(place.group);
+    assert_eq!(place.rights, Rights(0));
+    let commands = state.dispatch(Action::Send(secret("hello")));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "You do not have this right");
+}
+
+#[test]
+fn group_panels_open_in_a_group() {
+    let mut state = open(vec![group(Role::Owner, Rights::ALL)]);
+    state.dispatch(Action::ShowMembers);
+    assert!(matches!(state.panel, Panel::Members));
+    state.dispatch(Action::ShowRequests);
+    assert!(matches!(state.panel, Panel::Requests));
+    state.dispatch(Action::ShowInvites);
+    assert!(matches!(state.panel, Panel::Invites));
+    let commands =
+        state.dispatch(Action::Link { uses: 3, days: 2, approval: true });
+    assert!(matches!(commands.as_slice(), [Command::CreateInvite(_, _)]));
+}
+
+#[test]
+fn rights_change_from_the_current_admin_rights() {
+    let mut view = group(Role::Owner, Rights::ALL);
+    view.admin_rights = Rights(Rights::SEND | Rights::REMOVE);
+    let mut state = open(vec![view]);
+    let commands = state.dispatch(Action::Rights(vec![
+        (true, Rights::INVITE),
+        (false, Rights::REMOVE),
+    ]));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetAdminRights(_, rights)]
+            if *rights == Rights(Rights::SEND | Rights::INVITE)
+    ));
+}
+
+#[test]
+fn verify_names_a_member_in_a_group() {
+    let mut state = open(vec![group(Role::Member, Rights::SEND)]);
+    state.dispatch(Action::ShowVerify(Some("fox-c".into())));
+    let Panel::Verify { code, member, .. } = &state.panel else {
+        panic!("expected the verify panel");
+    };
+    assert_eq!(code, "code-fox-cat");
+    assert_eq!(*member, Some(MemberId(Fixed([2; 32]))));
+    let commands = state.dispatch(Action::ConfirmVerify);
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::VerifyMember(_, id, code)]
+            if *id == MemberId(Fixed([2; 32])) && code == "code-fox-cat"
+    ));
 }

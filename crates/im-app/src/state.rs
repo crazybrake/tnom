@@ -1,9 +1,12 @@
 use crate::action::Action;
-use crate::commands::{self, help_lines};
+use crate::commands::{self, help_lines, Place};
 pub use crate::search::{find, Hit};
 use crate::text::clean_text;
 use crate::worker::{Command, Event};
-use im_core::client::{ChatId, ChatView, Setup, Snapshot, Verification};
+use im_core::client::{
+    ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
+};
+use im_core::group::{GroupKind, InviteKind, MemberId, Rights};
 use im_wire::MAX_TEXT;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -22,12 +25,25 @@ pub enum Phase {
 pub enum Panel {
     None,
     Help(Vec<String>),
-    Chats { filter: String },
+    Chats {
+        filter: String,
+    },
     Invitation(Zeroizing<String>),
-    Verify { chat: ChatId, code: String },
+    /// `member` names the group member to compare with.
+    Verify {
+        chat: ChatId,
+        code: String,
+        member: Option<MemberId>,
+    },
     Status,
     Debug,
+    Members,
+    Requests,
+    Invites,
 }
+
+const NOT_ALLOWED: &str = "You do not have this right";
+const NOT_GROUP: &str = "Open a group first";
 
 pub struct Notice {
     pub text: String,
@@ -117,6 +133,79 @@ impl AppState {
     pub fn active_chat(&self) -> Option<&ChatView> {
         let id = self.active.as_ref()?;
         self.snapshot.chats.iter().find(|chat| &chat.id == id)
+    }
+
+    /// Where the user types now, for command suggestions.
+    pub fn place(&self) -> Place {
+        let chat = self.active_chat();
+        Place {
+            chat: chat.is_some(),
+            group: chat.is_some_and(|chat| chat.kind == GroupKind::Group),
+            rights: chat.map_or(Rights(0), |chat| chat.rights),
+            debug: self.debug.is_some(),
+        }
+    }
+
+    // The active group, or a notice.
+    fn active_group(&mut self) -> Option<ChatView> {
+        match self.active_chat() {
+            Some(chat) if chat.kind == GroupKind::Group => {
+                Some(chat.clone())
+            }
+            _ => {
+                self.fail(NOT_GROUP);
+                None
+            }
+        }
+    }
+
+    // A member by local name: an exact name, or a unique prefix.
+    fn member(&mut self, chat: &ChatView, name: &str) -> Option<MemberId> {
+        let lower = name.to_lowercase();
+        let exact: Vec<_> = chat
+            .members
+            .iter()
+            .filter(|m| m.name.to_lowercase() == lower)
+            .collect();
+        let prefix: Vec<_> = chat
+            .members
+            .iter()
+            .filter(|m| m.name.to_lowercase().starts_with(&lower))
+            .collect();
+        match (exact.as_slice(), prefix.as_slice()) {
+            ([one], _) | ([], [one]) => Some(one.id.clone()),
+            ([], []) => {
+                self.fail("No member has this name");
+                None
+            }
+            _ => {
+                self.fail("More than one member has this name");
+                None
+            }
+        }
+    }
+
+    // A group command for the active group, after a check of the right
+    // that it needs. The service checks again; this only saves a trip.
+    fn group_command(
+        &mut self,
+        right: u8,
+        make: impl FnOnce(&mut Self, ChatView) -> Option<Command>,
+    ) -> Vec<Command> {
+        let Some(chat) = self.active_group() else {
+            return Vec::new();
+        };
+        if !chat.rights.has(right) {
+            self.fail(NOT_ALLOWED);
+            return Vec::new();
+        }
+        match make(self, chat) {
+            Some(command) => {
+                self.action_pending = true;
+                vec![command]
+            }
+            None => Vec::new(),
+        }
     }
 
     pub fn draft(&self, id: &str) -> &str {
@@ -280,6 +369,17 @@ impl AppState {
                 self.action_pending = false;
                 self.say("Displayed identity code verified locally");
             }
+            Event::Changed(text, snapshot) => {
+                self.adopt(snapshot);
+                self.action_pending = false;
+                self.say(text);
+            }
+            Event::Created(chat, snapshot) => {
+                self.adopt(snapshot);
+                self.select(chat);
+                self.action_pending = false;
+                self.say("Group created; /invite or /link adds people");
+            }
             Event::Renamed(snapshot) => {
                 self.adopt(snapshot);
                 self.action_pending = false;
@@ -357,6 +457,8 @@ impl AppState {
         let id = chat.id.clone();
         let verification = chat.verification;
         let setup = chat.setup;
+        let refused = chat.kind == GroupKind::Group
+            && !chat.rights.has(Rights::SEND);
         self.drafts.insert(id.clone(), text.clone());
         if verification == Verification::KeyChanged {
             self.fail("Identity changed; sending is blocked");
@@ -364,6 +466,10 @@ impl AppState {
         }
         if setup != Setup::Ready {
             self.fail("Setup pending; draft kept");
+            return Vec::new();
+        }
+        if refused {
+            self.fail(NOT_ALLOWED);
             return Vec::new();
         }
         if text.len() > MAX_TEXT {
@@ -405,7 +511,8 @@ impl AppState {
 
     fn help(&mut self, name: Option<String>) {
         let Some(name) = name else {
-            self.panel = Panel::Help(help_lines());
+            self.panel =
+                Panel::Help(commands::help_lines_for(self.place()));
             return;
         };
         let name = name.trim_start_matches('/');
@@ -456,23 +563,143 @@ impl AppState {
                 self.action_pending = true;
                 return vec![Command::Import(code)];
             }
-            Action::ShowVerify => match self.active_chat() {
+            Action::ShowVerify(None) => match self.active_chat() {
                 Some(chat) => {
                     self.panel = Panel::Verify {
                         chat: chat.id.clone(),
                         code: chat.verification_code.clone(),
+                        member: None,
                     };
                 }
                 None => self.fail(SELECT_FIRST),
             },
-            Action::ConfirmVerify => {
-                if let Panel::Verify { chat, code } = &self.panel {
-                    self.action_pending = true;
-                    return vec![Command::Verify(
-                        chat.clone(),
-                        code.clone(),
-                    )];
+            Action::ShowVerify(Some(name)) => {
+                if let Some(chat) = self.active_group() {
+                    if let Some(id) = self.member(&chat, &name) {
+                        let found =
+                            chat.members.iter().find(|m| m.id == id);
+                        if let Some(found) = found.filter(|m| !m.own) {
+                            self.panel = Panel::Verify {
+                                chat: chat.id.clone(),
+                                code: found.code.clone(),
+                                member: Some(id),
+                            };
+                        } else {
+                            self.fail("Choose another member");
+                        }
+                    }
                 }
+            }
+            Action::ConfirmVerify => {
+                if let Panel::Verify { chat, code, member } = &self.panel {
+                    self.action_pending = true;
+                    return vec![match member {
+                        Some(member) => Command::VerifyMember(
+                            chat.clone(),
+                            member.clone(),
+                            code.clone(),
+                        ),
+                        None => {
+                            Command::Verify(chat.clone(), code.clone())
+                        }
+                    }];
+                }
+            }
+            Action::CreateGroup(name) => {
+                self.action_pending = true;
+                return vec![Command::CreateGroup(name)];
+            }
+            Action::Invite => {
+                return self.group_command(Rights::INVITE, |_, chat| {
+                    Some(Command::CreateInvite(
+                        chat.id,
+                        InviteOptions {
+                            kind: InviteKind::Once,
+                            uses: 1,
+                            days: 1,
+                            approval: false,
+                        },
+                    ))
+                });
+            }
+            Action::Link { uses, days, approval } => {
+                return self.group_command(Rights::INVITE, |_, chat| {
+                    Some(Command::CreateInvite(
+                        chat.id,
+                        InviteOptions {
+                            kind: InviteKind::Link,
+                            uses,
+                            days,
+                            approval,
+                        },
+                    ))
+                });
+            }
+            Action::ShowInvites => {
+                if self.active_group().is_some() {
+                    self.panel = Panel::Invites;
+                }
+            }
+            Action::ShowRequests => {
+                if self.active_group().is_some() {
+                    self.panel = Panel::Requests;
+                }
+            }
+            Action::ShowMembers => {
+                if self.active_group().is_some() {
+                    self.panel = Panel::Members;
+                }
+            }
+            Action::Revoke(number) => {
+                return self.group_command(Rights::INVITE, |_, chat| {
+                    Some(Command::Revoke(chat.id, number))
+                });
+            }
+            Action::Approve(number) => {
+                return self.group_command(Rights::INVITE, |_, chat| {
+                    Some(Command::Approve(chat.id, number))
+                });
+            }
+            Action::Reject(number) => {
+                return self.group_command(Rights::INVITE, |_, chat| {
+                    Some(Command::Reject(chat.id, number))
+                });
+            }
+            Action::SetRole(name, role) => {
+                return self.group_command(
+                    Rights::GRANT,
+                    |state, chat| {
+                        let member = state.member(&chat, &name)?;
+                        Some(Command::SetRole(chat.id, member, role))
+                    },
+                );
+            }
+            Action::Rights(changes) => {
+                return self.group_command(Rights::GRANT, |_, chat| {
+                    let mut rights = chat.admin_rights.0;
+                    for (add, right) in changes {
+                        if add {
+                            rights |= right;
+                        } else {
+                            rights &= !right;
+                        }
+                    }
+                    Some(Command::SetAdminRights(chat.id, Rights(rights)))
+                });
+            }
+            Action::Remove(name) => {
+                return self.group_command(
+                    Rights::REMOVE,
+                    |state, chat| {
+                        let member = state.member(&chat, &name)?;
+                        Some(Command::Remove(chat.id, member))
+                    },
+                );
+            }
+            Action::Leave => {
+                return self.group_command(0, |_, chat| {
+                    Some(Command::Leave(chat.id))
+                });
             }
             Action::Rename(name) => match self.active.clone() {
                 Some(id) => {

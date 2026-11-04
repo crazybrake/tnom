@@ -1,8 +1,10 @@
 use anyhow::{anyhow, Result};
 use im_core::{
     client::{
-        ChatId, Client, ConnectionInfo, JoinProblem, Problem, Snapshot,
+        ChatId, Client, ConnectionInfo, GroupProblem, InviteOptions,
+        JoinProblem, Problem, Snapshot,
     },
+    group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
     vault::Vault,
 };
@@ -36,6 +38,16 @@ pub enum Command {
     Rename(ChatId, String),
     MarkRead(ChatId),
     Quit,
+    CreateGroup(String),
+    CreateInvite(ChatId, InviteOptions),
+    Revoke(ChatId, usize),
+    Approve(ChatId, usize),
+    Reject(ChatId, usize),
+    SetRole(ChatId, MemberId, Role),
+    SetAdminRights(ChatId, Rights),
+    Remove(ChatId, MemberId),
+    Leave(ChatId),
+    VerifyMember(ChatId, MemberId, String),
 }
 
 pub enum Event {
@@ -48,6 +60,10 @@ pub enum Event {
     Verified(Snapshot),
     Renamed(Snapshot),
     Read(Snapshot),
+    /// A group change is saved; it reaches the others with the next
+    /// sync.
+    Changed(&'static str, Snapshot),
+    Created(ChatId, Snapshot),
     Synced(u64),
     Failed(bool, &'static str),
     /// A failure with no link to the action that the user waits for.
@@ -180,6 +196,47 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.mark_read(chat)?;
             Event::Read(client.snapshot()?)
         }
+        Command::CreateGroup(name) => {
+            let chat = client.create_group(&name)?;
+            Event::Created(chat, client.snapshot()?)
+        }
+        Command::CreateInvite(chat, options) => {
+            let text =
+                Zeroizing::new(client.create_invite(chat, options)?);
+            Event::Invitation(text, client.snapshot()?)
+        }
+        Command::Revoke(chat, number) => {
+            client.revoke_invite(chat, number)?;
+            Event::Changed("Invitation revoked", client.snapshot()?)
+        }
+        Command::Approve(chat, number) => {
+            client.approve(chat, number)?;
+            Event::Changed("Request approved", client.snapshot()?)
+        }
+        Command::Reject(chat, number) => {
+            client.reject(chat, number)?;
+            Event::Changed("Request rejected", client.snapshot()?)
+        }
+        Command::SetRole(chat, member, role) => {
+            client.set_role(chat, &member, role)?;
+            Event::Changed("Role change sent", client.snapshot()?)
+        }
+        Command::SetAdminRights(chat, rights) => {
+            client.set_admin_rights(chat, rights)?;
+            Event::Changed("Admin rights change sent", client.snapshot()?)
+        }
+        Command::Remove(chat, member) => {
+            client.remove_member(chat, &member)?;
+            Event::Changed("Removal sent", client.snapshot()?)
+        }
+        Command::Leave(chat) => {
+            client.leave(chat)?;
+            Event::Changed("You left the group", client.snapshot()?)
+        }
+        Command::VerifyMember(chat, member, code) => {
+            client.verify_member(chat, &member, &code)?;
+            Event::Verified(client.snapshot()?)
+        }
         Command::Quit => return Ok(Some(Event::Stopped)),
         Command::Unlock { .. } | Command::Setup(_) => {
             return Err(anyhow!("already open"));
@@ -190,6 +247,9 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
 
 fn action_failure_message(error: &anyhow::Error) -> &'static str {
     if let Some(problem) = error.downcast_ref::<JoinProblem>() {
+        return problem.description();
+    }
+    if let Some(problem) = error.downcast_ref::<GroupProblem>() {
         return problem.description();
     }
     Problem::from_error(error).map_or(

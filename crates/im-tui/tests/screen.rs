@@ -415,9 +415,18 @@ fn help_panel_lists_each_registry_entry() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.dispatch(im_app::action::Action::Help(None));
     let text = screen(80, 24, &state, &mut ui).join("\n");
+    let place = state.place();
     for spec in im_app::commands::REGISTRY {
-        assert!(text.contains(&format!("/{}", spec.name)), "{text}");
+        let shown = text.contains(&format!("/{} ", spec.name));
+        let usable = im_app::commands::suggestions(
+            &format!("/{}", spec.name),
+            place,
+        )
+        .iter()
+        .any(|found| found.name == spec.name);
+        assert_eq!(shown, usable, "{} in {text}", spec.name);
     }
+    assert!(!text.contains("/invite"), "{text}");
 }
 
 #[test]
@@ -459,7 +468,7 @@ fn invitation_panel_shows_the_complete_code_when_scrolled() {
 #[test]
 fn small_terminal_cannot_confirm_a_hidden_verification_code() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
-    state.dispatch(im_app::action::Action::ShowVerify);
+    state.dispatch(im_app::action::Action::ShowVerify(None));
     let code = "11111 22222 33333";
     let text = screen(80, 24, &state, &mut ui).join("\n");
     assert!(text.contains(code), "{text}");
@@ -519,7 +528,7 @@ fn a_long_identity_code_wraps_only_between_groups() {
     let mut view = chat("a", "bob");
     view.verification_code = code;
     let (mut state, mut ui) = open(vec![view]);
-    state.dispatch(im_app::action::Action::ShowVerify);
+    state.dispatch(im_app::action::Action::ShowVerify(None));
     let lines = screen(80, 24, &state, &mut ui);
     let groups: Vec<&str> = lines
         .iter()

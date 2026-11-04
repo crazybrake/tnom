@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 pub const EXTENSION_TYPE: u16 = 0xF0A2;
 const VERSION: u16 = 2;
 const MAX_TITLE: usize = 64;
+const MAX_MEMBERS: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,6 +134,24 @@ impl GroupState {
             roles: BTreeMap::from([(owner, Role::Owner)]),
             invites: Vec::new(),
         })
+    }
+
+    /// Checks a state from another member: a group has a valid title, one
+    /// owner, no write token, and at most 1000 members.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.version == VERSION, "invalid group state");
+        if self.kind == GroupKind::Group {
+            let owners =
+                self.roles.values().filter(|r| **r == Role::Owner).count();
+            ensure!(
+                valid_title(&self.title)
+                    && (owners == 1 || self.roles.is_empty())
+                    && self.write.is_none()
+                    && self.roles.len() <= MAX_MEMBERS,
+                "invalid group state"
+            );
+        }
+        Ok(())
     }
 
     pub fn rights_of(&self, member: &MemberId) -> Rights {

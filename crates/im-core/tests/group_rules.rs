@@ -98,7 +98,6 @@ impl Case {
             added: &self.added,
             removed: &self.removed,
             leaving: &self.leaving,
-            now: NOW,
         })
     }
 }
@@ -386,13 +385,6 @@ fn a_new_invitation_follows_the_limits() {
             invite(5, InviteKind::Link, 5, OWNER),
             Err(RuleError::Invitation),
         ),
-        (
-            InviteRecord {
-                expires_at: NOW + 40 * DAY,
-                ..invite(5, InviteKind::Link, 5, ADMIN)
-            },
-            Err(RuleError::Invitation),
-        ),
     ];
     for (record, expected) in cases {
         let mut new = old.clone();
@@ -493,4 +485,40 @@ fn a_repeated_invitation_id_is_refused() {
     let mut new = old.clone();
     new.invites.push(invite(1, InviteKind::Link, 2, ADMIN));
     assert_eq!(by(ADMIN).run(&old, &new), Err(RuleError::Invitation));
+}
+
+#[test]
+fn the_check_does_not_read_the_clock() {
+    let old = group();
+    let mut new = old.clone();
+    new.invites.push(InviteRecord {
+        expires_at: NOW + 400 * DAY,
+        ..invite(5, InviteKind::Link, 5, ADMIN)
+    });
+    assert_eq!(by(ADMIN).run(&old, &new), Ok(()));
+}
+
+#[test]
+fn turning_on_members_invite_needs_invite() {
+    let mut old = group();
+    old.admin_rights = Rights(Rights::EDIT | Rights::SEND);
+    let mut new = old.clone();
+    new.members_invite = true;
+    assert_eq!(
+        by(ADMIN).run(&old, &new),
+        Err(RuleError::Missing(Rights::INVITE))
+    );
+}
+
+#[test]
+fn lowering_invitation_uses_needs_invite() {
+    let mut old = group();
+    old.invites.push(invite(1, InviteKind::Link, 5, ADMIN));
+    let mut new = old.clone();
+    new.invites[0].uses_left = 1;
+    assert_eq!(
+        by(READER).run(&old, &new),
+        Err(RuleError::Missing(Rights::INVITE))
+    );
+    assert_eq!(by(ADMIN).run(&old, &new), Ok(()));
 }

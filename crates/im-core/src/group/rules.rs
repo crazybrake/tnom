@@ -10,8 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_MEMBERS: usize = 1000;
 const MAX_LINK_USES: u32 = 1000;
-/// 30 days, and one more day for clocks that differ between members.
-const MAX_INVITE_LIFE: u64 = 31 * 86_400;
 
 /// One commit: the state before and after it, and the membership change
 /// that MLS reports.
@@ -23,7 +21,6 @@ pub struct Change<'a> {
     pub removed: &'a [MemberId],
     /// Members whose own remove proposal is in the commit.
     pub leaving: &'a [MemberId],
-    pub now: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,14 +82,18 @@ pub fn check(change: &Change) -> Rule {
         need(rights, Rights::EDIT)?;
         require(valid_title(&new.title), RuleError::Fixed)?;
     }
+    // Members then get `invite`, so only a holder of it gives it.
+    if new.members_invite && !old.members_invite {
+        need(rights, Rights::INVITE)?;
+    }
     if new.read != old.read {
         require(
             rights.0 & (Rights::REMOVE | Rights::INVITE) != 0,
             RuleError::Missing(Rights::REMOVE),
         )?;
     }
-    require(new.write.is_none(), RuleError::Fixed)?;
-    require(new.roles.len() <= MAX_MEMBERS, RuleError::Size)
+    require(new.roles.len() <= MAX_MEMBERS, RuleError::Size)?;
+    require(new.validate().is_ok(), RuleError::Fixed)
 }
 
 fn direct(change: &Change) -> Rule {
@@ -255,6 +256,9 @@ fn invitations(change: &Change, rights: Rights) -> Rule {
                 ..earlier.clone()
             };
             require(same == *record, RuleError::Invitation)?;
+            if record.uses_left != earlier.uses_left {
+                need(rights, Rights::INVITE)?;
+            }
         }
     }
     for record in created {
@@ -264,9 +268,11 @@ fn invitations(change: &Change, rights: Rights) -> Rule {
                 (1..=MAX_LINK_USES).contains(&record.uses_left)
             }
         };
+        // No expiry limit here: member clocks differ, and a check that
+        // reads a clock could split the group. The inviting client and
+        // the code decoder limit the life.
         require(
-            uses && record.creator == *change.committer
-                && record.expires_at <= change.now + MAX_INVITE_LIFE,
+            uses && record.creator == *change.committer,
             RuleError::Invitation,
         )?;
     }

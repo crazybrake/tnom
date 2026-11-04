@@ -83,7 +83,10 @@ fn leaving_members(
         let Proposal::Remove(remove) = queued.proposal() else {
             continue;
         };
-        if queued.sender() == &Sender::Member(remove.removed()) {
+        // The author cannot commit its own removal; another member does.
+        if queued.sender() == &Sender::Member(remove.removed())
+            && remove.removed() != group.own_leaf_index()
+        {
             let member = pinned(members, queued.sender())?;
             found.push(member_id(member)?);
         }
@@ -99,11 +102,11 @@ pub(crate) fn commit(
     gid: &[u8],
     signer: &SignatureKeyPair,
     plan: Plan,
-    now: u64,
 ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
+    let own_leaf = group.own_leaf_index();
     let old = group_state(&group)?;
     let own = MemberId(Fixed(
         signer.public().try_into().map_err(|_| invalid())?,
@@ -139,7 +142,6 @@ pub(crate) fn commit(
         added: &added,
         removed: &plan.removes,
         leaving: &leaving,
-        now,
     })
     .map_err(|error| anyhow!("commit breaks a group rule: {error:?}"))?;
     let mut builder = group
@@ -168,6 +170,7 @@ pub(crate) fn commit(
             match queued.proposal() {
                 Proposal::Remove(remove) => {
                     queued.sender() == &Sender::Member(remove.removed())
+                        && remove.removed() != own_leaf
                         && (Some(remove.removed()) != owner_leaf
                             || old.roles.len() == 1)
                 }
@@ -193,7 +196,6 @@ pub(crate) fn commit_proposals(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
-    now: u64,
 ) -> Result<Option<Vec<u8>>> {
     let group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
@@ -206,7 +208,7 @@ pub(crate) fn commit_proposals(
         return Ok(None);
     }
     let plan = Plan { adds: Vec::new(), removes: Vec::new(), state: None };
-    Ok(Some(commit(conn, gid, signer, plan, now)?.0))
+    Ok(Some(commit(conn, gid, signer, plan)?.0))
 }
 
 /// A proposal that removes the sender from the group.
@@ -241,7 +243,6 @@ pub(crate) fn open_group(
     conn: &Connection,
     gid: &[u8],
     ciphertext: &[u8],
-    now: u64,
 ) -> Result<Opened> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
@@ -314,10 +315,14 @@ pub(crate) fn open_group(
             if let Some(leaf) = staged.update_path_leaf_node() {
                 leaf_change(leaf, sender)?;
             }
-            let new_state = GroupState::from_extensions(
-                staged.group_context().extensions(),
-            )
-            .map_err(|_| invalid())?;
+            let extensions = staged.group_context().extensions();
+            let new_state = GroupState::from_extensions(extensions)
+                .map_err(|_| invalid())?;
+            // Only the group state may change, so no other context
+            // extension can come in without a right.
+            if *extensions != extension::context_extensions(&new_state)? {
+                return Err(invalid());
+            }
             check(&Change {
                 old: &old,
                 new: &new_state,
@@ -325,7 +330,6 @@ pub(crate) fn open_group(
                 added: &added,
                 removed: &removed,
                 leaving: &leaving,
-                now,
             })
             .map_err(|_| invalid())?;
             group.merge_staged_commit(&provider, *staged)?;
@@ -382,6 +386,7 @@ pub(crate) fn join_group(
     }
     let state = GroupState::from_extensions(context.extensions())
         .map_err(|_| invalid())?;
+    state.validate().map_err(|_| invalid())?;
     let local = staged
         .members()
         .find(|member| member.index == staged.own_leaf_index())
@@ -478,15 +483,13 @@ fn unchecked_commit(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
-    state: GroupState,
+    extensions: Extensions<GroupContext>,
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let bundle = group
         .commit_builder()
-        .propose_group_context_extensions(extension::context_extensions(
-            &state,
-        )?)
+        .propose_group_context_extensions(extensions)
         .map_err(|_| invalid())?
         .load_psks(provider.storage())
         .map_err(|_| invalid())?
@@ -578,7 +581,7 @@ mod tests {
                 removes: Vec::new(),
                 state: Some(next),
             };
-            let (_, welcome) = commit(conn, &gid, &signer, plan, NOW)?;
+            let (_, welcome) = commit(conn, &gid, &signer, plan)?;
             crate::chat_crypto::merge_pending(conn, &gid)?;
             Ok((gid, welcome.expect("welcome"), id))
         })?;
@@ -612,7 +615,7 @@ mod tests {
     }
 
     fn open(to: &mut Member, gid: &[u8], bytes: &[u8]) -> Result<Opened> {
-        to.vault.transaction(|conn| open_group(conn, gid, bytes, NOW))
+        to.vault.transaction(|conn| open_group(conn, gid, bytes))
     }
 
     fn epoch(member: &mut Member, gid: &[u8]) -> Result<u64> {
@@ -629,7 +632,7 @@ mod tests {
         let id = from.id.clone();
         from.vault.transaction(|conn| {
             let signer = load_signer(conn, &id)?;
-            let (commit, _) = commit(conn, gid, &signer, plan, NOW)?;
+            let (commit, _) = commit(conn, gid, &signer, plan)?;
             crate::chat_crypto::merge_pending(conn, gid)?;
             Ok(commit)
         })
@@ -677,7 +680,12 @@ mod tests {
         let forged = t.b.vault.transaction(|conn| {
             let signer = load_signer(conn, &id)?;
             // A modified client skips its own check.
-            unchecked_commit(conn, &gid, &signer, bad.clone())
+            unchecked_commit(
+                conn,
+                &gid,
+                &signer,
+                extension::context_extensions(&bad)?,
+            )
         })?;
         let before = epoch(&mut t.a, &gid)?;
         assert!(open(&mut t.a, &gid, &forged).is_err());
@@ -739,7 +747,7 @@ mod tests {
         let id = t.b.id.clone();
         let committed = t.b.vault.transaction(|conn| {
             let signer = load_signer(conn, &id)?;
-            let found = commit_proposals(conn, &gid, &signer, NOW)?;
+            let found = commit_proposals(conn, &gid, &signer)?;
             crate::chat_crypto::merge_pending(conn, &gid)?;
             Ok(found.expect("a commit"))
         })?;
@@ -811,6 +819,85 @@ mod tests {
             Ok(open_from_group(conn, &gid, &signer, &changed).is_err())
         })?;
         assert!(refused);
+        Ok(())
+    }
+
+    #[test]
+    fn the_leaver_cannot_commit_its_own_leave() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let id = t.c.id.clone();
+        let found = t.c.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            leave(conn, &gid, &signer)?;
+            commit_proposals(conn, &gid, &signer)
+        })?;
+        assert!(found.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_commit_must_keep_the_context_extensions() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let same = current(&mut t.b, &gid)?;
+        let id = t.b.id.clone();
+        let forged = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            let mut list: Vec<Extension> =
+                extension::context_extensions(&same)?
+                    .iter()
+                    .cloned()
+                    .collect();
+            list.push(Extension::ExternalSenders(Vec::new()));
+            let extra = Extensions::from_vec(list)
+                .map_err(|_| anyhow::anyhow!("extensions"))?;
+            unchecked_commit(conn, &gid, &signer, extra)
+        })?;
+        assert!(open(&mut t.a, &gid, &forged).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_welcome_with_a_bad_title_is_refused() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
+        let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
+        let (package, b_id) = b.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            Ok((key_package(conn, &signer, credential)?, id))
+        })?;
+        let welcome = a.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            let mut state = invited(&id);
+            state.title = "bad\u{1b}[2J".into();
+            let gid = create_group(conn, &signer, credential, &state)?;
+            let mut next = state.clone();
+            next.roles.insert(b_id.clone(), Role::Member);
+            next.invites[0].uses_left = 4;
+            let provider = crate::mls::Provider::new(conn);
+            let mut group = crate::chat_crypto::load(conn, &gid)?;
+            let bundle = group
+                .commit_builder()
+                .propose_adds(vec![package.clone()])
+                .propose_group_context_extensions(
+                    extension::context_extensions(&next)?,
+                )
+                .map_err(|_| anyhow::anyhow!("proposal"))?
+                .load_psks(provider.storage())
+                .map_err(|_| anyhow::anyhow!("psks"))?
+                .build(provider.rand(), provider.crypto(), &signer, |_| {
+                    true
+                })
+                .map_err(|_| anyhow::anyhow!("build"))?
+                .stage_commit(&provider)
+                .map_err(|_| anyhow::anyhow!("stage"))?;
+            Ok(bundle.into_messages().1.expect("welcome").to_bytes()?)
+        })?;
+        let joined = b.transaction(|conn| {
+            Ok(join_group(conn, &welcome, &b_id).is_err())
+        })?;
+        assert!(joined);
         Ok(())
     }
 }

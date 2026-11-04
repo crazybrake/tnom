@@ -3,12 +3,14 @@
 pub mod contact;
 pub mod extension;
 pub mod identity;
+pub mod rules;
 
 pub use extension::{
     valid_title, GroupKind, GroupState, InviteKind, InviteRecord, Rights,
     Role, EXTENSION_TYPE,
 };
 pub use identity::{load_signer, new_identity, MemberId};
+pub use rules::{check, Change, RuleError};
 
 use im_wire::{LogId, Token};
 use serde::{Deserialize, Serialize};

@@ -61,7 +61,7 @@ pub enum InviteKind {
     Link,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InviteRecord {
     pub id: Token,
@@ -75,7 +75,7 @@ pub struct InviteRecord {
 
 /// Group data that only members know. MLS commits change it, so each
 /// member has the same value.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupState {
     pub version: u16,

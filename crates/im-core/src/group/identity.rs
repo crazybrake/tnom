@@ -9,8 +9,20 @@ use serde::{Deserialize, Serialize};
 
 /// The identifier of a member in one chat: the signature key of that
 /// chat. No other chat uses it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemberId(pub Token);
+
+impl Ord for MemberId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0 .0.cmp(&other.0 .0)
+    }
+}
+
+impl PartialOrd for MemberId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 /// Makes a new signer that only one chat uses, and stores it.
 pub fn new_identity(

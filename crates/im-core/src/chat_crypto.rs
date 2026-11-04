@@ -500,7 +500,7 @@ mod tests {
         for vault in [&mut pair.a, &mut pair.b] {
             let found = vault.transaction(|conn| state(conn, &gid))?;
             assert!(found.read == Fixed([5; 32]));
-            assert!(found.write == Fixed([6; 32]));
+            assert!(found.write == Some(Fixed([6; 32])));
             assert_eq!(found.kind, crate::group::GroupKind::Direct);
         }
         Ok(())

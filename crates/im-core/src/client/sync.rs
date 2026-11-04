@@ -326,7 +326,7 @@ impl Client {
                 chat.log = Some(LogRef {
                     log: group.log,
                     read: group.read,
-                    write: group.write,
+                    write: group.write.ok_or_else(invalid)?,
                 });
                 chat.stage = Stage::Ready;
                 return state.save(conn);

@@ -4,7 +4,10 @@ pub mod contact;
 pub mod extension;
 pub mod identity;
 
-pub use extension::{GroupKind, GroupState, EXTENSION_TYPE};
+pub use extension::{
+    valid_title, GroupKind, GroupState, InviteKind, InviteRecord, Rights,
+    Role, EXTENSION_TYPE,
+};
 pub use identity::{load_signer, new_identity, MemberId};
 
 use im_wire::{LogId, Token};

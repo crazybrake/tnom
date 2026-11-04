@@ -1,17 +1,76 @@
-use anyhow::{anyhow, Result};
+use super::MemberId;
+use crate::client::unsafe_display_char;
+use anyhow::{anyhow, ensure, Result};
 use im_wire::{LogId, Token};
 use openmls::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// The private-range MLS extension type of `im.group.v1`.
-pub const EXTENSION_TYPE: u16 = 0xF0A1;
-const VERSION: u16 = 1;
+/// The private-range MLS extension type of `im.group.v2`.
+pub const EXTENSION_TYPE: u16 = 0xF0A2;
+const VERSION: u16 = 2;
+const MAX_TITLE: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupKind {
     Direct,
     Group,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Owner,
+    Admin,
+    Member,
+    Reader,
+}
+
+/// A set of rights as bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rights(pub u8);
+
+impl Rights {
+    pub const SEND: u8 = 1;
+    pub const INVITE: u8 = 2;
+    pub const REMOVE: u8 = 4;
+    pub const DELETE: u8 = 8;
+    pub const GRANT: u8 = 16;
+    pub const EDIT: u8 = 32;
+    pub const ALL: u8 = 63;
+    pub const ADMIN_DEFAULT: u8 = Self::SEND
+        | Self::INVITE
+        | Self::REMOVE
+        | Self::DELETE
+        | Self::EDIT;
+
+    pub fn has(self, right: u8) -> bool {
+        self.0 & right == right
+    }
+
+    pub fn contains(self, other: Rights) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteKind {
+    Once,
+    Link,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteRecord {
+    pub id: Token,
+    pub kind: InviteKind,
+    pub uses_left: u32,
+    pub expires_at: u64,
+    pub approval: bool,
+    pub join_box: LogId,
+    pub creator: MemberId,
 }
 
 /// Group data that only members know. MLS commits change it, so each
@@ -23,7 +82,20 @@ pub struct GroupState {
     pub kind: GroupKind,
     pub log: LogId,
     pub read: Token,
-    pub write: Token,
+    pub write: Option<Token>,
+    pub title: String,
+    pub admin_rights: Rights,
+    pub members_invite: bool,
+    pub roles: BTreeMap<MemberId, Role>,
+    pub invites: Vec<InviteRecord>,
+}
+
+/// A title shows on each screen of each member, so it must be short and
+/// hold no control characters.
+pub fn valid_title(title: &str) -> bool {
+    !title.trim().is_empty()
+        && title.len() <= MAX_TITLE
+        && !title.chars().any(unsafe_display_char)
 }
 
 impl GroupState {
@@ -33,8 +105,62 @@ impl GroupState {
             kind: GroupKind::Direct,
             log,
             read,
-            write,
+            write: Some(write),
+            title: String::new(),
+            admin_rights: Rights(Rights::ADMIN_DEFAULT),
+            members_invite: false,
+            roles: BTreeMap::new(),
+            invites: Vec::new(),
         }
+    }
+
+    pub fn group(
+        log: LogId,
+        read: Token,
+        title: &str,
+        owner: MemberId,
+    ) -> Result<Self> {
+        ensure!(valid_title(title), "invalid group title");
+        Ok(Self {
+            version: VERSION,
+            kind: GroupKind::Group,
+            log,
+            read,
+            write: None,
+            title: title.trim().to_owned(),
+            admin_rights: Rights(Rights::ADMIN_DEFAULT),
+            members_invite: false,
+            roles: BTreeMap::from([(owner, Role::Owner)]),
+            invites: Vec::new(),
+        })
+    }
+
+    pub fn rights_of(&self, member: &MemberId) -> Rights {
+        if self.kind == GroupKind::Direct {
+            return Rights(Rights::SEND);
+        }
+        Rights(match self.roles.get(member) {
+            Some(Role::Owner) => Rights::ALL,
+            Some(Role::Admin) => self.admin_rights.0,
+            Some(Role::Member) if self.members_invite => {
+                Rights::SEND | Rights::INVITE
+            }
+            Some(Role::Member) => Rights::SEND,
+            Some(Role::Reader) | None => 0,
+        })
+    }
+
+    /// True for a member that gets the manage token of the log.
+    pub fn holds_manage(&self, member: &MemberId) -> bool {
+        let rights = self.rights_of(member).0;
+        rights & (Rights::INVITE | Rights::REMOVE | Rights::DELETE) != 0
+    }
+
+    pub fn owner(&self) -> Option<&MemberId> {
+        self.roles
+            .iter()
+            .find(|(_, role)| **role == Role::Owner)
+            .map(|(member, _)| member)
     }
 
     pub fn to_extension(&self) -> Result<Extension> {
@@ -52,7 +178,7 @@ impl GroupState {
             .ok_or_else(|| anyhow!("group state missing"))?;
         let state: Self = serde_json::from_slice(&found.0)
             .map_err(|_| anyhow!("invalid group state"))?;
-        anyhow::ensure!(state.version == VERSION, "invalid group state");
+        ensure!(state.version == VERSION, "invalid group state");
         Ok(state)
     }
 

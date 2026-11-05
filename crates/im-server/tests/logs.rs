@@ -567,3 +567,38 @@ fn idle_logs_are_removed_after_eight_weeks() {
         Outcome::Error(Code::Unauthorized)
     ));
 }
+
+#[test]
+fn a_database_from_before_groups_still_creates_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profile");
+    let mut vault = Vault::create(&path, PASSWORD).unwrap();
+    vault
+        .transaction(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE logs (
+                    id BLOB PRIMARY KEY NOT NULL,
+                    read_hash BLOB NOT NULL,
+                    write_hash BLOB NOT NULL,
+                    manage_hash BLOB NOT NULL,
+                    epoch INTEGER NOT NULL,
+                    next_seq INTEGER NOT NULL DEFAULT 1,
+                    touched INTEGER NOT NULL DEFAULT 0
+                );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let mut service = QueueService::new(vault, Some(ENROLLMENT)).unwrap();
+    service.set_clock(clock);
+    let created = log(&mut service);
+    let reply = ok(
+        &mut service,
+        Operation::Append {
+            log: created.id.clone(),
+            write: created.write.clone(),
+            record: Blob::new(vec![7; 8]).unwrap(),
+        },
+    );
+    assert!(matches!(reply, Reply::Appended { seq: 1 }));
+}

@@ -108,6 +108,20 @@ impl QueueService {
                         PRIMARY KEY(box_id, number)
                     );",
                 )?;
+                // A database from before groups has an epoch column that
+                // this version does not write. Without this, each new log
+                // fails.
+                let epoch: i64 = conn.query_row(
+                    "SELECT count(*) FROM pragma_table_info('logs')
+                     WHERE name = 'epoch'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if epoch > 0 {
+                    conn.execute_batch(
+                        "ALTER TABLE logs DROP COLUMN epoch;",
+                    )?;
+                }
                 match enrollment {
                     Some(token) => {
                         record_put(conn, ENROLLMENT, &hash(&token.0))

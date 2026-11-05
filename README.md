@@ -21,8 +21,8 @@ text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. groups have up to
 1000 members with the roles owner, admin, member, and reader, one-time
 codes and links with optional approval, removal, leaving, and local
-member names. macOS and Linux each pass 421 Rust tests and 136 real
-terminal-process checks (139 with `--probe-burst`). the proof covers
+member names. macOS and Linux each pass 429 Rust tests and 137 real
+terminal-process checks (140 with `--probe-burst`). the proof covers
 complete 32768-byte raw and paced messages, verification, restart,
 recovery, and a group of four people. each chat has its own identity
 and its own log on the server. message deletion, own names, and titles

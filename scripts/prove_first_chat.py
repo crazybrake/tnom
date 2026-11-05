@@ -278,7 +278,7 @@ REQUEST_ROW = re.compile(r"\d+\s+([a-z]+-[a-z]+)$")
 CTRL_C = "\x03"
 CTRL_F = "\x06"
 CTRL_J = "\n"
-CTRL_K = "\x0b"
+CTRL_O = "\x0f"
 CTRL_Q = "\x11"
 ESC = "\x1b"
 PAGE_UP = "\x1b[5~"
@@ -507,6 +507,24 @@ class Proof:
         self.send(actor, CTRL_Q)
         self.wait("default_profile_exit", lambda:
                   actor.poll() is not None)
+        actor.close()
+        self.actors.remove(actor)
+
+    def imd_ctrl_c_restores_terminal(self):
+        # Ctrl-C at the password prompt must not leave the terminal with
+        # no signals, or the next program there cannot be stopped.
+        actor = self.spawn("interrupted", self.args.bin_dir / "imd",
+                           ["--profile", self.directory / "interrupted",
+                            "--setup", "--listen", "127.0.0.1:0"])
+        self.wait("imd_password_prompt", lambda: "Password:"
+                  in actor.text())
+        self.settle(0.5)
+        self.send(actor, "\x03")
+        self.wait("imd_interrupted_exit", lambda: actor.poll() is not None)
+        flags = termios.tcgetattr(actor.fd)[3]
+        self.require("imd_ctrl_c_restores_terminal", (
+            flags & termios.ISIG and flags & termios.ECHO
+            and actor.exit_code == 130))
         actor.close()
         self.actors.remove(actor)
 
@@ -914,7 +932,7 @@ class Proof:
         self.pass_check("parallel_join_is_announced")
         self.quit_client(carol)
 
-        self.send(bob, CTRL_K)
+        self.send(bob, CTRL_O)
         self.wait("picker_open", lambda: "╭ Chats" in bob.text())
         self.send(bob, "zzzz")
         self.wait("picker_filter", lambda: "no match" in bob.text())
@@ -1168,6 +1186,7 @@ class Proof:
     def run(self):
         self.default_profile_start()
         self.imd_default_listen()
+        self.imd_ctrl_c_restores_terminal()
         self.start_server(True)
         self.alice = self.start_client("alice", True)
         self.bob = self.start_client("bob", True)

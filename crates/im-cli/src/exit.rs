@@ -7,6 +7,8 @@ pub enum Exit {
     Internal = 70,
     NoPermission = 77,
     Config = 78,
+    /// Ctrl-C, as a shell reports SIGINT.
+    Interrupted = 130,
 }
 
 impl Exit {

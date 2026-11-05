@@ -247,9 +247,22 @@ fn password(common: &CommonArgs) -> Result<Zeroizing<String>, Exit> {
     if let Some(fd) = common.password_fd {
         return read_password_fd(fd);
     }
-    rpassword::prompt_password("Password: ")
-        .map(Zeroizing::new)
-        .map_err(|_| Exit::Unavailable)
+    // The prompt turns off terminal signals and raises SIGINT itself on
+    // Ctrl-C. Without a handler the process ends before the prompt puts
+    // the terminal back, and the terminal then ignores Ctrl-C.
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let handler =
+        signal_hook::flag::register(libc::SIGINT, interrupted.clone())
+            .map_err(|_| Exit::Internal)?;
+    let result = rpassword::prompt_password("Password: ");
+    signal_hook::low_level::unregister(handler);
+    match result {
+        Ok(secret) => Ok(Zeroizing::new(secret)),
+        Err(_) if interrupted.load(Ordering::SeqCst) => {
+            Err(Exit::Interrupted)
+        }
+        Err(_) => Err(Exit::Unavailable),
+    }
 }
 
 fn fail(exit: Exit, text: &str) -> Exit {
@@ -325,6 +338,7 @@ fn run() -> Exit {
     }
     let secret = match password(&cli.common) {
         Ok(secret) => secret,
+        Err(Exit::Interrupted) => return Exit::Interrupted,
         Err(exit) => return fail(exit, "The password could not be read"),
     };
     let vault = if exists {

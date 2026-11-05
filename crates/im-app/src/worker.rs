@@ -71,9 +71,14 @@ pub enum Event {
     Stopped,
 }
 
+type Connector = Box<
+    dyn FnMut(&ConnectionInfo, Instant) -> Result<Box<dyn Mailbox>> + Send,
+>;
+
 struct LazyMailbox {
     connection: ConnectionInfo,
-    remote: Option<RemoteMailbox>,
+    connect: Connector,
+    remote: Option<Box<dyn Mailbox>>,
     deadline: Option<Instant>,
 }
 
@@ -84,7 +89,46 @@ enum Unlocked {
 
 impl LazyMailbox {
     fn new(connection: ConnectionInfo) -> Self {
-        Self { connection, remote: None, deadline: None }
+        Self::with_connector(
+            connection,
+            Box::new(|connection, deadline| {
+                let remote = RemoteMailbox::connect_with_deadline(
+                    &connection.endpoint,
+                    connection.pin.clone(),
+                    Some(deadline),
+                )?;
+                Ok(Box::new(remote) as Box<dyn Mailbox>)
+            }),
+        )
+    }
+
+    fn with_connector(
+        connection: ConnectionInfo,
+        connect: Connector,
+    ) -> Self {
+        Self { connection, connect, remote: None, deadline: None }
+    }
+
+    fn send(
+        &mut self,
+        operation: Operation,
+        deadline: Instant,
+    ) -> Result<Reply> {
+        if self.remote.is_none() {
+            self.remote =
+                Some((self.connect)(&self.connection, deadline)?);
+        }
+        let remote = self
+            .remote
+            .as_mut()
+            .ok_or_else(|| anyhow!("connection unavailable"))?;
+        remote.set_deadline(Some(deadline));
+        let result = remote.request(operation);
+        if result.as_ref().is_err_and(|error| !error.is::<ServiceError>())
+        {
+            self.remote = None;
+        }
+        result
     }
 }
 
@@ -101,24 +145,13 @@ impl Mailbox for LazyMailbox {
         let local = Instant::now() + Duration::from_secs(10);
         let deadline =
             self.deadline.map_or(local, |outer| outer.min(local));
-        if self.remote.is_none() {
-            self.remote = Some(RemoteMailbox::connect_with_deadline(
-                &self.connection.endpoint,
-                self.connection.pin.clone(),
-                Some(deadline),
-            )?);
-        }
-        if let Some(remote) = self.remote.as_mut() {
-            remote.set_deadline(Some(deadline));
-        }
-        let result = self
-            .remote
-            .as_mut()
-            .ok_or_else(|| anyhow!("connection unavailable"))?
-            .request(operation);
-        if result.as_ref().is_err_and(|error| !error.is::<ServiceError>())
-        {
-            self.remote = None;
+        // The server closes an idle connection, so a request on an old
+        // connection can fail before it arrives. One new connection then
+        // tries again; the client handles a record that came twice.
+        let reused = self.remote.is_some();
+        let result = self.send(operation.clone(), deadline);
+        if reused && self.remote.is_none() {
+            return self.send(operation, deadline);
         }
         result
     }
@@ -467,6 +500,64 @@ mod tests {
             bob.sync().unwrap();
         }
         (root, alice, bob, chat)
+    }
+
+    /// A connection that fails each request after `good` of them.
+    struct Flaky {
+        good: usize,
+        calls: Arc<Mutex<usize>>,
+    }
+
+    impl Mailbox for Flaky {
+        fn request(&mut self, _operation: Operation) -> Result<Reply> {
+            *self.calls.lock().unwrap() += 1;
+            if self.good == 0 {
+                return Err(anyhow!("connection reset"));
+            }
+            self.good -= 1;
+            Ok(Reply::Done)
+        }
+    }
+
+    fn lazy(goods: Vec<usize>) -> (LazyMailbox, Arc<Mutex<usize>>) {
+        let calls = Arc::new(Mutex::new(0));
+        let connects = calls.clone();
+        let mut goods = goods.into_iter();
+        let connection = ConnectionInfo {
+            endpoint: "127.0.0.1:1".into(),
+            pin: Fixed([9; 32]),
+        };
+        let mailbox = LazyMailbox::with_connector(
+            connection,
+            Box::new(move |_, _| {
+                let good =
+                    goods.next().ok_or_else(|| anyhow!("refused"))?;
+                Ok(Box::new(Flaky { good, calls: connects.clone() })
+                    as Box<dyn Mailbox>)
+            }),
+        );
+        (mailbox, calls)
+    }
+
+    fn check() -> Operation {
+        Operation::CheckEnrollment { enrollment: Fixed([1; 32]) }
+    }
+
+    #[test]
+    fn a_closed_idle_connection_is_opened_again_once() {
+        // The first connection answers once, then the server closed it.
+        let (mut mailbox, calls) = lazy(vec![1, 5]);
+        assert!(mailbox.request(check()).is_ok());
+        assert!(mailbox.request(check()).is_ok());
+        assert_eq!(*calls.lock().unwrap(), 3);
+    }
+
+    #[test]
+    fn a_new_connection_that_fails_is_not_tried_again() {
+        let (mut mailbox, calls) = lazy(vec![0, 5]);
+        assert!(mailbox.request(check()).is_err());
+        assert_eq!(*calls.lock().unwrap(), 1);
+        assert!(mailbox.request(check()).is_ok());
     }
 
     #[test]

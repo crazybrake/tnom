@@ -18,12 +18,15 @@ TLS have executable tests and recorded evidence.
 
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
-delivery receipts, and local identity verification. macOS and Linux each
-pass 311 Rust tests and 117 real terminal-process checks. the proof covers
-complete 32768-byte raw and paced messages, verification, restart, and
-recovery. each chat has its own identity and its own log on the server.
-chats have two members; groups with roles are the next step.
-this PoC is not ready for production use.
+delivery receipts, and local identity verification. groups have up to
+1000 members with the roles owner, admin, member, and reader, one-time
+codes and links with optional approval, removal, leaving, and local
+member names. macOS and Linux each pass 416 Rust tests and 136 real
+terminal-process checks (139 with `--probe-burst`). the proof covers
+complete 32768-byte raw and paced messages, verification, restart,
+recovery, and a group of four people. each chat has its own identity
+and its own log on the server. message deletion, own names, and titles
+are the next step. this PoC is not ready for production use.
 
 ## components and dependencies
 
@@ -188,6 +191,25 @@ personal name.
    trusted channel, then presses Enter to confirm it.
 4. type a message and press Enter to send it.
 
+### start a group
+
+1. run `/group NAME`. you are the owner.
+2. run `/invite` for a one-time code, or `/link` for a code that several
+   people can use: `/link uses=10 days=3 approve`. a link has 50 uses and
+   lives 7 days by default; `approve` makes each request wait.
+3. each person runs `/join CODE`. with approval, the top line shows
+   `N requests`; `/requests` lists them, and `/approve N` or `/reject N`
+   decides.
+4. `/members` lists members with their roles. each member has a random
+   local name that only your client knows; other people see other names.
+5. `/role MEMBER admin` gives a role, and `/remove MEMBER` removes a
+   member. a member is named by its local name or a unique prefix of it.
+6. `/verify MEMBER` compares the code with one member. the panel shows 22
+   emoji, 22 words, or the hexadecimal code; `h` changes the view.
+
+a reader sees `read only` in place of the composer. the owner must give
+the owner role to another member before it leaves.
+
 ### commands
 
 | command | action |
@@ -197,12 +219,25 @@ personal name.
 | `/open NAME` | open a chat |
 | `/contact` | create a code for a new direct chat |
 | `/join CODE` | accept an invitation |
-| `/verify` | compare and confirm the identity code |
+| `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename NAME` | set the local chat name |
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, and version |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
+| `/group NAME` | create a group |
+| `/invite` | create a one-time code for this group |
+| `/link [uses=N] [days=N] [approve]` | create a reusable link |
+| `/invites`, `/revoke N` | show or revoke the invitations |
+| `/requests`, `/approve N`, `/reject N` | decide join requests |
+| `/members` | show members and roles |
+| `/role MEMBER ROLE` | change a role: owner, admin, member, reader |
+| `/rights +RIGHT -RIGHT` | change the rights of the admin role |
+| `/remove MEMBER` | remove a member |
+| `/leave` | leave this group |
+
+group commands show only in a group, and only when your role has the
+right.
 
 a command must start the composer. an unknown command is not sent as a
 message. `//text` sends text that starts with `/`. a text with line breaks

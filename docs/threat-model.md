@@ -5,10 +5,10 @@
 proposed support for the M0 design review. this is an analysis of threats
 and required evidence, not proof that an implementation is secure.
 
-the current goal covers design, the encrypted storage experiment, and a
-direct chat through two terminal clients and a conventional server. group
-authority is designed now; general group UI and fault campaigns are later
-steps. no Tor anonymity claim is made for this goal.
+the current goal covers design, the encrypted storage experiment, direct
+chats, and groups with roles through terminal clients and a conventional
+server. fault campaigns are later steps. no Tor anonymity claim is made
+for this goal.
 
 use STRIDE to cover impersonation, tampering, disputed state, disclosure,
 resource exhaustion, and permission escalation. the test names below are
@@ -93,9 +93,11 @@ and sender authenticity in that case.
 
 - attack: replay setup or messages, deliver future epochs before commits,
   or show different valid commits to different members.
-- control: authenticated message IDs, durable deduplication, staged epoch
-  checks, and the proposed creator-only commit policy. detect conflicts
-  and stop the affected group rather than trust server order.
+- control: authenticated message IDs, durable deduplication, and staged
+  epoch checks. the server keeps no epoch rule: each member takes the
+  first valid commit of an epoch in log order and refuses a commit that
+  breaks a rule. a server that shows different logs to different members
+  can still split a group; members do not yet detect this.
 - evidence in the first chat: `replayed_setup_is_idempotent` and
   `replayed_message_is_displayed_once` across client restart.
 - later group evidence: missing-commit catch-up and authenticated fork
@@ -202,6 +204,17 @@ and sender authenticity in that case.
 - first-chat evidence: a basic restart and repeat-submission scenario.
   the larger disconnect and ACK-loss campaign remains step four.
 
+### d3: a writer fills the log
+
+- attack: a member with send appends at the rate limit, or a removed
+  manager uses the old manage token before the rotation.
+- control: each log takes at most 300 appends and 16 MiB in each
+  minute. a removal rotates the tokens first, so a flood cannot block it,
+  and the old manage token stops at the rotation.
+- limit: a writer can fill the log at the rate limit until a manager
+  removes it, and the oldest records go first. a person cannot be blocked
+  for all time: a manager can always rotate and remove.
+
 ## permission escalation threats
 
 ### e1: a writer reads or manages a log
@@ -216,18 +229,33 @@ and sender authenticity in that case.
 
 ### e2: unauthorized group control
 
-- attack: a member or service adds someone or commits a new epoch without
-  the proposed creator authority.
-- control: authenticate each membership operation and enforce the creator
-  policy at every endpoint before merging staged state.
-- evidence: retain a first-chat credential validation test. full group
-  administration and conflicting-commit proofs belong to the group step.
+- attack: a modified client adds someone, changes a role, removes the
+  owner, or sends text without the right.
+- control: each honest client checks each commit with the rules of the
+  protocol before it merges it, and shows a text only from a member with
+  send. the check reads no clock, so members do not split on it. rights
+  depend on honest clients: the server checks only tokens.
+- evidence: `a_commit_that_breaks_a_rule_is_not_merged`,
+  `a_reader_text_is_not_shown`, and the table tests in `group_rules.rs`.
+
+### e3: a reader or a removed member appends
+
+- attack: a reader or a removed member writes to the group log.
+- control: a group state holds no write token. a member gets the write
+  token only in an access record, which an honest client accepts only
+  from a manager and only for its own rights. when a member loses a
+  token, the write and manage tokens change before the commit.
+- limit: the read token stays, so a removed member can still fetch the
+  ciphertext and sizes of new records, but it cannot decrypt them.
+- evidence: `a_reader_has_no_write_token` and
+  `a_removed_member_is_locked_out`.
 
 ## explicit limits and review points
 
 the first-chat design still needs owner approval for sending before manual
-verification, identity replacement handling, creator-only group control,
-SQLCipher, and visible standard MLS header metadata.
+verification, identity replacement handling, SQLCipher, and visible
+standard MLS header metadata. group rights depend on honest clients, and
+an access record uses the member signature key for X25519 as well.
 
 password loss, device loss, safe backup restore, and full profile rollback
 need a recovery policy before backup features ship. authenticated database

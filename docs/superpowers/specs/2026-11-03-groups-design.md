@@ -53,6 +53,21 @@ ADR 0004 records these changes and replaces `PROJECT.md` items 13 and 14:
 `PROJECT.md` item 16 stays: a direct chat still needs identity
 verification. in a group, verification is for each member.
 
+phase 2 changed these parts of this design:
+
+- the server keeps no epoch rule. each member takes the first valid
+  commit of an epoch in log order and checks the rules itself.
+- roles are keyed by the member key (`MemberId`), not by the leaf index,
+  because a leaf index changes when members leave.
+- random local names came in phase 2, with two words each. `/name`,
+  `/alias`, and `/title` stay in phase 3.
+- a group state holds no write token. the write token goes only to
+  members with `send` or the manage token, in access records.
+- a removal rotates the write and manage tokens before its commit, and
+  the read token stays. a member that is offline would learn a new read
+  token only from the log it can no longer read.
+- `DeleteRecord` and record tokens stay in phase 3.
+
 ## model
 
 ### group

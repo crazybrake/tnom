@@ -5,7 +5,9 @@
 version 2. it replaces the first-chat queues and grants with one log for
 each chat and one identity for each chat. see
 [ADR 0004](adr/0004-identity-and-log-for-each-chat.md). there is no
-compatibility with version 1, its profiles, or its codes.
+compatibility with version 1, its profiles, or its codes. groups use the
+same log and add roles, rights, and invitations; see
+[groups](#groups).
 
 ## encoding and limits
 
@@ -31,8 +33,11 @@ limits are:
 - maximum join request: 8192 bytes.
 - maximum fetch batch: 32 records or join requests.
 - record retention: 14 days. each log keeps at most 64 MiB of payload,
-  and the oldest records go first.
-- each join box: at most 64 open requests.
+  and the oldest records go first. all logs together keep at most 8 GiB.
+- append rate: each log takes at most 300 appends and 16 MiB in each
+  60 seconds. a log with no record for 8 weeks goes away.
+- each log: at most 16 join boxes. each join box: at most 64 open
+  requests.
 - maximum concurrent service connections: 64; request timeout: 10 seconds.
 
 ## operations
@@ -50,12 +55,15 @@ box IDs and all tokens are random 32-byte values.
 | `post_join` | box write token | `posted` with the request number |
 | `fetch_joins` | manage token of the box log | open requests |
 | `close_join_box` | manage token of the box log | `done` |
+| `rotate_tokens` | manage token | `done` |
 
-- `create_log` takes the three token hashes and the start epoch.
-- `append` with `commit_epoch` is a commit. the server accepts it only
-  when the value equals the current epoch of the log, then adds one. any
-  other value gets `stale_epoch`. a record with no `commit_epoch` is an
-  ordinary record.
+- `create_log` takes the three token hashes.
+- the server knows no epochs. each record is opaque, and the log order is
+  the order of the appends. members, not the server, decide which commit
+  counts; see [commit order](#commit-order).
+- `rotate_tokens` sets new read, write, and manage hashes for a log. the
+  old tokens stop at once.
+- an append above the rate gets `quota`.
 - `post_join` to a closed box gets `closed`. a request above the limit
   gets `invalid`, and a full box gets `quota`.
 - the server knows no members, names, or links between logs.
@@ -64,21 +72,28 @@ box IDs and all tokens are random 32-byte values.
 
 the text is `im:` and the canonical base64url form of:
 
-1. the magic `IMCON001`.
-2. the expiry, 8 bytes. a code lives 24 hours.
-3. the server pin, the join box ID, and the box write token, 32 bytes
+1. the magic `IMINV003`.
+2. the kind, 1 byte: 0 for a direct chat, 1 for a group.
+3. the expiry, 8 bytes. a direct code lives 24 hours. a group code lives
+   at most 30 days.
+4. the server pin, the join box ID, and the box write token, 32 bytes
    each.
-4. the join secret, 32 bytes.
-5. the endpoint length, 2 bytes, and the UTF-8 endpoint, 1 to 1024 bytes.
+5. the join secret, 32 bytes.
+6. the endpoint length, 2 bytes, and the UTF-8 endpoint, 1 to 1024 bytes.
+7. a group code only: the group title, sealed with XChaCha20-Poly1305.
+   the key is SHA-256 over `im-invite-title-v1`, one zero byte, and the
+   join secret. a random 24-byte nonce comes first.
 
-reject a code that is not canonical, has trailing data, or is expired.
+reject a code that is not canonical, has trailing data, is expired, or
+has a title that does not match its kind. the sealed title keeps the
+group name out of a code that someone sees over a shoulder or in a log.
 
 ## direct chat setup
 
 1. the creator makes a new identity, an MLS group with only this member,
    a log, and a join box. the group context holds the extension
-   `im.group.v1` (type `0xF0A1`) with the log ID and the read and write
-   tokens. the creator keeps the manage token.
+   `im.group.v2` (type `0xF0A2`) with the kind `direct`, the log ID, and
+   the read and write tokens. the creator keeps the manage token.
 2. the joiner makes a new identity, an MLS key package that lists the
    extension type, and a reply log.
 3. the joiner posts the join request to the box. the request is JSON with
@@ -86,7 +101,7 @@ reject a code that is not canonical, has trailing data, or is expired.
    key is SHA-256 over `im-join-request-v1`, one zero byte, and the join
    secret. a random 24-byte nonce comes first.
 4. the creator opens the first valid request, adds the key package, and
-   appends the commit with `commit_epoch: 0`. it saves the pending commit
+   appends the commit. it saves the pending commit
    and the welcome before the append, so that a stop repeats only the
    missing steps.
 5. the creator appends the welcome to the reply log and closes the box.
@@ -117,8 +132,21 @@ the code is SHA-256 over:
 2. the lexicographically smaller 32-byte signature key of the chat.
 3. the lexicographically larger 32-byte signature key of the chat.
 
-display all 64 lowercase hexadecimal characters in groups of four. each
-chat has its own keys, so each chat has its own code. save the exact
+the screen shows the code in three views, and `h` cycles them:
+
+- emoji: the first 128 bits as 22 symbols of 6 bits, most significant
+  bit first. the last symbol has the last 2 bits and 4 zero bits. rows
+  of 6.
+- words: the same 22 symbols as words, for a terminal with no emoji.
+  the start view is words when `TERM=linux` or the locale has no UTF-8.
+- hex: all 64 lowercase hexadecimal characters in groups of four.
+
+the table of 64 symbols is `SYMBOLS` in
+`crates/im-core/src/identity/symbols.rs`. its order is part of the
+protocol. each emoji is one wide character, and each word has 3 to 8
+lowercase ASCII letters. in a group, each member has its own code with
+each other member. each chat has its own keys, so each chat has its own
+code. save the exact
 compared key pair with the verified status. a confirmation must name the
 displayed code; a changed code rejects it.
 
@@ -129,6 +157,115 @@ signature key of that chat. only the creator commits in a direct chat.
 an authenticated key replacement blocks the chat and needs a new contact
 code and a new comparison. a log number never authorizes a membership
 decision.
+
+## groups
+
+### group state
+
+the group context holds `im.group.v2` with the kind `group`, the log ID,
+the read token, the title (at most 64 bytes, no control characters), the
+admin rights, the switch `members_invite`, the roles by member key, and
+the invitation records. a group state holds no write token, so a reader
+never gets one from it.
+
+| role | rights |
+| --- | --- |
+| owner | all: send, invite, remove, delete, grant, edit |
+| admin | the admin rights; the default is all but grant |
+| member | send, and invite when `members_invite` is on |
+| reader | none |
+
+a member that has invite, remove, or delete holds the manage token.
+
+### rules of a commit
+
+each member checks each commit before it merges it. the check uses only
+the state before the commit and the MLS change, so each member gets the
+same result. in this order:
+
+1. the committer is in the roles.
+2. the version, kind, and log do not change.
+3. a direct chat takes only the one add of its setup.
+4. an add needs invite. an added member is a `member`. the uses of the
+   invitations go down by the number of adds, and no invitation with
+   zero uses remains.
+5. a removal needs remove and never removes the owner.
+6. a leave needs no right. the owner leaves only as the last member.
+7. the role keys equal the old keys plus the adds, minus the removals
+   and the leaves.
+8. another role change needs grant, and the new role has no right that
+   the committer lacks. only the owner gives `owner`, and the old owner
+   becomes `admin` in the same commit. one owner remains.
+9. a change of the admin rights needs grant and adds no right that the
+   committer lacks.
+10. a new or ended invitation needs invite; so does a change of its
+    uses. a new invitation names the committer, and has 1 use (`once`)
+    or 1 to 1000 uses (`link`). no rule reads a clock.
+11. a change of the title or of `members_invite` needs edit; turning on
+    `members_invite` also needs invite.
+12. a change of the read token needs remove or invite. a group state has
+    no write token, and only the group state may change among the
+    context extensions.
+13. at most 1000 members.
+
+a commit that breaks a rule is not merged, and the group stays in its
+epoch.
+
+### commit order
+
+the first valid commit of an epoch in the log wins. an author appends its
+commit and merges it only when it reads its own record as the first valid
+commit of that epoch. else it drops the commit and shows "The group
+changed; try again".
+
+### invitations and joining
+
+an invitation record holds its ID, kind, uses, expiry, approval switch,
+join box, and creator. the join secret is SHA-256 over
+`im-invite-secret-v1`, one zero byte, and the invitation ID. each member
+can compute it, but only a manager can fetch the requests, and only a
+code holder can post one.
+
+the creator of an invitation without approval adds its requests. with
+approval, each manager sees the requests, and any one approves. a used
+up, revoked, or expired invitation closes its join box, and a joiner gets
+"This invitation is used up or expired".
+
+the welcome goes to the reply log of the joiner as `IMW1`, the log number
+of the add commit (8 bytes), and the MLS welcome. the joiner reads the
+group log from that number.
+
+### access records
+
+the write token goes to each member with send or with the manage token;
+the manage token goes to each member that holds it. a member gets them in
+an access record: an MLS application message that names the receiver and
+holds an HPKE record (X25519, HKDF-SHA256, ChaCha20-Poly1305, info
+`im-access-v1`, the group ID as additional data) to the X25519 form of the
+receiver's signature key. a receiver takes tokens only from a sender that
+holds the manage token, only when the record names the current read token,
+and only for its own rights.
+
+### removal, demotion, and leaving
+
+when a member loses the write or manage token, the committer first calls
+`rotate_tokens` with new write and manage tokens and the same read token.
+then it appends the commit with the new write token, and after the merge
+it sends access records to each member that needs the tokens. so a
+removed member cannot append, and a flood at the rate limit cannot block
+the removal. the read token stays, because a member that is offline would
+learn a new one only from the log; a removed member cannot decrypt new
+records.
+
+a leaving member appends its own remove proposal and deletes the group on
+its device. another member with the write token commits it. a reader has
+no write token, so its entry stays until a manager removes it.
+
+### group messages
+
+a text counts only from a member with send. group texts get no receipts.
+each client keeps four past epochs, so a text sealed just before a commit
+still opens.
 
 ## links and references
 

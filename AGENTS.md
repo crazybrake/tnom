@@ -26,10 +26,13 @@ do not read whole directories. read only the lines that the task needs.
 | area | start here |
 | --- | --- |
 | profiles and storage | `crates/im-core/src/vault.rs` |
-| verification code | `crates/im-core/src/identity.rs` |
-| MLS and chat crypto | `crates/im-core/src/{mls,chat_crypto}.rs` |
+| verification code, symbols | `crates/im-core/src/identity/` |
+| MLS and chat crypto | `crates/im-core/src/mls.rs`, `chat_crypto/` |
+| group MLS: commits, leave | `crates/im-core/src/chat_crypto/group.rs` |
 | client API | `crates/im-core/src/client.rs`, `client/{state,sync}.rs` |
+| client groups, invitations | `crates/im-core/src/client/group.rs` |
 | chat identity, contact codes | `crates/im-core/src/group/` |
+| group state, rules | `crates/im-core/src/group/{extension,rules}.rs` |
 | wire types and frames | `crates/im-wire/src/lib.rs` |
 | TCP and pinned TLS | `crates/im-net/src/{tls,connector,mailbox}.rs` |
 | log service | `crates/im-server/src/lib.rs` |

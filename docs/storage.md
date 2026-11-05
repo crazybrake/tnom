@@ -78,12 +78,20 @@ application tables, all inside the encrypted database, represent:
   records, and the stage: creating, joining, ready, or closed.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
+- a group chat also holds the group state of the last merged epoch,
+  waiting join requests, a read cursor for each join box, a pending
+  commit with its log number and follow-up records, the join boxes to
+  close, a saved token rotation, and whether it holds the write token.
+- local names of group members and the members whose codes the person
+  compared. these never leave the device.
 - signers: the private key of each chat in the encrypted MLS key storage.
 - verification: exact local and remote key snapshots, code format
   version, local comparison result, and time.
 - history and drafts: authenticated message ID, group, peer, text,
-  direction, timestamp, and delivery state; drafts are encrypted here.
-- outbox: the chat ID, the sealed record, and its purpose.
+  direction, timestamp, delivery state, and the sender of a group text;
+  drafts are encrypted here.
+- outbox: the chat ID, the sealed record, its purpose, and another log
+  for a welcome to a joiner.
 
 use a unique authenticated message ID within each group for visible
 history. a duplicate envelope must not create another record or repeat
@@ -94,8 +102,9 @@ authenticated identity.
 
 the encrypted server store contains its TLS private key and certificate,
 the enrollment hash, logs with the hashes of their read, write, and
-manage tokens, the epoch and next number of each log, records with their
-time, join boxes with the hash of their write token, and join requests.
+manage tokens, the next number and the last append time of each log,
+records with their time, join boxes with the hash of their write token,
+and join requests. the server keeps no epochs.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest

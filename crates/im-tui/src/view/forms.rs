@@ -63,10 +63,7 @@ pub(super) fn draw(
             tone,
         )));
     } else {
-        lines.push(Line::styled(
-            " Enter continue · Ctrl-C quit",
-            style.dim(),
-        ));
+        lines.push(Line::styled(form.hint(), style.dim()));
     }
     frame.render_widget(Paragraph::new(lines), inner);
     frame.set_cursor_position(Position::new(

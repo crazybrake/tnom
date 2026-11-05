@@ -69,7 +69,9 @@ impl App {
         let state = &self.session.state;
         KeyContext {
             composer_empty: self.ui.composer.text().is_empty(),
-            form: !matches!(state.phase, Phase::Open),
+            form: !matches!(state.phase, Phase::Open)
+                || matches!(state.panel, Panel::Enroll),
+            enroll: matches!(state.panel, Panel::Enroll),
             panel: !matches!(state.panel, Panel::None),
             picker: matches!(state.panel, Panel::Chats { .. }),
             invitation: matches!(state.panel, Panel::Invitation(_)),
@@ -197,6 +199,10 @@ impl App {
             }
             ComposerEdit::DeleteToStart => {
                 composer.delete_to_start();
+                true
+            }
+            ComposerEdit::DeleteToEnd => {
+                composer.delete_to_end();
                 true
             }
             ComposerEdit::Clear => {
@@ -418,6 +424,13 @@ impl App {
                     .is_some_and(Wizard::is_incomplete);
                 if !complete {
                     self.ui.form = Some(Wizard::incomplete());
+                }
+            }
+            Phase::Open if matches!(state.panel, Panel::Enroll) => {
+                let open =
+                    self.ui.form.as_ref().is_some_and(Wizard::is_enroll);
+                if !open {
+                    self.ui.form = Some(Wizard::enroll());
                 }
             }
             Phase::Open | Phase::Stopped => self.ui.form = None,

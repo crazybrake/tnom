@@ -65,9 +65,15 @@ fn up_and_down_move_the_composer_cursor() {
 }
 
 #[test]
-fn ctrl_k_opens_chats_and_ctrl_f_starts_search() {
-    let chats = map_key(ctrl('k'), &typed());
+fn ctrl_o_opens_chats_and_ctrl_f_starts_search() {
+    let chats = map_key(ctrl('o'), &typed());
     assert!(matches!(chats, UiEvent::Action(Action::ShowChats)));
+    // Ctrl-K deletes to the end of the line, as in readline.
+    let kill = map_key(ctrl('k'), &typed());
+    assert!(matches!(
+        kill,
+        UiEvent::Local(LocalEdit::Composer(ComposerEdit::DeleteToEnd))
+    ));
     let search = map_key(ctrl('f'), &typed());
     assert!(matches!(search, UiEvent::Local(LocalEdit::StartSearch)));
 }
@@ -225,4 +231,18 @@ fn ctrl_q_quits_and_keeps_composer_text() {
         let event = map_key(ctrl('q'), &context);
         assert!(matches!(event, UiEvent::Action(Action::Quit)));
     }
+}
+
+#[test]
+fn the_enrollment_form_closes_with_esc_or_ctrl_c() {
+    let form = KeyContext { form: true, enroll: true, ..base() };
+    let esc = map_key(plain(KeyCode::Esc), &form);
+    assert!(matches!(esc, UiEvent::Action(Action::ClosePanel)));
+    let ctrl_c = map_key(ctrl('c'), &form);
+    assert!(matches!(ctrl_c, UiEvent::Action(Action::ClosePanel)));
+    let text = map_key(plain(KeyCode::Char('x')), &form);
+    assert!(matches!(text, UiEvent::Local(LocalEdit::FormInsert('x'))));
+    let unlock = KeyContext { form: true, ..base() };
+    let quit = map_key(ctrl('c'), &unlock);
+    assert!(matches!(quit, UiEvent::Action(Action::Quit)));
 }

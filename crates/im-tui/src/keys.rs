@@ -10,6 +10,7 @@ pub enum ComposerEdit {
     Backspace,
     DeleteWord,
     DeleteToStart,
+    DeleteToEnd,
     Home,
     End,
     Left,
@@ -53,6 +54,8 @@ pub struct KeyContext {
     pub picker: bool,
     pub invitation: bool,
     pub verify: bool,
+    /// The form is the hidden input of `/enroll`.
+    pub enroll: bool,
     pub search: bool,
     pub search_prompt: bool,
     pub command_text: bool,
@@ -66,7 +69,14 @@ fn composer(edit: ComposerEdit) -> UiEvent {
     local(LocalEdit::Composer(edit))
 }
 
-fn map_form(key: KeyEvent, control: bool) -> UiEvent {
+fn map_form(key: KeyEvent, control: bool, enroll: bool) -> UiEvent {
+    // The enrollment form opens in a running client, so it only closes.
+    if enroll
+        && (key.code == KeyCode::Esc
+            || (control && matches!(key.code, KeyCode::Char('c' | 'd'))))
+    {
+        return UiEvent::Action(Action::ClosePanel);
+    }
     match key.code {
         KeyCode::Char('c' | 'd') if control => {
             UiEvent::Action(Action::Quit)
@@ -129,7 +139,8 @@ fn map_control(character: char, context: &KeyContext) -> UiEvent {
         'w' => composer(ComposerEdit::DeleteWord),
         'u' => composer(ComposerEdit::DeleteToStart),
         'j' => composer(ComposerEdit::Newline),
-        'k' => UiEvent::Action(Action::ShowChats),
+        'k' => composer(ComposerEdit::DeleteToEnd),
+        'o' => UiEvent::Action(Action::ShowChats),
         'f' => local(LocalEdit::StartSearch),
         'c' if context.composer_empty => UiEvent::Action(Action::Quit),
         'c' => composer(ComposerEdit::Clear),
@@ -147,7 +158,7 @@ pub fn map_key(key: KeyEvent, context: &KeyContext) -> UiEvent {
         return UiEvent::Action(Action::Quit);
     }
     if context.form {
-        return map_form(key, control);
+        return map_form(key, control, context.enroll);
     }
     if context.panel {
         return map_panel(key, context, control);

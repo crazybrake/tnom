@@ -48,6 +48,7 @@ pub enum Command {
     Remove(ChatId, MemberId),
     Leave(ChatId),
     VerifyMember(ChatId, MemberId, String),
+    Enroll(Token),
 }
 
 pub enum Event {
@@ -269,6 +270,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::VerifyMember(chat, member, code) => {
             client.verify_member(chat, &member, &code)?;
             Event::Verified(client.snapshot()?)
+        }
+        Command::Enroll(token) => {
+            client.set_enrollment(token)?;
+            Event::Changed("Enrollment secret updated", client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
         Command::Unlock { .. } | Command::Setup(_) => {

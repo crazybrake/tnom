@@ -71,6 +71,7 @@ pub enum Problem {
     OutboxFull,
     Changed,
     Removed,
+    EnrollmentRejected,
 }
 
 impl Problem {
@@ -87,6 +88,9 @@ impl Problem {
             Self::OutboxFull => "Local outbox is full",
             Self::Changed => "The group changed; try again",
             Self::Removed => "You are no longer in this group",
+            Self::EnrollmentRejected => {
+                "Enrollment rejected; run /enroll with the current secret"
+            }
         }
     }
 
@@ -244,6 +248,17 @@ fn hash(token: &Token) -> Hash {
     Fixed(Sha256::digest(token.0).into())
 }
 
+/// Only the enrollment secret can be wrong when a new log is refused.
+/// `imd --setup` makes a new one, so the person needs a clear way out.
+fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<ServiceError>() {
+        Some(ServiceError(Code::Unauthorized)) => {
+            ClientProblem(Problem::EnrollmentRejected).into()
+        }
+        _ => error,
+    }
+}
+
 /// Creates a server log. The client keeps the tokens and the server keeps
 /// only their hashes.
 fn create_log(
@@ -253,13 +268,15 @@ fn create_log(
     let read = token()?;
     let write = token()?;
     let manage = token()?;
-    let Reply::Log { log } = mailbox.request(Operation::CreateLog {
-        enrollment: enrollment.clone(),
-        read_hash: hash(&read),
-        write_hash: hash(&write),
-        manage_hash: hash(&manage),
-    })?
-    else {
+    let reply = mailbox
+        .request(Operation::CreateLog {
+            enrollment: enrollment.clone(),
+            read_hash: hash(&read),
+            write_hash: hash(&write),
+            manage_hash: hash(&manage),
+        })
+        .map_err(enrollment_error)?;
+    let Reply::Log { log } = reply else {
         return Err(anyhow!("unexpected service response"));
     };
     Ok((LogRef { log, read, write }, manage))
@@ -305,6 +322,26 @@ impl Client {
     ) -> Result<Self> {
         vault.transaction(|conn| State::load(conn).map(|_| ()))?;
         Ok(Self { vault, mailbox })
+    }
+
+    /// Replaces the enrollment secret after the service got a new one.
+    /// The service checks it first, so a wrong value changes nothing.
+    pub fn set_enrollment(&mut self, enrollment: Token) -> Result<()> {
+        let reply = self
+            .mailbox
+            .request(Operation::CheckEnrollment {
+                enrollment: enrollment.clone(),
+            })
+            .map_err(enrollment_error)?;
+        ensure!(
+            matches!(reply, Reply::Done),
+            "unexpected service response"
+        );
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            state.enrollment = enrollment.clone();
+            state.save(conn)
+        })
     }
 
     fn state(&self) -> Result<State> {

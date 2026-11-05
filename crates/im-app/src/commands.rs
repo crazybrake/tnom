@@ -101,6 +101,12 @@ pub const REGISTRY: &[CommandSpec] = &[
         "show connection, profile, and version",
         Availability::Always,
     ),
+    spec(
+        "enroll",
+        "",
+        "enter a new enrollment secret of the service",
+        Availability::Always,
+    ),
     spec("debug", "", "show debug data", Availability::WithDebug),
     spec("quit", "", "quit", Availability::Always),
 ];
@@ -264,6 +270,8 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("rename", false) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),
         ("status", true) => Action::Status,
+        // The secret is typed in a hidden field, never on the command line.
+        ("enroll", true) => Action::ShowEnroll,
         ("debug", true) => Action::Debug,
         ("quit", true) => Action::Quit,
         _ => return Parsed::Usage(spec),

@@ -110,7 +110,7 @@ fn extra_arguments_are_a_usage_error() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 24);
+    assert_eq!(REGISTRY.len(), 25);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
@@ -317,4 +317,11 @@ fn help_for_a_place_lists_only_its_commands() {
     let owner =
         Place { group: true, rights: Rights(Rights::ALL), ..direct };
     assert!(help_lines_for(owner).join("\n").contains("/invite"));
+}
+
+#[test]
+fn enroll_opens_the_enrollment_form() {
+    assert!(matches!(run("/enroll"), Action::ShowEnroll));
+    assert!(usage("/enroll secret-in-plain-text"));
+    assert!(names("/en", false, false).contains(&"enroll"));
 }

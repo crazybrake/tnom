@@ -801,3 +801,34 @@ fn members_panel_marks_own_entry_and_roles() {
     assert!(text.contains("4 uses"), "{text}");
     assert!(text.contains("approval"), "{text}");
 }
+
+#[test]
+fn the_enrollment_form_hides_the_secret() {
+    use im_tui::setup::Wizard;
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.dispatch(im_app::action::Action::ShowEnroll);
+    let mut form = Wizard::enroll();
+    form.input.push_str("c2VjcmV0");
+    ui.form = Some(form);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("Enrollment:"), "{text}");
+    assert!(text.contains("••••••••"), "{text}");
+    assert!(!text.contains("c2VjcmV0"), "{text}");
+    assert!(text.contains("Esc cancel"), "{text}");
+}
+
+#[test]
+fn the_enrollment_form_gives_the_enroll_action() {
+    use im_tui::setup::Wizard;
+    let mut form = Wizard::enroll();
+    form.input.push_str("bad");
+    assert!(form.submit().is_err());
+    let token = im_wire::Fixed([3u8; 32]);
+    form.input.clear();
+    form.input.push_str(&token.encode());
+    let Ok(Some(im_app::action::Action::Enroll(found))) = form.submit()
+    else {
+        panic!("expected the enroll action");
+    };
+    assert!(found == token);
+}

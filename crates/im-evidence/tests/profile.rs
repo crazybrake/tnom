@@ -2,7 +2,7 @@ mod common;
 
 use anyhow::Result;
 use common::Fixture;
-use im_core::client::Client;
+use im_core::client::{Client, Problem};
 use im_core::vault::{record_put, Vault};
 use im_wire::Fixed;
 
@@ -53,5 +53,32 @@ fn unknown_vault_content_does_not_open() -> Result<()> {
     let vault = Vault::open(&path, common::PASSWORD)?;
     assert!(Client::connection(&vault)?.is_none());
     assert!(vault.get::<i32>("client-state-v1")? == Some(1));
+    Ok(())
+}
+
+#[test]
+fn a_new_enrollment_secret_is_checked_and_saved() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let fresh = fixture.rotate_enrollment()?;
+    let refused = alice.create_contact().unwrap_err();
+    assert_eq!(
+        Problem::from_error(&refused),
+        Some(Problem::EnrollmentRejected)
+    );
+    assert_eq!(
+        Problem::EnrollmentRejected.description(),
+        "Enrollment rejected; run /enroll with the current secret"
+    );
+    let wrong = alice.set_enrollment(Fixed([5; 32])).unwrap_err();
+    assert_eq!(
+        Problem::from_error(&wrong),
+        Some(Problem::EnrollmentRejected)
+    );
+    alice.set_enrollment(fresh)?;
+    assert!(alice.create_contact()?.starts_with("im:"));
+    drop(alice);
+    let mut alice = fixture.reopen("a")?;
+    assert!(alice.create_group("Team").is_ok());
     Ok(())
 }

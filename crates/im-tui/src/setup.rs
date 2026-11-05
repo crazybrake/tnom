@@ -17,6 +17,7 @@ pub struct Wizard {
     stage: Stage,
     first: bool,
     incomplete: bool,
+    enroll: bool,
     pub input: Zeroizing<String>,
     password: Zeroizing<String>,
     endpoint: String,
@@ -29,6 +30,7 @@ impl Wizard {
             stage: Stage::Password,
             first,
             incomplete: false,
+            enroll: false,
             input: Zeroizing::new(String::new()),
             password: Zeroizing::new(String::new()),
             endpoint: String::new(),
@@ -43,6 +45,26 @@ impl Wizard {
         wizard
     }
 
+    /// The hidden input of `/enroll` in a running client.
+    pub fn enroll() -> Self {
+        let mut wizard = Self::new(false);
+        wizard.enroll = true;
+        wizard.stage = Stage::Enrollment;
+        wizard
+    }
+
+    pub fn is_enroll(&self) -> bool {
+        self.enroll
+    }
+
+    pub fn hint(&self) -> &'static str {
+        if self.enroll {
+            " Enter save · Esc cancel"
+        } else {
+            " Enter continue · Ctrl-C quit"
+        }
+    }
+
     pub fn is_incomplete(&self) -> bool {
         self.incomplete
     }
@@ -52,7 +74,9 @@ impl Wizard {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.incomplete {
+        if self.enroll {
+            "New enrollment secret"
+        } else if self.incomplete {
             "Complete encrypted profile"
         } else if self.first {
             "Create encrypted profile"
@@ -123,6 +147,9 @@ impl Wizard {
             Stage::Enrollment => {
                 let enrollment = token(self.input.as_str())?;
                 self.input.clear();
+                if self.enroll {
+                    return Ok(Some(Action::Enroll(enrollment)));
+                }
                 let setup = SetupInput {
                     connection: ConnectionInfo {
                         endpoint: std::mem::take(&mut self.endpoint),

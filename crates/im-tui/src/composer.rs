@@ -144,6 +144,14 @@ impl Composer {
         self.remove_to_cursor(self.line_start());
     }
 
+    pub fn delete_to_end(&mut self) {
+        let end = self.text[self.cursor..]
+            .find('\n')
+            .map_or(self.text.len(), |index| self.cursor + index);
+        self.text.replace_range(self.cursor..end, "");
+        self.goal = None;
+    }
+
     pub fn home(&mut self) {
         self.cursor = self.line_start();
         self.goal = None;

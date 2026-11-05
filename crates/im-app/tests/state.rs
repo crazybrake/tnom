@@ -705,3 +705,16 @@ fn verify_names_a_member_in_a_group() {
             if *id == MemberId(Fixed([2; 32])) && code == "code-fox-cat"
     ));
 }
+
+#[test]
+fn a_new_enrollment_secret_goes_to_the_worker() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::ShowEnroll);
+    assert!(matches!(state.panel, Panel::Enroll));
+    let commands = state.dispatch(Action::Enroll(Fixed([3; 32])));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Enroll(token)] if *token == Fixed([3; 32])
+    ));
+    assert!(matches!(state.panel, Panel::None));
+}

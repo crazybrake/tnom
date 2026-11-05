@@ -1,6 +1,7 @@
 use crate::worker::SetupInput;
 use im_core::client::ChatId;
 use im_core::group::Role;
+use im_wire::Token;
 use zeroize::Zeroizing;
 
 /// Each user operation. A slash command and a later GUI control make the
@@ -50,4 +51,7 @@ pub enum Action {
     Rights(Vec<(bool, u8)>),
     Remove(String),
     Leave,
+    /// Opens a hidden input for a new enrollment secret.
+    ShowEnroll,
+    Enroll(Token),
 }

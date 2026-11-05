@@ -155,6 +155,14 @@ impl QueueService {
         self.total_limit = bytes;
     }
 
+    /// Replaces the enrollment secret, as `imd --setup` does on a new
+    /// start. Only tests call this.
+    pub fn set_enrollment(&mut self, token: &Token) -> Result<()> {
+        self.vault.transaction(|conn| {
+            record_put(conn, ENROLLMENT, &hash(&token.0))
+        })
+    }
+
     pub fn handle(&mut self, request: Request) -> Response {
         let Request { version, request_id, operation } = request;
         let kind = operation.kind();

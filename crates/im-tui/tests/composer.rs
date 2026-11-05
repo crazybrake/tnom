@@ -55,6 +55,19 @@ fn delete_to_start_removes_only_the_current_line() {
 }
 
 #[test]
+fn delete_to_end_removes_only_the_rest_of_the_line() {
+    let mut composer = with("one\ntwo");
+    composer.home();
+    composer.delete_to_end();
+    assert_eq!(composer.text(), "one\n");
+    let mut composer = with("one");
+    composer.home();
+    composer.right();
+    composer.delete_to_end();
+    assert_eq!(composer.text(), "o");
+}
+
+#[test]
 fn home_and_end_stay_on_the_current_line() {
     let mut composer = with("one\ntwo");
     composer.home();

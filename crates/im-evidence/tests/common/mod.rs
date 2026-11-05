@@ -162,6 +162,14 @@ impl Fixture {
         *self.shared.fault.lock().unwrap() = fault;
     }
 
+    /// Gives the service a new enrollment secret, as `imd --setup` does.
+    #[allow(dead_code)]
+    pub fn rotate_enrollment(&self) -> Result<Token> {
+        let token: Token = Fixed(random_bytes()?);
+        self.shared.service.lock().unwrap().set_enrollment(&token)?;
+        Ok(token)
+    }
+
     #[allow(dead_code)]
     pub fn rotations(&self) -> usize {
         *self.shared.rotations.lock().unwrap()

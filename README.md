@@ -164,8 +164,9 @@ endpoint, pin, and enrollment value to each client operator through a
 trusted channel.
 
 restart with no `--setup`. using `--setup` again rotates the enrollment
-secret. the pin is the SHA-256 hash of the server certificate in DER form,
-and it stays the same across restart.
+secret: existing chats go on, but clients cannot create new chats until
+each runs `/enroll` with the new secret. the pin is the SHA-256 hash of
+the server certificate in DER form, and it stays the same across restart.
 
 ### start a client
 
@@ -223,6 +224,7 @@ the owner role to another member before it leaves.
 | `/rename NAME` | set the local chat name |
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, and version |
+| `/enroll` | enter a new enrollment secret in a hidden field |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
 | `/group NAME` | create a group |
@@ -259,9 +261,9 @@ command still runs. press Esc to close the search before you send text.
 | Tab | complete a command |
 | Up, Down | move the cursor in a multi-line composer |
 | Page Up, Page Down | scroll the message view |
-| Ctrl-K | select a chat, with a name filter |
+| Ctrl-O | select a chat, with a name filter |
 | Ctrl-F | search; Enter or Down: next match; Up: previous match |
-| Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U | edit as in readline |
+| Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, Ctrl-K | edit as in readline |
 | Esc | close the overlay or search |
 | Ctrl-C | clear the composer; quit if it is empty |
 | Ctrl-Q | quit and keep the draft |

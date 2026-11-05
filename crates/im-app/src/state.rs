@@ -40,6 +40,8 @@ pub enum Panel {
     Members,
     Requests,
     Invites,
+    /// A hidden input for a new enrollment secret.
+    Enroll,
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
@@ -250,7 +252,7 @@ impl AppState {
             }
         }
         if let Some(label) = arrived {
-            self.say(format!("New chat with {label}; Ctrl-K opens chats"));
+            self.say(format!("New chat with {label}; Ctrl-O opens chats"));
         }
     }
 
@@ -695,6 +697,12 @@ impl AppState {
                         Some(Command::Remove(chat.id, member))
                     },
                 );
+            }
+            Action::ShowEnroll => self.panel = Panel::Enroll,
+            Action::Enroll(token) => {
+                self.panel = Panel::None;
+                self.action_pending = true;
+                return vec![Command::Enroll(token)];
             }
             Action::Leave => {
                 return self.group_command(0, |_, chat| {

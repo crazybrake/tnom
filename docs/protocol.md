@@ -207,6 +207,8 @@ same result. in this order:
     no write token, and only the group state may change among the
     context extensions.
 13. at most 1000 members.
+14. a commit changes something. an empty commit needs no right, so a
+    member could use it to win each epoch before a manager.
 
 a commit that breaks a rule is not merged, and the group stays in its
 epoch.
@@ -244,7 +246,8 @@ holds an HPKE record (X25519, HKDF-SHA256, ChaCha20-Poly1305, info
 `im-access-v1`, the group ID as additional data) to the X25519 form of the
 receiver's signature key. a receiver takes tokens only from a sender that
 holds the manage token, only when the record names the current read token,
-and only for its own rights.
+and only for its own rights. a record is sealed when it is sent, not when
+it is queued, so it carries the tokens of that moment.
 
 ### removal, demotion, and leaving
 
@@ -257,9 +260,18 @@ the removal. the read token stays, because a member that is offline would
 learn a new one only from the log; a removed member cannot decrypt new
 records.
 
+the commit is made and saved together with the new tokens, so a stop
+between the steps loses neither. when the service refuses both the old
+and the new manage token, another manager rotated first: the change is
+dropped with "The group changed; try again", and the new tokens come in
+an access record. when a rotated commit loses the race, the access
+records leave out the members that it removed or demoted.
+
 a leaving member appends its own remove proposal and deletes the group on
-its device. another member with the write token commits it. a reader has
-no write token, so its entry stays until a manager removes it.
+its device. another member with the write token commits it. when the
+leaver held the manage token, the owner then rotates the write and manage
+tokens and sends access records. a reader has no write token, so its
+entry stays until a manager removes it.
 
 ### group messages
 

@@ -103,9 +103,12 @@ impl Case {
 }
 
 #[test]
-fn an_empty_commit_by_a_member_passes() {
+fn an_empty_commit_is_refused() {
+    // An empty commit needs no right, so a member could use it to win
+    // each epoch before a manager.
     let old = group();
-    assert_eq!(by(READER).run(&old, &old.clone()), Ok(()));
+    assert_eq!(by(READER).run(&old, &old.clone()), Err(RuleError::Empty));
+    assert_eq!(by(OWNER).run(&old, &old.clone()), Err(RuleError::Empty));
 }
 
 #[test]

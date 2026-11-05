@@ -1,7 +1,7 @@
 mod common;
 
 use anyhow::Result;
-use common::Fixture;
+use common::{Fault, Fixture};
 use im_core::client::Delivery;
 use im_core::client::{
     ChatView, Client, GroupProblem, InviteOptions, JoinProblem, Setup,
@@ -566,4 +566,140 @@ fn members_view_lists_roles_and_own_entry() -> Result<()> {
     assert!(owner.verified);
     assert!(bob.verify_member(ids[1].clone(), &owner_id, "0000").is_err());
     Ok(())
+}
+
+#[test]
+fn a_manager_with_an_old_manage_token_recovers() {
+    let fixture = Fixture::new().unwrap();
+    let (mut alice, mut bob, mut carol, mut dave) = (
+        fixture.client("a").unwrap(),
+        fixture.client("b").unwrap(),
+        fixture.client("c").unwrap(),
+        fixture.client("d").unwrap(),
+    );
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol, &mut dave])
+        .unwrap();
+    let bob_id = own_id(&bob, &ids[1]);
+    let carol_id = own_id(&carol, &ids[2]);
+    let dave_id = own_id(&dave, &ids[3]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin).unwrap();
+    sync_all(&mut [&mut alice, &mut bob]).unwrap();
+    // alice rotates; bob has not read it and still has the old token.
+    alice.remove_member(ids[0].clone(), &carol_id).unwrap();
+    alice.sync().unwrap();
+    let _ = bob.remove_member(ids[1].clone(), &dave_id);
+    sync_all(&mut [&mut alice, &mut bob, &mut dave]).unwrap();
+    assert_eq!(view(&bob, &ids[1]).members.len(), 3);
+    bob.remove_member(ids[1].clone(), &dave_id).unwrap();
+    sync_all(&mut [&mut alice, &mut bob, &mut dave]).unwrap();
+    assert_eq!(role_of(&alice, &ids[0], &dave_id), None);
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+}
+
+#[test]
+fn a_lost_rotation_reply_still_removes_the_member() {
+    let fixture = Fixture::new().unwrap();
+    let (mut alice, mut bob, mut carol) = (
+        fixture.client("a").unwrap(),
+        fixture.client("b").unwrap(),
+        fixture.client("c").unwrap(),
+    );
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol]).unwrap();
+    let bob_id = own_id(&bob, &ids[1]);
+    fixture.fault(Fault::LoseRotateReply);
+    assert!(alice.remove_member(ids[0].clone(), &bob_id).is_err());
+    fixture.fault(Fault::None);
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    assert_eq!(view(&carol, &ids[2]).members.len(), 2);
+    bob.send(ids[1].clone(), "still inside?").unwrap();
+    bob.sync().unwrap();
+    carol.send(ids[2].clone(), "carol goes on").unwrap();
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    assert_eq!(incoming(&alice, &ids[0]), ["carol goes on"]);
+    assert!(fixture.unauthorized_appends() >= 1);
+}
+
+#[test]
+fn a_lost_removal_race_gives_no_token_to_the_removed() {
+    let fixture = Fixture::new().unwrap();
+    let (mut alice, mut bob, mut carol, mut dave) = (
+        fixture.client("a").unwrap(),
+        fixture.client("b").unwrap(),
+        fixture.client("c").unwrap(),
+        fixture.client("d").unwrap(),
+    );
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol, &mut dave])
+        .unwrap();
+    let bob_id = own_id(&bob, &ids[1]);
+    let dave_id = own_id(&dave, &ids[3]);
+    alice.set_role(ids[0].clone(), &dave_id, Role::Admin).unwrap();
+    sync_all(&mut [&mut alice, &mut bob, &mut carol, &mut dave]).unwrap();
+    // dave commits first; alice rotates and commits on the old epoch.
+    dave.create_invite(ids[3].clone(), once()).unwrap();
+    dave.sync().unwrap();
+    alice.remove_member(ids[0].clone(), &bob_id).unwrap();
+    sync_all(&mut [&mut alice, &mut bob, &mut carol, &mut dave]).unwrap();
+    assert_eq!(view(&alice, &ids[0]).members.len(), 4);
+    bob.send(ids[1].clone(), "still writing").unwrap();
+    sync_all(&mut [&mut bob, &mut carol]).unwrap();
+    assert!(incoming(&carol, &ids[2]).is_empty());
+    alice.remove_member(ids[0].clone(), &bob_id).unwrap();
+    sync_all(&mut [&mut alice, &mut carol, &mut dave]).unwrap();
+    assert_eq!(view(&carol, &ids[2]).members.len(), 3);
+}
+
+#[test]
+fn a_queued_access_record_carries_the_current_token() {
+    let fixture = Fixture::new().unwrap();
+    let (mut alice, mut bob, mut carol, mut dave) = (
+        fixture.client("a").unwrap(),
+        fixture.client("b").unwrap(),
+        fixture.client("c").unwrap(),
+        fixture.client("d").unwrap(),
+    );
+    let ids = group_of(&mut [&mut alice, &mut carol, &mut dave]).unwrap();
+    let carol_id = own_id(&carol, &ids[1]);
+    let dave_id = own_id(&dave, &ids[2]);
+    alice.set_role(ids[0].clone(), &carol_id, Role::Admin).unwrap();
+    sync_all(&mut [&mut alice, &mut carol, &mut dave]).unwrap();
+    let code = alice.create_invite(ids[0].clone(), link(5, true)).unwrap();
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    let bob_group = bob.join(&code).unwrap();
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    alice.approve(ids[0].clone(), 1).unwrap();
+    // alice appends the add but reads nothing yet.
+    fixture.fault(Fault::FetchUnavailable);
+    let _ = alice.sync();
+    fixture.fault(Fault::None);
+    // carol rotates the tokens before alice sends bob's access record.
+    carol.remove_member(ids[1].clone(), &dave_id).unwrap();
+    carol.sync().unwrap();
+    sync_all(&mut [&mut alice, &mut bob, &mut carol]).unwrap();
+    assert_eq!(view(&bob, &bob_group).setup, Setup::Ready);
+    bob.send(bob_group, "bob can send").unwrap();
+    sync_all(&mut [&mut alice, &mut bob, &mut carol]).unwrap();
+    assert_eq!(incoming(&alice, &ids[0]), ["bob can send"]);
+}
+
+#[test]
+fn a_leaving_admin_loses_the_manage_token() {
+    let fixture = Fixture::new().unwrap();
+    let (mut alice, mut bob, mut carol) = (
+        fixture.client("a").unwrap(),
+        fixture.client("b").unwrap(),
+        fixture.client("c").unwrap(),
+    );
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol]).unwrap();
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin).unwrap();
+    sync_all(&mut [&mut alice, &mut bob, &mut carol]).unwrap();
+    let before = fixture.rotations();
+    bob.leave(ids[1].clone()).unwrap();
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    assert_eq!(fixture.rotations(), before + 1);
+    carol.send(ids[2].clone(), "after the admin left").unwrap();
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    assert_eq!(incoming(&alice, &ids[0]), ["after the admin left"]);
 }

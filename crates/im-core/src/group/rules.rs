@@ -33,6 +33,9 @@ pub enum RuleError {
     Fixed,
     Direct,
     Size,
+    /// A commit that changes nothing. It needs no right, so a member
+    /// could use it to win each epoch before a manager.
+    Empty,
 }
 
 type Rule = Result<(), RuleError>;
@@ -70,6 +73,13 @@ pub fn check(change: &Change) -> Rule {
             && new.kind == old.kind
             && new.log == old.log,
         RuleError::Fixed,
+    )?;
+    require(
+        !change.added.is_empty()
+            || !change.removed.is_empty()
+            || !change.leaving.is_empty()
+            || new != old,
+        RuleError::Empty,
     )?;
     let rights = old.rights_of(change.committer);
     adds(change, rights)?;

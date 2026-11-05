@@ -42,8 +42,26 @@ impl Client {
             let Some(position) = position else {
                 return Ok(());
             };
-            let next = state.outbox[position].clone();
+            let mut next = state.outbox[position].clone();
             let index = state.chat_index(&next.chat)?;
+            if let Purpose::Access { to } = &next.purpose {
+                let sealed = self.vault.transaction(|conn| {
+                    super::group::seal_access(
+                        conn,
+                        &state.chats[index],
+                        to,
+                    )
+                })?;
+                let Some(payload) = sealed else {
+                    self.vault.transaction(|conn| {
+                        let mut state = State::load(conn)?;
+                        state.outbox.remove(position);
+                        state.save(conn)
+                    })?;
+                    continue;
+                };
+                next.payload = payload;
+            }
             let log = match &next.log {
                 Some(log) => log.clone(),
                 None => {

@@ -2,6 +2,7 @@
 
 use super::state::*;
 use super::{create_log, hash, ChatId, Client, Problem};
+use crate::mailbox::ServiceError;
 use crate::{
     chat_crypto::{self, Opened, Plan},
     group::{
@@ -142,6 +143,7 @@ fn start_commit(
         close,
         user,
         rotated: false,
+        exclude: Vec::new(),
     });
     Ok(())
 }
@@ -408,7 +410,7 @@ impl Client {
     /// The group part of sync: append a waiting commit, read the log,
     /// and read the join boxes.
     pub(super) fn sync_group(&mut self, id: &str) -> Result<()> {
-        self.rotate(id, true)?;
+        self.rotate(id)?;
         self.append_commit(id)?;
         self.read_log(id)?;
         if !self.state()?.chats[self.state()?.chat_index(id)?].ready() {
@@ -644,7 +646,7 @@ pub(super) fn receive_group(
             chat_crypto::merge_pending(conn, &gid)?;
             let pending =
                 chat.pending_commit.take().ok_or_else(invalid)?;
-            merged(conn, state, index, Some((pending, record.seq)))?;
+            merged(conn, state, index, Some((pending, record.seq)), &[])?;
         }
         return Ok(());
     }
@@ -680,17 +682,17 @@ pub(super) fn receive_group(
             }
             _ => Ok(()),
         },
-        Ok(Opened::Commit(_)) => {
+        Ok(Opened::Commit(info)) => {
             // MLS drops an own pending commit when another commit merges.
             let lost = chat.pending_commit.take();
             if lost.as_ref().is_some_and(|pending| pending.user) {
                 chat.problem = Some(Problem::Changed);
             }
-            merged(conn, state, index, None)?;
+            merged(conn, state, index, None, &info.leaving)?;
             // The tokens changed before the lost commit, so the others
             // still need them.
-            if lost.is_some_and(|pending| pending.rotated) {
-                queue_access(conn, state, index, None)?;
+            if let Some(lost) = lost.filter(|pending| pending.rotated) {
+                queue_access(conn, state, index, None, &lost.exclude)?;
             }
             Ok(())
         }
@@ -756,10 +758,36 @@ fn merged(
     state: &mut State,
     index: usize,
     own: Option<(PendingCommit, u64)>,
+    leaving: &[MemberId],
 ) -> Result<()> {
     let chat = &mut state.chats[index];
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat_crypto::state(conn, &gid)?;
+    let old = chat.group_state.clone();
+    // A member that leaves keeps the tokens it had, and nobody rotated
+    // them. The owner changes them, so that a former manager cannot
+    // rotate or open join boxes. A removal already rotated them.
+    let rotated = own.as_ref().is_some_and(|(pending, _)| pending.rotated);
+    let departed_manager = old.as_ref().is_some_and(|old| {
+        old.roles.keys().any(|member| {
+            let left = !group.roles.contains_key(member);
+            let by_leave =
+                leaving.contains(member) || (own.is_some() && !rotated);
+            left && by_leave && old.holds_manage(member)
+        })
+    });
+    if departed_manager
+        && group.roles.get(&chat.own) == Some(&Role::Owner)
+        && chat.rotation.is_none()
+    {
+        if let Some(old_manage) = chat.manage.clone() {
+            chat.rotation = Some(Rotation {
+                write: token()?,
+                manage: token()?,
+                old_manage,
+            });
+        }
+    }
     chat.requests.retain(|request| {
         !group.roles.contains_key(&request.member)
             && group
@@ -821,7 +849,7 @@ fn merged(
     } else {
         Some(pending.access.as_slice())
     };
-    queue_access(conn, state, index, members)
+    queue_access(conn, state, index, members, &[])
 }
 
 /// Which tokens the rights of a member need: write, manage.
@@ -833,58 +861,73 @@ fn tokens(group: &GroupState, member: &MemberId) -> (bool, bool) {
 /// Queues an access record for each named member, or for each other
 /// member that needs a token.
 fn queue_access(
-    conn: &Connection,
+    _conn: &Connection,
     state: &mut State,
     index: usize,
     members: Option<&[MemberId]>,
+    exclude: &[MemberId],
 ) -> Result<()> {
     let chat = &state.chats[index];
-    let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat.group_state.clone().ok_or_else(invalid)?;
-    let log = chat.log.clone().ok_or_else(invalid)?;
     let all: Vec<MemberId> = group
         .roles
         .keys()
         .filter(|member| **member != chat.own)
         .cloned()
         .collect();
-    let mut outgoing = Vec::new();
+    let chat_id = chat.id.clone();
     for member in members.unwrap_or(&all) {
-        let (write, manage) = tokens(&group, member);
-        if !write && !manage {
+        if exclude.contains(member) || state.outbox.len() >= MAX_OUTBOX {
             continue;
         }
-        let access = Access {
-            read: group.read.clone(),
-            write: write.then(|| log.write.clone()),
-            manage: manage.then(|| chat.manage.clone()).flatten(),
-        };
-        let plaintext = Zeroizing::new(serde_json::to_vec(&access)?);
-        let sealed =
-            chat_crypto::seal_to_member(conn, &gid, member, &plaintext)?;
-        // MLS carries the record, so the receiver knows its sender.
-        let payload = seal(
-            conn,
-            chat,
-            &App::Access {
-                version: 1,
-                to: member.clone(),
-                sealed: Blob::new(sealed)?,
-            },
-        )?;
-        outgoing.push(Outgoing {
-            chat: chat.id.clone(),
-            payload,
-            purpose: Purpose::Access,
+        // The record is sealed when it is sent, so it carries the tokens
+        // of that moment, not of this one.
+        state.outbox.push(Outgoing {
+            chat: chat_id.clone(),
+            payload: Blob::new(vec![0])?,
+            purpose: Purpose::Access { to: member.clone() },
             log: None,
         });
     }
-    for item in outgoing {
-        if state.outbox.len() < MAX_OUTBOX {
-            state.outbox.push(item);
-        }
-    }
     Ok(())
+}
+
+/// Seals an access record with the current tokens, or gives `None` when
+/// the member is gone or needs no token now.
+pub(super) fn seal_access(
+    conn: &Connection,
+    chat: &Chat,
+    member: &MemberId,
+) -> Result<Option<Blob>> {
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    let group = chat.group_state.clone().ok_or_else(invalid)?;
+    let log = chat.log.clone().ok_or_else(invalid)?;
+    if !group.roles.contains_key(member) {
+        return Ok(None);
+    }
+    let (write, manage) = tokens(&group, member);
+    if !write && !manage {
+        return Ok(None);
+    }
+    let access = Access {
+        read: group.read.clone(),
+        write: write.then(|| log.write.clone()),
+        manage: manage.then(|| chat.manage.clone()).flatten(),
+    };
+    let plaintext = Zeroizing::new(serde_json::to_vec(&access)?);
+    let sealed =
+        chat_crypto::seal_to_member(conn, &gid, member, &plaintext)?;
+    // MLS carries the record, so the receiver knows its sender.
+    let payload = seal(
+        conn,
+        chat,
+        &App::Access {
+            version: 1,
+            to: member.clone(),
+            sealed: Blob::new(sealed)?,
+        },
+    )?;
+    Ok(Some(payload))
 }
 
 /// Joins a group from a welcome record of the reply log.
@@ -1067,6 +1110,22 @@ impl Client {
                 })
                 .cloned()
                 .collect();
+            // Members that lose a token in this change. A lost race must
+            // not give them the new tokens.
+            let exclude: Vec<MemberId> = current
+                .roles
+                .keys()
+                .filter(|member| {
+                    let (write, manage) = tokens(&current, member);
+                    let after = if next.roles.contains_key(*member) {
+                        tokens(&next, member)
+                    } else {
+                        (false, false)
+                    };
+                    (write && !after.0) || (manage && !after.1)
+                })
+                .cloned()
+                .collect();
             if loses {
                 let old_manage =
                     chat.manage.clone().ok_or(GroupProblem::NotAllowed)?;
@@ -1076,34 +1135,31 @@ impl Client {
                     old_manage,
                 });
             }
+            // The commit holds no token, so it is made now and saved with
+            // the rotation; a stop between the steps loses nothing.
             let plan =
                 Plan { adds: Vec::new(), removes, state: Some(next) };
-            // The commit is made after the rotation; until then the plan
-            // waits here.
-            let saved = (plan, gains);
-            state.save(conn)?;
-            Ok((loses, saved))
-        })?;
-        let (loses, (plan, gains)) = rotated;
-        if loses {
-            self.rotate(id, false)?;
-        }
-        self.vault.transaction(|conn| {
-            let mut state = State::load(conn)?;
-            let index = group_chat(&state, id)?;
-            let chat = &mut state.chats[index];
             start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
             if let Some(pending) = chat.pending_commit.as_mut() {
                 pending.rotated = loses;
                 pending.access = gains;
+                pending.exclude = exclude;
             }
-            state.save(conn)
-        })
+            state.save(conn)?;
+            Ok(loses)
+        })?;
+        if rotated {
+            self.rotate(id)?;
+        }
+        Ok(())
     }
 
-    /// Sets the saved new tokens on the service. After a stop, `resume`
-    /// also sends the new tokens to each member that needs them.
-    fn rotate(&mut self, id: &str, resume: bool) -> Result<()> {
+    /// Sets the saved new tokens on the service. A rotation with no commit
+    /// also sends the new tokens to each member that needs them. When the
+    /// service refuses both the old and the new manage token, another
+    /// manager rotated first: this change is dropped, and the tokens come
+    /// in an access record.
+    pub(super) fn rotate(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;
         let chat = &state.chats[index];
@@ -1121,8 +1177,33 @@ impl Client {
         };
         // A lost reply leaves the service with the new tokens, which the
         // second request proves.
-        if self.mailbox.request(operation(&rotation.old_manage)).is_err() {
-            self.mailbox.request(operation(&rotation.manage))?;
+        let first = self.mailbox.request(operation(&rotation.old_manage));
+        if let Err(first) = first {
+            let second = self.mailbox.request(operation(&rotation.manage));
+            if let Err(second) = second {
+                let refused = first.is::<ServiceError>()
+                    && second.is::<ServiceError>();
+                if !refused {
+                    return Err(second);
+                }
+                return self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    let chat = &mut state.chats[index];
+                    chat.rotation = None;
+                    if chat
+                        .pending_commit
+                        .as_ref()
+                        .is_some_and(|p| p.rotated)
+                    {
+                        let gid =
+                            chat.group.clone().ok_or_else(invalid)?;
+                        chat_crypto::clear_pending(conn, &gid)?;
+                        chat.pending_commit = None;
+                        chat.problem = Some(Problem::Changed);
+                    }
+                    state.save(conn)
+                });
+            }
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -1132,8 +1213,8 @@ impl Client {
             }
             chat.manage = Some(rotation.manage.clone());
             chat.rotation = None;
-            if resume {
-                queue_access(conn, &mut state, index, None)?;
+            if !chat.pending_commit.as_ref().is_some_and(|p| p.rotated) {
+                queue_access(conn, &mut state, index, None, &[])?;
             }
             state.save(conn)
         })
@@ -1167,6 +1248,7 @@ impl Client {
                     close: Vec::new(),
                     user: false,
                     rotated: false,
+                    exclude: Vec::new(),
                 });
             }
             state.save(conn)

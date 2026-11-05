@@ -211,6 +211,13 @@ pub(crate) fn merge_pending(conn: &Connection, gid: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Drops the own pending commit, so that the group stays in its epoch.
+pub(crate) fn clear_pending(conn: &Connection, gid: &[u8]) -> Result<()> {
+    let provider = Provider::new(conn);
+    load(conn, gid)?.clear_pending_commit(provider.storage())?;
+    Ok(())
+}
+
 /// The group state of a stored group.
 pub(crate) fn state(conn: &Connection, gid: &[u8]) -> Result<GroupState> {
     GroupState::from_group(&load(conn, gid)?)

@@ -43,6 +43,10 @@ pub enum Fault {
     Unavailable,
     /// Each append after the first stored one gets `unauthorized`.
     RejectPlainAppends,
+    /// The server changes the tokens, and the client sees an error.
+    LoseRotateReply,
+    /// Each fetch gets `unavailable`.
+    FetchUnavailable,
 }
 
 #[derive(Clone)]
@@ -52,6 +56,8 @@ pub struct Shared {
     pub appends: Arc<Mutex<Vec<Operation>>>,
     /// Appends that the service refused as unauthorized.
     pub refused: Arc<Mutex<usize>>,
+    /// Token rotations that the service accepted.
+    pub rotations: Arc<Mutex<usize>>,
 }
 
 pub struct Direct(pub Shared);
@@ -59,11 +65,15 @@ pub struct Direct(pub Shared);
 impl Direct {
     fn call(&self, operation: Operation) -> Result<Reply> {
         let append = matches!(operation, Operation::Append { .. });
+        let rotate = matches!(operation, Operation::RotateTokens { .. });
         let response = self.0.service.lock().unwrap().handle(Request {
             version: 2,
             request_id: 1,
             operation,
         });
+        if rotate && matches!(response.outcome, Outcome::Ok(_)) {
+            *self.0.rotations.lock().unwrap() += 1;
+        }
         if append
             && matches!(
                 response.outcome,
@@ -101,6 +111,17 @@ impl Mailbox for Direct {
                 return Err(anyhow!("connection lost"));
             }
         }
+        if fault == Fault::LoseRotateReply
+            && matches!(operation, Operation::RotateTokens { .. })
+        {
+            let _ = self.call(operation);
+            return Err(anyhow!("connection lost"));
+        }
+        if fault == Fault::FetchUnavailable
+            && matches!(operation, Operation::Fetch { .. })
+        {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
         if fault == Fault::DoubleJoin
             && matches!(operation, Operation::PostJoin { .. })
         {
@@ -131,6 +152,7 @@ impl Fixture {
                 fault: Arc::new(Mutex::new(Fault::None)),
                 appends: Arc::new(Mutex::new(Vec::new())),
                 refused: Arc::new(Mutex::new(0)),
+                rotations: Arc::new(Mutex::new(0)),
             },
             enrollment,
         })
@@ -138,6 +160,11 @@ impl Fixture {
 
     pub fn fault(&self, fault: Fault) {
         *self.shared.fault.lock().unwrap() = fault;
+    }
+
+    #[allow(dead_code)]
+    pub fn rotations(&self) -> usize {
+        *self.shared.rotations.lock().unwrap()
     }
 
     #[allow(dead_code)]

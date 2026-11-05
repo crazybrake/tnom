@@ -54,7 +54,7 @@ impl std::fmt::Display for RuleBroken {
 
 impl std::error::Error for RuleBroken {}
 
-// The client reads the merged state from MLS; the tests read these.
+// The client reads the merged state from MLS and only `leaving` here.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct CommitInfo {
     pub committer: MemberId,

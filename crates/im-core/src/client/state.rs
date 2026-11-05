@@ -67,6 +67,9 @@ pub(super) struct PendingCommit {
     /// them gets an access record.
     #[serde(default)]
     pub rotated: bool,
+    /// Members that lose a token in this change.
+    #[serde(default)]
+    pub exclude: Vec<MemberId>,
 }
 
 /// New write and manage tokens, saved before the service changes them,
@@ -181,10 +184,15 @@ fn yes() -> bool {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Purpose {
-    Text { message: String },
+    Text {
+        message: String,
+    },
     Receipt,
     Welcome,
-    Access,
+    /// An access record for one member, sealed when it is sent.
+    Access {
+        to: MemberId,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -480,6 +480,8 @@ loss or duplicate display.
 3. which metadata is exposed by queue access and group fan-out, given the
    accepted shared-queue correlation? is public server access anonymous,
    invite-only, or rate-limited by bearer capabilities?
+   a candidate answer, anonymous one-time tokens, is in the
+   [backlog](docs/backlog.md).
 4. what is the credential model for MLS group membership, and how do
    participants authenticate newly published KeyPackages?
 5. what is the exact ordering/concurrency strategy for MLS commits and

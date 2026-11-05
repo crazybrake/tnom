@@ -1,0 +1,63 @@
+# backlog
+
+## status
+
+tasks that have no plan yet. each task gets a spec and a plan before work
+starts. the order is not a priority.
+
+## anonymous tokens for server access
+
+### problem
+
+a client needs the enrollment secret of the server to create a log. the
+secret is one for all clients, so an operator must give it to each person
+through a trusted channel. a leaked secret lets anyone create logs until
+the operator rotates it, and then each client needs the new secret.
+
+a personal code for each person, given at the first registration, would
+fix this, but the client would show it at each new log. then the server
+can link all chats of one person, which breaks the separate identity of
+each chat ([ADR 0004](adr/0004-identity-and-log-for-each-chat.md)).
+
+### idea
+
+use anonymous one-time tokens with blind signatures, in the style of
+Privacy Pass:
+
+1. a person registers once: by an invitation of the operator, or openly
+   with a limit for each address or a proof of work.
+2. the client gets a batch of tokens that it blinds before the server
+   signs them.
+3. each new log uses one token. the server checks its own signature and
+   that the token is not used, but it cannot link the token to the
+   registration.
+
+### results
+
+- access for each person, which the operator can stop for new tokens.
+- no shared secret to give out or to rotate.
+- a leaked token costs one log.
+- the server still cannot link the chats of one person.
+
+### open points
+
+- which blind signature scheme (for example RSA blind signatures, RFC
+  9474, or a VOPRF, RFC 9497) and which Rust crate.
+- how many tokens in a batch, how a client gets more, and how the server
+  stores used tokens.
+- how an operator invites a person, and how an open server limits
+  registrations.
+- how the change replaces `/enroll` and `imd --rotate-enrollment`.
+
+## links and references
+
+- [project](../PROJECT.md), open question 3
+- [threat model](threat-model.md)
+- [protocol](protocol.md)
+- [RFC 9474: RSA blind signatures][rfc9474]
+- [RFC 9497: oblivious pseudorandom functions][rfc9497]
+- [RFC 9578: Privacy Pass issuance protocols][rfc9578]
+
+[rfc9474]: https://www.rfc-editor.org/rfc/rfc9474
+[rfc9497]: https://www.rfc-editor.org/rfc/rfc9497
+[rfc9578]: https://www.rfc-editor.org/rfc/rfc9578

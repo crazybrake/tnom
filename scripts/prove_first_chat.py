@@ -269,6 +269,12 @@ GUTTER = 18
 PEER_ROW = re.compile(r"^(?:\d\d:\d\d| {5}) peer ")
 YOU_ROW = re.compile(r"^(?:\d\d:\d\d| {5}) you  ")
 MARKS = {"queued": "·", "server accepted": "✓", "peer received": "✓✓"}
+SYMBOL_PAIRS = re.findall(
+    r'\("([^"]+)", "([a-z]+)"\)',
+    (ROOT / "crates/im-core/src/identity/symbols.rs").read_text("utf-8"))
+SYMBOL_WORDS = {word for _, word in SYMBOL_PAIRS}
+NAME_ROW = re.compile(r"\s*\d\d:\d\d\s+([a-z]+-[a-z]+)\b")
+REQUEST_ROW = re.compile(r"\d+\s+([a-z]+-[a-z]+)$")
 CTRL_C = "\x03"
 CTRL_F = "\x06"
 CTRL_J = "\n"
@@ -524,9 +530,9 @@ class Proof:
         return [row for row in self.panel_rows(actor)
                 if re.fullmatch(r"[A-Za-z0-9_:-]+", row)]
 
-    def invitation(self):
+    def invitation(self, command="/contact"):
         actor = self.alice
-        self.send(actor, "/contact\r")
+        self.send(actor, command + "\r")
         self.wait("invitation_view", lambda: "y copy" in actor.text())
         self.wait("invitation_painted", lambda: (
             self.code_rows(actor) and actor.painted()))
@@ -550,6 +556,12 @@ class Proof:
         self.wait("identity_code_view", lambda: "Verify identity"
                   in actor.text())
         self.wait("identity_code_painted", actor.painted)
+        # The panel starts with emoji; h twice shows the hexadecimal code.
+        for _ in range(2):
+            previous = list(actor.screen.display)
+            self.send(actor, "h")
+            self.wait("verification_view_changed", lambda: (
+                actor.screen.display != previous and actor.painted()))
         code = " ".join(self.panel_rows(actor))
         result = "".join(re.findall(r"\b[0-9a-f]{4}\b", code))
         self.require("full_real_identity_code", len(result) == 64)
@@ -962,6 +974,164 @@ class Proof:
             line.startswith("─") and " new " in line
             for line in bob.screen.display))
 
+    def top(self, actor):
+        return actor.screen.display[0]
+
+    def sender_of(self, actor, marker):
+        for line in self.feed_region(actor):
+            if marker in line:
+                found = NAME_ROW.match(line)
+                if found:
+                    return found.group(1)
+        return None
+
+    def symbols_shown(self, actor):
+        text = "\n".join(self.panel_rows(actor))
+        emoji = sum(text.count(e) for e, _ in SYMBOL_PAIRS)
+        words = sum(1 for word in re.findall(r"[a-z]+", text)
+                    if word in SYMBOL_WORDS)
+        hexes = re.findall(r"\b[0-9a-f]{4}\b", text)
+        return emoji, words, len(hexes) * 4
+
+    def close_panel(self, actor, title):
+        # Esc and then at once a slash would arrive as Alt-/.
+        self.send(actor, ESC)
+        self.wait("panel_closed", lambda: title not in actor.text())
+
+    def join_group(self, actor, code):
+        self.send(actor, "/join " + code + "\r")
+        try:
+            self.wait(actor.name + "_join_sent", lambda: (
+                "Invitation accepted" in actor.text()), seconds=20)
+        except Failed:
+            for line in actor.screen.display[-3:]:
+                print("INFO screen " + line.strip()[:120], flush=True)
+            raise
+
+    def approve_all(self, alice, count):
+        for left in range(count - 1, -1, -1):
+            self.send(alice, "/approve 1\r")
+            if left:
+                self.wait("request_approved", lambda: (
+                    str(left) + " requests" in self.top(alice)))
+            else:
+                self.wait("last_request_approved", lambda: (
+                    "requests" not in self.top(alice)))
+
+    def group_proof(self):
+        alice = self.alice
+        title = self.secret("team")[:40]
+        people = {}
+        for name in ("gbob", "gcarol", "gdave"):
+            self.passwords[name] = self.secret("pw")
+            people[name] = self.start_client(name, True)
+        bob, carol, dave = people["gbob"], people["gcarol"], people["gdave"]
+        self.send(alice, "/group " + title + "\r")
+        self.wait("group_created", lambda: (
+            title in self.top(alice) and "1 members" in self.top(alice)))
+        code = self.invitation("/link approve")
+        self.close_panel(alice, "y copy")
+        # One join at a time, so that the request list keeps this order.
+        for count, actor in enumerate((bob, carol, dave), start=1):
+            self.join_group(actor, code)
+            self.wait("request_seen", lambda: (
+                self.request_count(alice) >= count))
+        self.wait("three_requests", lambda: (
+            "3 requests" in self.top(alice)))
+        self.send(alice, "/requests\r")
+        self.wait("requests_panel", lambda: "Join requests" in alice.text())
+        names = [match.group(1) for match in (
+            REQUEST_ROW.match(row) for row in self.panel_rows(alice))
+            if match]
+        self.require("requests_listed_in_order", len(names) == 3)
+        self.markers.extend(name.encode() for name in names)
+        self.close_panel(alice, "Join requests")
+        bob_name, carol_name, dave_name = names
+        self.approve_all(alice, 3)
+        self.wait("group_link_with_approval", lambda: all(
+            title in self.top(actor) and "4 members" in self.top(actor)
+            for actor in (alice, bob, carol, dave)))
+        self.pass_check("group_link_with_approval")
+
+        self.send(alice, "/role " + bob_name + " admin\r")
+        self.wait("group_role_change", lambda: (
+            "· admin" in self.top(bob)))
+        self.pass_check("group_role_change")
+
+        self.send(bob, "/members\r")
+        self.wait("members_panel", lambda: "Members" in bob.text()
+                  and "you" in bob.text())
+        other = next(row.split()[0] for row in self.panel_rows(bob)
+                     if row and "you" not in row and "-" in row.split()[0])
+        self.close_panel(bob, "Members")
+        self.send(bob, "/verify " + other + "\r")
+        self.wait("member_code_view", lambda: "Verify identity"
+                  in bob.text())
+        self.wait("member_code_painted", bob.painted)
+        seen = [self.symbols_shown(bob)]
+        for _ in range(2):
+            previous = list(bob.screen.display)
+            self.send(bob, "h")
+            self.wait("member_view_changed", lambda: (
+                bob.screen.display != previous and bob.painted()))
+            seen.append(self.symbols_shown(bob))
+        self.require("verification_views_cycle", (
+            seen[0][0] == 22 and seen[1][0] == 0 and seen[1][1] >= 22
+            and seen[2][2] == 64))
+        self.close_panel(bob, "Verify identity")
+
+        hello = self.secret("carol-hi")
+        self.send(carol, hello + "\r")
+        self.wait("carol_text_reaches_bob", lambda: hello in bob.text())
+        bob_carol = self.sender_of(bob, hello)
+        self.require("group_rows_name_the_sender", bob_carol is not None)
+        self.markers.append(bob_carol.encode())
+        self.send(bob, "/remove " + bob_carol + "\r")
+        self.wait("carol_removed", lambda: (
+            "setup expired" in self.top(carol)
+            and "3 members" in self.top(alice)
+            and "3 members" in self.top(bob)))
+        late = self.secret("carol-late")
+        self.send(carol, late + "\r")
+        after = self.secret("after-removal")
+        self.send(alice, after + "\r")
+        self.wait("text_after_removal", lambda: after in bob.text())
+        self.settle(2.0)
+        self.require("group_removal_locks_out", (
+            late not in alice.text() and late not in bob.text()
+            and after not in carol.text()))
+
+        self.send(alice, "/role " + dave_name + " reader\r")
+        self.wait("dave_is_reader", lambda: "read only" in dave.text()
+                  and "· reader" in self.top(dave))
+        quiet = self.secret("dave-quiet")
+        self.send(dave, quiet + "\r")
+        self.wait("reader_send_refused", lambda: (
+            "You do not have this right" in dave.text()))
+        later = self.secret("bob-later")
+        self.send(bob, later + "\r")
+        self.wait("reader_still_reads", lambda: later in dave.text())
+        self.require("group_reader_cannot_send", (
+            quiet not in alice.text() and quiet not in bob.text()))
+
+        self.send(alice, "/role " + bob_name + " owner\r")
+        self.wait("owner_moved", lambda: "· owner" in self.top(bob)
+                  and "· admin" in self.top(alice))
+        self.send(alice, "/leave\r")
+        self.wait("group_owner_transfer_and_leave", lambda: (
+            title not in self.top(alice)
+            and "2 members" in self.top(bob)
+            and "2 members" in self.top(dave)))
+        self.pass_check("group_owner_transfer_and_leave")
+        self.markers.append(title.encode())
+        for actor in (bob, carol, dave):
+            self.quit_client(actor)
+        self.scan("group_data_absent_from_disk")
+
+    def request_count(self, actor):
+        found = re.search(r"(\d+) requests", self.top(actor))
+        return int(found.group(1)) if found else 0
+
     def scan(self, name):
         roots = [self.directory, *self.args.scan_dir]
         count = 0
@@ -1059,6 +1229,7 @@ class Proof:
         self.wait("alice_draft_cleared", lambda: self.draft
                   not in self.alice.text())
         self.history_proof()
+        self.group_proof()
         self.quit_client(self.alice)
         self.stop(self.server)
         self.client_logs()
@@ -1112,6 +1283,11 @@ def main():
                       + str(proof.checks), flush=True)
             finally:
                 proof.cleanup()
+                keep = os.environ.get("IM_PROOF_KEEP_LOGS")
+                if keep:
+                    import shutil
+
+                    shutil.copytree(proof.logs, keep, dirs_exist_ok=True)
                 proof.scan("cleanup_plaintext_markers_absent")
     except Failed as failure:
         print("FAIL " + str(failure), flush=True)

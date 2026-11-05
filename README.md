@@ -163,10 +163,14 @@ terminal. public output contains `Pin:` and `Listening:`. give the
 endpoint, pin, and enrollment value to each client operator through a
 trusted channel.
 
-restart with no `--setup`. using `--setup` again rotates the enrollment
-secret: existing chats go on, but clients cannot create new chats until
-each runs `/enroll` with the new secret. the pin is the SHA-256 hash of
-the server certificate in DER form, and it stays the same across restart.
+restart with no options. the server keeps the enrollment secret in its
+encrypted profile: `imd --show-enrollment` shows it again on the
+terminal, and `--setup` on an existing profile shows it and keeps it.
+only `imd --rotate-enrollment` makes a new secret, for example after a
+leak. existing chats go on, but each client must then run `/enroll` with
+the new secret before it can create a chat. the pin is the SHA-256 hash
+of the server certificate in DER form, and it stays the same across
+restart.
 
 ### start a client
 
@@ -292,7 +296,9 @@ removes the box characters and line breaks from such a selection.
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |
 | `-l`, `--listen HOST:PORT` | `imd` | select the listen address |
-| `--setup` | `imd` | create or rotate the enrollment secret |
+| `--setup` | `imd` | create the profile, or show the enrollment secret |
+| `--show-enrollment` | `imd` | show the enrollment secret and exit |
+| `--rotate-enrollment` | `imd` | make a new enrollment secret |
 | `--check` | `imd` | validate the setup and exit |
 | `--print-pin` | `imd` | print the TLS pin and exit |
 | `--debug` | `im` | enable the `/debug` panel |

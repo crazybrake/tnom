@@ -6,7 +6,9 @@ use im_cli::{
 };
 use im_core::brand;
 use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
-use im_core::vault::{harden_process, random_bytes, record_put, Vault};
+use im_core::vault::{
+    harden_process, random_bytes, record_get, record_put, Vault,
+};
 use im_server::QueueService;
 use im_wire::{read_frame, write_frame, Fixed, Request, Token};
 use serde::{Deserialize, Serialize};
@@ -51,9 +53,19 @@ struct Cli {
         value_name = "HOST:PORT"
     )]
     listen: String,
-    /// Create the profile, or rotate the enrollment secret
+    /// Create the profile; on an existing profile, show the enrollment
+    /// secret and keep it
     #[arg(long, conflicts_with_all = ["check", "print_pin"])]
     setup: bool,
+    /// Make a new enrollment secret. Each client then runs /enroll
+    #[arg(
+        long,
+        conflicts_with_all = ["check", "print_pin", "show_enrollment"]
+    )]
+    rotate_enrollment: bool,
+    /// Show the enrollment secret on the terminal and exit
+    #[arg(long, conflicts_with_all = ["check", "print_pin", "setup"])]
+    show_enrollment: bool,
     /// Validate the setup and exit
     #[arg(long, conflicts_with = "print_pin")]
     check: bool,
@@ -113,6 +125,43 @@ fn reserve_connection(
             Err(actual) => count = actual,
         }
     }
+}
+
+/// The enrollment secret, kept in the encrypted server profile, so that an
+/// operator can show it again and need not rotate it.
+const ENROLLMENT_SECRET: &str = "server-enrollment-secret";
+
+fn stored_enrollment(vault: &mut Vault) -> Result<Option<Token>> {
+    vault.transaction(|conn| record_get(conn, ENROLLMENT_SECRET))
+}
+
+/// Shows the secret on the controlling terminal only, so that it never
+/// goes to standard output or a log.
+fn show_secret(enrollment: &Token) -> Result<()> {
+    let mut terminal = OpenOptions::new().write(true).open("/dev/tty")?;
+    let encoded = Zeroizing::new(enrollment.encode());
+    writeln!(terminal, "Enrollment: {}", encoded.as_str())?;
+    terminal.flush()?;
+    Ok(())
+}
+
+/// The secret to set on the service and the secret to show. `--setup`
+/// on a new profile and `--rotate-enrollment` make a new one; `--setup`
+/// on an existing profile shows the stored one and changes nothing.
+fn enrollment_plan(
+    vault: &mut Vault,
+    cli: &Cli,
+) -> Result<(Option<Token>, Option<Token>)> {
+    let stored = stored_enrollment(vault)?;
+    let new = cli.rotate_enrollment || (cli.setup && stored.is_none());
+    if new {
+        let token: Token = Fixed(random_bytes()?);
+        vault.transaction(|conn| {
+            record_put(conn, ENROLLMENT_SECRET, &token)
+        })?;
+        return Ok((Some(token.clone()), Some(token)));
+    }
+    Ok((None, if cli.setup { stored } else { None }))
 }
 
 fn tls_record(vault: &mut Vault, setup: bool) -> Result<TlsRecord> {
@@ -272,7 +321,7 @@ fn fail(exit: Exit, text: &str) -> Exit {
 
 fn serve(
     cli: &Cli,
-    vault: Vault,
+    mut vault: Vault,
     tls: &mut TlsRecord,
     logs: &LogGuard,
 ) -> Result<Exit> {
@@ -281,21 +330,16 @@ fn serve(
         tls.certificate.clone(),
         std::mem::take(&mut tls.private_key),
     )?;
-    let enrollment: Option<Token> =
-        if cli.setup { Some(Fixed(random_bytes()?)) } else { None };
-    let service = QueueService::new(vault, enrollment.clone())?;
+    let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
+    let service = QueueService::new(vault, enrollment)?;
     let Ok(listener) = TcpListener::bind(&cli.listen) else {
         return Ok(fail(
             Exit::Unavailable,
             "The listen address could not open",
         ));
     };
-    if let Some(enrollment) = enrollment {
-        let mut terminal =
-            OpenOptions::new().write(true).open("/dev/tty")?;
-        let encoded = Zeroizing::new(enrollment.encode());
-        writeln!(terminal, "Enrollment: {}", encoded.as_str())?;
-        terminal.flush()?;
+    if let Some(enrollment) = &shown {
+        show_secret(enrollment)?;
     }
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);
@@ -333,7 +377,7 @@ fn run() -> Exit {
     let Ok(exists) = profile.try_exists() else {
         return fail(Exit::NoPermission, "The profile cannot be read");
     };
-    if !exists && !cli.setup {
+    if !exists && !cli.setup && !cli.rotate_enrollment {
         return fail(Exit::Config, &SetupRequired.to_string());
     }
     let secret = match password(&cli.common) {
@@ -355,7 +399,22 @@ fn run() -> Exit {
     let Ok(mut vault) = vault else {
         return fail(Exit::NoPermission, "The profile could not open");
     };
-    let mut tls = match tls_record(&mut vault, cli.setup) {
+    if cli.show_enrollment {
+        return match stored_enrollment(&mut vault) {
+            Ok(Some(token)) if show_secret(&token).is_ok() => Exit::Ok,
+            Ok(Some(_)) => {
+                fail(Exit::Unavailable, "No terminal to show it")
+            }
+            Ok(None) => fail(
+                Exit::Config,
+                "This profile keeps no enrollment secret; \
+                 use --rotate-enrollment",
+            ),
+            Err(_) => fail(Exit::Internal, "Server failed"),
+        };
+    }
+    let creates = cli.setup || cli.rotate_enrollment;
+    let mut tls = match tls_record(&mut vault, creates) {
         Ok(record) => record,
         Err(error) if error.is::<SetupRequired>() => {
             return fail(Exit::Config, &SetupRequired.to_string());

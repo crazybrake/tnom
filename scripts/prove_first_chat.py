@@ -510,6 +510,58 @@ class Proof:
         actor.close()
         self.actors.remove(actor)
 
+    def server_secret(self, flag, name):
+        # Runs imd once with a flag that shows the enrollment secret.
+        actor = self.spawn(name, self.args.bin_dir / "imd",
+                           ["--profile", self.directory / "server",
+                            "--listen", self.endpoint, flag])
+        self.masked(actor, "Password:", self.passwords["server"])
+        self.wait(name + "_secret", lambda: re.search(
+            r"Enrollment: [A-Za-z0-9_-]{43}", actor.text()) is not None)
+        found = re.search(r"Enrollment: ([A-Za-z0-9_-]{43})",
+                          actor.text()).group(1)
+        if flag == "--show-enrollment":
+            self.wait(name + "_exit", lambda: actor.poll() is not None)
+            actor.close()
+            self.actors.remove(actor)
+        else:
+            self.wait(name + "_listening", lambda: "Listening:"
+                      in actor.text())
+            self.stop(actor)
+        return found
+
+    def enrollment_is_kept(self):
+        shown = self.server_secret("--show-enrollment", "show")
+        self.require("show_enrollment_prints_the_secret",
+                     shown == self.enrollment)
+        again = self.server_secret("--setup", "setup_again")
+        self.require("setup_again_keeps_the_secret",
+                     again == self.enrollment)
+
+    def enroll_after_rotation(self):
+        self.quit_client(self.alice)
+        self.stop(self.server)
+        fresh = self.server_secret("--rotate-enrollment", "rotate")
+        self.markers.append(fresh.encode("ascii"))
+        self.require("rotation_makes_a_new_secret",
+                     fresh != self.enrollment)
+        self.start_server(False)
+        self.alice = alice = self.start_client("alice", False)
+        self.send(alice, "/group refused\r")
+        self.wait("old_secret_refused", lambda: "run /enroll"
+                  in alice.text())
+        self.send(alice, "/enroll\r")
+        self.masked(alice, "Enrollment:", fresh)
+        self.wait("enroll_saved", lambda: "Enrollment secret updated"
+                  in alice.text())
+        self.require("enroll_secret_not_echoed", fresh not in alice.tail)
+        title = self.secret("after-enroll")[:40]
+        self.send(alice, "/group " + title + "\r")
+        self.wait("enroll_lets_the_client_create", lambda: title
+                  in self.top(alice))
+        self.pass_check("enroll_lets_the_client_create")
+        self.markers.append(title.encode())
+
     def imd_ctrl_c_restores_terminal(self):
         # Ctrl-C at the password prompt must not leave the terminal with
         # no signals, or the next program there cannot be stopped.
@@ -1214,6 +1266,7 @@ class Proof:
         self.quit_client(self.bob)
         self.stop(self.server)
         self.scan("plaintext_absent_after_normal_client_exit")
+        self.enrollment_is_kept()
         self.start_server(False)
         self.alice = self.reopen_chat("alice")
         self.bob = self.reopen_chat("bob")
@@ -1249,6 +1302,7 @@ class Proof:
                   not in self.alice.text())
         self.history_proof()
         self.group_proof()
+        self.enroll_after_rotation()
         self.quit_client(self.alice)
         self.stop(self.server)
         self.client_logs()

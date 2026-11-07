@@ -348,6 +348,81 @@ message text, names, or codes.
 the first plan covers phases 1 to 3. the second plan covers phases 4 to
 6, after the owner checks the first.
 
+## spike results
+
+the spike ran on 2026-11-07 on macOS with Xcode 27.2, the Metal
+Toolchain, and rustc 1.99.1. the code was thrown away.
+
+| item | result | decision |
+| --- | --- | --- |
+| crate pair | `gpui 0.2.2` does not fit `gpui-component` | `gpui-pre` pair |
+| build | builds and starts, needs Metal Toolchain | note in build docs |
+| 10000 rows | starts. smoothness and IME not checked | needs owner |
+| test support | `TestAppContext` runs from crates.io | use it for views |
+| Keychain A | `-34018` with ad-hoc signature | not used |
+| Keychain B | write and read give `0` | use plan B |
+
+notes for the table:
+
+- crate pair: `gpui-component` 0.6.6 to 0.9.0 depend on `gpui-pre`, not
+  on `gpui`. only `gpui-component` 0.5.0 and older use `gpui 0.2.2`. the
+  decision is `gpui-pre =0.3.11`, `gpui-component =0.9.0`, and
+  `gpui-pre-platform =0.3.11`.
+- build: the Metal Toolchain comes with
+  `xcodebuild -downloadComponent MetalToolchain`.
+- 10000 rows: the window has a virtual list of 10000 rows of 1 to 5
+  lines and a text input. frame drops, 120 Hz scroll, and IME (Russian
+  layout, emoji picker) need the owner.
+- test support: `gpui-pre` with feature `test-support` builds. a
+  `#[gpui::test]` with `TestAppContext` passes. view models stay pure
+  Rust, and a view test can use `TestAppContext`.
+- Keychain A: `SecItemAdd` with `biometryCurrentSet` gives `-34018`
+  (errSecMissingEntitlement), in the data protection keychain and in the
+  file keychain. a Personal Team signature is not tried and needs the
+  owner.
+- Keychain B: a read from another program waits for a Keychain access
+  prompt. `LAContext::evaluatePolicy` returned `-4` (system cancel) at
+  once, because the spike had no window session. the Touch ID check must
+  run in the GUI app. the prompt text needs the owner.
+
+the GPUI names that compiled. the dependency lines are:
+
+```toml
+gpui = { package = "gpui-pre", version = "=0.3.11" }
+gpui-component = "=0.9.0"
+gpui-pre-platform = "=0.3.11"
+```
+
+with `gpui-pre` renamed to `gpui`, the code imports `gpui::*`. the
+platform crate is used as `gpui_platform::application()`.
+
+- start: `let app = gpui_platform::application();`, then
+  `app.run(|cx: &mut App| { ... })`. `gpui_component::init(cx)` comes
+  first in the closure.
+- window: `cx.open_window(WindowOptions::default(), |window, cx| ...)`.
+  the closure returns `cx.new(|cx| Root::new(view, window, cx))`, with
+  `gpui_component::Root`. `cx.activate(true)` brings the app to the front.
+- virtual list: `gpui_component::v_virtual_list(view, "id", sizes, f)`.
+  `view` is `cx.entity()`. `sizes` is `Rc<Vec<Size<Pixels>>>`, one size
+  for each row. `f` takes `(&mut V, Range<usize>, &mut Window,
+  &mut Context<V>)` and returns `Vec<impl IntoElement>`. every row needs
+  its height in `sizes` first.
+- text input: `gpui_component::input::{Input, InputState}`.
+  `cx.new(|cx| InputState::new(window, cx))` makes the state, and
+  `Input::new(&state)` draws it. a multi-line field is `TextareaState` and
+  `Textarea` in the same module (not run).
+- timer task: `window.spawn(cx, async move |cx| loop {
+  cx.background_executor().timer(Duration::from_secs(1)).await;
+  let _ = entity.update(cx, |this, cx| { ...; cx.notify(); }); }).detach()`.
+- Dock reopen: `app.on_reopen(|cx| { ... })` on the value from
+  `gpui_platform::application()`, before `app.run`. it compiled. a click
+  on the Dock icon was not tested, because the spike had no screen.
+- tests: dev dependency `gpui-pre` with `features = ["test-support"]`.
+  `#[gpui::test] fn t(cx: &mut TestAppContext)`, with `use
+  gpui::{AppContext, TestAppContext}`. do not write `use gpui::*` in the
+  test module: the glob import makes `#[test]` resolve to `gpui::test`,
+  and the build stops with "recursion limit reached".
+
 ## links and references
 
 - [GPUI](https://www.gpui.rs/)

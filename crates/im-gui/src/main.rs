@@ -13,8 +13,8 @@ fn main() {
 mod mac {
     use clap::{Command, CommandFactory, Parser};
     use gpui::{
-        actions, App, AppContext, Bounds, KeyBinding, WindowBounds,
-        WindowOptions, px, size,
+        actions, px, size, App, AppContext, Bounds, Entity, Global,
+        KeyBinding, QuitMode, WindowBounds, WindowOptions,
     };
     use im_cli::{
         init_logs, parse_args, print_meta, CommonArgs, Exit, VERSION,
@@ -24,6 +24,8 @@ mod mac {
     use im_gui::{bridge::Bridge, views::Root};
     use std::ffi::OsString;
     use std::io::IsTerminal;
+
+    const PUMP: std::time::Duration = std::time::Duration::from_millis(16);
 
     actions!(im_gui, [Quit]);
 
@@ -96,34 +98,56 @@ mod mac {
         Exit::Ok
     }
 
+    // the bridge entity lives at app level, so a closed window does
+    // not stop the session; the Dock click opens a new window.
+    struct SharedBridge(Entity<Bridge>);
+    impl Global for SharedBridge {}
+
+    fn open_main_window(cx: &mut App) {
+        let bridge = cx.global::<SharedBridge>().0.clone();
+        let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("im".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, move |window, cx| {
+            let root = cx.new(|cx| Root::new(bridge, window, cx));
+            cx.new(|cx| gpui_component::Root::new(root, window, cx))
+        });
+        if opened.is_err() {
+            eprintln!("The window could not open");
+        }
+        cx.activate(true);
+    }
+
     fn start(bridge: Bridge) {
-        let app = gpui_platform::application();
-        app.on_reopen(|_cx| {});
+        let app = gpui_platform::application()
+            .with_quit_mode(QuitMode::Explicit);
+        app.on_reopen(|cx| {
+            if cx.windows().is_empty() {
+                open_main_window(cx);
+            }
+        });
         app.run(move |cx: &mut App| {
             gpui_component::init(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-            // closing the last window does not quit the app
-            let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("im".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            let mut bridge = Some(bridge);
-            let opened = cx.open_window(options, move |window, cx| {
-                let bridge = bridge.take().expect("window opens once");
-                let root = cx.new(|cx| Root::new(bridge, window, cx));
-                cx.new(|cx| gpui_component::Root::new(root, window, cx))
-            });
-            if opened.is_err() {
-                eprintln!("The window could not open");
-                cx.quit();
-            }
-            cx.activate(true);
+            let bridge = cx.new(|_| bridge);
+            cx.set_global(SharedBridge(bridge.clone()));
+            cx.spawn(async move |cx| loop {
+                cx.background_executor().timer(PUMP).await;
+                bridge.update(cx, |bridge, cx| {
+                    if bridge.pump() {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            open_main_window(cx);
         });
     }
 }

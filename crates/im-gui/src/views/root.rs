@@ -1,37 +1,27 @@
 use crate::bridge::Bridge;
 use gpui::{
-    div, Context, IntoElement, ParentElement, Render, Styled, Window,
+    div, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
 };
-use std::time::Duration;
-
-const PUMP: Duration = Duration::from_millis(16);
 
 /// The window content. For now it is empty; later tasks add screens.
+/// It shares the app-level bridge and redraws when the bridge notifies.
 pub struct Root {
-    bridge: Bridge,
+    bridge: Entity<Bridge>,
+    _observe: Subscription,
 }
 
 impl Root {
     pub fn new(
-        bridge: Bridge,
-        window: &mut Window,
+        bridge: Entity<Bridge>,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let entity = cx.entity();
-        window
-            .spawn(cx, async move |cx| loop {
-                cx.background_executor().timer(PUMP).await;
-                entity.update(cx, |this, cx| {
-                    if this.bridge.pump() {
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        Self { bridge }
+        let _observe = cx.observe(&bridge, |_, _, cx| cx.notify());
+        Self { bridge, _observe }
     }
 
-    pub fn bridge(&self) -> &Bridge {
+    pub fn bridge(&self) -> &Entity<Bridge> {
         &self.bridge
     }
 }
@@ -45,4 +35,3 @@ impl Render for Root {
         div().size_full().child("")
     }
 }
-

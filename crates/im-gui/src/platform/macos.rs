@@ -73,11 +73,12 @@ impl Platform for MacPlatform {
         profile: &Path,
     ) -> Result<Zeroizing<String>, KeychainError> {
         check_biometry()?;
-        let bytes = get_generic_password(SERVICE, &account(profile))
-            .map_err(|error| map_status(error.code()))?;
-        let bytes = Zeroizing::new(bytes);
-        String::from_utf8(bytes.to_vec())
-            .map(Zeroizing::new)
+        let bytes = Zeroizing::new(
+            get_generic_password(SERVICE, &account(profile))
+                .map_err(|error| map_status(error.code()))?,
+        );
+        std::str::from_utf8(&bytes)
+            .map(|text| Zeroizing::new(text.to_owned()))
             .map_err(|_| KeychainError::Failed)
     }
 

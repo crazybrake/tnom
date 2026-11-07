@@ -155,7 +155,7 @@ fn status_line(
     }
     let own = state.snapshot.own_label.clone();
     let hints = if width >= WIDE_STATUS {
-        format!("{own} · ^K chats · / commands")
+        format!("{own} · ^O chats · / commands")
     } else {
         format!("{own} · / commands")
     };

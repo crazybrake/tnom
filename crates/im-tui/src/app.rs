@@ -332,12 +332,15 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        // An open form takes the paste, also the /enroll form of an open
+        // client; the composer must not get a secret.
+        if let Some(form) = self.ui.form.as_mut() {
+            let clean = text.trim_end_matches(['\r', '\n']);
+            form.input.push_str(&im_app::text::clean_text(clean));
+            return;
+        }
         let state = &self.session.state;
         if !matches!(state.phase, Phase::Open) {
-            if let Some(form) = self.ui.form.as_mut() {
-                let clean = text.trim_end_matches(['\r', '\n']);
-                form.input.push_str(&im_app::text::clean_text(clean));
-            }
             return;
         }
         match state.panel {
@@ -647,5 +650,18 @@ mod tests {
         app.submit_composer();
         assert_eq!(app.ui.composer.text(), "mine");
         assert_eq!(app.session.state.draft("a"), "mine");
+    }
+
+    #[test]
+    fn a_paste_goes_to_the_enroll_form() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.perform(Action::ShowEnroll);
+        app.sync();
+        let secret = "A".repeat(43);
+        app.paste(&format!("{secret}\n"));
+        let form = app.ui.form.as_ref().expect("enroll form");
+        assert_eq!(form.input.as_str(), secret);
+        assert_eq!(app.ui.composer.text(), "mine");
     }
 }

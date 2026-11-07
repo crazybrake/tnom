@@ -1,0 +1,66 @@
+//! Chat values for the model tests.
+use im_app::state::AppState;
+use im_app::worker::Event;
+use im_core::client::{
+    ChatView, Delivery, MessageView, Setup, Snapshot, Verification,
+};
+use im_core::group::{GroupKind, Rights};
+use std::path::PathBuf;
+
+pub fn chat(id: &str, label: &str) -> ChatView {
+    ChatView {
+        id: id.into(),
+        label: label.into(),
+        setup: Setup::Ready,
+        verification: Verification::Verified,
+        verification_code: "1111".into(),
+        messages: Vec::new(),
+        draft: String::new(),
+        problem: None,
+        unread: 0,
+        first_unread: None,
+        kind: GroupKind::Direct,
+        members: Vec::new(),
+        title: String::new(),
+        role: None,
+        requests: Vec::new(),
+        invites: Vec::new(),
+        rights: Rights(0),
+        admin_rights: Rights(0),
+        history_differs: false,
+        own_name: None,
+    }
+}
+
+pub fn group(id: &str, label: &str, rights: u8) -> ChatView {
+    ChatView {
+        kind: GroupKind::Group,
+        rights: Rights(rights),
+        ..chat(id, label)
+    }
+}
+
+pub fn message(id: &str, text: &str, outgoing: bool) -> MessageView {
+    MessageView {
+        id: id.into(),
+        outgoing,
+        text: text.into(),
+        timestamp: 0,
+        delivery: Delivery::Queued,
+        sender: None,
+        sender_own_name: None,
+        sender_clash: false,
+        deleted: false,
+        can_delete: outgoing,
+    }
+}
+
+pub fn state(chats: Vec<ChatView>) -> AppState {
+    let mut state = AppState::new(false, PathBuf::from("/p"), false);
+    state.apply(Event::Ready(Snapshot {
+        chats,
+        own_label: String::new(),
+        server: String::new(),
+    }));
+    state
+}

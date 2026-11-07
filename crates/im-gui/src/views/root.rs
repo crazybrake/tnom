@@ -1,3 +1,4 @@
+use super::chat::ChatScreen;
 use super::onboarding::{self, Fields};
 use crate::bridge::Bridge;
 use crate::model::settings::GuiSettings;
@@ -43,6 +44,8 @@ pub struct Root {
     pub(crate) fields: Fields,
     failures: u32,
     phase: Seen,
+    /// The chat screen, made when the profile opens.
+    chats: Option<Entity<ChatScreen>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -97,6 +100,7 @@ impl Root {
             fields,
             failures,
             phase,
+            chats: None,
             _subscriptions: subscriptions,
         };
         root.run(step, cx);
@@ -262,14 +266,18 @@ impl Root {
 impl Render for Root {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let open = matches!(self.phase, Seen::Open);
         if !open || self.flow.shows() {
             return onboarding::render(self, cx);
         }
-        div().size_full().child("").into_any_element()
+        let bridge = self.bridge.clone();
+        let chats = self.chats.get_or_insert_with(|| {
+            cx.new(|cx| ChatScreen::new(bridge, window, cx))
+        });
+        div().size_full().child(chats.clone()).into_any_element()
     }
 }
 

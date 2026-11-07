@@ -19,7 +19,9 @@ mod mac {
     use im_cli::{
         init_logs, parse_args, print_meta, CommonArgs, Exit, VERSION,
     };
-    use im_core::paths::{client_profile, ensure_parent, Env, ProfileError};
+    use im_core::paths::{
+        client_profile, ensure_parent, Env, ProfileError,
+    };
     use im_core::{brand, vault::harden_process};
     use im_gui::platform::{macos::MacPlatform, Platform};
     use im_gui::{bridge::Bridge, views::Root};
@@ -64,7 +66,9 @@ mod mac {
         let profile = match client_profile(cli.profile.as_deref(), &env) {
             Ok(profile) => profile,
             Err(ProfileError::MissingHome) => {
-                eprintln!("HOME is not set; set HOME or use --profile PATH");
+                eprintln!(
+                    "HOME is not set; set HOME or use --profile PATH"
+                );
                 return Exit::Config;
             }
             Err(ProfileError::BadName) => {
@@ -73,14 +77,14 @@ mod mac {
             }
         };
         let stderr_free = !std::io::stderr().is_terminal();
-        let _logs = match init_logs(&cli.common, brand::LOG_ENV, stderr_free)
-        {
-            Ok(guard) => guard,
-            Err(exit) => {
-                eprintln!("The log file could not open");
-                return exit;
-            }
-        };
+        let _logs =
+            match init_logs(&cli.common, brand::LOG_ENV, stderr_free) {
+                Ok(guard) => guard,
+                Err(exit) => {
+                    eprintln!("The log file could not open");
+                    return exit;
+                }
+            };
         if harden_process().is_err() {
             eprintln!("Process protection could not start");
             return Exit::Internal;
@@ -138,6 +142,7 @@ mod mac {
         });
         app.run(move |cx: &mut App| {
             gpui_component::init(cx);
+            im_gui::views::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
             let bridge = cx.new(|_| bridge);

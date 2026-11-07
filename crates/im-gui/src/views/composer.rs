@@ -1,0 +1,309 @@
+//! The composer: Enter sends, Shift-Enter makes a new line, Up in an
+//! empty composer shows the last sent text. A pasted secret never goes
+//! into the field.
+use super::{perform, perform_quiet};
+use crate::bridge::Bridge;
+use crate::model::banners::{banners, Banner};
+use crate::model::composer::{Composer, PasteResult};
+use gpui::{
+    div, App, AppContext, ClipboardItem, Context, Entity,
+    InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{
+    Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
+};
+use gpui_component::ActiveTheme;
+use im_app::action::Action;
+use im_app::history::InputHistory;
+use im_app::state::AppState;
+use im_core::client::ChatId;
+use std::collections::HashMap;
+use zeroize::Zeroizing;
+
+pub struct ComposerView {
+    bridge: Entity<Bridge>,
+    pub(crate) input: Entity<TextareaState>,
+    pub(crate) model: Composer,
+    histories: HashMap<ChatId, InputHistory>,
+    chat: Option<ChatId>,
+    /// A pasted invitation code that waits for Accept or Cancel.
+    pub(crate) invitation: Option<Zeroizing<String>>,
+    read_only: bool,
+    /// The last error notice of the state, until the next edit.
+    notice: Option<String>,
+    seen_notice: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ComposerView {
+    pub fn new(
+        bridge: Entity<Bridge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder("Message")
+        });
+        let subscriptions = vec![
+            cx.observe_in(&bridge, window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, .. } => {
+                        this.enter(window, cx)
+                    }
+                    InputEvent::Change => this.changed(cx),
+                    _ => {}
+                },
+            ),
+        ];
+        let mut view = Self {
+            bridge,
+            input,
+            model: Composer::default(),
+            histories: HashMap::new(),
+            chat: None,
+            invitation: None,
+            read_only: false,
+            notice: None,
+            seen_notice: None,
+            _subscriptions: subscriptions,
+        };
+        view.sync(window, cx);
+        view
+    }
+
+    // A chat change gives the draft of the new chat, and a done send
+    // gives an empty text. Each chat has its own input history.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (update, active, read_only, notice) =
+            self.bridge.update(cx, |bridge, _| {
+                let state = &mut bridge.session.state;
+                let chat = state.active_chat();
+                let read_only = chat.is_some_and(|chat| {
+                    banners(chat).contains(&Banner::ReadOnly)
+                });
+                let notice = error_notice(state);
+                let active = state.active.clone();
+                (state.take_composer_update(), active, read_only, notice)
+            });
+        if active != self.chat {
+            let history = std::mem::take(&mut self.model.history);
+            if let Some(old) = self.chat.take() {
+                self.histories.insert(old, history);
+            }
+            if let Some(new) = &active {
+                let history = self.histories.remove(new);
+                self.model.history = history.unwrap_or_default();
+            }
+            self.chat = active;
+            self.model.refused = None;
+            self.invitation = None;
+        }
+        self.read_only = read_only;
+        if notice != self.seen_notice {
+            self.seen_notice = notice.clone();
+            self.notice = notice;
+        }
+        if let Some(text) = update {
+            self.show(text, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn show(
+        &mut self,
+        text: Zeroizing<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(text.as_str(), window, cx);
+        });
+        self.model.edited(text);
+    }
+
+    // The field text is plain memory in the toolkit; the model keeps a
+    // zeroized copy, and the state keeps it as the draft.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text();
+        let mut copy = Zeroizing::new(String::with_capacity(text.len()));
+        for chunk in text.chunks() {
+            copy.push_str(chunk);
+        }
+        self.model.edited(copy.clone());
+        self.notice = None;
+        perform_quiet(&self.bridge, Action::EditDraft(copy), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn enter(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        // an old notice must not look like the result of this send.
+        if let Some(action) = self.model.enter() {
+            self.bridge.update(cx, |bridge, _| {
+                bridge.session.state.notice = None;
+            });
+            perform(&self.bridge, action, cx);
+            let state = &self.bridge.read(cx).session.state;
+            self.notice = error_notice(state);
+        }
+        cx.notify();
+    }
+
+    // Up and Down walk the history only when the model allows it;
+    // else the field moves the cursor.
+    fn walk(
+        &mut self,
+        older: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let moved =
+            if older { self.model.up() } else { self.model.down() };
+        if !moved {
+            return;
+        }
+        cx.stop_propagation();
+        let text = self.model.text.clone();
+        self.input.update(cx, |input, cx| {
+            input.set_value(text.as_str(), window, cx);
+        });
+        perform_quiet(&self.bridge, Action::EditDraft(text), cx);
+        cx.notify();
+    }
+
+    /// True when the paste is done here and the field must not insert
+    /// the text.
+    fn pasted(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let consumed = match self.model.paste(text) {
+            PasteResult::Inserted => false,
+            PasteResult::Invitation(code) => {
+                self.invitation = Some(code);
+                true
+            }
+            PasteResult::ServerCode => true,
+        };
+        cx.notify();
+        consumed
+    }
+
+    fn accept(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(code) = self.invitation.take() {
+            if yes {
+                perform(&self.bridge, Action::Join(code), cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn error_notice(state: &AppState) -> Option<String> {
+    state
+        .notice
+        .as_ref()
+        .filter(|notice| notice.error)
+        .map(|notice| notice.text.clone())
+}
+
+fn paste_handler(
+    view: gpui::WeakEntity<ComposerView>,
+) -> impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static {
+    move |item, _, cx| {
+        let Some(text) = item.text() else {
+            return false;
+        };
+        let text = Zeroizing::new(text);
+        view.update(cx, |view, cx| view.pasted(&text, cx)).unwrap_or(false)
+    }
+}
+
+impl Render for ComposerView {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let border = theme.border;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .border_t_1()
+            .border_color(border);
+        if self.read_only {
+            return column.child(
+                div()
+                    .p_2()
+                    .text_color(muted)
+                    .child(Banner::ReadOnly.text()),
+            );
+        }
+        if self.invitation.is_some() {
+            column = column.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child("Accept the invitation?"))
+                    .child(
+                        Button::new("accept")
+                            .primary()
+                            .label("Accept")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.accept(true, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("cancel").label("Cancel").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.accept(false, cx)
+                            }),
+                        ),
+                    ),
+            );
+        }
+        let field = Textarea::new(&self.input)
+            .on_paste(paste_handler(cx.weak_entity()));
+        column = column.child(
+            div()
+                .capture_action(cx.listener(
+                    |this, _: &MoveUp, window, cx| {
+                        this.walk(true, window, cx)
+                    },
+                ))
+                .capture_action(cx.listener(
+                    |this, _: &MoveDown, window, cx| {
+                        this.walk(false, window, cx)
+                    },
+                ))
+                // the field passes a plain Enter on; it ends here, so
+                // that the key does not come back as a typed line break.
+                .on_action(|_: &Enter, _, _| {})
+                .child(field),
+        );
+        let refused = self.model.refused.map(str::to_owned);
+        if let Some(text) = refused.or_else(|| self.notice.clone()) {
+            column = column
+                .child(div().text_sm().text_color(danger).child(text));
+        }
+        column
+    }
+}

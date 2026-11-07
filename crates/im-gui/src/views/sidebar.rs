@@ -1,0 +1,178 @@
+//! The chat list: a search field and a virtual list of rows.
+use super::perform;
+use crate::bridge::Bridge;
+use crate::model::chats::{chat_rows, ChatRow, RowMark};
+use gpui::{
+    div, px, size, AnyElement, AppContext, Context, Entity, EventEmitter,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, Size,
+    StatefulInteractiveElement, Styled, Subscription, Window,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{
+    v_virtual_list, ActiveTheme, VirtualListScrollHandle,
+};
+use im_app::action::Action;
+use im_core::client::ChatId;
+use std::rc::Rc;
+
+const ROW_HEIGHT: f32 = 60.;
+
+/// A person opened a chat from the list.
+pub struct Selected;
+
+pub struct Sidebar {
+    bridge: Entity<Bridge>,
+    pub(crate) search: Entity<InputState>,
+    rows: Rc<Vec<ChatRow>>,
+    sizes: Rc<Vec<Size<Pixels>>>,
+    active: Option<ChatId>,
+    scroll: VirtualListScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<Selected> for Sidebar {}
+
+impl Sidebar {
+    pub fn new(
+        bridge: Entity<Bridge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let subscriptions = vec![
+            cx.observe(&bridge, |this, _, cx| this.refresh(cx)),
+            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+                match event {
+                    InputEvent::Change => this.refresh(cx),
+                    InputEvent::PressEnter { .. } => this.open_first(cx),
+                    _ => {}
+                }
+            }),
+        ];
+        let mut sidebar = Self {
+            bridge,
+            search,
+            rows: Rc::new(Vec::new()),
+            sizes: Rc::new(Vec::new()),
+            active: None,
+            scroll: VirtualListScrollHandle::new(),
+            _subscriptions: subscriptions,
+        };
+        sidebar.refresh(cx);
+        sidebar
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let filter = self.search.read(cx).value();
+        let state = &self.bridge.read(cx).session.state;
+        let rows = chat_rows(state, &filter);
+        self.active = state.active.clone();
+        if rows.len() != self.sizes.len() {
+            let row = size(px(1.), px(ROW_HEIGHT));
+            self.sizes = Rc::new(vec![row; rows.len()]);
+        }
+        self.rows = Rc::new(rows);
+        cx.notify();
+    }
+
+    fn open_first(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows.first() {
+            let id = row.id.clone();
+            self.select(id, cx);
+        }
+    }
+
+    pub(crate) fn select(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        perform(&self.bridge, Action::SelectChat(id), cx);
+        perform(&self.bridge, Action::MarkRead, cx);
+        cx.emit(Selected);
+    }
+
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let row = &self.rows[index];
+        let theme = cx.theme();
+        let active = self.active.as_ref() == Some(&row.id);
+        let background =
+            if active { theme.list_active } else { theme.sidebar };
+        let hover = theme.list_hover;
+        let mark = match row.mark {
+            RowMark::None => None,
+            RowMark::Unverified => Some(("!", theme.warning)),
+            RowMark::KeyChanged => Some(("✗", theme.danger)),
+            RowMark::New => Some(("•", theme.primary)),
+        };
+        let mut top = div().flex().items_center().gap_1().child(
+            div().flex_1().truncate().child(if row.group {
+                format!("# {}", row.title)
+            } else {
+                row.title.clone()
+            }),
+        );
+        if let Some((text, color)) = mark {
+            top = top.child(div().text_color(color).child(text));
+        }
+        if row.unread > 0 {
+            top = top.child(
+                div()
+                    .px_2()
+                    .rounded_full()
+                    .text_xs()
+                    .bg(theme.primary)
+                    .text_color(theme.primary_foreground)
+                    .child(row.unread.to_string()),
+            );
+        }
+        let id = row.id.clone();
+        div()
+            .id(index)
+            .h(px(ROW_HEIGHT))
+            .px_3()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .bg(background)
+            .hover(move |style| style.bg(hover))
+            .child(top)
+            .child(
+                div()
+                    .text_sm()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(row.preview.clone()),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select(id.clone(), cx)
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for Sidebar {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let list = v_virtual_list(
+            cx.entity(),
+            "chats",
+            self.sizes.clone(),
+            |this, range, _, cx| {
+                range.map(|index| this.row(index, cx)).collect()
+            },
+        )
+        .track_scroll(&self.scroll);
+        div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w(px(280.))
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.sidebar_border)
+            .child(div().p_2().child(Input::new(&self.search)))
+            .child(div().flex_1().child(list))
+    }
+}

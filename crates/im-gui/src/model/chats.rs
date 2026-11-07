@@ -1,0 +1,125 @@
+//! The rows of the chat list.
+use im_app::state::AppState;
+use im_app::text::clean_text;
+use im_core::client::{ChatId, ChatView, Verification};
+use im_core::group::GroupKind;
+
+const PREVIEW_CHARS: usize = 80;
+pub const DELETED: &str = "Message deleted";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowMark {
+    None,
+    Unverified,
+    KeyChanged,
+    New,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatRow {
+    pub id: ChatId,
+    pub title: String,
+    pub preview: String,
+    pub unread: usize,
+    pub mark: RowMark,
+    pub group: bool,
+}
+
+/// The rows in snapshot order. The filter ignores case.
+pub fn chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
+    let filter = filter.trim().to_lowercase();
+    state
+        .snapshot
+        .chats
+        .iter()
+        .filter(|chat| chat.label.to_lowercase().contains(&filter))
+        .map(|chat| ChatRow {
+            id: chat.id.clone(),
+            title: clean_text(&chat.label),
+            preview: preview(chat),
+            unread: chat.unread,
+            mark: mark(state, chat),
+            group: chat.kind == GroupKind::Group,
+        })
+        .collect()
+}
+
+fn preview(chat: &ChatView) -> String {
+    let Some(last) = chat.messages.last() else {
+        return String::new();
+    };
+    if last.deleted {
+        return DELETED.to_owned();
+    }
+    let line = last.text.lines().next().unwrap_or("");
+    clean_text(line).chars().take(PREVIEW_CHARS).collect()
+}
+
+// A changed key is the most important mark; a group has no single
+// verification, so only a direct chat shows "not verified".
+fn mark(state: &AppState, chat: &ChatView) -> RowMark {
+    if chat.verification == Verification::KeyChanged {
+        RowMark::KeyChanged
+    } else if state.is_new(&chat.id) {
+        RowMark::New
+    } else if chat.kind == GroupKind::Direct
+        && chat.verification == Verification::Unverified
+    {
+        RowMark::Unverified
+    } else {
+        RowMark::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::fixtures::{chat, message, state};
+    use im_core::client::Verification;
+
+    #[test]
+    fn rows_filter_without_case() {
+        let state = state(vec![chat("a", "Alpha"), chat("b", "Bob")]);
+        let rows = chat_rows(&state, "aLP");
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
+        assert_eq!(chat_rows(&state, "").len(), 2);
+    }
+
+    #[test]
+    fn a_deleted_last_message_has_a_fixed_preview() {
+        let mut alpha = chat("a", "Alpha");
+        let mut gone = message("m2", "", true);
+        gone.deleted = true;
+        alpha.messages = vec![message("m1", "hello", false), gone];
+        let rows = chat_rows(&state(vec![alpha]), "");
+        assert_eq!(rows[0].preview, "Message deleted");
+    }
+
+    #[test]
+    fn the_preview_is_the_first_line_and_80_characters_at_most() {
+        let mut alpha = chat("a", "Alpha");
+        let long = "й".repeat(100);
+        alpha.messages =
+            vec![message("m1", &format!("{long}\nsecond"), false)];
+        let rows = chat_rows(&state(vec![alpha]), "");
+        assert_eq!(rows[0].preview.chars().count(), 80);
+        assert!(!rows[0].preview.contains('\n'));
+        let mut bob = chat("b", "Bob");
+        bob.messages = vec![message("m1", "one\ntwo", false)];
+        assert_eq!(chat_rows(&state(vec![bob]), "")[0].preview, "one");
+    }
+
+    #[test]
+    fn a_key_change_marks_the_row() {
+        let mut alpha = chat("a", "Alpha");
+        alpha.verification = Verification::KeyChanged;
+        let mut bob = chat("b", "Bob");
+        bob.verification = Verification::Unverified;
+        bob.unread = 3;
+        let rows = chat_rows(&state(vec![alpha, bob]), "");
+        assert_eq!(rows[0].mark, RowMark::KeyChanged);
+        assert_eq!(rows[1].mark, RowMark::Unverified);
+        assert_eq!(rows[1].unread, 3);
+    }
+}

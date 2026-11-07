@@ -1,0 +1,207 @@
+//! The rows of the message feed.
+use super::chats::DELETED;
+use im_app::text::member_hint;
+use im_core::client::{
+    unsafe_display_char, ChatView, Delivery, MessageId, MessageView,
+};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    None,
+    Clock,
+    One,
+    Two,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bubble {
+    pub id: MessageId,
+    pub outgoing: bool,
+    pub text: String,
+    pub sender: Option<String>,
+    pub hint: Option<String>,
+    pub status: Status,
+    pub deleted: bool,
+    pub can_delete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeedRow {
+    Message(Bubble),
+    NewMessages,
+}
+
+/// The rows with the "new messages" line before `first_unread`.
+pub fn feed_rows(chat: &ChatView) -> Vec<FeedRow> {
+    feed_rows_at(chat, chat.first_unread)
+}
+
+/// The same as `feed_rows`, with the line at `marker`. The view keeps
+/// the marker of the open chat after the messages are read.
+pub fn feed_rows_at(
+    chat: &ChatView,
+    marker: Option<usize>,
+) -> Vec<FeedRow> {
+    let mut rows = Vec::with_capacity(chat.messages.len() + 1);
+    for (index, message) in chat.messages.iter().enumerate() {
+        if marker == Some(index) {
+            rows.push(FeedRow::NewMessages);
+        }
+        rows.push(FeedRow::Message(bubble(message)));
+    }
+    rows
+}
+
+fn bubble(message: &MessageView) -> Bubble {
+    let status = match (message.outgoing, message.delivery) {
+        (false, _) => Status::None,
+        (true, Delivery::Queued) => Status::Clock,
+        (true, Delivery::ServerAccepted) => Status::One,
+        (true, Delivery::PeerReceived) => Status::Two,
+    };
+    let sender = message.sender.as_deref().map(show_text);
+    let hint = sender.as_ref().and_then(|_| {
+        member_hint(
+            message.sender_own_name.as_deref(),
+            message.sender_clash,
+        )
+    });
+    let text = if message.deleted {
+        DELETED.to_owned()
+    } else {
+        show_text(&message.text)
+    };
+    Bubble {
+        id: message.id.clone(),
+        outgoing: message.outgoing,
+        text,
+        sender,
+        hint,
+        status,
+        deleted: message.deleted,
+        can_delete: message.can_delete,
+    }
+}
+
+/// The rows that changed between two lists: the old range and the
+/// new count of rows in its place. The same rows at the start and at
+/// the end stay, so that the view keeps their sizes and place.
+pub fn changed_range<T: PartialEq>(
+    old: &[T],
+    new: &[T],
+) -> Option<(Range<usize>, usize)> {
+    let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    if start == old.len() && start == new.len() {
+        return None;
+    }
+    let most = old.len().min(new.len()) - start;
+    let end = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(most)
+        .take_while(|(a, b)| a == b)
+        .count();
+    Some((start..old.len() - end, new.len() - start - end))
+}
+
+/// Removes characters that can hide or reorder the text near them,
+/// but keeps line breaks.
+pub fn show_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c != '\n' && unsafe_display_char(c) { ' ' } else { c })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::fixtures::{chat, group, message};
+    use im_core::client::Delivery;
+
+    fn bubbles(rows: &[FeedRow]) -> Vec<&Bubble> {
+        rows.iter()
+            .filter_map(|row| match row {
+                FeedRow::Message(bubble) => Some(bubble),
+                FeedRow::NewMessages => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn delivery_maps_to_status() {
+        let mut alpha = chat("a", "Alpha");
+        let sent = |id: &str, delivery| {
+            let mut m = message(id, "x", true);
+            m.delivery = delivery;
+            m
+        };
+        alpha.messages = vec![
+            sent("1", Delivery::Queued),
+            sent("2", Delivery::ServerAccepted),
+            sent("3", Delivery::PeerReceived),
+            message("4", "y", false),
+        ];
+        let rows = feed_rows(&alpha);
+        let status: Vec<Status> =
+            bubbles(&rows).iter().map(|b| b.status).collect();
+        assert_eq!(
+            status,
+            [Status::Clock, Status::One, Status::Two, Status::None]
+        );
+    }
+
+    #[test]
+    fn the_new_messages_line_is_before_the_first_unread() {
+        let mut alpha = chat("a", "Alpha");
+        alpha.messages = vec![
+            message("1", "a", true),
+            message("2", "b", false),
+            message("3", "c", false),
+        ];
+        alpha.first_unread = Some(1);
+        let rows = feed_rows(&alpha);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[1], FeedRow::NewMessages);
+        assert!(matches!(&rows[2], FeedRow::Message(b) if b.id == "2"));
+        alpha.first_unread = None;
+        assert_eq!(feed_rows(&alpha).len(), 3);
+    }
+
+    #[test]
+    fn a_group_sender_has_the_member_hint() {
+        let mut team = group("g", "Team", 1);
+        let mut m = message("1", "hi", false);
+        m.sender = Some("Ann".into());
+        m.sender_own_name = Some("Ann".into());
+        m.sender_clash = true;
+        team.messages = vec![m];
+        let rows = feed_rows(&team);
+        let bubble = bubbles(&rows)[0];
+        assert_eq!(bubble.sender.as_deref(), Some("Ann"));
+        assert_eq!(bubble.hint.as_deref(), Some("(Ann!)"));
+    }
+
+    #[test]
+    fn only_the_changed_rows_are_replaced() {
+        assert_eq!(changed_range(&[1, 2], &[1, 2]), None);
+        assert_eq!(changed_range(&[1, 2], &[1, 2, 3]), Some((2..2, 1)));
+        assert_eq!(changed_range(&[1, 2, 3], &[1, 9, 3]), Some((1..2, 1)));
+        assert_eq!(changed_range(&[1, 2, 3], &[1, 3]), Some((1..2, 0)));
+        assert_eq!(changed_range(&[1, 1], &[1, 1, 1]), Some((2..2, 1)));
+        assert_eq!(changed_range::<u8>(&[], &[]), None);
+    }
+
+    #[test]
+    fn a_deleted_message_has_a_fixed_text() {
+        let mut alpha = chat("a", "Alpha");
+        let mut m = message("1", "", true);
+        m.deleted = true;
+        alpha.messages = vec![m];
+        let rows = feed_rows(&alpha);
+        let bubble = bubbles(&rows)[0];
+        assert!(bubble.deleted);
+        assert_eq!(bubble.text, "Message deleted");
+    }
+}

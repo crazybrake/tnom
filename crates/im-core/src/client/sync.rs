@@ -72,6 +72,7 @@ impl Client {
                 log: log.log,
                 write: log.write,
                 record: next.payload.clone(),
+                record_hash: None,
             });
             let seq = match result {
                 Ok(Reply::Appended { seq }) => Some(seq),
@@ -276,6 +277,7 @@ impl Client {
             log: log.log.clone(),
             write: log.write.clone(),
             record: add.commit.clone(),
+            record_hash: None,
         });
         // A repeat after a stop stores the commit twice. Receivers skip
         // the second copy, because its epoch is already over.
@@ -288,6 +290,7 @@ impl Client {
             log: add.reply.log.clone(),
             write: add.reply.write.clone(),
             record: add.welcome.clone(),
+            record_hash: None,
         });
         if let Err(error) = welcome {
             // A refused reply log is final: the joiner cannot get the
@@ -360,11 +363,12 @@ impl Client {
             let group =
                 matches!(chat.stage, Stage::Joining { group: true, .. });
             for record in &records {
+                let Some(payload) = &record.payload else { continue };
                 if group {
                     if super::group::join_from_welcome(
                         conn,
                         chat,
-                        record.payload.data(),
+                        payload.data(),
                     )? {
                         return state.save(conn);
                     }
@@ -372,7 +376,7 @@ impl Client {
                 }
                 let own = chat.own.0.clone();
                 let Ok((gid, creator)) =
-                    chat_crypto::join(conn, record.payload.data(), &own)
+                    chat_crypto::join(conn, payload.data(), &own)
                 else {
                     continue;
                 };
@@ -459,13 +463,16 @@ fn receive(
     else {
         return Ok(());
     };
+    let Some(payload) = &record.payload else {
+        return Ok(());
+    };
     let opened = chat_crypto::open(
         conn,
         &gid,
         &chat.own.0,
         &peer.0,
         &creator.0,
-        record.payload.data(),
+        payload.data(),
     );
     let plaintext = match opened {
         Ok(Some(plaintext)) => plaintext,

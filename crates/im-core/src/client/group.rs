@@ -439,6 +439,7 @@ impl Client {
                 log: log.log,
                 write: log.write,
                 record: pending.commit.clone(),
+                record_hash: None,
             })?
         else {
             return Err(anyhow!("unexpected service response"));
@@ -650,7 +651,10 @@ pub(super) fn receive_group(
         }
         return Ok(());
     }
-    match chat_crypto::open_group(conn, &gid, record.payload.data()) {
+    let Some(payload) = &record.payload else {
+        return Ok(());
+    };
+    match chat_crypto::open_group(conn, &gid, payload.data()) {
         Ok(Opened::Text(plaintext, from)) => match decode(&plaintext) {
             Ok(App::Text { version, message_id, text, timestamp }) => {
                 let id = message_id.encode();
@@ -1050,6 +1054,7 @@ impl Client {
                     log: log.log.clone(),
                     write: log.write.clone(),
                     record: Blob::new(proposal)?,
+                    record_hash: None,
                 })?;
             }
         }

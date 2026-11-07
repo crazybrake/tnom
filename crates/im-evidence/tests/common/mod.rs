@@ -67,7 +67,7 @@ impl Direct {
         let append = matches!(operation, Operation::Append { .. });
         let rotate = matches!(operation, Operation::RotateTokens { .. });
         let response = self.0.service.lock().unwrap().handle(Request {
-            version: 2,
+            version: im_wire::PROTOCOL_VERSION,
             request_id: 1,
             operation,
         });

@@ -465,7 +465,7 @@ mod tests {
     impl Mailbox for Direct {
         fn request(&mut self, operation: Operation) -> Result<Reply> {
             let response = self.0.lock().unwrap().handle(Request {
-                version: 2,
+                version: im_wire::PROTOCOL_VERSION,
                 request_id: 1,
                 operation,
             });

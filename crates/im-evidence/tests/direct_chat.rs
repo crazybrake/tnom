@@ -166,6 +166,7 @@ fn a_bad_record_does_not_stop_later_records() -> Result<()> {
         log,
         write,
         record: Blob::new(vec![0, 1, 2, 3])?,
+        record_hash: None,
     })?;
     alice.send(alice_chat, "second")?;
     pump(&mut alice, &mut bob)?;
@@ -298,6 +299,7 @@ fn a_rate_limited_message_is_sent_later() -> Result<()> {
             log: log.clone(),
             write: write.clone(),
             record: Blob::new(vec![9])?,
+            record_hash: None,
         });
     }
     alice.send(alice_chat, "later")?;

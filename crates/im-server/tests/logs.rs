@@ -3,7 +3,7 @@ use im_core::vault::Vault;
 use im_server::QueueService;
 use im_wire::{
     Blob, Code, Fixed, Hash, LogId, Operation, Outcome, Record, Reply,
-    Request, Response, Token, MAX_JOIN_REQUEST,
+    Request, Response, Token, MAX_JOIN_REQUEST, PROTOCOL_VERSION,
 };
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -32,8 +32,11 @@ fn service() -> (TempDir, QueueService) {
 }
 
 fn call(service: &mut QueueService, operation: Operation) -> Response {
-    let response =
-        service.handle(Request { version: 2, request_id: 9, operation });
+    let response = service.handle(Request {
+        version: PROTOCOL_VERSION,
+        request_id: 9,
+        operation,
+    });
     assert_eq!(response.request_id, 9);
     response
 }
@@ -91,6 +94,7 @@ fn append(
             log: log.id.clone(),
             write: log.write.clone(),
             record: Blob::new(bytes).unwrap(),
+            record_hash: None,
         },
     )
 }
@@ -151,8 +155,10 @@ fn append_and_fetch_keep_order_and_numbers() {
         assert_eq!(number, index as u64 + 1);
     }
     let (records, oldest) = fetch(&mut service, &log, 0, 32);
-    let bytes: Vec<u8> =
-        records.iter().map(|r| r.payload.data()[0]).collect();
+    let bytes: Vec<u8> = records
+        .iter()
+        .map(|r| r.payload.as_ref().unwrap().data()[0])
+        .collect();
     assert_eq!(bytes, [7, 8, 9]);
     assert_eq!(oldest, 1);
     let (records, _) = fetch(&mut service, &log, 1, 1);
@@ -463,7 +469,7 @@ fn version_one_requests_are_invalid() {
 
 fn reply_size(reply: &Reply) -> usize {
     let response = Response {
-        version: 2,
+        version: PROTOCOL_VERSION,
         request_id: u64::MAX,
         outcome: Outcome::Ok(reply.clone()),
     };
@@ -598,7 +604,163 @@ fn a_database_from_before_groups_still_creates_logs() {
             log: created.id.clone(),
             write: created.write.clone(),
             record: Blob::new(vec![7; 8]).unwrap(),
+            record_hash: None,
         },
     );
     assert!(matches!(reply, Reply::Appended { seq: 1 }));
+}
+
+fn append_with_token(
+    service: &mut QueueService,
+    log: &Log,
+    bytes: Vec<u8>,
+    token: &Token,
+) -> u64 {
+    seq(call(
+        service,
+        Operation::Append {
+            log: log.id.clone(),
+            write: log.write.clone(),
+            record: Blob::new(bytes).unwrap(),
+            record_hash: Some(hash(token)),
+        },
+    ))
+}
+
+fn delete(
+    service: &mut QueueService,
+    log: &Log,
+    seq: u64,
+    token: &Token,
+) -> Response {
+    call(
+        service,
+        Operation::DeleteRecord {
+            log: log.id.clone(),
+            seq,
+            token: token.clone(),
+        },
+    )
+}
+
+fn digest(bytes: &[u8]) -> Hash {
+    Fixed(Sha256::digest(bytes).into())
+}
+
+const RECORD_TOKEN: Token = Fixed([9; 32]);
+
+#[test]
+fn a_record_carries_the_digest_of_its_payload() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    seq(append(&mut service, &log, vec![5, 6]));
+    let (records, _) = fetch(&mut service, &log, 0, 32);
+    assert_eq!(records[0].digest, digest(&[5, 6]));
+}
+
+#[test]
+fn the_author_deletes_a_record_with_its_record_token() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let first =
+        append_with_token(&mut service, &log, vec![1], &RECORD_TOKEN);
+    seq(append(&mut service, &log, vec![2]));
+    let reply = delete(&mut service, &log, first, &RECORD_TOKEN);
+    assert!(matches!(reply.outcome, Outcome::Ok(Reply::Done)));
+    let (records, oldest) = fetch(&mut service, &log, 0, 32);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].seq, first);
+    assert!(records[0].payload.is_none());
+    assert_eq!(records[0].digest, digest(&[1]));
+    assert_eq!(records[1].payload.as_ref().unwrap().data(), [2]);
+    assert_eq!(oldest, 1);
+}
+
+#[test]
+fn the_manage_token_deletes_any_record() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let first = seq(append(&mut service, &log, vec![1]));
+    let manage = log.manage.clone();
+    let reply = delete(&mut service, &log, first, &manage);
+    assert!(matches!(reply.outcome, Outcome::Ok(Reply::Done)));
+    let (records, _) = fetch(&mut service, &log, 0, 32);
+    assert!(records[0].payload.is_none());
+}
+
+#[test]
+fn a_wrong_token_cannot_delete() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let first =
+        append_with_token(&mut service, &log, vec![1], &RECORD_TOKEN);
+    let other = seq(append(&mut service, &log, vec![2]));
+    for (number, token) in [
+        (first, log.write.clone()),
+        (first, log.read.clone()),
+        (other, RECORD_TOKEN),
+    ] {
+        let reply = delete(&mut service, &log, number, &token);
+        assert!(matches!(
+            reply.outcome,
+            Outcome::Error(Code::Unauthorized)
+        ));
+    }
+    let (records, _) = fetch(&mut service, &log, 0, 32);
+    assert!(records.iter().all(|record| record.payload.is_some()));
+}
+
+#[test]
+fn a_deleted_or_trimmed_record_deletes_again_with_done() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let first =
+        append_with_token(&mut service, &log, vec![1], &RECORD_TOKEN);
+    let manage = log.manage.clone();
+    assert!(matches!(
+        delete(&mut service, &log, first, &manage).outcome,
+        Outcome::Ok(Reply::Done)
+    ));
+    assert!(matches!(
+        delete(&mut service, &log, first, &RECORD_TOKEN).outcome,
+        Outcome::Ok(Reply::Done)
+    ));
+    let second =
+        append_with_token(&mut service, &log, vec![2], &RECORD_TOKEN);
+    CLOCK.with(|clock| clock.set(clock.get() + 14 * DAY + 1));
+    seq(append(&mut service, &log, vec![3]));
+    assert!(matches!(
+        delete(&mut service, &log, second, &RECORD_TOKEN).outcome,
+        Outcome::Ok(Reply::Done)
+    ));
+}
+
+#[test]
+fn an_old_database_gets_the_new_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profile");
+    let mut vault = Vault::create(&path, PASSWORD).unwrap();
+    vault
+        .transaction(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE records (
+                    log_id BLOB NOT NULL,
+                    seq INTEGER NOT NULL,
+                    stored_at INTEGER NOT NULL,
+                    payload BLOB NOT NULL,
+                    PRIMARY KEY(log_id, seq)
+                );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let mut service = QueueService::new(vault, Some(ENROLLMENT)).unwrap();
+    service.set_clock(clock);
+    let created = log(&mut service);
+    let first =
+        append_with_token(&mut service, &created, vec![4], &RECORD_TOKEN);
+    let (records, _) = fetch(&mut service, &created, 0, 32);
+    assert_eq!(records[0].digest, digest(&[4]));
+    let reply = delete(&mut service, &created, first, &RECORD_TOKEN);
+    assert!(matches!(reply.outcome, Outcome::Ok(Reply::Done)));
 }

@@ -297,7 +297,7 @@ mod tests {
             let mut stream = accept(socket, config)?;
             let request: Request = im_wire::read_frame(&mut stream)?;
             let response = Response {
-                version: 2,
+                version: im_wire::PROTOCOL_VERSION,
                 request_id: request.request_id,
                 outcome: Outcome::Ok(Reply::Done),
             };
@@ -337,8 +337,11 @@ mod tests {
             Ok((result.is_err(), start.elapsed()))
         });
         let mut stream = connect(&address, pin)?;
-        let request =
-            Request { version: 2, request_id: 1, operation: ack() };
+        let request = Request {
+            version: im_wire::PROTOCOL_VERSION,
+            request_id: 1,
+            operation: ack(),
+        };
         let mut bytes = Vec::new();
         im_wire::write_frame(&mut bytes, &request)?;
         for chunk in bytes.chunks(8) {
@@ -432,7 +435,7 @@ mod tests {
                 im_wire::write_frame(
                     &mut stream,
                     &Response {
-                        version: 2,
+                        version: im_wire::PROTOCOL_VERSION,
                         request_id: request.request_id,
                         outcome: Outcome::Ok(Reply::Done),
                     },

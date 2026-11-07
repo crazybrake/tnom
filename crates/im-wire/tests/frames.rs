@@ -4,7 +4,7 @@ use std::io::{Cursor, Read};
 
 fn request() -> Request {
     Request {
-        version: 2,
+        version: PROTOCOL_VERSION,
         request_id: 7,
         operation: Operation::Fetch {
             log: Fixed([1; 32]),
@@ -54,7 +54,7 @@ fn strict_request_schema_rejects_duplicate_and_unknown_fields(
 ) -> Result<()> {
     let valid = serde_json::to_vec(&request())?;
     assert!(parse_json(&valid).is_ok());
-    let mut duplicate = b"{\"version\":2,".to_vec();
+    let mut duplicate = b"{\"version\":3,".to_vec();
     duplicate.extend_from_slice(&valid[1..]);
     assert!(parse_json(&duplicate).is_err());
     let mut unknown = b"{\"unexpected\":0,".to_vec();
@@ -104,7 +104,9 @@ fn operations() -> Vec<Operation> {
             log: token(5),
             write: token(6),
             record: blob(),
+            record_hash: Some(token(7)),
         },
+        Operation::DeleteRecord { log: token(5), seq: 3, token: token(9) },
         Operation::RotateTokens {
             log: token(5),
             manage: token(8),
@@ -146,7 +148,11 @@ fn operations() -> Vec<Operation> {
 fn each_operation_round_trips_exactly() -> Result<()> {
     for operation in operations() {
         let kind = operation.kind();
-        let request = Request { version: 2, request_id: 1, operation };
+        let request = Request {
+            version: PROTOCOL_VERSION,
+            request_id: 1,
+            operation,
+        };
         let text = serde_json::to_vec(&request)?;
         let decoded: Request = serde_json::from_slice(&text)?;
         assert_eq!(decoded.operation.kind(), kind);
@@ -156,10 +162,10 @@ fn each_operation_round_trips_exactly() -> Result<()> {
 }
 
 #[test]
-fn version_two_is_required() -> Result<()> {
+fn version_three_is_required() -> Result<()> {
     let mut request = serde_json::to_value(request())?;
     assert!(serde_json::from_value::<Request>(request.clone()).is_ok());
-    request["version"] = 1.into();
+    request["version"] = 2.into();
     assert!(serde_json::from_value::<Request>(request).is_err());
     Ok(())
 }
@@ -184,7 +190,8 @@ fn each_reply_round_trips() -> Result<()> {
             records: vec![Record {
                 seq: 1,
                 stored_at: 2,
-                payload: Blob::new(vec![1, 2])?,
+                payload: Some(Blob::new(vec![1, 2])?),
+                digest: token(4),
             }],
             oldest: 1,
         },
@@ -199,7 +206,7 @@ fn each_reply_round_trips() -> Result<()> {
     ];
     for reply in replies {
         let response = Response {
-            version: 2,
+            version: PROTOCOL_VERSION,
             request_id: 1,
             outcome: Outcome::Ok(reply),
         };

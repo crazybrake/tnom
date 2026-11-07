@@ -115,7 +115,7 @@ pub type Token = Fixed<32>;
 pub type LogId = Fixed<32>;
 pub type Hash = Fixed<32>;
 
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_JOIN_REQUEST: usize = 8192;
 pub const MAX_FETCH: u32 = 32;
 
@@ -145,6 +145,9 @@ pub enum Operation {
         log: LogId,
         write: Token,
         record: Blob,
+        /// The hash of a record token, with which the author can later
+        /// delete the record.
+        record_hash: Option<Hash>,
     },
     Fetch {
         log: LogId,
@@ -180,6 +183,13 @@ pub enum Operation {
         write_hash: Hash,
         manage_hash: Hash,
     },
+    /// Removes one ciphertext. The token is the manage token or the
+    /// record token of that record.
+    DeleteRecord {
+        log: LogId,
+        seq: u64,
+        token: Token,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -187,7 +197,11 @@ pub enum Operation {
 pub struct Record {
     pub seq: u64,
     pub stored_at: u64,
-    pub payload: Blob,
+    /// None for a deleted record.
+    pub payload: Option<Blob>,
+    /// SHA-256 of the payload, also after a deletion, so that the hash
+    /// chain of a log has no holes.
+    pub digest: Hash,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -285,6 +299,7 @@ impl Operation {
             Self::FetchJoins { .. } => "fetch_joins",
             Self::CloseJoinBox { .. } => "close_join_box",
             Self::RotateTokens { .. } => "rotate_tokens",
+            Self::DeleteRecord { .. } => "delete_record",
         }
     }
 }

@@ -24,7 +24,8 @@ const TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const IDLE_LOG: u64 = 4 * RETENTION;
 // Room for the JSON around the entries of one reply.
 const REPLY_OVERHEAD: usize = 1024;
-const ENTRY_OVERHEAD: usize = 96;
+// The JSON fields of one record, with its digest.
+const ENTRY_OVERHEAD: usize = 160;
 const ENROLLMENT: &str = "server.enrollment.hash";
 
 pub struct QueueService {
@@ -91,6 +92,8 @@ impl QueueService {
                         seq INTEGER NOT NULL,
                         stored_at INTEGER NOT NULL,
                         payload BLOB NOT NULL,
+                        record_hash BLOB,
+                        digest BLOB,
                         PRIMARY KEY(log_id, seq)
                     );
                     CREATE TABLE IF NOT EXISTS join_boxes (
@@ -120,6 +123,20 @@ impl QueueService {
                 if epoch > 0 {
                     conn.execute_batch(
                         "ALTER TABLE logs DROP COLUMN epoch;",
+                    )?;
+                }
+                // A database from before deletion has no record token
+                // and no digest of a deleted record.
+                let deletion: i64 = conn.query_row(
+                    "SELECT count(*) FROM pragma_table_info('records')
+                     WHERE name = 'digest'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if deletion == 0 {
+                    conn.execute_batch(
+                        "ALTER TABLE records ADD COLUMN record_hash BLOB;
+                         ALTER TABLE records ADD COLUMN digest BLOB;",
                     )?;
                 }
                 match enrollment {
@@ -298,6 +315,7 @@ fn append(
     conn: &Connection,
     log: &LogId,
     record: &Blob,
+    record_hash: Option<&Hash>,
     limits: &Limits,
 ) -> Result<Reply> {
     let seq: i64 = conn.query_row(
@@ -328,9 +346,15 @@ fn append(
         return reject(Code::Quota);
     }
     conn.execute(
-        "INSERT INTO records(log_id,seq,stored_at,payload)
-         VALUES (?1,?2,?3,?4)",
-        params![log.0.as_slice(), seq, limits.now as i64, record.data()],
+        "INSERT INTO records(log_id,seq,stored_at,payload,record_hash)
+         VALUES (?1,?2,?3,?4,?5)",
+        params![
+            log.0.as_slice(),
+            seq,
+            limits.now as i64,
+            record.data(),
+            record_hash.map(|hash| hash.0.to_vec())
+        ],
     )?;
     conn.execute(
         "UPDATE logs SET next_seq=next_seq+1 WHERE id=?1",
@@ -351,7 +375,7 @@ fn fetch(
     let limit = limit.clamp(1, MAX_FETCH);
     let mut budget = MAX_FRAME - REPLY_OVERHEAD;
     let mut statement = conn.prepare(
-        "SELECT seq, stored_at, payload FROM records
+        "SELECT seq, stored_at, payload, digest FROM records
          WHERE log_id=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
     )?;
     let records = statement
@@ -362,6 +386,7 @@ fn fetch(
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, Option<Vec<u8>>>(3)?,
                 ))
             },
         )?
@@ -369,16 +394,32 @@ fn fetch(
     // A reply must fit in one frame, or the client could never read past
     // a large record.
     let mut kept = Vec::new();
-    for (seq, stored_at, payload) in records {
+    for (seq, stored_at, payload, deleted) in records {
         let size = encoded_size(payload.len());
         if size > budget && !kept.is_empty() {
             break;
         }
         budget = budget.saturating_sub(size);
+        // A deleted record keeps the digest of its old payload.
+        let (payload, digest) = match deleted {
+            Some(digest) => (
+                None,
+                Fixed(
+                    digest
+                        .try_into()
+                        .map_err(|_| anyhow!("invalid digest"))?,
+                ),
+            ),
+            None => {
+                let digest = Fixed(hash(&payload));
+                (Some(Blob::new(payload)?), digest)
+            }
+        };
         kept.push(Record {
             seq: seq as u64,
             stored_at: stored_at as u64,
-            payload: Blob::new(payload)?,
+            payload,
+            digest,
         });
     }
     let records = kept;
@@ -389,6 +430,53 @@ fn fetch(
         |row| row.get(0),
     )?;
     Ok(Reply::Records { records, oldest: oldest as u64 })
+}
+
+// The payload, record token hash, and deletion digest of one record.
+type StoredRecord = (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+// Removes the payload of one record and keeps its digest. A record that
+// is already gone gets `Done`, so that a retry never blocks a client.
+fn delete_record(
+    conn: &Connection,
+    log: &LogId,
+    seq: u64,
+    token: &Token,
+) -> Result<Reply> {
+    let manage = authorize(conn, log, token, Access::Manage).is_ok();
+    let row: Option<StoredRecord> = conn
+        .query_row(
+            "SELECT payload, record_hash, digest FROM records
+             WHERE log_id=?1 AND seq=?2",
+            params![log.0.as_slice(), seq as i64],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((payload, record_hash, digest)) = row else {
+        // A trimmed record: the log must still exist.
+        let known: i64 = conn.query_row(
+            "SELECT count(*) FROM logs WHERE id=?1",
+            [log.0.as_slice()],
+            |row| row.get(0),
+        )?;
+        if known == 0 {
+            return reject(Code::Unauthorized);
+        }
+        return Ok(Reply::Done);
+    };
+    if digest.is_some() {
+        return Ok(Reply::Done);
+    }
+    let own = record_hash.is_some_and(|stored| stored == hash(&token.0));
+    if !manage && !own {
+        return reject(Code::Unauthorized);
+    }
+    conn.execute(
+        "UPDATE records SET payload=X'', record_hash=NULL, digest=?3
+         WHERE log_id=?1 AND seq=?2",
+        params![log.0.as_slice(), seq as i64, hash(&payload).to_vec()],
+    )?;
+    Ok(Reply::Done)
 }
 
 // Finds an open or closed join box that belongs to a log.
@@ -448,10 +536,13 @@ fn dispatch(
             )?;
             Ok(Reply::Log { log })
         }
-        Operation::Append { log, write, record } => {
+        Operation::Append { log, write, record, record_hash } => {
             authorize(conn, &log, &write, Access::Write)?;
             touch(conn, &log, limits)?;
-            append(conn, &log, &record, limits)
+            append(conn, &log, &record, record_hash.as_ref(), limits)
+        }
+        Operation::DeleteRecord { log, seq, token } => {
+            delete_record(conn, &log, seq, &token)
         }
         Operation::Fetch { log, read, after, limit } => {
             authorize(conn, &log, &read, Access::Read)?;

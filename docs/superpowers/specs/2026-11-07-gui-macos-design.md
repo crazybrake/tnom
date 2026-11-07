@@ -74,20 +74,27 @@ im-core / im-net / im-wire     no change, except the lock and ims1:
 `im_app::worker::Command` values directly from buttons. it does not parse
 slash commands for its own actions.
 
-### change in im-app
+### use of im-app
 
-`AppState` now mixes the shared state with the panel state of the
-terminal client (`Panel`, and `send(text)` that parses commands). we split
-it:
+`im-app` already has the GUI entry: `Session::perform(Action)` and
+`Session::tick()`. a slash command and a button make the same `Action`, so
+`AppState` applies the same rules for rights, secret text, and drafts in
+both clients. `im-gui` reads `AppState.panel` for data that an action
+returns, for example `Panel::Invitation` and `Panel::Verify`, and shows it
+as a sheet. no split of `AppState` is necessary.
 
-- the shared part: phase, snapshot, active chat, drafts, unread, notices,
-  pending action, and the rules for secret text and for rights.
-- the terminal part: `Panel`, the command parser, and search in text form.
+two small changes to `im-app`:
 
-both clients use the shared part, so the rules do not differ. the
-`Availability` and `Place` data from `commands.rs` also tell `im-gui` which
-buttons to show for a role. the tests of `im-tui` must pass with no
-change. this is the main check of the split.
+- actions on a member take a name now. a button knows the `MemberId`, and
+  an alias can be equal to another local name. new actions take a
+  `MemberId`: `SetRoleOf`, `RemoveMember`, `AliasOf`, `ShowVerifyMember`.
+- an unlock failure is one text now. `im-gui` must know the reason,
+  because it deletes the Keychain entry only after a wrong password, never
+  when the profile is busy. a new event `Event::UnlockFailed` carries
+  `UnlockFailure::{Busy, Password, Other}`.
+
+the `Availability` and `Place` data from `commands.rs` tell `im-gui` which
+buttons to show for a role. the tests of `im-tui` must pass.
 
 ### data flow
 
@@ -133,10 +140,16 @@ toolkit replaces only the views.
 the server code holds the endpoint, the pin, and the enrollment secret in
 one string, so that a person pastes one value.
 
-- format: `ims1:` and base64url of: version byte, endpoint length and
-  bytes, pin (32 bytes), enrollment length and bytes, and the first 4
-  bytes of SHA-256 over the earlier bytes. the checksum finds a typing
-  error before any network request.
+- format: `ims1:` and base64url with no padding of: version byte `1`,
+  endpoint length (2 bytes, big endian, 1 to 1024), endpoint UTF-8
+  bytes, pin (32 bytes), enrollment (32 bytes), and the first 4 bytes of
+  SHA-256 over the earlier bytes. the checksum finds a typing error
+  before any network request. the decoder ignores white space and box
+  characters, as `/join` does.
+- `imd` puts the value of the new option `--public-endpoint HOST:PORT` in
+  the code. the default is the `--listen` value. a listen address such as
+  `0.0.0.0:7443` is not a value that clients can use, so `imd` refuses to
+  make a code from it with no `--public-endpoint`.
 - `im-core` has the only encoder and decoder, next to `ConnectionInfo`.
   `imd`, `im`, and `im-gui` use it.
 - `imd --setup` and `imd --show-enrollment` write `Server code:` and a text
@@ -147,6 +160,9 @@ one string, so that a person pastes one value.
   a paste of `ims1:` in a composer is refused with a hint.
 - the first-start form of `im` and the `/enroll` panel accept `ims1:`. the
   three separate fields stay under "advanced" in both clients.
+- for a new enrollment, a client uses only the enrollment part. if the
+  endpoint of the code is not the endpoint of the profile, it refuses
+  with "this server code is for another server".
 - `docs/protocol.md` gets a section about the format. the wire protocol
   does not change.
 
@@ -297,7 +313,8 @@ message text, names, or codes.
 - `im-core`: a second open of a locked profile gives `ProfileBusy`, also
   from a second process; an open after close works. `ims1:` round trip,
   checksum error, unknown version, and `Zeroizing`.
-- `im-app`: all tests of `im-tui` pass after the split, with no change.
+- `im-app`: the member actions by `MemberId` and `Event::UnlockFailed`.
+  the tests of `im-tui` pass.
 - `im-gui` `model/`: most unit tests. they check which actions show for
   each role, which banners show, the notification text with and without
   "show message text", and the badge number.
@@ -318,8 +335,8 @@ message text, names, or codes.
 
 1. spike, thrown away: Keychain and Touch ID with an ad-hoc signature; a
    GPUI window with a virtual list of 10000 rows to measure smoothness.
-2. core: profile lock, `ims1:` in `im-core`, `imd`, and `im`, the split of
-   `AppState`.
+2. core: profile lock, unlock failure reasons, `ims1:` in `im-core`,
+   `imd`, and `im`, member actions by `MemberId`.
 3. graphical client base: start, first start, unlock, chat list, feed,
    composer, direct chat, invitation, verification.
 4. groups: members, roles, rights, invitations and links, requests, names,

@@ -15,10 +15,15 @@ fn sample(endpoint: &str) -> ServerCode {
 }
 
 fn raw(version: u8, endpoint: &[u8]) -> String {
+    raw_with(version, endpoint, 0)
+}
+
+fn raw_with(version: u8, endpoint: &[u8], extra: usize) -> String {
     let mut bytes = vec![version];
     bytes.extend_from_slice(&(endpoint.len() as u16).to_be_bytes());
     bytes.extend_from_slice(endpoint);
     bytes.extend_from_slice(&[1; 64]);
+    bytes.extend(std::iter::repeat(5).take(extra));
     let sum = Sha256::digest(&bytes);
     bytes.extend_from_slice(&sum[..4]);
     format!("ims1:{}", URL_SAFE_NO_PAD.encode(bytes))
@@ -90,4 +95,12 @@ fn an_invitation_is_not_a_server_code() {
         Some(ServerCodeError::NotACode)
     );
     assert!(!is_server_code("im1:abc"));
+}
+
+#[test]
+fn extra_bytes_before_the_checksum_are_damaged() {
+    assert_eq!(
+        ServerCode::decode(&raw_with(1, b"a:1", 1)).err(),
+        Some(ServerCodeError::Damaged)
+    );
 }

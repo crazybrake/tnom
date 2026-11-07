@@ -50,14 +50,14 @@ impl std::error::Error for ServerCodeError {}
 
 // A code copied from a panel can hold line breaks and box characters.
 fn cleaned(text: &str) -> Zeroizing<String> {
-    Zeroizing::new(
-        text.chars()
-            .filter(|c| {
-                !c.is_whitespace()
-                    && !('\u{2500}'..='\u{257F}').contains(c)
-            })
-            .collect(),
-    )
+    // The capacity never grows, so no partial copy stays in freed memory.
+    let mut out = Zeroizing::new(String::with_capacity(text.len()));
+    for c in text.chars() {
+        if !c.is_whitespace() && !('\u{2500}'..='\u{257F}').contains(&c) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// True for text that starts a server code, after the same cleanup as
@@ -74,8 +74,11 @@ fn checksum(bytes: &[u8]) -> [u8; CHECK] {
 }
 
 impl ServerCode {
+    /// The endpoint must be 1..=1024 bytes long. `decode` rejects any
+    /// other length, so a longer endpoint would make a code that fails.
     pub fn encode(&self) -> Zeroizing<String> {
         let endpoint = self.connection.endpoint.as_bytes();
+        debug_assert!((1..=MAX_ENDPOINT).contains(&endpoint.len()));
         let mut bytes = Zeroizing::new(Vec::with_capacity(
             3 + endpoint.len() + 64 + CHECK,
         ));
@@ -86,8 +89,11 @@ impl ServerCode {
         bytes.extend_from_slice(&self.enrollment.0);
         let sum = checksum(&bytes);
         bytes.extend_from_slice(&sum);
-        let mut text = Zeroizing::new(String::from(SERVER_CODE_PREFIX));
-        text.push_str(&Zeroizing::new(URL_SAFE_NO_PAD.encode(&*bytes)));
+        let mut text = Zeroizing::new(String::with_capacity(
+            SERVER_CODE_PREFIX.len() + bytes.len() * 4 / 3 + 4,
+        ));
+        text.push_str(SERVER_CODE_PREFIX);
+        URL_SAFE_NO_PAD.encode_string(&*bytes, &mut text);
         text
     }
 
@@ -124,13 +130,13 @@ impl ServerCode {
         let endpoint = std::str::from_utf8(&data[3..3 + length])
             .map_err(|_| ServerCodeError::Damaged)?
             .to_owned();
-        let mut pin = [0u8; 32];
-        let mut enrollment = [0u8; 32];
-        pin.copy_from_slice(&data[3 + length..35 + length]);
-        enrollment.copy_from_slice(&data[35 + length..]);
+        let mut pin = Fixed([0u8; 32]);
+        let mut enrollment = Fixed([0u8; 32]);
+        pin.0.copy_from_slice(&data[3 + length..35 + length]);
+        enrollment.0.copy_from_slice(&data[35 + length..]);
         Ok(ServerCode {
-            connection: ConnectionInfo { endpoint, pin: Fixed(pin) },
-            enrollment: Fixed(enrollment),
+            connection: ConnectionInfo { endpoint, pin },
+            enrollment,
         })
     }
 }

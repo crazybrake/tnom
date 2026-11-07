@@ -26,6 +26,7 @@ zeroize.workspace = true
 rcgen.workspace = true
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rpassword.workspace = true
+qrcode.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true

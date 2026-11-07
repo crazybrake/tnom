@@ -15,4 +15,5 @@ pub const DEBUG_ENROLLMENT_ENV: &str = "IM_DEBUG_ENROLLMENT";
 pub const SERVER_PROFILE_ENV: &str = "IMD_PROFILE";
 pub const SERVER_LOG_ENV: &str = "IMD_LOG";
 pub const LISTEN_ENV: &str = "IMD_LISTEN";
+pub const PUBLIC_ENDPOINT_ENV: &str = "IMD_PUBLIC_ENDPOINT";
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7443";

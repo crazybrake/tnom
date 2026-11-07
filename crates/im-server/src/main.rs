@@ -5,7 +5,9 @@ use im_cli::{
     LogGuard, VERSION,
 };
 use im_core::brand;
+use im_core::client::ConnectionInfo;
 use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
+use im_core::server_code::ServerCode;
 use im_core::vault::{
     harden_process, random_bytes, record_get, record_put, Vault,
 };
@@ -53,6 +55,14 @@ struct Cli {
         value_name = "HOST:PORT"
     )]
     listen: String,
+    /// Address that clients use, as it goes into the server code;
+    /// default is --listen
+    #[arg(
+        long,
+        env = brand::PUBLIC_ENDPOINT_ENV,
+        value_name = "HOST:PORT"
+    )]
+    public_endpoint: Option<String>,
     /// Create the profile; on an existing profile, show the enrollment
     /// secret and keep it
     #[arg(long, conflicts_with_all = ["check", "print_pin"])]
@@ -135,12 +145,62 @@ fn stored_enrollment(vault: &mut Vault) -> Result<Option<Token>> {
     vault.transaction(|conn| record_get(conn, ENROLLMENT_SECRET))
 }
 
-/// Shows the secret on the controlling terminal only, so that it never
-/// goes to standard output or a log.
-fn show_secret(enrollment: &Token) -> Result<()> {
+const MAX_ENDPOINT: usize = 1024;
+
+/// The endpoint that goes into the server code.
+fn code_endpoint(
+    listen: &str,
+    public: Option<&str>,
+) -> Result<String, &'static str> {
+    let endpoint = match public {
+        Some(public) => public,
+        None => {
+            let host = listen.rsplit_once(':').map_or(listen, |p| p.0);
+            if matches!(host, "0.0.0.0" | "::" | "[::]") {
+                return Err("Use --public-endpoint with a listen \
+                            address for all interfaces");
+            }
+            listen
+        }
+    };
+    if endpoint.is_empty() || endpoint.len() > MAX_ENDPOINT {
+        return Err("The public endpoint must have 1 to 1024 bytes");
+    }
+    Ok(endpoint.to_owned())
+}
+
+/// The code line, an empty line, and the same code as a QR code.
+fn server_code_text(code: &ServerCode) -> Zeroizing<String> {
+    let encoded = code.encode();
+    let mut text = Zeroizing::new(String::new());
+    text.push_str("Server code: ");
+    text.push_str(&encoded);
+    text.push_str("\n\n");
+    if let Ok(qr) = qrcode::QrCode::new(encoded.as_bytes()) {
+        let image = Zeroizing::new(
+            qr.render::<qrcode::render::unicode::Dense1x2>().build(),
+        );
+        text.push_str(&image);
+        text.push('\n');
+    }
+    text
+}
+
+/// Shows the secret and the server code on the controlling terminal
+/// only, so that they never go to standard output or a log.
+fn show_secret(
+    enrollment: &Token,
+    endpoint: String,
+    pin: Token,
+) -> Result<()> {
     let mut terminal = OpenOptions::new().write(true).open("/dev/tty")?;
     let encoded = Zeroizing::new(enrollment.encode());
     writeln!(terminal, "Enrollment: {}", encoded.as_str())?;
+    let code = ServerCode {
+        connection: ConnectionInfo { endpoint, pin },
+        enrollment: enrollment.clone(),
+    };
+    write!(terminal, "{}", server_code_text(&code).as_str())?;
     terminal.flush()?;
     Ok(())
 }
@@ -330,6 +390,11 @@ fn serve(
         tls.certificate.clone(),
         std::mem::take(&mut tls.private_key),
     )?;
+    let endpoint =
+        match code_endpoint(&cli.listen, cli.public_endpoint.as_deref()) {
+            Ok(endpoint) => endpoint,
+            Err(text) => return Ok(fail(Exit::Usage, text)),
+        };
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
     let service = QueueService::new(vault, enrollment)?;
     let Ok(listener) = TcpListener::bind(&cli.listen) else {
@@ -339,7 +404,7 @@ fn serve(
         ));
     };
     if let Some(enrollment) = &shown {
-        show_secret(enrollment)?;
+        show_secret(enrollment, endpoint, pin.clone())?;
     }
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);
@@ -399,9 +464,29 @@ fn run() -> Exit {
     let Ok(mut vault) = vault else {
         return fail(Exit::NoPermission, "The profile could not open");
     };
+    let creates = cli.setup || cli.rotate_enrollment;
+    let mut tls = match tls_record(&mut vault, creates) {
+        Ok(record) => record,
+        Err(error) if error.is::<SetupRequired>() => {
+            return fail(Exit::Config, &SetupRequired.to_string());
+        }
+        Err(_) => return fail(Exit::Internal, "Server failed"),
+    };
     if cli.show_enrollment {
+        let endpoint = match code_endpoint(
+            &cli.listen,
+            cli.public_endpoint.as_deref(),
+        ) {
+            Ok(endpoint) => endpoint,
+            Err(text) => return fail(Exit::Usage, text),
+        };
+        let pin: Token = Fixed(Sha256::digest(&tls.certificate).into());
         return match stored_enrollment(&mut vault) {
-            Ok(Some(token)) if show_secret(&token).is_ok() => Exit::Ok,
+            Ok(Some(token))
+                if show_secret(&token, endpoint, pin).is_ok() =>
+            {
+                Exit::Ok
+            }
             Ok(Some(_)) => {
                 fail(Exit::Unavailable, "No terminal to show it")
             }
@@ -413,14 +498,6 @@ fn run() -> Exit {
             Err(_) => fail(Exit::Internal, "Server failed"),
         };
     }
-    let creates = cli.setup || cli.rotate_enrollment;
-    let mut tls = match tls_record(&mut vault, creates) {
-        Ok(record) => record,
-        Err(error) if error.is::<SetupRequired>() => {
-            return fail(Exit::Config, &SetupRequired.to_string());
-        }
-        Err(_) => return fail(Exit::Internal, "Server failed"),
-    };
     if cli.check {
         return Exit::Ok;
     }
@@ -442,6 +519,49 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listen_address_for_all_interfaces_needs_a_public_endpoint() {
+        assert!(code_endpoint("0.0.0.0:7443", None).is_err());
+        assert!(code_endpoint("[::]:7443", None).is_err());
+        assert_eq!(
+            code_endpoint("0.0.0.0:7443", Some("a.b:7443")),
+            Ok("a.b:7443".into())
+        );
+        assert_eq!(
+            code_endpoint("127.0.0.1:7443", None),
+            Ok("127.0.0.1:7443".into())
+        );
+    }
+
+    #[test]
+    fn the_endpoint_must_have_a_valid_length() {
+        assert!(code_endpoint("127.0.0.1:1", Some("")).is_err());
+        let long = "a".repeat(1025);
+        assert!(code_endpoint("127.0.0.1:1", Some(&long)).is_err());
+        let max = "a".repeat(1024);
+        assert!(code_endpoint("127.0.0.1:1", Some(&max)).is_ok());
+    }
+
+    #[test]
+    fn the_code_text_has_the_code_and_a_qr_code() {
+        let code = ServerCode {
+            connection: ConnectionInfo {
+                endpoint: "127.0.0.1:7443".into(),
+                pin: Fixed([1; 32]),
+            },
+            enrollment: Fixed([2; 32]),
+        };
+        let text = server_code_text(&code);
+        assert!(text.starts_with("Server code: ims1:"));
+        assert!(text.lines().count() > 10);
+        let line = text.lines().next().unwrap();
+        let decoded = ServerCode::decode(
+            line.strip_prefix("Server code: ").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(decoded.connection.endpoint, "127.0.0.1:7443");
+    }
 
     #[test]
     fn connection_limit_releases_a_slot_after_disconnect() {

@@ -41,6 +41,7 @@ tempfile = "3"
 rustls = { version = "0.23", default-features = false }
 rcgen = "0.14"
 rpassword = "7"
+qrcode = { version = "0.14", default-features = false }
 
 [workspace.dependencies.rusqlite]
 version = "=0.37.0"

@@ -162,10 +162,18 @@ recipient. `--projection-self-test` runs seven terminal-model checks.
 
 with no options, `imd` listens on `127.0.0.1:7443` and uses the profile
 `~/.local/share/imd/default`. enter a profile password of 12 to 1024 bytes
-at the masked prompt. initial setup prints `Enrollment:` to the controlling
-terminal. public output contains `Pin:` and `Listening:`. give the
-endpoint, pin, and enrollment value to each client operator through a
-trusted channel.
+at the masked prompt. initial setup prints `Enrollment:` and then
+`Server code:` to the controlling terminal. the server code is one
+`ims1:` text with the endpoint, the pin, and the enrollment secret, and
+a QR code of the same text follows it. give the code to each client
+operator through a trusted channel; the client pastes it at first start.
+the code holds the secret, so `imd` never writes it to standard output
+or a log. public output contains `Pin:` and `Listening:`.
+
+the code uses the listen address as the endpoint. for a listen address
+for all interfaces (`0.0.0.0` or `::`), or when clients reach the server
+by another name, set `--public-endpoint HOST:PORT` (env
+`IMD_PUBLIC_ENDPOINT`).
 
 restart with no options. the server keeps the enrollment secret in its
 encrypted profile: `imd --show-enrollment` shows it again on the
@@ -312,6 +320,7 @@ removes the box characters and line breaks from such a selection.
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |
 | `-l`, `--listen HOST:PORT` | `imd` | select the listen address |
+| `--public-endpoint HOST:PORT` | `imd` | endpoint in the server code |
 | `--setup` | `imd` | create the profile, or show the enrollment secret |
 | `--show-enrollment` | `imd` | show the enrollment secret and exit |
 | `--rotate-enrollment` | `imd` | make a new enrollment secret |

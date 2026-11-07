@@ -860,3 +860,89 @@ fn a_server_code_for_this_server_enrolls() {
         [Command::Enroll(token)] if *token == Fixed([3; 32])
     ));
 }
+
+fn ant_and_bee(rights: u8) -> ChatView {
+    let mut view = group(Role::Admin, rights);
+    view.members = vec![
+        member(1, "ant", false),
+        member(2, "bee", false),
+        member(3, "own", true),
+    ];
+    view.members[1].alias = Some("ant".into());
+    view
+}
+
+#[test]
+fn a_role_change_by_id_works_when_an_alias_equals_a_name() {
+    let mut state = open(vec![ant_and_bee(Rights::ALL)]);
+    assert!(state
+        .dispatch(Action::SetRole("ant".into(), Role::Admin))
+        .is_empty());
+    assert_eq!(notice(&state), "More than one member has this name");
+    let ant = MemberId(Fixed([1; 32]));
+    let commands =
+        state.dispatch(Action::SetRoleOf(ant.clone(), Role::Admin));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetRole(chat, id, Role::Admin)]
+            if chat == "g" && *id == ant
+    ));
+}
+
+#[test]
+fn remove_by_id_needs_the_right() {
+    let ant = MemberId(Fixed([1; 32]));
+    let mut state = open(vec![ant_and_bee(Rights::SEND)]);
+    let commands = state.dispatch(Action::RemoveMember(ant.clone()));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "You do not have this right");
+    let mut state = open(vec![ant_and_bee(Rights::ALL)]);
+    let commands = state.dispatch(Action::RemoveMember(ant.clone()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Remove(chat, id)] if chat == "g" && *id == ant
+    ));
+}
+
+#[test]
+fn an_alias_and_a_verify_panel_work_by_id() {
+    let bee = MemberId(Fixed([2; 32]));
+    let mut state = open(vec![ant_and_bee(0)]);
+    let commands =
+        state.dispatch(Action::AliasOf(bee.clone(), Some("Bea".into())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Alias(_, id, Some(alias))]
+            if *id == bee && alias == "Bea"
+    ));
+    state.dispatch(Action::ShowVerifyMember(bee.clone()));
+    let Panel::Verify { code, member, .. } = &state.panel else {
+        panic!("no verify panel");
+    };
+    assert_eq!(code, "code-bee");
+    assert_eq!(member.as_ref(), Some(&bee));
+}
+
+#[test]
+fn an_unknown_member_id_fails() {
+    let nobody = MemberId(Fixed([9; 32]));
+    for action in [
+        Action::SetRoleOf(nobody.clone(), Role::Reader),
+        Action::RemoveMember(nobody.clone()),
+        Action::AliasOf(nobody.clone(), None),
+        Action::ShowVerifyMember(nobody.clone()),
+    ] {
+        let mut state = open(vec![ant_and_bee(Rights::ALL)]);
+        assert!(state.dispatch(action).is_empty());
+        assert_eq!(notice(&state), "No member has this name");
+        assert!(errored(&state));
+    }
+}
+
+#[test]
+fn member_hint_marks_a_clash() {
+    use im_app::text::member_hint;
+    assert_eq!(member_hint(Some("Ann"), true).as_deref(), Some("(Ann!)"));
+    assert_eq!(member_hint(Some("Ann"), false).as_deref(), Some("(Ann)"));
+    assert_eq!(member_hint(None, false), None);
+}

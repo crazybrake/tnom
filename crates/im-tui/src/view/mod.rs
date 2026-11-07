@@ -9,8 +9,8 @@ pub use feed::Feed;
 pub use panels::{osc52, picker_chats, verify_ready, ChatPicker};
 
 use crate::composer::Composer;
-use crate::history::InputHistory;
 use crate::setup::Wizard;
+use im_app::history::InputHistory;
 use im_app::state::{AppState, Phase};
 use im_core::client::ChatId;
 use ratatui::{

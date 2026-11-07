@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod commands;
+pub mod history;
 pub mod search;
 pub mod session;
 pub mod state;

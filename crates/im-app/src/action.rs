@@ -1,6 +1,6 @@
 use crate::worker::SetupInput;
 use im_core::client::ChatId;
-use im_core::group::Role;
+use im_core::group::{MemberId, Role};
 use im_core::server_code::ServerCode;
 use im_wire::Token;
 use zeroize::Zeroizing;
@@ -16,6 +16,8 @@ pub enum Action {
     Join(Zeroizing<String>),
     /// In a group, the value names a member.
     ShowVerify(Option<String>),
+    /// Opens the verification of a member of the active group.
+    ShowVerifyMember(MemberId),
     ConfirmVerify,
     Rename(String),
     Search(String),
@@ -48,14 +50,20 @@ pub enum Action {
     ShowMembers,
     /// A member name or a unique prefix of one, and the new role.
     SetRole(String, Role),
+    /// The same as `SetRole`, for a member by its ID.
+    SetRoleOf(MemberId, Role),
     /// Admin rights to add (true) or take away (false).
     Rights(Vec<(bool, u8)>),
     Remove(String),
+    /// The same as `Remove`, for a member by its ID.
+    RemoveMember(MemberId),
     Leave,
     /// Sets or removes the own name in the active group.
     SetName(Option<String>),
     /// A member, and a local alias for it, or none to remove one.
     Alias(String, Option<String>),
+    /// The same as `Alias`, for a member by its ID.
+    AliasOf(MemberId, Option<String>),
     /// Sets the title of the active group.
     Title(String),
     /// Deletes a message of the active chat by its ID.

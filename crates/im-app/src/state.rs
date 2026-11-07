@@ -6,11 +6,17 @@ use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
 };
-use im_core::group::{GroupKind, InviteKind, MemberId, Rights};
+use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::MAX_TEXT;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
+
+/// A member of the active group: by a typed name or by its ID.
+enum Who {
+    Name(String),
+    Id(MemberId),
+}
 
 const SELECT_FIRST: &str = "Open a chat first";
 const MAX_DEBUG_ERRORS: usize = 8;
@@ -195,6 +201,65 @@ impl AppState {
                 self.fail("More than one member has this name");
                 None
             }
+        }
+    }
+
+    // The ID of a member of this group; a name needs a unique match.
+    fn resolve(&mut self, chat: &ChatView, who: Who) -> Option<MemberId> {
+        match who {
+            Who::Name(name) => self.member(chat, &name),
+            Who::Id(id) => {
+                if chat.members.iter().any(|m| m.id == id) {
+                    Some(id)
+                } else {
+                    self.fail("No member has this name");
+                    None
+                }
+            }
+        }
+    }
+
+    fn set_role(&mut self, who: Who, role: Role) -> Vec<Command> {
+        self.group_command(Rights::GRANT, |state, chat| {
+            let member = state.resolve(&chat, who)?;
+            Some(Command::SetRole(chat.id, member, role))
+        })
+    }
+
+    fn remove_member(&mut self, who: Who) -> Vec<Command> {
+        self.group_command(Rights::REMOVE, |state, chat| {
+            let member = state.resolve(&chat, who)?;
+            Some(Command::Remove(chat.id, member))
+        })
+    }
+
+    fn alias_member(
+        &mut self,
+        who: Who,
+        alias: Option<String>,
+    ) -> Vec<Command> {
+        self.group_command(0, |state, chat| {
+            let member = state.resolve(&chat, who)?;
+            Some(Command::Alias(chat.id, member, alias))
+        })
+    }
+
+    fn show_member_verify(&mut self, who: Who) {
+        let Some(chat) = self.active_group() else {
+            return;
+        };
+        let Some(id) = self.resolve(&chat, who) else {
+            return;
+        };
+        let found = chat.members.iter().find(|m| m.id == id);
+        if let Some(found) = found.filter(|m| !m.own) {
+            self.panel = Panel::Verify {
+                chat: chat.id.clone(),
+                code: found.code.clone(),
+                member: Some(id),
+            };
+        } else {
+            self.fail("Choose another member");
         }
     }
 
@@ -613,21 +678,10 @@ impl AppState {
                 None => self.fail(SELECT_FIRST),
             },
             Action::ShowVerify(Some(name)) => {
-                if let Some(chat) = self.active_group() {
-                    if let Some(id) = self.member(&chat, &name) {
-                        let found =
-                            chat.members.iter().find(|m| m.id == id);
-                        if let Some(found) = found.filter(|m| !m.own) {
-                            self.panel = Panel::Verify {
-                                chat: chat.id.clone(),
-                                code: found.code.clone(),
-                                member: Some(id),
-                            };
-                        } else {
-                            self.fail("Choose another member");
-                        }
-                    }
-                }
+                self.show_member_verify(Who::Name(name));
+            }
+            Action::ShowVerifyMember(id) => {
+                self.show_member_verify(Who::Id(id));
             }
             Action::ConfirmVerify => {
                 if let Panel::Verify { chat, code, member } = &self.panel {
@@ -705,13 +759,10 @@ impl AppState {
                 });
             }
             Action::SetRole(name, role) => {
-                return self.group_command(
-                    Rights::GRANT,
-                    |state, chat| {
-                        let member = state.member(&chat, &name)?;
-                        Some(Command::SetRole(chat.id, member, role))
-                    },
-                );
+                return self.set_role(Who::Name(name), role);
+            }
+            Action::SetRoleOf(id, role) => {
+                return self.set_role(Who::Id(id), role);
             }
             Action::Rights(changes) => {
                 return self.group_command(Rights::GRANT, |_, chat| {
@@ -727,13 +778,10 @@ impl AppState {
                 });
             }
             Action::Remove(name) => {
-                return self.group_command(
-                    Rights::REMOVE,
-                    |state, chat| {
-                        let member = state.member(&chat, &name)?;
-                        Some(Command::Remove(chat.id, member))
-                    },
-                );
+                return self.remove_member(Who::Name(name));
+            }
+            Action::RemoveMember(id) => {
+                return self.remove_member(Who::Id(id));
             }
             Action::SetName(name) => {
                 return self.group_command(0, |_, chat| {
@@ -741,10 +789,10 @@ impl AppState {
                 });
             }
             Action::Alias(name, alias) => {
-                return self.group_command(0, |state, chat| {
-                    let member = state.member(&chat, &name)?;
-                    Some(Command::Alias(chat.id, member, alias))
-                });
+                return self.alias_member(Who::Name(name), alias);
+            }
+            Action::AliasOf(id, alias) => {
+                return self.alias_member(Who::Id(id), alias);
             }
             Action::Title(title) => {
                 return self.group_command(Rights::EDIT, |_, chat| {

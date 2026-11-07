@@ -13,7 +13,9 @@ pub enum KeychainError {
     Failed,
 }
 
-pub trait Platform: 'static {
+/// Calls can wait for Touch ID, so the views run them on a background
+/// task; the trait is `Send + Sync` for that.
+pub trait Platform: Send + Sync + 'static {
     /// Shows the Touch ID prompt, then reads the saved password.
     fn read_password(
         &self,

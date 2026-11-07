@@ -1,28 +1,261 @@
+use super::onboarding::{self, Fields};
 use crate::bridge::Bridge;
+use crate::model::settings::GuiSettings;
+use crate::model::unlock::{Screen, Step, UnlockFlow};
+use crate::platform::Platform;
 use gpui::{
-    div, Context, Entity, IntoElement, ParentElement, Render, Styled,
-    Subscription, Window,
+    div, AppContext, Context, Entity, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window,
 };
+use gpui_component::input::InputEvent;
+use im_app::state::Phase;
+use im_app::worker::UnlockFailure;
+use std::path::PathBuf;
+use std::sync::Arc;
+use zeroize::Zeroizing;
 
-/// The window content. For now it is empty; later tasks add screens.
-/// It shares the app-level bridge and redraws when the bridge notifies.
+// The phase without its data, to see a change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Locked,
+    NeedsSetup,
+    Open,
+    Stopped,
+}
+
+fn seen(phase: &Phase) -> Seen {
+    match phase {
+        Phase::Locked { .. } => Seen::Locked,
+        Phase::NeedsSetup => Seen::NeedsSetup,
+        Phase::Open => Seen::Open,
+        Phase::Stopped => Seen::Stopped,
+    }
+}
+
+/// The window content. It shares the app-level bridge, redraws when
+/// the bridge notifies, and shows the unlock screens until the profile
+/// is open.
 pub struct Root {
     bridge: Entity<Bridge>,
-    _observe: Subscription,
+    platform: Arc<dyn Platform>,
+    profile: PathBuf,
+    pub(crate) flow: UnlockFlow,
+    pub(crate) fields: Fields,
+    failures: u32,
+    phase: Seen,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Root {
     pub fn new(
         bridge: Entity<Bridge>,
-        _window: &mut Window,
+        platform: Arc<dyn Platform>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let _observe = cx.observe(&bridge, |_, _, cx| cx.notify());
-        Self { bridge, _observe }
+        let state = &bridge.read(cx).session.state;
+        let profile = state.path.clone();
+        let failures = state.startup_failures;
+        let phase = seen(&state.phase);
+        let first = matches!(state.phase, Phase::Locked { first: true });
+        let settings = GuiSettings::load(&profile);
+        // a window that opens again starts where the session is.
+        let (mut flow, step) = match phase {
+            Seen::Open => (UnlockFlow::done(&settings), Step::None),
+            Seen::Locked => UnlockFlow::new(first, &settings),
+            Seen::NeedsSetup | Seen::Stopped => {
+                let (flow, _) = UnlockFlow::new(true, &settings);
+                (flow, Step::None)
+            }
+        };
+        match phase {
+            Seen::NeedsSetup => flow.needs_setup(),
+            Seen::Stopped => flow.stopped(),
+            Seen::Locked | Seen::Open => {}
+        }
+        let fields = Fields::new(window, cx);
+        let mut subscriptions =
+            vec![cx.observe(&bridge, |root, _, cx| root.sync(cx))];
+        for field in [&fields.main, &fields.enrollment] {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                |root, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        root.submit(window, cx)
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ));
+        }
+        let mut root = Self {
+            bridge,
+            platform,
+            profile,
+            flow,
+            fields,
+            failures,
+            phase,
+            _subscriptions: subscriptions,
+        };
+        root.run(step, cx);
+        root
     }
 
     pub fn bridge(&self) -> &Entity<Bridge> {
         &self.bridge
+    }
+
+    // R2: each rise of `startup_failures` is one failed unlock; the
+    // reason is taken, so that a later failure with no reason is not
+    // read as the old one.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let failures = self.failures;
+        let (count, failure, phase) =
+            self.bridge.update(cx, |bridge, _| {
+                let state = &mut bridge.session.state;
+                let failure = (state.startup_failures != failures)
+                    .then(|| state.unlock_failure.take());
+                (state.startup_failures, failure, seen(&state.phase))
+            });
+        self.failures = count;
+        if let Some(failure) = failure {
+            let failure = failure.unwrap_or(UnlockFailure::Other);
+            let step = self.flow.failed(failure);
+            self.run(step, cx);
+        }
+        if phase != self.phase {
+            self.phase = phase;
+            match phase {
+                Seen::Open => {
+                    let step = self.flow.opened();
+                    self.run(step, cx);
+                }
+                Seen::NeedsSetup => self.flow.needs_setup(),
+                Seen::Stopped => self.flow.stopped(),
+                Seen::Locked => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// Runs one step of the flow. The Keychain calls can wait for Touch
+    /// ID, so they run on a background task, never on this thread.
+    fn run(&mut self, step: Step, cx: &mut Context<Self>) {
+        match step {
+            Step::None => {}
+            Step::Perform(action) => {
+                self.bridge.update(cx, |bridge, _| {
+                    bridge.session.perform(action);
+                });
+            }
+            Step::ReadKeychain => {
+                let platform = self.platform.clone();
+                let profile = self.profile.clone();
+                let read = cx.background_spawn(async move {
+                    platform.read_password(&profile)
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = read.await;
+                    let _ = this.update(cx, |root, cx| {
+                        let step = root.flow.keychain(result);
+                        root.run(step, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Step::SaveKeychain => {
+                let Some(password) = self.flow.take_password() else {
+                    return;
+                };
+                let platform = self.platform.clone();
+                let profile = self.profile.clone();
+                cx.background_spawn(async move {
+                    let saved =
+                        platform.save_password(&profile, &password);
+                    if let Err(error) = saved {
+                        tracing::warn!(?error, "Keychain entry not saved");
+                    }
+                })
+                .detach();
+            }
+            Step::DeleteKeychain => {
+                let platform = self.platform.clone();
+                let profile = self.profile.clone();
+                cx.background_spawn(async move {
+                    platform.delete_password(&profile);
+                })
+                .detach();
+            }
+            Step::SaveSettings => {
+                if self.flow.settings().save(&self.profile).is_err() {
+                    tracing::warn!("gui.json not saved");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn begin(&mut self, cx: &mut Context<Self>) {
+        self.flow.begin();
+        cx.notify();
+    }
+
+    pub(crate) fn submit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fields = &self.fields;
+        let step = if self.flow.screen == Screen::ServerCode
+            && fields.advanced
+        {
+            let endpoint = Fields::take(&fields.endpoint, window, cx);
+            let pin = Fields::take(&fields.pin, window, cx);
+            let enrollment = Fields::take(&fields.enrollment, window, cx);
+            self.flow.submit_advanced(&endpoint, &pin, enrollment)
+        } else {
+            let input = Fields::take(&fields.main, window, cx);
+            self.flow.submit(input)
+        };
+        self.run(step, cx);
+        cx.notify();
+    }
+
+    /// The server code from the clipboard goes into the masked field.
+    pub(crate) fn paste(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = cx.read_from_clipboard().and_then(|i| i.text())
+        else {
+            return;
+        };
+        let text = Zeroizing::new(text);
+        self.fields.main.update(cx, |state, cx| {
+            state.set_value(text.as_str(), window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_advanced(&mut self, cx: &mut Context<Self>) {
+        self.fields.advanced = !self.fields.advanced;
+        cx.notify();
+    }
+
+    pub(crate) fn accept(&mut self, yes: bool, cx: &mut Context<Self>) {
+        for step in self.flow.accept_touch_id(yes) {
+            self.run(step, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+        let step = self.flow.retry();
+        self.run(step, cx);
+        cx.notify();
     }
 }
 
@@ -30,8 +263,70 @@ impl Render for Root {
     fn render(
         &mut self,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div().size_full().child("")
+        let open = matches!(self.phase, Seen::Open);
+        if !open || self.flow.shows() {
+            return onboarding::render(self, cx);
+        }
+        div().size_full().child("").into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Root;
+    use crate::bridge::Bridge;
+    use crate::model::unlock::Screen;
+    use crate::platform::fake::FakePlatform;
+    use gpui::{AppContext, TestAppContext};
+    use std::sync::Arc;
+
+    #[gpui::test]
+    fn a_new_profile_shows_the_welcome_screen(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        window
+            .update(cx, |root, _, cx| {
+                assert_eq!(root.flow.screen, Screen::Welcome);
+                root.begin(cx);
+                assert_eq!(root.flow.screen, Screen::ServerCode);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_cancelled_touch_id_read_shows_the_password_field(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::settings::GuiSettings;
+        use crate::platform::KeychainError;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        let settings = GuiSettings { touch_id: true, show_text: false };
+        settings.save(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        platform.queue_read(Err(KeychainError::Cancelled));
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        cx.run_until_parked();
+        window
+            .update(cx, |root, _, _| {
+                assert_eq!(root.flow.screen, Screen::Password);
+            })
+            .unwrap();
     }
 }

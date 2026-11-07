@@ -21,9 +21,11 @@ mod mac {
     };
     use im_core::paths::{client_profile, ensure_parent, Env, ProfileError};
     use im_core::{brand, vault::harden_process};
+    use im_gui::platform::{macos::MacPlatform, Platform};
     use im_gui::{bridge::Bridge, views::Root};
     use std::ffi::OsString;
     use std::io::IsTerminal;
+    use std::sync::Arc;
 
     const PUMP: std::time::Duration = std::time::Duration::from_millis(16);
 
@@ -100,11 +102,12 @@ mod mac {
 
     // the bridge entity lives at app level, so a closed window does
     // not stop the session; the Dock click opens a new window.
-    struct SharedBridge(Entity<Bridge>);
+    struct SharedBridge(Entity<Bridge>, Arc<dyn Platform>);
     impl Global for SharedBridge {}
 
     fn open_main_window(cx: &mut App) {
-        let bridge = cx.global::<SharedBridge>().0.clone();
+        let shared = cx.global::<SharedBridge>();
+        let (bridge, platform) = (shared.0.clone(), shared.1.clone());
         let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -115,7 +118,8 @@ mod mac {
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
-            let root = cx.new(|cx| Root::new(bridge, window, cx));
+            let root =
+                cx.new(|cx| Root::new(bridge, platform, window, cx));
             cx.new(|cx| gpui_component::Root::new(root, window, cx))
         });
         if opened.is_err() {
@@ -137,7 +141,8 @@ mod mac {
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
             let bridge = cx.new(|_| bridge);
-            cx.set_global(SharedBridge(bridge.clone()));
+            let platform: Arc<dyn Platform> = Arc::new(MacPlatform);
+            cx.set_global(SharedBridge(bridge.clone(), platform));
             cx.spawn(async move |cx| loop {
                 cx.background_executor().timer(PUMP).await;
                 bridge.update(cx, |bridge, cx| {

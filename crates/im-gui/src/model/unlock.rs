@@ -1,0 +1,655 @@
+//! The first start and unlock screens as a pure state machine. The
+//! root view runs each `Step` that a method gives back.
+use crate::model::settings::GuiSettings;
+use crate::platform::KeychainError;
+use im_app::action::Action;
+use im_app::worker::{SetupInput, UnlockFailure};
+use im_core::client::ConnectionInfo;
+use im_core::server_code::ServerCode;
+use im_wire::Token;
+use zeroize::Zeroizing;
+
+pub const BUSY: &str =
+    "The profile is open in another im client; close it first";
+const SHORT: &str = "Use at least 12 password bytes";
+const LONG: &str = "Use at most 1024 password bytes";
+const MISMATCH: &str = "Passwords do not match";
+const WRONG: &str = "Wrong password";
+const EMPTY: &str = "Enter the password";
+const NO_TOUCH_ID: &str = "Touch ID is not available; enter the password";
+const SETUP_FAILED: &str =
+    "The profile could not open; check the server code";
+const OPEN_FAILED: &str = "The profile could not open; try again";
+const ENDPOINT: &str = "Enter a service endpoint host:port";
+const TOKEN: &str = "Enter a canonical 32-byte base64url value";
+const MIN_PASSWORD: usize = 12;
+const MAX_PASSWORD: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Welcome,
+    ServerCode,
+    NewPassword,
+    Confirm,
+    TouchIdOffer,
+    Password,
+    Busy,
+    Working,
+    Stopped,
+}
+
+pub enum Step {
+    None,
+    Perform(Action),
+    ReadKeychain,
+    SaveKeychain,
+    DeleteKeychain,
+    SaveSettings,
+}
+
+// Where the password of the last unlock came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    None,
+    Typed,
+    Keychain,
+}
+
+pub struct UnlockFlow {
+    pub screen: Screen,
+    pub error: Option<&'static str>,
+    settings: GuiSettings,
+    // no profile opened yet: the code and the new password make one.
+    first: bool,
+    // the profile has no server yet: the code finishes it.
+    incomplete: bool,
+    finished: bool,
+    source: Source,
+    // the decoded server code, kept so that a first start can retry.
+    setup: Option<(ConnectionInfo, Token)>,
+    // the new or typed password while it can be needed again.
+    pending: Option<Zeroizing<String>>,
+    // the password of a successful typed unlock, for the Keychain.
+    saved: Option<Zeroizing<String>>,
+}
+
+impl UnlockFlow {
+    /// A first start shows the welcome screen. A later start with Touch
+    /// ID reads the Keychain first; with no Touch ID it asks.
+    pub fn new(first: bool, settings: &GuiSettings) -> (Self, Step) {
+        let mut flow = Self {
+            screen: Screen::Welcome,
+            error: None,
+            settings: *settings,
+            first,
+            incomplete: false,
+            finished: false,
+            source: Source::None,
+            setup: None,
+            pending: None,
+            saved: None,
+        };
+        if first {
+            return (flow, Step::None);
+        }
+        let step = flow.start();
+        (flow, step)
+    }
+
+    /// A flow for a window that opens after the profile is open.
+    pub fn done(settings: &GuiSettings) -> Self {
+        let (mut flow, _) = Self::new(true, settings);
+        flow.first = false;
+        flow.finished = true;
+        flow
+    }
+
+    /// True while the window shows a screen of this flow.
+    pub fn shows(&self) -> bool {
+        !self.finished
+    }
+
+    pub fn settings(&self) -> GuiSettings {
+        self.settings
+    }
+
+    /// True when the server code screen finishes an existing profile.
+    pub fn is_first(&self) -> bool {
+        self.first
+    }
+
+    /// The welcome screen goes to the server code.
+    pub fn begin(&mut self) {
+        if self.screen == Screen::Welcome {
+            self.show(Screen::ServerCode, None);
+        }
+    }
+
+    /// The field of the current screen is sent.
+    pub fn submit(&mut self, input: Zeroizing<String>) -> Step {
+        match self.screen {
+            Screen::ServerCode => match ServerCode::decode(&input) {
+                Ok(code) => {
+                    self.use_code(code.connection, code.enrollment)
+                }
+                Err(error) => {
+                    self.error = Some(error.description());
+                    Step::None
+                }
+            },
+            Screen::NewPassword => {
+                if input.len() < MIN_PASSWORD {
+                    self.error = Some(SHORT);
+                } else if input.len() > MAX_PASSWORD {
+                    self.error = Some(LONG);
+                } else {
+                    self.pending = Some(input);
+                    self.show(Screen::Confirm, None);
+                }
+                Step::None
+            }
+            Screen::Confirm => {
+                let same = self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|password| **password == *input);
+                if !same {
+                    self.pending = None;
+                    self.show(Screen::NewPassword, Some(MISMATCH));
+                    return Step::None;
+                }
+                self.unlock_first()
+            }
+            Screen::Password => {
+                if input.is_empty() {
+                    self.error = Some(EMPTY);
+                    return Step::None;
+                }
+                self.source = Source::Typed;
+                if self.settings.touch_id {
+                    self.pending = Some(input.clone());
+                }
+                self.show(Screen::Working, None);
+                Step::Perform(Action::Unlock {
+                    password: input,
+                    setup: None,
+                })
+            }
+            _ => Step::None,
+        }
+    }
+
+    /// The three "advanced" fields in place of a server code.
+    pub fn submit_advanced(
+        &mut self,
+        endpoint: &str,
+        pin: &str,
+        enrollment: Zeroizing<String>,
+    ) -> Step {
+        if self.screen != Screen::ServerCode {
+            return Step::None;
+        }
+        let endpoint = endpoint.trim();
+        if endpoint.is_empty() || endpoint.len() > 1024 {
+            self.error = Some(ENDPOINT);
+            return Step::None;
+        }
+        let (Ok(pin), Ok(enrollment)) = (token(pin), token(&enrollment))
+        else {
+            self.error = Some(TOKEN);
+            return Step::None;
+        };
+        let connection = ConnectionInfo { endpoint: endpoint.into(), pin };
+        self.use_code(connection, enrollment)
+    }
+
+    /// The result of the Keychain read with Touch ID.
+    pub fn keychain(
+        &mut self,
+        result: Result<Zeroizing<String>, KeychainError>,
+    ) -> Step {
+        match result {
+            Ok(password) => {
+                self.source = Source::Keychain;
+                self.show(Screen::Working, None);
+                Step::Perform(Action::Unlock { password, setup: None })
+            }
+            Err(
+                KeychainError::Cancelled
+                | KeychainError::NotFound
+                | KeychainError::Invalidated,
+            ) => {
+                self.show(Screen::Password, None);
+                Step::None
+            }
+            Err(KeychainError::Failed) => {
+                self.show(Screen::Password, Some(NO_TOUCH_ID));
+                Step::None
+            }
+        }
+    }
+
+    /// The worker did not open the profile.
+    pub fn failed(&mut self, failure: UnlockFailure) -> Step {
+        let source = std::mem::replace(&mut self.source, Source::None);
+        self.saved = None;
+        if failure == UnlockFailure::Busy {
+            // a busy profile says nothing about the saved password.
+            self.show(Screen::Busy, Some(BUSY));
+            return Step::None;
+        }
+        if self.first {
+            if failure == UnlockFailure::Password {
+                self.first = false;
+                self.setup = None;
+                self.pending = None;
+                self.show(Screen::Password, Some(WRONG));
+            } else {
+                self.show(Screen::ServerCode, Some(SETUP_FAILED));
+            }
+            return Step::None;
+        }
+        self.pending = None;
+        self.incomplete = false;
+        match (failure, source) {
+            // the saved password is wrong, or the key file is damaged.
+            // the entry goes; a typed unlock saves it again.
+            (UnlockFailure::Password, Source::Keychain) => {
+                self.show(Screen::Password, None);
+                Step::DeleteKeychain
+            }
+            (UnlockFailure::Password, _) => {
+                self.show(Screen::Password, Some(WRONG));
+                Step::None
+            }
+            _ => {
+                self.show(Screen::Password, Some(OPEN_FAILED));
+                Step::None
+            }
+        }
+    }
+
+    /// The profile has no server: the server code finishes it.
+    pub fn needs_setup(&mut self) {
+        self.incomplete = true;
+        self.show(Screen::ServerCode, None);
+    }
+
+    /// The worker stopped; no unlock can follow.
+    pub fn stopped(&mut self) {
+        self.pending = None;
+        self.saved = None;
+        self.finished = false;
+        self.show(Screen::Stopped, None);
+    }
+
+    /// The busy screen tries again.
+    pub fn retry(&mut self) -> Step {
+        if self.screen != Screen::Busy {
+            return Step::None;
+        }
+        if self.first && self.pending.is_some() && self.setup.is_some() {
+            return self.unlock_first();
+        }
+        if self.first {
+            self.show(Screen::ServerCode, None);
+            return Step::None;
+        }
+        self.start()
+    }
+
+    /// The profile is open.
+    pub fn opened(&mut self) -> Step {
+        self.setup = None;
+        self.incomplete = false;
+        let source = std::mem::replace(&mut self.source, Source::None);
+        let password = self.pending.take();
+        if self.first {
+            self.first = false;
+            self.saved = password;
+            self.show(Screen::TouchIdOffer, None);
+            return Step::None;
+        }
+        self.finished = true;
+        // the entry was missing, invalid, or deleted.
+        if source == Source::Typed && self.settings.touch_id {
+            self.saved = password;
+            if self.saved.is_some() {
+                return Step::SaveKeychain;
+            }
+        }
+        Step::None
+    }
+
+    /// The answer to "use Touch ID to open im?".
+    pub fn accept_touch_id(&mut self, yes: bool) -> Vec<Step> {
+        self.settings.touch_id = yes;
+        self.finished = true;
+        if yes && self.saved.is_some() {
+            return vec![Step::SaveKeychain, Step::SaveSettings];
+        }
+        self.saved = None;
+        vec![Step::SaveSettings]
+    }
+
+    /// The password for `SaveKeychain`, one time.
+    pub fn take_password(&mut self) -> Option<Zeroizing<String>> {
+        self.saved.take()
+    }
+
+    fn start(&mut self) -> Step {
+        if self.settings.touch_id {
+            self.show(Screen::Working, None);
+            Step::ReadKeychain
+        } else {
+            self.show(Screen::Password, None);
+            Step::None
+        }
+    }
+
+    fn show(&mut self, screen: Screen, error: Option<&'static str>) {
+        self.screen = screen;
+        self.error = error;
+    }
+
+    fn use_code(
+        &mut self,
+        connection: ConnectionInfo,
+        enrollment: Token,
+    ) -> Step {
+        if self.incomplete {
+            self.show(Screen::Working, None);
+            let setup = SetupInput { connection, enrollment };
+            return Step::Perform(Action::Setup(setup));
+        }
+        self.setup = Some((connection, enrollment));
+        if self.first && self.pending.is_some() {
+            return self.unlock_first();
+        }
+        self.show(Screen::NewPassword, None);
+        Step::None
+    }
+
+    // the new password and the code make the profile. both stay, so
+    // that a failed first start can try again.
+    fn unlock_first(&mut self) -> Step {
+        let (Some(password), Some((connection, enrollment))) =
+            (self.pending.clone(), self.setup.clone())
+        else {
+            self.show(Screen::ServerCode, None);
+            return Step::None;
+        };
+        self.source = Source::Typed;
+        self.show(Screen::Working, None);
+        let setup = Some(SetupInput { connection, enrollment });
+        Step::Perform(Action::Unlock { password, setup })
+    }
+}
+
+// a password of 12 bytes is the minimum; 28 bytes and more are full.
+pub fn strength(bytes: usize) -> u8 {
+    match bytes {
+        0..12 => 0,
+        12..16 => 1,
+        16..20 => 2,
+        20..28 => 3,
+        _ => 4,
+    }
+}
+
+// The quotes make a JSON string; the copy stays in zeroized memory.
+fn token(text: &str) -> Result<Token, serde_json::Error> {
+    let quoted = Zeroizing::new(format!("\"{}\"", text.trim()));
+    serde_json::from_str(&quoted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use im_wire::Fixed;
+
+    fn code() -> Zeroizing<String> {
+        ServerCode {
+            connection: ConnectionInfo {
+                endpoint: "chat.example:7443".into(),
+                pin: Fixed([1; 32]),
+            },
+            enrollment: Fixed([3; 32]),
+        }
+        .encode()
+    }
+
+    fn text(value: &str) -> Zeroizing<String> {
+        Zeroizing::new(value.to_owned())
+    }
+
+    fn touch_id() -> GuiSettings {
+        GuiSettings { touch_id: true, show_text: false }
+    }
+
+    const PW: &str = "long password 1";
+
+    #[test]
+    fn a_first_start_goes_code_password_confirm_then_unlock() {
+        let (mut flow, step) = UnlockFlow::new(true, &touch_id());
+        assert!(matches!(step, Step::None));
+        assert_eq!(flow.screen, Screen::Welcome);
+        flow.begin();
+        assert_eq!(flow.screen, Screen::ServerCode);
+        assert!(matches!(flow.submit(code()), Step::None));
+        assert_eq!(flow.screen, Screen::NewPassword);
+        assert!(matches!(flow.submit(text(PW)), Step::None));
+        assert_eq!(flow.screen, Screen::Confirm);
+        let Step::Perform(Action::Unlock { password, setup: Some(s) }) =
+            flow.submit(text(PW))
+        else {
+            panic!("expected an unlock with setup");
+        };
+        assert_eq!(password.as_str(), PW);
+        assert_eq!(s.connection.endpoint, "chat.example:7443");
+        assert_eq!(flow.screen, Screen::Working);
+        assert!(matches!(flow.opened(), Step::None));
+        assert_eq!(flow.screen, Screen::TouchIdOffer);
+        assert!(flow.shows());
+        let steps = flow.accept_touch_id(true);
+        assert!(matches!(
+            steps[..],
+            [Step::SaveKeychain, Step::SaveSettings]
+        ));
+        assert!(flow.settings().touch_id);
+        assert_eq!(
+            flow.take_password().as_deref().map(|s| s.as_str()),
+            Some(PW)
+        );
+        assert!(!flow.shows());
+    }
+
+    #[test]
+    fn a_refused_touch_id_offer_saves_only_the_settings() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        for value in [code(), text(PW), text(PW)] {
+            let _ = flow.submit(value);
+        }
+        let _ = flow.opened();
+        let steps = flow.accept_touch_id(false);
+        assert!(matches!(steps[..], [Step::SaveSettings]));
+        assert!(!flow.settings().touch_id);
+        assert!(flow.take_password().is_none());
+    }
+
+    #[test]
+    fn a_mismatch_asks_for_the_new_password_again() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        let _ = flow.submit(code());
+        let _ = flow.submit(text(PW));
+        assert!(matches!(flow.submit(text("other password")), Step::None));
+        assert_eq!(flow.error, Some("Passwords do not match"));
+        assert_eq!(flow.screen, Screen::NewPassword);
+    }
+
+    #[test]
+    fn a_bad_server_code_shows_its_reason_and_stays() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        assert!(matches!(flow.submit(text("ims1:AAAA")), Step::None));
+        assert_eq!(
+            flow.error,
+            Some("The server code is damaged; copy it again")
+        );
+        assert_eq!(flow.screen, Screen::ServerCode);
+        assert!(matches!(flow.submit(code()), Step::None));
+        assert_eq!(flow.error, None);
+        assert_eq!(flow.screen, Screen::NewPassword);
+    }
+
+    #[test]
+    fn the_advanced_fields_replace_the_code() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        let pin = "A".repeat(43);
+        let bad = flow.submit_advanced("h:1", "short", text(&pin));
+        assert!(matches!(bad, Step::None));
+        assert_eq!(flow.error, Some(TOKEN));
+        assert_eq!(flow.screen, Screen::ServerCode);
+        let _ = flow.submit_advanced("h:1", &pin, text(&pin));
+        assert_eq!(flow.screen, Screen::NewPassword);
+    }
+
+    #[test]
+    fn a_short_password_is_refused() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        let _ = flow.submit(code());
+        assert!(matches!(flow.submit(text("short")), Step::None));
+        assert_eq!(flow.error, Some("Use at least 12 password bytes"));
+        assert_eq!(flow.screen, Screen::NewPassword);
+    }
+
+    #[test]
+    fn touch_id_on_reads_the_keychain_first() {
+        let (flow, step) = UnlockFlow::new(false, &touch_id());
+        assert!(matches!(step, Step::ReadKeychain));
+        assert_eq!(flow.screen, Screen::Working);
+        let (flow, step) = UnlockFlow::new(false, &GuiSettings::default());
+        assert!(matches!(step, Step::None));
+        assert_eq!(flow.screen, Screen::Password);
+    }
+
+    #[test]
+    fn a_busy_profile_keeps_the_keychain_entry() {
+        let (mut flow, step) = UnlockFlow::new(false, &touch_id());
+        assert!(matches!(step, Step::ReadKeychain));
+        let step = flow.keychain(Ok(text(PW)));
+        let Step::Perform(Action::Unlock { password, setup: None }) = step
+        else {
+            panic!("expected an unlock");
+        };
+        assert_eq!(password.as_str(), PW);
+        assert!(matches!(flow.failed(UnlockFailure::Busy), Step::None));
+        assert_eq!(flow.screen, Screen::Busy);
+        assert_eq!(flow.error, Some(BUSY));
+        assert!(matches!(flow.retry(), Step::ReadKeychain));
+        assert_eq!(flow.screen, Screen::Working);
+    }
+
+    #[test]
+    fn a_wrong_keychain_password_deletes_the_entry() {
+        let (mut flow, _) = UnlockFlow::new(false, &touch_id());
+        let _ = flow.keychain(Ok(text("old password")));
+        let step = flow.failed(UnlockFailure::Password);
+        assert!(matches!(step, Step::DeleteKeychain));
+        assert_eq!(flow.screen, Screen::Password);
+        let _ = flow.submit(text(PW));
+        assert!(matches!(flow.opened(), Step::SaveKeychain));
+        assert!(flow.take_password().is_some());
+    }
+
+    #[test]
+    fn a_wrong_typed_password_says_so() {
+        let (mut flow, _) =
+            UnlockFlow::new(false, &GuiSettings::default());
+        assert!(matches!(flow.submit(text(PW)), Step::Perform(_)));
+        let step = flow.failed(UnlockFailure::Password);
+        assert!(matches!(step, Step::None));
+        assert_eq!(flow.screen, Screen::Password);
+        assert_eq!(flow.error, Some("Wrong password"));
+        let _ = flow.submit(text(PW));
+        assert!(matches!(flow.opened(), Step::None));
+        assert!(flow.take_password().is_none());
+        assert!(!flow.shows());
+    }
+
+    #[test]
+    fn an_invalid_entry_asks_once_then_saves_again() {
+        let (mut flow, _) = UnlockFlow::new(false, &touch_id());
+        assert!(matches!(
+            flow.keychain(Err(KeychainError::Invalidated)),
+            Step::None
+        ));
+        assert_eq!(flow.screen, Screen::Password);
+        let step = flow.submit(text(PW));
+        assert!(matches!(
+            step,
+            Step::Perform(Action::Unlock { setup: None, .. })
+        ));
+        assert!(flow.take_password().is_none());
+        assert!(matches!(flow.opened(), Step::SaveKeychain));
+        assert!(flow.take_password().is_some());
+        assert!(flow.take_password().is_none());
+    }
+
+    #[test]
+    fn a_cancelled_touch_id_shows_the_password_field() {
+        let (mut flow, _) = UnlockFlow::new(false, &touch_id());
+        let step = flow.keychain(Err(KeychainError::Cancelled));
+        assert!(matches!(step, Step::None));
+        assert_eq!(flow.screen, Screen::Password);
+        assert_eq!(flow.error, None);
+        let (mut flow, _) = UnlockFlow::new(false, &touch_id());
+        let _ = flow.keychain(Err(KeychainError::Failed));
+        assert_eq!(flow.screen, Screen::Password);
+        assert_eq!(flow.error, Some(NO_TOUCH_ID));
+    }
+
+    #[test]
+    fn a_failed_first_start_keeps_the_password_for_a_new_code() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        for value in [code(), text(PW), text(PW)] {
+            let _ = flow.submit(value);
+        }
+        assert!(matches!(flow.failed(UnlockFailure::Other), Step::None));
+        assert_eq!(flow.screen, Screen::ServerCode);
+        assert_eq!(flow.error, Some(SETUP_FAILED));
+        let Step::Perform(Action::Unlock { password, setup: Some(_) }) =
+            flow.submit(code())
+        else {
+            panic!("expected an unlock with setup");
+        };
+        assert_eq!(password.as_str(), PW);
+    }
+
+    #[test]
+    fn a_profile_with_no_server_takes_a_code() {
+        let (mut flow, _) =
+            UnlockFlow::new(false, &GuiSettings::default());
+        let _ = flow.submit(text(PW));
+        flow.needs_setup();
+        assert_eq!(flow.screen, Screen::ServerCode);
+        assert!(matches!(
+            flow.submit(code()),
+            Step::Perform(Action::Setup(_))
+        ));
+        assert_eq!(flow.screen, Screen::Working);
+    }
+
+    #[test]
+    fn strength_grows_with_length() {
+        assert_eq!(strength(0), 0);
+        assert_eq!(strength(11), 0);
+        assert!(strength(PW.len()) >= 1);
+        assert_eq!(strength(40), 4);
+    }
+}

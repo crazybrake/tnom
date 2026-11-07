@@ -12,6 +12,7 @@ path = "src/main.rs"
 im-cli = { path = "../im-cli" }
 im-app = { path = "../im-app" }
 im-core = { path = "../im-core" }
+im-wire = { path = "../im-wire" }
 clap.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -309,9 +309,26 @@ fn draw_group_panel(
                     let role = format!("{:?}", member.role).to_lowercase();
                     let check = if member.verified { "✓" } else { " " };
                     let own = if member.own { "you" } else { "" };
+                    // An alias shows first, with the local name that
+                    // commands also take. An own name is only a hint.
+                    let name = match &member.alias {
+                        Some(alias) => format!(
+                            "{} = {}",
+                            clean_text(alias),
+                            clean_text(&member.name)
+                        ),
+                        None => clean_text(&member.name),
+                    };
+                    let hint = member.own_name.as_ref().map_or_else(
+                        String::new,
+                        |own| {
+                            let mark =
+                                if member.name_clash { "!" } else { "" };
+                            format!(" ({}{mark})", clean_text(own))
+                        },
+                    );
                     row(format!(
-                        "{:<18} {role:<7} {check} {own}",
-                        clean_text(&member.name)
+                        "{name:<18} {role:<7} {check} {own}{hint}"
                     ))
                 })
                 .collect(),

@@ -919,3 +919,28 @@ fn a_selected_message_is_shown_reversed() {
     let cell = &buffer[(column, row as u16)];
     assert!(cell.modifier.contains(ratatui::style::Modifier::REVERSED));
 }
+
+#[test]
+fn members_panel_shows_aliases_and_own_names() {
+    let mut view = group_chat(Role::Admin, Rights::ALL);
+    view.members[0].alias = Some("Boss".into());
+    view.members[0].own_name = Some("anna".into());
+    view.members[1].own_name = Some("anna".into());
+    view.members[0].name_clash = true;
+    view.members[1].name_clash = true;
+    view.members[2].own_name = Some("me".into());
+    let (mut state, mut ui) = open(vec![view]);
+    state.dispatch(im_app::action::Action::ShowMembers);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    let line = |needle: &str| -> String {
+        text.lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_default()
+            .into()
+    };
+    let boss = line("Boss");
+    assert!(boss.contains("fox-owl") && boss.contains("owner"), "{text}");
+    assert!(boss.contains("(anna!)"), "{text}");
+    assert!(line("bee-dog").contains("(anna!)"), "{text}");
+    assert!(line("cat-elk").contains("(me)"), "{text}");
+}

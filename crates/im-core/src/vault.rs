@@ -1,4 +1,5 @@
 use crate::mls::JsonCodec;
+use crate::profile_lock::ProfileLock;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -22,6 +23,7 @@ const MAGIC: &[u8; 8] = b"IMKEY001";
 pub struct Vault {
     connection: Connection,
     path: PathBuf,
+    _lock: ProfileLock,
 }
 
 fn private_file(path: &Path) -> Result<File> {
@@ -166,6 +168,7 @@ impl Vault {
             "unsafe profile mode"
         );
         let path = fs::canonicalize(path)?;
+        let lock = ProfileLock::acquire(&path)?;
         let mut wrapper = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW)
@@ -193,7 +196,7 @@ impl Vault {
         ensure!(meta.permissions().mode() & 0o077 == 0, "unsafe DB mode");
         let key: &[u8; 32] = key.as_slice().try_into()?;
         let connection = keyed_connection(&db, key)?;
-        Ok(Self { connection, path: path.to_path_buf() })
+        Ok(Self { connection, path: path.to_path_buf(), _lock: lock })
     }
 
     pub fn transaction<T>(

@@ -7,4 +7,5 @@ pub mod logging;
 pub mod mailbox;
 pub mod mls;
 pub mod paths;
+pub mod profile_lock;
 pub mod vault;

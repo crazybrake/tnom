@@ -117,6 +117,10 @@ pub struct UiState {
     pub verify_view: VerifyView,
     /// The input history of each chat, and of no chat.
     pub histories: HashMap<Option<ChatId>, InputHistory>,
+    /// The ID of the selected message, so that new rows cannot move it.
+    pub selection: Option<String>,
+    /// Delete was pressed once on the selected message.
+    pub confirm_delete: bool,
 }
 
 impl UiState {
@@ -130,6 +134,8 @@ impl UiState {
             panel_scroll: 0,
             verify_view: VerifyView::Emoji,
             histories: HashMap::new(),
+            selection: None,
+            confirm_delete: false,
         }
     }
 }

@@ -246,3 +246,44 @@ fn the_enrollment_form_closes_with_esc_or_ctrl_c() {
     let quit = map_key(ctrl('c'), &unlock);
     assert!(matches!(quit, UiEvent::Action(Action::Quit)));
 }
+
+fn selecting() -> KeyContext {
+    KeyContext { selecting: true, ..base() }
+}
+
+#[test]
+fn alt_up_starts_selection() {
+    for context in [base(), typed()] {
+        let event =
+            map_key(press(KeyCode::Up, KeyModifiers::ALT), &context);
+        assert!(matches!(
+            event,
+            UiEvent::Local(LocalEdit::StartSelection)
+        ));
+    }
+}
+
+#[test]
+fn selection_keys_move_delete_and_end() {
+    let context = selecting();
+    assert!(matches!(
+        map_key(plain(KeyCode::Up), &context),
+        UiEvent::Local(LocalEdit::SelectionMove(-1))
+    ));
+    assert!(matches!(
+        map_key(plain(KeyCode::Down), &context),
+        UiEvent::Local(LocalEdit::SelectionMove(1))
+    ));
+    assert!(matches!(
+        map_key(plain(KeyCode::Delete), &context),
+        UiEvent::Local(LocalEdit::DeleteSelected)
+    ));
+    assert!(matches!(
+        map_key(plain(KeyCode::Esc), &context),
+        UiEvent::Local(LocalEdit::EndSelection)
+    ));
+    assert!(matches!(
+        map_key(plain(KeyCode::Char('a')), &context),
+        UiEvent::Local(LocalEdit::Composer(ComposerEdit::Insert('a')))
+    ));
+}

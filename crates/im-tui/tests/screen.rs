@@ -835,3 +835,87 @@ fn the_enrollment_form_gives_the_enroll_action() {
     };
     assert!(found == token);
 }
+
+#[test]
+fn a_deleted_message_shows_message_deleted() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    let mut gone = message("", false, Delivery::PeerReceived);
+    gone.deleted = true;
+    gone.sender = Some("fox-owl".into());
+    view.messages = vec![gone];
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    assert!(text.contains("message deleted"), "{text}");
+}
+
+#[test]
+fn an_own_name_is_a_grey_hint_after_the_local_name() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    let mut first = message("hello", false, Delivery::PeerReceived);
+    first.sender = Some("fox-owl".into());
+    first.sender_own_name = Some("anna".into());
+    let mut second = message("again", false, Delivery::PeerReceived);
+    second.sender = Some("bee-dog".into());
+    second.sender_own_name = Some("anna".into());
+    second.sender_clash = true;
+    view.messages = vec![first, second];
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    let line = text.lines().find(|l| l.contains("hello")).unwrap();
+    assert!(line.contains("fox-owl") && line.contains("(anna)"), "{text}");
+    let line = text.lines().find(|l| l.contains("again")).unwrap();
+    assert!(line.contains("(anna!)"), "{text}");
+}
+
+#[test]
+fn the_bottom_line_shows_the_own_name_or_no_name() {
+    let (state, mut ui) =
+        open(vec![group_chat(Role::Member, Rights::SEND)]);
+    let lines = screen(100, 12, &state, &mut ui);
+    assert!(lines[11].contains("no name"), "{}", lines[11]);
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.own_name = Some("anna".into());
+    let (state, mut ui) = open(vec![view]);
+    let lines = screen(100, 12, &state, &mut ui);
+    assert!(lines[11].contains("anna"), "{}", lines[11]);
+    assert!(lines[11].contains("Alt-Up select"), "{}", lines[11]);
+}
+
+#[test]
+fn a_changed_history_shows_a_red_line() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.history_differs = true;
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    assert!(
+        text.contains("group history differs between members"),
+        "{text}"
+    );
+}
+
+#[test]
+fn missed_history_shows_read_only() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.problem = Some(im_core::client::Problem::MissedHistory);
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    assert!(text.contains("read only"), "{text}");
+    assert!(text.contains("join again"), "{text}");
+}
+
+#[test]
+fn a_selected_message_is_shown_reversed() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.messages = vec![
+        message("first", true, Delivery::ServerAccepted),
+        message("second", true, Delivery::ServerAccepted),
+    ];
+    let (state, mut ui) = open(vec![view]);
+    ui.selection = Some("first".into());
+    let buffer = draw_buffer(80, 12, &state, &mut ui);
+    let lines = screen(80, 12, &state, &mut ui);
+    let row = lines.iter().position(|l| l.contains("first")).unwrap();
+    let column = lines[row].find("first").unwrap() as u16;
+    let cell = &buffer[(column, row as u16)];
+    assert!(cell.modifier.contains(ratatui::style::Modifier::REVERSED));
+}

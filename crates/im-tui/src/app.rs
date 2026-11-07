@@ -84,6 +84,89 @@ impl App {
             search: state.search.is_some(),
             search_prompt: self.saved_draft.is_some(),
             command_text: self.ui.composer.is_command_text(),
+            selecting: self.ui.selection.is_some(),
+        }
+    }
+
+    fn end_selection(&mut self) {
+        self.ui.selection = None;
+        self.ui.confirm_delete = false;
+    }
+
+    fn start_selection(&mut self) {
+        let last = self
+            .session
+            .state
+            .active_chat()
+            .and_then(|chat| chat.messages.last())
+            .map(|message| message.id.clone());
+        match last {
+            Some(id) => {
+                self.ui.selection = Some(id);
+                self.ui.confirm_delete = false;
+                self.notice(
+                    "↑↓ select · Delete deletes · Esc ends".to_owned(),
+                    false,
+                );
+            }
+            None => self.notice("No messages to select".to_owned(), true),
+        }
+    }
+
+    fn move_selection(&mut self, step: i32) {
+        self.ui.confirm_delete = false;
+        let Some(chat) = self.session.state.active_chat() else {
+            return self.end_selection();
+        };
+        let messages = &chat.messages;
+        let Some(last) = messages.len().checked_sub(1) else {
+            return self.end_selection();
+        };
+        let current = self
+            .ui
+            .selection
+            .as_ref()
+            .and_then(|id| messages.iter().position(|m| &m.id == id))
+            .unwrap_or(last);
+        let next = current.saturating_add_signed(step as isize).min(last);
+        self.ui.selection = Some(messages[next].id.clone());
+    }
+
+    // The first Delete asks, the second deletes. The message is found by
+    // its ID, so a change of the list cannot delete another message.
+    fn delete_selected(&mut self) {
+        let Some(id) = self.ui.selection.clone() else {
+            return;
+        };
+        let found = self
+            .session
+            .state
+            .active_chat()
+            .and_then(|chat| chat.messages.iter().find(|m| m.id == id))
+            .map(|message| message.can_delete);
+        match found {
+            None => {
+                self.end_selection();
+                self.notice("The message is gone".to_owned(), true);
+            }
+            Some(false) => {
+                self.ui.confirm_delete = false;
+                self.notice(
+                    "You cannot delete this message".to_owned(),
+                    true,
+                );
+            }
+            Some(true) if !self.ui.confirm_delete => {
+                self.ui.confirm_delete = true;
+                self.notice(
+                    "Press Delete again to delete; Esc cancels".to_owned(),
+                    false,
+                );
+            }
+            Some(true) => {
+                self.end_selection();
+                self.perform(Action::DeleteMessage(id));
+            }
         }
     }
 
@@ -92,6 +175,9 @@ impl App {
     }
 
     fn perform(&mut self, action: Action) {
+        if matches!(action, Action::SelectChat(_) | Action::Open(_)) {
+            self.end_selection();
+        }
         if matches!(action, Action::Quit) {
             self.restore_saved_draft();
             self.quit_at.get_or_insert_with(Instant::now);
@@ -211,7 +297,11 @@ impl App {
     }
 
     fn edit_composer(&mut self, edit: ComposerEdit) {
+        if self.ui.selection.is_some() {
+            self.end_selection();
+        }
         let width = self.size.0.saturating_sub(5);
+        let mut select = false;
         let composer = &mut self.ui.composer;
         let changed = match edit {
             ComposerEdit::Insert(character) => {
@@ -264,11 +354,18 @@ impl App {
                 }
                 let active = self.session.state.active.clone();
                 let history = self.ui.histories.entry(active).or_default();
-                let Some(text) = history.older(composer.text()) else {
-                    return;
-                };
-                composer.set(&text);
-                true
+                // Past the oldest entry, Up selects messages, also where
+                // a terminal does not send Alt-Up.
+                match history.older(composer.text()) {
+                    Some(text) => {
+                        composer.set(&text);
+                        true
+                    }
+                    None => {
+                        select = true;
+                        false
+                    }
+                }
             }
             ComposerEdit::Down => {
                 if composer.down(width) {
@@ -286,11 +383,18 @@ impl App {
         if changed {
             self.composer_changed();
         }
+        if select {
+            self.start_selection();
+        }
     }
 
     fn edit(&mut self, edit: LocalEdit) {
         match edit {
             LocalEdit::Composer(edit) => self.edit_composer(edit),
+            LocalEdit::StartSelection => self.start_selection(),
+            LocalEdit::SelectionMove(step) => self.move_selection(step),
+            LocalEdit::DeleteSelected => self.delete_selected(),
+            LocalEdit::EndSelection => self.end_selection(),
             LocalEdit::Scroll(rows) => {
                 let scroll = &mut self.ui.feed.scroll;
                 *scroll = scroll.saturating_add_signed(rows as isize);
@@ -761,5 +865,140 @@ mod tests {
         app.ui.composer.clear();
         app.edit_composer(ComposerEdit::Up);
         assert_eq!(app.ui.composer.text(), "for a");
+    }
+
+    fn text(id: &str, outgoing: bool) -> im_core::client::MessageView {
+        im_core::client::MessageView {
+            id: id.into(),
+            outgoing,
+            text: id.into(),
+            timestamp: 1,
+            delivery: im_core::client::Delivery::PeerReceived,
+            sender: None,
+            deleted: false,
+            can_delete: outgoing,
+            sender_own_name: None,
+            sender_clash: false,
+        }
+    }
+
+    fn show(app: &mut App, messages: Vec<im_core::client::MessageView>) {
+        let mut first = chat("a", "");
+        first.messages = messages;
+        app.session.state.apply(Event::Update(
+            Snapshot {
+                chats: vec![first, chat("b", "bee")],
+                own_label: String::new(),
+                server: String::new(),
+            },
+            true,
+        ));
+    }
+
+    fn empty_app(root: &tempfile::TempDir) -> App {
+        let mut app = app(root);
+        app.ui.composer.clear();
+        app.composer_changed();
+        app
+    }
+
+    #[test]
+    fn up_with_no_history_starts_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(&mut app, vec![text("one", true), text("two", true)]);
+        app.edit_composer(ComposerEdit::Up);
+        assert_eq!(app.ui.selection.as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn up_at_the_oldest_entry_starts_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(&mut app, vec![text("one", true)]);
+        app.ui.composer.set("sent");
+        app.submit_composer();
+        app.ui.composer.clear();
+        app.edit_composer(ComposerEdit::Up);
+        assert!(app.ui.selection.is_none());
+        app.edit_composer(ComposerEdit::Up);
+        assert_eq!(app.ui.selection.as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn delete_asks_once_then_deletes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(&mut app, vec![text("one", true), text("two", false)]);
+        app.edit(LocalEdit::StartSelection);
+        app.edit(LocalEdit::DeleteSelected);
+        assert!(app
+            .session
+            .state
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.error));
+        assert!(!app.ui.confirm_delete);
+        app.edit(LocalEdit::SelectionMove(-1));
+        assert_eq!(app.ui.selection.as_deref(), Some("one"));
+        app.edit(LocalEdit::DeleteSelected);
+        assert!(app.ui.confirm_delete);
+        let asked = app.session.state.notice.as_ref().unwrap();
+        assert!(asked.text.contains("Delete again"));
+        app.edit(LocalEdit::DeleteSelected);
+        assert!(!app.ui.confirm_delete);
+        assert!(app.ui.selection.is_none());
+    }
+
+    #[test]
+    fn esc_ends_selection_and_a_letter_goes_to_the_composer() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(&mut app, vec![text("one", true)]);
+        app.edit(LocalEdit::StartSelection);
+        app.edit(LocalEdit::EndSelection);
+        assert!(app.ui.selection.is_none());
+        app.edit(LocalEdit::StartSelection);
+        app.edit(LocalEdit::Composer(ComposerEdit::Insert('x')));
+        assert!(app.ui.selection.is_none());
+        assert_eq!(app.ui.composer.text(), "x");
+    }
+
+    #[test]
+    fn selection_follows_the_message_id_when_texts_arrive() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(&mut app, vec![text("one", true), text("two", true)]);
+        app.edit(LocalEdit::StartSelection);
+        app.edit(LocalEdit::SelectionMove(-1));
+        show(
+            &mut app,
+            vec![text("zero", true), text("one", true), text("two", true)],
+        );
+        assert_eq!(app.ui.selection.as_deref(), Some("one"));
+        app.edit(LocalEdit::SelectionMove(-1));
+        assert_eq!(app.ui.selection.as_deref(), Some("zero"));
+    }
+
+    #[test]
+    fn a_deleted_selected_message_cannot_be_deleted_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(&mut app, vec![text("one", true)]);
+        app.edit(LocalEdit::StartSelection);
+        app.edit(LocalEdit::DeleteSelected);
+        assert!(app.ui.confirm_delete);
+        let mut gone = text("one", true);
+        gone.deleted = true;
+        gone.can_delete = false;
+        show(&mut app, vec![gone]);
+        app.edit(LocalEdit::DeleteSelected);
+        assert!(!app.ui.confirm_delete);
+        assert!(app
+            .session
+            .state
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.error));
     }
 }

@@ -24,6 +24,7 @@ pub struct Feed {
     chat: Option<String>,
     count: usize,
     hit: Option<(usize, usize, usize)>,
+    selected: Option<usize>,
 }
 
 fn local_time(timestamp: u64) -> libc::tm {
@@ -81,6 +82,7 @@ struct Context<'a> {
     style: Style,
     marker: Option<usize>,
     hit: Option<usize>,
+    selected: Option<usize>,
     today: String,
     last_outgoing: Option<usize>,
 }
@@ -112,10 +114,10 @@ fn message_rows(
     let label = match &message.sender {
         // A group row names its sender; a verified member has a mark.
         Some(sender) => {
-            let verified =
-                context.chat.members.iter().any(|member| {
-                    member.name == *sender && member.verified
-                });
+            let verified = context.chat.members.iter().any(|member| {
+                let shown = member.alias.as_ref().unwrap_or(&member.name);
+                shown == sender && member.verified
+            });
             let mark = if verified { " ✓" } else { "" };
             format!("{}{mark}", clean_text(sender))
         }
@@ -127,14 +129,27 @@ fn message_rows(
     let name_style =
         if message.outgoing { style.dim() } else { style.accent() };
     let gutter = TIME_CELLS + 1 + name_cells + 2;
-    let text_cells = width.saturating_sub(gutter + MARK_CELLS).max(1);
-    let wrapped: Vec<String> = message
-        .text
-        .split('\n')
-        .flat_map(|line| wrap_text(&clean_text(line), text_cells))
-        .collect();
+    // An own name is only a grey hint after the shown name. A name that
+    // another member also uses has a mark.
+    let hint = message.sender_own_name.as_ref().map(|own| {
+        let mark = if message.sender_clash { "!" } else { "" };
+        format!("({}{mark}) ", fit(&clean_text(own), MAX_NAME_CELLS))
+    });
+    let hint_cells = hint.as_deref().map_or(0, cell_width);
+    let text_cells =
+        width.saturating_sub(gutter + MARK_CELLS + hint_cells).max(1);
+    let wrapped: Vec<String> = if message.deleted {
+        vec!["message deleted".to_owned()]
+    } else {
+        message
+            .text
+            .split('\n')
+            .flat_map(|line| wrap_text(&clean_text(line), text_cells))
+            .collect()
+    };
     let last = wrapped.len().saturating_sub(1);
-    let highlighted = context.hit == Some(index);
+    let highlighted =
+        context.hit == Some(index) || context.selected == Some(index);
     for (row, text) in wrapped.into_iter().enumerate() {
         let time = if row == 0 {
             clock(message.timestamp)
@@ -142,7 +157,11 @@ fn message_rows(
             " ".repeat(TIME_CELLS)
         };
         let used = cell_width(&text);
-        let mut text_style = ratatui::style::Style::default();
+        let mut text_style = if message.deleted {
+            style.dim().add_modifier(Modifier::ITALIC)
+        } else {
+            ratatui::style::Style::default()
+        };
         if highlighted {
             text_style = text_style.add_modifier(Modifier::REVERSED);
         }
@@ -151,8 +170,20 @@ fn message_rows(
             Span::raw(" "),
             Span::styled(format!("{name}{pad}"), name_style),
             Span::raw("  "),
-            Span::styled(text, text_style),
         ];
+        match (&hint, row) {
+            (Some(hint), 0) => {
+                let tone = if message.sender_clash {
+                    style.warning()
+                } else {
+                    style.dim()
+                };
+                spans.push(Span::styled(hint.clone(), tone));
+            }
+            (Some(_), _) => spans.push(Span::raw(" ".repeat(hint_cells))),
+            (None, _) => {}
+        }
+        spans.push(Span::styled(text, text_style));
         if message.outgoing && row == last {
             spans.push(Span::raw(
                 " ".repeat(text_cells.saturating_sub(used) + 1),
@@ -188,6 +219,16 @@ fn empty_chat(
 }
 
 // Keeps a scrolled view on its rows, and moves it to a new search hit.
+fn rows_after(chat: &ChatView, index: usize, context: &Context) -> usize {
+    chat.messages[index + 1..]
+        .iter()
+        .enumerate()
+        .map(|(offset, view)| {
+            message_rows(index + 1 + offset, view, context).len()
+        })
+        .sum()
+}
+
 fn update_position(
     feed: &mut Feed,
     state: &AppState,
@@ -227,6 +268,13 @@ fn update_position(
         }
         feed.hit = hit;
     }
+    // A new selection scrolls to its message.
+    if context.selected != feed.selected {
+        if let Some(index) = context.selected {
+            feed.scroll = rows_after(chat, index, context);
+        }
+        feed.selected = context.selected;
+    }
 }
 
 pub(super) fn draw(
@@ -256,6 +304,9 @@ pub(super) fn draw(
             .as_ref()
             .and_then(|search| search.hits.get(search.current))
             .map(|hit| hit.message),
+        selected: ui.selection.as_ref().and_then(|id| {
+            chat.messages.iter().position(|message| &message.id == id)
+        }),
         today: day(now()),
         last_outgoing: chat.messages.iter().rposition(|m| m.outgoing),
     };

@@ -2,8 +2,9 @@ use super::{feed, Feed, Style, UiState};
 use crate::cell_width;
 use im_app::commands::{suggestions, usage};
 use im_app::state::{AppState, Panel, Unread};
+use im_app::text::clean_text;
 use im_core::brand;
-use im_core::client::{ChatView, Setup, Verification};
+use im_core::client::{ChatView, Problem, Setup, Verification};
 use im_core::group::{GroupKind, Rights};
 use ratatui::{
     layout::{Constraint, Layout, Position, Rect},
@@ -69,11 +70,15 @@ fn group_state(chat: &ChatView, style: Style) -> Span<'static> {
 }
 
 /// True when the own role cannot send in the active group.
+fn missed(chat: &ChatView) -> bool {
+    chat.problem == Some(Problem::MissedHistory)
+}
+
 pub(super) fn read_only(state: &AppState) -> bool {
     state.active_chat().is_some_and(|chat| {
         chat.kind == GroupKind::Group
             && chat.setup == Setup::Ready
-            && !chat.rights.has(Rights::SEND)
+            && (!chat.rights.has(Rights::SEND) || missed(chat))
     })
 }
 
@@ -153,9 +158,17 @@ fn status_line(
         spans.push(Span::styled(text, style.accent()));
         return Line::from(spans);
     }
-    let own = state.snapshot.own_label.clone();
+    // In a group, the own name there, so that a person sees what the
+    // others see.
+    let own = match state.active_chat() {
+        Some(chat) if chat.kind == GroupKind::Group => chat
+            .own_name
+            .as_deref()
+            .map_or_else(|| "no name".to_owned(), clean_text),
+        _ => state.snapshot.own_label.clone(),
+    };
     let hints = if width >= WIDE_STATUS {
-        format!("{own} · ^O chats · / commands")
+        format!("{own} · ^O chats · Alt-Up select · / commands")
     } else {
         format!("{own} · / commands")
     };
@@ -243,13 +256,19 @@ pub(super) fn draw_main(
     let inner_width = area.width.saturating_sub(5);
     let composer_rows = ui.composer.height(inner_width, area.height / 3);
     let shown = suggestion_lines(state, ui, area.width);
-    let warning = state
-        .active_chat()
-        .is_some_and(|chat| chat.verification == Verification::KeyChanged);
+    let warning = state.active_chat().and_then(|chat| {
+        if chat.verification == Verification::KeyChanged {
+            Some(" Identity changed; sending is blocked. Use /verify.")
+        } else if chat.history_differs {
+            Some(" The group history differs between members.")
+        } else {
+            None
+        }
+    });
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Length(u16::from(warning)),
+        Constraint::Length(u16::from(warning.is_some())),
         Constraint::Min(1),
         Constraint::Length(composer_rows + 2),
         Constraint::Length(shown.len() as u16),
@@ -264,8 +283,7 @@ pub(super) fn draw_main(
         Paragraph::new("─".repeat(area.width as usize)).style(style.dim()),
         chunks[1],
     );
-    if warning {
-        let text = " Identity changed; sending is blocked. Use /verify.";
+    if let Some(text) = warning {
         frame.render_widget(
             Paragraph::new(fit(text, area.width as usize))
                 .style(style.error().add_modifier(Modifier::BOLD)),
@@ -280,8 +298,14 @@ pub(super) fn draw_main(
             .border_style(style.dim());
         let inner = block.inner(chunks[4]);
         frame.render_widget(block, chunks[4]);
+        let text = if state.active_chat().is_some_and(missed) {
+            " read only · missed group history; join again"
+        } else {
+            " read only"
+        };
         frame.render_widget(
-            Paragraph::new(" read only").style(style.dim()),
+            Paragraph::new(fit(text, inner.width as usize))
+                .style(style.dim()),
             inner,
         );
     } else {

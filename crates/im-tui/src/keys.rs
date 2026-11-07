@@ -37,6 +37,12 @@ pub enum LocalEdit {
     SubmitComposer,
     Complete,
     StartSearch,
+    /// Selects the newest message of the active chat.
+    StartSelection,
+    SelectionMove(i32),
+    /// Asks once, then deletes the selected message.
+    DeleteSelected,
+    EndSelection,
 }
 
 pub enum UiEvent {
@@ -59,6 +65,8 @@ pub struct KeyContext {
     pub search: bool,
     pub search_prompt: bool,
     pub command_text: bool,
+    /// A message is selected.
+    pub selecting: bool,
 }
 
 fn local(edit: LocalEdit) -> UiEvent {
@@ -162,6 +170,20 @@ pub fn map_key(key: KeyEvent, context: &KeyContext) -> UiEvent {
     }
     if context.panel {
         return map_panel(key, context, control);
+    }
+    if key.code == KeyCode::Up && key.modifiers.contains(KeyModifiers::ALT)
+    {
+        return local(LocalEdit::StartSelection);
+    }
+    // A printable key ends a selection and goes to the composer.
+    if context.selecting {
+        match key.code {
+            KeyCode::Up => return local(LocalEdit::SelectionMove(-1)),
+            KeyCode::Down => return local(LocalEdit::SelectionMove(1)),
+            KeyCode::Delete => return local(LocalEdit::DeleteSelected),
+            KeyCode::Esc => return local(LocalEdit::EndSelection),
+            _ => {}
+        }
     }
     // Enter in a search moves to a match, so that it cannot send a draft.
     if context.search && !context.search_prompt && !context.command_text {

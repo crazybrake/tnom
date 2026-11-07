@@ -13,6 +13,15 @@ enum Stage {
     Enrollment,
 }
 
+/// Service values from the environment in debug mode, so that a test
+/// setup needs no typing. Each value is used once.
+#[derive(Default)]
+pub struct SetupPresets {
+    pub endpoint: Option<String>,
+    pub pin: Option<Zeroizing<String>>,
+    pub enrollment: Option<Zeroizing<String>>,
+}
+
 pub struct Wizard {
     stage: Stage,
     first: bool,
@@ -51,6 +60,41 @@ impl Wizard {
         wizard.enroll = true;
         wizard.stage = Stage::Enrollment;
         wizard
+    }
+
+    /// Fills the endpoint, pin, and enrollment steps from the presets,
+    /// never a password and never `/enroll`. A refused value is gone, so
+    /// the person types it.
+    pub fn take_presets(
+        &mut self,
+        presets: &mut SetupPresets,
+    ) -> Result<Option<Action>, &'static str> {
+        if self.enroll {
+            return Ok(None);
+        }
+        loop {
+            let value = match self.stage {
+                Stage::Endpoint => {
+                    presets.endpoint.take().map(Zeroizing::new)
+                }
+                Stage::Pin => presets.pin.take(),
+                Stage::Enrollment => presets.enrollment.take(),
+                Stage::Password | Stage::Confirmation => None,
+            };
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            self.input.clear();
+            self.input.push_str(&value);
+            match self.submit() {
+                Ok(Some(action)) => return Ok(Some(action)),
+                Ok(None) => {}
+                Err(message) => {
+                    self.input.clear();
+                    return Err(message);
+                }
+            }
+        }
     }
 
     pub fn is_enroll(&self) -> bool {
@@ -176,4 +220,53 @@ impl Wizard {
 fn token(text: &str) -> Result<Token, &'static str> {
     serde_json::from_value(serde_json::Value::String(text.to_owned()))
         .map_err(|_| "Enter a canonical 32-byte base64url value")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn presets() -> SetupPresets {
+        SetupPresets {
+            endpoint: Some("127.0.0.1:7443".into()),
+            pin: Some(Zeroizing::new("A".repeat(43))),
+            enrollment: Some(Zeroizing::new("Q".repeat(43))),
+        }
+    }
+
+    #[test]
+    fn presets_fill_the_service_steps_after_the_password() {
+        let mut wizard = Wizard::new(true);
+        let mut presets = presets();
+        assert!(matches!(wizard.take_presets(&mut presets), Ok(None)));
+        for text in ["long password 1", "long password 1"] {
+            wizard.input.push_str(text);
+            assert!(matches!(wizard.submit(), Ok(None)));
+        }
+        let Ok(Some(Action::Unlock { setup: Some(setup), .. })) =
+            wizard.take_presets(&mut presets)
+        else {
+            panic!("expected an unlock with setup");
+        };
+        assert_eq!(setup.connection.endpoint, "127.0.0.1:7443");
+        assert!(presets.pin.is_none() && presets.enrollment.is_none());
+    }
+
+    #[test]
+    fn a_bad_preset_is_used_once_and_then_typed() {
+        let mut wizard = Wizard::incomplete();
+        let mut presets = presets();
+        presets.pin = Some(Zeroizing::new("short".into()));
+        assert!(wizard.take_presets(&mut presets).is_err());
+        assert!(matches!(wizard.take_presets(&mut presets), Ok(None)));
+        assert_eq!(wizard.label(), "TLS pin:");
+    }
+
+    #[test]
+    fn presets_never_fill_enroll() {
+        let mut wizard = Wizard::enroll();
+        let mut presets = presets();
+        assert!(matches!(wizard.take_presets(&mut presets), Ok(None)));
+        assert!(presets.enrollment.is_some());
+    }
 }

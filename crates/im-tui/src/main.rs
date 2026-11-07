@@ -6,8 +6,10 @@ use im_cli::{
 use im_core::paths::{client_profile, ensure_parent, Env, ProfileError};
 use im_core::{brand, vault::harden_process};
 use im_tui::app::{self, RunOptions};
+use im_tui::setup::SetupPresets;
 use std::ffi::OsString;
 use std::io::IsTerminal;
+use zeroize::Zeroizing;
 
 /// Private messenger terminal client
 #[derive(Parser, Debug)]
@@ -23,7 +25,9 @@ struct Cli {
         hide_env_values = true
     )]
     profile: Option<OsString>,
-    /// Enable the /debug panel
+    /// Enable the /debug panel, and take the endpoint, TLS pin, and
+    /// enrollment secret of a new profile from IM_DEBUG_ENDPOINT,
+    /// IM_DEBUG_PIN, and IM_DEBUG_ENROLLMENT
     #[arg(long)]
     debug: bool,
     /// Report terminal capabilities and exit
@@ -39,6 +43,21 @@ fn command(env: &Env) -> Command {
         Err(_) => "unknown; set HOME or use --profile".to_owned(),
     };
     Cli::command().after_help(format!("Default profile: {default}"))
+}
+
+// The setup values of debug mode. An empty value counts as none.
+fn presets() -> SetupPresets {
+    let read = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    SetupPresets {
+        endpoint: read(brand::DEBUG_ENDPOINT_ENV),
+        pin: read(brand::DEBUG_PIN_ENV).map(Zeroizing::new),
+        enrollment: read(brand::DEBUG_ENROLLMENT_ENV).map(Zeroizing::new),
+    }
 }
 
 fn run() -> Exit {
@@ -114,7 +133,9 @@ fn run() -> Exit {
         true,
         std::env::var_os("NO_COLOR").is_some(),
     );
-    let options = RunOptions { debug: cli.debug, color, password };
+    let presets = if cli.debug { presets() } else { Default::default() };
+    let options =
+        RunOptions { debug: cli.debug, color, password, presets };
     match app::run(profile, options) {
         Ok(()) => Exit::Ok,
         Err(_) => {

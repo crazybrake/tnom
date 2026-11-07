@@ -2,7 +2,7 @@
 
 use crate::clipboard::copy_with_system_tool;
 use crate::keys::{map_key, ComposerEdit, KeyContext, LocalEdit, UiEvent};
-use crate::setup::Wizard;
+use crate::setup::{SetupPresets, Wizard};
 use crate::terminal::{restore_terminal, TerminalGuard};
 use crate::view::{draw, osc52, picker_chats, verify_ready, UiState};
 use anyhow::{anyhow, Result};
@@ -31,6 +31,8 @@ pub struct RunOptions {
     pub debug: bool,
     pub color: bool,
     pub password: Option<Zeroizing<String>>,
+    /// Service values for the setup steps, only in debug mode.
+    pub presets: SetupPresets,
 }
 
 /// Prints only the source location. A panic message can hold user data.
@@ -64,6 +66,7 @@ struct App {
     size: (u16, u16),
     failures: u32,
     quit_at: Option<Instant>,
+    presets: SetupPresets,
 }
 
 impl App {
@@ -189,6 +192,18 @@ impl App {
             return;
         };
         match form.submit() {
+            Ok(Some(action)) => self.perform(action),
+            Ok(None) => self.apply_presets(),
+            Err(message) => self.notice(message.to_owned(), true),
+        }
+    }
+
+    // Fills the service steps of the form from the debug presets.
+    fn apply_presets(&mut self) {
+        let Some(form) = self.ui.form.as_mut() else {
+            return;
+        };
+        match form.take_presets(&mut self.presets) {
             Ok(Some(action)) => self.perform(action),
             Ok(None) => {}
             Err(message) => self.notice(message.to_owned(), true),
@@ -480,6 +495,8 @@ impl App {
         if matches!(self.session.state.panel, Panel::None) {
             self.session.perform(Action::MarkRead);
         }
+        // A new form for the service steps takes the presets at once.
+        self.apply_presets();
         changed
     }
 
@@ -504,6 +521,7 @@ impl App {
                 }
             }
         }
+        self.apply_presets();
     }
 }
 
@@ -527,6 +545,7 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         size: (size.width, size.height),
         failures: 0,
         quit_at: None,
+        presets: options.presets,
     };
     app.sync();
     if let Some(password) = &options.password {
@@ -630,6 +649,7 @@ mod tests {
             size: (80, 24),
             failures: 0,
             quit_at: None,
+            presets: SetupPresets::default(),
         };
         app.apply_composer_update();
         app

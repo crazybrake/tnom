@@ -301,13 +301,26 @@ removes the box characters and line breaks from such a selection.
 | `--rotate-enrollment` | `imd` | make a new enrollment secret |
 | `--check` | `imd` | validate the setup and exit |
 | `--print-pin` | `imd` | print the TLS pin and exit |
-| `--debug` | `im` | enable the `/debug` panel |
+| `--debug` | `im` | enable `/debug`; take setup values from the env |
 | `--check-terminal` | `im` | report terminal capabilities and exit |
 
 the environment values are `IM_PROFILE`, `IM_LOG`, `IMD_PROFILE`,
 `IMD_LOG`, `IMD_LISTEN`, and `NO_COLOR`. under systemd, `imd` uses
 `$STATE_DIRECTORY/profile` by default. passwords are not accepted as
 arguments.
+
+with `--debug`, a new profile takes the endpoint, the TLS pin, and the
+enrollment secret from `IM_DEBUG_ENDPOINT`, `IM_DEBUG_PIN`, and
+`IM_DEBUG_ENROLLMENT`, so a test setup needs only the password. each
+value is used once; a refused value must be typed. the environment of a
+process is visible to the same user, so use this only for tests:
+
+```sh
+export IM_DEBUG_ENDPOINT=127.0.0.1:7443
+export IM_DEBUG_PIN="$(imd --print-pin)"
+export IM_DEBUG_ENROLLMENT=...   # from imd --show-enrollment
+im --debug -p test
+```
 
 `imd` stays in the foreground and logs to stderr. SIGTERM and SIGINT stop
 it, SIGHUP opens the log file again, and SIGUSR1 writes counters to the

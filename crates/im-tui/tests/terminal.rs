@@ -27,9 +27,19 @@ fn spawn_with(
     extra_env: Option<(&str, &str)>,
 ) -> (Child, tempfile::TempDir) {
     let root = tempfile::tempdir().unwrap();
+    let child = spawn_in(root.path(), args, extra_env);
+    (child, root)
+}
+
+// The profile is `p` in the given directory.
+fn spawn_in(
+    root: &std::path::Path,
+    args: &[&str],
+    extra_env: Option<(&str, &str)>,
+) -> Child {
     let binary = cstring(env!("CARGO_BIN_EXE_im").as_bytes());
     let mut owned_args = vec![binary.clone()];
-    let profile = root.path().join("p");
+    let profile = root.join("p");
     owned_args.push(cstring(b"--profile"));
     owned_args.push(cstring(profile.as_os_str().as_bytes()));
     owned_args.extend(args.iter().map(|arg| cstring(arg.as_bytes())));
@@ -75,7 +85,7 @@ fn spawn_with(
         let flags = libc::fcntl(master, libc::F_GETFL);
         libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
     }
-    (Child { pid, master, output: Vec::new() }, root)
+    Child { pid, master, output: Vec::new() }
 }
 
 fn spawn(extra_env: Option<(&str, &str)>) -> (Child, tempfile::TempDir) {
@@ -236,4 +246,25 @@ fn panic_restores_the_terminal_and_hides_the_message() {
     child.check_restored();
     assert!(!contains(&child.output, b"secret-value"));
     assert!(contains(&child.output, b"Internal failure at"));
+}
+
+#[test]
+fn a_terminal_client_shows_busy_while_the_gui_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let holder = im_core::vault::Vault::create(
+        &root.path().join("p"),
+        b"synthetic busy password",
+    )
+    .unwrap();
+    let mut child = spawn_in(root.path(), &[], None);
+    assert!(child.read_until(|out| contains(out, b"Password")));
+    // SAFETY: master is open, and the buffer is valid.
+    unsafe {
+        libc::write(child.master, b"any password\r".as_ptr().cast(), 13)
+    };
+    assert!(
+        child.read_until(|out| contains(out, b"close it first")),
+        "no busy text"
+    );
+    drop(holder);
 }

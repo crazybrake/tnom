@@ -6,7 +6,8 @@ use im_core::{
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
-    vault::Vault,
+    profile_lock::ProfileBusy,
+    vault::{Vault, WrongPassword},
 };
 use im_net::RemoteMailbox;
 use im_wire::{Operation, Reply, Token};
@@ -74,9 +75,21 @@ pub enum Event {
     Created(ChatId, Snapshot),
     Synced(u64),
     Failed(bool, &'static str),
+    /// The profile did not open; the reason is typed.
+    UnlockFailed(UnlockFailure),
     /// A failure with no link to the action that the user waits for.
     Problem(&'static str),
     Stopped,
+}
+
+/// Why a profile did not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnlockFailure {
+    /// Another client holds the profile.
+    Busy,
+    /// The password is wrong.
+    Password,
+    Other,
 }
 
 type Connector = Box<
@@ -366,11 +379,15 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                             return;
                         }
                     }
-                    Err(_) => {
-                        let _ = events.send(Event::Failed(
-                            true,
-                            "Unlock or setup failed",
-                        ));
+                    Err(error) => {
+                        let failure = if error.is::<ProfileBusy>() {
+                            UnlockFailure::Busy
+                        } else if error.is::<WrongPassword>() {
+                            UnlockFailure::Password
+                        } else {
+                            UnlockFailure::Other
+                        };
+                        let _ = events.send(Event::UnlockFailed(failure));
                     }
                 }
             }
@@ -640,5 +657,44 @@ mod tests {
             action_failure_message(&failure),
             Problem::Quota.description()
         );
+    }
+
+    #[test]
+    fn unlock_of_a_busy_profile_reports_busy() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let _held = Vault::create(&path, PASSWORD).unwrap();
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path,
+                password: Zeroizing::new(
+                    "synthetic worker password".into(),
+                ),
+                setup: None,
+            })
+            .unwrap();
+        let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(event, Event::UnlockFailed(UnlockFailure::Busy)));
+    }
+
+    #[test]
+    fn unlock_with_a_wrong_password_reports_password() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        drop(Vault::create(&path, PASSWORD).unwrap());
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path,
+                password: Zeroizing::new("another long password".into()),
+                setup: None,
+            })
+            .unwrap();
+        let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(
+            event,
+            Event::UnlockFailed(UnlockFailure::Password)
+        ));
     }
 }

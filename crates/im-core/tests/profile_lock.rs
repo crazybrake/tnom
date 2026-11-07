@@ -1,5 +1,5 @@
 use im_core::profile_lock::ProfileBusy;
-use im_core::vault::Vault;
+use im_core::vault::{Vault, WrongPassword};
 use std::os::unix::fs::PermissionsExt;
 use tempfile::tempdir;
 
@@ -35,4 +35,14 @@ fn the_lock_file_is_private() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o077, 0);
+}
+
+#[test]
+fn a_wrong_password_is_a_wrong_password_error() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("p");
+    drop(Vault::create(&path, PASSWORD).unwrap());
+    let error = Vault::open(&path, b"wrong password 2").err().unwrap();
+    assert!(error.is::<WrongPassword>());
+    assert!(!error.is::<ProfileBusy>());
 }

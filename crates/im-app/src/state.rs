@@ -2,7 +2,7 @@ use crate::action::Action;
 use crate::commands::{self, help_lines, Place};
 pub use crate::search::{find, Hit};
 use crate::text::clean_text;
-use crate::worker::{Command, Event};
+use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
 };
@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 
 const SELECT_FIRST: &str = "Open a chat first";
 const MAX_DEBUG_ERRORS: usize = 8;
+const BUSY_TEXT: &str =
+    "The profile is open in another im client; close it first";
 
 pub enum Phase {
     Locked { first: bool },
@@ -84,6 +86,7 @@ pub struct AppState {
     pub at_bottom: bool,
     pub new_marker: Option<usize>,
     pub startup_failures: u32,
+    pub unlock_failure: Option<UnlockFailure>,
     known_chats: Option<BTreeSet<ChatId>>,
     new_chats: BTreeSet<ChatId>,
     drafts: BTreeMap<ChatId, Zeroizing<String>>,
@@ -121,6 +124,7 @@ impl AppState {
             at_bottom: true,
             new_marker: None,
             startup_failures: 0,
+            unlock_failure: None,
             known_chats: None,
             new_chats: BTreeSet::new(),
             drafts: BTreeMap::new(),
@@ -443,6 +447,16 @@ impl AppState {
                 self.action_pending = false;
                 self.read_pending = false;
                 self.fail(message);
+            }
+            Event::UnlockFailed(failure) => {
+                let message = match failure {
+                    UnlockFailure::Busy => BUSY_TEXT,
+                    UnlockFailure::Password | UnlockFailure::Other => {
+                        "Unlock or setup failed"
+                    }
+                };
+                self.unlock_failure = Some(failure);
+                self.apply(Event::Failed(true, message));
             }
             Event::Stopped => self.phase = Phase::Stopped,
         }

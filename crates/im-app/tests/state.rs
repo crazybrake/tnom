@@ -1,6 +1,6 @@
 use im_app::action::Action;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
-use im_app::worker::{Command, Event};
+use im_app::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     ChatView, Delivery, MemberView, MessageView, Setup, Snapshot,
     Verification,
@@ -407,6 +407,31 @@ fn a_failed_unlock_returns_to_the_locked_phase() {
     let mut state = AppState::new(false, PathBuf::from("/missing"), false);
     state.apply(Event::Failed(true, "Unlock or setup failed"));
     assert!(matches!(state.phase, Phase::Locked { .. }));
+    assert!(errored(&state));
+}
+
+#[test]
+fn a_busy_profile_shows_the_busy_text() {
+    let mut state = AppState::new(false, PathBuf::from("/x"), false);
+    state.apply(Event::UnlockFailed(UnlockFailure::Busy));
+    assert_eq!(
+        notice(&state),
+        "The profile is open in another im client; close it first"
+    );
+    assert_eq!(state.unlock_failure, Some(UnlockFailure::Busy));
+    assert_eq!(state.startup_failures, 1);
+    assert!(matches!(state.phase, Phase::Locked { .. }));
+}
+
+#[test]
+fn a_wrong_password_keeps_the_old_text() {
+    let mut state = AppState::new(false, PathBuf::from("/x"), false);
+    state.apply(Event::UnlockFailed(UnlockFailure::Password));
+    assert_eq!(notice(&state), "Unlock or setup failed");
+    assert_eq!(state.unlock_failure, Some(UnlockFailure::Password));
+    state.apply(Event::UnlockFailed(UnlockFailure::Other));
+    assert_eq!(state.unlock_failure, Some(UnlockFailure::Other));
+    assert_eq!(state.startup_failures, 2);
     assert!(errored(&state));
 }
 

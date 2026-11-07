@@ -35,6 +35,18 @@ fn private_file(path: &Path) -> Result<File> {
         .open(path)?)
 }
 
+/// The key wrapper does not decrypt with the given password.
+#[derive(Debug)]
+pub struct WrongPassword;
+
+impl std::fmt::Display for WrongPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unlock failed")
+    }
+}
+
+impl std::error::Error for WrongPassword {}
+
 fn derive(password: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
     ensure!(password.len() <= 1024, "unlock failed");
     let params = Params::new(65536, 3, 1, Some(32))
@@ -188,7 +200,7 @@ impl Vault {
                     XNonce::from_slice(&header[24..48]),
                     Payload { msg: &header[48..], aad: &header[..24] },
                 )
-                .map_err(|_| anyhow!("unlock failed"))?,
+                .map_err(|_| WrongPassword)?,
         );
         let db = path.join("vault.db");
         let meta = fs::symlink_metadata(&db)?;

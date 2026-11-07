@@ -191,6 +191,12 @@ pub(super) struct Chat {
     /// The server showed this member a different group history.
     #[serde(default)]
     pub history_differs: bool,
+    /// Own names from the group leaves, the own one too.
+    #[serde(default)]
+    pub own_names: Vec<(MemberId, String)>,
+    /// Local aliases of members. They never leave this device.
+    #[serde(default)]
+    pub aliases: Vec<(MemberId, String)>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -336,6 +342,8 @@ impl Chat {
             chain: ChainPoint::default(),
             chain_points: Vec::new(),
             history_differs: false,
+            own_names: Vec::new(),
+            aliases: Vec::new(),
         })
     }
 

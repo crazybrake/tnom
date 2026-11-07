@@ -1,6 +1,7 @@
 mod chain;
 mod delete;
 mod group;
+mod names;
 mod state;
 mod sync;
 
@@ -134,8 +135,12 @@ pub struct MessageView {
     pub text: String,
     pub timestamp: u64,
     pub delivery: Delivery,
-    /// The local name of the sender of an incoming group text.
+    /// The alias or local name of the sender of an incoming group text.
     pub sender: Option<String>,
+    /// The own name of the sender, as a hint.
+    pub sender_own_name: Option<String>,
+    /// Another member uses the same own name as the sender.
+    pub sender_clash: bool,
     /// The text was deleted; `text` is then empty.
     pub deleted: bool,
     /// The own client may delete this message.
@@ -147,6 +152,12 @@ pub struct MemberView {
     pub id: MemberId,
     /// A local name; it never leaves this device.
     pub name: String,
+    /// The name that the member set; only a hint after `name`.
+    pub own_name: Option<String>,
+    /// A local alias that replaces `name` on the screen.
+    pub alias: Option<String>,
+    /// Another member uses the same own name.
+    pub name_clash: bool,
     pub role: Role,
     pub verified: bool,
     pub own: bool,
@@ -189,6 +200,8 @@ pub struct ChatView {
     pub admin_rights: Rights,
     /// The server showed this member a different group history.
     pub history_differs: bool,
+    /// The own name in this group, if one is set.
+    pub own_name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -715,6 +728,11 @@ impl Client {
                             Ok(MemberView {
                                 id: member.clone(),
                                 name: chat.name_of(member),
+                                own_name: names::own_name(chat, member)
+                                    .map(str::to_owned),
+                                alias: names::alias(chat, member)
+                                    .map(str::to_owned),
+                                name_clash: names::clash(chat, member),
                                 role: *role,
                                 verified: chat
                                     .checked
@@ -746,6 +764,8 @@ impl Client {
                 admin_rights: group
                     .map_or(Rights(0), |group| group.admin_rights),
                 history_differs: chat.history_differs,
+                own_name: names::own_name(chat, &chat.own)
+                    .map(str::to_owned),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),
@@ -767,7 +787,17 @@ impl Client {
                         sender: message
                             .sender
                             .as_ref()
-                            .map(|member| chat.name_of(member)),
+                            .map(|member| names::shown(chat, member)),
+                        sender_own_name: message
+                            .sender
+                            .as_ref()
+                            .and_then(|member| {
+                                names::own_name(chat, member)
+                            })
+                            .map(str::to_owned),
+                        sender_clash: message.sender.as_ref().is_some_and(
+                            |member| names::clash(chat, member),
+                        ),
                         deleted: message.deleted,
                         can_delete: delete::allowed(
                             chat,

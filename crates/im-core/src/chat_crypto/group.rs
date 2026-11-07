@@ -40,6 +40,8 @@ pub(crate) struct Plan {
     pub adds: Vec<KeyPackage>,
     pub removes: Vec<MemberId>,
     pub state: Option<GroupState>,
+    /// A new own name in the own leaf; `Some(None)` removes it.
+    pub own_name: Option<Option<String>>,
 }
 
 /// An own change that breaks a group rule.
@@ -151,6 +153,16 @@ pub(crate) fn commit(
     for id in &leaving {
         new.roles.remove(id);
     }
+    let current = group.own_leaf_node().and_then(extension::member_bytes);
+    let renamed = match &plan.own_name {
+        Some(name) => {
+            let next = extension::member_extensions(name.as_deref())?;
+            next.unknown(extension::MEMBER_EXTENSION_TYPE)
+                .map(|found| found.0.clone())
+                != current
+        }
+        None => false,
+    };
     check(&Change {
         old: &old,
         new: &new,
@@ -158,12 +170,24 @@ pub(crate) fn commit(
         added: &added,
         removed: &plan.removes,
         leaving: &leaving,
+        renamed,
     })
     .map_err(RuleBroken)?;
     let mut builder = group
         .commit_builder()
         .propose_adds(plan.adds)
         .propose_removals(removals);
+    if let Some(name) = &plan.own_name {
+        let parameters = LeafNodeParameters::builder()
+            .with_extensions(extension::member_extensions(
+                name.as_deref(),
+            )?)
+            .with_capabilities(extension::capabilities())
+            .build();
+        builder = builder
+            .force_self_update(true)
+            .leaf_node_parameters(parameters);
+    }
     if new != old {
         builder = builder
             .propose_group_context_extensions(
@@ -207,6 +231,25 @@ pub(crate) fn commit(
     Ok((commit, welcome))
 }
 
+/// The valid own names in the leaves of a group.
+pub(crate) fn own_names(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<Vec<(MemberId, String)>> {
+    let group = load(conn, gid)?;
+    let mut names = Vec::new();
+    for member in group.members() {
+        let name = group
+            .public_group()
+            .leaf(member.index)
+            .and_then(extension::own_name_of);
+        if let Some(name) = name {
+            names.push((member_id(&member)?, name));
+        }
+    }
+    Ok(names)
+}
+
 /// Commits the waiting leave proposals, if there are any.
 pub(crate) fn commit_proposals(
     conn: &Connection,
@@ -223,7 +266,12 @@ pub(crate) fn commit_proposals(
     if !waiting {
         return Ok(None);
     }
-    let plan = Plan { adds: Vec::new(), removes: Vec::new(), state: None };
+    let plan = Plan {
+        adds: Vec::new(),
+        removes: Vec::new(),
+        state: None,
+        own_name: None,
+    };
     Ok(Some(commit(conn, gid, signer, plan)?.0))
 }
 
@@ -328,8 +376,14 @@ pub(crate) fn open_group(
                     _ => return Err(invalid()),
                 }
             }
+            let mut renamed = false;
             if let Some(leaf) = staged.update_path_leaf_node() {
                 leaf_change(leaf, sender)?;
+                let before = group
+                    .public_group()
+                    .leaf(sender.index)
+                    .and_then(extension::member_bytes);
+                renamed = extension::member_bytes(leaf) != before;
             }
             let extensions = staged.group_context().extensions();
             let new_state = GroupState::from_extensions(extensions)
@@ -346,6 +400,7 @@ pub(crate) fn open_group(
                 added: &added,
                 removed: &removed,
                 leaving: &leaving,
+                renamed,
             })
             .map_err(|_| invalid())?;
             group.merge_staged_commit(&provider, *staged)?;
@@ -600,6 +655,7 @@ mod tests {
                 adds: vec![b_package.clone(), c_package.clone()],
                 removes: Vec::new(),
                 state: Some(next),
+                own_name: None,
             };
             let (_, welcome) = commit(conn, &gid, &signer, plan)?;
             crate::chat_crypto::merge_pending(conn, &gid)?;
@@ -691,6 +747,58 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_by_a_member_is_merged_by_all() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let plan = Plan {
+            adds: Vec::new(),
+            removes: Vec::new(),
+            state: None,
+            own_name: Some(Some("anna".into())),
+        };
+        let commit = make_commit(&mut t.c, &gid, plan)?;
+        assert!(matches!(
+            open(&mut t.a, &gid, &commit)?,
+            Opened::Commit(_)
+        ));
+        let names = t.a.vault.transaction(|conn| own_names(conn, &gid))?;
+        assert_eq!(names, [(t.c.id.clone(), "anna".to_owned())]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_that_changes_the_signature_key_is_refused() -> Result<()>
+    {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let forged = t.b.vault.transaction(|conn| {
+            let (signer, credential, _) = new_identity(conn)?;
+            let provider = Provider::new(conn);
+            let mut group = crate::chat_crypto::load(conn, &gid)?;
+            let parameters = LeafNodeParameters::builder()
+                .with_credential_with_key(credential)
+                .build();
+            let bundle = group
+                .commit_builder()
+                .force_self_update(true)
+                .leaf_node_parameters(parameters)
+                .load_psks(provider.storage())
+                .map_err(|_| invalid())?
+                .build(provider.rand(), provider.crypto(), &signer, |_| {
+                    true
+                })
+                .map_err(|_| invalid())?
+                .stage_commit(&provider)
+                .map_err(|_| invalid())?;
+            Ok(bundle.into_messages().0.to_bytes()?)
+        })?;
+        let before = epoch(&mut t.a, &gid)?;
+        assert!(open(&mut t.a, &gid, &forged).is_err());
+        assert_eq!(epoch(&mut t.a, &gid)?, before);
+        Ok(())
+    }
+
+    #[test]
     fn a_commit_that_breaks_a_rule_is_not_merged() -> Result<()> {
         let mut t = trio()?;
         let gid = t.gid.clone();
@@ -719,6 +827,7 @@ mod tests {
             adds: Vec::new(),
             removes: Vec::new(),
             state: Some(good),
+            own_name: None,
         };
         let valid = make_commit(&mut t.a, &gid, plan)?;
         let Opened::Commit(info) = open(&mut t.c, &gid, &valid)? else {
@@ -743,6 +852,7 @@ mod tests {
             adds: Vec::new(),
             removes: Vec::new(),
             state: Some(bad),
+            own_name: None,
         };
         assert!(make_commit(&mut t.b, &gid, plan).is_err());
         Ok(())
@@ -795,6 +905,7 @@ mod tests {
             adds: Vec::new(),
             removes: vec![t.c.id.clone()],
             state: Some(next),
+            own_name: None,
         };
         let removal = make_commit(&mut t.a, &gid, plan)?;
         let Opened::Commit(info) = open(&mut t.b, &gid, &removal)? else {
@@ -933,6 +1044,7 @@ mod tests {
             adds: Vec::new(),
             removes: Vec::new(),
             state: Some(next),
+            own_name: None,
         };
         let change = make_commit(&mut t.a, &gid, plan)?;
         assert!(matches!(

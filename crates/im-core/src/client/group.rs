@@ -90,7 +90,7 @@ fn own_rights(chat: &Chat) -> Rights {
         .map_or(Rights(0), |state| state.rights_of(&chat.own))
 }
 
-fn group_chat(state: &State, id: &str) -> Result<usize> {
+pub(super) fn group_chat(state: &State, id: &str) -> Result<usize> {
     let index = state.chat_index(id)?;
     let chat = &state.chats[index];
     ensure!(
@@ -107,7 +107,7 @@ fn need(chat: &Chat, right: u8) -> Result<()> {
 }
 
 /// Makes a commit with the plan and saves it as pending.
-fn start_commit(
+pub(super) fn start_commit(
     conn: &Connection,
     chat: &mut Chat,
     plan: Plan,
@@ -291,6 +291,7 @@ impl Client {
                 adds: Vec::new(),
                 removes: Vec::new(),
                 state: Some(next),
+                own_name: None,
             };
             start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
             state.save(conn)
@@ -320,6 +321,7 @@ impl Client {
                 adds: Vec::new(),
                 removes: Vec::new(),
                 state: Some(next),
+                own_name: None,
             };
             start_commit(
                 conn,
@@ -368,6 +370,7 @@ impl Client {
                 adds: vec![package(&request)?],
                 removes: Vec::new(),
                 state: Some(next),
+                own_name: None,
             };
             start_commit(
                 conn,
@@ -578,8 +581,12 @@ impl Client {
             let adds =
                 chosen.iter().map(package).collect::<Result<Vec<_>>>()?;
             let replies = chosen.iter().map(|r| r.reply.clone()).collect();
-            let plan =
-                Plan { adds, removes: Vec::new(), state: Some(next) };
+            let plan = Plan {
+                adds,
+                removes: Vec::new(),
+                state: Some(next),
+                own_name: None,
+            };
             start_commit(conn, chat, plan, replies, close, false)?;
             state.save(conn)
         })
@@ -800,6 +807,7 @@ fn merged(
     let chat = &mut state.chats[index];
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat_crypto::state(conn, &gid)?;
+    chat.own_names = chat_crypto::own_names(conn, &gid)?;
     let old = chat.group_state.clone();
     // A member that leaves keeps the tokens it had, and nobody rotated
     // them. The owner changes them, so that a former manager cannot
@@ -993,6 +1001,7 @@ pub(super) fn join_from_welcome(
     else {
         return Ok(false);
     };
+    chat.own_names = chat_crypto::own_names(conn, &gid)?;
     chat.group = Some(gid);
     chat.kind = GroupKind::Group;
     chat.creator = group.owner().cloned();
@@ -1111,7 +1120,7 @@ impl Client {
     /// Changes the group state. When a member loses a token, the write
     /// and manage tokens change first, so the member cannot append the
     /// moment after, and a flood cannot block the commit.
-    fn change(
+    pub(super) fn change(
         &mut self,
         id: &str,
         build: impl FnOnce(
@@ -1134,6 +1143,7 @@ impl Client {
                 added: &[],
                 removed: &removes,
                 leaving: &[],
+                renamed: false,
             })
             .map_err(|_| GroupProblem::NotAllowed)?;
             let loses = current.roles.keys().any(|member| {
@@ -1183,8 +1193,12 @@ impl Client {
             }
             // The commit holds no token, so it is made now and saved with
             // the rotation; a stop between the steps loses nothing.
-            let plan =
-                Plan { adds: Vec::new(), removes, state: Some(next) };
+            let plan = Plan {
+                adds: Vec::new(),
+                removes,
+                state: Some(next),
+                own_name: None,
+            };
             start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
             if let Some(pending) = chat.pending_commit.as_mut() {
                 pending.rotated = loses;

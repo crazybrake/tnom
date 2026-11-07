@@ -20,7 +20,7 @@ mod group;
 
 pub(crate) use group::{
     commit, commit_proposals, join_group, leave, open_from_group,
-    open_group, seal_to_member, Opened, Plan, RuleBroken,
+    open_group, own_names, seal_to_member, Opened, Plan, RuleBroken,
 };
 
 pub(crate) struct KeyChange {

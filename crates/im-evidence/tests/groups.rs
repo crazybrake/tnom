@@ -933,3 +933,185 @@ fn a_second_deletion_of_a_deleted_record_does_not_block_the_outbox(
     assert_eq!(view(&bob, &ids[1]).problem, None);
     Ok(())
 }
+
+fn member_named(
+    client: &Client,
+    id: &str,
+    own: bool,
+) -> im_core::client::MemberView {
+    view(client, id)
+        .members
+        .into_iter()
+        .find(|m| m.own == own)
+        .expect("member")
+}
+
+fn other(
+    client: &Client,
+    id: &str,
+    who: &MemberId,
+) -> im_core::client::MemberView {
+    view(client, id)
+        .members
+        .into_iter()
+        .find(|m| &m.id == who)
+        .expect("member")
+}
+
+#[test]
+fn an_own_name_shows_to_the_others_as_a_hint() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&bob, &ids[1]).own_name, None);
+    assert!(bob.set_own_name(ids[1].clone(), Some("anna"))?.is_empty());
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&bob, &ids[1]).own_name.as_deref(), Some("anna"));
+    let bob_id = own_id(&bob, &ids[1]);
+    let seen = other(&carol, &ids[2], &bob_id);
+    assert_eq!(seen.own_name.as_deref(), Some("anna"));
+    assert_ne!(seen.name, "anna");
+    bob.send(ids[1].clone(), "hi")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let message = view(&alice, &ids[0]).messages.remove(0);
+    assert_eq!(message.sender_own_name.as_deref(), Some("anna"));
+    assert_eq!(
+        message.sender.as_deref(),
+        Some(seen_name(&alice, &ids[0], &bob_id).as_str())
+    );
+    Ok(())
+}
+
+fn seen_name(client: &Client, id: &str, who: &MemberId) -> String {
+    other(client, id, who).name
+}
+
+#[test]
+fn an_own_name_is_removed_with_none() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(ids[1].clone(), Some("anna"))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(ids[1].clone(), None)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    assert_eq!(other(&alice, &ids[0], &bob_id).own_name, None);
+    assert_eq!(view(&bob, &ids[1]).own_name, None);
+    Ok(())
+}
+
+#[test]
+fn the_same_own_name_in_two_groups_gives_a_warning() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let first = group_of(&mut [&mut alice, &mut bob])?;
+    let second = alice.create_group("Second")?;
+    bob.set_own_name(first[1].clone(), Some("anna"))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    alice.set_own_name(first[0].clone(), Some("boss"))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let links = alice.set_own_name(second, Some("boss"))?;
+    assert_eq!(links, ["Team"]);
+    Ok(())
+}
+
+#[test]
+fn two_members_with_one_own_name_are_both_marked() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.set_own_name(ids[1].clone(), Some("anna"))?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    carol.set_own_name(ids[2].clone(), Some("anna"))?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let members = view(&alice, &ids[0]).members;
+    let marked: Vec<_> = members.iter().filter(|m| m.name_clash).collect();
+    assert_eq!(marked.len(), 2);
+    assert!(!member_named(&alice, &ids[0], true).name_clash);
+    Ok(())
+}
+
+#[test]
+fn an_invalid_incoming_own_name_shows_as_no_name() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    for name in ["evil\u{202e}name", "a\u{7}b", &"x".repeat(33), "  "] {
+        assert!(bob.set_own_name(ids[1].clone(), Some(name)).is_err());
+        bob.set_own_name_unchecked(ids[1].clone(), Some(name))?;
+        sync_all(&mut [&mut alice, &mut bob])?;
+        assert_eq!(other(&alice, &ids[0], &bob_id).own_name, None);
+    }
+    bob.send(ids[1].clone(), "still works")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&alice, &ids[0]), ["still works"]);
+    Ok(())
+}
+
+#[test]
+fn an_alias_stays_local() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    let before = fixture.shared.appends.lock().unwrap().len();
+    alice.set_alias(ids[0].clone(), &bob_id, Some("Bobby"))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
+    assert_eq!(
+        other(&alice, &ids[0], &bob_id).alias.as_deref(),
+        Some("Bobby")
+    );
+    bob.send(ids[1].clone(), "hi")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let message = view(&alice, &ids[0]).messages.remove(0);
+    assert_eq!(message.sender.as_deref(), Some("Bobby"));
+    let alice_id = own_id(&alice, &ids[0]);
+    assert_eq!(other(&bob, &ids[1], &alice_id).alias, None);
+    alice.set_alias(ids[0].clone(), &bob_id, None)?;
+    assert_eq!(other(&alice, &ids[0], &bob_id).alias, None);
+    Ok(())
+}
+
+#[test]
+fn a_title_change_needs_edit() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let error = bob.set_title(ids[1].clone(), "Mine").unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    alice.set_title(ids[0].clone(), "Renamed")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &ids[1]).title, "Renamed");
+    assert!(alice.set_title(ids[0].clone(), "bad\u{202e}").is_err());
+    Ok(())
+}
+
+#[test]
+fn a_new_member_sees_the_own_names_of_the_others() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(ids[1].clone(), Some("anna"))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let mut carol = fixture.client("c")?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let carol_id = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    assert_eq!(
+        other(&carol, &carol_id, &bob_id).own_name.as_deref(),
+        Some("anna")
+    );
+    Ok(())
+}

@@ -21,6 +21,9 @@ pub struct Change<'a> {
     pub removed: &'a [MemberId],
     /// Members whose own remove proposal is in the commit.
     pub leaving: &'a [MemberId],
+    /// The committer changed the own name in its leaf. This needs no
+    /// right.
+    pub renamed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +81,7 @@ pub fn check(change: &Change) -> Rule {
         !change.added.is_empty()
             || !change.removed.is_empty()
             || !change.leaving.is_empty()
+            || change.renamed
             || new != old,
         RuleError::Empty,
     )?;

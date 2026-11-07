@@ -625,6 +625,9 @@ fn member_view(byte: u8, name: &str, role: Role, own: bool) -> MemberView {
     MemberView {
         id: MemberId(Fixed([byte; 32])),
         name: name.into(),
+        own_name: None,
+        alias: None,
+        name_clash: false,
         role,
         verified: false,
         own,

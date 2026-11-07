@@ -577,6 +577,7 @@ mod tests {
             rights: im_core::group::Rights(0),
             admin_rights: im_core::group::Rights(0),
             history_differs: false,
+            own_name: None,
         }
     }
 

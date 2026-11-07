@@ -20,6 +20,8 @@ fn message(text: &str, outgoing: bool) -> MessageView {
         sender: None,
         deleted: false,
         can_delete: outgoing,
+        sender_own_name: None,
+        sender_clash: false,
     }
 }
 
@@ -44,6 +46,7 @@ fn chat(id: &str, label: &str) -> ChatView {
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,
+        own_name: None,
     }
 }
 
@@ -605,6 +608,9 @@ fn member(byte: u8, name: &str, own: bool) -> MemberView {
     MemberView {
         id: MemberId(Fixed([byte; 32])),
         name: name.into(),
+        own_name: None,
+        alias: None,
+        name_clash: false,
         role: Role::Member,
         verified: false,
         own,

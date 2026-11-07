@@ -28,6 +28,8 @@ pub fn message(
         sender: None,
         deleted: false,
         can_delete: outgoing,
+        sender_own_name: None,
+        sender_clash: false,
     }
 }
 
@@ -52,6 +54,7 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         rights: im_core::group::Rights(0),
         admin_rights: im_core::group::Rights(0),
         history_differs: false,
+        own_name: None,
     }
 }
 

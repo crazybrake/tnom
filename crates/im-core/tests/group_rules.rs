@@ -59,6 +59,7 @@ struct Case {
     added: Vec<MemberId>,
     removed: Vec<MemberId>,
     leaving: Vec<MemberId>,
+    renamed: bool,
 }
 
 fn by(committer: u8) -> Case {
@@ -67,6 +68,7 @@ fn by(committer: u8) -> Case {
         added: Vec::new(),
         removed: Vec::new(),
         leaving: Vec::new(),
+        renamed: false,
     }
 }
 
@@ -86,6 +88,11 @@ impl Case {
         self
     }
 
+    fn renames(mut self) -> Self {
+        self.renamed = true;
+        self
+    }
+
     fn run(
         &self,
         old: &GroupState,
@@ -98,6 +105,7 @@ impl Case {
             added: &self.added,
             removed: &self.removed,
             leaving: &self.leaving,
+            renamed: self.renamed,
         })
     }
 }
@@ -524,4 +532,22 @@ fn lowering_invitation_uses_needs_invite() {
         Err(RuleError::Missing(Rights::INVITE))
     );
     assert_eq!(by(ADMIN).run(&old, &new), Ok(()));
+}
+
+#[test]
+fn a_rename_by_any_member_is_allowed() {
+    let old = group();
+    assert_eq!(by(READER).renames().run(&old, &old.clone()), Ok(()));
+    assert_eq!(by(MEMBER).renames().run(&old, &old.clone()), Ok(()));
+}
+
+#[test]
+fn a_rename_cannot_carry_a_change_without_its_right() {
+    let old = group();
+    let mut new = old.clone();
+    new.title = "Other".into();
+    assert_eq!(
+        by(MEMBER).renames().run(&old, &new),
+        Err(RuleError::Missing(Rights::EDIT))
+    );
 }

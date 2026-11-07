@@ -11,6 +11,18 @@ pub const EXTENSION_TYPE: u16 = 0xF0A2;
 const VERSION: u16 = 2;
 const MAX_TITLE: usize = 64;
 const MAX_MEMBERS: usize = 1000;
+/// The private-range MLS leaf extension type of `im.member.v1`.
+pub const MEMBER_EXTENSION_TYPE: u16 = 0xF0A3;
+const MEMBER_VERSION: u16 = 1;
+const MAX_OWN_NAME: usize = 32;
+
+/// The own name of a member, in its leaf.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberInfo {
+    version: u16,
+    name: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,12 +218,53 @@ impl GroupState {
     }
 }
 
+/// An own name or an alias shows next to local names, so it has the
+/// rules of a title and is shorter.
+pub fn valid_own_name(name: &str) -> bool {
+    valid_title(name) && name.len() <= MAX_OWN_NAME
+}
+
+/// The leaf extensions for an own name; none removes it.
+pub fn member_extensions(
+    name: Option<&str>,
+) -> Result<Extensions<LeafNode>> {
+    let Some(name) = name else {
+        return Ok(Extensions::empty());
+    };
+    let info =
+        MemberInfo { version: MEMBER_VERSION, name: name.to_owned() };
+    Extensions::from_vec(vec![Extension::Unknown(
+        MEMBER_EXTENSION_TYPE,
+        UnknownExtension(serde_json::to_vec(&info)?),
+    )])
+    .map_err(|_| anyhow!("invalid leaf extensions"))
+}
+
+/// The raw member extension of a leaf. A commit that changes it is a
+/// rename, also when the new name breaks the rules, so that all members
+/// take the same commits.
+pub fn member_bytes(leaf: &LeafNode) -> Option<Vec<u8>> {
+    let found = leaf.extensions().unknown(MEMBER_EXTENSION_TYPE)?;
+    Some(found.0.clone())
+}
+
+/// The own name in a leaf. A name that breaks the rules counts as none.
+pub fn own_name_of(leaf: &LeafNode) -> Option<String> {
+    let found = leaf.extensions().unknown(MEMBER_EXTENSION_TYPE)?;
+    let info: MemberInfo = serde_json::from_slice(&found.0).ok()?;
+    (info.version == MEMBER_VERSION && valid_own_name(&info.name))
+        .then_some(info.name)
+}
+
 /// Capabilities that each key package and leaf must list.
 pub fn capabilities() -> Capabilities {
     Capabilities::new(
         None,
         None,
-        Some(&[ExtensionType::Unknown(EXTENSION_TYPE)]),
+        Some(&[
+            ExtensionType::Unknown(EXTENSION_TYPE),
+            ExtensionType::Unknown(MEMBER_EXTENSION_TYPE),
+        ]),
         None,
         None,
     )

@@ -1,3 +1,4 @@
+mod chain;
 mod group;
 mod state;
 mod sync;
@@ -67,6 +68,9 @@ pub enum Problem {
     Invalid,
     Conflict,
     RetentionExpired,
+    /// The server no longer has records that this group member did
+    /// not read, so the group is read-only.
+    MissedHistory,
     ProfileFull,
     OutboxFull,
     Changed,
@@ -84,6 +88,7 @@ impl Problem {
             Self::Invalid => "Service rejected request",
             Self::Conflict => "Envelope conflict; delivery stopped",
             Self::RetentionExpired => "Outbox retention expired",
+            Self::MissedHistory => "Missed group history; join again",
             Self::ProfileFull => "Local profile capacity reached",
             Self::OutboxFull => "Local outbox is full",
             Self::Changed => "The group changed; try again",
@@ -177,6 +182,8 @@ pub struct ChatView {
     pub rights: Rights,
     /// The rights that the admin role gives in this group.
     pub admin_rights: Rights,
+    /// The server showed this member a different group history.
+    pub history_differs: bool,
 }
 
 #[derive(Clone)]
@@ -552,6 +559,8 @@ impl Client {
                     message_id: message_id.clone(),
                     text: text.to_owned(),
                     timestamp,
+                    chain: (chat.kind == GroupKind::Group)
+                        .then(|| chat.chain.clone()),
                 },
             )?;
             let message = message_id.encode();
@@ -725,6 +734,7 @@ impl Client {
                     .map_or(Rights(0), |group| group.rights_of(&chat.own)),
                 admin_rights: group
                     .map_or(Rights(0), |group| group.admin_rights),
+                history_differs: chat.history_differs,
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),

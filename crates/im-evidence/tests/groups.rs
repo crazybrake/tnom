@@ -1,13 +1,14 @@
 mod common;
 
 use anyhow::Result;
-use common::{Fault, Fixture};
-use im_core::client::Delivery;
+use common::{advance_server_clock, Fault, Fixture, Lie};
 use im_core::client::{
     ChatView, Client, GroupProblem, InviteOptions, JoinProblem, Setup,
 };
+use im_core::client::{Delivery, Problem};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_core::identity::SYMBOLS;
+use im_wire::Blob;
 
 fn once() -> InviteOptions {
     InviteOptions {
@@ -702,4 +703,98 @@ fn a_leaving_admin_loses_the_manage_token() {
     carol.send(ids[2].clone(), "after the admin left").unwrap();
     sync_all(&mut [&mut alice, &mut carol]).unwrap();
     assert_eq!(incoming(&alice, &ids[0]), ["after the admin left"]);
+}
+
+#[test]
+fn members_with_the_same_log_see_no_history_warning() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    for text in ["one", "two", "three"] {
+        alice.send(ids[0].clone(), text)?;
+        sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+        bob.send(ids[1].clone(), text)?;
+        sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    }
+    assert_eq!(incoming(&carol, &ids[2]).len(), 6);
+    for (client, id) in
+        [(&alice, &ids[0]), (&bob, &ids[1]), (&carol, &ids[2])]
+    {
+        assert!(!view(client, id).history_differs);
+    }
+    Ok(())
+}
+
+fn lied_to(lie: impl FnOnce(Blob) -> Lie) -> Result<(bool, bool)> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let mut carol = carol;
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.send(ids[0].clone(), "first")?;
+    alice.sync()?;
+    let record = fixture.last_record();
+    drop(carol);
+    let mut carol = fixture.reopen_lying("c", lie(record))?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.send(ids[0].clone(), "second")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert!(incoming(&carol, &ids[2]).contains(&"second".to_owned()));
+    Ok((
+        view(&bob, &ids[1]).history_differs,
+        view(&carol, &ids[2]).history_differs,
+    ))
+}
+
+#[test]
+fn a_hidden_record_shows_the_history_warning() -> Result<()> {
+    assert_eq!(lied_to(Lie::Hide)?, (false, true));
+    Ok(())
+}
+
+#[test]
+fn a_record_with_a_wrong_digest_shows_the_history_warning() -> Result<()> {
+    assert_eq!(lied_to(Lie::Digest)?, (false, true));
+    Ok(())
+}
+
+#[test]
+fn a_new_member_starts_its_chain_at_the_welcome() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "before")?;
+    bob.send(ids[1].clone(), "before too")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let mut carol = fixture.client("c")?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let carol_id = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.send(ids[0].clone(), "after")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.send(ids[1].clone(), "after too")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(incoming(&carol, &carol_id), ["after", "after too"]);
+    assert!(!view(&carol, &carol_id).history_differs);
+    Ok(())
+}
+
+#[test]
+fn missed_group_history_makes_the_group_read_only() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "old")?;
+    alice.sync()?;
+    advance_server_clock(15 * 24 * 60 * 60);
+    alice.send(ids[0].clone(), "new")?;
+    alice.sync()?;
+    bob.sync()?;
+    let chat = view(&bob, &ids[1]);
+    assert_eq!(chat.problem, Some(Problem::MissedHistory));
+    assert!(bob.send(ids[1].clone(), "hello").is_err());
+    Ok(())
 }

@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 /// The start of a welcome record in a reply log of a group joiner. The
 /// log number of the add commit follows, so the joiner starts there.
-const WELCOME_MAGIC: &[u8; 4] = b"IMW1";
+const WELCOME_MAGIC: &[u8; 4] = b"IMW2";
 const DAY: u64 = 24 * 60 * 60;
 const MAX_LINK_USES: u32 = 1000;
 
@@ -656,13 +656,26 @@ pub(super) fn receive_group(
     };
     match chat_crypto::open_group(conn, &gid, payload.data()) {
         Ok(Opened::Text(plaintext, from)) => match decode(&plaintext) {
-            Ok(App::Text { version, message_id, text, timestamp }) => {
+            Ok(App::Text {
+                version,
+                message_id,
+                text,
+                timestamp,
+                chain,
+            }) => {
                 let id = message_id.encode();
                 // A text counts only from a member with `send`.
                 let allowed =
                     chat.group_state.as_ref().is_some_and(|group| {
                         group.rights_of(&from).has(Rights::SEND)
                     });
+                // After missed history, the own chain has a hole.
+                let checks = chat.problem != Some(Problem::MissedHistory);
+                if let (true, true, Some(claim)) =
+                    (allowed, checks, &chain)
+                {
+                    super::chain::check_claim(chat, claim, record.seq);
+                }
                 if allowed
                     && super::sync::valid_text(version, &text)
                     && !chat
@@ -825,10 +838,13 @@ fn merged(
         return Ok(());
     };
     let mut outgoing = Vec::new();
+    let chain = state.chats[index].chain.hash.clone();
     if let Some(welcome) = &pending.welcome {
         for reply in &pending.replies {
+            // The joiner starts its chain at the own commit.
             let mut payload = WELCOME_MAGIC.to_vec();
             payload.extend_from_slice(&seq.to_be_bytes());
+            payload.extend_from_slice(&chain.0);
             payload.extend_from_slice(welcome.data());
             outgoing.push(Outgoing {
                 chat: chat_id.clone(),
@@ -943,11 +959,13 @@ pub(super) fn join_from_welcome(
     let Some(rest) = data.strip_prefix(WELCOME_MAGIC) else {
         return Ok(false);
     };
-    if rest.len() < 8 {
+    if rest.len() < 40 {
         return Ok(false);
     }
-    let (seq, welcome) = rest.split_at(8);
+    let (seq, rest) = rest.split_at(8);
+    let (hash, welcome) = rest.split_at(32);
     let seq = u64::from_be_bytes(seq.try_into()?);
+    let hash: im_wire::Hash = Fixed(hash.try_into()?);
     let Ok((gid, group)) =
         chat_crypto::join_group(conn, welcome, &chat.own)
     else {
@@ -963,6 +981,7 @@ pub(super) fn join_from_welcome(
     });
     chat.writable = false;
     chat.cursor = seq;
+    super::chain::start(chat, super::chain::ChainPoint { seq, hash });
     chat.group_state = Some(group);
     chat.name_members()?;
     chat.stage = Stage::Ready;

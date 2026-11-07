@@ -7,7 +7,7 @@ use im_core::{
     vault::{random_bytes, Vault},
 };
 use im_server::QueueService;
-use im_wire::{Fixed, Operation, Outcome, Reply, Request, Token};
+use im_wire::{Blob, Fixed, Operation, Outcome, Reply, Request, Token};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use tempfile::{tempdir, TempDir};
@@ -131,6 +131,47 @@ impl Mailbox for Direct {
     }
 }
 
+/// A server that shows one client a different history.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub enum Lie {
+    /// Fetch replies leave out the record with this payload.
+    Hide(Blob),
+    /// Fetch replies give the record with this payload a wrong digest.
+    Digest(Blob),
+}
+
+pub struct Lying {
+    inner: Direct,
+    lie: Lie,
+}
+
+impl Mailbox for Lying {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let reply = self.inner.request(operation)?;
+        let Reply::Records { mut records, oldest } = reply else {
+            return Ok(reply);
+        };
+        let same = |record: &im_wire::Record, blob: &Blob| {
+            record
+                .payload
+                .as_ref()
+                .is_some_and(|payload| payload.data() == blob.data())
+        };
+        match &self.lie {
+            Lie::Hide(blob) => records.retain(|r| !same(r, blob)),
+            Lie::Digest(blob) => {
+                for record in records.iter_mut() {
+                    if same(record, blob) {
+                        record.digest = Fixed([0xEE; 32]);
+                    }
+                }
+            }
+        }
+        Ok(Reply::Records { records, oldest })
+    }
+}
+
 pub struct Fixture {
     pub root: TempDir,
     pub shared: Shared,
@@ -223,6 +264,24 @@ impl Fixture {
             Vault::open(&self.root.path().join(name), PASSWORD)?,
             self.mailbox(),
         )
+    }
+
+    /// Reopens a client whose server shows it a different history.
+    #[allow(dead_code)]
+    pub fn reopen_lying(&self, name: &str, lie: Lie) -> Result<Client> {
+        Client::open(
+            Vault::open(&self.root.path().join(name), PASSWORD)?,
+            Box::new(Lying { inner: Direct(self.shared.clone()), lie }),
+        )
+    }
+
+    /// The record of the last append.
+    #[allow(dead_code)]
+    pub fn last_record(&self) -> Blob {
+        match self.shared.appends.lock().unwrap().last() {
+            Some(Operation::Append { record, .. }) => record.clone(),
+            _ => panic!("no append"),
+        }
     }
 
     /// A direct chat between two new clients, ready on both sides.

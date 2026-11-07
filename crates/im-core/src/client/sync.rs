@@ -127,7 +127,12 @@ impl Client {
                 let sent = state.outbox.remove(position);
                 let chat = &mut state.chats[index];
                 // A send clears delivery problems, not missed history.
-                if chat.problem != Some(Problem::RetentionExpired) {
+                if !matches!(
+                    chat.problem,
+                    Some(
+                        Problem::RetentionExpired | Problem::MissedHistory
+                    )
+                ) {
                     chat.problem = None;
                 }
                 chat.note_own_record(seq);
@@ -423,11 +428,22 @@ impl Client {
             let count = records.len();
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
-                if missed {
-                    state.chats[index].problem =
-                        Some(Problem::RetentionExpired);
+                let chat = &mut state.chats[index];
+                let group = chat.kind == crate::group::GroupKind::Group;
+                if missed && group {
+                    // The chain cannot go on over the lost records.
+                    chat.problem = Some(Problem::MissedHistory);
+                    chat.writable = false;
+                } else if missed {
+                    chat.problem = Some(Problem::RetentionExpired);
                 }
                 for record in &records {
+                    if group {
+                        super::chain::advance(
+                            &mut state.chats[index],
+                            record,
+                        );
+                    }
                     receive(conn, &mut state, index, record)?;
                 }
                 state.save(conn)
@@ -489,7 +505,7 @@ fn receive(
         }
     };
     match decode(&plaintext) {
-        Ok(App::Text { version, message_id, text, timestamp }) => {
+        Ok(App::Text { version, message_id, text, timestamp, .. }) => {
             if !valid_text(version, &text) {
                 return Ok(());
             }

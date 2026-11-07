@@ -576,6 +576,7 @@ mod tests {
             invites: Vec::new(),
             rights: im_core::group::Rights(0),
             admin_rights: im_core::group::Rights(0),
+            history_differs: false,
         }
     }
 

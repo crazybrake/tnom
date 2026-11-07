@@ -1,4 +1,6 @@
-use super::{ClientProblem, ConnectionInfo, Delivery, Problem};
+use super::{
+    chain::ChainPoint, ClientProblem, ConnectionInfo, Delivery, Problem,
+};
 use crate::{
     chat_crypto,
     group::{load_signer, GroupKind, GroupState, LogRef, MemberId},
@@ -171,6 +173,15 @@ pub(super) struct Chat {
     /// Members whose code this person compared, with the time.
     #[serde(default)]
     pub checked: Vec<(MemberId, u64)>,
+    /// The hash chain of the group log up to the cursor.
+    #[serde(default)]
+    pub chain: ChainPoint,
+    /// The last chain points, to check the claims of other members.
+    #[serde(default)]
+    pub chain_points: Vec<ChainPoint>,
+    /// The server showed this member a different group history.
+    #[serde(default)]
+    pub history_differs: bool,
 }
 
 fn direct_kind() -> GroupKind {
@@ -214,6 +225,9 @@ pub(super) enum App {
         message_id: Token,
         text: String,
         timestamp: u64,
+        /// The group chain point that the author saw last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chain: Option<ChainPoint>,
     },
     Receipt {
         version: u16,
@@ -293,6 +307,9 @@ impl Chat {
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),
+            chain: ChainPoint::default(),
+            chain_points: Vec::new(),
+            history_differs: false,
         })
     }
 

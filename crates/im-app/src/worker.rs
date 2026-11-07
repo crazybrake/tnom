@@ -49,6 +49,10 @@ pub enum Command {
     Leave(ChatId),
     VerifyMember(ChatId, MemberId, String),
     Enroll(Token),
+    SetName(ChatId, Option<String>),
+    Alias(ChatId, MemberId, Option<String>),
+    Title(ChatId, String),
+    DeleteMessage(ChatId, String),
 }
 
 pub enum Event {
@@ -64,6 +68,9 @@ pub enum Event {
     /// A group change is saved; it reaches the others with the next
     /// sync.
     Changed(&'static str, Snapshot),
+    /// An own name change is sent. It names other own groups with the
+    /// same own name.
+    Named(Vec<String>, Snapshot),
     Created(ChatId, Snapshot),
     Synced(u64),
     Failed(bool, &'static str),
@@ -262,6 +269,25 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::Remove(chat, member) => {
             client.remove_member(chat, &member)?;
             Event::Changed("Removal sent", client.snapshot()?)
+        }
+        Command::SetName(chat, name) => {
+            let links = client.set_own_name(chat, name.as_deref())?;
+            Event::Named(links, client.snapshot()?)
+        }
+        Command::Alias(chat, member, alias) => {
+            client.set_alias(chat, &member, alias.as_deref())?;
+            Event::Changed(
+                "Alias saved on this device",
+                client.snapshot()?,
+            )
+        }
+        Command::Title(chat, title) => {
+            client.set_title(chat, &title)?;
+            Event::Changed("Title change sent", client.snapshot()?)
+        }
+        Command::DeleteMessage(chat, message) => {
+            client.delete_message(chat, &message)?;
+            Event::Changed("Message deleted", client.snapshot()?)
         }
         Command::Leave(chat) => {
             client.leave(chat)?;

@@ -87,6 +87,19 @@ pub const REGISTRY: &[CommandSpec] = &[
         Availability::InGroup,
     ),
     spec("remove", "MEMBER", "remove a member", Availability::InGroup),
+    spec("title", "NAME", "set the group title", Availability::InGroup),
+    spec(
+        "name",
+        "[NAME]",
+        "set or remove your name here",
+        Availability::InGroup,
+    ),
+    spec(
+        "alias",
+        "MEMBER [NAME]",
+        "set or remove a local alias",
+        Availability::InGroup,
+    ),
     spec("leave", "", "leave this group", Availability::InGroup),
     spec(
         "rename",
@@ -238,6 +251,18 @@ fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
             .map(|role| Action::SetRole((*member).to_owned(), role)),
         ("rights", _) => rights(rest),
         ("remove", [member]) => Some(Action::Remove((*member).to_owned())),
+        ("title", [_, ..]) => Some(Action::Title(rest.trim().to_owned())),
+        ("name", []) => Some(Action::SetName(None)),
+        ("name", [_, ..]) => {
+            Some(Action::SetName(Some(rest.trim().to_owned())))
+        }
+        ("alias", [member]) => {
+            Some(Action::Alias((*member).to_owned(), None))
+        }
+        ("alias", [member, ..]) => {
+            let name = rest.trim()[member.len()..].trim().to_owned();
+            Some(Action::Alias((*member).to_owned(), Some(name)))
+        }
         ("leave", []) => Some(Action::Leave),
         ("verify", []) => Some(Action::ShowVerify(None)),
         ("verify", [member]) => {
@@ -246,7 +271,7 @@ fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
         (
             "group" | "invite" | "invites" | "revoke" | "requests"
             | "approve" | "reject" | "members" | "role" | "remove"
-            | "leave" | "verify",
+            | "leave" | "verify" | "title" | "alias",
             _,
         ) => None,
         _ => return None,
@@ -317,6 +342,7 @@ fn needs(name: &str) -> u8 {
         | "approve" | "reject" => Rights::INVITE,
         "role" | "rights" => Rights::GRANT,
         "remove" => Rights::REMOVE,
+        "title" => Rights::EDIT,
         _ => 0,
     }
 }

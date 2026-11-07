@@ -51,6 +51,14 @@ pub enum Action {
     Rights(Vec<(bool, u8)>),
     Remove(String),
     Leave,
+    /// Sets or removes the own name in the active group.
+    SetName(Option<String>),
+    /// A member, and a local alias for it, or none to remove one.
+    Alias(String, Option<String>),
+    /// Sets the title of the active group.
+    Title(String),
+    /// Deletes a message of the active chat by its ID.
+    DeleteMessage(String),
     /// Opens a hidden input for a new enrollment secret.
     ShowEnroll,
     Enroll(Token),

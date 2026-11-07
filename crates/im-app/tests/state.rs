@@ -727,3 +727,78 @@ fn a_new_enrollment_secret_goes_to_the_worker() {
     ));
     assert!(matches!(state.panel, Panel::None));
 }
+
+#[test]
+fn a_member_is_found_by_alias_and_not_by_own_name() {
+    let mut view = group(Role::Admin, Rights::ALL);
+    view.members[0].alias = Some("Boss".into());
+    view.members[1].own_name = Some("Anna".into());
+    let mut state = open(vec![view]);
+    let commands = state.dispatch(Action::Remove("boss".into()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Remove(_, id)] if *id == MemberId(Fixed([1; 32]))
+    ));
+    let commands = state.dispatch(Action::Remove("Anna".into()));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "No member has this name");
+    let commands = state
+        .dispatch(Action::Alias("fox-owl".into(), Some("Chef".into())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Alias(chat, id, Some(name))]
+            if chat == "g"
+                && *id == MemberId(Fixed([1; 32]))
+                && name == "Chef"
+    ));
+}
+
+#[test]
+fn the_name_warning_is_shown_as_a_notice() {
+    let mut state = open(vec![group(Role::Member, Rights::SEND)]);
+    let commands = state.dispatch(Action::SetName(Some("anna".into())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetName(chat, Some(name))]
+            if chat == "g" && name == "anna"
+    ));
+    state.apply(Event::Named(
+        vec!["Work".into()],
+        snapshot(vec![group(Role::Member, Rights::SEND)]),
+    ));
+    assert!(notice(&state).contains("Work"));
+    assert!(errored(&state));
+    state.apply(Event::Named(
+        Vec::new(),
+        snapshot(vec![group(Role::Member, Rights::SEND)]),
+    ));
+    assert!(!errored(&state));
+}
+
+#[test]
+fn title_needs_edit() {
+    let mut state = open(vec![group(Role::Member, Rights::SEND)]);
+    assert!(state.dispatch(Action::Title("X".into())).is_empty());
+    assert_eq!(notice(&state), "You do not have this right");
+    let mut state = open(vec![group(Role::Admin, Rights::ALL)]);
+    let commands = state.dispatch(Action::Title("X".into()));
+    assert!(
+        matches!(commands.as_slice(), [Command::Title(_, t)] if t == "X")
+    );
+}
+
+#[test]
+fn delete_message_needs_the_right_for_another_message() {
+    let mut view = group(Role::Member, Rights::SEND);
+    view.messages = vec![message("mine", true), message("theirs", false)];
+    view.messages[1].can_delete = false;
+    let mut state = open(vec![view]);
+    let commands = state.dispatch(Action::DeleteMessage("theirs".into()));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "You do not have this right");
+    let commands = state.dispatch(Action::DeleteMessage("mine".into()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::DeleteMessage(chat, id)] if chat == "g" && id == "mine"
+    ));
+}

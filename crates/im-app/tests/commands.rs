@@ -110,7 +110,7 @@ fn extra_arguments_are_a_usage_error() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 25);
+    assert_eq!(REGISTRY.len(), 28);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
@@ -324,4 +324,36 @@ fn enroll_opens_the_enrollment_form() {
     assert!(matches!(run("/enroll"), Action::ShowEnroll));
     assert!(usage("/enroll secret-in-plain-text"));
     assert!(names("/en", false, false).contains(&"enroll"));
+}
+
+#[test]
+fn name_alias_and_title_parse() {
+    assert!(matches!(run("/name"), Action::SetName(None)));
+    assert!(matches!(
+        run("/name Anna K"),
+        Action::SetName(Some(name)) if name == "Anna K"
+    ));
+    assert!(matches!(
+        run("/alias fox-owl"),
+        Action::Alias(member, None) if member == "fox-owl"
+    ));
+    assert!(matches!(
+        run("/alias fox-owl Big Boss"),
+        Action::Alias(member, Some(name))
+            if member == "fox-owl" && name == "Big Boss"
+    ));
+    assert!(usage("/alias"));
+    assert!(matches!(
+        run("/title New team"),
+        Action::Title(title) if title == "New team"
+    ));
+    assert!(usage("/title"));
+}
+
+#[test]
+fn title_is_hidden_without_edit() {
+    assert!(!in_group("/ti", Rights::SEND).contains(&"title"));
+    assert!(in_group("/ti", Rights::EDIT).contains(&"title"));
+    assert!(in_group("/na", 0).contains(&"name"));
+    assert!(in_group("/al", 0).contains(&"alias"));
 }

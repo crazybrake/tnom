@@ -164,15 +164,22 @@ impl AppState {
     // A member by local name: an exact name, or a unique prefix.
     fn member(&mut self, chat: &ChatView, name: &str) -> Option<MemberId> {
         let lower = name.to_lowercase();
+        // An alias or a local name selects; an own name never does,
+        // because anyone can choose any own name.
+        let names = |m: &&im_core::client::MemberView| {
+            let mut names = vec![m.name.to_lowercase()];
+            names.extend(m.alias.as_ref().map(|a| a.to_lowercase()));
+            names
+        };
         let exact: Vec<_> = chat
             .members
             .iter()
-            .filter(|m| m.name.to_lowercase() == lower)
+            .filter(|m| names(m).contains(&lower))
             .collect();
         let prefix: Vec<_> = chat
             .members
             .iter()
-            .filter(|m| m.name.to_lowercase().starts_with(&lower))
+            .filter(|m| names(m).iter().any(|n| n.starts_with(&lower)))
             .collect();
         match (exact.as_slice(), prefix.as_slice()) {
             ([one], _) | ([], [one]) => Some(one.id.clone()),
@@ -375,6 +382,22 @@ impl AppState {
                 self.adopt(snapshot);
                 self.action_pending = false;
                 self.say(text);
+            }
+            Event::Named(links, snapshot) => {
+                self.adopt(snapshot);
+                self.action_pending = false;
+                if links.is_empty() {
+                    self.say("Name change sent");
+                } else {
+                    let clean: Vec<String> = links
+                        .iter()
+                        .map(|l| crate::text::clean_text(l))
+                        .collect();
+                    self.fail(format!(
+                        "Name change sent; it also links you in: {}",
+                        clean.join(", ")
+                    ));
+                }
             }
             Event::Created(chat, snapshot) => {
                 self.adopt(snapshot);
@@ -697,6 +720,38 @@ impl AppState {
                         Some(Command::Remove(chat.id, member))
                     },
                 );
+            }
+            Action::SetName(name) => {
+                return self.group_command(0, |_, chat| {
+                    Some(Command::SetName(chat.id, name))
+                });
+            }
+            Action::Alias(name, alias) => {
+                return self.group_command(0, |state, chat| {
+                    let member = state.member(&chat, &name)?;
+                    Some(Command::Alias(chat.id, member, alias))
+                });
+            }
+            Action::Title(title) => {
+                return self.group_command(Rights::EDIT, |_, chat| {
+                    Some(Command::Title(chat.id, title))
+                });
+            }
+            Action::DeleteMessage(id) => {
+                let Some(chat) = self.active_chat() else {
+                    return Vec::new();
+                };
+                let allowed = chat
+                    .messages
+                    .iter()
+                    .any(|message| message.id == id && message.can_delete);
+                let chat = chat.id.clone();
+                if !allowed {
+                    self.fail(NOT_ALLOWED);
+                    return Vec::new();
+                }
+                self.action_pending = true;
+                return vec![Command::DeleteMessage(chat, id)];
             }
             Action::ShowEnroll => self.panel = Panel::Enroll,
             Action::Enroll(token) => {

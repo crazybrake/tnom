@@ -25,7 +25,7 @@ names, own names, aliases, and titles. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 497 Rust tests and Linux 496; both pass 156 real
+input. macOS and Linux each pass 500 Rust tests and 156 real
 terminal-process checks (159 with `--probe-burst`). the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,

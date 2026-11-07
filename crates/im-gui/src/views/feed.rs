@@ -1,22 +1,26 @@
 //! The message feed: banners and a virtual list that follows the
 //! newest message. Each chat has its own list state, so each chat
-//! keeps its scroll place.
-use super::perform_quiet;
+//! keeps its scroll place. A right click on a message opens its menu.
+use super::{buttons, layer, perform, perform_quiet, sheet};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::feed::Status;
 use crate::model::feed::{changed_range, feed_rows_at, Bubble, FeedRow};
+use crate::model::menu::{message_actions, MessageAction};
 use gpui::{
-    div, px, AnyElement, App, AppContext, Context, Entity, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window,
+    anchored, deferred, div, px, AnyElement, App, AppContext,
+    ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Point, Render, Styled,
+    Subscription, WeakEntity, Window,
 };
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::message_scroller::{
     MessageScroller, MessageScrollerState,
 };
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
-use im_core::client::{ChatId, Setup};
-use std::collections::HashMap;
+use im_core::client::{ChatId, MessageId, Setup};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 const BUBBLE_WIDTH: f32 = 520.;
@@ -36,7 +40,20 @@ pub struct Feed {
     empty: &'static str,
     /// The snapshot generation, marker, and chat of the shown rows.
     seen: Option<(u64, Option<usize>, Option<ChatId>)>,
+    /// The message of the open context menu and the click place.
+    pub(crate) menu: Option<(Bubble, Point<Pixels>)>,
+    /// The message that waits for "Delete for all" to be confirmed.
+    pub(crate) confirm: Option<MessageId>,
+    /// The query and place of the search hit that the list shows.
+    hit: Option<(String, usize)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The search marks of the open chat.
+#[derive(Default)]
+struct Marks {
+    hits: HashSet<MessageId>,
+    current: Option<MessageId>,
 }
 
 impl Feed {
@@ -62,6 +79,9 @@ impl Feed {
             banners: Vec::new(),
             empty: "",
             seen: None,
+            menu: None,
+            confirm: None,
+            hit: None,
             _subscriptions: subscriptions,
         };
         feed.refresh(window, cx);
@@ -72,6 +92,7 @@ impl Feed {
     // `Synced` each second; the rows are built again only for a new
     // snapshot, a new marker, or another chat.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_hit(cx);
         let state = &self.bridge.read(cx).session.state;
         let seen =
             (state.generation(), state.new_marker, state.active.clone());
@@ -133,6 +154,177 @@ impl Feed {
         cx.notify();
     }
 
+    // A new current search hit scrolls the list to its message.
+    fn follow_hit(&mut self, cx: &mut Context<Self>) {
+        let state = &self.bridge.read(cx).session.state;
+        let Some(found) = &state.search else {
+            self.hit = None;
+            return;
+        };
+        let hit = (found.query.clone(), found.current);
+        if self.hit.as_ref() == Some(&hit) {
+            return;
+        }
+        let chat = state.active_chat();
+        let message = found.hits.get(found.current).and_then(|h| {
+            chat.and_then(|chat| chat.messages.get(h.message))
+        });
+        let Some(id) = message.map(|m| m.id.clone()) else {
+            return;
+        };
+        self.hit = Some(hit);
+        let chat = self.chat.as_ref();
+        let Some(place) = chat.and_then(|c| self.places.get(c)) else {
+            return;
+        };
+        let index = place.rows.iter().position(
+            |row| matches!(row, FeedRow::Message(b) if b.id == id),
+        );
+        if let Some(index) = index {
+            place.scroller.update(cx, |scroller, cx| {
+                scroller.scroll_to_item(index, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn marks(&self, cx: &App) -> Marks {
+        let state = &self.bridge.read(cx).session.state;
+        let (Some(found), Some(chat)) =
+            (&state.search, state.active_chat())
+        else {
+            return Marks::default();
+        };
+        let id = |index: usize| {
+            chat.messages.get(index).map(|message| message.id.clone())
+        };
+        Marks {
+            hits: found
+                .hits
+                .iter()
+                .filter_map(|h| id(h.message))
+                .collect(),
+            current: found
+                .hits
+                .get(found.current)
+                .and_then(|h| id(h.message)),
+        }
+    }
+
+    pub(crate) fn open_menu(
+        &mut self,
+        bubble: Bubble,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some((bubble, position));
+        cx.notify();
+    }
+
+    /// The menu items of the message with the open menu.
+    pub(crate) fn menu_actions(&self, cx: &App) -> Vec<MessageAction> {
+        let state = &self.bridge.read(cx).session.state;
+        match (&self.menu, state.active_chat()) {
+            (Some((bubble, _)), Some(chat)) => {
+                message_actions(chat, bubble)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn choose(
+        &mut self,
+        action: MessageAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((bubble, _)) = self.menu.take() else {
+            return;
+        };
+        match action {
+            MessageAction::Copy => cx.write_to_clipboard(
+                ClipboardItem::new_string(bubble.text),
+            ),
+            MessageAction::DeleteForAll => self.confirm = Some(bubble.id),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_delete(
+        &mut self,
+        yes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.confirm.take() {
+            if yes {
+                perform(&self.bridge, Action::DeleteMessage(id), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, position) = self.menu.as_ref()?;
+        let theme = cx.theme();
+        let mut card = div()
+            .w(px(180.))
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_md()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }));
+        for action in self.menu_actions(cx) {
+            let mut item = Button::new(action.label())
+                .ghost()
+                .w_full()
+                .label(action.label());
+            if action == MessageAction::DeleteForAll {
+                item = item.danger();
+            }
+            card = card.child(item.on_click(
+                cx.listener(move |this, _, _, cx| this.choose(action, cx)),
+            ));
+        }
+        let menu = anchored().position(*position).child(card);
+        Some(deferred(menu).into_any_element())
+    }
+
+    fn confirm_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.confirm.as_ref()?;
+        let muted = cx.theme().muted_foreground;
+        let card = sheet("Delete for all?", cx)
+            .child(div().text_sm().text_color(muted).child(
+                "The message is deleted on each device in the chat. \
+                 This cannot be undone.",
+            ))
+            .child(
+                buttons()
+                    .child(Button::new("keep").label("Cancel").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_delete(false, cx)
+                        }),
+                    ))
+                    .child(
+                        Button::new("delete")
+                            .danger()
+                            .label("Delete for all")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_delete(true, cx)
+                            })),
+                    ),
+            );
+        Some(layer(card, cx).into_any_element())
+    }
+
     // The state marks a chat read only while the feed is at the bottom
     // and the window is active. It has no other change, so the views
     // do not redraw.
@@ -160,7 +352,12 @@ fn status(status: Status) -> &'static str {
     }
 }
 
-fn bubble(bubble: &Bubble, cx: &App) -> AnyElement {
+fn bubble(
+    bubble: &Bubble,
+    marks: &Marks,
+    feed: &WeakEntity<Feed>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let (background, color) = if bubble.outgoing {
         (theme.primary, theme.primary_foreground)
@@ -202,6 +399,18 @@ fn bubble(bubble: &Bubble, cx: &App) -> AnyElement {
         line = line.child(div().text_xs().opacity(0.8).child(mark));
     }
     body = body.child(line);
+    if marks.current.as_ref() == Some(&bubble.id) {
+        body = body.border_2().border_color(theme.warning);
+    } else if marks.hits.contains(&bubble.id) {
+        body = body.border_1().border_color(theme.warning.opacity(0.6));
+    }
+    let (feed, shown) = (feed.clone(), bubble.clone());
+    body = body.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+        let shown = shown.clone();
+        let _ = feed.update(cx, |feed, cx| {
+            feed.open_menu(shown, event.position, cx)
+        });
+    });
     let row = div().w_full().flex().px_4().py_0p5();
     let row = if bubble.outgoing { row.justify_end() } else { row };
     row.child(body).into_any_element()
@@ -224,25 +433,45 @@ fn new_messages(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn row(rows: &[FeedRow], index: usize, cx: &App) -> AnyElement {
+fn row(
+    rows: &[FeedRow],
+    index: usize,
+    marks: &Marks,
+    feed: &WeakEntity<Feed>,
+    cx: &App,
+) -> AnyElement {
     match rows.get(index) {
-        Some(FeedRow::Message(b)) => bubble(b, cx),
+        Some(FeedRow::Message(b)) => bubble(b, marks, feed, cx),
         Some(FeedRow::NewMessages) => new_messages(cx),
         None => div().into_any_element(),
     }
 }
 
-fn banner_row(banner: Banner, cx: &App) -> AnyElement {
+// The "not verified" and "identity changed" banners open the
+// verification sheet on a click.
+fn banner_row(
+    banner: Banner,
+    bridge: &Entity<Bridge>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let color =
         if banner.is_error() { theme.danger } else { theme.warning };
-    div()
+    let row = div()
         .px_4()
         .py_1()
         .text_sm()
         .bg(color.opacity(0.15))
         .text_color(color)
-        .child(banner.text())
+        .child(banner.text());
+    if !matches!(banner, Banner::Unverified | Banner::KeyChanged) {
+        return row.into_any_element();
+    }
+    let bridge = bridge.clone();
+    row.cursor_pointer()
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            perform(&bridge, Action::ShowVerify(None), cx)
+        })
         .into_any_element()
 }
 
@@ -252,10 +481,12 @@ impl Render for Feed {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut column = div().flex().flex_col().flex_1().min_h_0();
+        let mut column =
+            div().relative().flex().flex_col().flex_1().min_h_0();
         for banner in &self.banners {
             if *banner != Banner::ReadOnly {
-                column = column.child(banner_row(*banner, cx));
+                column =
+                    column.child(banner_row(*banner, &self.bridge, cx));
             }
         }
         let place = self.chat.as_ref().and_then(|c| self.places.get(c));
@@ -283,12 +514,99 @@ impl Render for Feed {
         }
         let rows = place.rows.clone();
         let id = self.chat.clone().unwrap_or_default();
+        let marks = Rc::new(self.marks(cx));
+        let feed = cx.weak_entity();
         let list = MessageScroller::new(
             gpui::SharedString::from(format!("feed-{id}")),
             place.scroller.clone(),
-            move |index, _, cx| row(&rows, index, cx),
+            move |index, _, cx| row(&rows, index, &marks, &feed, cx),
         )
         .with_jump_button_label("Newest");
-        column.child(div().flex_1().min_h_0().child(list))
+        column = column.child(div().flex_1().min_h_0().child(list));
+        if let Some(menu) = self.menu_element(cx) {
+            column = column.child(menu);
+        }
+        if let Some(confirm) = self.confirm_element(cx) {
+            column = column.child(confirm);
+        }
+        column
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Feed;
+    use crate::bridge::Bridge;
+    use crate::model::feed::FeedRow;
+    use crate::model::fixtures::{chat, message};
+    use crate::model::menu::MessageAction;
+    use gpui::{point, px, AppContext, TestAppContext};
+    use im_app::worker::Event;
+    use im_core::client::Snapshot;
+
+    #[gpui::test]
+    fn delete_for_all_waits_for_the_confirmation(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut alpha = chat("a", "Alpha");
+        alpha.messages = vec![message("m1", "hi", true)];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+        }));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (feed, cx) =
+            cx.add_window_view(|window, cx| Feed::new(shared, window, cx));
+        let performed = |cx: &mut gpui::VisualTestContext| {
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone())
+        };
+        feed.update(cx, |feed, cx| {
+            let chat = feed.chat.clone().unwrap();
+            let rows = feed.places[&chat].rows.clone();
+            let Some(FeedRow::Message(bubble)) = rows.first().cloned()
+            else {
+                panic!("no bubble");
+            };
+            feed.open_menu(bubble, point(px(1.), px(1.)), cx);
+            assert_eq!(
+                feed.menu_actions(cx),
+                [MessageAction::Copy, MessageAction::DeleteForAll]
+            );
+            feed.choose(MessageAction::DeleteForAll, cx);
+            assert!(feed.menu.is_none());
+            assert_eq!(feed.confirm.as_deref(), Some("m1"));
+        });
+        assert!(performed(cx).is_empty());
+        feed.update(cx, |feed, cx| feed.confirm_delete(true, cx));
+        assert_eq!(performed(cx), ["DeleteMessage m1"]);
+        feed.read_with(cx, |feed, _| assert!(feed.confirm.is_none()));
+    }
+
+    #[gpui::test]
+    fn cancel_keeps_the_message(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut alpha = chat("a", "Alpha");
+        alpha.messages = vec![message("m1", "hi", true)];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+        }));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (feed, cx) =
+            cx.add_window_view(|window, cx| Feed::new(shared, window, cx));
+        feed.update(cx, |feed, cx| {
+            feed.confirm = Some("m1".into());
+            feed.confirm_delete(false, cx);
+        });
+        let performed =
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone());
+        assert!(performed.is_empty());
     }
 }

@@ -3,8 +3,11 @@ pub mod banners;
 pub mod chats;
 pub mod composer;
 pub mod feed;
+pub mod menu;
+pub mod qr;
 pub mod settings;
 pub mod unlock;
+pub mod verify;
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;

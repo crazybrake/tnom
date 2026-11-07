@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
 tracing.workspace = true
+qrcode.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.11" }

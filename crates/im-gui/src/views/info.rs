@@ -1,0 +1,223 @@
+//! The Info panel of the open chat: the local chat name and the
+//! verification state. Also the Status sheet of the profile.
+use super::{buttons, layer, perform, sheet};
+use crate::bridge::Bridge;
+use gpui::{
+    div, px, AnyElement, App, AppContext, Context, Entity, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::ActiveTheme;
+use im_app::action::Action;
+use im_app::state::{AppState, Panel};
+use im_app::text::clean_text;
+use im_core::client::{ChatId, Verification};
+use im_core::group::GroupKind;
+
+const WIDTH: f32 = 280.;
+
+pub struct InfoPanel {
+    bridge: Entity<Bridge>,
+    pub(crate) open: bool,
+    pub(crate) name: Entity<InputState>,
+    /// The chat whose label is in the name field.
+    chat: Option<ChatId>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl InfoPanel {
+    pub fn new(
+        bridge: Entity<Bridge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Chat name")
+        });
+        let subscriptions = vec![
+            cx.observe_in(&bridge, window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
+            cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.rename(cx)
+                }
+            }),
+        ];
+        Self {
+            bridge,
+            open: false,
+            name,
+            chat: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub(crate) fn toggle(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open = !self.open;
+        self.chat = None;
+        self.sync(window, cx);
+    }
+
+    // Another chat puts its label into the field.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.bridge.read(cx).session.state;
+        let active = state.active_chat();
+        let id = active.map(|chat| chat.id.clone());
+        if id != self.chat {
+            let label = active.map(|c| clean_text(&c.label));
+            let label = label.unwrap_or_default();
+            self.chat = id;
+            self.name
+                .update(cx, |name, cx| name.set_value(label, window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_owned();
+        if !name.is_empty() {
+            perform(&self.bridge, Action::Rename(name), cx);
+        }
+        cx.notify();
+    }
+}
+
+fn verification(state: Verification) -> &'static str {
+    match state {
+        Verification::Verified => "Verified",
+        Verification::Unverified => "Not verified",
+        Verification::KeyChanged => "Identity changed",
+    }
+}
+
+impl Render for InfoPanel {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let state = &self.bridge.read(cx).session.state;
+        let chat = state.active_chat();
+        let (Some(chat), true) = (chat, self.open) else {
+            return div().into_any_element();
+        };
+        let direct = chat.kind == GroupKind::Direct;
+        let shown = verification(chat.verification);
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let label = |text: &'static str| {
+            div().text_sm().text_color(muted).child(text)
+        };
+        let mut panel = div()
+            .w(px(WIDTH))
+            .h_full()
+            .flex_none()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .border_l_1()
+            .border_color(border)
+            .child(label("Chat name, only on this device"))
+            .child(Input::new(&self.name))
+            .child(div().flex().justify_end().child(
+                Button::new("rename").label("Rename").on_click(
+                    cx.listener(|this, _, _, cx| this.rename(cx)),
+                ),
+            ));
+        if direct {
+            let bridge = self.bridge.clone();
+            panel = panel.child(label("Identity")).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(shown))
+                    .child(
+                        Button::new("verify").label("Verify").on_click(
+                            move |_, _, cx| {
+                                perform(
+                                    &bridge,
+                                    Action::ShowVerify(None),
+                                    cx,
+                                )
+                            },
+                        ),
+                    ),
+            );
+        }
+        panel.into_any_element()
+    }
+}
+
+/// The lines of the Status sheet, as the terminal client shows them.
+pub fn status_lines(state: &AppState) -> Vec<(&'static str, String)> {
+    let online = match state.online {
+        Some(true) => "online",
+        Some(false) => "offline",
+        None => "connecting",
+    };
+    vec![
+        ("Profile", state.path.display().to_string()),
+        ("Identity", clean_text(&state.snapshot.own_label)),
+        ("Server", state.snapshot.server.clone()),
+        ("State", online.to_owned()),
+        ("Version", env!("CARGO_PKG_VERSION").to_owned()),
+    ]
+}
+
+/// The Status sheet while `Panel::Status` is open.
+pub fn status_sheet(
+    bridge: &Entity<Bridge>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let state = &bridge.read(cx).session.state;
+    if !matches!(state.panel, Panel::Status) {
+        return None;
+    }
+    let muted = cx.theme().muted_foreground;
+    let mut card = sheet("Status", cx);
+    for (name, value) in status_lines(state) {
+        card = card.child(
+            div()
+                .flex()
+                .gap_3()
+                .child(div().w(px(72.)).text_color(muted).child(name))
+                .child(div().flex_1().min_w_0().truncate().child(value)),
+        );
+    }
+    let bridge = bridge.clone();
+    let card = card.child(buttons().child(
+        Button::new("close-status").primary().label("Close").on_click(
+            move |_, _, cx| perform(&bridge, Action::ClosePanel, cx),
+        ),
+    ));
+    Some(layer(card, cx).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_lines;
+    use crate::model::fixtures::state;
+
+    #[test]
+    fn status_has_the_profile_server_and_version() {
+        let mut state = state(Vec::new());
+        state.online = Some(true);
+        let lines = status_lines(&state);
+        let names: Vec<&str> = lines.iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            names,
+            ["Profile", "Identity", "Server", "State", "Version"]
+        );
+        assert_eq!(lines[0].1, "/p");
+        assert_eq!(lines[3].1, "online");
+        assert_eq!(lines[4].1, env!("CARGO_PKG_VERSION"));
+    }
+}

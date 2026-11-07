@@ -6,11 +6,10 @@ use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::composer::{Composer, PasteResult};
 use gpui::{
-    div, App, AppContext, ClipboardItem, Context, Entity,
+    div, App, AppContext, ClipboardItem, Context, Entity, EventEmitter,
     InteractiveElement, IntoElement, ParentElement, Render, Styled,
     Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{
     Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
@@ -22,13 +21,17 @@ use im_core::client::ChatId;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
+/// A pasted invitation code waits in `ComposerView::invitation`.
+pub struct InvitationPasted;
+
 pub struct ComposerView {
     bridge: Entity<Bridge>,
     pub(crate) input: Entity<TextareaState>,
     pub(crate) model: Composer,
     histories: HashMap<ChatId, InputHistory>,
     chat: Option<ChatId>,
-    /// A pasted invitation code that waits for Accept or Cancel.
+    /// A pasted invitation code; the chat screen takes it into the
+    /// "Enter a code" sheet.
     pub(crate) invitation: Option<Zeroizing<String>>,
     read_only: bool,
     /// The last error notice of the state, until the next edit.
@@ -36,6 +39,8 @@ pub struct ComposerView {
     seen_notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<InvitationPasted> for ComposerView {}
 
 impl ComposerView {
     pub fn new(
@@ -194,21 +199,13 @@ impl ComposerView {
             PasteResult::Inserted => false,
             PasteResult::Invitation(code) => {
                 self.invitation = Some(code);
+                cx.emit(InvitationPasted);
                 true
             }
             PasteResult::ServerCode => true,
         };
         cx.notify();
         consumed
-    }
-
-    fn accept(&mut self, yes: bool, cx: &mut Context<Self>) {
-        if let Some(code) = self.invitation.take() {
-            if yes {
-                perform(&self.bridge, Action::Join(code), cx);
-            }
-        }
-        cx.notify();
     }
 }
 
@@ -254,30 +251,6 @@ impl Render for ComposerView {
                     .p_2()
                     .text_color(muted)
                     .child(Banner::ReadOnly.text()),
-            );
-        }
-        if self.invitation.is_some() {
-            column = column.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child("Accept the invitation?"))
-                    .child(
-                        Button::new("accept")
-                            .primary()
-                            .label("Accept")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.accept(true, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("cancel").label("Cancel").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.accept(false, cx)
-                            }),
-                        ),
-                    ),
             );
         }
         let field = Textarea::new(&self.input)

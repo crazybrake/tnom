@@ -6,11 +6,18 @@ use std::path::PathBuf;
 /// each 16 ms and redraws when it returns true.
 pub struct Bridge {
     pub session: Session,
+    /// The names of the actions that the views performed.
+    #[cfg(test)]
+    pub performed: Vec<String>,
 }
 
 impl Bridge {
     pub fn new(path: PathBuf, debug: bool) -> Result<Self> {
-        Ok(Self { session: Session::new(path, debug)? })
+        Ok(Self {
+            session: Session::new(path, debug)?,
+            #[cfg(test)]
+            performed: Vec::new(),
+        })
     }
 
     pub fn pump(&mut self) -> bool {

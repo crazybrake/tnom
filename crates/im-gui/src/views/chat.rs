@@ -1,22 +1,33 @@
 //! The main window when the profile is open: the chat list on the
 //! left, the open chat on the right.
-use super::composer::ComposerView;
+use super::composer::{ComposerView, InvitationPasted};
 use super::feed::Feed;
+use super::info::{status_sheet, InfoPanel};
+use super::new_chat::NewChat;
+use super::perform;
+use super::search::{Closed, SearchBar};
 use super::sidebar::{Selected, Sidebar};
+use super::toast::Toast;
+use super::verify::VerifySheet;
 use crate::bridge::Bridge;
 use gpui::{
-    actions, div, App, AppContext, Context, Entity, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, Styled, Subscription,
-    Window,
+    actions, div, px, App, AppContext, Context, Entity, Hsla,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render,
+    Styled, Subscription, Window,
 };
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::ActiveTheme;
+use im_app::action::Action;
 use im_core::group::GroupKind;
 
-actions!(im_gui, [FocusSearch]);
+actions!(im_gui, [FocusSearch, FindInChat]);
 
 /// The key bindings of the main window.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("cmd-k", FocusSearch, None)]);
+    cx.bind_keys([
+        KeyBinding::new("cmd-k", FocusSearch, None),
+        KeyBinding::new("cmd-f", FindInChat, None),
+    ]);
 }
 
 pub struct ChatScreen {
@@ -24,6 +35,11 @@ pub struct ChatScreen {
     pub(crate) sidebar: Entity<Sidebar>,
     pub(crate) feed: Entity<Feed>,
     pub(crate) composer: Entity<ComposerView>,
+    pub(crate) new_chat: Entity<NewChat>,
+    pub(crate) search: Entity<SearchBar>,
+    pub(crate) info: Entity<InfoPanel>,
+    verify: Entity<VerifySheet>,
+    toast: Entity<Toast>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -38,6 +54,13 @@ impl ChatScreen {
         let feed = cx.new(|cx| Feed::new(bridge.clone(), window, cx));
         let composer =
             cx.new(|cx| ComposerView::new(bridge.clone(), window, cx));
+        let new_chat =
+            cx.new(|cx| NewChat::new(bridge.clone(), window, cx));
+        let search =
+            cx.new(|cx| SearchBar::new(bridge.clone(), window, cx));
+        let info = cx.new(|cx| InfoPanel::new(bridge.clone(), window, cx));
+        let verify = cx.new(|cx| VerifySheet::new(bridge.clone(), cx));
+        let toast = cx.new(|cx| Toast::new(bridge.clone(), cx));
         let subscriptions = vec![
             cx.observe(&bridge, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -47,12 +70,31 @@ impl ChatScreen {
                     this.focus_composer(window, cx)
                 },
             ),
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, _: &InvitationPasted, window, cx| {
+                    this.join_pasted(window, cx)
+                },
+            ),
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, _, _: &Closed, window, cx| {
+                    this.focus_composer(window, cx)
+                },
+            ),
         ];
         let screen = Self {
             bridge,
             sidebar,
             feed,
             composer,
+            new_chat,
+            search,
+            info,
+            verify,
+            toast,
             _subscriptions: subscriptions,
         };
         screen.focus_composer(window, cx);
@@ -71,6 +113,32 @@ impl ChatScreen {
     ) {
         let search = self.sidebar.read(cx).search.clone();
         search.update(cx, |search, cx| search.focus(window, cx));
+    }
+
+    // One join path: a pasted code opens the "Enter a code" sheet.
+    fn join_pasted(&mut self, window: &mut Window, cx: &mut App) {
+        let code = self
+            .composer
+            .update(cx, |composer, _| composer.invitation.take());
+        self.new_chat.update(cx, |new_chat, cx| {
+            new_chat.enter_code(code, window, cx)
+        });
+    }
+
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bridge.read(cx).session.state.active_chat().is_none() {
+            return;
+        }
+        self.search.update(cx, |search, cx| search.show(window, cx));
+    }
+
+    fn online(&self, cx: &App) -> (Hsla, &'static str) {
+        let theme = cx.theme();
+        match self.bridge.read(cx).session.state.online {
+            Some(true) => (theme.success, "online"),
+            Some(false) => (theme.danger, "offline"),
+            None => (theme.warning, "connecting"),
+        }
     }
 
     fn title(&self, cx: &App) -> String {
@@ -96,13 +164,62 @@ impl Render for ChatScreen {
     ) -> impl IntoElement {
         let theme = cx.theme();
         let (background, border) = (theme.background, theme.border);
+        let muted = theme.muted_foreground;
         let title = self.title(cx);
-        div()
+        let (dot, online) = self.online(cx);
+        let open = self.bridge.read(cx).session.state.active_chat();
+        let mut tools = div().flex().items_center().gap_1();
+        if open.is_some() {
+            tools = tools.child(
+                Button::new("info").ghost().label("Info").on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.info
+                            .update(cx, |info, cx| info.toggle(window, cx))
+                    }),
+                ),
+            );
+        }
+        let bridge = self.bridge.clone();
+        tools = tools
+            .child(Button::new("status").ghost().label("Status").on_click(
+                move |_, _, cx| perform(&bridge, Action::Status, cx),
+            ))
+            .child(Button::new("new").primary().label("+ New").on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.new_chat.update(cx, |new_chat, cx| {
+                        new_chat.toggle_menu(cx)
+                    })
+                }),
+            ));
+        let bar = div()
+            .px_4()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .id("online")
+                    .size(px(8.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(dot),
+            )
+            .child(div().text_xs().text_color(muted).child(online))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(tools);
+        let mut screen = div()
+            .relative()
             .size_full()
             .flex()
             .bg(background)
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.focus_search(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
+                this.find(window, cx)
             }))
             .child(self.sidebar.clone())
             .child(
@@ -112,18 +229,18 @@ impl Render for ChatScreen {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .px_4()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(border)
-                            .truncate()
-                            .child(title),
-                    )
+                    .child(bar)
+                    .child(self.search.clone())
                     .child(self.feed.clone())
                     .child(self.composer.clone()),
             )
+            .child(self.info.clone())
+            .child(self.toast.clone())
+            .child(self.verify.clone());
+        if let Some(status) = status_sheet(&self.bridge, cx) {
+            screen = screen.child(status);
+        }
+        screen.child(self.new_chat.clone())
     }
 }
 
@@ -234,8 +351,11 @@ mod tests {
             let composer = screen.composer.read(cx);
             assert_eq!(composer.input.read(cx).value().as_ref(), "");
             assert_eq!(composer.model.text.as_str(), "");
-            let code = composer.invitation.as_ref().map(|c| c.as_str());
-            assert_eq!(code, Some("im1:abcdef"));
+            assert!(composer.invitation.is_none());
+            let new_chat = screen.new_chat.read(cx);
+            assert!(new_chat.joining);
+            let field = new_chat.field.read(cx).value();
+            assert_eq!(field.as_ref(), "im1:abcdef");
         });
     }
 
@@ -278,5 +398,28 @@ mod tests {
             let search = screen.read(cx).sidebar.read(cx).search.clone();
             assert!(search.focus_handle(cx).is_focused(window));
         });
+    }
+
+    #[gpui::test]
+    fn cmd_f_searches_and_esc_closes_the_bar(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        let shared = bridge.clone();
+        let (screen, cx) = cx.add_window_view(|window, cx| {
+            ChatScreen::new(shared, window, cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-f");
+        let open = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| s.search.read(cx).open)
+        };
+        assert!(open(cx));
+        cx.simulate_input("hi");
+        cx.simulate_keystrokes("enter up down escape");
+        cx.run_until_parked();
+        assert!(!open(cx));
+        let performed =
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone());
+        assert_eq!(performed, ["Search hi", "ClosePanel"]);
     }
 }

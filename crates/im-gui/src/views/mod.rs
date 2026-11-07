@@ -3,14 +3,23 @@
 mod chat;
 mod composer;
 mod feed;
+mod info;
+mod new_chat;
 mod onboarding;
 mod root;
+mod search;
 mod sidebar;
+mod toast;
+mod verify;
 pub use chat::bind_keys;
 pub use root::Root;
 
 use crate::bridge::Bridge;
-use gpui::{App, Entity};
+use gpui::{
+    div, px, App, Div, Entity, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Styled,
+};
+use gpui_component::ActiveTheme;
 use im_app::action::Action;
 
 /// Performs an action and redraws each view of the bridge.
@@ -20,6 +29,8 @@ pub(crate) fn perform(
     cx: &mut App,
 ) {
     bridge.update(cx, |bridge, cx| {
+        #[cfg(test)]
+        bridge.performed.push(action_name(&action));
         bridge.session.perform(action);
         cx.notify();
     });
@@ -33,4 +44,70 @@ pub(crate) fn perform_quiet(
     cx: &mut App,
 ) {
     bridge.update(cx, |bridge, _| bridge.session.perform(action));
+}
+
+/// The card of a sheet, with its title.
+pub(crate) fn sheet(title: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .w(px(440.))
+        .max_w_full()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+        .shadow_lg()
+        .child(
+            div()
+                .text_lg()
+                .font_weight(gpui::FontWeight::BOLD)
+                .child(title.to_owned()),
+        )
+}
+
+/// Puts a sheet card on a dimmed layer over the whole window. A click
+/// on the layer does nothing, so that a sheet closes only by a button.
+pub(crate) fn layer(card: Div, cx: &App) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(cx.theme().overlay)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(card)
+}
+
+/// A row of buttons at the end of a sheet.
+pub(crate) fn buttons() -> Div {
+    div().flex().justify_end().gap_2().pt_2()
+}
+
+/// An empty element that takes no place.
+pub(crate) fn nothing() -> impl IntoElement {
+    div().absolute()
+}
+
+#[cfg(test)]
+fn action_name(action: &Action) -> String {
+    match action {
+        Action::Contact => "Contact".into(),
+        Action::Join(code) => format!("Join {}", code.as_str()),
+        Action::ShowVerify(None) => "ShowVerify".into(),
+        Action::ConfirmVerify => "ConfirmVerify".into(),
+        Action::Rename(name) => format!("Rename {name}"),
+        Action::Search(query) => format!("Search {query}"),
+        Action::SearchNext => "SearchNext".into(),
+        Action::SearchPrevious => "SearchPrevious".into(),
+        Action::ClosePanel => "ClosePanel".into(),
+        Action::Status => "Status".into(),
+        Action::DeleteMessage(id) => format!("DeleteMessage {id}"),
+        _ => "other".into(),
+    }
 }

@@ -1,0 +1,123 @@
+//! The verification sheet: the code of the open chat as emoji, words,
+//! or hexadecimal groups, and "They match".
+use super::{buttons, layer, nothing, perform, sheet};
+use crate::bridge::Bridge;
+use crate::model::verify::{verify_rows, VerifyForm};
+use gpui::{
+    div, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{ActiveTheme, Selectable};
+use im_app::action::Action;
+use im_app::state::Panel;
+use im_core::client::Verification;
+
+const FORMS: [(VerifyForm, &str); 3] = [
+    (VerifyForm::Emoji, "Emoji"),
+    (VerifyForm::Words, "Words"),
+    (VerifyForm::Hex, "Code"),
+];
+
+pub struct VerifySheet {
+    bridge: Entity<Bridge>,
+    pub(crate) form: VerifyForm,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl VerifySheet {
+    pub fn new(bridge: Entity<Bridge>, cx: &mut Context<Self>) -> Self {
+        let subscriptions =
+            vec![cx.observe(&bridge, |_, _, cx| cx.notify())];
+        Self {
+            bridge,
+            form: VerifyForm::default(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn show(&mut self, form: VerifyForm, cx: &mut Context<Self>) {
+        self.form = form;
+        cx.notify();
+    }
+}
+
+impl Render for VerifySheet {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let state = &self.bridge.read(cx).session.state;
+        let Panel::Verify { chat, code, .. } = &state.panel else {
+            return nothing().into_any_element();
+        };
+        let chat = state.snapshot.chats.iter().find(|c| c.id == *chat);
+        let label = chat
+            .map(|chat| im_app::text::clean_text(&chat.label))
+            .unwrap_or_default();
+        let changed = chat.is_some_and(|chat| {
+            chat.verification == Verification::KeyChanged
+        });
+        let rows = verify_rows(code, self.form);
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let mut switch = div().flex().gap_1();
+        for (form, name) in FORMS {
+            switch = switch.child(
+                Button::new(name)
+                    .label(name)
+                    .selected(self.form == form)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show(form, cx)
+                    })),
+            );
+        }
+        let big = self.form == VerifyForm::Emoji;
+        let mut grid =
+            div().flex().flex_col().gap_1().items_center().py_2();
+        for row in rows {
+            let line = div().child(row);
+            grid = grid.child(if big { line.text_2xl() } else { line });
+        }
+        let mut card = sheet(&format!("Verify {label}"), cx);
+        if changed {
+            card = card.child(div().text_sm().text_color(danger).child(
+                "The identity of this person changed. Compare the new \
+                 code before you send.",
+            ));
+        }
+        let bridge = self.bridge.clone();
+        let confirm = self.bridge.clone();
+        let card = card
+            .child(div().text_sm().text_color(muted).child(
+                "Compare this code with the code on the other device, \
+                 in person or on a call.",
+            ))
+            .child(switch)
+            .child(grid)
+            .child(
+                buttons()
+                    .child(
+                        Button::new("not-now").label("Cancel").on_click(
+                            move |_, _, cx| {
+                                perform(&bridge, Action::ClosePanel, cx)
+                            },
+                        ),
+                    )
+                    .child(
+                        Button::new("match")
+                            .primary()
+                            .label("They match")
+                            .on_click(move |_, _, cx| {
+                                perform(
+                                    &confirm,
+                                    Action::ConfirmVerify,
+                                    cx,
+                                )
+                            }),
+                    ),
+            );
+        layer(card, cx).into_any_element()
+    }
+}

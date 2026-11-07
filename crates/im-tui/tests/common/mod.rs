@@ -26,6 +26,8 @@ pub fn message(
             .as_secs(),
         delivery,
         sender: None,
+        deleted: false,
+        can_delete: outgoing,
     }
 }
 

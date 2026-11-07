@@ -690,8 +690,28 @@ pub(super) fn receive_group(
                         timestamp,
                         delivery: super::Delivery::PeerReceived,
                         sender: Some(from),
+                        seq: Some(record.seq),
+                        record_token: None,
+                        deleted: false,
                     });
                 }
+                Ok(())
+            }
+            Ok(App::Delete { message_id, chain, .. }) => {
+                let sends =
+                    chat.group_state.as_ref().is_some_and(|group| {
+                        group.rights_of(&from).has(Rights::SEND)
+                    });
+                let checks = chat.problem != Some(Problem::MissedHistory);
+                if let (true, true, Some(claim)) = (sends, checks, &chain)
+                {
+                    super::chain::check_claim(chat, claim, record.seq);
+                }
+                super::delete::receive(
+                    chat,
+                    &message_id,
+                    super::delete::Actor::Member(&from),
+                );
                 Ok(())
             }
             Ok(App::Access { to, sealed, .. }) if to == chat.own => {
@@ -851,6 +871,7 @@ fn merged(
                 payload: Blob::new(payload)?,
                 purpose: Purpose::Welcome,
                 log: Some(reply.clone()),
+                record_hash: None,
             });
         }
     }
@@ -907,6 +928,7 @@ fn queue_access(
             payload: Blob::new(vec![0])?,
             purpose: Purpose::Access { to: member.clone() },
             log: None,
+            record_hash: None,
         });
     }
     Ok(())

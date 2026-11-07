@@ -1,4 +1,5 @@
 mod chain;
+mod delete;
 mod group;
 mod state;
 mod sync;
@@ -135,6 +136,10 @@ pub struct MessageView {
     pub delivery: Delivery,
     /// The local name of the sender of an incoming group text.
     pub sender: Option<String>,
+    /// The text was deleted; `text` is then empty.
+    pub deleted: bool,
+    /// The own client may delete this message.
+    pub can_delete: bool,
 }
 
 #[derive(Clone)]
@@ -564,6 +569,8 @@ impl Client {
                 },
             )?;
             let message = message_id.encode();
+            let record_token = token()?;
+            let record_hash = hash(&record_token);
             state.chats[index].messages.push(History {
                 id: message.clone(),
                 outgoing: true,
@@ -571,6 +578,9 @@ impl Client {
                 timestamp,
                 delivery: Delivery::Queued,
                 sender: None,
+                seq: None,
+                record_token: Some(record_token),
+                deleted: false,
             });
             state.chats[index].draft.clear();
             state.outbox.push(Outgoing {
@@ -578,6 +588,7 @@ impl Client {
                 payload,
                 purpose: Purpose::Text { message: message.clone() },
                 log: None,
+                record_hash: Some(record_hash),
             });
             state.save(conn)?;
             Ok(message)
@@ -757,6 +768,12 @@ impl Client {
                             .sender
                             .as_ref()
                             .map(|member| chat.name_of(member)),
+                        deleted: message.deleted,
+                        can_delete: delete::allowed(
+                            chat,
+                            message,
+                            delete::Actor::Own,
+                        ),
                     })
                     .collect(),
                 draft: chat.draft.clone(),

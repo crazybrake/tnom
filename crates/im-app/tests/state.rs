@@ -18,6 +18,8 @@ fn message(text: &str, outgoing: bool) -> MessageView {
         timestamp: 1000,
         delivery: Delivery::PeerReceived,
         sender: None,
+        deleted: false,
+        can_delete: outgoing,
     }
 }
 

@@ -316,3 +316,38 @@ fn a_rate_limited_message_is_sent_later() -> Result<()> {
     assert_eq!(texts, ["first", "later"]);
     Ok(())
 }
+
+#[test]
+fn a_peer_deletes_an_own_direct_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, bob_chat) = fixture.pair()?;
+    alice.send(alice_chat.clone(), "regret")?;
+    pump(&mut alice, &mut bob)?;
+    let chat = bob.snapshot()?.chats.remove(0);
+    assert_eq!(chat.messages[0].text, "regret");
+    assert!(!chat.messages[0].can_delete);
+    let own = alice.snapshot()?.chats.remove(0).messages.remove(0);
+    alice.delete_message(alice_chat, &own.id)?;
+    pump(&mut alice, &mut bob)?;
+    let message = bob.snapshot()?.chats.remove(0).messages.remove(0);
+    assert!(message.deleted);
+    assert!(message.text.is_empty());
+    let _ = bob_chat;
+    Ok(())
+}
+
+#[test]
+fn a_peer_cannot_delete_the_other_peers_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, bob_chat) = fixture.pair()?;
+    alice.send(alice_chat, "mine")?;
+    pump(&mut alice, &mut bob)?;
+    let message = bob.snapshot()?.chats.remove(0).messages.remove(0);
+    assert!(bob.delete_message(bob_chat.clone(), &message.id).is_err());
+    bob.delete_message_unchecked(bob_chat, &message.id)?;
+    pump(&mut alice, &mut bob)?;
+    let own = alice.snapshot()?.chats.remove(0).messages.remove(0);
+    assert_eq!(own.text, "mine");
+    assert!(!own.deleted);
+    Ok(())
+}

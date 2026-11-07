@@ -798,3 +798,138 @@ fn missed_group_history_makes_the_group_read_only() -> Result<()> {
     assert!(bob.send(ids[1].clone(), "hello").is_err());
     Ok(())
 }
+
+fn message_id(client: &Client, id: &str, text: &str) -> String {
+    view(client, id)
+        .messages
+        .into_iter()
+        .find(|message| message.text == text)
+        .expect("message")
+        .id
+}
+
+fn deleted(client: &Client, id: &str) -> usize {
+    view(client, id).messages.iter().filter(|m| m.deleted).count()
+}
+
+#[test]
+fn the_author_deletes_a_group_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.send(ids[1].clone(), "oops")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(incoming(&alice, &ids[0]), ["oops"]);
+    let message = message_id(&bob, &ids[1], "oops");
+    assert!(view(&bob, &ids[1]).messages[0].can_delete);
+    assert!(!view(&carol, &ids[2]).messages[0].can_delete);
+    bob.delete_message(ids[1].clone(), &message)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    for (client, id) in
+        [(&alice, &ids[0]), (&bob, &ids[1]), (&carol, &ids[2])]
+    {
+        let chat = view(client, id);
+        assert_eq!(deleted(client, id), 1);
+        assert!(chat.messages.iter().all(|m| m.text.is_empty()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_manager_deletes_a_message_of_a_member() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.send(ids[1].clone(), "spam")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let message = message_id(&alice, &ids[0], "spam");
+    assert!(view(&alice, &ids[0]).messages[0].can_delete);
+    alice.delete_message(ids[0].clone(), &message)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(deleted(&bob, &ids[1]), 1);
+    assert_eq!(deleted(&carol, &ids[2]), 1);
+    assert!(incoming(&carol, &ids[2]).iter().all(|t| t.is_empty()));
+    Ok(())
+}
+
+#[test]
+fn a_member_without_delete_cannot_delete_another_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.send(ids[0].clone(), "keep")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let message = message_id(&carol, &ids[2], "keep");
+    let error =
+        carol.delete_message(ids[2].clone(), &message).unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    carol.delete_message_unchecked(ids[2].clone(), &message)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(incoming(&bob, &ids[1]), ["keep"]);
+    assert_eq!(deleted(&alice, &ids[0]), 0);
+    Ok(())
+}
+
+#[test]
+fn an_offline_member_never_gets_a_deleted_message() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.send(ids[1].clone(), "gone")?;
+    bob.sync()?;
+    let message = message_id(&bob, &ids[1], "gone");
+    bob.delete_message(ids[1].clone(), &message)?;
+    bob.sync()?;
+    bob.send(ids[1].clone(), "still here")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let chat = view(&carol, &ids[2]);
+    assert_eq!(incoming(&carol, &ids[2]), ["still here"]);
+    assert_eq!(chat.messages.len(), 1);
+    assert!(!chat.history_differs);
+    Ok(())
+}
+
+#[test]
+fn a_queued_message_is_deleted_without_a_record() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let before = fixture.shared.appends.lock().unwrap().len();
+    bob.send(ids[1].clone(), "never")?;
+    let message = message_id(&bob, &ids[1], "never");
+    bob.delete_message(ids[1].clone(), &message)?;
+    assert!(view(&bob, &ids[1]).messages.is_empty());
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
+    assert!(view(&alice, &ids[0]).messages.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_second_deletion_of_a_deleted_record_does_not_block_the_outbox(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.send(ids[1].clone(), "twice")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let own = message_id(&bob, &ids[1], "twice");
+    let other = message_id(&alice, &ids[0], "twice");
+    bob.delete_message(ids[1].clone(), &own)?;
+    alice.delete_message(ids[0].clone(), &other)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "next")?;
+    bob.send(ids[1].clone(), "next too")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&bob, &ids[1]).last().unwrap(), "next");
+    assert_eq!(incoming(&alice, &ids[0]).last().unwrap(), "next too");
+    assert_eq!(view(&alice, &ids[0]).problem, None);
+    assert_eq!(view(&bob, &ids[1]).problem, None);
+    Ok(())
+}

@@ -68,11 +68,15 @@ impl Client {
                     state.chats[index].log.clone().ok_or_else(invalid)?
                 }
             };
+            if let Purpose::Erase { seq, token } = &next.purpose {
+                self.erase(position, &log.log, *seq, token)?;
+                continue;
+            }
             let result = self.mailbox.request(Operation::Append {
                 log: log.log,
                 write: log.write,
                 record: next.payload.clone(),
-                record_hash: None,
+                record_hash: next.record_hash.clone(),
             });
             let seq = match result {
                 Ok(Reply::Appended { seq }) => Some(seq),
@@ -143,6 +147,7 @@ impl Client {
                         if entry.delivery == Delivery::Queued {
                             entry.delivery = Delivery::ServerAccepted;
                         }
+                        entry.seq = Some(seq);
                     }
                 }
                 state.save(conn)
@@ -520,6 +525,9 @@ fn receive(
                 timestamp,
                 delivery: Delivery::PeerReceived,
                 sender: None,
+                seq: Some(record.seq),
+                record_token: None,
+                deleted: false,
             });
             // A failed receipt must not stop later records.
             let Ok(receipt) = seal(
@@ -536,6 +544,7 @@ fn receive(
                     payload: receipt,
                     purpose: Purpose::Receipt,
                     log: None,
+                    record_hash: None,
                 });
             }
         }
@@ -548,6 +557,13 @@ fn receive(
             {
                 message.delivery = Delivery::PeerReceived;
             }
+        }
+        Ok(App::Delete { message_id, .. }) => {
+            super::delete::receive(
+                chat,
+                &message_id,
+                super::delete::Actor::Peer,
+            );
         }
         Ok(App::Access { .. }) | Err(_) => {}
     }

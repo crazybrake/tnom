@@ -123,6 +123,15 @@ pub(super) struct History {
     /// The group member that sent an incoming text.
     #[serde(default)]
     pub sender: Option<MemberId>,
+    /// The log number, once it is known.
+    #[serde(default)]
+    pub seq: Option<u64>,
+    /// With this token the author deletes its own record on the server.
+    #[serde(default)]
+    pub record_token: Option<Token>,
+    /// The text was deleted and erased.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -204,6 +213,13 @@ pub(super) enum Purpose {
     Access {
         to: MemberId,
     },
+    /// A deletion record.
+    Delete,
+    /// Removes one record on the server; it appends nothing.
+    Erase {
+        seq: u64,
+        token: Token,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -215,6 +231,9 @@ pub(super) struct Outgoing {
     /// Another log, such as the reply log of a joiner.
     #[serde(default)]
     pub log: Option<LogRef>,
+    /// The hash of the record token of an own text.
+    #[serde(default)]
+    pub record_hash: Option<im_wire::Hash>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -232,6 +251,13 @@ pub(super) enum App {
     Receipt {
         version: u16,
         acknowledged: Token,
+    },
+    /// Deletes one message for all members.
+    Delete {
+        version: u16,
+        message_id: Token,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chain: Option<ChainPoint>,
     },
     /// Tokens sealed to one group member.
     Access {

@@ -20,13 +20,17 @@ the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. groups have up to
 1000 members with the roles owner, admin, member, and reader, one-time
-codes and links with optional approval, removal, leaving, and local
-member names. macOS and Linux each pass 429 Rust tests and 137 real
-terminal-process checks (140 with `--probe-burst`). the proof covers
-complete 32768-byte raw and paced messages, verification, restart,
-recovery, and a group of four people. each chat has its own identity
-and its own log on the server. message deletion, own names, and titles
-are the next step. this PoC is not ready for production use.
+codes and links with optional approval, removal, leaving, local member
+names, own names, aliases, and titles. the author or a member with
+`delete` deletes a message for all, and the server removes its
+ciphertext. members keep a hash chain over the group log and see when the
+server shows them a different or incomplete history. Up recalls sent
+input. macOS passes 497 Rust tests and Linux 496; both pass 156 real
+terminal-process checks (159 with `--probe-burst`). the
+proof covers complete 32768-byte raw and paced messages, verification,
+restart, recovery, and a group of four people with titles, names,
+aliases, and deletion. each chat has its own identity and its own log on
+the server. this PoC is not ready for production use.
 
 ## components and dependencies
 
@@ -240,10 +244,17 @@ the owner role to another member before it leaves.
 | `/role MEMBER ROLE` | change a role: owner, admin, member, reader |
 | `/rights +RIGHT -RIGHT` | change the rights of the admin role |
 | `/remove MEMBER` | remove a member |
+| `/title NAME` | set the group title for all members |
+| `/name [NAME]` | set or remove your own name in this group |
+| `/alias MEMBER [NAME]` | set or remove a local alias for a member |
 | `/leave` | leave this group |
 
 group commands show only in a group, and only when your role has the
-right.
+right. `MEMBER` is an alias or a local name, or a unique prefix of one.
+an own name never selects a member, because anyone can choose any own
+name; it shows only as a grey hint after the name, with `!` when two
+members use the same one. the same own name in two of your groups links
+them for people in both, and the client warns about it.
 
 a command must start the composer. an unknown command is not sent as a
 message. `//text` sends text that starts with `/`. a text with line breaks
@@ -263,7 +274,9 @@ command still runs. press Esc to close the search before you send text.
 | Enter | send |
 | Shift-Enter, Alt-Enter, Ctrl-J | new line |
 | Tab | complete a command |
-| Up, Down | move the cursor in a multi-line composer |
+| Up, Down | move in a multi-line composer, then walk sent input |
+| Alt-Up | select messages; Up past the oldest input also does it |
+| Up, Down, Delete, Esc | in a selection: move, delete (press twice), end |
 | Page Up, Page Down | scroll the message view |
 | Ctrl-O | select a chat, with a name filter |
 | Ctrl-F | search; Enter or Down: next match; Up: previous match |
@@ -274,6 +287,9 @@ command still runs. press Esc to close the search before you send text.
 
 many terminals cannot send Shift-Enter as a separate key. `im
 --check-terminal` shows what your terminal supports. Ctrl-J always works.
+the Linux text console and some macOS terminals do not send Alt-Up; there,
+Up past the oldest sent input starts the selection. sent input stays in
+memory only, for each chat, and never holds an invitation code.
 
 in the invitation panel, `y` copies the code with `pbcopy`, `wl-copy`,
 `xclip`, or `xsel`. over SSH, or with no such program, it asks the terminal

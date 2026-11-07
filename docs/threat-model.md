@@ -96,8 +96,13 @@ and sender authenticity in that case.
 - control: authenticated message IDs, durable deduplication, and staged
   epoch checks. the server keeps no epoch rule: each member takes the
   first valid commit of an epoch in log order and refuses a commit that
-  breaks a rule. a server that shows different logs to different members
-  can still split a group; members do not yet detect this.
+  breaks a rule. members keep a hash chain over the log and compare chain
+  points in group texts, so a server that hides, adds, or changes a
+  record for some members gives them "group history differs between
+  members". the server can still refuse to deliver or delay; members see
+  it but cannot force delivery.
+- limits: a claim older than the last 1024 chain points is not checked,
+  and a member with missed history cannot check claims at all.
 - evidence in the first chat: `replayed_setup_is_idempotent` and
   `replayed_message_is_displayed_once` across client restart.
 - later group evidence: missing-commit catch-up and authenticated fork
@@ -263,6 +268,18 @@ pages do not by themselves detect restoration of an older valid profile.
 there is no trusted monotonic storage or complete backup-restore guarantee
 in the current PoC. do not describe ordinary crash recovery as protection
 against hostile rollback of a valid whole-profile snapshot.
+
+deletion cannot remove text that a person already read, and a changed
+client can ignore a deletion. the server removes the ciphertext, but an
+old copy can stay when a retried append stored a text twice, or when the
+manage token changed before the removal. erased text can stay in free
+pages of the database until SQLite reuses them.
+
+an own name is chosen by its owner, so it never selects a member and
+shows only as a hint. the same own name in two groups links the groups
+for members of both; the client warns about it. any member with send
+can make rename commits; each must change the name, and the rate limit
+of the log applies.
 
 compromised unlocked endpoints, malicious terminal hosts, and substituted
 build tools are outside the protection of this design. list these limits

@@ -82,16 +82,22 @@ application tables, all inside the encrypted database, represent:
   waiting join requests, a read cursor for each join box, a pending
   commit with its log number and follow-up records, the join boxes to
   close, a saved token rotation, and whether it holds the write token.
-- local names of group members and the members whose codes the person
-  compared. these never leave the device.
+- local names and aliases of group members, and the members whose codes
+  the person compared. these never leave the device.
+- the own names from the group leaves, the hash chain of the group log
+  with its last 1024 points, and flags for a changed history and a
+  missed history.
 - signers: the private key of each chat in the encrypted MLS key storage.
 - verification: exact local and remote key snapshots, code format
   version, local comparison result, and time.
 - history and drafts: authenticated message ID, group, peer, text,
-  direction, timestamp, delivery state, and the sender of a group text;
-  drafts are encrypted here.
-- outbox: the chat ID, the sealed record, its purpose, and another log
-  for a welcome to a joiner.
+  direction, timestamp, delivery state, the sender of a group text, the
+  log number, the record token of an own text, and a deletion flag. a
+  deletion erases the text; drafts are encrypted here.
+- outbox: the chat ID, the sealed record, its purpose, another log for a
+  welcome to a joiner, the record token hash of a text, and whether an
+  append went out. a server removal is an outbox item too.
+- input history of the terminal client stays in memory only.
 
 use a unique authenticated message ID within each group for visible
 history. a duplicate envelope must not create another record or repeat
@@ -103,7 +109,8 @@ authenticated identity.
 the encrypted server store contains its TLS private key and certificate,
 the enrollment hash, logs with the hashes of their read, write, and
 manage tokens, the next number and the last append time of each log,
-records with their time, join boxes with the hash of their write token,
+records with their time, the hash of their record token, and the digest
+of a deleted record, join boxes with the hash of their write token,
 and join requests. the server keeps no epochs.
 
 token checks happen before each change. a failed check does not show if

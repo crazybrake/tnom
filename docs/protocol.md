@@ -2,10 +2,12 @@
 
 ## status
 
-version 2. it replaces the first-chat queues and grants with one log for
-each chat and one identity for each chat. see
+version 3. version 2 replaced the first-chat queues and grants with one
+log for each chat and one identity for each chat. version 3 adds record
+deletion, record digests, and the hash chain of a group log. see
 [ADR 0004](adr/0004-identity-and-log-for-each-chat.md). there is no
-compatibility with version 1, its profiles, or its codes. groups use the
+compatibility with versions 1 and 2, their profiles, their codes, or
+their groups. groups use the
 same log and add roles, rights, and invitations; see
 [groups](#groups).
 
@@ -18,7 +20,7 @@ from the operating system random source.
 each service frame is a four-byte length followed by one UTF-8 JSON
 object. the length excludes its own four bytes. reject zero-length frames
 and lengths above 262144 bytes before reading or allocating the body.
-requests and responses have `version: 2`. the server refuses any other
+requests and responses have `version: 3`. the server refuses any other
 version with `invalid`.
 
 use strict schemas: reject unknown fields, duplicate fields, wrong types,
@@ -56,8 +58,17 @@ box IDs and all tokens are random 32-byte values.
 | `fetch_joins` | manage token of the box log | open requests |
 | `close_join_box` | manage token of the box log | `done` |
 | `rotate_tokens` | manage token | `done` |
+| `delete_record` | manage token or record token | `done` |
 
 - `create_log` takes the three token hashes.
+- `append` can carry `record_hash`, the hash of a random record token.
+  with that token, the author can later delete the record.
+- each fetched record has `seq`, `stored_at`, `payload`, and `digest`,
+  the SHA-256 of the payload. a deleted record keeps its number and
+  digest and has `payload: null`, so that the log has no holes.
+- `delete_record` takes `log`, `seq`, and `token`. a record that is
+  already deleted or gone by retention gets `done`, so that a retry
+  never blocks a client. a wrong token gets `unauthorized`.
 - the server knows no epochs. each record is opaque, and the log order is
   the order of the appends. members, not the server, decide which commit
   counts; see [commit order](#commit-order).
@@ -233,9 +244,10 @@ approval, each manager sees the requests, and any one approves. a used
 up, revoked, or expired invitation closes its join box, and a joiner gets
 "This invitation is used up or expired".
 
-the welcome goes to the reply log of the joiner as `IMW1`, the log number
-of the add commit (8 bytes), and the MLS welcome. the joiner reads the
-group log from that number.
+the welcome goes to the reply log of the joiner as `IMW2`, the log number
+of the add commit (8 bytes), the chain hash at that number (32 bytes),
+and the MLS welcome. the joiner reads the group log from that number and
+starts its hash chain there.
 
 ### access records
 
@@ -278,6 +290,54 @@ entry stays until a manager removes it.
 a text counts only from a member with send. group texts get no receipts.
 each client keeps four past epochs, so a text sealed just before a commit
 still opens.
+
+### message deletion
+
+`delete` is an application record with `version: 1`, the 32-byte
+`message_id` of the text, and a chain point. a client accepts it from the
+author of the message, or from a group member with `delete`. in a direct
+chat each peer deletes only its own messages. the client erases the text
+in its vault and shows "message deleted". the author then removes the
+record on the server with its record token; a manager uses the manage
+token.
+
+a text that never left the outbox goes without a record. after an append
+that got no reply, the deletion record still goes out, because the
+server can have the text.
+
+### hash chain and history checks
+
+each group member keeps a chain over the log:
+`h(n) = SHA-256(h(n-1) || n || digest(n))`, with `n` as 8 big-endian
+bytes and `h(0)` as 32 zero bytes. every record counts: own, deleted, or
+unreadable. a record whose payload does not match its digest counts as a
+changed history.
+
+each group text and each deletion carries `chain`, the last chain point
+that its author saw (`seq` and `hash`). a receiver compares it with its
+own chain at that number. a difference, or a claim at or after the
+number of the record itself, shows "group history differs between
+members" until the person joins again. a client keeps the last 1024
+points; it does not check an older claim. only claims from members with
+send count. commits carry no chain point: a server that shows different
+commits makes the MLS states differ, so members cannot read each other.
+
+when the oldest record on the server is newer than the cursor of a
+member, the member missed records. its chain has a hole, so the group
+becomes read-only for it with "missed group history; join again". it
+sends no text, commit, add, rename, or claim from then on.
+
+### own names
+
+the leaf extension `im.member.v1` (type `0xF0A3`) holds JSON with
+`version: 1` and `name`. a name has 1 to 32 bytes and follows the
+character rules of a title. an update commit with
+`force_self_update` changes it and needs no right, but it must change
+the raw bytes of the extension, so that an empty commit cannot win an
+epoch. a name that breaks the rules shows as no name, and the commit
+still counts for all members. the update keeps the signature key and the
+credential of the leaf. other members show an own name only as a hint
+after the alias or the local name.
 
 ## links and references
 

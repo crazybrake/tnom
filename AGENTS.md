@@ -31,6 +31,7 @@ do not read whole directories. read only the lines that the task needs.
 | group MLS: commits, leave | `crates/im-core/src/chat_crypto/group.rs` |
 | client API | `crates/im-core/src/client.rs`, `client/{state,sync}.rs` |
 | client groups, invitations | `crates/im-core/src/client/group.rs` |
+| deletion, names, chain | `im-core/src/client/{delete,names,chain}.rs` |
 | chat identity, contact codes | `crates/im-core/src/group/` |
 | group state, rules | `crates/im-core/src/group/{extension,rules}.rs` |
 | wire types and frames | `crates/im-wire/src/lib.rs` |
@@ -40,6 +41,7 @@ do not read whole directories. read only the lines that the task needs.
 | terminal view | `crates/im-tui/src/view/` |
 | keys and event loop | `crates/im-tui/src/{keys,app}.rs` |
 | composer | `crates/im-tui/src/composer.rs` |
+| input history | `crates/im-tui/src/history.rs` |
 | commands and state | `crates/im-app/src/{commands,state}.rs` |
 | worker thread | `crates/im-app/src/worker.rs` |
 | options and logs | `crates/im-cli/src/` |

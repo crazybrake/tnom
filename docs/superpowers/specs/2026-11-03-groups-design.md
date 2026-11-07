@@ -68,6 +68,20 @@ phase 2 changed these parts of this design:
   token only from the log it can no longer read.
 - `DeleteRecord` and record tokens stay in phase 3.
 
+phase 3 changed these parts of this design:
+
+- a deleted record keeps its number and digest on the server, so that
+  the log and the hash chain have no holes.
+- only group texts and deletions carry a chain point; commits carry
+  none, because different commits already split the MLS states.
+- message IDs are 32 bytes, not 16.
+- in a direct chat, each peer deletes only its own messages.
+- `/name` and `/alias` work only in groups. a reader cannot set an own
+  name, because it has no write token for the commit.
+- message selection starts with Alt-Up, not with Up, because Up recalls
+  sent input. Up past the oldest sent input also starts it, for
+  terminals that do not send Alt-Up.
+
 ## model
 
 ### group

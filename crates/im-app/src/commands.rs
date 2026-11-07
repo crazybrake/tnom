@@ -1,5 +1,6 @@
 use crate::action::Action;
 use im_core::group::{Rights, Role};
+use im_core::server_code::is_server_code;
 use zeroize::Zeroizing;
 
 const LINK_USES: u32 = 50;
@@ -141,11 +142,33 @@ fn join_rest(input: &str) -> Option<&str> {
     (name.eq_ignore_ascii_case(JOIN) && ends).then_some(rest)
 }
 
-/// True for text that holds an invitation code, on any number of lines.
-/// Such text is never stored as a draft and never sent as a message.
-pub fn is_secret_text(input: &str) -> bool {
-    join_rest(input).is_some()
+const SERVER_CODE_REFUSED: &str =
+    "This is a server code; use it in the setup form or in /enroll";
+
+/// The kind of secret that a text holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretKind {
+    Invitation,
+    ServerCode,
+}
+
+/// The kind of secret in a text that holds an invitation code or a
+/// server code, on any number of lines. Such text is never stored as a
+/// draft and never sent as a message.
+pub fn secret_kind(input: &str) -> Option<SecretKind> {
+    if is_server_code(input) {
+        Some(SecretKind::ServerCode)
+    } else if join_rest(input).is_some()
         || without_frame(input).starts_with(CODE_PREFIX)
+    {
+        Some(SecretKind::Invitation)
+    } else {
+        None
+    }
+}
+
+pub fn is_secret_text(input: &str) -> bool {
+    secret_kind(input).is_some()
 }
 
 // A code copied from a panel can hold line breaks and box characters.
@@ -169,6 +192,9 @@ pub enum Parsed {
     Run(Action),
     Unknown(String),
     Usage(&'static CommandSpec),
+    /// A text that is never a message or a command; the reason is for
+    /// the user.
+    Refused(&'static str),
 }
 
 fn find(name: &str) -> Option<&'static CommandSpec> {
@@ -311,6 +337,9 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
 pub fn parse(input: &str) -> Parsed {
     if input.trim().is_empty() {
         return Parsed::Empty;
+    }
+    if is_server_code(input) {
+        return Parsed::Refused(SERVER_CODE_REFUSED);
     }
     if let Some(rest) = join_rest(input) {
         return parse_join(rest);

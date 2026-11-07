@@ -3,7 +3,11 @@ use im_app::commands::{
     help_lines, help_lines_for, parse, suggestions, Parsed, Place,
     REGISTRY,
 };
+use im_app::commands::{is_secret_text, secret_kind, SecretKind};
+use im_core::client::ConnectionInfo;
 use im_core::group::{Rights, Role};
+use im_core::server_code::ServerCode;
+use im_wire::Fixed;
 
 fn names(input: &str, chat: bool, debug: bool) -> Vec<&'static str> {
     let place = Place { chat, group: false, rights: Rights(0), debug };
@@ -356,4 +360,37 @@ fn title_is_hidden_without_edit() {
     assert!(in_group("/ti", Rights::EDIT).contains(&"title"));
     assert!(in_group("/na", 0).contains(&"name"));
     assert!(in_group("/al", 0).contains(&"alias"));
+}
+
+#[test]
+fn a_server_code_is_never_a_message() {
+    let code = ServerCode {
+        connection: ConnectionInfo {
+            endpoint: "chat.example:7443".into(),
+            pin: Fixed([1; 32]),
+        },
+        enrollment: Fixed([3; 32]),
+    };
+    let text = code.encode();
+    let text = text.as_str();
+    let (a, b) = text.split_at(20);
+    let forms = [
+        text.to_owned(),
+        format!(" {text}\n"),
+        format!("│ {a} │\n│ {b} │"),
+    ];
+    for input in &forms {
+        let Parsed::Refused(reason) = parse(input) else {
+            panic!("{input} was not refused");
+        };
+        assert_eq!(
+            reason,
+            "This is a server code; use it in the setup form or in /enroll"
+        );
+        assert!(is_secret_text(input));
+        assert_eq!(secret_kind(input), Some(SecretKind::ServerCode));
+    }
+    assert_eq!(secret_kind("see im1:abc"), None);
+    assert_eq!(secret_kind("/join x"), Some(SecretKind::Invitation));
+    assert_eq!(secret_kind("im1:abc"), Some(SecretKind::Invitation));
 }

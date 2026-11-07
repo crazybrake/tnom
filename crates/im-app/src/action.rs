@@ -1,6 +1,7 @@
 use crate::worker::SetupInput;
 use im_core::client::ChatId;
 use im_core::group::Role;
+use im_core::server_code::ServerCode;
 use im_wire::Token;
 use zeroize::Zeroizing;
 
@@ -62,4 +63,6 @@ pub enum Action {
     /// Opens a hidden input for a new enrollment secret.
     ShowEnroll,
     Enroll(Token),
+    /// A server code in `/enroll`: it enrolls only on its own server.
+    EnrollCode(ServerCode),
 }

@@ -1,11 +1,13 @@
 use im_app::action::Action;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
 use im_app::worker::{Command, Event, UnlockFailure};
+use im_core::client::ConnectionInfo;
 use im_core::client::{
     ChatView, Delivery, MemberView, MessageView, Setup, Snapshot,
     Verification,
 };
 use im_core::group::{GroupKind, MemberId, Rights, Role};
+use im_core::server_code::ServerCode;
 use im_wire::Fixed;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -825,5 +827,36 @@ fn delete_message_needs_the_right_for_another_message() {
     assert!(matches!(
         commands.as_slice(),
         [Command::DeleteMessage(chat, id)] if chat == "g" && id == "mine"
+    ));
+}
+
+fn server_code(endpoint: &str) -> ServerCode {
+    ServerCode {
+        connection: ConnectionInfo {
+            endpoint: endpoint.into(),
+            pin: Fixed([1; 32]),
+        },
+        enrollment: Fixed([3; 32]),
+    }
+}
+
+#[test]
+fn a_server_code_for_another_server_is_refused() {
+    let mut state = open(vec![]);
+    let commands =
+        state.dispatch(Action::EnrollCode(server_code("other.example:1")));
+    assert!(commands.is_empty());
+    assert!(errored(&state));
+    assert_eq!(notice(&state), "This server code is for another server");
+}
+
+#[test]
+fn a_server_code_for_this_server_enrolls() {
+    let mut state = open(vec![]);
+    let commands =
+        state.dispatch(Action::EnrollCode(server_code("127.0.0.1:7443")));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Enroll(token)] if *token == Fixed([3; 32])
     ));
 }

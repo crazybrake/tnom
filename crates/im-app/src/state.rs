@@ -768,6 +768,15 @@ impl AppState {
                 return vec![Command::DeleteMessage(chat, id)];
             }
             Action::ShowEnroll => self.panel = Panel::Enroll,
+            Action::EnrollCode(code) => {
+                if code.connection.endpoint != self.snapshot.server {
+                    self.fail("This server code is for another server");
+                    return Vec::new();
+                }
+                self.panel = Panel::None;
+                self.action_pending = true;
+                return vec![Command::Enroll(code.enrollment)];
+            }
             Action::Enroll(token) => {
                 self.panel = Panel::None;
                 self.action_pending = true;

@@ -193,7 +193,10 @@ restart.
 with no options, `im` uses the profile `~/.local/share/im/default`, or
 `$XDG_DATA_HOME/im/default` when that variable is set. missing parent
 directories get mode 0700. the first start opens a form that asks for a
-password, the endpoint, the TLS pin, and the enrollment value.
+password, and then the server code from `imd`. paste the `ims1:` code
+at the prompt `Server code, or endpoint host:port`; the field is hidden
+while it holds a code. to type the values by hand, enter the endpoint,
+the TLS pin, and the enrollment value instead.
 
 use `-p NAME` for another profile, such as a second client on one machine.
 a value with `/` is a path. the name stays visible on disk, so do not use a
@@ -240,7 +243,7 @@ the owner role to another member before it leaves.
 | `/rename NAME` | set the local chat name |
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, and version |
-| `/enroll` | enter a new enrollment secret in a hidden field |
+| `/enroll` | enter a new enrollment secret or a server code in a hidden field |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
 | `/group NAME` | create a group |
@@ -270,7 +273,10 @@ that starts with `/` is a message, so that a paste cannot run a command.
 `/join` is the exception: it accepts a code with line breaks and box
 characters, because a copied code can have them and must never become a
 message. for the same reason, a text that starts with `im1:` is refused
-with a hint, and it is not stored as a draft.
+with a hint, and it is not stored as a draft. a server code (`ims1:`) is
+refused in the same way, also with line breaks and box characters: use
+it in the first-start form or in `/enroll`. `/enroll` accepts a server
+code only for the server of the profile.
 
 while a search is open, Enter, Down, and Up move between matches, and a
 command still runs. press Esc to close the search before you send text.

@@ -479,7 +479,7 @@ class Proof:
         self.masked(actor, "Password:", self.passwords[name])
         if setup:
             self.masked(actor, "Confirm password:", self.passwords[name])
-            self.wait(name + "_endpoint", lambda: "Endpoint:"
+            self.wait(name + "_endpoint", lambda: "endpoint host:port"
                       in actor.text())
             self.send(actor, self.endpoint + "\r")
             self.wait(name + "_pin", lambda: "TLS pin:" in actor.text())

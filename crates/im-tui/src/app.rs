@@ -257,6 +257,11 @@ impl App {
                     true,
                 );
             }
+            Parsed::Refused(reason) => {
+                self.ui.composer.clear();
+                self.composer_changed();
+                self.notice(reason.to_owned(), true);
+            }
             Parsed::Usage(spec) => {
                 self.notice(format!("Usage: {}", usage(spec)), true);
             }

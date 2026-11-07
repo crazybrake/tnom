@@ -1,0 +1,129 @@
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("im-gui needs macOS");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    mac::run().exit();
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use clap::{Command, CommandFactory, Parser};
+    use gpui::{
+        actions, App, AppContext, Bounds, KeyBinding, WindowBounds,
+        WindowOptions, px, size,
+    };
+    use im_cli::{
+        init_logs, parse_args, print_meta, CommonArgs, Exit, VERSION,
+    };
+    use im_core::paths::{client_profile, ensure_parent, Env, ProfileError};
+    use im_core::{brand, vault::harden_process};
+    use im_gui::{bridge::Bridge, views::Root};
+    use std::ffi::OsString;
+    use std::io::IsTerminal;
+
+    actions!(im_gui, [Quit]);
+
+    /// Private messenger graphical client
+    #[derive(Parser, Debug)]
+    #[command(name = "im-gui", version = VERSION)]
+    struct Cli {
+        /// Profile name or path
+        #[arg(
+            short,
+            long,
+            env = brand::PROFILE_ENV,
+            value_name = "NAME-OR-PATH",
+            hide_env_values = true
+        )]
+        profile: Option<OsString>,
+        /// Enable debug mode
+        #[arg(long)]
+        debug: bool,
+        #[command(flatten)]
+        common: CommonArgs,
+    }
+
+    fn command() -> Command {
+        Cli::command()
+    }
+
+    pub fn run() -> Exit {
+        let env = Env::current();
+        let cli: Cli = parse_args(command());
+        if print_meta(&cli.common, command()) {
+            return Exit::Ok;
+        }
+        let profile = match client_profile(cli.profile.as_deref(), &env) {
+            Ok(profile) => profile,
+            Err(ProfileError::MissingHome) => {
+                eprintln!("HOME is not set; set HOME or use --profile PATH");
+                return Exit::Config;
+            }
+            Err(ProfileError::BadName) => {
+                eprintln!("Invalid profile name");
+                return Exit::Usage;
+            }
+        };
+        let stderr_free = !std::io::stderr().is_terminal();
+        let _logs = match init_logs(&cli.common, brand::LOG_ENV, stderr_free)
+        {
+            Ok(guard) => guard,
+            Err(exit) => {
+                eprintln!("The log file could not open");
+                return exit;
+            }
+        };
+        if harden_process().is_err() {
+            eprintln!("Process protection could not start");
+            return Exit::Internal;
+        }
+        if ensure_parent(&profile).is_err() {
+            eprintln!("The profile directory could not be created");
+            return Exit::NoPermission;
+        }
+        let bridge = match Bridge::new(profile, cli.debug) {
+            Ok(bridge) => bridge,
+            Err(_) => {
+                eprintln!("Client failed; check the profile");
+                return Exit::Internal;
+            }
+        };
+        start(bridge);
+        Exit::Ok
+    }
+
+    fn start(bridge: Bridge) {
+        let app = gpui_platform::application();
+        app.on_reopen(|_cx| {});
+        app.run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+            // closing the last window does not quit the app
+            let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("im".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut bridge = Some(bridge);
+            let opened = cx.open_window(options, move |window, cx| {
+                let bridge = bridge.take().expect("window opens once");
+                let root = cx.new(|cx| Root::new(bridge, window, cx));
+                cx.new(|cx| gpui_component::Root::new(root, window, cx))
+            });
+            if opened.is_err() {
+                eprintln!("The window could not open");
+                cx.quit();
+            }
+            cx.activate(true);
+        });
+    }
+}

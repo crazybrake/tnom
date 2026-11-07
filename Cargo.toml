@@ -7,6 +7,7 @@ members = [
     "crates/im-net",
     "crates/im-server",
     "crates/im-tui",
+    "crates/im-gui",
     "crates/im-evidence",
 ]
 resolver = "2"

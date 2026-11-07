@@ -169,18 +169,47 @@ fn code_endpoint(
     Ok(endpoint.to_owned())
 }
 
+/// Width of the empty border around a QR code, in modules.
+const QR_QUIET: usize = 4;
+
 /// The code line, an empty line, and the same code as a QR code.
+///
+/// The text is built in one buffer with its final capacity, and the QR
+/// code is drawn here with half blocks (as the `Dense1x2` renderer of
+/// the `qrcode` crate does). A growing `String` would leave freed copies
+/// of the server code in memory that `Zeroizing` cannot wipe.
 fn server_code_text(code: &ServerCode) -> Zeroizing<String> {
+    const LABEL: &str = "Server code: ";
     let encoded = code.encode();
-    let mut text = Zeroizing::new(String::new());
-    text.push_str("Server code: ");
+    let qr = qrcode::QrCode::new(encoded.as_bytes()).ok();
+    let side = qr.as_ref().map_or(0, |qr| qr.width() + 2 * QR_QUIET);
+    // each half block is at most 3 bytes in UTF-8
+    let capacity = LABEL.len()
+        + encoded.len()
+        + 2
+        + side.div_ceil(2) * (side * 3 + 1);
+    let mut text = Zeroizing::new(String::with_capacity(capacity));
+    text.push_str(LABEL);
     text.push_str(&encoded);
     text.push_str("\n\n");
-    if let Ok(qr) = qrcode::QrCode::new(encoded.as_bytes()) {
-        let image = Zeroizing::new(
-            qr.render::<qrcode::render::unicode::Dense1x2>().build(),
-        );
-        text.push_str(&image);
+    let Some(qr) = qr else { return text };
+    let dark = |x: usize, y: usize| {
+        let inside = |v: usize| (QR_QUIET..side - QR_QUIET).contains(&v);
+        inside(x)
+            && inside(y)
+            && qr[(x - QR_QUIET, y - QR_QUIET)] == qrcode::Color::Dark
+    };
+    for y in (0..side).step_by(2) {
+        for x in 0..side {
+            text.push(
+                match (dark(x, y), y + 1 < side && dark(x, y + 1)) {
+                    (false, false) => ' ',
+                    (false, true) => '\u{2584}',
+                    (true, false) => '\u{2580}',
+                    (true, true) => '\u{2588}',
+                },
+            );
+        }
         text.push('\n');
     }
     text

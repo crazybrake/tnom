@@ -367,7 +367,8 @@ notes for the table:
 - crate pair: `gpui-component` 0.6.6 to 0.9.0 depend on `gpui-pre`, not
   on `gpui`. only `gpui-component` 0.5.0 and older use `gpui 0.2.2`. the
   decision is `gpui-pre =0.3.11`, `gpui-component =0.9.0`, and
-  `gpui-pre-platform =0.3.11`.
+  `gpui-pre-platform =0.3.11`
+  (with feature `font-kit`).
 - build: the Metal Toolchain comes with
   `xcodebuild -downloadComponent MetalToolchain`.
 - 10000 rows: the window has a virtual list of 10000 rows of 1 to 5
@@ -394,8 +395,12 @@ the GPUI names that compiled. the dependency lines are:
 ```toml
 gpui = { package = "gpui-pre", version = "=0.3.11" }
 gpui-component = "=0.9.0"
-gpui-pre-platform = "=0.3.11"
+gpui-pre-platform = { version = "=0.3.11", features = ["font-kit"] }
 ```
+
+the feature `font-kit` is required. without it GPUI uses a text system
+that has no fonts, draws no text, and only writes a `log` warning. im-gui
+checks the font list at start and quits when it is empty.
 
 with `gpui-pre` renamed to `gpui`, the code imports `gpui::*`. the
 platform crate is used as `gpui_platform::application()`.

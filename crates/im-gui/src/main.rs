@@ -49,8 +49,39 @@ mod mac {
         /// Enable debug mode
         #[arg(long)]
         debug: bool,
+        /// Print the number of fonts and exit
+        #[arg(long, hide = true)]
+        check_fonts: bool,
         #[command(flatten)]
         common: CommonArgs,
+    }
+
+    const NO_FONTS: &str =
+        "im-gui cannot find any font; it was built without font support";
+
+    /// Returns the font count, or an error text when there is no font.
+    /// Without the `font-kit` feature GPUI draws no text at all.
+    fn font_count(cx: &App) -> Result<usize, &'static str> {
+        match cx.text_system().all_font_names().len() {
+            0 => Err(NO_FONTS),
+            count => Ok(count),
+        }
+    }
+
+    // runs the real macOS text system, without a window.
+    fn check_fonts() -> Exit {
+        let app = gpui_platform::headless();
+        app.run(|cx: &mut App| match font_count(cx) {
+            Ok(count) => {
+                println!("fonts: {count}");
+                cx.quit();
+            }
+            Err(text) => {
+                eprintln!("{text}");
+                std::process::exit(Exit::Internal as i32);
+            }
+        });
+        Exit::Ok
     }
 
     fn command() -> Command {
@@ -62,6 +93,9 @@ mod mac {
         let cli: Cli = parse_args(command());
         if print_meta(&cli.common, command()) {
             return Exit::Ok;
+        }
+        if cli.check_fonts {
+            return check_fonts();
         }
         let profile = match client_profile(cli.profile.as_deref(), &env) {
             Ok(profile) => profile,
@@ -85,6 +119,8 @@ mod mac {
                     return exit;
                 }
             };
+        // GPUI writes its warnings with the log crate
+        let _ = tracing_log::LogTracer::init();
         if harden_process().is_err() {
             eprintln!("Process protection could not start");
             return Exit::Internal;
@@ -141,6 +177,11 @@ mod mac {
             }
         });
         app.run(move |cx: &mut App| {
+            if let Err(text) = font_count(cx) {
+                eprintln!("{text}");
+                tracing::error!("{text}");
+                std::process::exit(Exit::Internal as i32);
+            }
             gpui_component::init(cx);
             im_gui::views::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());

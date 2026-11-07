@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::{fmt::MakeWriter, EnvFilter};
 
-const OWN_MODULES: [&str; 8] = [
+const OWN_MODULES: [&str; 10] = [
+    "gpui_macos",
     "im",
     "imd",
     "im_app",
     "im_core",
+    "im_gui",
     "im_net",
     "im_server",
     "im_tui",

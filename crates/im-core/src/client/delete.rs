@@ -3,7 +3,7 @@
 
 use super::group::GroupProblem;
 use super::state::*;
-use super::{ChatId, Client, Delivery};
+use super::{ChatId, Client};
 use crate::group::{GroupKind, MemberId, Rights};
 use crate::mailbox::ServiceError;
 use anyhow::{anyhow, ensure, Result};
@@ -113,21 +113,24 @@ impl Client {
                 !check || allowed(chat, entry, Actor::Own),
                 GroupProblem::NotAllowed
             );
-            // A text that never left the outbox goes without a trace.
             let queued = state.outbox.iter().position(|item| {
                 item.chat == id
                     && matches!(&item.purpose,
                         Purpose::Text { message: m } if m == message)
             });
-            if let (true, Delivery::Queued, Some(queued)) =
-                (entry.outgoing, entry.delivery, queued)
-            {
-                state.outbox.remove(queued);
-                let mut removed =
-                    state.chats[index].messages.remove(position);
-                removed.text.zeroize();
-                return state.save(conn);
+            if let (true, Some(queued)) = (entry.outgoing, queued) {
+                // A text that never left the outbox goes without a trace.
+                // After a sent append, the server can have it, so the
+                // others still get the deletion.
+                if !state.outbox.remove(queued).attempted {
+                    let mut removed =
+                        state.chats[index].messages.remove(position);
+                    removed.text.zeroize();
+                    return state.save(conn);
+                }
             }
+            let chat = &state.chats[index];
+            let entry = &chat.messages[position];
             if chat.kind == GroupKind::Group {
                 ensure!(chat.writable, "chat is not ready");
             }
@@ -151,6 +154,7 @@ impl Client {
                 purpose: Purpose::Delete,
                 log: None,
                 record_hash: None,
+                attempted: false,
             });
             if let Some((seq, token)) = erase {
                 state.outbox.push(Outgoing {
@@ -159,6 +163,7 @@ impl Client {
                     purpose: Purpose::Erase { seq, token },
                     log: None,
                     record_hash: None,
+                    attempted: false,
                 });
             }
             state.save(conn)

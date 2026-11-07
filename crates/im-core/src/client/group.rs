@@ -115,6 +115,8 @@ pub(super) fn start_commit(
     close: Vec<LogId>,
     user: bool,
 ) -> Result<()> {
+    // A broken chain must not reach a welcome or a new epoch.
+    ensure!(!chat.chain_broken, GroupProblem::NotAllowed);
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let signer = load_signer(conn, &chat.own)?;
     let access = plan
@@ -471,7 +473,8 @@ impl Client {
         ) else {
             return Ok(());
         };
-        if !own_rights(&chat).has(Rights::INVITE) {
+        // A member with a broken chain adds nobody.
+        if !own_rights(&chat).has(Rights::INVITE) || chat.chain_broken {
             return Ok(());
         }
         let now = now()?;
@@ -677,7 +680,7 @@ pub(super) fn receive_group(
                         group.rights_of(&from).has(Rights::SEND)
                     });
                 // After missed history, the own chain has a hole.
-                let checks = chat.problem != Some(Problem::MissedHistory);
+                let checks = !chat.chain_broken;
                 if let (true, true, Some(claim)) =
                     (allowed, checks, &chain)
                 {
@@ -709,7 +712,7 @@ pub(super) fn receive_group(
                     chat.group_state.as_ref().is_some_and(|group| {
                         group.rights_of(&from).has(Rights::SEND)
                     });
-                let checks = chat.problem != Some(Problem::MissedHistory);
+                let checks = !chat.chain_broken;
                 if let (true, true, Some(claim)) = (sends, checks, &chain)
                 {
                     super::chain::check_claim(chat, claim, record.seq);
@@ -786,7 +789,7 @@ fn receive_access(
     if let Some(write) = access.write {
         if manager || group.rights_of(&chat.own).has(Rights::SEND) {
             log.write = write;
-            chat.writable = true;
+            chat.writable = !chat.chain_broken;
         }
     }
     if access.manage.is_some() && manager {
@@ -880,6 +883,7 @@ fn merged(
                 purpose: Purpose::Welcome,
                 log: Some(reply.clone()),
                 record_hash: None,
+                attempted: false,
             });
         }
     }
@@ -937,6 +941,7 @@ fn queue_access(
             purpose: Purpose::Access { to: member.clone() },
             log: None,
             record_hash: None,
+            attempted: false,
         });
     }
     Ok(())

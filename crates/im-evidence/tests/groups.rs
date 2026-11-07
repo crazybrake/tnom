@@ -1115,3 +1115,77 @@ fn a_new_member_sees_the_own_names_of_the_others() -> Result<()> {
     );
     Ok(())
 }
+
+/// alice (owner), bob (admin), and carol; bob misses group history.
+fn missed_by_bob(
+    fixture: &Fixture,
+) -> Result<(Client, Client, Client, Vec<String>)> {
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.send(ids[0].clone(), "old")?;
+    alice.sync()?;
+    advance_server_clock(15 * 24 * 60 * 60);
+    alice.send(ids[0].clone(), "new")?;
+    alice.sync()?;
+    carol.sync()?;
+    bob.sync()?;
+    assert_eq!(view(&bob, &ids[1]).problem, Some(Problem::MissedHistory));
+    Ok((alice, bob, carol, ids))
+}
+
+#[test]
+fn missed_history_stays_read_only_after_new_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol, ids) = missed_by_bob(&fixture)?;
+    let carol_id = own_id(&carol, &ids[2]);
+    alice.remove_member(ids[0].clone(), &carol_id)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert!(bob.send(ids[1].clone(), "broken chain").is_err());
+    let error = bob.set_title(ids[1].clone(), "Other").unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    alice.send(ids[0].clone(), "after")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(!view(&alice, &ids[0]).history_differs);
+    assert_eq!(view(&bob, &ids[1]).problem, Some(Problem::MissedHistory));
+    Ok(())
+}
+
+#[test]
+fn missed_history_survives_another_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, bob, _carol, ids) = missed_by_bob(&fixture)?;
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        for chat in state["chats"].as_array_mut().unwrap() {
+            chat["problem"] = serde_json::json!("Changed");
+        }
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    assert_eq!(view(&bob, &ids[1]).problem, Some(Problem::MissedHistory));
+    alice.send(ids[0].clone(), "honest")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(!view(&bob, &ids[1]).history_differs);
+    Ok(())
+}
+
+#[test]
+fn a_text_deleted_after_a_lost_reply_is_deleted_for_all() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    fixture.fault(Fault::LoseAppendReply);
+    bob.send(ids[1].clone(), "lost reply")?;
+    assert!(bob.sync().is_err());
+    fixture.fault(Fault::None);
+    let message = message_id(&bob, &ids[1], "lost reply");
+    bob.delete_message(ids[1].clone(), &message)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let chat = view(&alice, &ids[0]);
+    assert!(chat.messages.iter().all(|m| m.text != "lost reply"));
+    Ok(())
+}

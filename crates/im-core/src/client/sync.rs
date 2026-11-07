@@ -72,6 +72,13 @@ impl Client {
                 self.erase(position, &log.log, *seq, token)?;
                 continue;
             }
+            if !next.attempted {
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    state.outbox[position].attempted = true;
+                    state.save(conn)
+                })?;
+            }
             let result = self.mailbox.request(Operation::Append {
                 log: log.log,
                 write: log.write,
@@ -438,6 +445,7 @@ impl Client {
                 if missed && group {
                     // The chain cannot go on over the lost records.
                     chat.problem = Some(Problem::MissedHistory);
+                    chat.chain_broken = true;
                     chat.writable = false;
                 } else if missed {
                     chat.problem = Some(Problem::RetentionExpired);
@@ -545,6 +553,7 @@ fn receive(
                     purpose: Purpose::Receipt,
                     log: None,
                     record_hash: None,
+                    attempted: false,
                 });
             }
         }

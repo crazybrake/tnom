@@ -191,6 +191,10 @@ pub(super) struct Chat {
     /// The server showed this member a different group history.
     #[serde(default)]
     pub history_differs: bool,
+    /// This member missed group records, so its chain has a hole. The
+    /// group stays read-only for it until it joins again.
+    #[serde(default)]
+    pub chain_broken: bool,
     /// Own names from the group leaves, the own one too.
     #[serde(default)]
     pub own_names: Vec<(MemberId, String)>,
@@ -240,6 +244,10 @@ pub(super) struct Outgoing {
     /// The hash of the record token of an own text.
     #[serde(default)]
     pub record_hash: Option<im_wire::Hash>,
+    /// An append was sent, so the server can have the record although no
+    /// reply came.
+    #[serde(default)]
+    pub attempted: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -342,6 +350,7 @@ impl Chat {
             chain: ChainPoint::default(),
             chain_points: Vec::new(),
             history_differs: false,
+            chain_broken: false,
             own_names: Vec::new(),
             aliases: Vec::new(),
         })

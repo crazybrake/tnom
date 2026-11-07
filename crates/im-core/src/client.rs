@@ -602,6 +602,7 @@ impl Client {
                 purpose: Purpose::Text { message: message.clone() },
                 log: None,
                 record_hash: Some(record_hash),
+                attempted: false,
             });
             state.save(conn)?;
             Ok(message)
@@ -807,7 +808,11 @@ impl Client {
                     })
                     .collect(),
                 draft: chat.draft.clone(),
-                problem: chat.problem,
+                problem: if chat.chain_broken {
+                    Some(Problem::MissedHistory)
+                } else {
+                    chat.problem
+                },
                 unread: chat.unread(),
                 first_unread: chat.first_unread(),
                 kind: chat.kind,

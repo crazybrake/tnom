@@ -1,0 +1,342 @@
+# macOS graphical client design
+
+## status and scope
+
+the owner approved this design in conversation on 2026-11-07. the written
+spec needs owner review before the implementation plans start.
+
+this design adds a graphical client `im-gui` for macOS, written in Rust
+with GPUI. it is for people who do not use a terminal. it has the same
+functions as the terminal client `im`, with buttons and menus in place of
+slash commands. the window layout and the smooth scrolling follow the
+example of Telegram, with fewer functions.
+
+the terminal client stays. the same person can use both clients with the
+same profile, one at a time.
+
+out of scope:
+
+- new chat functions. the protocol and the server do not change.
+- Linux and Windows builds. the choice of GPUI keeps them possible.
+- a background service that lets both clients use one profile at the same
+  time. this comes later as its own design.
+- a signed and notarized `.app` or `.dmg`. the owner has no Apple
+  Developer ID. a person starts the app with "Open" in the context menu.
+- an invitation that also connects to a server. see "server code".
+
+## goals
+
+- a person starts the app, pastes one server code, sets a password, and
+  enables Touch ID. no terminal is necessary.
+- later starts need only Touch ID.
+- each function of `im` has a button, a menu item, or a key.
+- scrolling, chat changes, and new messages are smooth at 120 Hz.
+- `im` and `im-gui` open the same profile one at a time. chats, history,
+  drafts, and verification are the same in both.
+- system notifications and a Dock badge show new messages.
+- closing the window does not quit the app. it continues to sync.
+
+## decisions
+
+| question | decision | why |
+| --- | --- | --- |
+| user | people with no terminal skills | the owner's goal |
+| toolkit | GPUI, exact version | Metal, 120 Hz, good text input |
+| first start | one server code `ims1:` | three raw values are hard |
+| unlock | Keychain, Touch ID; password fallback | no prompt each start |
+| notifications | chat name only by default | the text can be private |
+| window close | app stays, sync continues | usual on macOS |
+| two clients | one profile, exclusive lock | MLS state allows one writer |
+
+other toolkits that we compared:
+
+- iced: its update model fits `im-app`, but it is less smooth.
+- SwiftUI with a Rust core by UniFFI: most native, but the view is not
+  Rust and works only on macOS.
+
+## architecture
+
+```text
+im-core / im-net / im-wire     no change, except the lock and ims1:
+        |
+     im-app   worker: Command -> Event(Snapshot), shared by both clients
+        |     state: shared state, and panel state for each client
+   +----+---------+
+ im-tui         im-gui (new)
+                 bridge.rs    worker thread <-> GPUI loop
+                 model/       pure Rust view models, no GPUI
+                 views/       GPUI windows and components
+                 actions.rs   buttons and menus -> im_app::Command
+                 platform/    macOS: keychain, Touch ID, notify, badge
+```
+
+`im-gui` depends on `im-app` and `im-core`, as `im-tui` does. it sends
+`im_app::worker::Command` values directly from buttons. it does not parse
+slash commands for its own actions.
+
+### change in im-app
+
+`AppState` now mixes the shared state with the panel state of the
+terminal client (`Panel`, and `send(text)` that parses commands). we split
+it:
+
+- the shared part: phase, snapshot, active chat, drafts, unread, notices,
+  pending action, and the rules for secret text and for rights.
+- the terminal part: `Panel`, the command parser, and search in text form.
+
+both clients use the shared part, so the rules do not differ. the
+`Availability` and `Place` data from `commands.rs` also tell `im-gui` which
+buttons to show for a role. the tests of `im-tui` must pass with no
+change. this is the main check of the split.
+
+### data flow
+
+```text
+click -> actions.rs -> Command -> worker thread (blocking I/O)
+worker -> Event -> bridge -> AppState::apply -> cx.notify() -> redraw
+```
+
+the bridge reads the event channel in a task of the GPUI executor. the
+worker stays a plain thread, as in `im-tui`.
+
+### known limit
+
+each event carries a full `Snapshot` with all messages. the views are
+virtual lists, so only visible rows draw. if a long history is slow, the
+fix belongs in `im-app`, not in the view.
+
+### toolkit risk
+
+the GPUI API changes. `Cargo.toml` names an exact version. GPUI types stay
+in `views/` and `bridge.rs`. `model/` has no GPUI types, so a change of
+toolkit replaces only the views.
+
+## one profile for two clients
+
+- `im-gui` opens the same default profile as `im`, from
+  `im-core/src/paths.rs`. both accept `-p NAME`.
+- `im-core` takes an exclusive `flock` on `profile.lock` in the profile
+  directory when it opens the vault. it keeps the file descriptor open
+  until the client stops. the operating system releases the lock when the
+  process stops, also after a crash.
+- a second client, of either kind, gets the error `ProfileBusy`. `im`
+  shows "the profile is open in another im client; close it first".
+  `im-gui` shows the same text with a "Try again" button.
+- the lock also stops two terminal clients on one profile. today nothing
+  stops this, and two writers of MLS state can use one key twice.
+- `im` asks for the password as today. `im-gui` keeps it in the Keychain.
+  if the Keychain password does not open the profile, `im-gui` deletes
+  the entry and asks for the password.
+
+## server code
+
+the server code holds the endpoint, the pin, and the enrollment secret in
+one string, so that a person pastes one value.
+
+- format: `ims1:` and base64url of: version byte, endpoint length and
+  bytes, pin (32 bytes), enrollment length and bytes, and the first 4
+  bytes of SHA-256 over the earlier bytes. the checksum finds a typing
+  error before any network request.
+- `im-core` has the only encoder and decoder, next to `ConnectionInfo`.
+  `imd`, `im`, and `im-gui` use it.
+- `imd --setup` and `imd --show-enrollment` write `Server code:` and a text
+  QR code to the controlling terminal, the same place as `Enrollment:`.
+  `imd --rotate-enrollment` gives a new code.
+- the code holds a secret. the clients treat it as `im1:`: it is not a
+  draft, it is not sent as a message, and it stays in `Zeroizing` memory.
+  a paste of `ims1:` in a composer is refused with a hint.
+- the first-start form of `im` and the `/enroll` panel accept `ims1:`. the
+  three separate fields stay under "advanced" in both clients.
+- `docs/protocol.md` gets a section about the format. the wire protocol
+  does not change.
+
+## screens
+
+the window has three columns: the chat list, the open chat, and an
+optional "Info" panel. the theme follows the system light or dark mode.
+
+```text
++--------------+------------------------------+-------------+
+| Search       | Team Alpha - 4 members    i  | Info        |
+|--------------|------------------------------|             |
+| * Alpha    3 |            +------------+    | members     |
+|   Bob   ok   |            | hello      | vv| roles       |
+|   Eve   !    |  +---------+            |   | invitations |
+|              |  | answer  |                | requests    |
+| [+ New]      |------------------------------| verify      |
+|              | [ message...            ] >  | leave       |
++--------------+------------------------------+-------------+
+```
+
+### first start and unlock
+
+1. welcome, then "paste the server code".
+2. "make a password", 12 bytes or more, with a strength bar.
+3. "use Touch ID to open im?"
+4. the chat list.
+
+later starts: Touch ID, then the chat list. if a person cancels Touch ID,
+the password field stays.
+
+### functions
+
+| terminal client | graphical client |
+| --- | --- |
+| `/chats`, `/open`, Ctrl-O | the list, its search field, Cmd-K |
+| `/contact` | New > Invite a person: code, QR, Copy |
+| `/join CODE` | New > Enter a code; a paste of a code opens it |
+| `/group NAME` | New > New group |
+| `/verify [MEMBER]` | "not verified" banner, Verify in member menu |
+| `/rename NAME` | Info > chat name |
+| `/search`, Ctrl-F | Cmd-F: bar above the feed, Up and Down, marks |
+| `/status` | state dot in the title, Profile > Status |
+| `/enroll` | Settings > Server > new server code |
+| `/invite`, `/link` | Info > Invite: one-time code or link form |
+| `/invites`, `/revoke N` | Info > Invitations, with Revoke |
+| `/requests`, `/approve`, `/reject` | request badge, Accept, Reject |
+| `/members`, `/role`, `/remove`, `/alias` | member list, context menu |
+| `/rights` | Info > Admin rights: check boxes |
+| `/title`, `/name` | Info: group title, "my name in this group" |
+| `/leave` | Info > Leave, with a confirmation |
+| message deletion | context menu or Delete key > Delete for all |
+| Up for sent input | Up in an empty composer |
+| `/debug` | Debug menu, only with `--debug` |
+| `/help`, `/quit`, Ctrl-Q | Help menu, Cmd-Q; the draft stays |
+
+the verification panel shows 22 emoji, 22 words, or the hexadecimal code,
+with a switch and a "They match" button. `KeyChanged` shows a warning.
+
+a menu shows only the actions that the own role allows. the owner sees a
+hint to give the owner role to another member before Leave.
+
+banners above the feed show `history_differs`, missed history, and other
+chat problems, with the texts of `im-app`. a reader sees "read only" in
+place of the composer.
+
+messages show a clock while they wait, one check when the server has
+them, and two checks when delivered, as the terminal client shows. the
+chat list shows unread counts, and the feed shows a "new messages" line.
+
+### composer
+
+- Enter sends. Shift-Enter makes a new line.
+- a paste of `im1:` offers "accept the invitation?" and does not send.
+- a paste of `ims1:` is refused with a hint to Settings > Server.
+- a text that starts with `/` is a message. the graphical client has no
+  slash commands.
+
+### motion
+
+the feed and the chat list are virtual lists. scrolling has momentum and
+sticks to the bottom for new messages. each chat keeps its scroll place.
+new messages and panels animate for about 150 ms.
+
+## macOS integration
+
+all calls to macOS go through the trait `Platform` in `platform/`, with
+these functions: keychain read, write, and delete; user check with Touch
+ID; notification; badge. the tests use a fake.
+
+### Keychain and Touch ID
+
+the Keychain entry holds the profile password. the service is `im`, and
+the account is the absolute profile path, so each profile has its own
+entry. the password stays in `Zeroizing` memory.
+
+- plan A: an entry with `SecAccessControl` and `biometryCurrentSet`. the
+  Secure Enclave protects it. a change of enrolled fingers makes the
+  entry invalid, and `im-gui` asks for the password one time.
+- plan B: a normal entry that the Keychain ties to the app signature, and
+  a `LAContext` Touch ID check before the app reads it.
+
+plan A can need an entitlement and a Team ID. the first plan step is a
+spike that finds which plan works with an ad-hoc or Personal Team
+signature. `docs/threat-model.md` records the result. for plan B it says
+that the app itself does the check, and that the Keychain access rule
+protects the entry from other programs.
+
+Settings has "open with Touch ID". when it is off, the entry is deleted.
+
+### notifications and badge
+
+- a notification shows when the window is not in focus or another chat is
+  open.
+- by default it shows the chat name and "new message". Settings has "show
+  message text".
+- a click on a notification opens its chat.
+- macOS shows notifications only for an app bundle. the script
+  `scripts/bundle_gui.sh` makes `im.app` with an ad-hoc signature.
+- the Dock badge shows the sum of unread messages.
+
+### life cycle
+
+- closing the window keeps the app and the worker. sync and notifications
+  go on. a click on the Dock icon opens the window again.
+- Cmd-Q quits, saves the draft, and releases the profile lock.
+
+### settings file
+
+`gui.json` in the profile directory holds only data that is not secret:
+window size, "show message text", and "open with Touch ID". it holds no
+message text, names, or codes.
+
+## errors
+
+| case | what the person sees |
+| --- | --- |
+| `Event::Failed`, `Event::Problem` | a short toast, text from `im-app` |
+| no connection | "connecting" and a yellow dot; waiting messages |
+| `ProfileBusy` | a screen with the reason and "Try again" |
+| wrong or damaged Keychain entry | entry deleted, password field |
+| Touch ID cancelled | password field |
+| bad server code | an error under the field, no network request |
+| `Event::Stopped` | "client stopped", log path, "Start again" |
+
+## testing
+
+- `im-core`: a second open of a locked profile gives `ProfileBusy`, also
+  from a second process; an open after close works. `ims1:` round trip,
+  checksum error, unknown version, and `Zeroizing`.
+- `im-app`: all tests of `im-tui` pass after the split, with no change.
+- `im-gui` `model/`: most unit tests. they check which actions show for
+  each role, which banners show, the notification text with and without
+  "show message text", and the badge number.
+- `im-gui` views: `gpui::TestAppContext` with no window. a click on Delete
+  sends `Command::DeleteMessage`. a paste of `im1:` opens the join dialog
+  and sends nothing.
+- `Platform`: a fake in tests. tests with the real Keychain are
+  `#[ignore]` and run by hand on macOS.
+- `im-evidence`: a real server, a client from the `im-gui` model, and a
+  terminal client on the same profile, one after the other. a message sent
+  in one shows in the other after restart.
+- manual check: a checklist in `docs/evidence/` with screenshots: first
+  start with a server code, Touch ID, a notification, the badge, and a
+  group of three. a GPUI window has no text output, so
+  `scripts/prove_first_chat.py` cannot check it.
+
+## implementation phases
+
+1. spike, thrown away: Keychain and Touch ID with an ad-hoc signature; a
+   GPUI window with a virtual list of 10000 rows to measure smoothness.
+2. core: profile lock, `ims1:` in `im-core`, `imd`, and `im`, the split of
+   `AppState`.
+3. graphical client base: start, first start, unlock, chat list, feed,
+   composer, direct chat, invitation, verification.
+4. groups: members, roles, rights, invitations and links, requests, names,
+   aliases, title, deletion, leave, history banners.
+5. macOS: notifications, badge, life cycle, `.app` script.
+6. documents and checks: README, threat model, protocol, checklist, full
+   test run.
+
+the first plan covers phases 1 to 3. the second plan covers phases 4 to
+6, after the owner checks the first.
+
+## links and references
+
+- [GPUI](https://www.gpui.rs/)
+- [gpui-component](https://github.com/longbridge/gpui-component)
+- [security-framework](https://crates.io/crates/security-framework)
+- [objc2](https://github.com/madsmtm/objc2)
+- [groups design](2026-11-03-groups-design.md)
+- [console UI design](2026-10-31-console-ui-design.md)
+- [threat model](../../threat-model.md)

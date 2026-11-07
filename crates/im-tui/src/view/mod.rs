@@ -9,13 +9,16 @@ pub use feed::Feed;
 pub use panels::{osc52, picker_chats, verify_ready, ChatPicker};
 
 use crate::composer::Composer;
+use crate::history::InputHistory;
 use crate::setup::Wizard;
 use im_app::state::{AppState, Phase};
+use im_core::client::ChatId;
 use ratatui::{
     style::{Color, Modifier, Style as CellStyle},
     widgets::{Paragraph, Wrap},
     Frame,
 };
+use std::collections::HashMap;
 
 pub const MIN_WIDTH: u16 = 40;
 pub const MIN_HEIGHT: u16 = 10;
@@ -112,6 +115,8 @@ pub struct UiState {
     pub picker: ChatPicker,
     pub panel_scroll: usize,
     pub verify_view: VerifyView,
+    /// The input history of each chat, and of no chat.
+    pub histories: HashMap<Option<ChatId>, InputHistory>,
 }
 
 impl UiState {
@@ -124,6 +129,7 @@ impl UiState {
             picker: ChatPicker::default(),
             panel_scroll: 0,
             verify_view: VerifyView::Emoji,
+            histories: HashMap::new(),
         }
     }
 }

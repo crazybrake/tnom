@@ -190,3 +190,12 @@ fn zero_width_only_text_cannot_stall_wrapping() {
     composer.down(1);
     assert!(composer.text().starts_with('a'));
 }
+
+#[test]
+fn up_and_down_report_the_first_and_the_last_row() {
+    let mut composer = with("one\ntwo");
+    assert!(!composer.down(10));
+    assert!(composer.up(10));
+    assert!(!composer.up(10));
+    assert!(composer.down(10));
+}

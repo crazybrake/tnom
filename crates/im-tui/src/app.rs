@@ -8,7 +8,9 @@ use crate::view::{draw, osc52, picker_chats, verify_ready, UiState};
 use anyhow::{anyhow, Result};
 use crossterm::event::{self, Event as TermEvent, KeyCode};
 use im_app::action::Action;
-use im_app::commands::{parse, suggestions, usage, Parsed};
+use im_app::commands::{
+    is_secret_text, parse, suggestions, usage, Parsed,
+};
 use im_app::session::Session;
 use im_app::state::{Notice, Panel, Phase};
 use ratatui::{backend::CrosstermBackend, Terminal};
@@ -122,8 +124,24 @@ impl App {
         }
     }
 
+    // Keeps a sent text or command for Up, but never an invitation code.
+    fn remember_input(&mut self) {
+        let text = self.ui.composer.text();
+        if is_secret_text(text) {
+            return;
+        }
+        let active = self.session.state.active.clone();
+        let text = Zeroizing::new(text.to_owned());
+        self.ui.histories.entry(active).or_default().push(&text);
+    }
+
     fn submit_composer(&mut self) {
         let parsed = parse(self.ui.composer.text());
+        if matches!(parsed, Parsed::Text(_) | Parsed::Run(_))
+            && self.saved_draft.is_none()
+        {
+            self.remember_input();
+        }
         match parsed {
             Parsed::Empty => {}
             Parsed::Text(_) if self.saved_draft.is_some() => {
@@ -226,12 +244,28 @@ impl App {
                 false
             }
             ComposerEdit::Up => {
-                composer.up(width);
-                false
+                if composer.up(width) {
+                    return;
+                }
+                let active = self.session.state.active.clone();
+                let history = self.ui.histories.entry(active).or_default();
+                let Some(text) = history.older(composer.text()) else {
+                    return;
+                };
+                composer.set(&text);
+                true
             }
             ComposerEdit::Down => {
-                composer.down(width);
-                false
+                if composer.down(width) {
+                    return;
+                }
+                let active = self.session.state.active.clone();
+                let history = self.ui.histories.entry(active).or_default();
+                let Some(text) = history.newer() else {
+                    return;
+                };
+                composer.set(&text);
+                true
             }
         };
         if changed {
@@ -665,5 +699,47 @@ mod tests {
         let form = app.ui.form.as_ref().expect("enroll form");
         assert_eq!(form.input.as_str(), secret);
         assert_eq!(app.ui.composer.text(), "mine");
+    }
+
+    #[test]
+    fn up_moves_rows_before_history() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.ui.composer.set("sent");
+        app.submit_composer();
+        app.ui.composer.set("one\ntwo");
+        app.edit_composer(ComposerEdit::Up);
+        assert_eq!(app.ui.composer.text(), "one\ntwo");
+        app.edit_composer(ComposerEdit::Up);
+        assert_eq!(app.ui.composer.text(), "sent");
+        app.edit_composer(ComposerEdit::Down);
+        assert_eq!(app.ui.composer.text(), "one\ntwo");
+    }
+
+    #[test]
+    fn a_join_code_is_not_recorded() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.ui.composer.set("/join im1:secretcode");
+        app.submit_composer();
+        app.ui.composer.clear();
+        app.edit_composer(ComposerEdit::Up);
+        assert!(!app.ui.composer.text().contains("secretcode"));
+    }
+
+    #[test]
+    fn each_chat_has_its_own_history() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.ui.composer.set("for a");
+        app.submit_composer();
+        app.perform(Action::SelectChat("b".into()));
+        app.ui.composer.clear();
+        app.edit_composer(ComposerEdit::Up);
+        assert_eq!(app.ui.composer.text(), "");
+        app.perform(Action::SelectChat("a".into()));
+        app.ui.composer.clear();
+        app.edit_composer(ComposerEdit::Up);
+        assert_eq!(app.ui.composer.text(), "for a");
     }
 }

@@ -218,7 +218,8 @@ impl Composer {
             as u16
     }
 
-    fn move_row(&mut self, width: u16, up: bool) {
+    // False when the cursor is already on the first or the last row.
+    fn move_row(&mut self, width: u16, up: bool) -> bool {
         let rows = self.rows(width);
         let current = Self::row_of(&rows, self.cursor);
         let target = if up {
@@ -227,7 +228,7 @@ impl Composer {
             Some(current + 1).filter(|row| *row < rows.len())
         };
         let Some(target) = target else {
-            return;
+            return false;
         };
         let goal = self
             .goal
@@ -247,14 +248,17 @@ impl Composer {
         }
         self.cursor = position;
         self.goal = Some(goal);
+        true
     }
 
-    pub fn up(&mut self, width: u16) {
-        self.move_row(width, true);
+    /// Moves one row up; false on the first row.
+    pub fn up(&mut self, width: u16) -> bool {
+        self.move_row(width, true)
     }
 
-    pub fn down(&mut self, width: u16) {
-        self.move_row(width, false);
+    /// Moves one row down; false on the last row.
+    pub fn down(&mut self, width: u16) -> bool {
+        self.move_row(width, false)
     }
 
     pub fn is_command_text(&self) -> bool {

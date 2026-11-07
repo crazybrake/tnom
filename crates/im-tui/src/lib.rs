@@ -1,6 +1,7 @@
 pub mod app;
 pub mod clipboard;
 pub mod composer;
+pub mod history;
 pub mod keys;
 pub mod setup;
 pub mod terminal;

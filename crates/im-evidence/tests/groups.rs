@@ -782,7 +782,7 @@ fn a_new_member_starts_its_chain_at_the_welcome() -> Result<()> {
 }
 
 #[test]
-fn missed_group_history_makes_the_group_read_only() -> Result<()> {
+fn missed_group_history_keeps_the_group_usable() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob) =
         (fixture.client("a")?, fixture.client("b")?);
@@ -795,7 +795,12 @@ fn missed_group_history_makes_the_group_read_only() -> Result<()> {
     bob.sync()?;
     let chat = view(&bob, &ids[1]);
     assert_eq!(chat.problem, Some(Problem::MissedHistory));
-    assert!(bob.send(ids[1].clone(), "hello").is_err());
+    bob.send(ids[1].clone(), "hello")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&alice, &ids[0]), ["hello"]);
+    // Its claims would be wrong, so it sends none.
+    assert!(!view(&alice, &ids[0]).history_differs);
+    assert_eq!(view(&bob, &ids[1]).problem, Some(Problem::MissedHistory));
     Ok(())
 }
 
@@ -1141,18 +1146,36 @@ fn missed_by_bob(
 }
 
 #[test]
-fn missed_history_stays_read_only_after_new_tokens() -> Result<()> {
+fn a_member_with_missed_history_still_manages_the_group() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, mut carol, ids) = missed_by_bob(&fixture)?;
-    let carol_id = own_id(&carol, &ids[2]);
-    alice.remove_member(ids[0].clone(), &carol_id)?;
+    bob.set_title(ids[1].clone(), "Other")?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
-    assert!(bob.send(ids[1].clone(), "broken chain").is_err());
-    let error = bob.set_title(ids[1].clone(), "Other").unwrap_err();
-    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
-    alice.send(ids[0].clone(), "after")?;
-    sync_all(&mut [&mut alice, &mut bob])?;
-    assert!(!view(&alice, &ids[0]).history_differs);
+    assert_eq!(view(&alice, &ids[0]).title, "Other");
+    let carol_id = own_id(&carol, &ids[2]);
+    bob.remove_member(ids[1].clone(), &carol_id)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    // A joiner that bob adds starts with an unknown chain point.
+    let mut dave = fixture.client("d")?;
+    let code = bob.create_invite(ids[1].clone(), once())?;
+    let dave_id = dave.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut dave])?;
+    for (client, id, text) in [
+        (&mut alice, &ids[0], "from alice"),
+        (&mut bob, &ids[1], "from bob"),
+        (&mut dave, &dave_id, "from dave"),
+    ] {
+        client.send(id.clone(), text)?;
+    }
+    sync_all(&mut [&mut alice, &mut bob, &mut dave])?;
+    assert_eq!(incoming(&dave, &dave_id).len(), 2);
+    assert_eq!(incoming(&alice, &ids[0]).len(), 2);
+    for (client, id) in
+        [(&alice, &ids[0]), (&bob, &ids[1]), (&dave, &dave_id)]
+    {
+        assert!(!view(client, id).history_differs);
+    }
     assert_eq!(view(&bob, &ids[1]).problem, Some(Problem::MissedHistory));
     Ok(())
 }

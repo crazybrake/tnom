@@ -443,10 +443,10 @@ impl Client {
                 let chat = &mut state.chats[index];
                 let group = chat.kind == crate::group::GroupKind::Group;
                 if missed && group {
-                    // The chain cannot go on over the lost records.
+                    // The chain has a hole, so this member stops history
+                    // checks; the group goes on working for it.
                     chat.problem = Some(Problem::MissedHistory);
                     chat.chain_broken = true;
-                    chat.writable = false;
                 } else if missed {
                     chat.problem = Some(Problem::RetentionExpired);
                 }

@@ -134,7 +134,8 @@ impl Client {
             if chat.kind == GroupKind::Group {
                 ensure!(chat.writable, "chat is not ready");
             }
-            let chain = (chat.kind == GroupKind::Group)
+            let chain = (chat.kind == GroupKind::Group
+                && !chat.chain_broken)
                 .then(|| chat.chain.clone());
             let payload = seal(
                 conn,

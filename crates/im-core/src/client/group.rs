@@ -115,8 +115,6 @@ pub(super) fn start_commit(
     close: Vec<LogId>,
     user: bool,
 ) -> Result<()> {
-    // A broken chain must not reach a welcome or a new epoch.
-    ensure!(!chat.chain_broken, GroupProblem::NotAllowed);
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let signer = load_signer(conn, &chat.own)?;
     let access = plan
@@ -473,8 +471,7 @@ impl Client {
         ) else {
             return Ok(());
         };
-        // A member with a broken chain adds nobody.
-        if !own_rights(&chat).has(Rights::INVITE) || chat.chain_broken {
+        if !own_rights(&chat).has(Rights::INVITE) {
             return Ok(());
         }
         let now = now()?;
@@ -792,7 +789,7 @@ fn receive_access(
     if let Some(write) = access.write {
         if manager || group.rights_of(&chat.own).has(Rights::SEND) {
             log.write = write;
-            chat.writable = !chat.chain_broken;
+            chat.writable = true;
         }
     }
     if access.manage.is_some() && manager {
@@ -872,7 +869,13 @@ fn merged(
         return Ok(());
     };
     let mut outgoing = Vec::new();
-    let chain = state.chats[index].chain.hash.clone();
+    // A broken chain gives a zero point: the joiner then knows that it
+    // cannot check the history either.
+    let chain = if state.chats[index].chain_broken {
+        Fixed([0; 32])
+    } else {
+        state.chats[index].chain.hash.clone()
+    };
     if let Some(welcome) = &pending.welcome {
         for reply in &pending.replies {
             // The joiner starts its chain at the own commit.
@@ -1023,7 +1026,9 @@ pub(super) fn join_from_welcome(
     });
     chat.writable = false;
     chat.cursor = seq;
+    let known = hash != Fixed([0; 32]);
     super::chain::start(chat, super::chain::ChainPoint { seq, hash });
+    chat.chain_broken = !known;
     chat.group_state = Some(group);
     chat.name_members()?;
     chat.stage = Stage::Ready;

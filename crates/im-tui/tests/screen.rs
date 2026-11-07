@@ -894,13 +894,13 @@ fn a_changed_history_shows_a_red_line() {
 }
 
 #[test]
-fn missed_history_shows_read_only() {
+fn missed_history_shows_a_warning_and_keeps_the_composer() {
     let mut view = group_chat(Role::Member, Rights::SEND);
     view.problem = Some(im_core::client::Problem::MissedHistory);
     let (state, mut ui) = open(vec![view]);
     let text = screen(80, 12, &state, &mut ui).join("\n");
-    assert!(text.contains("read only"), "{text}");
-    assert!(text.contains("join again"), "{text}");
+    assert!(!text.contains("read only"), "{text}");
+    assert!(text.contains("Missed group history"), "{text}");
 }
 
 #[test]

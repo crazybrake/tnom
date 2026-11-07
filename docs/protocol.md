@@ -327,9 +327,11 @@ send count. commits carry no chain point: a server that shows different
 commits makes the MLS states differ, so members cannot read each other.
 
 when the oldest record on the server is newer than the cursor of a
-member, the member missed records. its chain has a hole, so the group
-becomes read-only for it with "missed group history; join again". it
-sends no text, commit, add, rename, or claim from then on.
+member, the member missed records. its chain has a hole, so it shows
+"missed group history" and stops history checks: it sends no claim and
+checks no claim, and a welcome from it carries a zero chain point. a
+joiner with a zero point also checks nothing. both still send, commit,
+and add, so that a group whose manager was away keeps its management.
 
 ### own names
 

@@ -90,7 +90,7 @@ impl Problem {
             Self::Invalid => "Service rejected request",
             Self::Conflict => "Envelope conflict; delivery stopped",
             Self::RetentionExpired => "Outbox retention expired",
-            Self::MissedHistory => "Missed group history; join again",
+            Self::MissedHistory => "Missed group history",
             Self::ProfileFull => "Local profile capacity reached",
             Self::OutboxFull => "Local outbox is full",
             Self::Changed => "The group changed; try again",
@@ -577,7 +577,9 @@ impl Client {
                     message_id: message_id.clone(),
                     text: text.to_owned(),
                     timestamp,
-                    chain: (chat.kind == GroupKind::Group)
+                    // A member with a hole in its chain claims nothing.
+                    chain: (chat.kind == GroupKind::Group
+                        && !chat.chain_broken)
                         .then(|| chat.chain.clone()),
                 },
             )?;

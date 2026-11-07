@@ -78,7 +78,7 @@ pub(super) fn read_only(state: &AppState) -> bool {
     state.active_chat().is_some_and(|chat| {
         chat.kind == GroupKind::Group
             && chat.setup == Setup::Ready
-            && (!chat.rights.has(Rights::SEND) || missed(chat))
+            && !chat.rights.has(Rights::SEND)
     })
 }
 
@@ -261,6 +261,8 @@ pub(super) fn draw_main(
             Some(" Identity changed; sending is blocked. Use /verify.")
         } else if chat.history_differs {
             Some(" The group history differs between members.")
+        } else if missed(chat) {
+            Some(" Missed group history; history checks are off here.")
         } else {
             None
         }
@@ -298,14 +300,8 @@ pub(super) fn draw_main(
             .border_style(style.dim());
         let inner = block.inner(chunks[4]);
         frame.render_widget(block, chunks[4]);
-        let text = if state.active_chat().is_some_and(missed) {
-            " read only · missed group history; join again"
-        } else {
-            " read only"
-        };
         frame.render_widget(
-            Paragraph::new(fit(text, inner.width as usize))
-                .style(style.dim()),
+            Paragraph::new(" read only").style(style.dim()),
             inner,
         );
     } else {

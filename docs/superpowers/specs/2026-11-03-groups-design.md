@@ -78,6 +78,9 @@ phase 3 changed these parts of this design:
 - in a direct chat, each peer deletes only its own messages.
 - `/name` and `/alias` work only in groups. a reader cannot set an own
   name, because it has no write token for the commit.
+- missed history no longer makes a group read-only. the member shows
+  "missed group history" and stops history checks, so that a group
+  whose only manager was away keeps its management.
 - message selection starts with Alt-Up, not with Up, because Up recalls
   sent input. Up past the oldest sent input also starts it, for
   terminals that do not send Alt-Up.

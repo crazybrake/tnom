@@ -23,7 +23,7 @@ fn raw_with(version: u8, endpoint: &[u8], extra: usize) -> String {
     bytes.extend_from_slice(&(endpoint.len() as u16).to_be_bytes());
     bytes.extend_from_slice(endpoint);
     bytes.extend_from_slice(&[1; 64]);
-    bytes.extend(std::iter::repeat(5).take(extra));
+    bytes.extend(std::iter::repeat_n(5, extra));
     let sum = Sha256::digest(&bytes);
     bytes.extend_from_slice(&sum[..4]);
     format!("ims1:{}", URL_SAFE_NO_PAD.encode(bytes))

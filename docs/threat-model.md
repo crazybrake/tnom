@@ -271,6 +271,21 @@ there is no trusted monotonic storage or complete backup-restore guarantee
 in the current PoC. do not describe ordinary crash recovery as protection
 against hostile rollback of a valid whole-profile snapshot.
 
+the macOS GUI keeps an optional copy of the profile password in the
+Keychain (plan B). the item is a plain generic password that belongs to
+the app. the Touch ID check is made by the code of the app, not by the
+OS, because the biometry access control (plan A) fails with `-34018`
+for an app with an ad-hoc signature. a program that runs as the same
+user and passes the Keychain access rule can read the password with no
+Touch ID. the opt-in covers a stolen unlocked screen less than a
+sealed item would. a user who does not accept this limit answers "No"
+to the Touch ID offer and types the password at each start.
+
+the profile lock (`profile.lock`, an advisory `flock`) stops two honest
+clients from writing one profile. it does not stop a hostile program of
+the same user, which can read the files or ignore the lock. it also
+needs a local file system.
+
 deletion cannot remove text that a person already read, and a changed
 client can ignore a deletion. the server removes the ciphertext, but an
 old copy can stay when a retried append stored a text twice, or when the

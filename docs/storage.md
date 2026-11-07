@@ -12,6 +12,18 @@ a profile uses generic names `vault.db` and `key.bin`. its directory mode
 is 0700 and file modes are 0600. reject unsafe paths and symbolic links
 for private profile outputs instead of following them to another file.
 
+`profile.lock` is an empty file in the profile directory. `Vault::open`
+takes an exclusive advisory `flock` on it before the password check and
+keeps it while the vault is open, so that only one client (`im` or
+`im-gui`) uses a profile at a time. the lock needs a local file system.
+`flock` on NFS and some network file systems does not exclude another
+host, so keep a profile on a local disk. a process that dies releases
+the lock. a second client gets the typed error `ProfileBusy`.
+
+`gui.json` is an optional file of `im-gui` in the profile directory. it
+holds only two switches: `touch_id` and `show_text`. it holds no
+password, code, or message text.
+
 `key.bin` version 1 is exactly 96 bytes:
 
 - eight ASCII bytes `IMKEY001`.

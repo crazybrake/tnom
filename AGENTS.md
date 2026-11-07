@@ -38,6 +38,7 @@ do not read whole directories. read only the lines that the task needs.
 | TCP and pinned TLS | `crates/im-net/src/{tls,connector,mailbox}.rs` |
 | log service | `crates/im-server/src/lib.rs` |
 | server executable | `crates/im-server/src/main.rs` |
+| GUI: model, views, platform | `crates/im-gui/src/{model,views,platform}/` |
 | terminal view | `crates/im-tui/src/view/` |
 | keys and event loop | `crates/im-tui/src/{keys,app}.rs` |
 | composer | `crates/im-tui/src/composer.rs` |

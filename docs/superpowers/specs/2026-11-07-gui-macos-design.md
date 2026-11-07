@@ -355,7 +355,7 @@ Toolchain, and rustc 1.99.1. the code was thrown away.
 
 | item | result | decision |
 | --- | --- | --- |
-| crate pair | `gpui 0.2.2` does not fit `gpui-component` | `gpui-pre` pair |
+| crate pair | `gpui 0.2.2` does not fit `gpui-component` | `gpui-pre` |
 | build | builds and starts, needs Metal Toolchain | note in build docs |
 | 10000 rows | starts. smoothness and IME not checked | needs owner |
 | test support | `TestAppContext` runs from crates.io | use it for views |
@@ -417,7 +417,8 @@ platform crate is used as `gpui_platform::application()`.
   `Textarea` in the same module (not run).
 - timer task: `window.spawn(cx, async move |cx| loop {
   cx.background_executor().timer(Duration::from_secs(1)).await;
-  let _ = entity.update(cx, |this, cx| { ...; cx.notify(); }); }).detach()`.
+  let _ = entity.update(cx, |this, cx| { ...; cx.notify(); });
+  }).detach()`.
 - Dock reopen: `app.on_reopen(|cx| { ... })` on the value from
   `gpui_platform::application()`, before `app.run`. it compiled. a click
   on the Dock icon was not tested, because the spike had no screen.

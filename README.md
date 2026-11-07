@@ -16,6 +16,16 @@ this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the log service, and pinned
 TLS have executable tests and recorded evidence.
 
+the macOS client `im-gui` (GPUI) shows the same chats, with a chat list,
+a feed, a composer, invitations, verification, search, deletion, and
+optional Touch ID unlock. `im-gui` and `im` use the same profiles, one
+client at a time: a lock file `profile.lock` makes the second client
+say "The profile is open in another im client; close it first". the
+log server prints a server code (`ims1:`) that holds the endpoint, the
+pin, and the enrollment secret, and both clients accept it at first
+start. `docs/evidence/gui-manual-check.md` lists the checks that need
+a person, a window, and a finger.
+
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. groups have up to
@@ -25,8 +35,9 @@ names, own names, aliases, and titles. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS and Linux each pass 500 Rust tests and 156 real
-terminal-process checks (159 with `--probe-burst`). the
+input. macOS passes 599 Rust tests (Linux skips the `im-gui`
+tests) and 156 real terminal-process checks (159 with
+`--probe-burst`). the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,
 aliases, and deletion. each chat has its own identity and its own log on
@@ -38,6 +49,7 @@ the server. this PoC is not ready for production use.
 | --- | --- |
 | `im-core` | encrypted profiles, identity, MLS, invitations, client API |
 | `im-app` | actions, commands, state, and search, with no terminal types |
+| `im-gui` | macOS GPUI client; builds only on macOS |
 | `im-cli` | common options, logs, exit codes, and password input |
 | `im-wire` | bounded frames, requests, replies, and capability types |
 | `im-net` | TCP and pinned TLS mailbox adapter |
@@ -51,6 +63,7 @@ the main libraries are:
 - [rusqlite] 0.37.0 with bundled [SQLCipher] and vendored OpenSSL.
 - [rustls] 0.23 for TLS; the client pins the server certificate hash.
 - [ratatui] and [crossterm] for the terminal UI.
+- GPUI and gpui-component (exact versions) for `im-gui`.
 - Argon2id for password key derivation and XChaCha20-Poly1305 for wrapping
   the random database key.
 
@@ -84,6 +97,17 @@ cargo --version
 ```
 
 the observed build platform is Apple Silicon.
+
+for `im-gui` install Xcode (not only the command line tools) and the
+Metal Toolchain, because GPUI builds Metal shaders:
+
+```sh
+xcodebuild -downloadComponent MetalToolchain
+```
+
+without the Metal Toolchain, no GPUI crate builds. `im` and `imd` do not
+need it. on Linux, `im-gui` builds as a stub that prints "im-gui needs
+macOS".
 
 ### Linux
 
@@ -202,6 +226,26 @@ use `-p NAME` for another profile, such as a second client on one machine.
 a value with `/` is a path. the name stays visible on disk, so do not use a
 personal name.
 
+### start the macOS client
+
+```sh
+cargo run -p im-gui
+```
+
+the Metal Toolchain must be installed (see build requirements). use
+`-p NAME` for another profile, as in `im`. at the first start paste the
+`Server code:` from `imd` in the Welcome form and choose a password. the
+app then offers Touch ID: with "Use Touch ID" the app keeps the password
+in the Keychain and asks for a finger at each start, and with "No" it
+asks for the password. the limit of this plan is in the threat model.
+
+`im` and `im-gui` can use the same profile, but only one at a time. the
+second client shows "The profile is open in another im client; close it
+first". close the first client and try again. closing the window of
+`im-gui` keeps the session and the sync running; click the Dock icon to
+open the window again, and press Cmd-Q to quit. `gui.json` in the
+profile directory keeps the switches `touch_id` and `show_text`.
+
 ### start a chat
 
 1. the first person runs `/contact`, presses `y` to copy the one-time code,
@@ -243,7 +287,7 @@ the owner role to another member before it leaves.
 | `/rename NAME` | set the local chat name |
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, and version |
-| `/enroll` | enter a new enrollment secret or a server code in a hidden field |
+| `/enroll` | enter a new enrollment secret or server code (hidden) |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
 | `/group NAME` | create a group |

@@ -459,6 +459,9 @@ impl Client {
                     }
                     receive(conn, &mut state, index, record)?;
                 }
+                if group && count < MAX_FETCH as usize {
+                    super::chain::settle(&mut state.chats[index]);
+                }
                 state.save(conn)
             })?;
             if count < MAX_FETCH as usize {

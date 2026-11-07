@@ -707,7 +707,10 @@ pub(super) fn receive_group(
                 }
                 Ok(())
             }
-            Ok(App::Delete { message_id, chain, .. }) => {
+            Ok(App::Delete { message_id, chain, seq, .. }) => {
+                if let Some(seq) = seq {
+                    super::chain::deleted(chat, seq);
+                }
                 let sends =
                     chat.group_state.as_ref().is_some_and(|group| {
                         group.rights_of(&from).has(Rights::SEND)

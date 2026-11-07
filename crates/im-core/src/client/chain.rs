@@ -45,9 +45,38 @@ pub(super) fn advance(chat: &mut Chat, record: &Record) {
     if !check_digest(record) {
         chat.history_differs = true;
     }
+    // A deleted record must be named by a deletion record, or the server
+    // hid it from this member.
+    if record.payload.is_none() && !chat.chain_broken {
+        chat.unexplained.push(record.seq);
+    }
     let hash = next(&chat.chain.hash, record.seq, &record.digest);
     chat.chain = ChainPoint { seq: record.seq, hash };
     remember(chat);
+}
+
+/// Remembers a log number that a deletion record named.
+pub(super) fn deleted(chat: &mut Chat, seq: u64) {
+    chat.deleted_seqs.push(seq);
+    if chat.deleted_seqs.len() > MAX_POINTS {
+        chat.deleted_seqs.remove(0);
+    }
+}
+
+/// After a fetch reached the end of the log: a deletion record is in
+/// the log before its text loses the payload, so each deleted record
+/// must be named by now.
+pub(super) fn settle(chat: &mut Chat) {
+    let unexplained = std::mem::take(&mut chat.unexplained);
+    let hidden = unexplained.iter().any(|seq| {
+        !chat.deleted_seqs.contains(seq)
+            && !chat.messages.iter().any(|message| {
+                message.deleted && message.seq == Some(*seq)
+            })
+    });
+    if hidden {
+        chat.history_differs = true;
+    }
 }
 
 /// Starts the chain of a new member at the point of its welcome.

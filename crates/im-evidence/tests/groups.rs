@@ -1192,3 +1192,32 @@ fn a_text_deleted_after_a_lost_reply_is_deleted_for_all() -> Result<()> {
     assert!(chat.messages.iter().all(|m| m.text != "lost reply"));
     Ok(())
 }
+
+#[test]
+fn a_record_shown_as_deleted_shows_the_history_warning() -> Result<()> {
+    assert_eq!(lied_to(Lie::Erase)?, (false, true));
+    Ok(())
+}
+
+#[test]
+fn an_honest_deletion_shows_no_history_warning() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.send(ids[1].clone(), "seen")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let message = message_id(&bob, &ids[1], "seen");
+    bob.delete_message(ids[1].clone(), &message)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "later")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    bob.send(ids[1].clone(), "last")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    for (client, id) in
+        [(&alice, &ids[0]), (&bob, &ids[1]), (&carol, &ids[2])]
+    {
+        assert!(!view(client, id).history_differs);
+    }
+    Ok(())
+}

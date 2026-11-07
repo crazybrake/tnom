@@ -99,8 +99,10 @@ and sender authenticity in that case.
   breaks a rule. members keep a hash chain over the log and compare chain
   points in group texts, so a server that hides, adds, or changes a
   record for some members gives them "group history differs between
-  members". the server can still refuse to deliver or delay; members see
-  it but cannot force delivery.
+  members". a record that the server shows as deleted must be named by
+  a deletion record, so the server cannot hide a record that way. the
+  server can still refuse to deliver or delay; members see it but cannot
+  force delivery.
 - limits: a claim older than the last 1024 chain points is not checked,
   and a member with missed history cannot check claims at all.
 - evidence in the first chat: `replayed_setup_is_idempotent` and

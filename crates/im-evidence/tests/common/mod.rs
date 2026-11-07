@@ -139,6 +139,8 @@ pub enum Lie {
     Hide(Blob),
     /// Fetch replies give the record with this payload a wrong digest.
     Digest(Blob),
+    /// Fetch replies show the record with this payload as deleted.
+    Erase(Blob),
 }
 
 pub struct Lying {
@@ -164,6 +166,13 @@ impl Mailbox for Lying {
                 for record in records.iter_mut() {
                     if same(record, blob) {
                         record.digest = Fixed([0xEE; 32]);
+                    }
+                }
+            }
+            Lie::Erase(blob) => {
+                for record in records.iter_mut() {
+                    if same(record, blob) {
+                        record.payload = None;
                     }
                 }
             }

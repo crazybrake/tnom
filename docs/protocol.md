@@ -294,7 +294,8 @@ still opens.
 ### message deletion
 
 `delete` is an application record with `version: 1`, the 32-byte
-`message_id` of the text, and a chain point. a client accepts it from the
+`message_id` of the text, its log number `seq` when the author knows
+it, and a chain point. a client accepts it from the
 author of the message, or from a group member with `delete`. in a direct
 chat each peer deletes only its own messages. the client erases the text
 in its vault and shows "message deleted". the author then removes the
@@ -311,7 +312,10 @@ each group member keeps a chain over the log:
 `h(n) = SHA-256(h(n-1) || n || digest(n))`, with `n` as 8 big-endian
 bytes and `h(0)` as 32 zero bytes. every record counts: own, deleted, or
 unreadable. a record whose payload does not match its digest counts as a
-changed history.
+changed history. so does a deleted record that no deletion record names
+by its `seq` when the fetch reaches the end of the log: an honest client
+appends the deletion record before it removes the text, so a deleted
+record with no such name was hidden by the server.
 
 each group text and each deletion carries `chain`, the last chain point
 that its author saw (`seq` and `hash`). a receiver compares it with its

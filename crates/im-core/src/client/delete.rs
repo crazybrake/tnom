@@ -139,7 +139,12 @@ impl Client {
             let payload = seal(
                 conn,
                 chat,
-                &App::Delete { version: 1, message_id, chain },
+                &App::Delete {
+                    version: 1,
+                    message_id,
+                    seq: entry.seq,
+                    chain,
+                },
             )?;
             let token = if entry.outgoing {
                 entry.record_token.clone().or_else(|| chat.manage.clone())

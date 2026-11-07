@@ -195,6 +195,12 @@ pub(super) struct Chat {
     /// group stays read-only for it until it joins again.
     #[serde(default)]
     pub chain_broken: bool,
+    /// Deleted records of this fetch that no deletion record named yet.
+    #[serde(default)]
+    pub unexplained: Vec<u64>,
+    /// Log numbers that deletion records named.
+    #[serde(default)]
+    pub deleted_seqs: Vec<u64>,
     /// Own names from the group leaves, the own one too.
     #[serde(default)]
     pub own_names: Vec<(MemberId, String)>,
@@ -270,6 +276,10 @@ pub(super) enum App {
     Delete {
         version: u16,
         message_id: Token,
+        /// The log number of the deleted text, so that a member who
+        /// gets it only as a deleted record knows why.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chain: Option<ChainPoint>,
     },
@@ -351,6 +361,8 @@ impl Chat {
             chain_points: Vec::new(),
             history_differs: false,
             chain_broken: false,
+            unexplained: Vec::new(),
+            deleted_seqs: Vec::new(),
             own_names: Vec::new(),
             aliases: Vec::new(),
         })

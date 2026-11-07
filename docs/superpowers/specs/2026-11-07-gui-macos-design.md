@@ -360,7 +360,7 @@ Toolchain, and rustc 1.99.1. the code was thrown away.
 | 10000 rows | starts. smoothness and IME not checked | needs owner |
 | test support | `TestAppContext` runs from crates.io | use it for views |
 | Keychain A | `-34018` with ad-hoc signature | not used |
-| Keychain B | write and read give `0` | use plan B |
+| Keychain B | write and read give `0` | plan B, biometry not verified |
 
 notes for the table:
 
@@ -384,6 +384,10 @@ notes for the table:
   prompt. `LAContext::evaluatePolicy` returned `-4` (system cancel) at
   once, because the spike had no window session. the Touch ID check must
   run in the GUI app. the prompt text needs the owner.
+- Keychain B decision: biometry is not verified and needs the owner.
+- plan B limit: the item is a plain generic password. only the code of
+  the app does the Touch ID check, not the OS. the Keychain access rule
+  ties the item to the app signature and stops other programs.
 
 the GPUI names that compiled. the dependency lines are:
 
@@ -417,7 +421,9 @@ platform crate is used as `gpui_platform::application()`.
 - Dock reopen: `app.on_reopen(|cx| { ... })` on the value from
   `gpui_platform::application()`, before `app.run`. it compiled. a click
   on the Dock icon was not tested, because the spike had no screen.
-- tests: dev dependency `gpui-pre` with `features = ["test-support"]`.
+- tests: the dev dependency line is
+  `gpui = { package = "gpui-pre", version = "=0.3.11", features =
+  ["test-support"] }` (one line in `Cargo.toml`).
   `#[gpui::test] fn t(cx: &mut TestAppContext)`, with `use
   gpui::{AppContext, TestAppContext}`. do not write `use gpui::*` in the
   test module: the glob import makes `#[test]` resolve to `gpui::test`,

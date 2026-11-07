@@ -101,6 +101,7 @@ pub struct AppState {
     composer_update: Option<Zeroizing<String>>,
     action_pending: bool,
     read_pending: bool,
+    generation: u64,
 }
 
 // Text typed as a command can hold a secret, so it stays in memory.
@@ -139,6 +140,7 @@ impl AppState {
             composer_update: None,
             action_pending: false,
             read_pending: false,
+            generation: 0,
         }
     }
 
@@ -286,6 +288,12 @@ impl AppState {
         }
     }
 
+    /// Rises at each new snapshot. A view rebuilds its rows only when
+    /// this value changes, not at each event.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn draft(&self, id: &str) -> &str {
         self.drafts.get(id).map_or("", |text| text.as_str())
     }
@@ -378,6 +386,7 @@ impl AppState {
     }
 
     fn adopt(&mut self, snapshot: Snapshot) {
+        self.generation = self.generation.wrapping_add(1);
         self.note_new_chats(&snapshot);
         for chat in &snapshot.chats {
             self.drafts

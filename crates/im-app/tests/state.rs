@@ -946,3 +946,18 @@ fn member_hint_marks_a_clash() {
     assert_eq!(member_hint(Some("Ann"), false).as_deref(), Some("(Ann)"));
     assert_eq!(member_hint(None, false), None);
 }
+
+#[test]
+fn only_a_new_snapshot_changes_the_generation() {
+    let mut state = AppState::new(false, PathBuf::from("/p"), false);
+    let start = state.generation();
+    state.apply(Event::Ready(Snapshot {
+        chats: vec![chat("a", "Alice")],
+        own_label: String::new(),
+        server: String::new(),
+    }));
+    let ready = state.generation();
+    assert_ne!(ready, start);
+    state.apply(Event::Synced(12));
+    assert_eq!(state.generation(), ready);
+}

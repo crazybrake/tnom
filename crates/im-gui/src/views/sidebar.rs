@@ -27,6 +27,8 @@ pub struct Sidebar {
     sizes: Rc<Vec<Size<Pixels>>>,
     active: Option<ChatId>,
     scroll: VirtualListScrollHandle,
+    /// The snapshot generation and the chat of the shown rows.
+    seen: Option<(u64, Option<ChatId>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -41,10 +43,10 @@ impl Sidebar {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let subscriptions = vec![
-            cx.observe(&bridge, |this, _, cx| this.refresh(cx)),
+            cx.observe(&bridge, |this, _, cx| this.refresh(false, cx)),
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 match event {
-                    InputEvent::Change => this.refresh(cx),
+                    InputEvent::Change => this.refresh(true, cx),
                     InputEvent::PressEnter { .. } => this.open_first(cx),
                     _ => {}
                 }
@@ -57,15 +59,23 @@ impl Sidebar {
             sizes: Rc::new(Vec::new()),
             active: None,
             scroll: VirtualListScrollHandle::new(),
+            seen: None,
             _subscriptions: subscriptions,
         };
-        sidebar.refresh(cx);
+        sidebar.refresh(true, cx);
         sidebar
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    // Rows change only with a new snapshot, another chat, or a new
+    // filter; other events do not build them again.
+    fn refresh(&mut self, filter_changed: bool, cx: &mut Context<Self>) {
         let filter = self.search.read(cx).value();
         let state = &self.bridge.read(cx).session.state;
+        let seen = (state.generation(), state.active.clone());
+        if !filter_changed && self.seen.as_ref() == Some(&seen) {
+            return;
+        }
+        self.seen = Some(seen);
         let rows = chat_rows(state, &filter);
         self.active = state.active.clone();
         if rows.len() != self.sizes.len() {

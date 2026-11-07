@@ -394,3 +394,38 @@ fn a_server_code_is_never_a_message() {
     assert_eq!(secret_kind("/join x"), Some(SecretKind::Invitation));
     assert_eq!(secret_kind("im1:abc"), Some(SecretKind::Invitation));
 }
+
+const PANEL: &str = "╭ Invitation ──────╮\n\
+                     │ im1:abc          │\n\
+                     │ def              │\n\
+                     ╰──────────────────╯\n";
+
+#[test]
+fn a_panel_copy_with_borders_and_a_title_is_an_invitation() {
+    assert_eq!(secret_kind(PANEL), Some(SecretKind::Invitation));
+    assert!(is_secret_text(PANEL));
+    let Parsed::Usage(spec) = parse(PANEL) else {
+        panic!("expected usage");
+    };
+    assert_eq!(spec.name, "join");
+    let Parsed::Run(Action::Join(code)) = parse(&format!("/join {PANEL}"))
+    else {
+        panic!("expected join");
+    };
+    assert_eq!(code.as_str(), "im1:abcdef");
+    let code = im_app::commands::invitation_code(PANEL);
+    assert_eq!(code.as_str(), "im1:abcdef");
+}
+
+#[test]
+fn a_panel_copy_of_a_server_code_is_refused() {
+    let panel = "╭ Server code ──╮\n│ ims1:AQAQ   │\n╰──────────────╯";
+    assert_eq!(secret_kind(panel), Some(SecretKind::ServerCode));
+    assert!(matches!(parse(panel), Parsed::Refused(_)));
+}
+
+#[test]
+fn a_code_inside_a_line_is_still_text() {
+    assert_eq!(secret_kind("╭ see im1:abc ╮"), None);
+    assert!(matches!(parse("see ims1:abc"), Parsed::Text(_)));
+}

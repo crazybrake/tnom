@@ -35,7 +35,7 @@ impl ChatScreen {
     ) -> Self {
         let sidebar =
             cx.new(|cx| Sidebar::new(bridge.clone(), window, cx));
-        let feed = cx.new(|cx| Feed::new(bridge.clone(), cx));
+        let feed = cx.new(|cx| Feed::new(bridge.clone(), window, cx));
         let composer =
             cx.new(|cx| ComposerView::new(bridge.clone(), window, cx));
         let subscriptions = vec![

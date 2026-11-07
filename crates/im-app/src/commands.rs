@@ -1,6 +1,6 @@
 use crate::action::Action;
 use im_core::group::{Rights, Role};
-use im_core::server_code::is_server_code;
+use im_core::server_code::{is_server_code, SERVER_CODE_PREFIX};
 use zeroize::Zeroizing;
 
 const LINK_USES: u32 = 50;
@@ -128,9 +128,48 @@ pub const REGISTRY: &[CommandSpec] = &[
 const JOIN: &str = "/join";
 const CODE_PREFIX: &str = "im1:";
 
+// White space and box-drawing characters, as in a copied panel. The
+// range is the same as in the server code cleanup.
+fn is_frame(c: char) -> bool {
+    c.is_whitespace() || ('\u{2500}'..='\u{257F}').contains(&c)
+}
+
 // A copied code can start with white space or a panel border.
 fn without_frame(input: &str) -> &str {
-    input.trim_start_matches(|c: char| c.is_whitespace() || c == '│')
+    input.trim_start_matches(is_frame)
+}
+
+// True when a line, without its frame, starts with the prefix. A panel
+// copy can have a top border and a title before the code.
+fn has_code_line(input: &str, prefix: &str) -> bool {
+    input.lines().any(|line| without_frame(line).starts_with(prefix))
+}
+
+/// The invitation code in a text, with no frame, white space, or
+/// `/join`. The code starts at the first line that starts with `im1:`
+/// and can go on over the next lines; with no such line, all the text
+/// is the code.
+pub fn invitation_code(input: &str) -> Zeroizing<String> {
+    code_from(join_rest(input).unwrap_or(input))
+}
+
+fn code_from(rest: &str) -> Zeroizing<String> {
+    let mut start = 0;
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let bare = without_frame(line);
+        if bare.starts_with(CODE_PREFIX) {
+            start = offset + line.len() - bare.len();
+            break;
+        }
+        offset += line.len();
+    }
+    // The capacity never grows, so no partial copy stays in freed memory.
+    let mut code = Zeroizing::new(String::with_capacity(rest.len()));
+    for c in rest[start..].chars().filter(|c| !is_frame(*c)) {
+        code.push(c);
+    }
+    code
 }
 
 // The text after the command name, if the input is a join command.
@@ -156,10 +195,10 @@ pub enum SecretKind {
 /// server code, on any number of lines. Such text is never stored as a
 /// draft and never sent as a message.
 pub fn secret_kind(input: &str) -> Option<SecretKind> {
-    if is_server_code(input) {
+    if is_server_code(input) || has_code_line(input, SERVER_CODE_PREFIX) {
         Some(SecretKind::ServerCode)
     } else if join_rest(input).is_some()
-        || without_frame(input).starts_with(CODE_PREFIX)
+        || has_code_line(input, CODE_PREFIX)
     {
         Some(SecretKind::Invitation)
     } else {
@@ -173,9 +212,7 @@ pub fn is_secret_text(input: &str) -> bool {
 
 // A code copied from a panel can hold line breaks and box characters.
 fn parse_join(rest: &str) -> Parsed {
-    let code: Zeroizing<String> = Zeroizing::new(
-        rest.chars().filter(|c| !c.is_whitespace() && *c != '│').collect(),
-    );
+    let code = code_from(rest);
     if code.is_empty() {
         match find("join") {
             Some(spec) => Parsed::Usage(spec),
@@ -338,13 +375,13 @@ pub fn parse(input: &str) -> Parsed {
     if input.trim().is_empty() {
         return Parsed::Empty;
     }
-    if is_server_code(input) {
+    if secret_kind(input) == Some(SecretKind::ServerCode) {
         return Parsed::Refused(SERVER_CODE_REFUSED);
     }
     if let Some(rest) = join_rest(input) {
         return parse_join(rest);
     }
-    if without_frame(input).starts_with(CODE_PREFIX) {
+    if has_code_line(input, CODE_PREFIX) {
         return parse_join("");
     }
     if let Some(text) = input.strip_prefix("//") {

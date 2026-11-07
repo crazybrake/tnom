@@ -1,6 +1,6 @@
 //! The composer text, its history, and the secret checks.
 use im_app::action::Action;
-use im_app::commands::{secret_kind, SecretKind};
+use im_app::commands::{invitation_code, secret_kind, SecretKind};
 use im_app::history::InputHistory;
 use zeroize::Zeroizing;
 
@@ -8,7 +8,6 @@ pub const SERVER_CODE_REFUSED: &str =
     "This is a server code; use it in Settings > Server";
 const INVITATION_REFUSED: &str =
     "This is an invitation code; paste it to accept it";
-const JOIN: &str = "/join";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PasteResult {
@@ -37,6 +36,7 @@ impl Composer {
                 PasteResult::ServerCode
             }
             Some(SecretKind::Invitation) => {
+                self.refused = None;
                 PasteResult::Invitation(invitation_code(text))
             }
             None => {
@@ -114,22 +114,6 @@ impl Composer {
     pub fn newline(&mut self) {
         self.text.push('\n');
     }
-}
-
-// The code from a copied panel: no white space and no box characters.
-// A copied "/join CODE" gives only the code.
-fn invitation_code(text: &str) -> Zeroizing<String> {
-    let text =
-        text.trim_start_matches(|c: char| c.is_whitespace() || c == '│');
-    let rest = match text.get(..JOIN.len()) {
-        Some(name) if name.eq_ignore_ascii_case(JOIN) => {
-            &text[JOIN.len()..]
-        }
-        _ => text,
-    };
-    Zeroizing::new(
-        rest.chars().filter(|c| !c.is_whitespace() && *c != '│').collect(),
-    )
 }
 
 #[cfg(test)]
@@ -214,5 +198,33 @@ mod tests {
         let mut composer = with("a");
         composer.newline();
         assert_eq!(composer.text.as_str(), "a\n");
+    }
+
+    #[test]
+    fn a_framed_multi_line_invitation_is_not_inserted() {
+        let mut composer = with("note ");
+        composer.refused = Some(SERVER_CODE_REFUSED);
+        let panel = "╭ Invitation ──╮\n\
+                     │ im1:abc     │\n\
+                     │ def         │\n\
+                     ╰──────────────╯";
+        let code = Zeroizing::new("im1:abcdef".to_owned());
+        assert_eq!(composer.paste(panel), PasteResult::Invitation(code));
+        assert_eq!(composer.text.as_str(), "note ");
+        assert_eq!(composer.refused, None);
+    }
+
+    #[test]
+    fn a_framed_multi_line_server_code_is_refused() {
+        let mut composer = Composer::default();
+        let panel = "╭ Server code ─╮\n\
+                     │ ims1:AQAQ    │\n\
+                     │ Y2hh         │\n\
+                     ╰──────────────╯";
+        assert_eq!(composer.paste(panel), PasteResult::ServerCode);
+        assert_eq!(composer.text.as_str(), "");
+        composer.text = Zeroizing::new(panel.to_owned());
+        assert!(composer.enter().is_none());
+        assert_eq!(composer.refused, Some(SERVER_CODE_REFUSED));
     }
 }

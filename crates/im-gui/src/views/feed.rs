@@ -34,27 +34,51 @@ pub struct Feed {
     places: HashMap<ChatId, Place>,
     banners: Vec<Banner>,
     empty: &'static str,
+    /// The snapshot generation, marker, and chat of the shown rows.
+    seen: Option<(u64, Option<usize>, Option<ChatId>)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Feed {
-    pub fn new(bridge: Entity<Bridge>, cx: &mut Context<Self>) -> Self {
-        let subscriptions =
-            vec![cx.observe(&bridge, |this, _, cx| this.refresh(cx))];
+    pub fn new(
+        bridge: Entity<Bridge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = vec![
+            cx.observe_in(&bridge, window, |this, _, window, cx| {
+                this.refresh(window, cx)
+            }),
+            // a chat that is open in an inactive window is read when
+            // the window becomes active.
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.scrolled(window, cx)
+            }),
+        ];
         let mut feed = Self {
             bridge,
             chat: None,
             places: HashMap::new(),
             banners: Vec::new(),
             empty: "",
+            seen: None,
             _subscriptions: subscriptions,
         };
-        feed.refresh(cx);
+        feed.refresh(window, cx);
         feed
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    // The worker sends events that do not change the snapshot, such as
+    // `Synced` each second; the rows are built again only for a new
+    // snapshot, a new marker, or another chat.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.bridge.read(cx).session.state;
+        let seen =
+            (state.generation(), state.new_marker, state.active.clone());
+        if self.seen.as_ref() == Some(&seen) {
+            return;
+        }
+        self.seen = Some(seen);
         let Some(chat) = state.active_chat() else {
             self.chat = None;
             self.banners.clear();
@@ -91,8 +115,11 @@ impl Feed {
                     }
                     scroller
                 });
-                let scroll =
-                    cx.observe(&scroller, |this, _, cx| this.scrolled(cx));
+                let scroll = cx.observe_in(
+                    &scroller,
+                    window,
+                    |this, _, window, cx| this.scrolled(window, cx),
+                );
                 let place = Place {
                     scroller,
                     rows: Rc::new(rows),
@@ -102,13 +129,14 @@ impl Feed {
             }
         }
         self.chat = Some(id);
-        self.scrolled(cx);
+        self.scrolled(window, cx);
         cx.notify();
     }
 
-    // The state marks a chat read only while the feed is at the bottom.
-    // It has no other change, so the views do not redraw.
-    fn scrolled(&mut self, cx: &mut Context<Self>) {
+    // The state marks a chat read only while the feed is at the bottom
+    // and the window is active. It has no other change, so the views
+    // do not redraw.
+    fn scrolled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chat = self.chat.as_ref();
         let Some(place) = chat.and_then(|c| self.places.get(c)) else {
             return;
@@ -117,7 +145,7 @@ impl Feed {
         self.bridge.update(cx, |bridge, _| {
             bridge.session.state.at_bottom = bottom;
         });
-        if bottom {
+        if bottom && window.is_window_active() {
             perform_quiet(&self.bridge, Action::MarkRead, cx);
         }
     }

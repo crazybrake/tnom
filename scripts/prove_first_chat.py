@@ -281,6 +281,10 @@ CTRL_J = "\n"
 CTRL_O = "\x0f"
 CTRL_Q = "\x11"
 ESC = "\x1b"
+UP = "\x1b[A"
+ALT_UP = "\x1b[1;3A"
+DELETE = "\x1b[3~"
+CTRL_U = "\x15"
 PAGE_UP = "\x1b[5~"
 PAGE_DOWN = "\x1b[6~"
 DOWN = "\x1b[B"
@@ -1184,6 +1188,8 @@ class Proof:
         self.require("group_reader_cannot_send", (
             quiet not in alice.text() and quiet not in bob.text()))
 
+        title = self.phase3_proof(alice, bob, dave, bob_name, title)
+
         self.send(alice, "/role " + bob_name + " owner\r")
         self.wait("owner_moved", lambda: "· owner" in self.top(bob)
                   and "· admin" in self.top(alice))
@@ -1197,6 +1203,79 @@ class Proof:
         for actor in (bob, carol, dave):
             self.quit_client(actor)
         self.scan("group_data_absent_from_disk")
+
+    def short_secret(self, prefix):
+        # A name column has 10 cells, so a name must fit in it.
+        value = prefix + "-" + secrets.token_hex(4)
+        self.markers.append(value.encode("utf-8"))
+        return value
+
+    def delete_newest(self, actor):
+        self.send(actor, ALT_UP)
+        self.wait("selection_started", lambda: "Esc ends" in actor.text())
+        self.send(actor, DELETE)
+        self.wait("delete_asked", lambda: "Delete again" in actor.text())
+        self.send(actor, DELETE)
+
+    def phase3_proof(self, alice, bob, dave, bob_name, title):
+        renamed = self.secret("title")[:40]
+        self.send(alice, "/title " + renamed + "\r")
+        self.wait("group_title_changes", lambda: all(
+            renamed in self.top(actor) for actor in (alice, bob, dave)))
+        self.pass_check("group_title_changes")
+        self.markers.append(title.encode())
+
+        own = self.short_secret("n")
+        self.send(bob, "/name " + own + "\r")
+        self.wait("own_name_set", lambda: "Name change sent" in bob.text())
+        named = self.secret("bob-named")
+        self.send(bob, named + "\r")
+        self.wait("group_own_name_hint", lambda: any(
+            named in line and "(" + own + ")" in line
+            for line in self.feed_region(alice)))
+        self.pass_check("group_own_name_hint")
+
+        alias = self.short_secret("a")
+        self.send(alice, "/alias " + bob_name + " " + alias + "\r")
+        self.wait("alias_saved", lambda: "Alias saved" in alice.text())
+        aliased = self.secret("bob-aliased")
+        self.send(bob, aliased + "\r")
+        self.wait("alias_row", lambda: aliased in alice.text())
+        self.require("group_alias_is_local", (
+            any(aliased in line and alias in line
+                for line in self.feed_region(alice))
+            and alias not in bob.text() and alias not in dave.text()))
+
+        oops = self.secret("bob-oops")
+        self.send(bob, oops + "\r")
+        self.wait("oops_seen", lambda: oops in alice.text()
+                  and oops in dave.text())
+        self.delete_newest(bob)
+        self.wait("group_author_deletes", lambda: all(
+            oops not in actor.text() and "message deleted" in actor.text()
+            for actor in (alice, bob, dave)))
+        self.pass_check("group_author_deletes")
+
+        spam = self.secret("bob-spam")
+        self.send(bob, spam + "\r")
+        self.wait("spam_seen", lambda: spam in alice.text()
+                  and spam in dave.text())
+        self.delete_newest(alice)
+        self.wait("group_manager_deletes", lambda: all(
+            spam not in actor.text() for actor in (alice, bob, dave)))
+        self.pass_check("group_manager_deletes")
+
+        again = self.secret("alice-again")
+        self.send(alice, again + "\r")
+        self.wait("again_sent", lambda: again in bob.text())
+        self.send(alice, UP)
+        self.wait("input_history_recalls", lambda: (
+            alice.text().count(again) >= 2))
+        self.pass_check("input_history_recalls")
+        self.send(alice, CTRL_U)
+        self.wait("history_cleared", lambda: (
+            alice.text().count(again) == 1))
+        return renamed
 
     def request_count(self, actor):
         found = re.search(r"(\d+) requests", self.top(actor))

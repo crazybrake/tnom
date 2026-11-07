@@ -1007,6 +1007,9 @@ pub(super) fn join_from_welcome(
         return Ok(false);
     };
     chat.own_names = chat_crypto::own_names(conn, &gid)?;
+    // The title of the invitation was shown only while the person
+    // waited. From now on the group title shows, and a later /title too.
+    chat.label = None;
     chat.group = Some(gid);
     chat.kind = GroupKind::Group;
     chat.creator = group.owner().cloned();

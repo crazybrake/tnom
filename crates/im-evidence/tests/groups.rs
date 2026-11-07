@@ -1092,6 +1092,9 @@ fn a_title_change_needs_edit() -> Result<()> {
     alice.set_title(ids[0].clone(), "Renamed")?;
     sync_all(&mut [&mut alice, &mut bob])?;
     assert_eq!(view(&bob, &ids[1]).title, "Renamed");
+    // The title from the invitation is not a local label.
+    assert_eq!(view(&bob, &ids[1]).label, "Renamed");
+    assert_eq!(view(&alice, &ids[0]).label, "Renamed");
     assert!(alice.set_title(ids[0].clone(), "bad\u{202e}").is_err());
     Ok(())
 }

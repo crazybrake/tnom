@@ -282,6 +282,21 @@ fn reply_kind_must_match_requested_operation() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn delete_record_takes_done() -> Result<()> {
+    let (endpoint, pin, worker) =
+        serve(Outcome::Ok(Reply::Done), im_wire::PROTOCOL_VERSION, 0, 1);
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    let reply = mailbox.request(Operation::DeleteRecord {
+        log: im_wire::Fixed([1; 32]),
+        seq: 3,
+        token: im_wire::Fixed([2; 32]),
+    })?;
+    assert!(matches!(reply, Reply::Done));
+    worker.join().unwrap();
+    Ok(())
+}
+
 fn serve_raw(
     bytes: Vec<u8>,
 ) -> (String, im_wire::Token, thread::JoinHandle<()>) {

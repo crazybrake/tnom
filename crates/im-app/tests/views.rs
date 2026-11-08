@@ -63,6 +63,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         chats,
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),
+        last_chat: None,
     }
 }
 
@@ -209,4 +210,29 @@ fn a_rename_says_so() {
     state.apply(Event::Renamed(snapshot(vec![chat("a", "Ann B")])));
     let notice = state.notice.as_ref().map(|n| n.text.as_str());
     assert_eq!(notice, Some("Chat renamed on this device"));
+}
+
+#[test]
+fn the_chat_of_the_main_view_is_kept_in_the_profile() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    // the first snapshot opens "a" in the main view.
+    assert!(matches!(state.take_last_chat_command(),
+        Some(Command::LastChat(id)) if id == "a"));
+    assert!(state.take_last_chat_command().is_none());
+    state.dispatch(Action::SelectChat("b".into()));
+    assert!(matches!(state.take_last_chat_command(),
+        Some(Command::LastChat(id)) if id == "b"));
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("a".into()));
+    assert!(state.take_last_chat_command().is_none());
+}
+
+#[test]
+fn a_kept_chat_is_not_written_again() {
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    let mut first = snapshot(vec![chat("a", "ann")]);
+    first.last_chat = Some("a".into());
+    state.apply(Event::Ready(first));
+    assert!(state.take_last_chat_command().is_none());
 }

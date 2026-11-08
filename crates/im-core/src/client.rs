@@ -209,6 +209,8 @@ pub struct Snapshot {
     pub chats: Vec<ChatView>,
     pub own_label: String,
     pub server: String,
+    /// The chat of the main window at the last close, if it is there.
+    pub last_chat: Option<ChatId>,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -335,6 +337,7 @@ impl Client {
                 enrollment,
                 chats: Vec::new(),
                 outbox: Vec::new(),
+                last_chat: None,
             }
             .save(conn)
         })?;
@@ -668,6 +671,18 @@ impl Client {
         })
     }
 
+    /// Keeps the open chat of the main window in the encrypted profile.
+    pub fn set_last_chat(&mut self, id: Option<ChatId>) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if state.last_chat == id {
+                return Ok(());
+            }
+            state.last_chat = id;
+            state.save(conn)
+        })
+    }
+
     pub fn rename(&mut self, id: ChatId, name: &str) -> Result<()> {
         let name = name.trim();
         ensure!(
@@ -845,6 +860,10 @@ impl Client {
             chats,
             own_label: "no name".to_owned(),
             server: state.connection.endpoint.clone(),
+            last_chat: state
+                .last_chat
+                .clone()
+                .filter(|id| state.chats.iter().any(|c| &c.id == id)),
         })
     }
 }

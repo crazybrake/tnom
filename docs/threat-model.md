@@ -271,6 +271,11 @@ there is no trusted monotonic storage or complete backup-restore guarantee
 in the current PoC. do not describe ordinary crash recovery as protection
 against hostile rollback of a valid whole-profile snapshot.
 
+the profile directory holds one plain text file, `gui.json`, with the
+window place and two switches of `im-gui`. it holds no chat ID or name,
+so a person who reads the files sees how the window was, not with whom.
+the file names, sizes, and times of the profile files are not hidden.
+
 the macOS GUI keeps an optional copy of the profile password in the
 Keychain (plan B). the item is a plain generic password that belongs to
 the app. the Touch ID check is made by the code of the app, not by the

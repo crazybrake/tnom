@@ -61,6 +61,7 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
         chats,
         own_label: String::new(),
         server: String::new(),
+        last_chat: None,
     }));
     state
 }

@@ -94,6 +94,9 @@ pub struct AppState {
     drafts: BTreeMap<ChatId, Zeroizing<String>>,
     stored: BTreeMap<ChatId, Zeroizing<String>>,
     pending_drafts: BTreeMap<ChatId, Zeroizing<String>>,
+    /// The chat of the main view that the profile keeps, to write it
+    /// only when it changes.
+    kept_chat: Option<ChatId>,
     action_pending: bool,
     generation: u64,
     views: BTreeMap<ViewId, ViewState>,
@@ -120,6 +123,7 @@ impl AppState {
                 chats: Vec::new(),
                 own_label: String::new(),
                 server: String::new(),
+                last_chat: None,
             },
             online: None,
             path,
@@ -132,6 +136,7 @@ impl AppState {
             drafts: BTreeMap::new(),
             stored: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
+            kept_chat: None,
             action_pending: false,
             generation: 0,
             views: BTreeMap::from([(ViewId::MAIN, ViewState::new(true))]),
@@ -408,6 +413,17 @@ impl AppState {
         Some(Command::Draft(id, text))
     }
 
+    /// A write of the main view chat to the profile, when it changed.
+    /// A view that shows no chat keeps the last one.
+    pub fn take_last_chat_command(&mut self) -> Option<Command> {
+        let active = self.view().active.clone()?;
+        if self.kept_chat.as_ref() == Some(&active) {
+            return None;
+        }
+        self.kept_chat = Some(active.clone());
+        Some(Command::LastChat(active))
+    }
+
     /// True for a chat that appeared in this run and is not opened yet.
     pub fn is_new(&self, id: &str) -> bool {
         self.new_chats.contains(id)
@@ -416,6 +432,9 @@ impl AppState {
     // Notes each chat that becomes ready after the first snapshot. A chat
     // from an own contact code appears early, so readiness is the event.
     fn note_new_chats(&mut self, snapshot: &Snapshot) {
+        if self.known_chats.is_none() {
+            self.kept_chat = snapshot.last_chat.clone();
+        }
         let ready = snapshot
             .chats
             .iter()

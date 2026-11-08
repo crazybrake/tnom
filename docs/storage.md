@@ -21,8 +21,13 @@ host, so keep a profile on a local disk. a process that dies releases
 the lock. a second client gets the typed error `ProfileBusy`.
 
 `gui.json` is an optional file of `im-gui` in the profile directory. it
-holds only two switches: `touch_id` and `show_text`. it holds no
-password, code, or message text.
+is plain text, so it holds only values that say nothing about the chats:
+the switches `touch_id` and `show_text`, the list width, and the place
+and size of the main window. it holds no password, code, chat ID, or
+message text. the chat of the main window at the last close is in the
+encrypted client state (`last_chat`), as the drafts are. an older
+`im-gui` wrote that chat ID to `gui.json`; the next start removes it
+from the file.
 
 `key.bin` version 1 is exactly 96 bytes:
 

@@ -751,6 +751,7 @@ mod tests {
             chats: vec![chat("a", "mine"), chat("b", "bee")],
             own_label: String::new(),
             server: String::new(),
+            last_chat: None,
         }));
         let mut app = App {
             session,
@@ -896,6 +897,7 @@ mod tests {
                 chats: vec![first, chat("b", "bee")],
                 own_label: String::new(),
                 server: String::new(),
+                last_chat: None,
             },
             true,
         ));

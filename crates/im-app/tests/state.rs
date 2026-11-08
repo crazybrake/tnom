@@ -57,6 +57,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         chats,
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),
+        last_chat: None,
     }
 }
 
@@ -955,6 +956,7 @@ fn only_a_new_snapshot_changes_the_generation() {
         chats: vec![chat("a", "Alice")],
         own_label: String::new(),
         server: String::new(),
+        last_chat: None,
     }));
     let ready = state.generation();
     assert_ne!(ready, start);

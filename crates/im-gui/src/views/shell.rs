@@ -195,7 +195,15 @@ impl Shell {
                 true
             });
         } else {
-            shell.restore(settings.last_chat, cx);
+            let kept = shell
+                .bridge
+                .read(cx)
+                .session
+                .state
+                .snapshot
+                .last_chat
+                .clone();
+            shell.restore(kept, cx);
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |_, cx| {
                 let _ = entity.update(cx, |shell, _| shell.save_place());
@@ -350,15 +358,6 @@ impl Shell {
     // A chat opened from the list: one panel mode shows the chat.
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.narrow = Narrow::Chat;
-        if !self.secondary {
-            let state = &self.bridge.read(cx).session.state;
-            let chat = state.view_in(self.view).active.clone();
-            let saved =
-                GuiSettings::update(&self.profile, |s| s.last_chat = chat);
-            if saved.is_err() {
-                tracing::warn!("gui.json not saved");
-            }
-        }
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -718,6 +717,7 @@ mod tests {
             ],
             own_label: String::new(),
             server: String::new(),
+            last_chat: None,
         }));
         if select {
             bridge.session.perform(Action::SelectChat("a".into()));
@@ -1041,6 +1041,7 @@ mod tests {
             chats: vec![b],
             own_label: String::new(),
             server: String::new(),
+            last_chat: None,
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1237,6 +1238,7 @@ mod tests {
                     ],
                     own_label: String::new(),
                     server: String::new(),
+                    last_chat: None,
                 },
                 true,
             ));
@@ -1334,6 +1336,7 @@ mod tests {
             chats: vec![b],
             own_label: String::new(),
             server: String::new(),
+            last_chat: None,
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1418,5 +1421,28 @@ mod tests {
         let cursor =
             screen.read_with(cx, |s, cx| s.sidebar.read(cx).cursor);
         assert_eq!(cursor, Some(1), "the ring is on the pressed row");
+    }
+
+    #[gpui::test]
+    fn the_main_window_opens_the_kept_chat(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::bind_keys(cx);
+        });
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![
+                chat("a", Setup::Pending),
+                chat("b", Setup::Ready),
+            ],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: Some("b".into()),
+        }));
+        let bridge = cx.new(|_| bridge);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
     }
 }

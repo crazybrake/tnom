@@ -130,3 +130,24 @@ fn joining_with_another_endpoint_names_the_reason() -> Result<()> {
     assert_eq!(join_problem(error), Some(JoinProblem::OtherService));
     Ok(())
 }
+
+#[test]
+fn the_last_chat_stays_in_the_encrypted_profile() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, _bob, chat, _) = fixture.pair()?;
+    assert_eq!(alice.snapshot()?.last_chat, None);
+    alice.set_last_chat(Some(chat.clone()))?;
+    drop(alice);
+    let alice = fixture.reopen("a")?;
+    let last = alice.snapshot()?.last_chat;
+    assert_eq!(last.as_deref(), Some(chat.as_str()));
+    drop(alice);
+    // the chat ID is in no profile file as plain text.
+    for entry in std::fs::read_dir(fixture.root.path().join("a"))? {
+        let bytes = std::fs::read(entry?.path())?;
+        let plain =
+            bytes.windows(chat.len()).any(|w| w == chat.as_bytes());
+        assert!(!plain, "the chat ID is in a profile file");
+    }
+    Ok(())
+}

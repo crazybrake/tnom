@@ -746,6 +746,7 @@ mod tests {
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
+            last_chat: None,
         }));
         bridge
             .session
@@ -795,6 +796,7 @@ mod tests {
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
+            last_chat: None,
         }));
         bridge
             .session

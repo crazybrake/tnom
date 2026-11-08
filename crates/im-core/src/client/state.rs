@@ -27,6 +27,10 @@ pub(super) struct State {
     pub enrollment: Token,
     pub chats: Vec<Chat>,
     pub outbox: Vec<Outgoing>,
+    /// The chat of the main window at the last close. It stays in the
+    /// encrypted profile, because a chat ID is metadata.
+    #[serde(default)]
+    pub last_chat: Option<String>,
 }
 
 /// A commit that waits for the server log. It is saved with the pending

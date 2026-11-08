@@ -36,6 +36,8 @@ pub enum Command {
     Send(ChatId, Zeroizing<String>),
     Verify(ChatId, String),
     Draft(ChatId, Zeroizing<String>),
+    /// The chat of the main view, kept in the encrypted profile.
+    LastChat(ChatId),
     Rename(ChatId, String),
     MarkRead(ChatId),
     Quit,
@@ -242,6 +244,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_draft(chat, text.as_str())?;
             return Ok(None);
         }
+        Command::LastChat(chat) => {
+            client.set_last_chat(Some(chat))?;
+            return Ok(None);
+        }
         Command::Rename(chat, name) => {
             client.rename(chat, &name)?;
             Event::Renamed(client.snapshot()?)
@@ -434,7 +440,9 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 if let Some(client) = client.as_mut() {
                     let background = matches!(
                         command,
-                        Command::Draft(..) | Command::MarkRead(_)
+                        Command::Draft(..)
+                            | Command::MarkRead(_)
+                            | Command::LastChat(_)
                     );
                     match apply(client, command) {
                         Ok(Some(event)) => {

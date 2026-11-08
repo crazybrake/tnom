@@ -15,9 +15,10 @@ pub struct GuiSettings {
     /// The place of the main window, in points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
-    /// The chat of the main window at the last close.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_chat: Option<String>,
+    /// A chat ID that an older im-gui wrote here as plain text. It is
+    /// read only to remove it: the encrypted profile keeps it now.
+    #[serde(rename = "last_chat", skip_serializing)]
+    pub(crate) old_last_chat: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,11 +52,19 @@ pub fn place_on_screen(
 
 impl GuiSettings {
     /// A missing or bad file gives the default.
+    /// A file with a plain chat ID from an older im-gui is written
+    /// again at once, with no ID.
     pub fn load(profile: &Path) -> GuiSettings {
-        std::fs::read(profile.join(FILE))
+        let mut settings: GuiSettings = std::fs::read(profile.join(FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if settings.old_last_chat.take().is_some()
+            && settings.save(profile).is_err()
+        {
+            tracing::warn!("gui.json not cleaned");
+        }
+        settings
     }
 
     /// Loads the file, changes it, and saves it. Each writer uses this,
@@ -126,7 +135,17 @@ mod tests {
         assert!(settings.touch_id);
         assert_eq!(settings.list_width, None);
         assert_eq!(settings.window, None);
-        assert_eq!(settings.last_chat, None);
+    }
+
+    #[test]
+    fn an_old_last_chat_is_dropped_from_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = br#"{"touch_id":true,"show_text":false,"last_chat":"c1d2"}"#;
+        std::fs::write(dir.path().join(FILE), old).unwrap();
+        let settings = GuiSettings::load(dir.path());
+        assert!(settings.touch_id);
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(!text.contains("last_chat") && !text.contains("c1d2"));
     }
 
     #[test]

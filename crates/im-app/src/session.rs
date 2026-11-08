@@ -60,6 +60,9 @@ impl Session {
         while let Some(command) = self.state.take_draft_command() {
             self.outbox.push_back(command);
         }
+        if let Some(command) = self.state.take_last_chat_command() {
+            self.outbox.push_back(command);
+        }
         self.flush();
         let waiting = self.outbox.len();
         if let Some(debug) = self.state.debug.as_mut() {

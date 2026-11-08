@@ -140,7 +140,8 @@ mod tests {
     #[test]
     fn an_old_last_chat_is_dropped_from_the_file() {
         let dir = tempfile::tempdir().unwrap();
-        let old = br#"{"touch_id":true,"show_text":false,"last_chat":"c1d2"}"#;
+        let old =
+            br#"{"touch_id":true,"show_text":false,"last_chat":"c1d2"}"#;
         std::fs::write(dir.path().join(FILE), old).unwrap();
         let settings = GuiSettings::load(dir.path());
         assert!(settings.touch_id);

@@ -11,9 +11,9 @@ use crate::model::feed::Status;
 use crate::model::feed::{changed_range, feed_rows_at, Bubble, FeedRow};
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::{
-    anchored, deferred, div, point, px, relative, AnyElement, App,
-    AppContext, ClipboardItem, Context, DismissEvent, Entity, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, MouseButton,
+    anchored, canvas, deferred, div, point, px, relative, AnyElement, App,
+    AppContext, Bounds, ClipboardItem, Context, DismissEvent, Entity,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, Render, Styled, Subscription,
     WeakEntity, Window,
 };
@@ -26,6 +26,7 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -51,6 +52,7 @@ pub struct Feed {
     pub(crate) focus: FocusHandle,
     /// The message of the keyboard cursor.
     pub(crate) cursor: Option<MessageId>,
+    cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The message that waits for "Delete for all" to be confirmed.
     pub(crate) confirm: Option<MessageId>,
     /// The query and place of the search hit that the list shows.
@@ -65,6 +67,8 @@ struct Marks {
     current: Option<MessageId>,
     /// The keyboard cursor, while the feed has the focus.
     cursor: Option<MessageId>,
+    /// The bubble at the cursor writes its place here at each frame.
+    cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Feed {
@@ -96,6 +100,7 @@ impl Feed {
             popup: None,
             focus: cx.focus_handle(),
             cursor: None,
+            cursor_bounds: Rc::new(Cell::new(None)),
             confirm: None,
             hit: None,
             _subscriptions: subscriptions,
@@ -229,6 +234,7 @@ impl Feed {
                 .get(found.current)
                 .and_then(|h| id(h.message)),
             cursor: None,
+            cursor_bounds: Rc::default(),
         }
     }
 
@@ -240,6 +246,11 @@ impl Feed {
         cx: &mut Context<Self>,
     ) {
         self.menu = Some((bubble, position));
+        // a deleted message has no action: no empty menu shows.
+        if self.menu_actions(cx).is_empty() {
+            self.menu = None;
+            return;
+        }
         let feed = cx.weak_entity();
         let entries = self
             .menu_actions(cx)
@@ -352,7 +363,12 @@ impl Feed {
             })
         });
         if let Some(bubble) = bubble {
-            let at = point(px(48.), px(96.));
+            // under the message: the bubble at the cursor keeps its
+            // place at each frame.
+            let at = self
+                .cursor_bounds
+                .get()
+                .map_or(point(px(48.), px(96.)), |b| b.bottom_left());
             self.open_menu(bubble, at, window, cx);
         }
     }
@@ -407,7 +423,8 @@ impl Feed {
     fn menu_element(&self) -> Option<AnyElement> {
         let (_, position) = self.menu.as_ref()?;
         let popup = self.popup.clone()?;
-        let menu = anchored().position(*position).child(popup);
+        let menu =
+            anchored().position(*position).snap_to_window().child(popup);
         Some(deferred(menu).into_any_element())
     }
 
@@ -551,6 +568,25 @@ fn bubble(
     } else if marks.hits.contains(&bubble.id) {
         body = body.border_1().border_color(theme.warning.opacity(0.6));
     }
+    if at_cursor {
+        let place = marks.cursor_bounds.clone();
+        body = body.relative().child(
+            canvas(
+                move |bounds, _, _| place.set(Some(bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+    }
+    let (pressed, id) = (feed.clone(), bubble.id.clone());
+    body = body.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        let id = id.clone();
+        let _ = pressed.update(cx, |feed, cx| {
+            feed.cursor = Some(id);
+            cx.notify();
+        });
+    });
     let (feed, shown) = (feed.clone(), bubble.clone());
     body = body.on_mouse_down(
         MouseButton::Right,
@@ -703,6 +739,7 @@ impl Render for Feed {
         let mut marks = self.marks(cx);
         if focused {
             marks.cursor = self.cursor.clone();
+            marks.cursor_bounds = self.cursor_bounds.clone();
         }
         let marks = Rc::new(marks);
         let feed = cx.weak_entity();
@@ -813,5 +850,95 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert!(performed.is_empty());
+    }
+
+    fn feed_with<'a>(
+        cx: &'a mut TestAppContext,
+        dir: &tempfile::TempDir,
+        messages: Vec<im_core::client::MessageView>,
+    ) -> (gpui::Entity<Feed>, &'a mut gpui::VisualTestContext) {
+        cx.update(gpui_component::init);
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut alpha = chat("a", "Alpha");
+        alpha.messages = messages;
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge
+            .session
+            .perform(im_app::action::Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let (feed, cx) = cx.add_window_view(move |window, cx| {
+            Feed::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(700.), px(500.)));
+        cx.run_until_parked();
+        (feed, cx)
+    }
+
+    #[gpui::test]
+    fn a_deleted_message_opens_no_menu(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut gone = message("m1", "", true);
+        gone.deleted = true;
+        let (feed, cx) = feed_with(cx, &dir, vec![gone]);
+        let at = cx.debug_bounds("bubble-m1").expect("bubble").center();
+        cx.simulate_mouse_down(
+            at,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert!(feed.read_with(cx, |feed, _| feed.menu.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_message_moves_the_cursor(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let both =
+            vec![message("m1", "one", false), message("m2", "two", true)];
+        let (feed, cx) = feed_with(cx, &dir, both);
+        feed.update(cx, |feed, cx| feed.step(true, cx));
+        let cursor = |cx: &mut gpui::VisualTestContext| {
+            feed.read_with(cx, |feed, _| feed.cursor.clone())
+        };
+        assert_eq!(cursor(cx).as_deref(), Some("m2"));
+        let at = cx.debug_bounds("bubble-m1").expect("bubble").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert_eq!(cursor(cx).as_deref(), Some("m1"));
+    }
+
+    #[gpui::test]
+    fn the_keyboard_menu_opens_at_the_message(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let both =
+            vec![message("m1", "one", false), message("m2", "two", true)];
+        let (feed, cx) = feed_with(cx, &dir, both);
+        // the keys move the cursor only while the feed has the focus.
+        cx.update(|window, cx| {
+            let focus = feed.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        feed.update(cx, |feed, cx| feed.step(true, cx));
+        cx.run_until_parked();
+        let bubble = cx.debug_bounds("bubble-m2").expect("bubble");
+        cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| feed.open_cursor_menu(window, cx))
+        });
+        let at =
+            feed.read_with(cx, |feed, _| feed.menu.as_ref().map(|m| m.1));
+        let at = at.expect("the menu is open");
+        assert!(
+            at.y >= bubble.top() && at.y <= bubble.bottom() + px(8.),
+            "menu at {at:?}, bubble {bubble:?}"
+        );
+        assert!(
+            at.x >= bubble.left() - px(8.)
+                && at.x <= bubble.right() + px(8.)
+        );
     }
 }

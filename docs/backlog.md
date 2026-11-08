@@ -49,6 +49,28 @@ Privacy Pass:
   registrations.
 - how the change replaces `/enroll` and `imd --rotate-enrollment`.
 
+## more devices for one account
+
+### problem of one device
+
+each profile is one device with its own MLS keys. a person cannot use one
+account on a Mac and a phone, and settings cannot show the active
+sessions of an account.
+
+### idea for devices
+
+- each device is its own leaf in each MLS group of the account.
+- a new device joins with a QR code from a device that the account has.
+- a device list in settings, with "remove device", which removes the leaf
+  from each group.
+
+### open points for devices
+
+- how the members of a group see that two leaves are one person.
+- how the verification code covers more devices.
+- how a new device gets the history, or if it gets none.
+- the change to the protocol and the threat model.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

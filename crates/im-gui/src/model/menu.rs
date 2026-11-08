@@ -44,10 +44,12 @@ mod tests {
     use crate::model::fixtures::{chat, message};
 
     fn first(chat: &ChatView) -> Bubble {
-        match feed_rows(chat).into_iter().next() {
-            Some(FeedRow::Message(bubble)) => bubble,
-            _ => panic!("no bubble"),
-        }
+        let found =
+            feed_rows(chat).into_iter().find_map(|row| match row {
+                FeedRow::Message(bubble) => Some(bubble),
+                _ => None,
+            });
+        found.expect("no bubble")
     }
 
     #[test]

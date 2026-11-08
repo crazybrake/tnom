@@ -377,7 +377,9 @@ fn bubble(
         .text_color(color)
         .flex()
         .flex_col();
-    if let Some(sender) = &bubble.sender {
+    if let Some(sender) =
+        bubble.sender.as_ref().filter(|_| bubble.first_of_group)
+    {
         let mut name = div()
             .flex()
             .gap_1()
@@ -398,6 +400,14 @@ fn bubble(
         text = text.italic().opacity(0.7);
     }
     let mut line = div().flex().items_end().gap_2().child(text);
+    line = line.child(
+        div()
+            .flex_none()
+            .text_size(t.text_small)
+            .opacity(0.)
+            .group_hover("bubble", |style| style.opacity(0.7))
+            .child(bubble.time.clone()),
+    );
     if let Some(mark) = status(bubble.status) {
         line = line.child(
             div()
@@ -419,9 +429,30 @@ fn bubble(
             feed.open_menu(shown, event.position, cx)
         });
     });
-    let row = div().w_full().flex().px_4().py_0p5();
+    let gap = if bubble.first_of_group { t.space[1] } else { px(1.) };
+    let row = div().group("bubble").w_full().flex().px_4().pt(gap);
     let row = if bubble.outgoing { row.justify_end() } else { row };
     row.child(body).into_any_element()
+}
+
+fn day_row(date: &str, cx: &App) -> AnyElement {
+    let t = theme::tokens();
+    div()
+        .w_full()
+        .py(t.space[1])
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .px(t.space[2])
+                .py_0p5()
+                .rounded_full()
+                .bg(cx.theme().muted)
+                .text_size(t.text_small)
+                .text_color(theme::muted_text(cx))
+                .child(date.to_owned()),
+        )
+        .into_any_element()
 }
 
 fn new_messages(cx: &App) -> AnyElement {
@@ -451,6 +482,7 @@ fn row(
     match rows.get(index) {
         Some(FeedRow::Message(b)) => bubble(b, marks, feed, cx),
         Some(FeedRow::NewMessages) => new_messages(cx),
+        Some(FeedRow::Day(date)) => day_row(date, cx),
         None => div().into_any_element(),
     }
 }
@@ -574,8 +606,10 @@ mod tests {
         feed.update(cx, |feed, cx| {
             let chat = feed.chat.clone().unwrap();
             let rows = feed.places[&chat].rows.clone();
-            let Some(FeedRow::Message(bubble)) = rows.first().cloned()
-            else {
+            let Some(bubble) = rows.iter().find_map(|row| match row {
+                FeedRow::Message(bubble) => Some(bubble.clone()),
+                _ => None,
+            }) else {
                 panic!("no bubble");
             };
             feed.open_menu(bubble, point(px(1.), px(1.)), cx);

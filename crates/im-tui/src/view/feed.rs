@@ -3,6 +3,7 @@ use super::{Style, UiState};
 use crate::{cell_width, wrap_text};
 use im_app::state::AppState;
 use im_app::text::{clean_text, member_hint};
+use im_app::time::{clock, day};
 use im_core::client::{ChatView, Delivery, MessageView, Setup};
 use ratatui::{
     layout::Rect,
@@ -25,31 +26,6 @@ pub struct Feed {
     count: usize,
     hit: Option<(usize, usize, usize)>,
     selected: Option<usize>,
-}
-
-fn local_time(timestamp: u64) -> libc::tm {
-    let time = timestamp as libc::time_t;
-    // SAFETY: an all-zero tm is valid, and both pointers stay valid here.
-    unsafe {
-        let mut output: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&time, &mut output);
-        output
-    }
-}
-
-fn day(timestamp: u64) -> String {
-    let time = local_time(timestamp);
-    format!(
-        "{:04}-{:02}-{:02}",
-        time.tm_year + 1900,
-        time.tm_mon + 1,
-        time.tm_mday
-    )
-}
-
-fn clock(timestamp: u64) -> String {
-    let time = local_time(timestamp);
-    format!("{:02}:{:02}", time.tm_hour, time.tm_min)
 }
 
 pub(super) fn now() -> u64 {

@@ -1,6 +1,7 @@
 //! The rows of the message feed.
 use super::chats::DELETED;
 use im_app::text::member_hint;
+use im_app::time::{clock, day};
 use im_core::client::{
     unsafe_display_char, ChatView, Delivery, MessageId, MessageView,
 };
@@ -24,13 +25,22 @@ pub struct Bubble {
     pub status: Status,
     pub deleted: bool,
     pub can_delete: bool,
+    /// The local time `HH:MM`.
+    pub time: String,
+    /// The first message of a group shows the sender name.
+    pub first_of_group: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeedRow {
     Message(Bubble),
     NewMessages,
+    /// A date separator, `YYYY-MM-DD`.
+    Day(String),
 }
+
+/// Messages of one sender closer than this stay in one group.
+pub const GROUP_SECONDS: u64 = 300;
 
 /// The rows with the "new messages" line before `first_unread`.
 pub fn feed_rows(chat: &ChatView) -> Vec<FeedRow> {
@@ -43,14 +53,36 @@ pub fn feed_rows_at(
     chat: &ChatView,
     marker: Option<usize>,
 ) -> Vec<FeedRow> {
-    let mut rows = Vec::with_capacity(chat.messages.len() + 1);
+    let mut rows = Vec::with_capacity(chat.messages.len() + 2);
+    let mut last: Option<(&MessageView, String)> = None;
     for (index, message) in chat.messages.iter().enumerate() {
-        if marker == Some(index) {
+        let date = day(message.timestamp);
+        let new_day = last.as_ref().is_none_or(|(_, d)| *d != date);
+        if new_day {
+            rows.push(FeedRow::Day(date.clone()));
+        }
+        let marked = marker == Some(index);
+        if marked {
             rows.push(FeedRow::NewMessages);
         }
-        rows.push(FeedRow::Message(bubble(message)));
+        let joined = !new_day
+            && !marked
+            && last
+                .as_ref()
+                .is_some_and(|(before, _)| same_group(before, message));
+        let mut shown = bubble(message);
+        shown.first_of_group = !joined;
+        rows.push(FeedRow::Message(shown));
+        last = Some((message, date));
     }
     rows
+}
+
+fn same_group(before: &MessageView, message: &MessageView) -> bool {
+    before.outgoing == message.outgoing
+        && before.sender == message.sender
+        && message.timestamp.saturating_sub(before.timestamp)
+            < GROUP_SECONDS
 }
 
 fn bubble(message: &MessageView) -> Bubble {
@@ -81,6 +113,8 @@ fn bubble(message: &MessageView) -> Bubble {
         status,
         deleted: message.deleted,
         can_delete: message.can_delete,
+        time: clock(message.timestamp),
+        first_of_group: true,
     }
 }
 
@@ -118,15 +152,84 @@ pub fn show_text(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::model::fixtures::{chat, group, message};
-    use im_core::client::Delivery;
+    use im_core::client::{Delivery, MessageView};
 
     fn bubbles(rows: &[FeedRow]) -> Vec<&Bubble> {
         rows.iter()
             .filter_map(|row| match row {
                 FeedRow::Message(bubble) => Some(bubble),
-                FeedRow::NewMessages => None,
+                _ => None,
             })
             .collect()
+    }
+
+    fn at(id: &str, sender: &str, timestamp: u64) -> MessageView {
+        let mut m = message(id, "x", false);
+        m.sender = Some(sender.into());
+        m.timestamp = timestamp;
+        m
+    }
+
+    fn groups(rows: &[FeedRow]) -> Vec<bool> {
+        bubbles(rows).iter().map(|b| b.first_of_group).collect()
+    }
+
+    const DAY: u64 = 86_400;
+    // noon UTC, so that each time zone gives one day for the hour.
+    const NOON: u64 = 1_700_000_000 / DAY * DAY + DAY / 2;
+
+    #[test]
+    fn a_new_day_adds_a_separator() {
+        let mut team = group("g", "Team", 1);
+        team.messages =
+            vec![at("1", "Bob", NOON), at("2", "Bob", NOON + DAY)];
+        let rows = feed_rows(&team);
+        assert!(matches!(rows[0], FeedRow::Day(_)));
+        assert!(matches!(rows[1], FeedRow::Message(_)));
+        assert!(matches!(rows[2], FeedRow::Day(_)));
+        assert!(matches!(rows[3], FeedRow::Message(_)));
+        assert_eq!(rows.len(), 4);
+    }
+
+    #[test]
+    fn one_sender_in_five_minutes_is_one_group() {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![
+            at("1", "Bob", NOON),
+            at("2", "Bob", NOON + 60),
+            at("3", "Bob", NOON + 120),
+        ];
+        assert_eq!(groups(&feed_rows(&team)), [true, false, false]);
+    }
+
+    #[test]
+    fn a_gap_or_another_sender_starts_a_new_group() {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![
+            at("1", "Bob", NOON),
+            at("2", "Bob", NOON + 301),
+            at("3", "Ann", NOON + 302),
+        ];
+        assert_eq!(groups(&feed_rows(&team)), [true, true, true]);
+    }
+
+    #[test]
+    fn the_new_line_stays_before_its_message() {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![at("1", "Bob", NOON)];
+        team.first_unread = Some(0);
+        let rows = feed_rows(&team);
+        assert!(matches!(rows[0], FeedRow::Day(_)));
+        assert_eq!(rows[1], FeedRow::NewMessages);
+        assert!(matches!(rows[2], FeedRow::Message(_)));
+    }
+
+    #[test]
+    fn a_bubble_has_the_local_time() {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![at("1", "Bob", NOON)];
+        let rows = feed_rows(&team);
+        assert_eq!(bubbles(&rows)[0].time, im_app::time::clock(NOON));
     }
 
     #[test]
@@ -162,11 +265,11 @@ mod tests {
         ];
         alpha.first_unread = Some(1);
         let rows = feed_rows(&alpha);
-        assert_eq!(rows.len(), 4);
-        assert_eq!(rows[1], FeedRow::NewMessages);
-        assert!(matches!(&rows[2], FeedRow::Message(b) if b.id == "2"));
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[2], FeedRow::NewMessages);
+        assert!(matches!(&rows[3], FeedRow::Message(b) if b.id == "2"));
         alpha.first_unread = None;
-        assert_eq!(feed_rows(&alpha).len(), 3);
+        assert_eq!(feed_rows(&alpha).len(), 4);
     }
 
     #[test]

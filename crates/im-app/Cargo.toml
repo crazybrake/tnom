@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+libc.workspace = true
 anyhow.workspace = true
 im-core = { path = "../im-core" }
 im-net = { path = "../im-net" }

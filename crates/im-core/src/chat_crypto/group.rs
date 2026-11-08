@@ -428,11 +428,14 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
 }
 
 /// Joins a group from a welcome. The new member must be in the roles of
-/// the group state.
+/// the group state. A stored group with the same ID that no chat in
+/// `active` uses is from an earlier membership (a leave or a removal),
+/// so it is deleted first.
 pub(crate) fn join_group(
     conn: &Connection,
     bytes: &[u8],
     own: &MemberId,
+    active: &[Vec<u8>],
 ) -> Result<(Vec<u8>, GroupState)> {
     let provider = Provider::new(conn);
     let config =
@@ -445,14 +448,20 @@ pub(crate) fn join_group(
             )
             .max_past_epochs(super::MAX_PAST_EPOCHS)
             .build();
-    let staged = ProcessedWelcome::new_from_welcome(
+    let processed = ProcessedWelcome::new_from_welcome(
         &provider,
         &config,
         group_welcome(bytes)?,
     )
-    .map_err(welcome_error)?
-    .into_staged_welcome(&provider, None)
     .map_err(welcome_error)?;
+    let gid = processed.unverified_group_info().group_id().clone();
+    ensure!(!active.contains(&gid.to_vec()), invalid());
+    if let Some(mut stale) = MlsGroup::load(provider.storage(), &gid)? {
+        stale.delete(provider.storage())?;
+    }
+    let staged = processed
+        .into_staged_welcome(&provider, None)
+        .map_err(welcome_error)?;
     let context = staged.group_context();
     if context.protocol_version() != ProtocolVersion::Mls10
         || context.group_id().as_slice().len() != 32
@@ -663,7 +672,7 @@ mod tests {
         })?;
         for (vault, id) in [(&mut b_vault, &b_id), (&mut c_vault, &c_id)] {
             let (joined, state) = vault
-                .transaction(|conn| join_group(conn, &welcome, id))?;
+                .transaction(|conn| join_group(conn, &welcome, id, &[]))?;
             assert!(joined == gid);
             assert_eq!(state.roles.len(), 3);
             assert_eq!(state.roles.get(id), Some(&Role::Member));
@@ -1027,7 +1036,7 @@ mod tests {
             Ok(bundle.into_messages().1.expect("welcome").to_bytes()?)
         })?;
         let joined = b.transaction(|conn| {
-            Ok(join_group(conn, &welcome, &b_id).is_err())
+            Ok(join_group(conn, &welcome, &b_id, &[]).is_err())
         })?;
         assert!(joined);
         Ok(())

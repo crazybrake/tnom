@@ -1032,6 +1032,7 @@ pub(super) fn join_from_welcome(
     conn: &Connection,
     chat: &mut Chat,
     data: &[u8],
+    active: &[Vec<u8>],
 ) -> Result<bool> {
     let Some(rest) = data.strip_prefix(WELCOME_MAGIC) else {
         return Ok(false);
@@ -1044,7 +1045,7 @@ pub(super) fn join_from_welcome(
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
     let Ok((gid, group)) =
-        chat_crypto::join_group(conn, welcome, &chat.own)
+        chat_crypto::join_group(conn, welcome, &chat.own, active)
     else {
         return Ok(false);
     };

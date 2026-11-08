@@ -1373,3 +1373,37 @@ fn an_event_is_not_unread() -> Result<()> {
     assert_eq!(seen.messages[first].text, "after");
     Ok(())
 }
+
+#[test]
+fn a_member_that_left_joins_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.leave(ids[1].clone())?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&alice, &ids[0]).members.len(), 1);
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let again = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &again).setup, Setup::Ready);
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_removed_member_joins_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.remove_member(ids[0].clone(), &bob_id)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let again = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &again).setup, Setup::Ready);
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    Ok(())
+}

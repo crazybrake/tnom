@@ -376,6 +376,13 @@ impl Client {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(id)?;
+            // The groups that open chats use; the others are left.
+            let active: Vec<Vec<u8>> = state
+                .chats
+                .iter()
+                .filter(|chat| !matches!(chat.stage, Stage::Closed))
+                .filter_map(|chat| chat.group.clone())
+                .collect();
             let chat = &mut state.chats[index];
             let group =
                 matches!(chat.stage, Stage::Joining { group: true, .. });
@@ -386,6 +393,7 @@ impl Client {
                         conn,
                         chat,
                         payload.data(),
+                        &active,
                     )? {
                         return state.save(conn);
                     }

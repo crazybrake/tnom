@@ -80,7 +80,7 @@ impl UnlockFlow {
         let mut flow = Self {
             screen: Screen::Welcome,
             error: None,
-            settings: *settings,
+            settings: settings.clone(),
             first,
             incomplete: false,
             finished: false,
@@ -110,7 +110,7 @@ impl UnlockFlow {
     }
 
     pub fn settings(&self) -> GuiSettings {
-        self.settings
+        self.settings.clone()
     }
 
     /// True when the server code screen finishes an existing profile.
@@ -424,7 +424,11 @@ mod tests {
     }
 
     fn touch_id() -> GuiSettings {
-        GuiSettings { touch_id: true, show_text: false }
+        GuiSettings {
+            touch_id: true,
+            show_text: false,
+            ..GuiSettings::default()
+        }
     }
 
     const PW: &str = "long password 1";

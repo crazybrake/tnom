@@ -1,6 +1,5 @@
 //! GPUI views. Only this module tree, `bridge.rs`, and `main.rs` use
 //! GPUI types.
-mod chat;
 mod composer;
 mod feed;
 mod info;
@@ -8,12 +7,13 @@ mod new_chat;
 mod onboarding;
 mod root;
 mod search;
+mod shell;
 mod sidebar;
 mod theme;
 mod toast;
 mod verify;
-pub use chat::bind_keys;
 pub use root::Root;
+pub use shell::bind_keys;
 
 use crate::bridge::Bridge;
 use gpui::{
@@ -22,29 +22,32 @@ use gpui::{
 };
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
+use im_app::view::ViewId;
 
-/// Performs an action and redraws each view of the bridge.
-pub(crate) fn perform(
+/// Performs an action in the view of one window.
+pub(crate) fn perform_in(
     bridge: &Entity<Bridge>,
+    view: ViewId,
     action: Action,
     cx: &mut App,
 ) {
     bridge.update(cx, |bridge, cx| {
         #[cfg(test)]
         bridge.performed.push(action_name(&action));
-        bridge.session.perform(action);
+        bridge.session.perform_in(view, action);
         cx.notify();
     });
 }
 
 /// Performs an action that changes nothing on the screen, such as a
 /// draft write, so that a key press does not redraw all views.
-pub(crate) fn perform_quiet(
+pub(crate) fn perform_quiet_in(
     bridge: &Entity<Bridge>,
+    view: ViewId,
     action: Action,
     cx: &mut App,
 ) {
-    bridge.update(cx, |bridge, _| bridge.session.perform(action));
+    bridge.update(cx, |bridge, _| bridge.session.perform_in(view, action));
 }
 
 /// The card of a sheet, with its title.

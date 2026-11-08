@@ -1,6 +1,6 @@
 //! The search bar above the feed. Enter searches, Up and Down go to
 //! the older and newer hit, Esc closes the bar.
-use super::perform;
+use super::perform_in;
 use crate::bridge::Bridge;
 use gpui::{
     div, AppContext, Context, Entity, EventEmitter, InteractiveElement,
@@ -12,12 +12,14 @@ use gpui_component::input::{
 };
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
+use im_app::view::ViewId;
 
 /// The bar closed; the chat screen gives the focus to the composer.
 pub struct Closed;
 
 pub struct SearchBar {
     bridge: Entity<Bridge>,
+    view: ViewId,
     pub(crate) open: bool,
     pub(crate) input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
@@ -28,6 +30,7 @@ impl EventEmitter<Closed> for SearchBar {}
 impl SearchBar {
     pub fn new(
         bridge: Entity<Bridge>,
+        view: ViewId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -42,7 +45,13 @@ impl SearchBar {
                 }
             }),
         ];
-        Self { bridge, open: false, input, _subscriptions: subscriptions }
+        Self {
+            bridge,
+            view,
+            open: false,
+            input,
+            _subscriptions: subscriptions,
+        }
     }
 
     pub(crate) fn show(
@@ -63,19 +72,30 @@ impl SearchBar {
             return;
         }
         let state = &self.bridge.read(cx).session.state;
-        let same =
-            state.view().search.as_ref().is_some_and(|s| s.query == query);
+        let same = state
+            .view_in(self.view)
+            .search
+            .as_ref()
+            .is_some_and(|s| s.query == query);
         let action = if same {
             Action::SearchPrevious
         } else {
             Action::Search(query)
         };
-        perform(&self.bridge, action, cx);
+        perform_in(&self.bridge, self.view, action, cx);
     }
 
     fn step(&mut self, older: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.bridge.read(cx).session.state.view().search.is_none() {
+        if self
+            .bridge
+            .read(cx)
+            .session
+            .state
+            .view_in(self.view)
+            .search
+            .is_none()
+        {
             return;
         }
         let action = if older {
@@ -83,7 +103,7 @@ impl SearchBar {
         } else {
             Action::SearchNext
         };
-        perform(&self.bridge, action, cx);
+        perform_in(&self.bridge, self.view, action, cx);
     }
 
     pub(crate) fn close(
@@ -94,7 +114,7 @@ impl SearchBar {
         cx.stop_propagation();
         self.open = false;
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
-        perform(&self.bridge, Action::ClosePanel, cx);
+        perform_in(&self.bridge, self.view, Action::ClosePanel, cx);
         cx.emit(Closed);
         cx.notify();
     }
@@ -110,7 +130,7 @@ impl Render for SearchBar {
             return div().into_any_element();
         }
         let state = &self.bridge.read(cx).session.state;
-        let count = match &state.view().search {
+        let count = match &state.view_in(self.view).search {
             Some(found) => {
                 format!("{} of {}", found.current + 1, found.hits.len())
             }

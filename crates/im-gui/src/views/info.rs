@@ -1,6 +1,6 @@
 //! The Info panel of the open chat: the local chat name and the
 //! verification state. Also the Status sheet of the profile.
-use super::{buttons, layer, perform, sheet};
+use super::{buttons, layer, perform_in, sheet};
 use crate::bridge::Bridge;
 use gpui::{
     div, px, AnyElement, App, AppContext, Context, Entity, IntoElement,
@@ -12,13 +12,13 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
 use im_app::text::clean_text;
+use im_app::view::ViewId;
 use im_core::client::{ChatId, Verification};
 use im_core::group::GroupKind;
 
-const WIDTH: f32 = 280.;
-
 pub struct InfoPanel {
     bridge: Entity<Bridge>,
+    view: ViewId,
     pub(crate) open: bool,
     pub(crate) name: Entity<InputState>,
     /// The chat whose label is in the name field.
@@ -29,6 +29,7 @@ pub struct InfoPanel {
 impl InfoPanel {
     pub fn new(
         bridge: Entity<Bridge>,
+        view: ViewId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -47,6 +48,7 @@ impl InfoPanel {
         ];
         Self {
             bridge,
+            view,
             open: false,
             name,
             chat: None,
@@ -67,7 +69,7 @@ impl InfoPanel {
     // Another chat puts its label into the field.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.bridge.read(cx).session.state;
-        let active = state.active_chat();
+        let active = state.active_chat_of(self.view);
         let id = active.map(|chat| chat.id.clone());
         if id != self.chat {
             let label = active.map(|c| clean_text(&c.label));
@@ -82,7 +84,7 @@ impl InfoPanel {
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         if !name.is_empty() {
-            perform(&self.bridge, Action::Rename(name), cx);
+            perform_in(&self.bridge, self.view, Action::Rename(name), cx);
         }
         cx.notify();
     }
@@ -102,8 +104,9 @@ impl Render for InfoPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let view = self.view;
         let state = &self.bridge.read(cx).session.state;
-        let chat = state.active_chat();
+        let chat = state.active_chat_of(self.view);
         let (Some(chat), true) = (chat, self.open) else {
             return div().into_any_element();
         };
@@ -115,9 +118,7 @@ impl Render for InfoPanel {
             div().text_sm().text_color(muted).child(text)
         };
         let mut panel = div()
-            .w(px(WIDTH))
-            .h_full()
-            .flex_none()
+            .size_full()
             .p_4()
             .flex()
             .flex_col()
@@ -142,8 +143,9 @@ impl Render for InfoPanel {
                     .child(
                         Button::new("verify").label("Verify").on_click(
                             move |_, _, cx| {
-                                perform(
+                                perform_in(
                                     &bridge,
+                                    view,
                                     Action::ShowVerify(None),
                                     cx,
                                 )
@@ -175,10 +177,11 @@ pub fn status_lines(state: &AppState) -> Vec<(&'static str, String)> {
 /// The Status sheet while `Panel::Status` is open.
 pub fn status_sheet(
     bridge: &Entity<Bridge>,
+    view: ViewId,
     cx: &App,
 ) -> Option<AnyElement> {
     let state = &bridge.read(cx).session.state;
-    if !matches!(state.view().panel, Panel::Status) {
+    if !matches!(state.view_in(view).panel, Panel::Status) {
         return None;
     }
     let muted = cx.theme().muted_foreground;
@@ -195,7 +198,9 @@ pub fn status_sheet(
     let bridge = bridge.clone();
     let card = card.child(buttons().child(
         Button::new("close-status").primary().label("Close").on_click(
-            move |_, _, cx| perform(&bridge, Action::ClosePanel, cx),
+            move |_, _, cx| {
+                perform_in(&bridge, view, Action::ClosePanel, cx)
+            },
         ),
     ));
     Some(layer(card, cx).into_any_element())

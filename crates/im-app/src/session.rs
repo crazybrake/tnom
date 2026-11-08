@@ -1,5 +1,6 @@
 use crate::action::Action;
 use crate::state::{AppState, Phase};
+use crate::view::ViewId;
 use crate::worker::{self, Command, Event};
 use anyhow::Result;
 use std::collections::VecDeque;
@@ -30,7 +31,12 @@ impl Session {
     }
 
     pub fn perform(&mut self, action: Action) {
-        self.outbox.extend(self.state.dispatch(action));
+        self.perform_in(ViewId::MAIN, action);
+    }
+
+    /// Performs an action in the view of one window.
+    pub fn perform_in(&mut self, view: ViewId, action: Action) {
+        self.outbox.extend(self.state.dispatch_in(view, action));
         self.flush();
     }
 

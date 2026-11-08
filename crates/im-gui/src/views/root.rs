@@ -1,5 +1,5 @@
-use super::chat::ChatScreen;
 use super::onboarding::{self, Fields};
+use super::shell::Shell;
 use crate::bridge::Bridge;
 use crate::model::settings::GuiSettings;
 use crate::model::unlock::{Screen, Step, UnlockFlow};
@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_component::input::InputEvent;
 use im_app::state::Phase;
+use im_app::view::ViewId;
 use im_app::worker::UnlockFailure;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,7 +46,7 @@ pub struct Root {
     failures: u32,
     phase: Seen,
     /// The chat screen, made when the profile opens.
-    chats: Option<Entity<ChatScreen>>,
+    chats: Option<Entity<Shell>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -194,7 +195,12 @@ impl Root {
                 .detach();
             }
             Step::SaveSettings => {
-                if self.flow.settings().save(&self.profile).is_err() {
+                let flow = self.flow.settings();
+                let saved = GuiSettings::update(&self.profile, |s| {
+                    s.touch_id = flow.touch_id;
+                    s.show_text = flow.show_text;
+                });
+                if saved.is_err() {
                     tracing::warn!("gui.json not saved");
                 }
             }
@@ -275,7 +281,9 @@ impl Render for Root {
         }
         let bridge = self.bridge.clone();
         let chats = self.chats.get_or_insert_with(|| {
-            cx.new(|cx| ChatScreen::new(bridge, window, cx))
+            cx.new(|cx| {
+                Shell::new(bridge, ViewId::MAIN, false, window, cx)
+            })
         });
         div().size_full().child(chats.clone()).into_any_element()
     }
@@ -320,7 +328,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p");
         std::fs::create_dir(&path).unwrap();
-        let settings = GuiSettings { touch_id: true, show_text: false };
+        let settings = GuiSettings {
+            touch_id: true,
+            show_text: false,
+            ..GuiSettings::default()
+        };
         settings.save(&path).unwrap();
         cx.update(gpui_component::init);
         let bridge = Bridge::new(path, false).unwrap();

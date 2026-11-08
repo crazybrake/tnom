@@ -1,7 +1,7 @@
 //! The composer: Enter sends, Shift-Enter makes a new line, Up in an
 //! empty composer shows the last sent text. A pasted secret never goes
 //! into the field.
-use super::{perform, perform_quiet};
+use super::{perform_in, perform_quiet_in};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::composer::{Composer, PasteResult};
@@ -17,6 +17,7 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::history::InputHistory;
 use im_app::state::AppState;
+use im_app::view::ViewId;
 use im_core::client::ChatId;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
@@ -26,6 +27,7 @@ pub struct InvitationPasted;
 
 pub struct ComposerView {
     bridge: Entity<Bridge>,
+    view: ViewId,
     pub(crate) input: Entity<TextareaState>,
     pub(crate) model: Composer,
     histories: HashMap<ChatId, InputHistory>,
@@ -45,6 +47,7 @@ impl EventEmitter<InvitationPasted> for ComposerView {}
 impl ComposerView {
     pub fn new(
         bridge: Entity<Bridge>,
+        view: ViewId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -72,6 +75,7 @@ impl ComposerView {
         ];
         let mut view = Self {
             bridge,
+            view,
             input,
             model: Composer::default(),
             histories: HashMap::new(),
@@ -92,13 +96,18 @@ impl ComposerView {
         let (update, active, read_only, notice) =
             self.bridge.update(cx, |bridge, _| {
                 let state = &mut bridge.session.state;
-                let chat = state.active_chat();
+                let chat = state.active_chat_of(self.view);
                 let read_only = chat.is_some_and(|chat| {
                     banners(chat).contains(&Banner::ReadOnly)
                 });
                 let notice = error_notice(state);
-                let active = state.view().active.clone();
-                (state.take_composer_update(), active, read_only, notice)
+                let active = state.view_in(self.view).active.clone();
+                (
+                    state.take_composer_update_of(self.view),
+                    active,
+                    read_only,
+                    notice,
+                )
             });
         if active != self.chat {
             let history = std::mem::take(&mut self.model.history);
@@ -146,7 +155,12 @@ impl ComposerView {
         }
         self.model.edited(copy.clone());
         self.notice = None;
-        perform_quiet(&self.bridge, Action::EditDraft(copy), cx);
+        perform_quiet_in(
+            &self.bridge,
+            self.view,
+            Action::EditDraft(copy),
+            cx,
+        );
         cx.notify();
     }
 
@@ -163,7 +177,7 @@ impl ComposerView {
             self.bridge.update(cx, |bridge, _| {
                 bridge.session.state.notice = None;
             });
-            perform(&self.bridge, action, cx);
+            perform_in(&self.bridge, self.view, action, cx);
             let state = &self.bridge.read(cx).session.state;
             self.notice = error_notice(state);
         }
@@ -188,7 +202,12 @@ impl ComposerView {
         self.input.update(cx, |input, cx| {
             input.set_value(text.as_str(), window, cx);
         });
-        perform_quiet(&self.bridge, Action::EditDraft(text), cx);
+        perform_quiet_in(
+            &self.bridge,
+            self.view,
+            Action::EditDraft(text),
+            cx,
+        );
         cx.notify();
     }
 

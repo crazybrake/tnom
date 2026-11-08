@@ -1,5 +1,5 @@
 //! The chat list: a search field and a virtual list of rows.
-use super::perform;
+use super::perform_in;
 use super::theme;
 use crate::bridge::Bridge;
 use crate::model::chats::{chat_rows, ChatRow, RowMark};
@@ -8,11 +8,13 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, Pixels, Render, Size,
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{
     v_virtual_list, ActiveTheme, VirtualListScrollHandle,
 };
 use im_app::action::Action;
+use im_app::view::ViewId;
 use im_core::client::ChatId;
 use std::rc::Rc;
 
@@ -21,8 +23,15 @@ const ROW_HEIGHT: f32 = 64.;
 /// A person opened a chat from the list.
 pub struct Selected;
 
+/// A button of the list header: a new chat or the status sheet.
+pub enum HeaderPressed {
+    New,
+    Status,
+}
+
 pub struct Sidebar {
     bridge: Entity<Bridge>,
+    view: ViewId,
     pub(crate) search: Entity<InputState>,
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -34,10 +43,12 @@ pub struct Sidebar {
 }
 
 impl EventEmitter<Selected> for Sidebar {}
+impl EventEmitter<HeaderPressed> for Sidebar {}
 
 impl Sidebar {
     pub fn new(
         bridge: Entity<Bridge>,
+        view: ViewId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -55,6 +66,7 @@ impl Sidebar {
         ];
         let mut sidebar = Self {
             bridge,
+            view,
             search,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
@@ -72,13 +84,14 @@ impl Sidebar {
     fn refresh(&mut self, filter_changed: bool, cx: &mut Context<Self>) {
         let filter = self.search.read(cx).value();
         let state = &self.bridge.read(cx).session.state;
-        let seen = (state.generation(), state.view().active.clone());
+        let seen =
+            (state.generation(), state.view_in(self.view).active.clone());
         if !filter_changed && self.seen.as_ref() == Some(&seen) {
             return;
         }
         self.seen = Some(seen);
         let rows = chat_rows(state, &filter);
-        self.active = state.view().active.clone();
+        self.active = state.view_in(self.view).active.clone();
         if rows.len() != self.sizes.len() {
             let row = size(px(1.), px(ROW_HEIGHT));
             self.sizes = Rc::new(vec![row; rows.len()]);
@@ -95,8 +108,8 @@ impl Sidebar {
     }
 
     pub(crate) fn select(&mut self, id: ChatId, cx: &mut Context<Self>) {
-        perform(&self.bridge, Action::SelectChat(id), cx);
-        perform(&self.bridge, Action::MarkRead, cx);
+        perform_in(&self.bridge, self.view, Action::SelectChat(id), cx);
+        perform_in(&self.bridge, self.view, Action::MarkRead, cx);
         cx.emit(Selected);
     }
 
@@ -191,15 +204,62 @@ impl Render for Sidebar {
             },
         )
         .track_scroll(&self.scroll);
+        let t = theme::tokens();
+        let (dot, online) = match self.bridge.read(cx).session.state.online
+        {
+            Some(true) => (theme.success, "online"),
+            Some(false) => (theme.danger, "offline"),
+            None => (theme.warning, "connecting"),
+        };
+        let status = div()
+            .id("status")
+            .flex()
+            .items_center()
+            .gap_1()
+            .cursor_pointer()
+            .text_size(t.text_small)
+            .text_color(theme::muted_text(cx))
+            .child(div().size(px(8.)).rounded_full().bg(dot))
+            .child(online)
+            .on_click(
+                cx.listener(|_, _, _, cx| cx.emit(HeaderPressed::Status)),
+            );
+        let header = div()
+            .h(t.header_height)
+            .flex_none()
+            .px(t.space[2])
+            .flex()
+            .items_center()
+            .gap(t.space[1])
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(t.text_title)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Chats"),
+            )
+            .child(status)
+            .child(
+                Button::new("new")
+                    .ghost()
+                    .icon(theme::icon(theme::Icon::Plus))
+                    .tooltip("New chat")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(HeaderPressed::New)
+                    })),
+            );
         div()
             .flex()
             .flex_col()
-            .h_full()
-            .w(px(280.))
+            .size_full()
             .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.sidebar_border)
-            .child(div().p_2().child(Input::new(&self.search)))
+            .child(header)
+            .child(
+                div()
+                    .px(t.space[1])
+                    .pb(t.space[1])
+                    .child(Input::new(&self.search)),
+            )
             .child(div().flex_1().child(list))
     }
 }

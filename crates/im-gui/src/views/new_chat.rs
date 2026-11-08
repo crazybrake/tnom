@@ -2,7 +2,7 @@
 //! QR code and Copy; "Enter a code" takes a code and accepts it. Both
 //! codes are secrets: they stay in zeroized memory here.
 use super::onboarding::Fields;
-use super::{buttons, layer, nothing, perform, sheet};
+use super::{buttons, layer, nothing, perform_in, sheet};
 use crate::bridge::Bridge;
 use crate::model::qr::QrModules;
 use gpui::{
@@ -17,6 +17,7 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
+use im_app::view::ViewId;
 use std::rc::Rc;
 use zeroize::Zeroizing;
 
@@ -24,6 +25,7 @@ const MODULE: f32 = 4.;
 
 pub struct NewChat {
     bridge: Entity<Bridge>,
+    view: ViewId,
     pub(crate) menu: bool,
     /// True while the "Enter a code" sheet is open.
     pub(crate) joining: bool,
@@ -37,6 +39,7 @@ pub struct NewChat {
 impl NewChat {
     pub fn new(
         bridge: Entity<Bridge>,
+        view: ViewId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -57,6 +60,7 @@ impl NewChat {
         ];
         Self {
             bridge,
+            view,
             menu: false,
             joining: false,
             field,
@@ -74,7 +78,7 @@ impl NewChat {
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
         self.menu = false;
         self.copied = false;
-        perform(&self.bridge, Action::Contact, cx);
+        perform_in(&self.bridge, self.view, Action::Contact, cx);
         cx.notify();
     }
 
@@ -107,7 +111,7 @@ impl NewChat {
         let code = invitation_code(&text);
         self.joining = false;
         if !code.is_empty() {
-            perform(&self.bridge, Action::Join(code), cx);
+            perform_in(&self.bridge, self.view, Action::Join(code), cx);
         }
         cx.notify();
     }
@@ -136,7 +140,8 @@ impl NewChat {
     // The QR code is made once for each new invitation.
     fn sync_qr(&mut self, cx: &App) {
         let state = &self.bridge.read(cx).session.state;
-        let Panel::Invitation(code) = &state.view().panel else {
+        let Panel::Invitation(code) = &state.view_in(self.view).panel
+        else {
             self.qr = None;
             return;
         };
@@ -194,6 +199,7 @@ impl NewChat {
             return nothing().into_any_element();
         };
         let muted = cx.theme().muted_foreground;
+        let view = self.view;
         let bridge = self.bridge.clone();
         let copied = if self.copied { "Copied" } else { "Copy" };
         let card = sheet("Invite a person", cx)
@@ -214,7 +220,12 @@ impl NewChat {
                 buttons()
                     .child(Button::new("close").label("Close").on_click(
                         move |_, _, cx| {
-                            perform(&bridge, Action::ClosePanel, cx)
+                            perform_in(
+                                &bridge,
+                                view,
+                                Action::ClosePanel,
+                                cx,
+                            )
                         },
                     ))
                     .child(
@@ -329,6 +340,7 @@ mod tests {
     use super::NewChat;
     use crate::bridge::Bridge;
     use gpui::{AppContext, TestAppContext};
+    use im_app::view::ViewId;
     use zeroize::Zeroizing;
 
     #[gpui::test]
@@ -339,7 +351,7 @@ mod tests {
         let bridge = cx.new(|_| bridge);
         let shared = bridge.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
-            NewChat::new(shared, window, cx)
+            NewChat::new(shared, ViewId::MAIN, window, cx)
         });
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
@@ -365,7 +377,7 @@ mod tests {
         let bridge = cx.new(|_| bridge);
         let shared = bridge.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
-            NewChat::new(shared, window, cx)
+            NewChat::new(shared, ViewId::MAIN, window, cx)
         });
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {

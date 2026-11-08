@@ -164,6 +164,12 @@ impl AppState {
         self.views.get_mut(&ViewId::MAIN).expect("the main view exists")
     }
 
+    /// The view `id`, or the main view when `id` is gone, so that a
+    /// window that closes now still draws once.
+    pub fn view_in(&self, id: ViewId) -> &ViewState {
+        self.views.get(&id).unwrap_or_else(|| self.view())
+    }
+
     pub fn view_of(&self, id: ViewId) -> Option<&ViewState> {
         self.views.get(&id)
     }

@@ -13,7 +13,7 @@ fn main() {
 mod mac {
     use clap::{Command, CommandFactory, Parser};
     use gpui::{
-        actions, px, size, App, AppContext, Bounds, Entity, Global,
+        actions, point, px, size, App, AppContext, Bounds, Entity, Global,
         KeyBinding, QuitMode, WindowBounds, WindowOptions,
     };
     use im_cli::{
@@ -24,6 +24,9 @@ mod mac {
     };
     use im_core::{brand, vault::harden_process};
     use im_gui::platform::{macos::MacPlatform, Platform};
+    use im_gui::model::settings::{
+        place_on_screen, GuiSettings, WindowPlace, MIN_HEIGHT, MIN_WIDTH,
+    };
     use im_gui::{bridge::Bridge, views::Root};
     use std::ffi::OsString;
     use std::io::IsTerminal;
@@ -148,9 +151,31 @@ mod mac {
     fn open_main_window(cx: &mut App) {
         let shared = cx.global::<SharedBridge>();
         let (bridge, platform) = (shared.0.clone(), shared.1.clone());
-        let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
+        let profile = bridge.read(cx).session.state.path.clone();
+        let saved = GuiSettings::load(&profile).window;
+        let screens: Vec<WindowPlace> = cx
+            .displays()
+            .iter()
+            .map(|display| {
+                let b = display.bounds();
+                WindowPlace {
+                    x: f32::from(b.origin.x),
+                    y: f32::from(b.origin.y),
+                    width: f32::from(b.size.width),
+                    height: f32::from(b.size.height),
+                }
+            })
+            .collect();
+        let bounds = match saved.and_then(|p| place_on_screen(p, &screens)) {
+            Some(p) => Bounds::new(
+                point(px(p.x), px(p.y)),
+                size(px(p.width), px(p.height)),
+            ),
+            None => Bounds::centered(None, size(px(900.), px(600.)), cx),
+        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("im".into()),
                 ..Default::default()

@@ -2,7 +2,7 @@
 //! newest message. Each chat has its own list state, so each chat
 //! keeps its scroll place. A right click on a message opens its menu.
 use super::theme::{self, Icon};
-use super::{buttons, layer, perform, perform_quiet, sheet};
+use super::{buttons, layer, perform_in, perform_quiet_in, sheet};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::feed::Status;
@@ -20,6 +20,7 @@ use gpui_component::message_scroller::{
 };
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
+use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -33,6 +34,7 @@ struct Place {
 
 pub struct Feed {
     bridge: Entity<Bridge>,
+    view: ViewId,
     chat: Option<ChatId>,
     places: HashMap<ChatId, Place>,
     banners: Vec<Banner>,
@@ -58,6 +60,7 @@ struct Marks {
 impl Feed {
     pub fn new(
         bridge: Entity<Bridge>,
+        view: ViewId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -73,6 +76,7 @@ impl Feed {
         ];
         let mut feed = Self {
             bridge,
+            view,
             chat: None,
             places: HashMap::new(),
             banners: Vec::new(),
@@ -95,21 +99,21 @@ impl Feed {
         let state = &self.bridge.read(cx).session.state;
         let seen = (
             state.generation(),
-            state.view().new_marker,
-            state.view().active.clone(),
+            state.view_in(self.view).new_marker,
+            state.view_in(self.view).active.clone(),
         );
         if self.seen.as_ref() == Some(&seen) {
             return;
         }
         self.seen = Some(seen);
-        let Some(chat) = state.active_chat() else {
+        let Some(chat) = state.active_chat_of(self.view) else {
             self.chat = None;
             self.banners.clear();
             cx.notify();
             return;
         };
         let id = chat.id.clone();
-        let rows = feed_rows_at(chat, state.view().new_marker);
+        let rows = feed_rows_at(chat, state.view_in(self.view).new_marker);
         self.banners = banners(chat);
         self.empty = if chat.setup == Setup::Pending {
             "Waiting for the other person. An invitation works once."
@@ -159,7 +163,7 @@ impl Feed {
     // A new current search hit scrolls the list to its message.
     fn follow_hit(&mut self, cx: &mut Context<Self>) {
         let state = &self.bridge.read(cx).session.state;
-        let Some(found) = &state.view().search else {
+        let Some(found) = &state.view_in(self.view).search else {
             self.hit = None;
             return;
         };
@@ -167,7 +171,7 @@ impl Feed {
         if self.hit.as_ref() == Some(&hit) {
             return;
         }
-        let chat = state.active_chat();
+        let chat = state.active_chat_of(self.view);
         let message = found.hits.get(found.current).and_then(|h| {
             chat.and_then(|chat| chat.messages.get(h.message))
         });
@@ -192,9 +196,10 @@ impl Feed {
 
     fn marks(&self, cx: &App) -> Marks {
         let state = &self.bridge.read(cx).session.state;
-        let (Some(found), Some(chat)) =
-            (&state.view().search, state.active_chat())
-        else {
+        let (Some(found), Some(chat)) = (
+            &state.view_in(self.view).search,
+            state.active_chat_of(self.view),
+        ) else {
             return Marks::default();
         };
         let id = |index: usize| {
@@ -226,7 +231,7 @@ impl Feed {
     /// The menu items of the message with the open menu.
     pub(crate) fn menu_actions(&self, cx: &App) -> Vec<MessageAction> {
         let state = &self.bridge.read(cx).session.state;
-        match (&self.menu, state.active_chat()) {
+        match (&self.menu, state.active_chat_of(self.view)) {
             (Some((bubble, _)), Some(chat)) => {
                 message_actions(chat, bubble)
             }
@@ -258,7 +263,12 @@ impl Feed {
     ) {
         if let Some(id) = self.confirm.take() {
             if yes {
-                perform(&self.bridge, Action::DeleteMessage(id), cx);
+                perform_in(
+                    &self.bridge,
+                    self.view,
+                    Action::DeleteMessage(id),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -340,7 +350,12 @@ impl Feed {
             bridge.session.state.view_mut().at_bottom = bottom;
         });
         if bottom && window.is_window_active() {
-            perform_quiet(&self.bridge, Action::MarkRead, cx);
+            perform_quiet_in(
+                &self.bridge,
+                self.view,
+                Action::MarkRead,
+                cx,
+            );
         }
     }
 }
@@ -492,6 +507,7 @@ fn row(
 fn banner_row(
     banner: Banner,
     bridge: &Entity<Bridge>,
+    view: ViewId,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -510,7 +526,7 @@ fn banner_row(
     let bridge = bridge.clone();
     row.cursor_pointer()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            perform(&bridge, Action::ShowVerify(None), cx)
+            perform_in(&bridge, view, Action::ShowVerify(None), cx)
         })
         .into_any_element()
 }
@@ -525,8 +541,12 @@ impl Render for Feed {
             div().relative().flex().flex_col().flex_1().min_h_0();
         for banner in &self.banners {
             if *banner != Banner::ReadOnly {
-                column =
-                    column.child(banner_row(*banner, &self.bridge, cx));
+                column = column.child(banner_row(
+                    *banner,
+                    &self.bridge,
+                    self.view,
+                    cx,
+                ));
             }
         }
         let place = self.chat.as_ref().and_then(|c| self.places.get(c));
@@ -581,6 +601,7 @@ mod tests {
     use crate::model::fixtures::{chat, message};
     use crate::model::menu::MessageAction;
     use gpui::{point, px, AppContext, TestAppContext};
+    use im_app::view::ViewId;
     use im_app::worker::Event;
     use im_core::client::Snapshot;
 
@@ -596,10 +617,14 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
         }));
+        bridge
+            .session
+            .perform(im_app::action::Action::SelectChat("a".into()));
         let bridge = cx.new(|_| bridge);
         let shared = bridge.clone();
-        let (feed, cx) =
-            cx.add_window_view(|window, cx| Feed::new(shared, window, cx));
+        let (feed, cx) = cx.add_window_view(|window, cx| {
+            Feed::new(shared, ViewId::MAIN, window, cx)
+        });
         let performed = |cx: &mut gpui::VisualTestContext| {
             bridge.read_with(cx, |bridge, _| bridge.performed.clone())
         };
@@ -639,10 +664,14 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
         }));
+        bridge
+            .session
+            .perform(im_app::action::Action::SelectChat("a".into()));
         let bridge = cx.new(|_| bridge);
         let shared = bridge.clone();
-        let (feed, cx) =
-            cx.add_window_view(|window, cx| Feed::new(shared, window, cx));
+        let (feed, cx) = cx.add_window_view(|window, cx| {
+            Feed::new(shared, ViewId::MAIN, window, cx)
+        });
         feed.update(cx, |feed, cx| {
             feed.confirm = Some("m1".into());
             feed.confirm_delete(false, cx);

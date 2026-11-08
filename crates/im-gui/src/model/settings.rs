@@ -5,12 +5,48 @@ use std::path::Path;
 const FILE: &str = "gui.json";
 
 /// GUI choices that live next to the profile. No secret goes here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct GuiSettings {
     pub touch_id: bool,
     pub show_text: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_width: Option<f32>,
+    /// The place of the main window, in points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
+    /// The chat of the main window at the last close.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_chat: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The minimum window size, in points.
+pub const MIN_WIDTH: f32 = 360.0;
+pub const MIN_HEIGHT: f32 = 480.0;
+
+/// The saved place when its center is on a screen and it has the
+/// minimum size; else none, and the window opens centered.
+pub fn place_on_screen(
+    place: WindowPlace,
+    screens: &[WindowPlace],
+) -> Option<WindowPlace> {
+    if place.width < MIN_WIDTH || place.height < MIN_HEIGHT {
+        return None;
+    }
+    let (cx, cy) =
+        (place.x + place.width / 2.0, place.y + place.height / 2.0);
+    let on = screens.iter().any(|s| {
+        cx >= s.x && cx < s.x + s.width && cy >= s.y && cy < s.y + s.height
+    });
+    on.then_some(place)
 }
 
 impl GuiSettings {
@@ -20,6 +56,17 @@ impl GuiSettings {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
+    }
+
+    /// Loads the file, changes it, and saves it. Each writer uses this,
+    /// so that no writer puts back an old value of another field.
+    pub fn update(
+        profile: &Path,
+        change: impl FnOnce(&mut GuiSettings),
+    ) -> io::Result<()> {
+        let mut settings = GuiSettings::load(profile);
+        change(&mut settings);
+        settings.save(profile)
     }
 
     /// Writes a temp file with mode 0600, then renames it.
@@ -55,7 +102,11 @@ mod tests {
     #[test]
     fn settings_round_trip_with_mode_0600() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = GuiSettings { touch_id: true, show_text: true };
+        let settings = GuiSettings {
+            touch_id: true,
+            show_text: true,
+            ..GuiSettings::default()
+        };
         settings.save(dir.path()).unwrap();
         assert_eq!(GuiSettings::load(dir.path()), settings);
         let mode = std::fs::metadata(dir.path().join(FILE))
@@ -67,8 +118,55 @@ mod tests {
     }
 
     #[test]
-    fn settings_hold_no_other_fields() {
-        let text = serde_json::to_string(&GuiSettings::default()).unwrap();
-        assert_eq!(text, r#"{"touch_id":false,"show_text":false}"#);
+    fn an_old_settings_file_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = br#"{"touch_id":true,"show_text":false}"#;
+        std::fs::write(dir.path().join(FILE), old).unwrap();
+        let settings = GuiSettings::load(dir.path());
+        assert!(settings.touch_id);
+        assert_eq!(settings.list_width, None);
+        assert_eq!(settings.window, None);
+        assert_eq!(settings.last_chat, None);
+    }
+
+    #[test]
+    fn update_keeps_the_other_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        GuiSettings::update(dir.path(), |s| s.list_width = Some(260.0))
+            .unwrap();
+        GuiSettings::update(dir.path(), |s| s.touch_id = true).unwrap();
+        let settings = GuiSettings::load(dir.path());
+        assert_eq!(settings.list_width, Some(260.0));
+        assert!(settings.touch_id);
+    }
+
+    fn screen() -> WindowPlace {
+        WindowPlace { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }
+    }
+
+    #[test]
+    fn a_place_on_a_screen_stays() {
+        let place =
+            WindowPlace { x: 100.0, y: 80.0, width: 900.0, height: 600.0 };
+        assert_eq!(place_on_screen(place, &[screen()]), Some(place));
+    }
+
+    #[test]
+    fn a_place_off_screen_is_centered() {
+        let place = WindowPlace {
+            x: 3000.0,
+            y: 80.0,
+            width: 900.0,
+            height: 600.0,
+        };
+        assert_eq!(place_on_screen(place, &[screen()]), None);
+        assert_eq!(place_on_screen(place, &[]), None);
+    }
+
+    #[test]
+    fn a_small_place_is_not_used() {
+        let place =
+            WindowPlace { x: 10.0, y: 10.0, width: 100.0, height: 600.0 };
+        assert_eq!(place_on_screen(place, &[screen()]), None);
     }
 }

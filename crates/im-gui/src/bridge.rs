@@ -1,5 +1,6 @@
 use anyhow::Result;
 use im_app::session::Session;
+use im_app::view::ViewId;
 use std::path::PathBuf;
 
 /// Holds the app session. The root view calls `pump` from a timer task
@@ -12,9 +13,13 @@ pub struct Bridge {
 }
 
 impl Bridge {
+    /// The main view opens no chat by itself: with no open chat the
+    /// window shows the list.
     pub fn new(path: PathBuf, debug: bool) -> Result<Self> {
+        let mut session = Session::new(path, debug)?;
+        session.state.set_auto_select(ViewId::MAIN, false);
         Ok(Self {
-            session: Session::new(path, debug)?,
+            session,
             #[cfg(test)]
             performed: Vec::new(),
         })

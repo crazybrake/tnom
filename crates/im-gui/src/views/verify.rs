@@ -1,6 +1,6 @@
 //! The verification sheet: the code of the open chat as emoji, words,
 //! or hexadecimal groups, and "They match".
-use super::{buttons, layer, nothing, perform, sheet};
+use super::{buttons, layer, nothing, perform_in, sheet};
 use crate::bridge::Bridge;
 use crate::model::verify::{verify_rows, VerifyForm};
 use gpui::{
@@ -11,6 +11,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Selectable};
 use im_app::action::Action;
 use im_app::state::Panel;
+use im_app::view::ViewId;
 use im_core::client::Verification;
 
 const FORMS: [(VerifyForm, &str); 3] = [
@@ -21,16 +22,22 @@ const FORMS: [(VerifyForm, &str); 3] = [
 
 pub struct VerifySheet {
     bridge: Entity<Bridge>,
+    view: ViewId,
     pub(crate) form: VerifyForm,
     _subscriptions: Vec<Subscription>,
 }
 
 impl VerifySheet {
-    pub fn new(bridge: Entity<Bridge>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        bridge: Entity<Bridge>,
+        view: ViewId,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscriptions =
             vec![cx.observe(&bridge, |_, _, cx| cx.notify())];
         Self {
             bridge,
+            view,
             form: VerifyForm::default(),
             _subscriptions: subscriptions,
         }
@@ -48,8 +55,11 @@ impl Render for VerifySheet {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let view = self.view;
         let state = &self.bridge.read(cx).session.state;
-        let Panel::Verify { chat, code, .. } = &state.view().panel else {
+        let Panel::Verify { chat, code, .. } =
+            &state.view_in(self.view).panel
+        else {
             return nothing().into_any_element();
         };
         let chat = state.snapshot.chats.iter().find(|c| c.id == *chat);
@@ -101,7 +111,12 @@ impl Render for VerifySheet {
                     .child(
                         Button::new("not-now").label("Cancel").on_click(
                             move |_, _, cx| {
-                                perform(&bridge, Action::ClosePanel, cx)
+                                perform_in(
+                                    &bridge,
+                                    view,
+                                    Action::ClosePanel,
+                                    cx,
+                                )
                             },
                         ),
                     )
@@ -110,8 +125,9 @@ impl Render for VerifySheet {
                             .primary()
                             .label("They match")
                             .on_click(move |_, _, cx| {
-                                perform(
+                                perform_in(
                                     &confirm,
+                                    view,
                                     Action::ConfirmVerify,
                                     cx,
                                 )

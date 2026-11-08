@@ -242,6 +242,14 @@ app then offers Touch ID: with "Use Touch ID" the app keeps the password
 in the Keychain and asks for a finger at each start, and with "No" it
 asks for the password. the limit of this plan is in the threat model.
 
+on macOS `cargo run` starts programs through `scripts/sign-gui.sh`
+(see `.cargo/config.toml`). the script signs `im-gui` with a local
+certificate "im local signing", so that the Keychain sees each new build
+as the same app and "Always Allow" stays. the first run makes the
+certificate in the login keychain, and macOS asks once to trust it for
+code signing. `IM_NO_SIGN=1` skips the signature. other programs and
+tests run as is.
+
 `im` and `im-gui` can use the same profile, but only one at a time. the
 second client shows "The profile is open in another im client; close it
 first". close the first client and try again. closing the window of

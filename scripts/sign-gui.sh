@@ -1,0 +1,86 @@
+#!/bin/sh
+# Cargo runner on macOS (see .cargo/config.toml). It signs im-gui with a
+# stable local identity, so that the Keychain keeps "Always Allow" across
+# builds, and then runs the program. Other programs and tests run as is.
+#
+# The first run makes a self-signed code signing certificate in the login
+# keychain. macOS then asks to trust it for code signing (one dialog, the
+# user password). IM_NO_SIGN=1 skips the signature.
+set -eu
+
+name="im local signing"
+program="$1"
+
+case "$(basename "$program")" in
+im-gui) ;;
+*) exec "$@" ;;
+esac
+
+if [ "${IM_NO_SIGN:-}" = 1 ]; then
+    exec "$@"
+fi
+
+keychain="$HOME/Library/Keychains/login.keychain-db"
+
+valid() {
+    security find-identity -v -p codesigning 2>/dev/null |
+        grep -q "\"$name\""
+}
+
+make_identity() {
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cat >"$work/req.cnf" <<EOF
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = $name
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+EOF
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+        -config "$work/req.cnf" \
+        -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
+    # OpenSSL 3 and newer need -legacy for a PKCS#12 that macOS reads.
+    legacy=""
+    if openssl pkcs12 -help 2>&1 | grep -q -- -legacy; then
+        legacy="-legacy"
+    fi
+    pass=$(openssl rand -hex 16)
+    openssl pkcs12 -export $legacy -inkey "$work/key.pem" \
+        -in "$work/cert.pem" -out "$work/id.p12" -passout "pass:$pass"
+    security import "$work/id.p12" -k "$keychain" -P "$pass" \
+        -T /usr/bin/codesign >/dev/null
+    cp "$work/cert.pem" "$work/trust.pem"
+    echo "sign-gui: trust the certificate \"$name\" for code signing" >&2
+    security add-trusted-cert -p codeSign -k "$keychain" "$work/trust.pem"
+}
+
+trust_existing() {
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    security find-certificate -c "$name" -p "$keychain" >"$work/cert.pem"
+    echo "sign-gui: trust the certificate \"$name\" for code signing" >&2
+    security add-trusted-cert -p codeSign -k "$keychain" "$work/cert.pem"
+}
+
+if ! valid; then
+    if security find-certificate -c "$name" "$keychain" >/dev/null 2>&1
+    then
+        trust_existing || true
+    else
+        make_identity || true
+    fi
+fi
+
+if valid; then
+    codesign --force --sign "$name" --identifier im-gui "$program" \
+        2>/dev/null || echo "sign-gui: the signature failed" >&2
+else
+    echo "sign-gui: no trusted identity; im-gui runs unsigned" >&2
+fi
+exec "$@"

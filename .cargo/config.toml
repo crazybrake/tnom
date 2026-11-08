@@ -1,0 +1,5 @@
+# On macOS each `cargo run` and test binary starts through this script.
+# It signs only im-gui, with a stable local identity, and runs the
+# others as is. See scripts/sign-gui.sh.
+[target.'cfg(target_os = "macos")']
+runner = "scripts/sign-gui.sh"

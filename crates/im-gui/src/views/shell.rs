@@ -316,6 +316,8 @@ impl Shell {
     ) {
         let state = &self.bridge.read(cx).session.state;
         if state.view_in(self.view).active.as_ref() == Some(&chat) {
+            self.narrow = Narrow::Chat;
+            self.focus_composer(window, cx);
             return;
         }
         if self.secondary {
@@ -999,5 +1001,33 @@ mod tests {
         });
         keys(cx, "escape");
         assert_eq!(screen.read_with(cx, |s, _| s.narrow), Narrow::Chat);
+    }
+
+    #[gpui::test]
+    fn down_with_no_cursor_goes_to_the_first_chat(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        keys(cx, "down enter");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    fn cmd_1_on_the_open_chat_focuses_the_composer(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        keys(cx, "escape cmd-1");
+        cx.update(|window, cx| {
+            use gpui::Focusable;
+            let input = screen.read(cx).composer.read(cx).input.clone();
+            assert!(input.focus_handle(cx).is_focused(window));
+        });
     }
 }

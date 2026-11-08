@@ -125,7 +125,9 @@ impl Sidebar {
             .active
             .as_ref()
             .and_then(|id| rows.iter().position(|row| &row.id == id));
-        self.cursor = if filter_changed {
+        // a typed filter puts the cursor on the first match; with no
+        // filter the cursor starts on the open chat or nowhere.
+        self.cursor = if filter_changed && !filter.trim().is_empty() {
             (!rows.is_empty()).then_some(0)
         } else {
             on_active.or(self.cursor.filter(|at| *at < rows.len()))
@@ -164,12 +166,12 @@ impl Sidebar {
         if count == 0 {
             return;
         }
-        let at = self.cursor.unwrap_or(0);
-        let next = match to {
-            Cursor::Up => at.saturating_sub(1),
-            Cursor::Down => (at + 1).min(count - 1),
-            Cursor::First => 0,
-            Cursor::Last => count - 1,
+        let next = match (to, self.cursor) {
+            (Cursor::Up | Cursor::Down, None) => 0,
+            (Cursor::Up, Some(at)) => at.saturating_sub(1),
+            (Cursor::Down, Some(at)) => (at + 1).min(count - 1),
+            (Cursor::First, _) => 0,
+            (Cursor::Last, _) => count - 1,
         };
         self.cursor = Some(next);
         self.scroll.scroll_to_item(next, ScrollStrategy::Center);
@@ -256,6 +258,7 @@ impl Sidebar {
         let text = div()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_0p5()
@@ -269,9 +272,11 @@ impl Sidebar {
             );
         div()
             .id(index)
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .h(t.row_height)
             .px(t.space[2])
-            .mx(t.space[0])
             .rounded(t.radius_small)
             .flex()
             .items_center()
@@ -374,6 +379,7 @@ impl Render for Sidebar {
             .child(
                 div()
                     .flex_1()
+                    .px(t.space[0])
                     .track_focus(&self.focus)
                     .key_context("ChatList")
                     .child(list),

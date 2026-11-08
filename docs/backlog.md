@@ -49,6 +49,29 @@ Privacy Pass:
   registrations.
 - how the change replaces `/enroll` and `imd --rotate-enrollment`.
 
+## rights for one member
+
+the owner asked on 2026-11-09 for rights that an admin gives to one
+member: invite and approve join requests. today the admin rights are
+one set for the role, and only an owner or admin approves a link
+request. it changes the group state format and the commit rules, so it
+needs its own spec after the group admission plan.
+
+## GUI requests of 2026-11-09
+
+the owner asked for these after the group admission plan:
+
+- chat menu: drop "Open in new window" and "Info" as the only items
+  (a click on the chat header opens Info); add "Leave the group",
+  "Rename", and "Reset the name".
+- Info: put each button on the same row as its field, at the right.
+- group feed: a click on a sender name opens a member menu with the
+  local name, the own name, and the alias, and the actions remove,
+  rights, and "more" (a pane with the member details to edit).
+- composer: no focus ring; the blinking caret shows the focus.
+- feed: while the feed scrolls, the date of the top row shows at the
+  top; it goes about two seconds after the scroll stops.
+
 ## anonymous direct contact from a group
 
 ### problem of contact

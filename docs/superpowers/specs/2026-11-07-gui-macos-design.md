@@ -435,6 +435,45 @@ platform crate is used as `gpui_platform::application()`.
   test module: the glob import makes `#[test]` resolve to `gpui::test`,
   and the build stops with "recursion limit reached".
 
+## phase 4 design: groups
+
+the owner approved this section on 2026-11-08. it fills the info panel
+of a group. `im-core` and `im-app` already have each action; the work is
+in `im-gui`. a section shows only when the own role has its right.
+
+- members (each role): name or alias, own name as a grey hint (`!` for
+  a clash), role, verified mark.
+- member menu: Verify, Set alias, Role (owner, admin, member, reader)
+  with `GRANT`, Remove with `REMOVE`.
+- invite (`INVITE`): a one-time code with QR and Copy; a link form with
+  uses, days, and approval.
+- invitations (`INVITE`): live codes and links with kind, uses left, and
+  expiry; Revoke.
+- requests (`INVITE`): waiting join requests by name; Approve, Reject;
+  a count in the chat header.
+- group title (`EDIT`): a field for all members.
+- admin rights (owner): check boxes for the rights of the admin role.
+- my name (each role): the own name in the group, done in the redesign.
+- leave (each role): Leave with a confirmation; an owner sees a hint to
+  give the owner role first.
+
+- the member menu opens with a right click, with Shift-F10 on the
+  member in focus, and with Enter. Up and Down move in the member list.
+- Set alias and the link form are small sheets with Enter to confirm
+  and Esc to close.
+- Revoke, Approve, and Reject send the 1-based place of the row in the
+  last snapshot, as the terminal commands do. a list that changes
+  between the frame and the click can hit another row; the core checks
+  the right again, and the list is short. actions by ID are a later
+  change of `im-core`.
+- Remove and Leave have a confirmation with Cancel as the default.
+- the answers are the notices of the terminal client, shown as toasts.
+
+tests: pure models for the member rows (alias, hint, clash, role, own
+member) and for the visible sections of each role; GPUI tests that each
+button performs its `Action`; a stand run with a group of three where
+alice is the owner.
+
 ## links and references
 
 - [GPUI](https://www.gpui.rs/)

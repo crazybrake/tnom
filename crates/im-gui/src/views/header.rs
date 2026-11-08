@@ -6,7 +6,8 @@ use crate::model::header::{header_lines, Subtitle};
 use crate::model::layout::Layout;
 use gpui::{
     div, prelude::FluentBuilder, px, Context, Div, InteractiveElement,
-    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window,
+    MouseButton, MouseDownEvent, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Selectable};
@@ -50,14 +51,25 @@ impl Shell {
             .border_color(theme.border)
             .focus_visible(move |style| {
                 style.border_2().border_color(ring)
-            });
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.press_bar(event.position)
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event, window, _| {
+                this.move_bar(event, window)
+            }));
         if shown.back {
             let mut back = Button::new("back")
                 .ghost()
                 .icon(theme::icon(Icon::Back))
                 .tooltip("Chats")
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.to_list(window, cx)
+                    if !this.take_drag() {
+                        this.to_list(window, cx)
+                    }
                 }));
             if let Some(count) = self.back_count(cx) {
                 back = back.label(count);
@@ -97,16 +109,20 @@ impl Shell {
             .child(theme::avatar(&title, id.as_bytes(), t.avatar_header))
             .child(text)
             .on_click(cx.listener(|this, _, window, cx| {
-                this.show_info(window, cx)
+                if !this.take_drag() {
+                    this.show_info(window, cx)
+                }
             }));
         let more_focused = self.header_focus.is_focused(window);
         let mut more = Button::new("more")
             .ghost()
             .icon(theme::icon(Icon::Ellipsis))
             .tooltip("Chat menu")
-            .on_click(
-                cx.listener(|this, _, window, cx| this.more(window, cx)),
-            );
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.take_drag() {
+                    this.more(window, cx)
+                }
+            }));
         if more_focused {
             more = more.selected(true);
         }
@@ -117,7 +133,9 @@ impl Shell {
                     .icon(theme::icon(Icon::Search))
                     .tooltip("Search (Cmd-F)")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.find(window, cx)
+                        if !this.take_drag() {
+                            this.find(window, cx)
+                        }
                     })),
             )
             .child(more)

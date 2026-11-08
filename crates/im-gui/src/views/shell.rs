@@ -22,9 +22,10 @@ use crate::model::layout::{
 };
 use crate::model::settings::{GuiSettings, WindowPlace};
 use gpui::{
-    div, px, Anchor, App, AppContext, Context, Entity, FocusHandle,
-    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
+    div, prelude::FluentBuilder, px, Anchor, App, AppContext, Context,
+    Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, ParentElement, Pixels, Point, Render, Styled,
+    Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::PopupMenu;
@@ -53,6 +54,12 @@ pub struct Shell {
     pub(crate) menu_chat: Option<ChatId>,
     /// The layout of the last frame, for tests.
     pub(crate) last_layout: Option<Layout>,
+    /// A chat window moves when a person drags its header; the press
+    /// place, and true after a drag so that its click does nothing.
+    bar_press: Option<Point<Pixels>>,
+    bar_moved: bool,
+    /// Starts the window move; a no-op in tests, where GPUI has none.
+    pub(crate) start_move: fn(&Window),
     pub(crate) sidebar: Entity<Sidebar>,
     pub(crate) feed: Entity<Feed>,
     pub(crate) composer: Entity<ComposerView>,
@@ -168,6 +175,9 @@ impl Shell {
             menu: None,
             menu_chat: None,
             last_layout: None,
+            bar_press: None,
+            bar_moved: false,
+            start_move: Window::start_window_move,
             sidebar,
             feed,
             composer,
@@ -212,6 +222,43 @@ impl Shell {
 
     pub(crate) fn bridge(&self) -> &Entity<Bridge> {
         &self.bridge
+    }
+
+    /// A press on the header bar of a chat window, which has no title
+    /// bar of its own.
+    pub(crate) fn press_bar(&mut self, at: Point<Pixels>) {
+        if self.secondary {
+            self.bar_press = Some(at);
+            self.bar_moved = false;
+        }
+    }
+
+    /// A move of 4 pt or more with the button down moves the window.
+    pub(crate) fn move_bar(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &Window,
+    ) {
+        let Some(from) = self.bar_press else {
+            return;
+        };
+        if !event.dragging() {
+            self.bar_press = None;
+            return;
+        }
+        let step = event.position - from;
+        if step.x.abs() + step.y.abs() >= px(4.) {
+            self.bar_press = None;
+            self.bar_moved = true;
+            (self.start_move)(window);
+        }
+    }
+
+    /// True one time after a drag of the bar: the click of that drag
+    /// does nothing.
+    pub(crate) fn take_drag(&mut self) -> bool {
+        self.bar_press = None;
+        std::mem::take(&mut self.bar_moved)
     }
 
     /// True while the session is not open: the window shows a cover.
@@ -454,17 +501,47 @@ impl Shell {
                 .icon(theme::icon(Icon::Back))
                 .label("Info")
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.info
-                        .update(cx, |info, cx| info.toggle(window, cx))
+                    if !this.take_drag() {
+                        this.info
+                            .update(cx, |info, cx| info.toggle(window, cx))
+                    }
                 }));
+            let t = theme::tokens();
+            // the bar has the height and the inset of the chat header,
+            // so that the window buttons of a chat window stay clear.
+            let bar = div()
+                .h(t.header_height)
+                .flex_none()
+                .px(t.space[1])
+                .when(self.secondary, |bar| {
+                    bar.pl(px(windows::TRAFFIC_LIGHTS))
+                })
+                .flex()
+                .items_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(
+                        |this, event: &gpui::MouseDownEvent, _, _| {
+                            this.press_bar(event.position)
+                        },
+                    ),
+                )
+                .on_mouse_move(cx.listener(|this, event, window, _| {
+                    this.move_bar(event, window)
+                }))
+                .child(back);
+            // occlude: a click on the overlay never reaches the header
+            // under it, which would open info again or leave the chat.
             column = column.child(
                 div()
+                    .id("info-over")
                     .absolute()
                     .inset_0()
+                    .occlude()
                     .flex()
                     .flex_col()
                     .bg(background)
-                    .child(div().p(theme::tokens().space[1]).child(back))
+                    .child(bar)
                     .child(div().flex_1().child(self.info.clone())),
             );
         }
@@ -1080,6 +1157,9 @@ mod tests {
         );
         cx.run_until_parked();
         assert_eq!(shown(cx), Some(crate::model::layout::Info::Closed));
+        let chat =
+            screen.read_with(cx, |s, _| s.last_layout.map(|l| l.chat));
+        assert_eq!(chat, Some(true), "the back arrow keeps the chat");
     }
 
     #[gpui::test]
@@ -1164,5 +1244,77 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(cursor(cx), Some(0));
+    }
+
+    fn chat_shell(
+        bridge: gpui::Entity<Bridge>,
+        cx: &mut TestAppContext,
+    ) -> (gpui::Entity<Shell>, &mut gpui::VisualTestContext) {
+        let view = bridge.update(cx, |b, _| {
+            let view = b.session.state.add_view(false);
+            b.session.perform_in(view, Action::SelectChat("b".into()));
+            view
+        });
+        cx.add_window_view(move |window, cx| {
+            let mut shell = Shell::new(bridge, view, true, window, cx);
+            shell.start_move = |_| {};
+            shell
+        })
+    }
+
+    #[gpui::test]
+    fn a_drag_on_the_header_of_a_chat_window_opens_no_info(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        let (screen, cx) = chat_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(480.), px(640.)));
+        cx.run_until_parked();
+        let from = gpui::point(px(140.), px(26.));
+        let to = gpui::point(px(220.), px(40.));
+        cx.simulate_mouse_down(
+            from,
+            gpui::MouseButton::Left,
+            Default::default(),
+        );
+        cx.simulate_event(gpui::MouseMoveEvent {
+            position: to,
+            pressed_button: Some(gpui::MouseButton::Left),
+            modifiers: Default::default(),
+        });
+        cx.simulate_mouse_up(
+            to,
+            gpui::MouseButton::Left,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let open = screen.read_with(cx, |s, cx| s.info.read(cx).open);
+        assert!(!open, "a drag moves the window and opens nothing");
+        cx.simulate_click(from, Default::default());
+        cx.run_until_parked();
+        let open = screen.read_with(cx, |s, cx| s.info.read(cx).open);
+        assert!(open, "a click on the title still opens info");
+    }
+
+    #[gpui::test]
+    fn the_info_back_arrow_of_a_chat_window_is_clear_of_the_window_buttons(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        let (screen, cx) = chat_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(480.), px(640.)));
+        cx.run_until_parked();
+        keys(cx, "cmd-i");
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, _| s.last_layout.map(|l| l.info))
+        };
+        assert_eq!(shown(cx), Some(crate::model::layout::Info::Over));
+        let back =
+            gpui::point(px(super::windows::TRAFFIC_LIGHTS + 24.), px(26.));
+        cx.simulate_click(back, Default::default());
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Some(crate::model::layout::Info::Closed));
     }
 }

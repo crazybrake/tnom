@@ -28,3 +28,24 @@ pub trait Platform: Send + Sync + 'static {
     ) -> Result<(), KeychainError>;
     fn delete_password(&self, profile: &Path);
 }
+
+/// The name of the app in the Dock and the menu bar: `im: <profile>`,
+/// so that two clients of two profiles differ.
+pub fn app_name(profile: &Path) -> String {
+    match profile.file_name() {
+        Some(name) => format!("im: {}", name.to_string_lossy()),
+        None => "im".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_name_has_the_profile_name() {
+        let profile = Path::new("/Users/a/.local/share/im/work");
+        assert_eq!(app_name(profile), "im: work");
+        assert_eq!(app_name(Path::new("/")), "im");
+    }
+}

@@ -26,7 +26,7 @@ mod mac {
     use im_gui::model::settings::{
         place_on_screen, GuiSettings, WindowPlace, MIN_HEIGHT, MIN_WIDTH,
     };
-    use im_gui::platform::{macos::MacPlatform, Platform};
+    use im_gui::platform::{app_name, macos::MacPlatform, Platform};
     use im_gui::views::{windows, OpenWindow};
     use im_gui::{bridge::Bridge, views::Root};
     use std::ffi::OsString;
@@ -215,6 +215,8 @@ mod mac {
             }
             gpui_component::init(cx);
             im_gui::views::bind_keys(cx);
+            let name = app_name(&bridge.session.state.path);
+            im_gui::platform::macos::set_identity(&name);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
             let bridge = cx.new(|_| bridge);

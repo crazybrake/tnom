@@ -1,7 +1,9 @@
 use super::{KeychainError, Platform};
 use block2::RcBlock;
 use objc2::runtime::Bool;
-use objc2_foundation::{NSError, NSString};
+use objc2::{AnyThread, MainThreadMarker};
+use objc2_app_kit::{NSApplication, NSImage};
+use objc2_foundation::{NSData, NSError, NSProcessInfo, NSString};
 use objc2_local_authentication::{LAContext, LAPolicy};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
@@ -98,4 +100,21 @@ impl Platform for MacPlatform {
     fn delete_password(&self, profile: &Path) {
         let _ = delete_generic_password(SERVICE, &account(profile));
     }
+}
+
+const ICON: &[u8] = include_bytes!("../../assets/app-icon.png");
+
+/// Sets the Dock icon and the process name of the app. A plain binary
+/// has no bundle, so macOS shows the icon of a terminal program and the
+/// file name; this runs on the main thread after the app starts.
+pub fn set_identity(name: &str) {
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main);
+    let data = NSData::with_bytes(ICON);
+    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+        unsafe { app.setApplicationIconImage(Some(&image)) };
+    }
+    NSProcessInfo::processInfo().setProcessName(&NSString::from_str(name));
 }

@@ -46,8 +46,26 @@ fn incoming(client: &Client, id: &str) -> Vec<String> {
     view(client, id)
         .messages
         .into_iter()
-        .filter(|message| !message.outgoing)
+        .filter(|message| !message.outgoing && message.event.is_none())
         .map(|message| message.text)
+        .collect()
+}
+
+/// The texts of the feed, with no system lines.
+fn texts(client: &Client, id: &str) -> Vec<im_core::client::MessageView> {
+    view(client, id)
+        .messages
+        .into_iter()
+        .filter(|message| message.event.is_none())
+        .collect()
+}
+
+/// The system lines of the feed, in order.
+fn events(client: &Client, id: &str) -> Vec<String> {
+    view(client, id)
+        .messages
+        .into_iter()
+        .filter_map(|message| message.event)
         .collect()
 }
 
@@ -487,7 +505,7 @@ fn group_texts_get_no_receipts() -> Result<()> {
     let before = fixture.shared.appends.lock().unwrap().len();
     sync_all(&mut [&mut alice, &mut bob])?;
     assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
-    let own = view(&alice, &ids[0]).messages.remove(0);
+    let own = texts(&alice, &ids[0]).remove(0);
     assert_eq!(own.delivery, Delivery::ServerAccepted);
     assert_eq!(own.sender, None);
     Ok(())
@@ -522,7 +540,7 @@ fn local_names_are_unique_and_stable_across_reopen() -> Result<()> {
 
     bob.send(ids[1].clone(), "named")?;
     sync_all(&mut [&mut bob, &mut carol])?;
-    let message = view(&carol, &ids[2]).messages.remove(0);
+    let message = texts(&carol, &ids[2]).remove(0);
     let bob_id = own_id(&bob, &ids[1]);
     let bob_name = view(&carol, &ids[2])
         .members
@@ -827,8 +845,8 @@ fn the_author_deletes_a_group_message() -> Result<()> {
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     assert_eq!(incoming(&alice, &ids[0]), ["oops"]);
     let message = message_id(&bob, &ids[1], "oops");
-    assert!(view(&bob, &ids[1]).messages[0].can_delete);
-    assert!(!view(&carol, &ids[2]).messages[0].can_delete);
+    assert!(texts(&bob, &ids[1])[0].can_delete);
+    assert!(!texts(&carol, &ids[2])[0].can_delete);
     bob.delete_message(ids[1].clone(), &message)?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     for (client, id) in
@@ -850,7 +868,7 @@ fn a_manager_deletes_a_message_of_a_member() -> Result<()> {
     bob.send(ids[1].clone(), "spam")?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     let message = message_id(&alice, &ids[0], "spam");
-    assert!(view(&alice, &ids[0]).messages[0].can_delete);
+    assert!(texts(&alice, &ids[0])[0].can_delete);
     alice.delete_message(ids[0].clone(), &message)?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
     assert_eq!(deleted(&bob, &ids[1]), 1);
@@ -911,7 +929,7 @@ fn a_queued_message_is_deleted_without_a_record() -> Result<()> {
     assert!(view(&bob, &ids[1]).messages.is_empty());
     sync_all(&mut [&mut alice, &mut bob])?;
     assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
-    assert!(view(&alice, &ids[0]).messages.is_empty());
+    assert!(texts(&alice, &ids[0]).is_empty());
     Ok(())
 }
 
@@ -979,7 +997,7 @@ fn an_own_name_shows_to_the_others_as_a_hint() -> Result<()> {
     assert_ne!(seen.name, "anna");
     bob.send(ids[1].clone(), "hi")?;
     sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
-    let message = view(&alice, &ids[0]).messages.remove(0);
+    let message = texts(&alice, &ids[0]).remove(0);
     assert_eq!(message.sender_own_name.as_deref(), Some("anna"));
     assert_eq!(
         message.sender.as_deref(),
@@ -1077,7 +1095,7 @@ fn an_alias_stays_local() -> Result<()> {
     );
     bob.send(ids[1].clone(), "hi")?;
     sync_all(&mut [&mut alice, &mut bob])?;
-    let message = view(&alice, &ids[0]).messages.remove(0);
+    let message = texts(&alice, &ids[0]).remove(0);
     assert_eq!(message.sender.as_deref(), Some("Bobby"));
     let alice_id = own_id(&alice, &ids[0]);
     assert_eq!(other(&bob, &ids[1], &alice_id).alias, None);
@@ -1242,5 +1260,116 @@ fn an_honest_deletion_shows_no_history_warning() -> Result<()> {
     {
         assert!(!view(client, id).history_differs);
     }
+    Ok(())
+}
+
+#[test]
+fn events_show_join_role_title_and_removal() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    let carol_id = own_id(&carol, &ids[2]);
+    let (a_bob, a_carol) = (
+        seen_name(&alice, &ids[0], &bob_id),
+        seen_name(&alice, &ids[0], &carol_id),
+    );
+    let b_carol = seen_name(&bob, &ids[1], &carol_id);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.set_title(ids[0].clone(), "Renamed")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.remove_member(ids[0].clone(), &carol_id)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(
+        events(&alice, &ids[0]),
+        [
+            format!("{a_bob} joined"),
+            format!("{a_carol} joined"),
+            format!("{a_bob} is now admin"),
+            "title changed to Renamed".to_owned(),
+            format!("{a_carol} was removed"),
+        ]
+    );
+    assert_eq!(
+        events(&bob, &ids[1]),
+        [
+            format!("{b_carol} joined"),
+            "You are now admin".to_owned(),
+            "title changed to Renamed".to_owned(),
+            format!("{b_carol} was removed"),
+        ]
+    );
+    // An own removal closes the chat with no extra line.
+    let seen = events(&carol, &ids[2]);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[0].ends_with(" is now admin"), "{seen:?}");
+    assert_eq!(seen[1], "title changed to Renamed");
+    // The admin rights line.
+    alice.set_admin_rights(ids[0].clone(), Rights(Rights::SEND))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(
+        events(&bob, &ids[1]).last().map(String::as_str),
+        Some("admin rights changed")
+    );
+    // An event is not a message: no delete, not in the text.
+    for message in view(&bob, &ids[1]).messages {
+        assert!(message.text.is_empty());
+        assert!(!message.can_delete);
+    }
+    Ok(())
+}
+
+#[test]
+fn join_and_leave_give_two_lines() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let carol_group = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
+    carol.leave(carol_group)?;
+    sync_all(&mut [&mut alice])?;
+    bob.sync()?;
+    let seen = events(&bob, &ids[1]);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let name = seen[0].strip_suffix(" joined").expect("joined");
+    assert_eq!(seen[1], format!("{name} left"));
+    let at_alice = events(&alice, &ids[0]);
+    assert_eq!(
+        at_alice.last(),
+        Some(&format!(
+            "{} left",
+            at_alice[1].strip_suffix(" joined").expect("joined")
+        ))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_event_is_not_unread() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "hello")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    bob.mark_read(ids[1].clone())?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let seen = view(&bob, &ids[1]);
+    assert_eq!(events(&bob, &ids[1]).len(), 1);
+    assert_eq!(seen.unread, 0);
+    assert_eq!(seen.first_unread, None);
+    alice.send(ids[0].clone(), "after")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let seen = view(&bob, &ids[1]);
+    assert_eq!(seen.unread, 1);
+    let first = seen.first_unread.expect("unread");
+    assert_eq!(seen.messages[first].text, "after");
     Ok(())
 }

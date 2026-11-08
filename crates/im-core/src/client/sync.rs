@@ -539,6 +539,7 @@ fn receive(
                 seq: Some(record.seq),
                 record_token: None,
                 deleted: false,
+                event: None,
             });
             // A failed receipt must not stop later records.
             let Ok(receipt) = seal(

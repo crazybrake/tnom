@@ -654,7 +654,14 @@ pub(super) fn receive_group(
             chat_crypto::merge_pending(conn, &gid)?;
             let pending =
                 chat.pending_commit.take().ok_or_else(invalid)?;
-            merged(conn, state, index, Some((pending, record.seq)), &[])?;
+            merged(
+                conn,
+                state,
+                index,
+                Some((pending, record.seq)),
+                &[],
+                (record.seq, record.stored_at),
+            )?;
         }
         return Ok(());
     }
@@ -700,6 +707,7 @@ pub(super) fn receive_group(
                         seq: Some(record.seq),
                         record_token: None,
                         deleted: false,
+                        event: None,
                     });
                 }
                 Ok(())
@@ -735,7 +743,14 @@ pub(super) fn receive_group(
             if lost.as_ref().is_some_and(|pending| pending.user) {
                 chat.problem = Some(Problem::Changed);
             }
-            merged(conn, state, index, None, &info.leaving)?;
+            merged(
+                conn,
+                state,
+                index,
+                None,
+                &info.leaving,
+                (record.seq, record.stored_at),
+            )?;
             // The tokens changed before the lost commit, so the others
             // still need them.
             if let Some(lost) = lost.filter(|pending| pending.rotated) {
@@ -799,13 +814,15 @@ fn receive_access(
 }
 
 /// Updates the chat after a merged commit. For an own commit, it queues
-/// the welcome, the access records, and the box closes.
+/// the welcome, the access records, and the box closes. Each change of
+/// the group state gives a system line at the time of the commit.
 fn merged(
     conn: &Connection,
     state: &mut State,
     index: usize,
     own: Option<(PendingCommit, u64)>,
     leaving: &[MemberId],
+    (seq, at): (u64, u64),
 ) -> Result<()> {
     let chat = &mut state.chats[index];
     let gid = chat.group.clone().ok_or_else(invalid)?;
@@ -856,6 +873,25 @@ fn merged(
         chat.pending_commit = None;
         state.outbox.retain(|item| item.chat != chat_id);
         return Ok(());
+    }
+    if let Some(old) = &old {
+        let events = group_events(old, &group, |member| {
+            leaving.contains(member) || (own.is_some() && !rotated)
+        });
+        for (n, event) in events.into_iter().enumerate() {
+            chat.messages.push(History {
+                id: format!("event-{seq}-{n}"),
+                outgoing: false,
+                text: String::new(),
+                timestamp: at,
+                delivery: super::Delivery::PeerReceived,
+                sender: None,
+                seq: None,
+                record_token: None,
+                deleted: false,
+                event: Some(event),
+            });
+        }
     }
     let (write, manage) = tokens(&group, &chat.own);
     if !write {

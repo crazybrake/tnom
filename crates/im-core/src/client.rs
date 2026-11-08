@@ -145,6 +145,8 @@ pub struct MessageView {
     pub deleted: bool,
     /// The own client may delete this message.
     pub can_delete: bool,
+    /// The text of a system line of a group change; none for a message.
+    pub event: Option<String>,
 }
 
 #[derive(Clone)]
@@ -599,6 +601,7 @@ impl Client {
                 seq: None,
                 record_token: Some(record_token),
                 deleted: false,
+                event: None,
             });
             state.chats[index].draft.clear();
             state.outbox.push(Outgoing {
@@ -822,6 +825,10 @@ impl Client {
                             message,
                             delete::Actor::Own,
                         ),
+                        event: message
+                            .event
+                            .as_ref()
+                            .map(|event| names::event_line(chat, event)),
                     })
                     .collect(),
                 draft: chat.draft.clone(),

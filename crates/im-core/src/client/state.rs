@@ -3,7 +3,7 @@ use super::{
 };
 use crate::{
     chat_crypto,
-    group::{load_signer, GroupKind, GroupState, LogRef, MemberId},
+    group::{load_signer, GroupKind, GroupState, LogRef, MemberId, Role},
     identity::{verification_code, SYMBOLS},
     vault::{random_bytes, record_get, record_put},
 };
@@ -136,6 +136,56 @@ pub(super) struct History {
     /// The text was deleted and erased.
     #[serde(default)]
     pub deleted: bool,
+    /// A system line of a group change; it is not a message.
+    #[serde(default)]
+    pub event: Option<GroupEvent>,
+}
+
+/// A change of a group, made on this device from the group log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum GroupEvent {
+    Joined(MemberId),
+    Left(MemberId),
+    Removed(MemberId),
+    Role(MemberId, Role),
+    Title(String),
+    AdminRights,
+}
+
+/// The changes from `old` to `new`, in a fixed order. `by_leave` tells
+/// whether a member that is gone left by its own proposal.
+pub(super) fn group_events(
+    old: &GroupState,
+    new: &GroupState,
+    by_leave: impl Fn(&MemberId) -> bool,
+) -> Vec<GroupEvent> {
+    let mut events: Vec<GroupEvent> = new
+        .roles
+        .keys()
+        .filter(|member| !old.roles.contains_key(*member))
+        .map(|member| GroupEvent::Joined(member.clone()))
+        .collect();
+    for member in old.roles.keys() {
+        if !new.roles.contains_key(member) {
+            events.push(if by_leave(member) {
+                GroupEvent::Left(member.clone())
+            } else {
+                GroupEvent::Removed(member.clone())
+            });
+        }
+    }
+    for (member, role) in &new.roles {
+        if old.roles.get(member).is_some_and(|before| before != role) {
+            events.push(GroupEvent::Role(member.clone(), *role));
+        }
+    }
+    if old.title != new.title {
+        events.push(GroupEvent::Title(new.title.clone()));
+    }
+    if old.admin_rights != new.admin_rights {
+        events.push(GroupEvent::AdminRights);
+    }
+    events
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -434,14 +484,16 @@ impl Chat {
         let start = self.read_index();
         self.messages[start..]
             .iter()
-            .position(|message| !message.outgoing)
+            .position(|message| {
+                !message.outgoing && message.event.is_none()
+            })
             .map(|offset| start + offset)
     }
 
     pub fn unread(&self) -> usize {
         self.messages[self.read_index()..]
             .iter()
-            .filter(|message| !message.outgoing)
+            .filter(|message| !message.outgoing && message.event.is_none())
             .count()
     }
 }
@@ -475,4 +527,18 @@ pub(super) fn invalid() -> anyhow::Error {
 
 pub(super) fn decode(bytes: &[u8]) -> Result<App> {
     serde_json::from_slice(bytes).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_history_entry_reads() {
+        let old = r#"{"id":"m1","outgoing":false,"text":"hi",
+            "timestamp":5,"delivery":"PeerReceived"}"#;
+        let entry: History = serde_json::from_str(old).unwrap();
+        assert!(entry.event.is_none());
+        assert_eq!(entry.text, "hi");
+    }
 }

@@ -3,10 +3,10 @@
 
 use super::group::{group_chat, start_commit, GroupProblem};
 use super::state::*;
-use super::{ChatId, Client};
+use super::{unsafe_display_char, ChatId, Client};
 use crate::chat_crypto::Plan;
 use crate::group::extension::valid_own_name;
-use crate::group::{valid_title, MemberId, Rights};
+use crate::group::{valid_title, MemberId, Rights, Role};
 use anyhow::{ensure, Result};
 
 /// The own name that a member set in this group.
@@ -33,6 +33,51 @@ pub(super) fn alias<'a>(
 /// The name that the client shows: the alias, else the local name.
 pub(super) fn shown(chat: &Chat, member: &MemberId) -> String {
     alias(chat, member).map_or_else(|| chat.name_of(member), str::to_owned)
+}
+
+/// The text of a system line. The own member is "You"; a title loses
+/// each character that could change how nearby text shows.
+pub(super) fn event_line(chat: &Chat, event: &GroupEvent) -> String {
+    line(event, |member| {
+        (*member != chat.own).then(|| shown(chat, member))
+    })
+}
+
+fn line(
+    event: &GroupEvent,
+    name: impl Fn(&MemberId) -> Option<String>,
+) -> String {
+    let who = |member: &MemberId| {
+        name(member).map_or(("You".to_owned(), true), |n| (n, false))
+    };
+    match event {
+        GroupEvent::Joined(member) => format!("{} joined", who(member).0),
+        GroupEvent::Left(member) => format!("{} left", who(member).0),
+        GroupEvent::Removed(member) => {
+            let (name, own) = who(member);
+            let verb = if own { "were" } else { "was" };
+            format!("{name} {verb} removed")
+        }
+        GroupEvent::Role(member, role) => {
+            let (name, own) = who(member);
+            let verb = if own { "are" } else { "is" };
+            let role = match role {
+                Role::Owner => "owner",
+                Role::Admin => "admin",
+                Role::Member => "member",
+                Role::Reader => "reader",
+            };
+            format!("{name} {verb} now {role}")
+        }
+        GroupEvent::Title(title) => {
+            let clean: String = title
+                .chars()
+                .map(|c| if unsafe_display_char(c) { ' ' } else { c })
+                .collect();
+            format!("title changed to {clean}")
+        }
+        GroupEvent::AdminRights => "admin rights changed".to_owned(),
+    }
 }
 
 /// True when another member of the group uses the same own name.
@@ -156,5 +201,45 @@ impl Client {
             next.title = title.to_owned();
             Ok((next, Vec::new()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use im_wire::Fixed;
+
+    fn member(byte: u8) -> MemberId {
+        MemberId(Fixed([byte; 32]))
+    }
+
+    fn named(event: &GroupEvent) -> String {
+        line(event, |m| (*m != member(0)).then(|| "ann".to_owned()))
+    }
+
+    #[test]
+    fn a_title_line_is_clean() {
+        let event = GroupEvent::Title("a\u{202e}b\u{7}c\u{2066}".into());
+        let text = named(&event);
+        assert_eq!(text, "title changed to a b c ");
+        assert!(!text.chars().any(unsafe_display_char));
+    }
+
+    #[test]
+    fn the_own_member_is_you() {
+        assert_eq!(
+            named(&GroupEvent::Role(member(0), Role::Admin)),
+            "You are now admin"
+        );
+        assert_eq!(
+            named(&GroupEvent::Role(member(1), Role::Owner)),
+            "ann is now owner"
+        );
+        assert_eq!(named(&GroupEvent::Joined(member(0))), "You joined");
+        assert_eq!(
+            named(&GroupEvent::Removed(member(1))),
+            "ann was removed"
+        );
+        assert_eq!(named(&GroupEvent::Left(member(1))), "ann left");
     }
 }

@@ -1,8 +1,9 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use im_core::group::contact::{
-    open_request, seal_request, ContactCode, JoinRequest, LIFETIME,
+    open_request, seal_request, ContactCode, GroupAdmission, JoinRequest,
+    UnsupportedCode, LIFETIME,
 };
-use im_core::group::{GroupKind, LogRef};
+use im_core::group::{GroupKind, InviteKind, LogRef};
 use im_wire::Fixed;
 use zeroize::Zeroizing;
 
@@ -18,6 +19,7 @@ fn code() -> ContactCode {
         expires_at: NOW + LIFETIME,
         kind: GroupKind::Direct,
         title: None,
+        admission: None,
     }
 }
 
@@ -26,6 +28,10 @@ fn group_code() -> ContactCode {
         kind: GroupKind::Group,
         title: Some("Secret plans".into()),
         expires_at: NOW + 30 * LIFETIME,
+        admission: Some(GroupAdmission {
+            group_id: Fixed([9; 32]),
+            kind: InviteKind::Link,
+        }),
         ..code()
     }
 }
@@ -151,4 +157,91 @@ fn a_group_link_may_live_30_days() {
     let mut far = group_code();
     far.expires_at = NOW + 31 * LIFETIME;
     assert!(ContactCode::decode(&far.encode().unwrap(), NOW).is_err());
+}
+
+fn admission(code: &ContactCode) -> (im_wire::Token, InviteKind) {
+    let found = code.admission.as_ref().expect("admission");
+    (found.group_id.clone(), found.kind)
+}
+
+#[test]
+fn all_codes_for_one_group_decode_to_its_id() {
+    let mut once = group_code();
+    once.secret = Zeroizing::new([7; 32]);
+    once.admission = Some(GroupAdmission {
+        group_id: Fixed([9; 32]),
+        kind: InviteKind::Once,
+    });
+    once.expires_at = NOW + LIFETIME;
+    let link =
+        ContactCode::decode(&group_code().encode().unwrap(), NOW).unwrap();
+    let once = ContactCode::decode(&once.encode().unwrap(), NOW).unwrap();
+    assert!(admission(&link).0 == admission(&once).0);
+    assert_eq!(admission(&link).1, InviteKind::Link);
+    assert_eq!(admission(&once).1, InviteKind::Once);
+}
+
+#[test]
+fn two_groups_with_one_title_have_two_ids() {
+    let mut other = group_code();
+    other.admission = Some(GroupAdmission {
+        group_id: Fixed([10; 32]),
+        kind: InviteKind::Link,
+    });
+    let first =
+        ContactCode::decode(&group_code().encode().unwrap(), NOW).unwrap();
+    let second =
+        ContactCode::decode(&other.encode().unwrap(), NOW).unwrap();
+    assert_eq!(first.title, second.title);
+    assert!(admission(&first).0 != admission(&second).0);
+}
+
+#[test]
+fn the_group_id_is_sealed() {
+    let bytes = raw(&group_code().encode().unwrap());
+    assert!(!bytes.windows(32).any(|window| window == [9; 32]));
+}
+
+#[test]
+fn a_group_code_needs_admission_and_a_direct_code_has_none() {
+    let mut bad = group_code();
+    bad.admission = None;
+    assert!(bad.encode().is_err());
+    let mut bad = code();
+    bad.admission = group_code().admission;
+    assert!(bad.encode().is_err());
+}
+
+#[test]
+fn a_one_time_code_lives_one_day() {
+    let mut once = group_code();
+    once.admission = Some(GroupAdmission {
+        group_id: Fixed([9; 32]),
+        kind: InviteKind::Once,
+    });
+    once.expires_at = NOW + 2 * LIFETIME;
+    assert!(ContactCode::decode(&once.encode().unwrap(), NOW).is_err());
+}
+
+#[test]
+fn an_old_group_code_is_unsupported() {
+    // The format before the group ID: IMINV003 with kind 1.
+    let mut bytes = raw(&code().encode().unwrap());
+    bytes[8] = 1;
+    bytes.extend_from_slice(&[0; 40]);
+    let Err(error) = ContactCode::decode(&text(&bytes), NOW) else {
+        panic!("an old group code must fail");
+    };
+    assert!(error.is::<UnsupportedCode>(), "{error}");
+}
+
+#[test]
+fn an_expired_code_still_names_its_group() {
+    let encoded = group_code().encode().unwrap();
+    let late = NOW + 31 * LIFETIME;
+    assert!(ContactCode::decode(&encoded, late).is_err());
+    let read = ContactCode::read(&encoded).unwrap();
+    assert!(admission(&read).0 == Fixed([9; 32]));
+    assert!(read.check_expiry(late).is_err());
+    assert!(read.check_expiry(NOW).is_ok());
 }

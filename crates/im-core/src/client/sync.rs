@@ -386,6 +386,10 @@ impl Client {
             let chat = &mut state.chats[index];
             let group =
                 matches!(chat.stage, Stage::Joining { group: true, .. });
+            let expected = match &chat.stage {
+                Stage::Joining { expected, .. } => expected.clone(),
+                _ => None,
+            };
             for record in &records {
                 let Some(payload) = &record.payload else { continue };
                 if group {
@@ -393,6 +397,7 @@ impl Client {
                         conn,
                         chat,
                         payload.data(),
+                        expected.as_ref(),
                         &active,
                     )? {
                         return state.save(conn);

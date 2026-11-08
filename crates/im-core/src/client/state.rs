@@ -103,6 +103,10 @@ pub(super) enum Stage {
         expires_at: u64,
         #[serde(default)]
         group: bool,
+        /// The MLS ID of the group that the code names. A join from
+        /// before codes named the group has none.
+        #[serde(default)]
+        expected: Option<Token>,
     },
     Ready,
     Closed,
@@ -346,7 +350,9 @@ pub(super) enum App {
         sealed: Blob,
     },
     /// The peer deleted a direct chat; nobody reads its log from now on.
-    Left { version: u16 },
+    Left {
+        version: u16,
+    },
 }
 
 /// True when the vault holds data but no client state of this format.

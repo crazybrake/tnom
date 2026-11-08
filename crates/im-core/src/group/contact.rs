@@ -1,7 +1,7 @@
 //! The invitation code for a chat or a group, and the join request it
 //! allows.
 
-use super::{valid_title, GroupKind, LogRef};
+use super::{valid_title, GroupKind, InviteKind, LogRef};
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
@@ -17,12 +17,15 @@ pub const PREFIX: &str = "im:";
 pub const LIFETIME: u64 = 24 * 60 * 60;
 /// The longest life of a group link: 30 days.
 pub const MAX_LINK_LIFE: u64 = 30 * LIFETIME;
+/// A direct code. A group code of this format had no group ID.
 const MAGIC: &[u8; 8] = b"IMINV003";
+/// A group code with the sealed group ID and invitation kind.
+const GROUP_MAGIC: &[u8; 8] = b"IMINV004";
 const MAX_ENDPOINT: usize = 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-join-request-v1\0";
-const TITLE_LABEL: &[u8] = b"im-invite-title-v1\0";
+const GROUP_LABEL: &[u8] = b"im-invite-group-v2\0";
 const CLOCK_SKEW: u64 = 300;
 
 pub struct ContactCode {
@@ -35,7 +38,31 @@ pub struct ContactCode {
     pub kind: GroupKind,
     /// The group title. A direct code has none.
     pub title: Option<String>,
+    /// The group and the invitation kind. A direct code has none.
+    pub admission: Option<GroupAdmission>,
 }
+
+/// The random MLS ID of the group and the kind of the invitation. All
+/// codes of one group name the same ID, so that a client finds its chat
+/// or its join attempt before it posts a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupAdmission {
+    pub group_id: Token,
+    pub kind: InviteKind,
+}
+
+/// A group code of the format before the group ID. It cannot show
+/// which group it names, so it cannot be used.
+#[derive(Debug)]
+pub struct UnsupportedCode;
+
+impl std::fmt::Display for UnsupportedCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unsupported group code")
+    }
+}
+
+impl std::error::Error for UnsupportedCode {}
 
 /// A code that is past its expiry.
 #[derive(Debug)]
@@ -62,15 +89,21 @@ impl ContactCode {
                 && self.endpoint.len() <= MAX_ENDPOINT,
             "invalid endpoint"
         );
-        let title = match (self.kind, &self.title) {
-            (GroupKind::Direct, None) => None,
-            (GroupKind::Group, Some(title)) if valid_title(title) => {
-                Some(title)
+        let group = match (self.kind, &self.title, &self.admission) {
+            (GroupKind::Direct, None, None) => None,
+            (GroupKind::Group, Some(title), Some(admission))
+                if valid_title(title) =>
+            {
+                Some((title, admission))
             }
             _ => return Err(anyhow!("invalid code title")),
         };
         let mut bytes = Zeroizing::new(Vec::with_capacity(256));
-        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(if group.is_some() {
+            GROUP_MAGIC
+        } else {
+            MAGIC
+        });
         bytes.push(kind_byte(self.kind));
         bytes.extend_from_slice(&self.expires_at.to_be_bytes());
         bytes.extend_from_slice(&self.pin.0);
@@ -81,15 +114,28 @@ impl ContactCode {
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
         bytes.extend_from_slice(self.endpoint.as_bytes());
-        if let Some(title) = title {
-            bytes.extend_from_slice(&seal_title(&self.secret, title)?);
+        if let Some((title, admission)) = group {
+            bytes.extend_from_slice(&seal_group(
+                &self.secret,
+                admission,
+                title,
+            )?);
         }
         let text = URL_SAFE_NO_PAD.encode(bytes.as_slice());
         Ok(Zeroizing::new(format!("{PREFIX}{text}")))
     }
 
-    /// Accepts only the canonical form, so that one code has one text.
+    /// Accepts only the canonical form, so that one code has one text,
+    /// and only a code that is not expired.
     pub fn decode(text: &str, now: u64) -> Result<Self> {
+        let code = Self::read(text)?;
+        code.check_expiry(now)?;
+        Ok(code)
+    }
+
+    /// Reads a code with no check of its expiry: an expired code for a
+    /// group that the profile has still opens that chat.
+    pub fn read(text: &str) -> Result<Self> {
         ensure!(text.len() <= MAX_CODE && text.is_ascii(), "invalid code");
         let body = text.strip_prefix(PREFIX).ok_or_else(invalid)?;
         let bytes = Zeroizing::new(
@@ -106,10 +152,13 @@ impl ContactCode {
             input = tail;
             Ok(head)
         };
-        ensure!(take(8)? == MAGIC, "invalid code");
-        let kind = match take(1)?[0] {
-            0 => GroupKind::Direct,
-            1 => GroupKind::Group,
+        let magic = take(8)?;
+        let current = magic == GROUP_MAGIC;
+        ensure!(current || magic == MAGIC, "invalid code");
+        let kind = match (take(1)?[0], current) {
+            (0, false) => GroupKind::Direct,
+            (1, true) => GroupKind::Group,
+            (1, false) => return Err(UnsupportedCode.into()),
             _ => return Err(invalid()),
         };
         let expires_at = u64::from_be_bytes(take(8)?.try_into()?);
@@ -122,19 +171,16 @@ impl ContactCode {
         let endpoint = std::str::from_utf8(take(length)?)
             .map_err(|_| invalid())?
             .to_owned();
-        let (title, life) = match kind {
+        let (title, admission) = match kind {
             GroupKind::Direct => {
                 ensure!(input.is_empty(), "invalid code");
-                (None, LIFETIME)
+                (None, None)
             }
             GroupKind::Group => {
-                (Some(open_title(&secret, input)?), MAX_LINK_LIFE)
+                let (admission, title) = open_group(&secret, input)?;
+                (Some(title), Some(admission))
             }
         };
-        ensure!(
-            expires_at > now && expires_at <= now + life + CLOCK_SKEW,
-            ExpiredCode { kind }
-        );
         Ok(Self {
             endpoint,
             pin,
@@ -144,7 +190,24 @@ impl ContactCode {
             expires_at,
             kind,
             title,
+            admission,
         })
+    }
+
+    /// A direct and a one-time code live one day, a link 30 days.
+    pub fn check_expiry(&self, now: u64) -> Result<()> {
+        let life = match &self.admission {
+            Some(GroupAdmission { kind: InviteKind::Link, .. }) => {
+                MAX_LINK_LIFE
+            }
+            _ => LIFETIME,
+        };
+        ensure!(
+            self.expires_at > now
+                && self.expires_at <= now + life + CLOCK_SKEW,
+            ExpiredCode { kind: self.kind }
+        );
+        Ok(())
     }
 }
 
@@ -155,31 +218,61 @@ fn kind_byte(kind: GroupKind) -> u8 {
     }
 }
 
-fn title_cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
-    keyed(TITLE_LABEL, secret)
+fn group_cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
+    keyed(GROUP_LABEL, secret)
 }
 
-/// The title is sealed, so a code seen over a shoulder or in a log does
-/// not show the group name.
-fn seal_title(secret: &[u8; 32], title: &str) -> Result<Vec<u8>> {
+fn invite_byte(kind: InviteKind) -> u8 {
+    match kind {
+        InviteKind::Once => 0,
+        InviteKind::Link => 1,
+    }
+}
+
+/// The group ID, the invitation kind, and the title are sealed
+/// together, so a code seen over a shoulder or in a log does not show
+/// the group or its name, and no part can change alone.
+fn seal_group(
+    secret: &[u8; 32],
+    admission: &GroupAdmission,
+    title: &str,
+) -> Result<Vec<u8>> {
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(64));
+    plaintext.extend_from_slice(&admission.group_id.0);
+    plaintext.push(invite_byte(admission.kind));
+    plaintext.extend_from_slice(title.as_bytes());
     let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
-    let ciphertext = title_cipher(secret)
-        .encrypt(XNonce::from_slice(&nonce), title.as_bytes())
-        .map_err(|_| anyhow!("title encryption failed"))?;
+    let ciphertext = group_cipher(secret)
+        .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
+        .map_err(|_| anyhow!("code encryption failed"))?;
     let mut sealed = nonce.to_vec();
     sealed.extend_from_slice(&ciphertext);
     Ok(sealed)
 }
 
-fn open_title(secret: &[u8; 32], sealed: &[u8]) -> Result<String> {
+fn open_group(
+    secret: &[u8; 32],
+    sealed: &[u8],
+) -> Result<(GroupAdmission, String)> {
     ensure!(sealed.len() > NONCE, "invalid code");
     let (nonce, ciphertext) = sealed.split_at(NONCE);
-    let plaintext = title_cipher(secret)
-        .decrypt(XNonce::from_slice(nonce), ciphertext)
-        .map_err(|_| invalid())?;
-    let title = String::from_utf8(plaintext).map_err(|_| invalid())?;
+    let plaintext = Zeroizing::new(
+        group_cipher(secret)
+            .decrypt(XNonce::from_slice(nonce), ciphertext)
+            .map_err(|_| invalid())?,
+    );
+    ensure!(plaintext.len() > 33, "invalid code");
+    let (id, rest) = plaintext.split_at(32);
+    let kind = match rest[0] {
+        0 => InviteKind::Once,
+        1 => InviteKind::Link,
+        _ => return Err(invalid()),
+    };
+    let title =
+        String::from_utf8(rest[1..].to_vec()).map_err(|_| invalid())?;
     ensure!(valid_title(&title), "invalid code");
-    Ok(title)
+    let group_id = Fixed(id.try_into()?);
+    Ok((GroupAdmission { group_id, kind }, title))
 }
 
 #[derive(Serialize, Deserialize)]

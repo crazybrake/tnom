@@ -83,20 +83,28 @@ box IDs and all tokens are random 32-byte values.
 
 the text is `im:` and the canonical base64url form of:
 
-1. the magic `IMINV003`.
+1. the magic: `IMINV003` for a direct code, `IMINV004` for a group
+   code.
 2. the kind, 1 byte: 0 for a direct chat, 1 for a group.
-3. the expiry, 8 bytes. a direct code lives 24 hours. a group code lives
-   at most 30 days.
+3. the expiry, 8 bytes. a direct code and a one-time group code live 24
+   hours. a group link lives at most 30 days.
 4. the server pin, the join box ID, and the box write token, 32 bytes
    each.
 5. the join secret, 32 bytes.
 6. the endpoint length, 2 bytes, and the UTF-8 endpoint, 1 to 1024 bytes.
-7. a group code only: the group title, sealed with XChaCha20-Poly1305.
-   the key is SHA-256 over `im-invite-title-v1`, one zero byte, and the
-   join secret. a random 24-byte nonce comes first.
+7. a group code only: the random 32-byte MLS group ID, the invitation
+   kind (1 byte: 0 one-time, 1 link), and the group title, sealed
+   together with XChaCha20-Poly1305. the key is SHA-256 over
+   `im-invite-group-v2`, one zero byte, and the join secret. a random
+   24-byte nonce comes first.
 
 reject a code that is not canonical, has trailing data, is expired, or
-has a title that does not match its kind. the sealed title keeps the
+has a title that does not match its kind. a group code with the magic
+`IMINV003` is from an older version and has no group ID: the client
+refuses it with "This group code is from an older version" and never
+joins with it. all codes of one group name the same group ID, so a
+client can find its chat or its join attempt for that group. a joiner
+accepts only a welcome for that group ID. the sealed part keeps the
 group name out of a code that someone sees over a shoulder or in a log.
 
 ## direct chat setup

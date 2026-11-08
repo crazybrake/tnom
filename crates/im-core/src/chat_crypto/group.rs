@@ -14,7 +14,7 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Result};
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use im_wire::{Fixed, MAX_ENVELOPE};
+use im_wire::{Fixed, Token, MAX_ENVELOPE};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::{
@@ -428,13 +428,16 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
 }
 
 /// Joins a group from a welcome. The new member must be in the roles of
-/// the group state. A stored group with the same ID that no chat in
-/// `active` uses is from an earlier membership (a leave or a removal),
-/// so it is deleted first.
+/// the group state, and the group must have the `expected` ID of the
+/// code. A stored group with that ID that no chat in `active` uses is
+/// from an earlier membership (a leave or a removal), so it is deleted
+/// first. With no expected ID (a join from before codes named the
+/// group), stored state is never replaced.
 pub(crate) fn join_group(
     conn: &Connection,
     bytes: &[u8],
     own: &MemberId,
+    expected: Option<&Token>,
     active: &[Vec<u8>],
 ) -> Result<(Vec<u8>, GroupState)> {
     let provider = Provider::new(conn);
@@ -456,8 +459,19 @@ pub(crate) fn join_group(
     .map_err(welcome_error)?;
     let gid = processed.unverified_group_info().group_id().clone();
     ensure!(!active.contains(&gid.to_vec()), invalid());
-    if let Some(mut stale) = MlsGroup::load(provider.storage(), &gid)? {
-        stale.delete(provider.storage())?;
+    match expected {
+        Some(expected) => {
+            ensure!(gid.as_slice() == expected.0.as_slice(), invalid());
+            if let Some(mut stale) =
+                MlsGroup::load(provider.storage(), &gid)?
+            {
+                stale.delete(provider.storage())?;
+            }
+        }
+        None => ensure!(
+            MlsGroup::load(provider.storage(), &gid)?.is_none(),
+            invalid()
+        ),
     }
     let staged = processed
         .into_staged_welcome(&provider, None)
@@ -607,6 +621,7 @@ mod tests {
     struct Trio {
         _directory: tempfile::TempDir,
         gid: Vec<u8>,
+        welcome: Vec<u8>,
         a: Member,
         b: Member,
         c: Member,
@@ -671,8 +686,10 @@ mod tests {
             Ok((gid, welcome.expect("welcome"), id))
         })?;
         for (vault, id) in [(&mut b_vault, &b_id), (&mut c_vault, &c_id)] {
-            let (joined, state) = vault
-                .transaction(|conn| join_group(conn, &welcome, id, &[]))?;
+            let expected = Fixed(gid.as_slice().try_into()?);
+            let (joined, state) = vault.transaction(|conn| {
+                join_group(conn, &welcome, id, Some(&expected), &[])
+            })?;
             assert!(joined == gid);
             assert_eq!(state.roles.len(), 3);
             assert_eq!(state.roles.get(id), Some(&Role::Member));
@@ -680,6 +697,7 @@ mod tests {
         let trio = Trio {
             _directory: directory,
             gid,
+            welcome,
             a: Member { vault: a_vault, id: a_id },
             b: Member { vault: b_vault, id: b_id },
             c: Member { vault: c_vault, id: c_id },
@@ -1036,9 +1054,28 @@ mod tests {
             Ok(bundle.into_messages().1.expect("welcome").to_bytes()?)
         })?;
         let joined = b.transaction(|conn| {
-            Ok(join_group(conn, &welcome, &b_id, &[]).is_err())
+            Ok(join_group(conn, &welcome, &b_id, None, &[]).is_err())
         })?;
         assert!(joined);
+        Ok(())
+    }
+
+    #[test]
+    fn a_welcome_for_another_group_keeps_the_stored_group() -> Result<()> {
+        let mut t = trio()?;
+        let (gid, welcome, id) =
+            (t.gid.clone(), t.welcome.clone(), t.b.id.clone());
+        let other = Fixed([1; 32]);
+        t.b.vault.transaction(|conn| {
+            let refused =
+                join_group(conn, &welcome, &id, Some(&other), &[]);
+            assert!(refused.is_err());
+            // The group of b is still there and works.
+            crate::chat_crypto::load(conn, &gid)?;
+            Ok(())
+        })?;
+        let body = text(&mut t.b, &gid, b"still here")?;
+        assert!(matches!(open(&mut t.a, &gid, &body)?, Opened::Text(..)));
         Ok(())
     }
 

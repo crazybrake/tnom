@@ -7,7 +7,10 @@ use crate::{
     chat_crypto::{self, Opened, Plan},
     group::{
         check,
-        contact::{open_request, ContactCode, LIFETIME, MAX_LINK_LIFE},
+        contact::{
+            open_request, ContactCode, GroupAdmission, LIFETIME,
+            MAX_LINK_LIFE,
+        },
         load_signer, new_identity, Change, GroupKind, GroupState,
         InviteKind, InviteRecord, LogRef, MemberId, Rights, Role,
     },
@@ -249,6 +252,8 @@ impl Client {
             .as_ref()
             .map(|state| state.title.clone())
             .ok_or_else(invalid)?;
+        let group_id =
+            Fixed(chat.group.as_deref().ok_or_else(invalid)?.try_into()?);
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
                 enrollment: state.enrollment.clone(),
@@ -270,6 +275,10 @@ impl Client {
             expires_at,
             kind: GroupKind::Group,
             title: Some(title),
+            admission: Some(GroupAdmission {
+                group_id,
+                kind: options.kind,
+            }),
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {
@@ -1032,6 +1041,7 @@ pub(super) fn join_from_welcome(
     conn: &Connection,
     chat: &mut Chat,
     data: &[u8],
+    expected: Option<&Token>,
     active: &[Vec<u8>],
 ) -> Result<bool> {
     let Some(rest) = data.strip_prefix(WELCOME_MAGIC) else {
@@ -1044,9 +1054,9 @@ pub(super) fn join_from_welcome(
     let (hash, welcome) = rest.split_at(32);
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
-    let Ok((gid, group)) =
-        chat_crypto::join_group(conn, welcome, &chat.own, active)
-    else {
+    let Ok((gid, group)) = chat_crypto::join_group(
+        conn, welcome, &chat.own, expected, active,
+    ) else {
         return Ok(false);
     };
     chat.own_names = chat_crypto::own_names(conn, &gid)?;

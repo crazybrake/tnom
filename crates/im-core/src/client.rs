@@ -11,7 +11,8 @@ use crate::{
     chat_crypto,
     group::{
         contact::{
-            seal_request, ContactCode, ExpiredCode, JoinRequest, LIFETIME,
+            seal_request, ContactCode, ExpiredCode, JoinRequest,
+            UnsupportedCode, LIFETIME,
         },
         new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
         Rights, Role,
@@ -228,6 +229,8 @@ pub enum JoinProblem {
     OtherService,
     Used,
     Expired,
+    /// A group code of an older format, with no group ID.
+    Unsupported,
 }
 
 impl JoinProblem {
@@ -241,6 +244,10 @@ impl JoinProblem {
             }
             Self::Used => "This invitation was already used",
             Self::Expired => "This invitation is used up or expired",
+            Self::Unsupported => {
+                "This group code is from an older version; ask for a new \
+                 code"
+            }
             Self::OtherService => {
                 "Invitation is for another endpoint or pin; \
                  both clients must use the same values"
@@ -413,6 +420,7 @@ impl Client {
             expires_at,
             kind: crate::group::GroupKind::Direct,
             title: None,
+            admission: None,
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {
@@ -454,6 +462,9 @@ impl Client {
     pub fn join(&mut self, text: &str) -> Result<ChatId> {
         let code =
             ContactCode::decode(text.trim(), now()?).map_err(|error| {
+                if error.is::<UnsupportedCode>() {
+                    return JoinProblem::Unsupported;
+                }
                 match error.downcast_ref::<ExpiredCode>() {
                     Some(ExpiredCode { kind: GroupKind::Group }) => {
                         JoinProblem::Expired
@@ -521,6 +532,10 @@ impl Client {
                     reply: reply.clone(),
                     expires_at: code.expires_at,
                     group,
+                    expected: code
+                        .admission
+                        .as_ref()
+                        .map(|admission| admission.group_id.clone()),
                 },
             )?;
             if group {

@@ -77,7 +77,9 @@ fn line(
             format!("title changed to {clean}")
         }
         GroupEvent::AdminRights => "admin rights changed".to_owned(),
-        GroupEvent::PeerLeft => "The other person left the chat".to_owned(),
+        GroupEvent::PeerLeft => {
+            "The other person left the chat".to_owned()
+        }
     }
 }
 

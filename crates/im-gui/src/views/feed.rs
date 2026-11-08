@@ -449,8 +449,11 @@ impl Feed {
             return;
         };
         let bottom = !place.scroller.read(cx).is_scrolled_up();
+        let view = self.view;
         self.bridge.update(cx, |bridge, _| {
-            bridge.session.state.view_mut().at_bottom = bottom;
+            if let Some(state) = bridge.session.state.view_mut_of(view) {
+                state.at_bottom = bottom;
+            }
         });
         if bottom && window.is_window_active() {
             perform_quiet_in(

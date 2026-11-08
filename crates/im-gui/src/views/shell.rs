@@ -1,16 +1,20 @@
 //! A window when the profile is open. The main window shows the chat
 //! list and the open chat, side by side or one at a time, as the
 //! layout model says. A secondary window shows one chat.
+use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
 use super::feed::Feed;
 use super::info::{status_sheet, InfoPanel};
 use super::new_chat::NewChat;
 use super::perform_in;
 use super::search::{Closed, SearchBar};
-use super::sidebar::{HeaderPressed, MenuRequested, Selected, Sidebar};
+use super::sidebar::{
+    HeaderPressed, MenuRequested, Selected, ShownElsewhere, Sidebar,
+};
 use super::theme::{self, Icon};
 use super::toast::Toast;
 use super::verify::VerifySheet;
+use super::windows;
 use crate::bridge::Bridge;
 use crate::model::layout::{
     clamp_list, layout, Info, Input, Layout, Narrow, INFO_WIDTH,
@@ -26,6 +30,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
+use im_app::state::Phase;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
 use std::path::PathBuf;
@@ -78,7 +83,17 @@ impl Shell {
         let profile = bridge.read(cx).session.state.path.clone();
         let settings = GuiSettings::load(&profile);
         let subscriptions = vec![
-            cx.observe(&bridge, |_, _, cx| cx.notify()),
+            cx.observe_in(&bridge, window, |this, _, window, cx| {
+                this.check_gone(window, cx);
+                cx.notify()
+            }),
+            cx.subscribe_in(
+                &sidebar,
+                window,
+                |this, _, event: &ShownElsewhere, _, cx| {
+                    this.activate_window_of(event.0.clone(), cx)
+                },
+            ),
             cx.subscribe_in(
                 &sidebar,
                 window,
@@ -154,7 +169,13 @@ impl Shell {
             toast,
             subscriptions,
         };
-        if !secondary {
+        if secondary {
+            let (bridge, view) = (shell.bridge.clone(), view);
+            window.on_window_should_close(cx, move |_, cx| {
+                windows::window_closed(&bridge, view, cx);
+                true
+            });
+        } else {
             shell.restore(settings.last_chat, cx);
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |_, cx| {
@@ -182,6 +203,45 @@ impl Shell {
 
     pub(crate) fn bridge(&self) -> &Entity<Bridge> {
         &self.bridge
+    }
+
+    /// True while the session is not open: the window shows a cover.
+    pub(crate) fn covered(&self, cx: &App) -> bool {
+        let state = &self.bridge.read(cx).session.state;
+        !matches!(state.phase, Phase::Open)
+    }
+
+    // A secondary window whose chat is gone closes, with a toast.
+    fn check_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.secondary || self.covered(cx) || self.has_chat(cx) {
+            return;
+        }
+        let bridge = self.bridge.clone();
+        windows::window_closed(&bridge, self.view, cx);
+        windows::chat_gone(&bridge, cx);
+        window.remove_window();
+    }
+
+    /// Closes this window. A secondary window gives its view back.
+    pub(crate) fn close_window(&self, window: &mut Window, cx: &mut App) {
+        if self.secondary {
+            windows::window_closed(&self.bridge, self.view, cx);
+        } else {
+            self.save_place();
+        }
+        window.remove_window();
+    }
+
+    // The chat shows in another window: that window comes to the front.
+    fn activate_window_of(
+        &mut self,
+        chat: ChatId,
+        cx: &mut Context<Self>,
+    ) {
+        let hook = cx.try_global::<OpenWindow>().map(|h| h.0.clone());
+        if let Some(open) = hook {
+            open(chat, cx);
+        }
     }
 
     // The main window opens the chat of the last close, if it is there.
@@ -259,6 +319,11 @@ impl Shell {
             return;
         }
         if self.secondary {
+            return;
+        }
+        let elsewhere = state.view_showing(&chat).is_some();
+        if elsewhere {
+            self.activate_window_of(chat, cx);
             return;
         }
         self.sidebar.update(cx, |list, cx| list.select(chat, cx));
@@ -425,6 +490,17 @@ impl Render for Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if self.secondary && self.covered(cx) {
+            let theme = cx.theme();
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.background)
+                .text_color(theme.muted_foreground)
+                .child("im is locked; unlock it in the main window");
+        }
         let shown = self.layout(window, cx);
         // a closed menu or a chat that moved away leaves no focus, and
         // with no focus no key reaches the window.

@@ -27,9 +27,11 @@ mod mac {
         place_on_screen, GuiSettings, WindowPlace, MIN_HEIGHT, MIN_WIDTH,
     };
     use im_gui::platform::{macos::MacPlatform, Platform};
+    use im_gui::views::{windows, OpenWindow};
     use im_gui::{bridge::Bridge, views::Root};
     use std::ffi::OsString;
     use std::io::IsTerminal;
+    use std::rc::Rc;
     use std::sync::Arc;
 
     const PUMP: std::time::Duration = std::time::Duration::from_millis(16);
@@ -197,8 +199,10 @@ mod mac {
     fn start(bridge: Bridge) {
         let app = gpui_platform::application()
             .with_quit_mode(QuitMode::Explicit);
+        // the Dock click opens the main window when only chat windows
+        // or no windows are open.
         app.on_reopen(|cx| {
-            if cx.windows().is_empty() {
+            if cx.windows().len() <= windows::count(cx) {
                 open_main_window(cx);
             }
         });
@@ -215,6 +219,10 @@ mod mac {
             let bridge = cx.new(|_| bridge);
             let platform: Arc<dyn Platform> = Arc::new(MacPlatform);
             cx.set_global(SharedBridge(bridge.clone(), platform));
+            let shared = bridge.clone();
+            cx.set_global(OpenWindow(Rc::new(move |chat, cx| {
+                windows::open_chat_window(&shared, chat, cx)
+            })));
             cx.spawn(async move |cx| loop {
                 cx.background_executor().timer(PUMP).await;
                 bridge.update(cx, |bridge, cx| {

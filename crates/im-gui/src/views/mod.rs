@@ -15,6 +15,7 @@ mod sidebar;
 mod theme;
 mod toast;
 mod verify;
+pub mod windows;
 pub use chat_menu::OpenWindow;
 pub use root::Root;
 pub use shell::bind_keys;

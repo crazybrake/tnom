@@ -386,10 +386,11 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
                 this.show_status(cx)
             }))
-            .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
-                this.save_place();
-                window.remove_window();
-            }));
+            .on_action(cx.listener(
+                |this, _: &CloseWindow, window, cx| {
+                    this.close_window(window, cx)
+                },
+            ));
         numbered!(root, Chat1 => 1, Chat2 => 2, Chat3 => 3, Chat4 => 4,
             Chat5 => 5, Chat6 => 6, Chat7 => 7, Chat8 => 8, Chat9 => 9)
     }

@@ -33,6 +33,9 @@ pub enum Cursor {
 /// A person opened a chat from the list.
 pub struct Selected;
 
+/// The chat of a row shows in another window.
+pub struct ShownElsewhere(pub ChatId);
+
 /// A right click on a row asks for the chat menu at that place.
 pub struct MenuRequested {
     pub chat: ChatId,
@@ -66,6 +69,7 @@ pub struct Sidebar {
 impl EventEmitter<Selected> for Sidebar {}
 impl EventEmitter<HeaderPressed> for Sidebar {}
 impl EventEmitter<MenuRequested> for Sidebar {}
+impl EventEmitter<ShownElsewhere> for Sidebar {}
 
 impl Sidebar {
     pub fn new(
@@ -199,6 +203,12 @@ impl Sidebar {
     }
 
     pub(crate) fn select(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        let state = &self.bridge.read(cx).session.state;
+        let other = state.view_showing(&id).filter(|v| *v != self.view);
+        if other.is_some() {
+            cx.emit(ShownElsewhere(id));
+            return;
+        }
         perform_in(&self.bridge, self.view, Action::SelectChat(id), cx);
         perform_in(&self.bridge, self.view, Action::MarkRead, cx);
         cx.emit(Selected);

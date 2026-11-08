@@ -1400,4 +1400,23 @@ mod tests {
         keys(cx, "escape");
         assert_eq!(marked(cx), None);
     }
+
+    #[gpui::test]
+    fn a_press_on_a_row_moves_the_ring_at_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("chat-row-1").expect("row 1").center();
+        cx.simulate_mouse_down(
+            row,
+            gpui::MouseButton::Left,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let cursor =
+            screen.read_with(cx, |s, cx| s.sidebar.read(cx).cursor);
+        assert_eq!(cursor, Some(1), "the ring is on the pressed row");
+    }
 }

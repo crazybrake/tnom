@@ -312,6 +312,15 @@ impl Sidebar {
                 this.select(id.clone(), cx)
             }))
             .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    // the press takes the focus: the ring goes to the
+                    // pressed row now, not to the old chat until release.
+                    this.cursor = Some(index);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.request_menu(menu_id.clone(), event.position, cx)

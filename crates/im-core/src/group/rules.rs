@@ -59,6 +59,16 @@ fn require(condition: bool, error: RuleError) -> Rule {
     }
 }
 
+/// An owner, or an admin with `invite`, approves a request of a link. A
+/// member with `invite` may make a link, but not approve its requests.
+pub fn may_approve(state: &GroupState, member: &MemberId) -> bool {
+    match state.roles.get(member) {
+        Some(Role::Owner) => true,
+        Some(Role::Admin) => state.admin_rights.has(Rights::INVITE),
+        _ => false,
+    }
+}
+
 pub fn check(change: &Change) -> Rule {
     let (old, new) = (change.old, change.new);
     if old.kind == GroupKind::Direct {
@@ -148,6 +158,20 @@ fn adds(change: &Change, rights: Rights) -> Rule {
         before.saturating_sub(after) >= change.added.len() as u64,
         RuleError::Invitation,
     )?;
+    // A link use is an approval, so only an approver may spend one.
+    let link_spent = !change.added.is_empty()
+        && old.invites.iter().any(|earlier| {
+            earlier.kind == InviteKind::Link
+                && find(&new.invites, earlier).is_none_or(|record| {
+                    record.uses_left < earlier.uses_left
+                })
+        });
+    if link_spent {
+        require(
+            may_approve(old, change.committer),
+            RuleError::Invitation,
+        )?;
+    }
     require(
         new.invites.iter().all(|record| record.uses_left > 0),
         RuleError::Invitation,
@@ -285,8 +309,11 @@ fn invitations(change: &Change, rights: Rights) -> Rule {
         // No expiry limit here: member clocks differ, and a check that
         // reads a clock could split the group. The inviting client and
         // the code decoder limit the life.
+        // Each new link needs approval; a one-time code admits alone.
+        let approval =
+            record.approval == (record.kind == InviteKind::Link);
         require(
-            uses && record.creator == *change.committer,
+            uses && approval && record.creator == *change.committer,
             RuleError::Invitation,
         )?;
     }

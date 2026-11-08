@@ -10,7 +10,7 @@ pub use extension::{
     Role, EXTENSION_TYPE,
 };
 pub use identity::{load_signer, new_identity, MemberId};
-pub use rules::{check, Change, RuleError};
+pub use rules::{check, may_approve, Change, RuleError};
 
 use im_wire::{LogId, Token};
 use serde::{Deserialize, Serialize};

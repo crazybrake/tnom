@@ -111,10 +111,14 @@ fn a_link_adds_several_people_until_used_up() -> Result<()> {
     let mut dave = fixture.client("d")?;
     let mut erin = fixture.client("e")?;
     let group = alice.create_group("Team")?;
-    let code = alice.create_invite(group.clone(), link(2, false))?;
+    let code = alice.create_invite(group.clone(), link(2, true))?;
     carol.join(&code)?;
     sync_all(&mut [&mut alice, &mut carol])?;
+    alice.approve(group.clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
     dave.join(&code)?;
+    sync_all(&mut [&mut alice, &mut dave])?;
+    alice.approve(group.clone(), 1)?;
     sync_all(&mut [&mut alice, &mut dave])?;
     assert_eq!(view(&alice, &group).members.len(), 3);
     assert_eq!(view(&alice, &group).invites.len(), 0);
@@ -133,7 +137,7 @@ fn a_revoked_link_adds_nobody() -> Result<()> {
     let mut alice = fixture.client("a")?;
     let mut carol = fixture.client("c")?;
     let group = alice.create_group("Team")?;
-    let code = alice.create_invite(group.clone(), link(5, false))?;
+    let code = alice.create_invite(group.clone(), link(5, true))?;
     sync_all(&mut [&mut alice])?;
     assert_eq!(view(&alice, &group).invites.len(), 1);
     alice.revoke_invite(group.clone(), 1)?;
@@ -1611,5 +1615,161 @@ fn join_attempt_survives_a_failed_welcome_fetch() -> Result<()> {
     let mut bob = fixture.reopen("b")?;
     sync_all(&mut [&mut alice, &mut bob])?;
     assert_eq!(view(&bob, &id).setup, Setup::Ready);
+    Ok(())
+}
+
+fn uses_left(client: &Client, id: &str) -> Vec<u32> {
+    view(client, id).invites.iter().map(|i| i.uses_left).collect()
+}
+
+#[test]
+fn admission_policy_two_joiners_share_one_code_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let b = bob.join(&code)?;
+    let c = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&alice, &group).members.len(), 2);
+    let ready = [view(&bob, &b).setup, view(&carol, &c).setup]
+        .iter()
+        .filter(|setup| **setup == Setup::Ready)
+        .count();
+    assert_eq!(ready, 1);
+    // A use is spent: the code adds nobody else.
+    let mut dave = fixture.client("d")?;
+    assert!(dave.join(&code).is_err());
+    Ok(())
+}
+
+#[test]
+fn admission_policy_a_lost_add_reply_spends_one_use() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), link(3, true))?;
+    sync_all(&mut [&mut alice])?;
+    let b = bob.join(&code)?;
+    sync_all(&mut [&mut alice])?;
+    alice.approve(group.clone(), 1)?;
+    fixture.fault(Fault::LoseAppendReply);
+    let _ = alice.sync();
+    fixture.fault(Fault::None);
+    drop(alice);
+    let mut alice = fixture.reopen("a")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &b).setup, Setup::Ready);
+    assert_eq!(view(&alice, &group).members.len(), 2);
+    assert_eq!(uses_left(&alice, &group), [2]);
+    Ok(())
+}
+
+#[test]
+fn admission_policy_a_link_waits_and_spends_only_on_approval() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), link(5, true))?;
+    sync_all(&mut [&mut alice])?;
+    let b = bob.join(&code)?;
+    carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&alice, &group).members.len(), 1);
+    assert_eq!(uses_left(&alice, &group), [5]);
+    assert_eq!(view(&alice, &group).requests.len(), 2);
+    alice.reject(group.clone(), 2)?;
+    alice.approve(group.clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&bob, &b).setup, Setup::Ready);
+    assert_eq!(view(&alice, &group).members.len(), 2);
+    assert_eq!(uses_left(&alice, &group), [4]);
+    Ok(())
+}
+
+#[test]
+fn admission_policy_refuses_a_link_with_no_approval() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let group = alice.create_group("Team")?;
+    assert!(alice.create_invite(group.clone(), link(5, false)).is_err());
+    let mut odd = once();
+    odd.approval = true;
+    assert!(alice.create_invite(group.clone(), odd).is_err());
+    Ok(())
+}
+
+#[test]
+fn admission_policy_a_member_with_invite_cannot_approve() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.set_members_invite(ids[0].clone(), true)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = bob.create_invite(ids[1].clone(), link(5, true))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let c = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let error = bob.approve(ids[1].clone(), 1).unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
+    // Each peer refuses such a commit too: see only_an_approver_spends_a_
+    // link in im-core. A client also checks its own commit first.
+    assert_ne!(view(&carol, &c).setup, Setup::Ready);
+    alice.approve(ids[0].clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&alice, &ids[0]).members.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn admission_policy_an_admin_without_invite_cannot_approve() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), link(5, true))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.set_admin_rights(ids[0].clone(), Rights(Rights::REMOVE))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(bob.approve(ids[1].clone(), 1).is_err());
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn admission_policy_a_former_member_needs_a_new_admission() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let group = alice.create_group("Team")?;
+    let first = alice.create_invite(group.clone(), once())?;
+    sync_all(&mut [&mut alice])?;
+    let live = alice.create_invite(group.clone(), link(5, true))?;
+    sync_all(&mut [&mut alice])?;
+    let b = bob.join(&first)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &b).setup, Setup::Ready);
+    bob.leave(b)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(bob.join(&first).is_err());
+    let again = bob.join(&live)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &again).setup, Setup::Pending);
+    assert_eq!(bob.join(&live)?, again);
+    alice.approve(group.clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &again).setup, Setup::Ready);
     Ok(())
 }

@@ -109,6 +109,21 @@ fn need(chat: &Chat, right: u8) -> Result<()> {
     Ok(())
 }
 
+/// A one-time code admits with no approval. Each link request waits,
+/// also of an old link record with no approval flag.
+fn auto_admits(record: &InviteRecord) -> bool {
+    record.kind == InviteKind::Once
+}
+
+/// An owner or an admin with `invite` approves a link request; a
+/// member with `invite` only invites.
+fn may_approve(chat: &Chat) -> bool {
+    let Some(group) = &chat.group_state else {
+        return false;
+    };
+    crate::group::may_approve(group, &chat.own)
+}
+
 /// Makes a commit with the plan and saves it as pending.
 pub(super) fn start_commit(
     conn: &Connection,
@@ -230,6 +245,11 @@ impl Client {
         id: ChatId,
         options: InviteOptions,
     ) -> Result<String> {
+        // A link always needs approval; a one-time code never does.
+        ensure!(
+            options.approval == (options.kind == InviteKind::Link),
+            "invalid invitation options"
+        );
         let (uses, life) = match options.kind {
             InviteKind::Once => (1, LIFETIME),
             InviteKind::Link => {
@@ -346,12 +366,14 @@ impl Client {
     }
 
     /// Adds the person of a waiting request. `number` counts from 1.
+    /// Only an owner or an admin with `invite` approves.
     pub fn approve(&mut self, id: ChatId, number: usize) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = group_chat(&state, &id)?;
             let chat = &mut state.chats[index];
             need(chat, Rights::INVITE)?;
+            ensure!(may_approve(chat), GroupProblem::NotAllowed);
             let waiting: Vec<_> = chat
                 .requests
                 .iter()
@@ -542,7 +564,7 @@ impl Client {
                                 package: Blob::new(request.key_package)?,
                                 reply: request.reply,
                                 member,
-                                auto: !record.approval,
+                                auto: auto_admits(record),
                             });
                         }
                     }
@@ -1427,5 +1449,30 @@ impl Client {
             }
             state.save(conn)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(kind: InviteKind, approval: bool) -> InviteRecord {
+        InviteRecord {
+            id: Fixed([1; 32]),
+            kind,
+            uses_left: 5,
+            expires_at: 10,
+            approval,
+            join_box: Fixed([2; 32]),
+            creator: MemberId(Fixed([3; 32])),
+        }
+    }
+
+    #[test]
+    fn only_a_one_time_code_admits_with_no_approval() {
+        assert!(auto_admits(&record(InviteKind::Once, false)));
+        assert!(!auto_admits(&record(InviteKind::Link, true)));
+        // A link record from before the rule has no approval flag.
+        assert!(!auto_admits(&record(InviteKind::Link, false)));
     }
 }

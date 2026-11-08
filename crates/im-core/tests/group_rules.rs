@@ -48,7 +48,7 @@ fn invite(
         kind,
         uses_left: uses,
         expires_at: NOW + DAY,
-        approval: false,
+        approval: kind == InviteKind::Link,
         join_box: Fixed([id; 32]),
         creator: member(creator),
     }
@@ -186,11 +186,12 @@ fn an_added_member_starts_as_member() {
 
 #[test]
 fn an_add_needs_the_invite_right() {
+    // A one-time code of the member itself: no approval needed.
     let mut old = group();
-    old.invites.push(invite(1, InviteKind::Link, 2, ADMIN));
+    old.invites.push(invite(1, InviteKind::Once, 1, MEMBER));
     let mut new = old.clone();
     new.roles.insert(member(NEW), Role::Member);
-    new.invites[0].uses_left = 1;
+    new.invites.clear();
     assert_eq!(
         by(MEMBER).adds(NEW).run(&old, &new),
         Err(RuleError::Missing(Rights::INVITE))
@@ -549,5 +550,80 @@ fn a_rename_cannot_carry_a_change_without_its_right() {
     assert_eq!(
         by(MEMBER).renames().run(&old, &new),
         Err(RuleError::Missing(Rights::EDIT))
+    );
+}
+
+fn link_add(old: &GroupState) -> GroupState {
+    let mut new = old.clone();
+    new.roles.insert(member(NEW), Role::Member);
+    new.invites[0].uses_left -= 1;
+    new
+}
+
+#[test]
+fn only_an_approver_spends_a_link() {
+    let mut old = group();
+    old.members_invite = true;
+    old.invites.push(invite(1, InviteKind::Link, 5, MEMBER));
+    let new = link_add(&old);
+    assert_eq!(
+        by(MEMBER).adds(NEW).run(&old, &new),
+        Err(RuleError::Invitation)
+    );
+    assert_eq!(by(OWNER).adds(NEW).run(&old, &new), Ok(()));
+    assert_eq!(by(ADMIN).adds(NEW).run(&old, &new), Ok(()));
+    // The last use drops the record; that is a spend too.
+    let mut last = old.clone();
+    last.invites[0].uses_left = 1;
+    let mut new = last.clone();
+    new.roles.insert(member(NEW), Role::Member);
+    new.invites.clear();
+    assert_eq!(
+        by(MEMBER).adds(NEW).run(&last, &new),
+        Err(RuleError::Invitation)
+    );
+}
+
+#[test]
+fn an_admin_without_invite_cannot_spend_a_link() {
+    let mut old = group();
+    old.invites.push(invite(1, InviteKind::Link, 5, OWNER));
+    old.admin_rights = Rights(Rights::REMOVE);
+    let new = link_add(&old);
+    assert!(by(ADMIN).adds(NEW).run(&old, &new).is_err());
+}
+
+#[test]
+fn a_new_link_needs_approval_and_a_one_time_code_none() {
+    let old = group();
+    for (kind, uses, approval) in
+        [(InviteKind::Link, 5, false), (InviteKind::Once, 1, true)]
+    {
+        let mut new = old.clone();
+        let mut record = invite(1, kind, uses, OWNER);
+        record.approval = approval;
+        new.invites.push(record);
+        assert_eq!(
+            by(OWNER).run(&old, &new),
+            Err(RuleError::Invitation),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn an_old_link_with_no_approval_flag_still_loads_and_needs_approval() {
+    // A record from before the rule keeps its flag; only an approver
+    // may spend it.
+    let mut old = group();
+    old.members_invite = true;
+    let mut record = invite(1, InviteKind::Link, 5, MEMBER);
+    record.approval = false;
+    old.invites.push(record);
+    let new = link_add(&old);
+    assert_eq!(by(OWNER).adds(NEW).run(&old, &new), Ok(()));
+    assert_eq!(
+        by(MEMBER).adds(NEW).run(&old, &new),
+        Err(RuleError::Invitation)
     );
 }

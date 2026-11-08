@@ -1,0 +1,17 @@
+[package]
+name = "gui-demo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+im-app = { path = "../../../crates/im-app" }
+im-core = { path = "../../../crates/im-core" }
+im-net = { path = "../../../crates/im-net" }
+im-server = { path = "../../../crates/im-server" }
+im-wire = { path = "../../../crates/im-wire" }
+rcgen = "0.14"
+sha2 = "0.10"
+zeroize = "1"
+
+[workspace]

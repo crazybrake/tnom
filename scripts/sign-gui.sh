@@ -27,9 +27,19 @@ valid() {
         grep -q "\"$name\""
 }
 
+# The key exists on disk only in a fresh directory, which goes away
+# after each step, also after an error: an EXIT trap does not run at
+# the exec at the end of this script.
+in_work() {
+    work=$(mktemp -d "${TMPDIR:-/tmp}/im-sign.XXXXXX")
+    status=0
+    "$@" "$work" || status=$?
+    rm -rf "$work"
+    return "$status"
+}
+
 make_identity() {
-    work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT
+    work="$1"
     cat >"$work/req.cnf" <<EOF
 [req]
 distinguished_name = dn
@@ -61,8 +71,7 @@ EOF
 }
 
 trust_existing() {
-    work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT
+    work="$1"
     security find-certificate -c "$name" -p "$keychain" >"$work/cert.pem"
     echo "sign-gui: trust the certificate \"$name\" for code signing" >&2
     security add-trusted-cert -p codeSign -k "$keychain" "$work/cert.pem"
@@ -71,9 +80,9 @@ trust_existing() {
 if ! valid; then
     if security find-certificate -c "$name" "$keychain" >/dev/null 2>&1
     then
-        trust_existing || true
+        in_work trust_existing || true
     else
-        make_identity || true
+        in_work make_identity || true
     fi
 fi
 

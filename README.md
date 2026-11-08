@@ -248,7 +248,9 @@ certificate "im local signing", so that the Keychain sees each new build
 as the same app and "Always Allow" stays. the first run makes the
 certificate in the login keychain, and macOS asks once to trust it for
 code signing. `IM_NO_SIGN=1` skips the signature. other programs and
-tests run as is.
+tests run as is. the threat model says what this signature permits.
+`scripts/tests/sign-gui-cleans.sh` checks that the script leaves no key
+file on disk.
 
 `im` and `im-gui` can use the same profile, but only one at a time. the
 second client shows "The profile is open in another im client; close it

@@ -180,7 +180,7 @@ mod mac {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some("im".into()),
+                title: Some(app_name(&profile).into()),
                 ..Default::default()
             }),
             ..Default::default()

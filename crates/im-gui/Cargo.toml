@@ -21,6 +21,7 @@ zeroize.workspace = true
 tracing.workspace = true
 tracing-log = "0.2"
 qrcode.workspace = true
+sha2.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.11" }

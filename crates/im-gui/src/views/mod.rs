@@ -9,6 +9,7 @@ mod onboarding;
 mod root;
 mod search;
 mod sidebar;
+mod theme;
 mod toast;
 mod verify;
 pub use chat::bind_keys;

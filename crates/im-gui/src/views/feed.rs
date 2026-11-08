@@ -1,6 +1,7 @@
 //! The message feed: banners and a virtual list that follows the
 //! newest message. Each chat has its own list state, so each chat
 //! keeps its scroll place. A right click on a message opens its menu.
+use super::theme::{self, Icon};
 use super::{buttons, layer, perform, perform_quiet, sheet};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
@@ -22,8 +23,6 @@ use im_app::action::Action;
 use im_core::client::{ChatId, MessageId, Setup};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-
-const BUBBLE_WIDTH: f32 = 520.;
 
 // The list state and the rows that it shows, for one chat.
 struct Place {
@@ -346,12 +345,12 @@ impl Feed {
     }
 }
 
-fn status(status: Status) -> &'static str {
+fn status(status: Status) -> Option<Icon> {
     match status {
-        Status::None => "",
-        Status::Clock => "🕓",
-        Status::One => "✓",
-        Status::Two => "✓✓",
+        Status::None => None,
+        Status::Clock => Some(Icon::Clock),
+        Status::One => Some(Icon::Check),
+        Status::Two => Some(Icon::CheckCheck),
     }
 }
 
@@ -362,16 +361,18 @@ fn bubble(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
+    let t = theme::tokens();
     let (background, color) = if bubble.outgoing {
-        (theme.primary, theme.primary_foreground)
+        (theme::bubble_out(cx), theme.primary_foreground)
     } else {
-        (theme.secondary, theme.secondary_foreground)
+        (theme::bubble_in(cx), theme.secondary_foreground)
     };
     let mut body = div()
-        .max_w(px(BUBBLE_WIDTH))
-        .px_3()
-        .py_1p5()
-        .rounded_lg()
+        .max_w(t.bubble_width)
+        .px(t.space[2])
+        .py(t.space[1] * 0.75)
+        .rounded(t.radius_bubble)
+        .text_size(t.text_body)
         .bg(background)
         .text_color(color)
         .flex()
@@ -397,9 +398,13 @@ fn bubble(
         text = text.italic().opacity(0.7);
     }
     let mut line = div().flex().items_end().gap_2().child(text);
-    let mark = status(bubble.status);
-    if !mark.is_empty() {
-        line = line.child(div().text_xs().opacity(0.8).child(mark));
+    if let Some(mark) = status(bubble.status) {
+        line = line.child(
+            div()
+                .flex_none()
+                .opacity(0.8)
+                .child(theme::icon(mark).size(t.text_small)),
+        );
     }
     body = body.child(line);
     if marks.current.as_ref() == Some(&bubble.id) {

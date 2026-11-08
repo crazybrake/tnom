@@ -1,5 +1,6 @@
 //! The chat list: a search field and a virtual list of rows.
 use super::perform;
+use super::theme;
 use crate::bridge::Bridge;
 use crate::model::chats::{chat_rows, ChatRow, RowMark};
 use gpui::{
@@ -15,7 +16,7 @@ use im_app::action::Action;
 use im_core::client::ChatId;
 use std::rc::Rc;
 
-const ROW_HEIGHT: f32 = 60.;
+const ROW_HEIGHT: f32 = 64.;
 
 /// A person opened a chat from the list.
 pub struct Selected;
@@ -112,12 +113,14 @@ impl Sidebar {
             RowMark::KeyChanged => Some(("✗", theme.danger)),
             RowMark::New => Some(("•", theme.primary)),
         };
+        let t = theme::tokens();
         let mut top = div().flex().items_center().gap_1().child(
-            div().flex_1().truncate().child(if row.group {
-                format!("# {}", row.title)
-            } else {
-                row.title.clone()
-            }),
+            div()
+                .flex_1()
+                .truncate()
+                .text_size(t.text_title)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(row.title.clone()),
         );
         if let Some((text, color)) = mark {
             top = top.child(div().text_color(color).child(text));
@@ -134,23 +137,37 @@ impl Sidebar {
             );
         }
         let id = row.id.clone();
-        div()
-            .id(index)
-            .h(px(ROW_HEIGHT))
-            .px_3()
+        let text = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
-            .justify_center()
-            .bg(background)
-            .hover(move |style| style.bg(hover))
+            .gap_0p5()
             .child(top)
             .child(
                 div()
-                    .text_sm()
+                    .text_size(t.text_body)
                     .truncate()
-                    .text_color(theme.muted_foreground)
+                    .text_color(theme::muted_text(cx))
                     .child(row.preview.clone()),
-            )
+            );
+        div()
+            .id(index)
+            .h(t.row_height)
+            .px(t.space[2])
+            .mx(t.space[0])
+            .rounded(t.radius_small)
+            .flex()
+            .items_center()
+            .gap(t.space[2])
+            .bg(background)
+            .hover(move |style| style.bg(hover))
+            .child(theme::avatar(
+                &row.title,
+                row.id.as_bytes(),
+                t.avatar_list,
+            ))
+            .child(text)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select(id.clone(), cx)
             }))

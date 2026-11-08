@@ -23,10 +23,10 @@ mod mac {
         client_profile, ensure_parent, Env, ProfileError,
     };
     use im_core::{brand, vault::harden_process};
-    use im_gui::platform::{macos::MacPlatform, Platform};
     use im_gui::model::settings::{
         place_on_screen, GuiSettings, WindowPlace, MIN_HEIGHT, MIN_WIDTH,
     };
+    use im_gui::platform::{macos::MacPlatform, Platform};
     use im_gui::{bridge::Bridge, views::Root};
     use std::ffi::OsString;
     use std::io::IsTerminal;
@@ -166,7 +166,8 @@ mod mac {
                 }
             })
             .collect();
-        let bounds = match saved.and_then(|p| place_on_screen(p, &screens)) {
+        let bounds = match saved.and_then(|p| place_on_screen(p, &screens))
+        {
             Some(p) => Bounds::new(
                 point(px(p.x), px(p.y)),
                 size(px(p.width), px(p.height)),

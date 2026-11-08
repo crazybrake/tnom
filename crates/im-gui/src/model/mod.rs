@@ -5,6 +5,7 @@ pub mod chat_menu;
 pub mod chats;
 pub mod composer;
 pub mod feed;
+pub mod header;
 pub mod keys;
 pub mod layout;
 pub mod menu;

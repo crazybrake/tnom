@@ -7,7 +7,7 @@ use super::info::{status_sheet, InfoPanel};
 use super::new_chat::NewChat;
 use super::perform_in;
 use super::search::{Closed, SearchBar};
-use super::sidebar::{HeaderPressed, Selected, Sidebar};
+use super::sidebar::{HeaderPressed, MenuRequested, Selected, Sidebar};
 use super::theme::{self, Icon};
 use super::toast::Toast;
 use super::verify::VerifySheet;
@@ -18,27 +18,19 @@ use crate::model::layout::{
 };
 use crate::model::settings::{GuiSettings, WindowPlace};
 use gpui::{
-    actions, div, px, App, AppContext, Context, Entity,
-    InteractiveElement, IntoElement, KeyBinding, MouseButton,
-    MouseMoveEvent, ParentElement, Render, Styled, Subscription, Window,
+    div, px, App, AppContext, Context, Entity, FocusHandle,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
-use im_app::state::Unread;
 use im_app::view::ViewId;
-use im_core::group::GroupKind;
+use im_core::client::ChatId;
 use std::path::PathBuf;
 
-actions!(im_gui, [FocusSearch, FindInChat]);
-
-/// The key bindings of the chat windows.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("cmd-k", FocusSearch, None),
-        KeyBinding::new("cmd-f", FindInChat, None),
-    ]);
-}
+pub use super::shell_keys::bind_keys;
 
 pub struct Shell {
     bridge: Entity<Bridge>,
@@ -49,6 +41,11 @@ pub struct Shell {
     pub(crate) list_width: f32,
     dragging: bool,
     place: Option<WindowPlace>,
+    pub(crate) header_focus: FocusHandle,
+    /// The open chat menu and its place.
+    pub(crate) menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
+    /// The chat of the open chat menu.
+    pub(crate) menu_chat: Option<ChatId>,
     pub(crate) sidebar: Entity<Sidebar>,
     pub(crate) feed: Entity<Feed>,
     pub(crate) composer: Entity<ComposerView>,
@@ -57,7 +54,7 @@ pub struct Shell {
     pub(crate) info: Entity<InfoPanel>,
     verify: Entity<VerifySheet>,
     toast: Entity<Toast>,
-    _subscriptions: Vec<Subscription>,
+    pub(crate) subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
@@ -92,14 +89,19 @@ impl Shell {
             cx.subscribe_in(
                 &sidebar,
                 window,
+                |this, _, event: &MenuRequested, window, cx| {
+                    let chat = event.chat.clone();
+                    this.open_chat_menu(chat, event.position, window, cx)
+                },
+            ),
+            cx.subscribe_in(
+                &sidebar,
+                window,
                 |this, _, event: &HeaderPressed, _, cx| match event {
                     HeaderPressed::New => {
                         this.new_chat.update(cx, |n, cx| n.toggle_menu(cx))
                     }
-                    HeaderPressed::Status => {
-                        let view = this.view;
-                        perform_in(&this.bridge, view, Action::Status, cx)
-                    }
+                    HeaderPressed::Status => this.show_status(cx),
                 },
             ),
             cx.subscribe_in(
@@ -126,6 +128,8 @@ impl Shell {
                 });
             }),
         ];
+        let mut subscriptions = subscriptions;
+        subscriptions.push(Self::intercept_keys(window, cx));
         let mut shell = Self {
             bridge,
             view,
@@ -137,6 +141,9 @@ impl Shell {
             ),
             dragging: false,
             place: None,
+            header_focus: cx.focus_handle(),
+            menu: None,
+            menu_chat: None,
             sidebar,
             feed,
             composer,
@@ -145,7 +152,7 @@ impl Shell {
             info,
             verify,
             toast,
-            _subscriptions: subscriptions,
+            subscriptions,
         };
         if !secondary {
             shell.restore(settings.last_chat, cx);
@@ -160,8 +167,21 @@ impl Shell {
             })
             .detach();
         }
-        shell.focus_composer(window, cx);
+        shell.focus_default(window, cx);
         shell
+    }
+
+    /// The composer when a chat shows, else the list rows.
+    pub(crate) fn focus_default(&self, window: &mut Window, cx: &mut App) {
+        if self.has_chat(cx) {
+            self.focus_composer(window, cx);
+        } else if !self.secondary {
+            self.focus_list(window, cx);
+        }
+    }
+
+    pub(crate) fn bridge(&self) -> &Entity<Bridge> {
+        &self.bridge
     }
 
     // The main window opens the chat of the last close, if it is there.
@@ -171,13 +191,17 @@ impl Shell {
         };
         let state = &self.bridge.read(cx).session.state;
         let known = state.snapshot.chats.iter().any(|c| c.id == chat);
-        if known && state.view_in(self.view).active.is_none() {
+        let free = state.view_showing(&chat).is_none();
+        if known && free && state.view_in(self.view).active.is_none() {
             let view = self.view;
             perform_in(&self.bridge, view, Action::SelectChat(chat), cx);
         }
     }
 
-    fn save_place(&self) {
+    pub(crate) fn save_place(&self) {
+        if self.secondary {
+            return;
+        }
         let place = self.place;
         let width = self.list_width;
         let saved = GuiSettings::update(&self.profile, |s| {
@@ -191,7 +215,7 @@ impl Shell {
         }
     }
 
-    fn has_chat(&self, cx: &App) -> bool {
+    pub(crate) fn has_chat(&self, cx: &App) -> bool {
         let state = &self.bridge.read(cx).session.state;
         state.active_chat_of(self.view).is_some()
     }
@@ -223,18 +247,58 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens `chat` in this window, as a click in the list does.
+    pub(crate) fn open_chat(
+        &mut self,
+        chat: ChatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &self.bridge.read(cx).session.state;
+        if state.view_in(self.view).active.as_ref() == Some(&chat) {
+            return;
+        }
+        if self.secondary {
+            return;
+        }
+        self.sidebar.update(cx, |list, cx| list.select(chat, cx));
+        self.opened(window, cx);
+    }
+
     /// One panel mode: show the list in place of the chat.
     pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
         self.narrow = Narrow::List;
         cx.notify();
     }
 
-    fn focus_composer(&self, window: &mut Window, cx: &mut App) {
+    /// Back to the list, with the focus on the rows.
+    pub(crate) fn to_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.secondary {
+            return;
+        }
+        self.back(cx);
+        self.focus_list(window, cx);
+    }
+
+    pub(crate) fn focus_list(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.sidebar.read(cx).focus.clone();
+        focus.focus(window, cx);
+    }
+
+    pub(crate) fn focus_composer(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let input = self.composer.read(cx).input.clone();
         input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn focus_search(
+    pub(crate) fn focus_search(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -258,77 +322,42 @@ impl Shell {
         });
     }
 
-    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn find(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.has_chat(cx) {
             return;
         }
         self.search.update(cx, |search, cx| search.show(window, cx));
     }
 
-    fn title(&self, cx: &App) -> String {
-        let state = &self.bridge.read(cx).session.state;
-        let Some(chat) = state.active_chat_of(self.view) else {
-            return String::new();
-        };
-        let label = im_app::text::clean_text(&chat.label);
-        match chat.kind {
-            GroupKind::Group => {
-                format!("{label} - {} members", chat.members.len())
-            }
-            GroupKind::Direct => label,
+    /// Opens the info panel; a second call leaves it open.
+    pub(crate) fn show_info(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_chat(cx) {
+            return;
         }
+        self.info.update(cx, |info, cx| {
+            if !info.open {
+                info.toggle(window, cx)
+            }
+        });
     }
 
-    fn back_count(&self, cx: &App) -> Option<String> {
-        let state = &self.bridge.read(cx).session.state;
-        match state.other_unread_of(self.view) {
-            Unread::None => None,
-            Unread::One { count, .. } => Some(count.max(1).to_string()),
-            Unread::Many { count } => Some(count.to_string()),
-        }
-    }
-
-    fn header(&self, shown: &Layout, cx: &mut Context<Self>) -> gpui::Div {
-        let t = theme::tokens();
-        let theme = cx.theme();
-        let mut bar = div()
-            .h(t.header_height)
-            .flex_none()
-            .px(t.space[2])
-            .flex()
-            .items_center()
-            .gap(t.space[1])
-            .border_b_1()
-            .border_color(theme.border);
-        if shown.back {
-            let mut back = Button::new("back")
-                .ghost()
-                .icon(theme::icon(Icon::Back))
-                .tooltip("Chats")
-                .on_click(cx.listener(|this, _, _, cx| this.back(cx)));
-            if let Some(count) = self.back_count(cx) {
-                back = back.label(count);
-            }
-            bar = bar.child(back);
-        }
-        bar.child(
-            div().flex_1().min_w_0().truncate().child(self.title(cx)),
-        )
-        .child(
-            Button::new("info")
-                .ghost()
-                .icon(theme::icon(Icon::Info))
-                .tooltip("Info")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.info
-                        .update(cx, |info, cx| info.toggle(window, cx))
-                })),
-        )
+    pub(crate) fn show_status(&mut self, cx: &mut Context<Self>) {
+        let view = self.view;
+        perform_in(&self.bridge, view, Action::Status, cx);
     }
 
     fn chat_column(
         &self,
         shown: &Layout,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let mut column = div()
@@ -338,7 +367,7 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.header(shown, cx))
+            .child(self.header(shown, window, cx))
             .child(self.search.clone())
             .child(self.feed.clone())
             .child(self.composer.clone());
@@ -397,19 +426,21 @@ impl Render for Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let shown = self.layout(window, cx);
+        // a closed menu or a chat that moved away leaves no focus, and
+        // with no focus no key reaches the window.
+        if window.focused(cx).is_none() {
+            cx.defer_in(window, |this, window, cx| {
+                this.focus_default(window, cx)
+            });
+        }
         let theme = cx.theme();
         let (background, border) = (theme.background, theme.border);
-        let mut screen = div()
+        let mut screen = self
+            .key_handlers(div(), cx)
             .relative()
             .size_full()
             .flex()
             .bg(background)
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.focus_search(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
-                this.find(window, cx)
-            }))
             .on_mouse_move(
                 cx.listener(|this, event, _, cx| this.drag(event, cx)),
             )
@@ -445,7 +476,7 @@ impl Render for Shell {
             }
         }
         if shown.chat {
-            screen = screen.child(self.chat_column(&shown, cx));
+            screen = screen.child(self.chat_column(&shown, window, cx));
         }
         if shown.info == Info::Column {
             screen = screen.child(
@@ -461,6 +492,9 @@ impl Render for Shell {
         if let Some(status) = status_sheet(&self.bridge, self.view, cx) {
             screen = screen.child(status);
         }
+        if let Some(menu) = self.chat_menu_element() {
+            screen = screen.child(menu);
+        }
         screen.child(self.new_chat.clone())
     }
 }
@@ -470,7 +504,7 @@ mod tests {
     use super::Shell;
     use crate::bridge::Bridge;
     use crate::model::layout::Narrow;
-    use gpui::{AppContext, ClipboardItem, TestAppContext};
+    use gpui::{px, AppContext, ClipboardItem, TestAppContext};
     use im_app::action::Action;
     use im_app::view::ViewId;
     use im_app::worker::Event;
@@ -718,5 +752,159 @@ mod tests {
             let shown = screen.read(cx).layout(window, cx);
             assert!(shown.list && shown.chat);
         });
+    }
+
+    fn keys(cx: &mut gpui::VisualTestContext, keys: &str) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    fn active(
+        bridge: &gpui::Entity<Bridge>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Option<String> {
+        bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.view().active.clone()
+        })
+    }
+
+    #[gpui::test]
+    fn the_ellipsis_and_a_right_click_open_one_menu(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| shell.more(window, cx))
+        });
+        let chat = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |shell, _| shell.menu_chat.clone())
+        };
+        assert_eq!(chat(cx).as_deref(), Some("a"));
+        keys(cx, "escape");
+        assert_eq!(chat(cx), None);
+        screen.update(cx, |shell, cx| {
+            shell.sidebar.update(cx, |list, cx| {
+                list.request_menu(
+                    "b".into(),
+                    gpui::point(px(5.), px(5.)),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(chat(cx).as_deref(), Some("b"));
+    }
+
+    #[gpui::test]
+    fn esc_closes_the_menu_then_the_search(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        keys(cx, "cmd-f shift-f10");
+        let open = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| {
+                (s.menu_chat.is_some(), s.search.read(cx).open)
+            })
+        };
+        assert_eq!(open(cx), (true, true));
+        keys(cx, "escape");
+        assert_eq!(open(cx), (false, true));
+        keys(cx, "escape");
+        assert_eq!(open(cx), (false, false));
+    }
+
+    #[gpui::test]
+    fn left_in_an_empty_composer_shows_the_list(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(500.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_input("x");
+        keys(cx, "left");
+        let narrow = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, _| s.narrow)
+        };
+        assert_eq!(narrow(cx), Narrow::Chat);
+        keys(cx, "right backspace left");
+        assert_eq!(narrow(cx), Narrow::List);
+    }
+
+    #[gpui::test]
+    fn ctrl_tab_opens_the_next_chat(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        keys(cx, "ctrl-tab");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+        keys(cx, "ctrl-shift-tab");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    fn cmd_2_opens_the_second_chat(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        keys(cx, "cmd-2");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+        keys(cx, "cmd-9");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+    }
+
+    #[gpui::test]
+    fn the_feed_moves_between_messages_with_up_and_down(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::message;
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::bind_keys(cx);
+        });
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut b = chat("b", Setup::Ready);
+        b.messages =
+            vec![message("m1", "one", false), message("m2", "two", true)];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![b],
+            own_label: String::new(),
+            server: String::new(),
+        }));
+        bridge.session.perform(Action::SelectChat("b".into()));
+        let bridge = cx.new(|_| bridge);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        let cursor = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| s.feed.read(cx).cursor.clone())
+        };
+        keys(cx, "shift-tab up");
+        assert_eq!(cursor(cx).as_deref(), Some("m2"));
+        keys(cx, "up");
+        assert_eq!(cursor(cx).as_deref(), Some("m1"));
+        keys(cx, "down");
+        assert_eq!(cursor(cx).as_deref(), Some("m2"));
+        keys(cx, "escape");
+        cx.update(|window, cx| {
+            use gpui::Focusable;
+            let input = screen.read(cx).composer.read(cx).input.clone();
+            assert!(input.focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn the_list_opens_a_chat_with_the_keyboard(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        keys(cx, "escape down enter");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
     }
 }

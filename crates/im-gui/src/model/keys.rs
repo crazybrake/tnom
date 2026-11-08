@@ -95,12 +95,52 @@ pub fn resolve(key: Key, focus: &Focus) -> Move {
         (Zone::Feed, Key::Down) => Move::MessageDown,
         (Zone::Feed, Key::Enter | Key::ShiftF10) => Move::MessageMenu,
         (Zone::Feed, Key::Esc) => Move::ToComposer,
+        (Zone::Header, Key::Space | Key::Enter) => Move::ChatMenu,
         (_, Key::ShiftF10) => Move::ChatMenu,
         (_, Key::Esc) => back,
         (Zone::Composer, Key::Left) if !focus.composer_empty => Move::None,
         (_, Key::Left) if top.is_none() => back,
         _ => Move::None,
     }
+}
+
+/// The modifier keys of a key press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+
+/// The key of a GPUI key name. A key with Cmd, Ctrl, or Alt is a global
+/// key or a text edit, so it gives none.
+pub fn key_of(name: &str, mods: Mods) -> Option<Key> {
+    if mods.control || mods.alt || mods.command {
+        return None;
+    }
+    let key = match (name, mods.shift) {
+        ("escape", false) => Key::Esc,
+        ("left", false) => Key::Left,
+        ("right", false) => Key::Right,
+        ("up", false) => Key::Up,
+        ("down", false) => Key::Down,
+        ("home", false) => Key::Home,
+        ("end", false) => Key::End,
+        ("enter", false) => Key::Enter,
+        ("tab", false) => Key::Tab,
+        ("tab", true) => Key::ShiftTab,
+        ("space", false) => Key::Space,
+        ("f10", true) => Key::ShiftF10,
+        (other, _) => {
+            let mut chars = other.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_alphanumeric() => Key::Letter(c),
+                _ => return None,
+            }
+        }
+    };
+    Some(key)
 }
 
 const ORDER: [Zone; 4] =
@@ -204,6 +244,29 @@ mod tests {
             let at = focus(zone, &[], false);
             assert_eq!(resolve(Key::ShiftF10, &at), Move::ChatMenu);
         }
+    }
+
+    #[test]
+    fn space_or_enter_in_the_header_opens_the_chat_menu() {
+        let at = focus(Zone::Header, &[], false);
+        assert_eq!(resolve(Key::Space, &at), Move::ChatMenu);
+        assert_eq!(resolve(Key::Enter, &at), Move::ChatMenu);
+    }
+
+    #[test]
+    fn key_of_maps_names_and_modifiers() {
+        let none = Mods::default();
+        let shift = Mods { shift: true, ..Mods::default() };
+        assert_eq!(key_of("escape", none), Some(Key::Esc));
+        assert_eq!(key_of("tab", shift), Some(Key::ShiftTab));
+        assert_eq!(key_of("f10", shift), Some(Key::ShiftF10));
+        assert_eq!(key_of("f10", none), None);
+        assert_eq!(key_of("b", none), Some(Key::Letter('b')));
+        assert_eq!(key_of("b", shift), Some(Key::Letter('b')));
+        let cmd = Mods { command: true, ..Mods::default() };
+        assert_eq!(key_of("b", cmd), None);
+        assert_eq!(key_of("left", cmd), None);
+        assert_eq!(key_of("space", none), Some(Key::Space));
     }
 
     #[test]

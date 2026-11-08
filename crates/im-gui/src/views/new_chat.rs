@@ -70,6 +70,24 @@ impl NewChat {
         }
     }
 
+    /// True while the menu or a sheet of this view is open.
+    pub(crate) fn is_open(&self) -> bool {
+        self.menu || self.joining
+    }
+
+    /// Closes the menu and the "Enter a code" sheet.
+    pub(crate) fn close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = false;
+        if self.joining {
+            self.cancel(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn toggle_menu(&mut self, cx: &mut Context<Self>) {
         self.menu = !self.menu;
         cx.notify();

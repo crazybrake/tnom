@@ -78,8 +78,6 @@ pub enum Icon {
     Search,
     Ellipsis,
     Back,
-    Info,
-    Close,
     Plus,
     Check,
     CheckCheck,
@@ -95,8 +93,6 @@ fn bytes(name: Icon) -> &'static [u8] {
         Icon::Back => {
             include_bytes!("../../assets/icons/chevron-left.svg")
         }
-        Icon::Info => include_bytes!("../../assets/icons/info.svg"),
-        Icon::Close => include_bytes!("../../assets/icons/x.svg"),
         Icon::Plus => include_bytes!("../../assets/icons/plus.svg"),
         Icon::Check => include_bytes!("../../assets/icons/check.svg"),
         Icon::CheckCheck => {

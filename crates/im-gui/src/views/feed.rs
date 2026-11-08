@@ -2,19 +2,22 @@
 //! newest message. Each chat has its own list state, so each chat
 //! keeps its scroll place. A right click on a message opens its menu.
 use super::theme::{self, Icon};
-use super::{buttons, layer, perform_in, perform_quiet_in, sheet};
+use super::{
+    buttons, layer, perform_in, perform_quiet_in, popup, sheet, MenuEntry,
+};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::feed::Status;
 use crate::model::feed::{changed_range, feed_rows_at, Bubble, FeedRow};
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::{
-    anchored, deferred, div, px, AnyElement, App, AppContext,
-    ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, Render, Styled,
-    Subscription, WeakEntity, Window,
+    anchored, deferred, div, point, px, AnyElement, App, AppContext,
+    ClipboardItem, Context, DismissEvent, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, Render, Styled, Subscription, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::menu::PopupMenu;
 use gpui_component::message_scroller::{
     MessageScroller, MessageScrollerState,
 };
@@ -43,6 +46,10 @@ pub struct Feed {
     seen: Option<(u64, Option<usize>, Option<ChatId>)>,
     /// The message of the open context menu and the click place.
     pub(crate) menu: Option<(Bubble, Point<Pixels>)>,
+    popup: Option<Entity<PopupMenu>>,
+    pub(crate) focus: FocusHandle,
+    /// The message of the keyboard cursor.
+    pub(crate) cursor: Option<MessageId>,
     /// The message that waits for "Delete for all" to be confirmed.
     pub(crate) confirm: Option<MessageId>,
     /// The query and place of the search hit that the list shows.
@@ -55,6 +62,8 @@ pub struct Feed {
 struct Marks {
     hits: HashSet<MessageId>,
     current: Option<MessageId>,
+    /// The keyboard cursor, while the feed has the focus.
+    cursor: Option<MessageId>,
 }
 
 impl Feed {
@@ -83,6 +92,9 @@ impl Feed {
             empty: "",
             seen: None,
             menu: None,
+            popup: None,
+            focus: cx.focus_handle(),
+            cursor: None,
             confirm: None,
             hit: None,
             _subscriptions: subscriptions,
@@ -215,6 +227,7 @@ impl Feed {
                 .hits
                 .get(found.current)
                 .and_then(|h| id(h.message)),
+            cursor: None,
         }
     }
 
@@ -222,10 +235,125 @@ impl Feed {
         &mut self,
         bubble: Bubble,
         position: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.menu = Some((bubble, position));
+        let feed = cx.weak_entity();
+        let entries = self
+            .menu_actions(cx)
+            .into_iter()
+            .map(|action| {
+                let feed = feed.clone();
+                MenuEntry::Item(
+                    action.label(),
+                    Rc::new(move |_, cx| {
+                        let _ = feed.update(cx, |feed, cx| {
+                            feed.choose(action, cx)
+                        });
+                    }),
+                )
+            })
+            .collect();
+        let popup = popup(entries, window, cx);
+        self._subscriptions.push(
+            cx.subscribe(&popup, |this, _, _: &DismissEvent, cx| {
+                this.close_menu(cx)
+            }),
+        );
+        popup.focus_handle(cx).focus(window, cx);
+        self.popup = Some(popup);
         cx.notify();
+    }
+
+    pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.popup = None;
+        cx.notify();
+    }
+
+    pub(crate) fn has_menu(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub(crate) fn has_dialog(&self) -> bool {
+        self.confirm.is_some()
+    }
+
+    fn message_ids(&self) -> Vec<MessageId> {
+        let chat = self.chat.as_ref();
+        let Some(place) = chat.and_then(|c| self.places.get(c)) else {
+            return Vec::new();
+        };
+        place
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                FeedRow::Message(bubble) => Some(bubble.id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Moves the keyboard cursor one message up or down. The first
+    /// step starts at the newest message.
+    pub(crate) fn step(&mut self, up: bool, cx: &mut Context<Self>) {
+        let ids = self.message_ids();
+        let Some(last) = ids.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .cursor
+            .as_ref()
+            .and_then(|id| ids.iter().position(|other| other == id));
+        let next = match (at, up) {
+            (None, _) => last,
+            (Some(at), true) => at.saturating_sub(1),
+            (Some(at), false) => (at + 1).min(last),
+        };
+        let id = ids[next].clone();
+        self.scroll_to(&id, cx);
+        self.cursor = Some(id);
+        cx.notify();
+    }
+
+    fn scroll_to(&self, id: &MessageId, cx: &mut Context<Self>) {
+        let chat = self.chat.as_ref();
+        let Some(place) = chat.and_then(|c| self.places.get(c)) else {
+            return;
+        };
+        let index = place.rows.iter().position(
+            |row| matches!(row, FeedRow::Message(b) if &b.id == id),
+        );
+        if let Some(index) = index {
+            place.scroller.update(cx, |scroller, cx| {
+                scroller.scroll_to_item(index, cx);
+            });
+        }
+    }
+
+    /// Opens the menu of the message at the keyboard cursor.
+    pub(crate) fn open_cursor_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = self.chat.as_ref();
+        let place = chat.and_then(|c| self.places.get(c));
+        let bubble = place.and_then(|place| {
+            place.rows.iter().find_map(|row| match row {
+                FeedRow::Message(b)
+                    if Some(&b.id) == self.cursor.as_ref() =>
+                {
+                    Some(b.clone())
+                }
+                _ => None,
+            })
+        });
+        if let Some(bubble) = bubble {
+            let at = point(px(48.), px(96.));
+            self.open_menu(bubble, at, window, cx);
+        }
     }
 
     /// The menu items of the message with the open menu.
@@ -244,6 +372,7 @@ impl Feed {
         action: MessageAction,
         cx: &mut Context<Self>,
     ) {
+        self.popup = None;
         let Some((bubble, _)) = self.menu.take() else {
             return;
         };
@@ -274,36 +403,10 @@ impl Feed {
         cx.notify();
     }
 
-    fn menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn menu_element(&self) -> Option<AnyElement> {
         let (_, position) = self.menu.as_ref()?;
-        let theme = cx.theme();
-        let mut card = div()
-            .w(px(180.))
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                cx.notify();
-            }));
-        for action in self.menu_actions(cx) {
-            let mut item = Button::new(action.label())
-                .ghost()
-                .w_full()
-                .label(action.label());
-            if action == MessageAction::DeleteForAll {
-                item = item.danger();
-            }
-            card = card.child(item.on_click(
-                cx.listener(move |this, _, _, cx| this.choose(action, cx)),
-            ));
-        }
-        let menu = anchored().position(*position).child(card);
+        let popup = self.popup.clone()?;
+        let menu = anchored().position(*position).child(popup);
         Some(deferred(menu).into_any_element())
     }
 
@@ -415,11 +518,12 @@ fn bubble(
         text = text.italic().opacity(0.7);
     }
     let mut line = div().flex().items_end().gap_2().child(text);
+    let at_cursor = marks.cursor.as_ref() == Some(&bubble.id);
     line = line.child(
         div()
             .flex_none()
             .text_size(t.text_small)
-            .opacity(0.)
+            .opacity(if at_cursor { 0.7 } else { 0. })
             .group_hover("bubble", |style| style.opacity(0.7))
             .child(bubble.time.clone()),
     );
@@ -432,18 +536,23 @@ fn bubble(
         );
     }
     body = body.child(line);
-    if marks.current.as_ref() == Some(&bubble.id) {
+    if at_cursor {
+        body = body.border_2().border_color(theme.ring);
+    } else if marks.current.as_ref() == Some(&bubble.id) {
         body = body.border_2().border_color(theme.warning);
     } else if marks.hits.contains(&bubble.id) {
         body = body.border_1().border_color(theme.warning.opacity(0.6));
     }
     let (feed, shown) = (feed.clone(), bubble.clone());
-    body = body.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-        let shown = shown.clone();
-        let _ = feed.update(cx, |feed, cx| {
-            feed.open_menu(shown, event.position, cx)
-        });
-    });
+    body = body.on_mouse_down(
+        MouseButton::Right,
+        move |event, window, cx| {
+            let shown = shown.clone();
+            let _ = feed.update(cx, |feed, cx| {
+                feed.open_menu(shown, event.position, window, cx)
+            });
+        },
+    );
     let gap = if bubble.first_of_group { t.space[1] } else { px(1.) };
     let row = div().group("bubble").w_full().flex().px_4().pt(gap);
     let row = if bubble.outgoing { row.justify_end() } else { row };
@@ -534,11 +643,18 @@ fn banner_row(
 impl Render for Feed {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut column =
-            div().relative().flex().flex_col().flex_1().min_h_0();
+        let focused = self.focus.is_focused(window);
+        let mut column = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .track_focus(&self.focus)
+            .key_context("Feed");
         for banner in &self.banners {
             if *banner != Banner::ReadOnly {
                 column = column.child(banner_row(
@@ -574,7 +690,11 @@ impl Render for Feed {
         }
         let rows = place.rows.clone();
         let id = self.chat.clone().unwrap_or_default();
-        let marks = Rc::new(self.marks(cx));
+        let mut marks = self.marks(cx);
+        if focused {
+            marks.cursor = self.cursor.clone();
+        }
+        let marks = Rc::new(marks);
         let feed = cx.weak_entity();
         let list = MessageScroller::new(
             gpui::SharedString::from(format!("feed-{id}")),
@@ -583,7 +703,7 @@ impl Render for Feed {
         )
         .with_jump_button_label("Newest");
         column = column.child(div().flex_1().min_h_0().child(list));
-        if let Some(menu) = self.menu_element(cx) {
+        if let Some(menu) = self.menu_element() {
             column = column.child(menu);
         }
         if let Some(confirm) = self.confirm_element(cx) {
@@ -628,23 +748,25 @@ mod tests {
         let performed = |cx: &mut gpui::VisualTestContext| {
             bridge.read_with(cx, |bridge, _| bridge.performed.clone())
         };
-        feed.update(cx, |feed, cx| {
-            let chat = feed.chat.clone().unwrap();
-            let rows = feed.places[&chat].rows.clone();
-            let Some(bubble) = rows.iter().find_map(|row| match row {
-                FeedRow::Message(bubble) => Some(bubble.clone()),
-                _ => None,
-            }) else {
-                panic!("no bubble");
-            };
-            feed.open_menu(bubble, point(px(1.), px(1.)), cx);
-            assert_eq!(
-                feed.menu_actions(cx),
-                [MessageAction::Copy, MessageAction::DeleteForAll]
-            );
-            feed.choose(MessageAction::DeleteForAll, cx);
-            assert!(feed.menu.is_none());
-            assert_eq!(feed.confirm.as_deref(), Some("m1"));
+        cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                let chat = feed.chat.clone().unwrap();
+                let rows = feed.places[&chat].rows.clone();
+                let Some(bubble) = rows.iter().find_map(|row| match row {
+                    FeedRow::Message(bubble) => Some(bubble.clone()),
+                    _ => None,
+                }) else {
+                    panic!("no bubble");
+                };
+                feed.open_menu(bubble, point(px(1.), px(1.)), window, cx);
+                assert_eq!(
+                    feed.menu_actions(cx),
+                    [MessageAction::Copy, MessageAction::DeleteForAll]
+                );
+                feed.choose(MessageAction::DeleteForAll, cx);
+                assert!(feed.menu.is_none());
+                assert_eq!(feed.confirm.as_deref(), Some("m1"));
+            })
         });
         assert!(performed(cx).is_empty());
         feed.update(cx, |feed, cx| feed.confirm_delete(true, cx));

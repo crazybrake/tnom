@@ -1,0 +1,396 @@
+//! The keys of a chat window. Global keys are GPUI bindings; the other
+//! keys go through `model::keys::resolve` with the focus zone and the
+//! open layers, before the focused field sees them.
+use super::shell::Shell;
+use super::sidebar::Cursor;
+use crate::model::keys::{
+    key_of, next_zone, previous_zone, resolve, Focus, Key, Layer, Mods,
+    Move, Zone,
+};
+use crate::model::layout::Info;
+use gpui::{
+    actions, point, px, App, Context, Div, Focusable, InteractiveElement,
+    KeyBinding, Keystroke, Subscription, Window,
+};
+use im_app::action::Action;
+use im_app::state::Panel;
+
+actions!(
+    im_gui,
+    [
+        FocusSearch,
+        FindInChat,
+        NextChat,
+        PreviousChat,
+        ShowInfo,
+        ShowSettings,
+        CloseWindow,
+        Chat1,
+        Chat2,
+        Chat3,
+        Chat4,
+        Chat5,
+        Chat6,
+        Chat7,
+        Chat8,
+        Chat9
+    ]
+);
+
+/// The global keys of the chat windows. `cmd` is the primary modifier.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-k", FocusSearch, None),
+        KeyBinding::new("cmd-f", FindInChat, None),
+        KeyBinding::new("ctrl-tab", NextChat, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousChat, None),
+        KeyBinding::new("cmd-i", ShowInfo, None),
+        KeyBinding::new("cmd-,", ShowSettings, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-1", Chat1, None),
+        KeyBinding::new("cmd-2", Chat2, None),
+        KeyBinding::new("cmd-3", Chat3, None),
+        KeyBinding::new("cmd-4", Chat4, None),
+        KeyBinding::new("cmd-5", Chat5, None),
+        KeyBinding::new("cmd-6", Chat6, None),
+        KeyBinding::new("cmd-7", Chat7, None),
+        KeyBinding::new("cmd-8", Chat8, None),
+        KeyBinding::new("cmd-9", Chat9, None),
+    ]);
+}
+
+// Keys that a text field in the list keeps for itself: the others edit
+// the search text.
+fn list_field_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Up
+            | Key::Down
+            | Key::Enter
+            | Key::Esc
+            | Key::Tab
+            | Key::ShiftTab
+    )
+}
+
+impl Shell {
+    // The zone of the focus, and true when a text field has it.
+    fn zone(&self, window: &Window, cx: &App) -> (Zone, bool) {
+        let sidebar = self.sidebar.read(cx);
+        if sidebar.focus.is_focused(window) {
+            (Zone::List, false)
+        } else if sidebar
+            .search
+            .focus_handle(cx)
+            .contains_focused(window, cx)
+        {
+            (Zone::List, true)
+        } else if self.header_focus.is_focused(window) {
+            (Zone::Header, false)
+        } else if self.feed.read(cx).focus.is_focused(window) {
+            (Zone::Feed, false)
+        } else {
+            (Zone::Composer, true)
+        }
+    }
+
+    fn layers(&self, window: &Window, cx: &App) -> Vec<Layer> {
+        let mut layers = Vec::new();
+        if self.layout(window, cx).info == Info::Over {
+            layers.push(Layer::InfoOver);
+        }
+        if self.search.read(cx).open {
+            layers.push(Layer::Search);
+        }
+        let state = &self.bridge().read(cx).session.state;
+        let panel = !matches!(state.view_in(self.view).panel, Panel::None);
+        let feed = self.feed.read(cx);
+        if feed.has_dialog() || self.new_chat.read(cx).is_open() || panel {
+            layers.push(Layer::Dialog);
+        }
+        if self.menu.is_some() || feed.has_menu() {
+            layers.push(Layer::Menu);
+        }
+        layers
+    }
+
+    /// Sees each key of this window before the key bindings do, so that
+    /// Esc and Left work in a text field too. A handled key stops.
+    pub(super) fn intercept_keys(
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let shell = cx.weak_entity();
+        let own = window.window_handle().window_id();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() != own {
+                return;
+            }
+            let _ = shell.update(cx, |shell, cx| {
+                shell.on_key(&event.keystroke, window, cx)
+            });
+        })
+    }
+
+    fn on_key(
+        &mut self,
+        stroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = Mods {
+            shift: stroke.modifiers.shift,
+            control: stroke.modifiers.control,
+            alt: stroke.modifiers.alt,
+            command: stroke.modifiers.platform,
+        };
+        let Some(key) = key_of(&stroke.key, mods) else {
+            return;
+        };
+        let (zone, field) = self.zone(window, cx);
+        if field && zone == Zone::List && !list_field_key(key) {
+            return;
+        }
+        if field && zone == Zone::Composer && matches!(key, Key::Letter(_))
+        {
+            return;
+        }
+        let layers = self.layers(window, cx);
+        let composer_empty = self.composer.read(cx).model.text.is_empty();
+        let shown = self.layout(window, cx);
+        let focus = Focus {
+            zone,
+            layers: &layers,
+            composer_empty,
+            narrow: shown.back || !shown.list,
+        };
+        let step = resolve(key, &focus);
+        if step == Move::None {
+            return;
+        }
+        cx.stop_propagation();
+        self.run_move(step, zone, window, cx);
+    }
+
+    fn run_move(
+        &mut self,
+        step: Move,
+        zone: Zone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.layout(window, cx);
+        match step {
+            Move::Close(layer) => self.close_layer(layer, window, cx),
+            Move::ToList => self.to_list(window, cx),
+            Move::FocusList => {
+                if shown.list {
+                    self.focus_list(window, cx)
+                }
+            }
+            Move::Open => {
+                self.sidebar.update(cx, |list, cx| list.open_cursor(cx))
+            }
+            Move::SelectUp => self.list_cursor(Cursor::Up, window, cx),
+            Move::SelectDown => self.list_cursor(Cursor::Down, window, cx),
+            Move::SelectFirst => {
+                self.list_cursor(Cursor::First, window, cx)
+            }
+            Move::SelectLast => self.list_cursor(Cursor::Last, window, cx),
+            Move::NextZone | Move::PreviousZone => {
+                let next = if step == Move::NextZone {
+                    next_zone(zone, shown.list)
+                } else {
+                    previous_zone(zone, shown.list)
+                };
+                self.focus_zone(next, shown.chat, window, cx);
+            }
+            Move::MessageUp => {
+                self.feed.update(cx, |f, cx| f.step(true, cx))
+            }
+            Move::MessageDown => {
+                self.feed.update(cx, |f, cx| f.step(false, cx))
+            }
+            Move::MessageMenu => self
+                .feed
+                .update(cx, |feed, cx| feed.open_cursor_menu(window, cx)),
+            Move::ChatMenu => {
+                if zone == Zone::List {
+                    let chat = self.sidebar.read(cx).cursor_chat();
+                    if let Some(chat) = chat {
+                        let at = point(px(40.), px(120.));
+                        self.open_chat_menu(chat, at, window, cx);
+                    }
+                } else {
+                    self.more(window, cx);
+                }
+            }
+            Move::StartFilter(letter) => {
+                self.sidebar.update(cx, |list, cx| {
+                    list.start_filter(letter, window, cx)
+                })
+            }
+            Move::ToComposer => self.focus_composer(window, cx),
+            Move::None => {}
+        }
+        cx.notify();
+    }
+
+    fn list_cursor(
+        &mut self,
+        to: Cursor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar.update(cx, |list, cx| list.move_cursor(to, cx));
+        let (zone, field) = self.zone(window, cx);
+        if zone == Zone::List && !field {
+            return;
+        }
+        self.focus_list(window, cx);
+    }
+
+    fn focus_zone(
+        &mut self,
+        zone: Zone,
+        chat: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (zone, chat) {
+            (Zone::List, _) | (_, false) => self.focus_list(window, cx),
+            (Zone::Header, true) => self.header_focus.focus(window, cx),
+            (Zone::Feed, true) => {
+                let focus = self.feed.read(cx).focus.clone();
+                focus.focus(window, cx)
+            }
+            (Zone::Composer, true) => self.focus_composer(window, cx),
+        }
+    }
+
+    fn close_layer(
+        &mut self,
+        layer: Layer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match layer {
+            Layer::Menu => {
+                if self.menu.is_some() {
+                    self.close_chat_menu(cx);
+                    self.focus_default(window, cx);
+                } else {
+                    self.feed.update(cx, |feed, cx| feed.close_menu(cx));
+                    let focus = self.feed.read(cx).focus.clone();
+                    focus.focus(window, cx);
+                }
+            }
+            Layer::Dialog => {
+                if self.feed.read(cx).has_dialog() {
+                    self.feed.update(cx, |feed, cx| {
+                        feed.confirm_delete(false, cx)
+                    });
+                } else if self.new_chat.read(cx).is_open() {
+                    self.new_chat.update(cx, |n, cx| n.close(window, cx));
+                } else {
+                    let view = self.view;
+                    super::perform_in(
+                        self.bridge(),
+                        view,
+                        Action::ClosePanel,
+                        cx,
+                    );
+                }
+            }
+            Layer::Search => self
+                .search
+                .update(cx, |search, cx| search.close(window, cx)),
+            Layer::InfoOver => {
+                self.info.update(cx, |info, cx| info.toggle(window, cx))
+            }
+            Layer::Selection => {}
+        }
+    }
+
+    // The chats in list order, and the place of the open one.
+    fn step_chat(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &self.bridge().read(cx).session.state;
+        let ids: Vec<_> =
+            state.snapshot.chats.iter().map(|c| c.id.clone()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let active = state.view_in(self.view).active.clone();
+        let at = active.and_then(|id| ids.iter().position(|o| *o == id));
+        let count = ids.len();
+        let next = match (at, forward) {
+            (None, _) => 0,
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+        };
+        self.open_chat(ids[next].clone(), window, cx);
+    }
+
+    fn nth_chat(
+        &mut self,
+        number: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &self.bridge().read(cx).session.state;
+        let chat =
+            state.snapshot.chats.get(number - 1).map(|c| c.id.clone());
+        if let Some(chat) = chat {
+            self.open_chat(chat, window, cx);
+        }
+    }
+
+    /// The key handlers of the window root.
+    pub(super) fn key_handlers(
+        &self,
+        root: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        macro_rules! numbered {
+            ($root:expr, $($action:ident => $n:expr),*) => {
+                $root$(.on_action(cx.listener(
+                    |this, _: &$action, window, cx| {
+                        this.nth_chat($n, window, cx)
+                    },
+                )))*
+            };
+        }
+        let root = root
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_search(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
+                this.find(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextChat, window, cx| {
+                this.step_chat(true, window, cx)
+            }))
+            .on_action(cx.listener(
+                |this, _: &PreviousChat, window, cx| {
+                    this.step_chat(false, window, cx)
+                },
+            ))
+            .on_action(cx.listener(|this, _: &ShowInfo, window, cx| {
+                this.info.update(cx, |info, cx| info.toggle(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
+                this.show_status(cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
+                this.save_place();
+                window.remove_window();
+            }));
+        numbered!(root, Chat1 => 1, Chat2 => 2, Chat3 => 3, Chat4 => 4,
+            Chat5 => 5, Chat6 => 6, Chat7 => 7, Chat8 => 8, Chat9 => 9)
+    }
+}

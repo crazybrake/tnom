@@ -1,28 +1,34 @@
 //! GPUI views. Only this module tree, `bridge.rs`, and `main.rs` use
 //! GPUI types.
+mod chat_menu;
 mod composer;
 mod feed;
+mod header;
 mod info;
 mod new_chat;
 mod onboarding;
 mod root;
 mod search;
 mod shell;
+mod shell_keys;
 mod sidebar;
 mod theme;
 mod toast;
 mod verify;
+pub use chat_menu::OpenWindow;
 pub use root::Root;
 pub use shell::bind_keys;
 
 use crate::bridge::Bridge;
 use gpui::{
     div, px, App, Div, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Styled,
+    MouseButton, ParentElement, Styled, Window,
 };
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::view::ViewId;
+use std::rc::Rc;
 
 /// Performs an action in the view of one window.
 pub(crate) fn perform_in(
@@ -48,6 +54,32 @@ pub(crate) fn perform_quiet_in(
     cx: &mut App,
 ) {
     bridge.update(cx, |bridge, _| bridge.session.perform_in(view, action));
+}
+
+/// An item of a popup menu: a label and what it does, or a line.
+pub(crate) enum MenuEntry {
+    Item(&'static str, Rc<dyn Fn(&mut Window, &mut App)>),
+    Separator,
+}
+
+/// A popup menu with keyboard control: Up, Down, Enter, and Esc.
+pub(crate) fn popup(
+    entries: Vec<MenuEntry>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<PopupMenu> {
+    PopupMenu::build(window, cx, move |mut menu, _, _| {
+        for entry in entries {
+            menu = match entry {
+                MenuEntry::Item(label, run) => menu.item(
+                    PopupMenuItem::new(label)
+                        .on_click(move |_, window, cx| run(window, cx)),
+                ),
+                MenuEntry::Separator => menu.separator(),
+            };
+        }
+        menu
+    })
 }
 
 /// The card of a sheet, with its title.

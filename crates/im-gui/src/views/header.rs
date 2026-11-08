@@ -1,0 +1,123 @@
+//! The chat header: back, avatar, title, subtitle, search, and `⋯`.
+use super::shell::Shell;
+use super::theme::{self, Icon};
+use crate::model::header::{header_lines, Subtitle};
+use crate::model::layout::Layout;
+use gpui::{
+    div, Context, Div, InteractiveElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{ActiveTheme, Selectable};
+use im_app::state::Unread;
+
+impl Shell {
+    fn back_count(&self, cx: &gpui::App) -> Option<String> {
+        let state = &self.bridge().read(cx).session.state;
+        match state.other_unread_of(self.view) {
+            Unread::None => None,
+            Unread::One { count, .. } => Some(count.max(1).to_string()),
+            Unread::Many { count } => Some(count.to_string()),
+        }
+    }
+
+    pub(super) fn header(
+        &self,
+        shown: &Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let t = theme::tokens();
+        let state = &self.bridge().read(cx).session.state;
+        let lines = state.active_chat_of(self.view).map(|chat| {
+            (chat.id.clone(), header_lines(chat, state.online))
+        });
+        let theme = cx.theme();
+        let ring = theme.ring;
+        let mut bar = div()
+            .id("header")
+            .track_focus(&self.header_focus)
+            .key_context("ChatHeader")
+            .h(t.header_height)
+            .flex_none()
+            .px(t.space[2])
+            .flex()
+            .items_center()
+            .gap(t.space[2])
+            .border_b_1()
+            .border_color(theme.border)
+            .focus_visible(move |style| {
+                style.border_2().border_color(ring)
+            });
+        if shown.back {
+            let mut back = Button::new("back")
+                .ghost()
+                .icon(theme::icon(Icon::Back))
+                .tooltip("Chats")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.to_list(window, cx)
+                }));
+            if let Some(count) = self.back_count(cx) {
+                back = back.label(count);
+            }
+            bar = bar.child(back);
+        }
+        let Some((id, (title, subtitle))) = lines else {
+            return bar;
+        };
+        let muted = theme::muted_text(cx);
+        let warn = theme.warning;
+        let mut text = div().flex_1().min_w_0().flex().flex_col().child(
+            div()
+                .truncate()
+                .text_size(t.text_title)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title.clone()),
+        );
+        if subtitle != Subtitle::None {
+            let color = if subtitle.warns() { warn } else { muted };
+            text = text.child(
+                div()
+                    .truncate()
+                    .text_size(t.text_small)
+                    .text_color(color)
+                    .child(subtitle.text()),
+            );
+        }
+        let who = div()
+            .id("who")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(t.space[2])
+            .cursor_pointer()
+            .child(theme::avatar(&title, id.as_bytes(), t.avatar_header))
+            .child(text)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.show_info(window, cx)
+            }));
+        let more_focused = self.header_focus.is_focused(window);
+        let mut more = Button::new("more")
+            .ghost()
+            .icon(theme::icon(Icon::Ellipsis))
+            .tooltip("Chat menu")
+            .on_click(
+                cx.listener(|this, _, window, cx| this.more(window, cx)),
+            );
+        if more_focused {
+            more = more.selected(true);
+        }
+        bar.child(who)
+            .child(
+                Button::new("find")
+                    .ghost()
+                    .icon(theme::icon(Icon::Search))
+                    .tooltip("Search (Cmd-F)")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.find(window, cx)
+                    })),
+            )
+            .child(more)
+    }
+}

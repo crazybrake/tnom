@@ -4,9 +4,11 @@ use super::theme;
 use crate::bridge::Bridge;
 use crate::model::chats::{chat_rows, ChatRow, RowMark};
 use gpui::{
-    div, px, size, AnyElement, AppContext, Context, Entity, EventEmitter,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, Size,
-    StatefulInteractiveElement, Styled, Subscription, Window,
+    div, prelude::FluentBuilder, px, size, AnyElement, AppContext,
+    Context, Entity, EventEmitter, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    Point, Render, ScrollStrategy, Size, StatefulInteractiveElement,
+    Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -20,8 +22,22 @@ use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 64.;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Up,
+    Down,
+    First,
+    Last,
+}
+
 /// A person opened a chat from the list.
 pub struct Selected;
+
+/// A right click on a row asks for the chat menu at that place.
+pub struct MenuRequested {
+    pub chat: ChatId,
+    pub position: Point<Pixels>,
+}
 
 /// A button of the list header: a new chat or the status sheet.
 pub enum HeaderPressed {
@@ -33,6 +49,11 @@ pub struct Sidebar {
     bridge: Entity<Bridge>,
     view: ViewId,
     pub(crate) search: Entity<InputState>,
+    /// The focus of the rows, apart from the search field.
+    pub(crate) focus: FocusHandle,
+    /// The row of the keyboard cursor.
+    pub(crate) cursor: Option<usize>,
+    list_focused: bool,
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
     active: Option<ChatId>,
@@ -44,6 +65,7 @@ pub struct Sidebar {
 
 impl EventEmitter<Selected> for Sidebar {}
 impl EventEmitter<HeaderPressed> for Sidebar {}
+impl EventEmitter<MenuRequested> for Sidebar {}
 
 impl Sidebar {
     pub fn new(
@@ -68,6 +90,9 @@ impl Sidebar {
             bridge,
             view,
             search,
+            focus: cx.focus_handle(),
+            cursor: None,
+            list_focused: false,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
             active: None,
@@ -92,6 +117,15 @@ impl Sidebar {
         self.seen = Some(seen);
         let rows = chat_rows(state, &filter);
         self.active = state.view_in(self.view).active.clone();
+        let on_active = self
+            .active
+            .as_ref()
+            .and_then(|id| rows.iter().position(|row| &row.id == id));
+        self.cursor = if filter_changed {
+            (!rows.is_empty()).then_some(0)
+        } else {
+            on_active.or(self.cursor.filter(|at| *at < rows.len()))
+        };
         if rows.len() != self.sizes.len() {
             let row = size(px(1.), px(ROW_HEIGHT));
             self.sizes = Rc::new(vec![row; rows.len()]);
@@ -107,6 +141,63 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn request_menu(
+        &mut self,
+        chat: ChatId,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(MenuRequested { chat, position });
+    }
+
+    /// Moves the cursor by `step` rows, or to the first or last row.
+    pub(crate) fn move_cursor(
+        &mut self,
+        to: Cursor,
+        cx: &mut Context<Self>,
+    ) {
+        let count = self.rows.len();
+        if count == 0 {
+            return;
+        }
+        let at = self.cursor.unwrap_or(0);
+        let next = match to {
+            Cursor::Up => at.saturating_sub(1),
+            Cursor::Down => (at + 1).min(count - 1),
+            Cursor::First => 0,
+            Cursor::Last => count - 1,
+        };
+        self.cursor = Some(next);
+        self.scroll.scroll_to_item(next, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    pub(crate) fn cursor_chat(&self) -> Option<ChatId> {
+        let row = self.rows.get(self.cursor?)?;
+        Some(row.id.clone())
+    }
+
+    pub(crate) fn open_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.cursor_chat() {
+            self.select(id, cx);
+        }
+    }
+
+    /// A letter in the list starts the search with that letter.
+    pub(crate) fn start_filter(
+        &mut self,
+        letter: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = letter.to_string();
+        self.search.update(cx, |search, cx| {
+            search.set_value(text, window, cx);
+            search.focus(window, cx);
+        });
+        self.refresh(true, cx);
+    }
+
     pub(crate) fn select(&mut self, id: ChatId, cx: &mut Context<Self>) {
         perform_in(&self.bridge, self.view, Action::SelectChat(id), cx);
         perform_in(&self.bridge, self.view, Action::MarkRead, cx);
@@ -119,6 +210,7 @@ impl Sidebar {
         let active = self.active.as_ref() == Some(&row.id);
         let background =
             if active { theme.list_active } else { theme.sidebar };
+        let cursor = self.list_focused && self.cursor == Some(index);
         let hover = theme.list_hover;
         let mark = match row.mark {
             RowMark::None => None,
@@ -150,6 +242,7 @@ impl Sidebar {
             );
         }
         let id = row.id.clone();
+        let menu_id = row.id.clone();
         let text = div()
             .flex_1()
             .min_w_0()
@@ -181,9 +274,16 @@ impl Sidebar {
                 t.avatar_list,
             ))
             .child(text)
+            .when(cursor, |row| row.border_2().border_color(theme.ring))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select(id.clone(), cx)
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.request_menu(menu_id.clone(), event.position, cx)
+                }),
+            )
             .into_any_element()
     }
 }
@@ -191,9 +291,10 @@ impl Sidebar {
 impl Render for Sidebar {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.list_focused = self.focus.is_focused(window);
         let theme = cx.theme();
         let list = v_virtual_list(
             cx.entity(),
@@ -260,6 +361,12 @@ impl Render for Sidebar {
                     .pb(t.space[1])
                     .child(Input::new(&self.search)),
             )
-            .child(div().flex_1().child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .track_focus(&self.focus)
+                    .key_context("ChatList")
+                    .child(list),
+            )
     }
 }

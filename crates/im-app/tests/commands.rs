@@ -290,7 +290,7 @@ fn bad_group_arguments_give_usage() {
 #[test]
 fn group_commands_are_hidden_in_a_direct_chat() {
     let direct = names("/", true, false);
-    for name in ["invite", "link", "members", "role", "remove", "leave"] {
+    for name in ["invite", "link", "members", "role", "remove"] {
         assert!(!direct.contains(&name), "{name}");
     }
     assert!(direct.contains(&"group"));
@@ -436,4 +436,9 @@ fn a_panel_copy_of_a_server_code_is_refused() {
 fn a_code_inside_a_line_is_still_text() {
     assert_eq!(secret_kind("╭ see im1:abc ╮"), None);
     assert!(matches!(parse("see ims1:abc"), Parsed::Text(_)));
+}
+
+#[test]
+fn leave_is_there_in_a_direct_chat() {
+    assert!(names("/le", true, false).contains(&"leave"));
 }

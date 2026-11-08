@@ -78,6 +78,8 @@ pub enum Problem {
     Changed,
     Removed,
     EnrollmentRejected,
+    /// The peer deleted this direct chat.
+    PeerLeft,
 }
 
 impl Problem {
@@ -95,6 +97,7 @@ impl Problem {
             Self::OutboxFull => "Local outbox is full",
             Self::Changed => "The group changed; try again",
             Self::Removed => "You are no longer in this group",
+            Self::PeerLeft => "The other person left this chat",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }

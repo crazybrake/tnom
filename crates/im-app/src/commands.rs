@@ -101,7 +101,12 @@ pub const REGISTRY: &[CommandSpec] = &[
         "set or remove a local alias",
         Availability::InGroup,
     ),
-    spec("leave", "", "leave this group", Availability::InGroup),
+    spec(
+        "leave",
+        "",
+        "leave this group, or delete this direct chat",
+        Availability::InChat,
+    ),
     spec(
         "rename",
         "[NAME]",

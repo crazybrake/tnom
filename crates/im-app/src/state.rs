@@ -1028,11 +1028,18 @@ impl AppState {
                 self.action_pending = true;
                 return vec![Command::Enroll(token)];
             }
-            Action::Leave => {
-                return self.group_command(0, |_, chat| {
-                    Some(Command::Leave(chat.id))
-                });
-            }
+            // a direct chat is deleted, and the peer gets a line.
+            Action::Leave => match self.active_chat().cloned() {
+                Some(chat) if chat.kind == GroupKind::Direct => {
+                    self.action_pending = true;
+                    return vec![Command::Leave(chat.id)];
+                }
+                _ => {
+                    return self.group_command(0, |_, chat| {
+                        Some(Command::Leave(chat.id))
+                    });
+                }
+            },
             Action::Rename(name) => match self.cur().active.clone() {
                 Some(id) => {
                     self.action_pending = true;

@@ -314,8 +314,13 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             Event::Changed("Message deleted", client.snapshot()?)
         }
         Command::Leave(chat) => {
+            let direct = client.snapshot()?.chats.iter().any(|c| {
+                c.id == chat && c.kind == im_core::group::GroupKind::Direct
+            });
             client.leave(chat)?;
-            Event::Changed("You left the group", client.snapshot()?)
+            let text =
+                if direct { "Chat deleted" } else { "You left the group" };
+            Event::Changed(text, client.snapshot()?)
         }
         Command::VerifyMember(chat, member, code) => {
             client.verify_member(chat, &member, &code)?;

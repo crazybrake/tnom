@@ -26,7 +26,7 @@ use im_app::commands::{
 use im_app::text::clean_text;
 use im_app::time::day;
 use im_core::client::ChatView;
-use im_core::group::InviteKind;
+use im_core::group::{GroupKind, InviteKind};
 use im_core::group::{MemberId, Rights, Role};
 
 /// The rights of the admin role that an owner can change.
@@ -544,8 +544,28 @@ impl InfoPanel {
         cx.notify();
     }
 
+    fn direct(&self, cx: &gpui::App) -> bool {
+        self.group_chat(cx)
+            .is_some_and(|chat| chat.kind == GroupKind::Direct)
+    }
+
+    /// The title of the leave confirmation.
+    pub(crate) fn leave_title(&self, cx: &gpui::App) -> &'static str {
+        if self.direct(cx) {
+            "Delete the chat?"
+        } else {
+            "Leave the group?"
+        }
+    }
+
     /// The text of the leave confirmation; an owner gets a hint first.
     pub(crate) fn leave_text(&self, cx: &gpui::App) -> String {
+        if self.direct(cx) {
+            return "The chat and its history go from this device. The \
+                    other person sees that you left, and cannot write to \
+                    you in this chat again."
+                .to_owned();
+        }
         let owner = self
             .group_chat(cx)
             .is_some_and(|chat| chat.role == Some(Role::Owner));
@@ -804,7 +824,7 @@ impl InfoPanel {
             sheets.push(window_layer(card, window, cx));
         }
         if self.leave_open {
-            let card = sheet("Leave the group?", cx)
+            let card = sheet(self.leave_title(cx), cx)
                 .debug_selector(|| "leave-sheet".into())
                 .child(
                     div()
@@ -826,7 +846,11 @@ impl InfoPanel {
                         .child(
                             Button::new("leave-yes")
                                 .danger()
-                                .label("Leave")
+                                .label(if self.direct(cx) {
+                                    "Delete"
+                                } else {
+                                    "Leave"
+                                })
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.confirm_leave(true, cx)

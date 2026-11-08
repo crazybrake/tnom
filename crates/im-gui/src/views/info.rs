@@ -278,6 +278,17 @@ impl Render for InfoPanel {
                         ),
                     ),
             );
+            panel = panel.child(
+                div().pt(super::theme::tokens().space[2]).child(
+                    Button::new("delete-chat")
+                        .danger()
+                        .label("Delete the chat")
+                        .debug_selector(|| "delete-chat".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ask_leave(cx)
+                        })),
+                ),
+            );
         }
         if std::mem::take(&mut self.refocus) {
             let focus = self.group.focus.clone();
@@ -363,6 +374,48 @@ mod tests {
         assert_eq!(lines[0].1, "/p");
         assert_eq!(lines[3].1, "online");
         assert_eq!(lines[4].1, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[gpui::test]
+    fn a_direct_chat_is_deleted_after_a_question(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::chat;
+        use gpui::AppContext;
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::Snapshot;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![chat("a", "Ann")],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("delete-chat").is_some());
+        let (title, text) = info.read_with(cx, |info, cx| {
+            (info.leave_title(cx), info.leave_text(cx))
+        });
+        assert_eq!(title, "Delete the chat?");
+        assert!(text.contains("left"), "{text}");
+        info.update(cx, |info, cx| info.ask_leave(cx));
+        info.update(cx, |info, cx| info.confirm_leave(true, cx));
+        let done = bridge.read_with(cx, |b, _| b.performed.clone());
+        assert_eq!(done, ["Leave"]);
     }
 
     #[gpui::test]

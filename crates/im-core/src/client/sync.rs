@@ -586,7 +586,26 @@ fn receive(
                 super::delete::Actor::Peer,
             );
         }
-        Ok(App::Access { .. }) | Err(_) => {}
+        Ok(App::Left { version: 1 }) if chat.ready() => {
+            chat.messages.push(History {
+                id: format!("event-{}-0", record.seq),
+                outgoing: false,
+                text: String::new(),
+                timestamp: record.stored_at,
+                delivery: Delivery::PeerReceived,
+                sender: None,
+                seq: None,
+                record_token: None,
+                deleted: false,
+                event: Some(GroupEvent::PeerLeft),
+            });
+            // The history stays until the person deletes the chat too.
+            chat.stage = Stage::Closed;
+            chat.problem = Some(Problem::PeerLeft);
+            let chat_id = chat.id.clone();
+            state.outbox.retain(|item| item.chat != chat_id);
+        }
+        Ok(App::Access { .. } | App::Left { .. }) | Err(_) => {}
     }
     Ok(())
 }

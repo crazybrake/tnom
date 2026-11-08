@@ -150,6 +150,8 @@ pub(super) enum GroupEvent {
     Role(MemberId, Role),
     Title(String),
     AdminRights,
+    /// The peer of a direct chat deleted it.
+    PeerLeft,
 }
 
 /// The changes from `old` to `new`, in a fixed order. `by_leave` tells
@@ -343,6 +345,8 @@ pub(super) enum App {
         to: MemberId,
         sealed: Blob,
     },
+    /// The peer deleted a direct chat; nobody reads its log from now on.
+    Left { version: u16 },
 }
 
 /// True when the vault holds data but no client state of this format.

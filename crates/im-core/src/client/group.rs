@@ -1130,12 +1130,15 @@ impl Client {
     }
 
     /// Leaves a group: appends the own remove proposal, which another
-    /// member commits, and deletes the group on this device.
+    /// member commits, and deletes the group on this device. For a
+    /// direct chat, see `leave_direct`.
     pub fn leave(&mut self, id: ChatId) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(&id)?;
         let chat = state.chats[index].clone();
-        ensure!(chat.kind == GroupKind::Group, "not a group");
+        if chat.kind == GroupKind::Direct {
+            return self.leave_direct(&chat);
+        }
         if let (Some(group), Some(gid), Some(log)) =
             (&chat.group_state, &chat.group, &chat.log)
         {
@@ -1166,6 +1169,30 @@ impl Client {
             let index = state.chat_index(&id)?;
             state.chats.remove(index);
             state.outbox.retain(|item| item.chat != id);
+            state.save(conn)
+        })
+    }
+
+    /// Deletes a direct chat on this device. A ready chat first tells
+    /// the peer, so that its chat closes with a line; a failed append
+    /// keeps the chat, and the person can try again.
+    fn leave_direct(&mut self, chat: &Chat) -> Result<()> {
+        if let (true, Some(log)) = (chat.ready(), &chat.log) {
+            let record = self.vault.transaction(|conn| {
+                seal(conn, chat, &App::Left { version: 1 })
+            })?;
+            self.mailbox.request(Operation::Append {
+                log: log.log.clone(),
+                write: log.write.clone(),
+                record,
+                record_hash: None,
+            })?;
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&chat.id)?;
+            state.chats.remove(index);
+            state.outbox.retain(|item| item.chat != chat.id);
             state.save(conn)
         })
     }

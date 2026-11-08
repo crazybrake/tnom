@@ -151,3 +151,31 @@ fn the_last_chat_stays_in_the_encrypted_profile() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn deleting_a_direct_chat_tells_the_peer() -> Result<()> {
+    use im_core::client::{Problem, Setup};
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, chat, bob_chat) = fixture.pair()?;
+    alice.send(chat.clone(), "bye")?;
+    pump(&mut alice, &mut bob)?;
+    bob.mark_read(bob_chat.clone())?;
+    alice.leave(chat)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    pump(&mut alice, &mut bob)?;
+    let seen = bob.snapshot()?.chats.remove(0);
+    let lines: Vec<String> =
+        seen.messages.iter().filter_map(|m| m.event.clone()).collect();
+    assert_eq!(lines, ["The other person left the chat"]);
+    // The history stays until bob deletes the chat too.
+    assert_eq!(seen.messages[0].text, "bye");
+    assert_eq!(seen.setup, Setup::Expired);
+    assert_eq!(seen.problem, Some(Problem::PeerLeft));
+    assert_eq!(seen.unread, 0);
+    assert!(bob.send(bob_chat.clone(), "anyone?").is_err());
+    let before = fixture.shared.appends.lock().unwrap().len();
+    bob.leave(bob_chat)?;
+    assert!(bob.snapshot()?.chats.is_empty());
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
+    Ok(())
+}

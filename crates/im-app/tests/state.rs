@@ -165,6 +165,16 @@ fn a_sent_message_keeps_newer_composer_text() {
 }
 
 #[test]
+fn leave_deletes_a_direct_chat() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::Leave);
+    let [Command::Leave(id)] = commands.as_slice() else {
+        panic!("expected a leave command");
+    };
+    assert_eq!(id, "a");
+}
+
+#[test]
 fn verify_uses_the_code_that_was_displayed() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::ShowVerify(None));

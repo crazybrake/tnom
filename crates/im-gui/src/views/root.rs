@@ -47,6 +47,9 @@ pub struct Root {
     phase: Seen,
     /// The chat screen, made when the profile opens.
     chats: Option<Entity<Shell>>,
+    /// The screen whose text field got the focus, so that each screen
+    /// focuses its field one time and a click elsewhere stays.
+    focused: Option<Screen>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -102,6 +105,7 @@ impl Root {
             failures,
             phase,
             chats: None,
+            focused: None,
             _subscriptions: subscriptions,
         };
         root.run(step, cx);
@@ -277,6 +281,23 @@ impl Render for Root {
     ) -> impl IntoElement {
         let open = matches!(self.phase, Seen::Open);
         if !open || self.flow.shows() {
+            let screen = self.flow.screen;
+            let field = matches!(
+                screen,
+                Screen::ServerCode
+                    | Screen::NewPassword
+                    | Screen::Confirm
+                    | Screen::Password
+            );
+            if field && self.focused != Some(screen) {
+                self.focused = Some(screen);
+                let main = self.fields.main.clone();
+                cx.defer_in(window, move |_, window, cx| {
+                    main.update(cx, |field, cx| field.focus(window, cx));
+                });
+            } else if !field {
+                self.focused = None;
+            }
             return onboarding::render(self, cx);
         }
         let bridge = self.bridge.clone();
@@ -348,5 +369,52 @@ mod tests {
                 assert_eq!(root.flow.screen, Screen::Password);
             })
             .unwrap();
+    }
+
+    fn field_focused(
+        window: gpui::WindowHandle<Root>,
+        cx: &mut TestAppContext,
+    ) -> bool {
+        use gpui::Focusable;
+        window
+            .update(cx, |root, window, cx| {
+                let field = root.fields.main.clone();
+                field.focus_handle(cx).is_focused(window)
+            })
+            .unwrap()
+    }
+
+    #[gpui::test]
+    fn the_password_field_has_the_focus(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        cx.run_until_parked();
+        let screen =
+            window.update(cx, |root, _, _| root.flow.screen).unwrap();
+        assert_eq!(screen, Screen::Password);
+        assert!(field_focused(window, cx));
+    }
+
+    #[gpui::test]
+    fn the_server_code_field_has_the_focus(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        window.update(cx, |root, _, cx| root.begin(cx)).unwrap();
+        cx.run_until_parked();
+        assert!(field_focused(window, cx));
     }
 }

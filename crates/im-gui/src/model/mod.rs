@@ -3,6 +3,7 @@ pub mod banners;
 pub mod chats;
 pub mod composer;
 pub mod feed;
+pub mod keys;
 pub mod layout;
 pub mod menu;
 pub mod qr;

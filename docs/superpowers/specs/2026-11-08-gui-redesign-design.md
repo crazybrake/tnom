@@ -48,7 +48,7 @@ out of scope:
 1. a person can select any number of messages, then copy them with date,
    time, and author, or delete them.
 1. settings have the sections appearance (look, language, theme),
-   status, storage cleanup, and lock.
+   status, storage cleanup, lock, Touch ID, and profiles.
 1. each function works with the keyboard alone, without a mouse.
 1. both clients `im` and `im-gui` show texts in English and Russian.
 
@@ -318,7 +318,20 @@ these phases get a full design section before their plans.
   color; font size and `Cmd-+`, `Cmd--`; density), language, status
   (this client, the server link, the version, the profile path), storage
   cleanup (local history of left chats, old drafts, a database compact),
-  and lock. the language work adds Fluent to `im-app` and `im-tui`.
+  lock, Touch ID, and profiles. the language work adds Fluent to
+  `im-app` and `im-tui`.
+- D, Touch ID: a switch "open with Touch ID" for the open profile. on
+  saves the password at the next unlock; off deletes the Keychain item.
+- D, profiles: the profiles of this Mac (`~/.local/share/im/*`, or
+  `$XDG_DATA_HOME/im/*`), with the open one marked.
+  - open: restart `im-gui` on another profile; one profile is open at a
+    time because of `profile.lock`.
+  - new profile: a name, then the first start screens.
+  - delete: a confirmation names the profile and says that the server
+    mailbox and the chats of the other members stay. it removes the
+    profile directory and its Keychain item, and as an option it leaves
+    each group first, so that the members see the leave. the open
+    profile cannot be deleted; open another one first.
 
 ## links and references
 

@@ -9,8 +9,8 @@ use crate::model::keys::{
 };
 use crate::model::layout::Info;
 use gpui::{
-    actions, point, px, App, Context, Div, Focusable, InteractiveElement,
-    KeyBinding, Keystroke, Subscription, Window,
+    actions, point, px, Anchor, App, Context, Div, Focusable,
+    InteractiveElement, KeyBinding, Keystroke, Subscription, Window,
 };
 use im_app::action::Action;
 use im_app::state::Panel;
@@ -223,7 +223,13 @@ impl Shell {
                     let chat = self.sidebar.read(cx).cursor_chat();
                     if let Some(chat) = chat {
                         let at = point(px(40.), px(120.));
-                        self.open_chat_menu(chat, at, window, cx);
+                        self.open_chat_menu(
+                            chat,
+                            at,
+                            Anchor::TopLeft,
+                            window,
+                            cx,
+                        );
                     }
                 } else {
                     self.more(window, cx);

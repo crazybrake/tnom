@@ -3958,6 +3958,7 @@ dependencies = [
  "block2 0.6.2",
  "clap",
  "gpui-component",
+ "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
  "im-app",

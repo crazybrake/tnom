@@ -1,11 +1,14 @@
 //! The chat menu of a window: at `⋯`, at a right click in the list, and
 //! at Shift-F10. The items come from `model::chat_menu`.
 use super::shell::Shell;
+use super::theme;
 use super::{popup, MenuEntry};
 use crate::model::chat_menu::{chat_menu, ChatAction, MenuItem};
+use crate::model::layout::{Info, INFO_WIDTH};
 use gpui::{
-    anchored, deferred, point, px, AnyElement, App, Context, DismissEvent,
-    Focusable, Global, IntoElement, ParentElement, Pixels, Point, Window,
+    anchored, deferred, point, px, Anchor, AnyElement, App, Context,
+    DismissEvent, Focusable, Global, IntoElement, ParentElement, Pixels,
+    Point, Window,
 };
 use im_core::client::ChatId;
 use std::rc::Rc;
@@ -27,15 +30,22 @@ impl Shell {
         let Some(chat) = state.view_in(self.view).active.clone() else {
             return;
         };
-        let width = f32::from(window.viewport_size().width);
-        let at = point(px((width - 240.).max(8.)), px(52.));
-        self.open_chat_menu(chat, at, window, cx);
+        // the right edge of the menu meets the right edge of the chat
+        // column, which ends before the info column when it shows.
+        let mut right = f32::from(window.viewport_size().width);
+        if self.layout(window, cx).info == Info::Column {
+            right -= INFO_WIDTH;
+        }
+        let at =
+            point(px(right - 8.), theme::tokens().header_height - px(4.));
+        self.open_chat_menu(chat, at, Anchor::TopRight, window, cx);
     }
 
     pub(crate) fn open_chat_menu(
         &mut self,
         chat: ChatId,
         position: Point<Pixels>,
+        anchor: Anchor,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -73,7 +83,7 @@ impl Shell {
             }),
         );
         menu.focus_handle(cx).focus(window, cx);
-        self.menu = Some((menu, position));
+        self.menu = Some((menu, position, anchor));
         self.menu_chat = Some(chat);
         cx.notify();
     }
@@ -108,8 +118,12 @@ impl Shell {
     }
 
     pub(super) fn chat_menu_element(&self) -> Option<AnyElement> {
-        let (menu, position) = self.menu.as_ref()?;
-        let menu = anchored().position(*position).child(menu.clone());
+        let (menu, position, anchor) = self.menu.as_ref()?;
+        let menu = anchored()
+            .position(*position)
+            .anchor(*anchor)
+            .snap_to_window()
+            .child(menu.clone());
         Some(deferred(menu).into_any_element())
     }
 }

@@ -22,7 +22,7 @@ use crate::model::layout::{
 };
 use crate::model::settings::{GuiSettings, WindowPlace};
 use gpui::{
-    div, px, App, AppContext, Context, Entity, FocusHandle,
+    div, px, Anchor, App, AppContext, Context, Entity, FocusHandle,
     InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
     ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
 };
@@ -48,9 +48,11 @@ pub struct Shell {
     place: Option<WindowPlace>,
     pub(crate) header_focus: FocusHandle,
     /// The open chat menu and its place.
-    pub(crate) menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
+    pub(crate) menu: Option<(Entity<PopupMenu>, Point<Pixels>, Anchor)>,
     /// The chat of the open chat menu.
     pub(crate) menu_chat: Option<ChatId>,
+    /// The layout of the last frame, for tests.
+    pub(crate) last_layout: Option<Layout>,
     pub(crate) sidebar: Entity<Sidebar>,
     pub(crate) feed: Entity<Feed>,
     pub(crate) composer: Entity<ComposerView>,
@@ -106,7 +108,13 @@ impl Shell {
                 window,
                 |this, _, event: &MenuRequested, window, cx| {
                     let chat = event.chat.clone();
-                    this.open_chat_menu(chat, event.position, window, cx)
+                    this.open_chat_menu(
+                        chat,
+                        event.position,
+                        Anchor::TopLeft,
+                        window,
+                        cx,
+                    )
                 },
             ),
             cx.subscribe_in(
@@ -159,6 +167,7 @@ impl Shell {
             header_focus: cx.focus_handle(),
             menu: None,
             menu_chat: None,
+            last_layout: None,
             sidebar,
             feed,
             composer,
@@ -504,6 +513,7 @@ impl Render for Shell {
                 .child("im is locked; unlock it in the main window");
         }
         let shown = self.layout(window, cx);
+        self.last_layout = Some(shown);
         // a closed menu or a chat that moved away leaves no focus, and
         // with no focus no key reaches the window.
         if window.focused(cx).is_none() {
@@ -1029,5 +1039,130 @@ mod tests {
             let input = screen.read(cx).composer.read(cx).input.clone();
             assert!(input.focus_handle(cx).is_focused(window));
         });
+    }
+
+    #[gpui::test]
+    fn the_ellipsis_click_opens_the_menu_under_the_button(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_click(
+            gpui::point(px(974.), px(26.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let at = screen.read_with(cx, |s, _| s.menu.as_ref().map(|m| m.1));
+        let at = at.expect("the menu is open");
+        assert!(at.x > px(900.) && at.y < px(70.), "menu at {at:?}");
+    }
+
+    #[gpui::test]
+    fn the_back_arrow_of_info_closes_it_on_screen(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(500.), px(700.)));
+        cx.run_until_parked();
+        keys(cx, "cmd-i");
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, _| s.last_layout.map(|l| l.info))
+        };
+        assert_eq!(shown(cx), Some(crate::model::layout::Info::Over));
+        cx.simulate_click(
+            gpui::point(px(30.), px(22.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Some(crate::model::layout::Info::Closed));
+    }
+
+    #[gpui::test]
+    fn a_menu_opened_by_a_right_click_moves_with_arrows(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        let row = gpui::point(px(100.), px(130.));
+        cx.simulate_mouse_down(
+            row,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            row,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let chat = screen.read_with(cx, |s, _| s.menu_chat.clone());
+        assert_eq!(chat.as_deref(), Some("a"));
+        keys(cx, "down enter");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+        let open = screen.read_with(cx, |s, cx| s.info.read(cx).open);
+        assert!(open);
+    }
+
+    #[gpui::test]
+    fn a_menu_opened_by_the_ellipsis_moves_with_arrows(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()))
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_click(
+            gpui::point(px(974.), px(26.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert!(screen.read_with(cx, |s, _| s.menu.is_some()));
+        keys(cx, "down down enter");
+        let open = screen.read_with(cx, |s, cx| s.info.read(cx).open);
+        assert!(open, "Down Down Enter should choose Info");
+    }
+
+    #[gpui::test]
+    fn a_new_snapshot_keeps_the_list_cursor(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()))
+        });
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        keys(cx, "escape up");
+        let cursor = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| s.sidebar.read(cx).cursor)
+        };
+        assert_eq!(cursor(cx), Some(0));
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(
+                Snapshot {
+                    chats: vec![
+                        chat("a", Setup::Pending),
+                        chat("b", Setup::Ready),
+                    ],
+                    own_label: String::new(),
+                    server: String::new(),
+                },
+                true,
+            ));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cursor(cx), Some(0));
     }
 }

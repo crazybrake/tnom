@@ -120,17 +120,21 @@ impl Sidebar {
         }
         self.seen = Some(seen);
         let rows = chat_rows(state, &filter);
-        self.active = state.view_in(self.view).active.clone();
-        let on_active = self
-            .active
-            .as_ref()
-            .and_then(|id| rows.iter().position(|row| &row.id == id));
-        // a typed filter puts the cursor on the first match; with no
-        // filter the cursor starts on the open chat or nowhere.
+        let active = state.view_in(self.view).active.clone();
+        let moved = active != self.active;
+        self.active = active;
+        let at = |id: &ChatId| rows.iter().position(|row| &row.id == id);
+        let on_active = self.active.as_ref().and_then(at);
+        // the chat under the cursor before this refresh.
+        let kept = self.cursor_chat().and_then(|id| at(&id));
+        // a typed filter puts the cursor on the first match; another
+        // open chat moves it there; a new snapshot keeps its chat.
         self.cursor = if filter_changed && !filter.trim().is_empty() {
             (!rows.is_empty()).then_some(0)
+        } else if moved || filter_changed {
+            on_active
         } else {
-            on_active.or(self.cursor.filter(|at| *at < rows.len()))
+            kept.or(on_active)
         };
         if rows.len() != self.sizes.len() {
             let row = size(px(1.), px(ROW_HEIGHT));

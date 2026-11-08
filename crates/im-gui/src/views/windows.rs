@@ -54,10 +54,7 @@ pub fn open_chat_window(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(360.), px(480.))),
-        titlebar: Some(gpui::TitlebarOptions {
-            title: Some(title.into()),
-            ..Default::default()
-        }),
+        titlebar: Some(chat_titlebar(title)),
         ..Default::default()
     };
     let shared = bridge.clone();
@@ -77,6 +74,19 @@ pub fn open_chat_window(
         }
     }
 }
+
+/// The chat header shows the title, so the title bar is transparent
+/// and draws no second title; the Window menu still lists the title.
+pub fn chat_titlebar(title: String) -> gpui::TitlebarOptions {
+    gpui::TitlebarOptions {
+        title: Some(title.into()),
+        appears_transparent: true,
+        traffic_light_position: Some(gpui::point(px(12.), px(20.))),
+    }
+}
+
+/// The left space of the header for the window buttons of macOS.
+pub const TRAFFIC_LIGHTS: f32 = 76.0;
 
 /// A secondary window closes: its view goes away.
 pub fn window_closed(bridge: &Entity<Bridge>, view: ViewId, cx: &mut App) {
@@ -283,5 +293,12 @@ mod tests {
         let main =
             bridge.read_with(cx, |b, _| b.session.state.view().at_bottom);
         assert!(!main);
+    }
+
+    #[test]
+    fn a_chat_window_draws_no_second_title() {
+        let bar = chat_titlebar("Bob".into());
+        assert!(bar.appears_transparent);
+        assert_eq!(bar.title.as_deref(), Some("Bob"));
     }
 }

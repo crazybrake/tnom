@@ -198,6 +198,7 @@ mod mac {
 
     fn start(bridge: Bridge) {
         let app = gpui_platform::application()
+            .with_assets(im_gui::assets::assets())
             .with_quit_mode(QuitMode::Explicit);
         // the Dock click opens the main window when only chat windows
         // or no windows are open.

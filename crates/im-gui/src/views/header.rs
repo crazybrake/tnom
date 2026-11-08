@@ -1,11 +1,12 @@
 //! The chat header: back, avatar, title, subtitle, search, and `⋯`.
 use super::shell::Shell;
 use super::theme::{self, Icon};
+use super::windows::TRAFFIC_LIGHTS;
 use crate::model::header::{header_lines, Subtitle};
 use crate::model::layout::Layout;
 use gpui::{
-    div, Context, Div, InteractiveElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px, Context, Div, InteractiveElement,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Selectable};
@@ -41,6 +42,7 @@ impl Shell {
             .h(t.header_height)
             .flex_none()
             .px(t.space[2])
+            .when(self.secondary, |bar| bar.pl(px(TRAFFIC_LIGHTS)))
             .flex()
             .items_center()
             .gap(t.space[2])

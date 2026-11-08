@@ -1070,6 +1070,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_cursor_skips_events(cx: &mut TestAppContext) {
+        use crate::model::fixtures::message;
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::bind_keys(cx);
+        });
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut b = chat("b", Setup::Ready);
+        let mut line = message("e1", "", false);
+        line.event = Some("Ann joined".into());
+        let mut last = message("e2", "", false);
+        last.event = Some("Bob joined".into());
+        b.messages = vec![
+            message("m1", "one", false),
+            line,
+            message("m2", "two", true),
+            last,
+        ];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![b],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("b".into()));
+        let bridge = cx.new(|_| bridge);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        let cursor = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| s.feed.read(cx).cursor.clone())
+        };
+        keys(cx, "shift-tab up");
+        assert_eq!(cursor(cx).as_deref(), Some("m2"));
+        keys(cx, "up");
+        assert_eq!(cursor(cx).as_deref(), Some("m1"));
+        keys(cx, "down");
+        assert_eq!(cursor(cx).as_deref(), Some("m2"));
+        // the last row is an event; the cursor stays on the message.
+        keys(cx, "down");
+        assert_eq!(cursor(cx).as_deref(), Some("m2"));
+        keys(cx, "escape");
+        cx.update(|window, cx| {
+            use gpui::Focusable;
+            let input = screen.read(cx).composer.read(cx).input.clone();
+            assert!(input.focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
     fn the_list_opens_a_chat_with_the_keyboard(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = bridge(cx, &dir, true);

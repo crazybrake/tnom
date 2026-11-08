@@ -625,6 +625,22 @@ fn day_row(date: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+// a group change: grey text in the center, as a date row but with no
+// pill.
+fn event_row(text: &str, cx: &App) -> AnyElement {
+    let t = theme::tokens();
+    div()
+        .w_full()
+        .py(t.space[1])
+        .px_4()
+        .flex()
+        .justify_center()
+        .text_size(t.text_small)
+        .text_color(theme::muted_text(cx))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
 fn new_messages(cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -653,6 +669,7 @@ fn row(
         Some(FeedRow::Message(b)) => bubble(b, marks, feed, cx),
         Some(FeedRow::NewMessages) => new_messages(cx),
         Some(FeedRow::Day(date)) => day_row(date, cx),
+        Some(FeedRow::Event(text)) => event_row(text, cx),
         None => div().into_any_element(),
     }
 }

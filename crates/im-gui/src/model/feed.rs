@@ -37,6 +37,8 @@ pub enum FeedRow {
     NewMessages,
     /// A date separator, `YYYY-MM-DD`.
     Day(String),
+    /// A system line of a group change, as a grey line in the center.
+    Event(String),
 }
 
 /// Messages of one sender closer than this stay in one group.
@@ -54,26 +56,34 @@ pub fn feed_rows_at(
     marker: Option<usize>,
 ) -> Vec<FeedRow> {
     let mut rows = Vec::with_capacity(chat.messages.len() + 2);
-    let mut last: Option<(&MessageView, String)> = None;
+    let mut last_day: Option<String> = None;
+    // the message before, for a group of bubbles.
+    let mut last: Option<&MessageView> = None;
     for (index, message) in chat.messages.iter().enumerate() {
         let date = day(message.timestamp);
-        let new_day = last.as_ref().is_none_or(|(_, d)| *d != date);
+        let new_day = last_day.as_ref() != Some(&date);
         if new_day {
             rows.push(FeedRow::Day(date.clone()));
         }
+        last_day = Some(date);
         let marked = marker == Some(index);
         if marked {
             rows.push(FeedRow::NewMessages);
         }
+        // a system line is not a bubble, and the next bubble starts a
+        // new group.
+        if let Some(event) = &message.event {
+            rows.push(FeedRow::Event(show_text(event)));
+            last = None;
+            continue;
+        }
         let joined = !new_day
             && !marked
-            && last
-                .as_ref()
-                .is_some_and(|(before, _)| same_group(before, message));
+            && last.is_some_and(|before| same_group(before, message));
         let mut shown = bubble(message);
         shown.first_of_group = !joined;
         rows.push(FeedRow::Message(shown));
-        last = Some((message, date));
+        last = Some(message);
     }
     rows
 }
@@ -177,6 +187,37 @@ mod tests {
     const DAY: u64 = 86_400;
     // noon UTC, so that each time zone gives one day for the hour.
     const NOON: u64 = 1_700_000_000 / DAY * DAY + DAY / 2;
+
+    fn event(id: &str, text: &str, timestamp: u64) -> MessageView {
+        let mut m = message(id, "", false);
+        m.event = Some(text.into());
+        m.timestamp = timestamp;
+        m
+    }
+
+    #[test]
+    fn an_event_is_its_own_row() {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![
+            at("1", "Bob", NOON),
+            event("e", "Ann \u{202e}joined", NOON + 10),
+        ];
+        let rows = feed_rows(&team);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2], FeedRow::Event("Ann  joined".into()));
+        assert_eq!(bubbles(&rows).len(), 1);
+    }
+
+    #[test]
+    fn an_event_breaks_a_group_of_bubbles() {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![
+            at("1", "Bob", NOON),
+            event("e", "Ann joined", NOON + 10),
+            at("2", "Bob", NOON + 20),
+        ];
+        assert_eq!(groups(&feed_rows(&team)), [true, true]);
+    }
 
     #[test]
     fn a_new_day_adds_a_separator() {

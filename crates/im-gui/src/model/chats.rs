@@ -51,7 +51,8 @@ fn preview(chat: &ChatView) -> String {
     if last.deleted {
         return DELETED.to_owned();
     }
-    let line = last.text.lines().next().unwrap_or("");
+    let text = last.event.as_ref().unwrap_or(&last.text);
+    let line = text.lines().next().unwrap_or("");
     clean_text(line).chars().take(PREVIEW_CHARS).collect()
 }
 
@@ -108,6 +109,18 @@ mod tests {
         let mut bob = chat("b", "Bob");
         bob.messages = vec![message("m1", "one\ntwo", false)];
         assert_eq!(chat_rows(&state(vec![bob]), "")[0].preview, "one");
+    }
+
+    #[test]
+    fn an_event_is_the_preview() {
+        let mut team = chat("a", "Team");
+        let mut line = message("e", "", false);
+        line.event = Some("Ann joined".into());
+        team.messages = vec![message("m1", "hello", false), line];
+        assert_eq!(
+            chat_rows(&state(vec![team]), "")[0].preview,
+            "Ann joined"
+        );
     }
 
     #[test]

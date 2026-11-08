@@ -4,11 +4,11 @@ use super::theme;
 use crate::bridge::Bridge;
 use crate::model::chats::{chat_rows, ChatRow, RowMark};
 use gpui::{
-    div, prelude::FluentBuilder, px, size, AnyElement, AppContext,
-    Context, Entity, EventEmitter, FocusHandle, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
-    Point, Render, ScrollStrategy, Size, StatefulInteractiveElement,
-    Styled, Subscription, Window,
+    canvas, div, point, prelude::FluentBuilder, px, size, AnyElement,
+    AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, ScrollStrategy, Size,
+    StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -18,6 +18,7 @@ use gpui_component::{
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
+use std::cell::Cell;
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 64.;
@@ -44,7 +45,8 @@ pub struct MenuRequested {
 
 /// A button of the list header: a new chat or the status sheet.
 pub enum HeaderPressed {
-    New,
+    /// The plus button; the menu opens with its top right corner here.
+    New(Point<Pixels>),
     Status,
 }
 
@@ -59,6 +61,8 @@ pub struct Sidebar {
     /// True after a key moved the cursor; a mouse press clears it. The
     /// ring shows only for keyboard use.
     pub(crate) keyboard: bool,
+    /// The place of the plus button, for the New menu.
+    plus: Rc<Cell<Option<Bounds<Pixels>>>>,
     list_focused: bool,
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -100,6 +104,7 @@ impl Sidebar {
             focus: cx.focus_handle(),
             cursor: None,
             keyboard: false,
+            plus: Rc::default(),
             list_focused: false,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
@@ -385,13 +390,31 @@ impl Render for Sidebar {
             )
             .child(status)
             .child(
-                Button::new("new")
-                    .ghost()
-                    .icon(theme::icon(theme::Icon::Plus))
-                    .tooltip("New chat")
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(HeaderPressed::New)
-                    })),
+                div()
+                    .relative()
+                    .debug_selector(|| "new-chat".into())
+                    .child(
+                        Button::new("new")
+                            .ghost()
+                            .icon(theme::icon(theme::Icon::Plus))
+                            .tooltip("New chat")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let at = this.plus.get().map_or(
+                                    point(px(300.), px(48.)),
+                                    |b| b.bottom_right(),
+                                );
+                                cx.emit(HeaderPressed::New(at))
+                            })),
+                    )
+                    .child({
+                        let place = self.plus.clone();
+                        canvas(
+                            move |b, _, _| place.set(Some(b)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0()
+                    }),
             );
         div()
             .flex()

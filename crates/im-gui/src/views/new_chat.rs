@@ -2,17 +2,20 @@
 //! QR code and Copy; "Enter a code" takes a code and accepts it. Both
 //! codes are secrets: they stay in zeroized memory here.
 use super::onboarding::Fields;
-use super::{buttons, layer, nothing, perform_in, sheet};
+use super::{
+    buttons, layer, nothing, perform_in, popup, sheet, MenuEntry,
+};
 use crate::bridge::Bridge;
 use crate::model::qr::QrModules;
 use gpui::{
-    canvas, div, fill, point, px, size, AnyElement, App, AppContext,
-    Bounds, ClipboardItem, Context, Entity, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Render, Styled, Subscription,
-    Window,
+    anchored, canvas, deferred, div, fill, point, px, size, Anchor,
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context,
+    DismissEvent, Entity, Focusable, IntoElement, ParentElement, Pixels,
+    Point, Render, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::commands::invitation_code;
@@ -26,7 +29,9 @@ const MODULE: f32 = 4.;
 pub struct NewChat {
     bridge: Entity<Bridge>,
     view: ViewId,
-    pub(crate) menu: bool,
+    /// The place of the open New menu, under the plus of the list.
+    pub(crate) menu_at: Option<Point<Pixels>>,
+    popup: Option<Entity<PopupMenu>>,
     /// True while the "Enter a code" sheet is open.
     pub(crate) joining: bool,
     pub(crate) field: Entity<InputState>,
@@ -61,7 +66,8 @@ impl NewChat {
         Self {
             bridge,
             view,
-            menu: false,
+            menu_at: None,
+            popup: None,
             joining: false,
             field,
             qr: None,
@@ -72,7 +78,7 @@ impl NewChat {
 
     /// True while the menu or a sheet of this view is open.
     pub(crate) fn is_open(&self) -> bool {
-        self.menu || self.joining
+        self.menu_at.is_some() || self.joining
     }
 
     /// Closes the menu and the "Enter a code" sheet.
@@ -81,20 +87,57 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu = false;
+        self.menu_at = None;
+        self.popup = None;
         if self.joining {
             self.cancel(window, cx);
         }
         cx.notify();
     }
 
-    pub(crate) fn toggle_menu(&mut self, cx: &mut Context<Self>) {
-        self.menu = !self.menu;
+    /// Opens the New menu with its top right corner at `at`.
+    pub(crate) fn open_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        let (invite, enter) = (this.clone(), this);
+        let entries = vec![
+            MenuEntry::Item(
+                "Invite a person",
+                Rc::new(move |_, cx| {
+                    let _ = invite.update(cx, |n, cx| n.invite(cx));
+                }),
+            ),
+            MenuEntry::Item(
+                "Enter a code",
+                Rc::new(move |window, cx| {
+                    let _ = enter.update(cx, |n, cx| {
+                        n.enter_code(None, window, cx)
+                    });
+                }),
+            ),
+        ];
+        let menu = popup(entries, window, cx);
+        self._subscriptions.push(cx.subscribe(
+            &menu,
+            |this, _, _: &DismissEvent, cx| {
+                this.menu_at = None;
+                this.popup = None;
+                cx.notify();
+            },
+        ));
+        menu.focus_handle(cx).focus(window, cx);
+        self.popup = Some(menu);
+        self.menu_at = Some(at);
         cx.notify();
     }
 
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
-        self.menu = false;
+        self.menu_at = None;
+        self.popup = None;
         self.copied = false;
         perform_in(&self.bridge, self.view, Action::Contact, cx);
         cx.notify();
@@ -107,7 +150,8 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu = false;
+        self.menu_at = None;
+        self.popup = None;
         self.joining = true;
         let code = code.unwrap_or_default();
         self.field.update(cx, |field, cx| {
@@ -169,47 +213,6 @@ impl NewChat {
         self.qr = QrModules::new(code)
             .map(|modules| (code.clone(), Rc::new(modules)));
         self.copied = false;
-    }
-
-    fn menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let item = |id: &'static str, label: &'static str| {
-            Button::new(id).ghost().w_full().label(label)
-        };
-        let card = div()
-            .absolute()
-            .top(px(44.))
-            .right(px(8.))
-            .w(px(200.))
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .shadow_md()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation()
-            })
-            .child(
-                item("invite", "Invite a person").on_click(
-                    cx.listener(|this, _, _, cx| this.invite(cx)),
-                ),
-            )
-            .child(item("enter", "Enter a code").on_click(cx.listener(
-                |this, _, window, cx| this.enter_code(None, window, cx),
-            )));
-        // a click outside the menu closes it.
-        div()
-            .absolute()
-            .inset_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.toggle_menu(cx)),
-            )
-            .child(card)
-            .into_any_element()
     }
 
     fn invitation(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -334,8 +337,14 @@ impl Render for NewChat {
         self.sync_qr(cx);
         let mut layers = div().absolute().inset_0();
         let mut shown = false;
-        if self.menu {
-            layers = layers.child(self.menu(cx));
+        if let (Some(at), Some(menu)) = (self.menu_at, self.popup.clone())
+        {
+            let menu = anchored()
+                .position(at)
+                .anchor(Anchor::TopRight)
+                .snap_to_window()
+                .child(menu);
+            layers = layers.child(deferred(menu));
             shown = true;
         }
         if self.qr.is_some() {

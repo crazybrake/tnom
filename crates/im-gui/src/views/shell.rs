@@ -127,9 +127,12 @@ impl Shell {
             cx.subscribe_in(
                 &sidebar,
                 window,
-                |this, _, event: &HeaderPressed, _, cx| match event {
-                    HeaderPressed::New => {
-                        this.new_chat.update(cx, |n, cx| n.toggle_menu(cx))
+                |this, _, event: &HeaderPressed, window, cx| match event {
+                    HeaderPressed::New(at) => {
+                        let at = *at;
+                        this.new_chat.update(cx, |n, cx| {
+                            n.open_menu(at, window, cx)
+                        })
                     }
                     HeaderPressed::Status => this.show_status(cx),
                 },
@@ -1541,5 +1544,25 @@ mod tests {
                 "the member list"
             );
         });
+    }
+
+    #[gpui::test]
+    fn the_new_menu_opens_at_the_plus(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1100.), px(700.)));
+        cx.run_until_parked();
+        let plus = cx.debug_bounds("new-chat").expect("the plus button");
+        cx.simulate_click(plus.center(), Default::default());
+        cx.run_until_parked();
+        let at = screen.read_with(cx, |s, cx| s.new_chat.read(cx).menu_at);
+        let at = at.expect("the menu is open");
+        assert!(
+            (at.x - plus.right()).abs() < px(24.)
+                && at.y >= plus.top()
+                && at.y <= plus.bottom() + px(8.),
+            "menu at {at:?}, plus {plus:?}"
+        );
     }
 }

@@ -21,6 +21,8 @@ pub struct InfoPanel {
     view: ViewId,
     pub(crate) open: bool,
     pub(crate) name: Entity<InputState>,
+    /// The own name in a group, which the other members see.
+    pub(crate) own: Entity<InputState>,
     /// The chat whose label is in the name field.
     chat: Option<ChatId>,
     _subscriptions: Vec<Subscription>,
@@ -36,7 +38,14 @@ impl InfoPanel {
         let name = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Chat name")
         });
+        let own = cx
+            .new(|cx| InputState::new(window, cx).placeholder("No name"));
         let subscriptions = vec![
+            cx.subscribe(&own, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.set_own_name(cx)
+                }
+            }),
             cx.observe_in(&bridge, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
@@ -51,6 +60,7 @@ impl InfoPanel {
             view,
             open: false,
             name,
+            own,
             chat: None,
             _subscriptions: subscriptions,
         }
@@ -74,10 +84,24 @@ impl InfoPanel {
         if id != self.chat {
             let label = active.map(|c| clean_text(&c.label));
             let label = label.unwrap_or_default();
+            let own = active
+                .and_then(|c| c.own_name.as_deref())
+                .map(clean_text)
+                .unwrap_or_default();
             self.chat = id;
             self.name
                 .update(cx, |name, cx| name.set_value(label, window, cx));
+            self.own
+                .update(cx, |field, cx| field.set_value(own, window, cx));
         }
+        cx.notify();
+    }
+
+    /// Sets the own name in the group; an empty field removes it.
+    pub(crate) fn set_own_name(&mut self, cx: &mut Context<Self>) {
+        let text = self.own.read(cx).value().trim().to_owned();
+        let name = (!text.is_empty()).then_some(text);
+        perform_in(&self.bridge, self.view, Action::SetName(name), cx);
         cx.notify();
     }
 
@@ -143,7 +167,16 @@ impl Render for InfoPanel {
             };
             panel = panel
                 .child(label("Group title, for all members"))
-                .child(div().child(title));
+                .child(div().child(title))
+                .child(label("My name in this group, seen by all members"))
+                .child(Input::new(&self.own))
+                .child(div().flex().justify_end().child(
+                    Button::new("own-name").label("Set name").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.set_own_name(cx)
+                        }),
+                    ),
+                ));
         }
         if direct {
             let bridge = self.bridge.clone();
@@ -237,5 +270,42 @@ mod tests {
         assert_eq!(lines[0].1, "/p");
         assert_eq!(lines[3].1, "online");
         assert_eq!(lines[4].1, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[gpui::test]
+    fn a_group_member_sets_the_own_name(cx: &mut gpui::TestAppContext) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::group;
+        use gpui::AppContext;
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::Snapshot;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![group("g", "Team", 1)],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("g".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| {
+                info.toggle(window, cx);
+                info.own.update(cx, |field, cx| {
+                    field.set_value("Tony", window, cx)
+                });
+                info.set_own_name(cx);
+            })
+        });
+        let performed = bridge.read_with(cx, |b, _| b.performed.clone());
+        assert_eq!(performed, ["SetName Tony"]);
     }
 }

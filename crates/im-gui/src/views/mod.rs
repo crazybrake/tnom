@@ -145,6 +145,9 @@ fn action_name(action: &Action) -> String {
         Action::ClosePanel => "ClosePanel".into(),
         Action::Status => "Status".into(),
         Action::DeleteMessage(id) => format!("DeleteMessage {id}"),
+        Action::SetName(name) => {
+            format!("SetName {}", name.as_deref().unwrap_or(""))
+        }
         _ => "other".into(),
     }
 }

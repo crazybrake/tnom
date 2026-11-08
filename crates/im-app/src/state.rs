@@ -2,6 +2,7 @@ use crate::action::Action;
 use crate::commands::{self, help_lines, Place};
 pub use crate::search::{find, Hit};
 use crate::text::clean_text;
+use crate::view::{ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
@@ -81,16 +82,11 @@ pub enum Unread {
 
 pub struct AppState {
     pub phase: Phase,
-    pub panel: Panel,
     pub snapshot: Snapshot,
-    pub active: Option<ChatId>,
     pub online: Option<bool>,
     pub path: PathBuf,
     pub notice: Option<Notice>,
-    pub search: Option<Matches>,
     pub debug: Option<DebugStats>,
-    pub at_bottom: bool,
-    pub new_marker: Option<usize>,
     pub startup_failures: u32,
     pub unlock_failure: Option<UnlockFailure>,
     known_chats: Option<BTreeSet<ChatId>>,
@@ -98,10 +94,14 @@ pub struct AppState {
     drafts: BTreeMap<ChatId, Zeroizing<String>>,
     stored: BTreeMap<ChatId, Zeroizing<String>>,
     pending_drafts: BTreeMap<ChatId, Zeroizing<String>>,
-    composer_update: Option<Zeroizing<String>>,
     action_pending: bool,
-    read_pending: bool,
     generation: u64,
+    views: BTreeMap<ViewId, ViewState>,
+    // the view of the running dispatch or event; MAIN outside of them.
+    current: ViewId,
+    // the view whose action waits for an event that opens a panel.
+    sender: ViewId,
+    next_view: u32,
 }
 
 // Text typed as a command can hold a secret, so it stays in memory.
@@ -116,20 +116,15 @@ impl AppState {
     pub fn new(first: bool, path: PathBuf, debug: bool) -> Self {
         Self {
             phase: Phase::Locked { first },
-            panel: Panel::None,
             snapshot: Snapshot {
                 chats: Vec::new(),
                 own_label: String::new(),
                 server: String::new(),
             },
-            active: None,
             online: None,
             path,
             notice: None,
-            search: None,
             debug: debug.then(DebugStats::default),
-            at_bottom: true,
-            new_marker: None,
             startup_failures: 0,
             unlock_failure: None,
             known_chats: None,
@@ -137,15 +132,111 @@ impl AppState {
             drafts: BTreeMap::new(),
             stored: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
-            composer_update: None,
             action_pending: false,
-            read_pending: false,
             generation: 0,
+            views: BTreeMap::from([(ViewId::MAIN, ViewState::new(true))]),
+            current: ViewId::MAIN,
+            sender: ViewId::MAIN,
+            next_view: 1,
         }
     }
 
+    fn cur(&self) -> &ViewState {
+        self.views
+            .get(&self.current)
+            .or_else(|| self.views.get(&ViewId::MAIN))
+            .expect("the main view always exists")
+    }
+
+    fn cur_mut(&mut self) -> &mut ViewState {
+        if !self.views.contains_key(&self.current) {
+            self.current = ViewId::MAIN;
+        }
+        self.views.get_mut(&self.current).expect("a view exists")
+    }
+
+    /// The main view. A GUI window uses `view_of` with its own ID.
+    pub fn view(&self) -> &ViewState {
+        &self.views[&ViewId::MAIN]
+    }
+
+    pub fn view_mut(&mut self) -> &mut ViewState {
+        self.views.get_mut(&ViewId::MAIN).expect("the main view exists")
+    }
+
+    pub fn view_of(&self, id: ViewId) -> Option<&ViewState> {
+        self.views.get(&id)
+    }
+
+    pub fn view_mut_of(&mut self, id: ViewId) -> Option<&mut ViewState> {
+        self.views.get_mut(&id)
+    }
+
+    pub fn add_view(&mut self, auto_select: bool) -> ViewId {
+        let id = ViewId(self.next_view);
+        self.next_view += 1;
+        self.views.insert(id, ViewState::new(auto_select));
+        id
+    }
+
+    /// Removes a view. The main view stays.
+    pub fn remove_view(&mut self, id: ViewId) {
+        if id == ViewId::MAIN {
+            return;
+        }
+        self.views.remove(&id);
+        if self.sender == id {
+            self.sender = ViewId::MAIN;
+        }
+    }
+
+    pub fn set_auto_select(&mut self, id: ViewId, on: bool) {
+        if let Some(view) = self.views.get_mut(&id) {
+            view.auto_select = on;
+        }
+    }
+
+    /// The view that shows `chat`, if one does.
+    pub fn view_showing(&self, chat: &ChatId) -> Option<ViewId> {
+        self.views
+            .iter()
+            .find(|(_, view)| view.active.as_ref() == Some(chat))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn active_chat_of(&self, id: ViewId) -> Option<&ChatView> {
+        let chat = self.views.get(&id)?.active.as_ref()?;
+        self.snapshot.chats.iter().find(|c| &c.id == chat)
+    }
+
+    pub fn take_composer_update_of(
+        &mut self,
+        id: ViewId,
+    ) -> Option<Zeroizing<String>> {
+        self.views.get_mut(&id)?.composer_update.take()
+    }
+
+    /// The same as `dispatch`, for the view `id`.
+    pub fn dispatch_in(
+        &mut self,
+        id: ViewId,
+        action: Action,
+    ) -> Vec<Command> {
+        if !self.views.contains_key(&id) {
+            return Vec::new();
+        }
+        let was_pending = self.action_pending;
+        self.current = id;
+        let commands = self.dispatch_current(action);
+        if self.action_pending && !was_pending {
+            self.sender = id;
+        }
+        self.current = ViewId::MAIN;
+        commands
+    }
+
     pub fn active_chat(&self) -> Option<&ChatView> {
-        let id = self.active.as_ref()?;
+        let id = self.cur().active.as_ref()?;
         self.snapshot.chats.iter().find(|chat| &chat.id == id)
     }
 
@@ -255,7 +346,7 @@ impl AppState {
         };
         let found = chat.members.iter().find(|m| m.id == id);
         if let Some(found) = found.filter(|m| !m.own) {
-            self.panel = Panel::Verify {
+            self.cur_mut().panel = Panel::Verify {
                 chat: chat.id.clone(),
                 code: found.code.clone(),
                 member: Some(id),
@@ -300,7 +391,7 @@ impl AppState {
 
     /// New composer text after a chat change or a completed send.
     pub fn take_composer_update(&mut self) -> Option<Zeroizing<String>> {
-        self.composer_update.take()
+        self.take_composer_update_of(ViewId::MAIN)
     }
 
     /// The next draft write, with coalesced text.
@@ -341,11 +432,17 @@ impl AppState {
     }
 
     pub fn other_unread(&self) -> Unread {
+        self.other_unread_of(ViewId::MAIN)
+    }
+
+    /// The unread chats that the view `id` does not show.
+    pub fn other_unread_of(&self, id: ViewId) -> Unread {
+        let active = self.views.get(&id).and_then(|v| v.active.as_ref());
         let mut others = self
             .snapshot
             .chats
             .iter()
-            .filter(|chat| Some(&chat.id) != self.active.as_ref())
+            .filter(|chat| Some(&chat.id) != active)
             .filter(|chat| chat.unread > 0 || self.is_new(&chat.id));
         let Some(first) = others.next() else {
             return Unread::None;
@@ -374,15 +471,41 @@ impl AppState {
     }
 
     fn select(&mut self, id: ChatId) {
-        self.composer_update =
-            Some(Zeroizing::new(self.draft(&id).to_owned()));
+        let view = self.current;
+        self.select_in(view, id);
+    }
+
+    // A chat shows in one view at most, so other views let it go.
+    fn select_in(&mut self, view: ViewId, id: ChatId) {
+        for (other, state) in self.views.iter_mut() {
+            if *other != view && state.active.as_ref() == Some(&id) {
+                state.clear();
+            }
+        }
+        let draft = Zeroizing::new(self.draft(&id).to_owned());
+        let marker = self
+            .snapshot
+            .chats
+            .iter()
+            .find(|chat| chat.id == id)
+            .and_then(|chat| chat.first_unread);
         self.new_chats.remove(&id);
-        self.active = Some(id);
-        self.search = None;
-        self.read_pending = false;
-        self.at_bottom = true;
-        self.new_marker =
-            self.active_chat().and_then(|chat| chat.first_unread);
+        let Some(state) = self.views.get_mut(&view) else {
+            return;
+        };
+        state.clear();
+        state.composer_update = Some(draft);
+        state.active = Some(id);
+        state.new_marker = marker;
+    }
+
+    // The first chat that no view shows.
+    fn free_chat(&self) -> Option<ChatId> {
+        self.snapshot
+            .chats
+            .iter()
+            .find(|chat| self.view_showing(&chat.id).is_none())
+            .map(|chat| chat.id.clone())
     }
 
     fn adopt(&mut self, snapshot: Snapshot) {
@@ -397,19 +520,35 @@ impl AppState {
                 .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
         }
         self.snapshot = snapshot;
-        if self.active_chat().is_none() {
-            match self.snapshot.chats.first().map(|c| c.id.clone()) {
-                Some(id) => self.select(id),
-                None => self.active = None,
+        let ids: Vec<ViewId> = self.views.keys().copied().collect();
+        for id in ids {
+            if self.active_chat_of(id).is_none() {
+                let view = self.views.get_mut(&id).expect("listed view");
+                view.clear();
+                if view.auto_select {
+                    if let Some(chat) = self.free_chat() {
+                        self.select_in(id, chat);
+                    }
+                }
             }
-        }
-        if self.new_marker.is_none() {
-            self.new_marker =
-                self.active_chat().and_then(|chat| chat.first_unread);
+            let marker =
+                self.active_chat_of(id).and_then(|chat| chat.first_unread);
+            let view = self.views.get_mut(&id).expect("listed view");
+            if view.new_marker.is_none() {
+                view.new_marker = marker;
+            }
         }
     }
 
+    /// Applies a worker event. A panel or a selection that the event
+    /// gives goes to the view that sent the action.
     pub fn apply(&mut self, event: Event) {
+        self.current = self.sender;
+        self.apply_current(event);
+        self.current = ViewId::MAIN;
+    }
+
+    fn apply_current(&mut self, event: Event) {
         match event {
             Event::NeedsSetup => {
                 self.phase = Phase::NeedsSetup;
@@ -426,7 +565,7 @@ impl AppState {
             }
             Event::Invitation(text, snapshot) => {
                 self.adopt(snapshot);
-                self.panel = Panel::Invitation(text);
+                self.cur_mut().panel = Panel::Invitation(text);
                 self.action_pending = false;
             }
             Event::Imported(chat, snapshot) => {
@@ -441,18 +580,24 @@ impl AppState {
                     let empty = Zeroizing::new(String::new());
                     self.drafts.insert(chat.clone(), empty.clone());
                     self.stored.insert(chat.clone(), empty.clone());
-                    if self.active.as_ref() == Some(&chat) {
-                        self.composer_update = Some(empty);
+                    if let Some(view) = self.view_showing(&chat) {
+                        let state = self.views.get_mut(&view);
+                        let state = state.expect("a shown view");
+                        state.composer_update = Some(empty);
                     }
                 }
                 self.adopt(snapshot);
                 self.action_pending = false;
-                self.at_bottom = true;
-                self.new_marker = None;
+                if let Some(view) = self.view_showing(&chat) {
+                    let state = self.views.get_mut(&view);
+                    let state = state.expect("a shown view");
+                    state.at_bottom = true;
+                    state.new_marker = None;
+                }
             }
             Event::Verified(snapshot) => {
                 self.adopt(snapshot);
-                self.panel = Panel::None;
+                self.cur_mut().panel = Panel::None;
                 self.action_pending = false;
                 self.say("Displayed identity code verified locally");
             }
@@ -489,7 +634,9 @@ impl AppState {
             }
             Event::Read(snapshot) => {
                 self.adopt(snapshot);
-                self.read_pending = false;
+                self.views
+                    .values_mut()
+                    .for_each(|v| v.read_pending = false);
             }
             Event::Synced(spent) => {
                 if let Some(debug) = self.debug.as_mut() {
@@ -503,7 +650,9 @@ impl AppState {
                     }
                     debug.errors.push_back(message);
                 }
-                self.read_pending = false;
+                self.views
+                    .values_mut()
+                    .for_each(|v| v.read_pending = false);
                 self.fail(message);
             }
             Event::Failed(startup, message) => {
@@ -519,7 +668,9 @@ impl AppState {
                         Phase::Locked { first: !self.path.exists() };
                 }
                 self.action_pending = false;
-                self.read_pending = false;
+                self.views
+                    .values_mut()
+                    .for_each(|v| v.read_pending = false);
                 self.fail(message);
             }
             Event::UnlockFailed(failure) => {
@@ -537,7 +688,7 @@ impl AppState {
     }
 
     fn edit_draft(&mut self, text: Zeroizing<String>) {
-        let Some(id) = self.active.clone() else {
+        let Some(id) = self.cur().active.clone() else {
             return;
         };
         let target = if is_command_text(&text) {
@@ -624,7 +775,7 @@ impl AppState {
 
     fn help(&mut self, name: Option<String>) {
         let Some(name) = name else {
-            self.panel =
+            self.cur_mut().panel =
                 Panel::Help(commands::help_lines_for(self.place()));
             return;
         };
@@ -634,13 +785,13 @@ impl AppState {
             .position(|spec| spec.name == name)
             .map(|index| help_lines().swap_remove(index));
         match line {
-            Some(line) => self.panel = Panel::Help(vec![line]),
+            Some(line) => self.cur_mut().panel = Panel::Help(vec![line]),
             None => self.fail("Unknown command"),
         }
     }
 
     fn move_search(&mut self, forward: bool) {
-        let Some(search) = self.search.as_mut() else {
+        let Some(search) = self.cur_mut().search.as_mut() else {
             return;
         };
         let count = search.hits.len();
@@ -653,20 +804,26 @@ impl AppState {
     /// Changes state and returns the worker commands, with no input or
     /// output, so that a test can check each transition.
     pub fn dispatch(&mut self, action: Action) -> Vec<Command> {
+        self.dispatch_in(ViewId::MAIN, action)
+    }
+
+    fn dispatch_current(&mut self, action: Action) -> Vec<Command> {
         match action {
+            Action::Unselect => self.cur_mut().clear(),
             Action::Help(name) => self.help(name),
             Action::ShowChats => {
-                self.panel = Panel::Chats { filter: String::new() };
+                self.cur_mut().panel =
+                    Panel::Chats { filter: String::new() };
             }
             Action::Open(name) => {
                 self.open_name(&name);
-                self.panel = Panel::None;
+                self.cur_mut().panel = Panel::None;
             }
             Action::SelectChat(id) => {
                 if self.snapshot.chats.iter().any(|chat| chat.id == id) {
                     self.select(id);
                 }
-                self.panel = Panel::None;
+                self.cur_mut().panel = Panel::None;
             }
             Action::Contact => {
                 self.action_pending = true;
@@ -678,7 +835,7 @@ impl AppState {
             }
             Action::ShowVerify(None) => match self.active_chat() {
                 Some(chat) => {
-                    self.panel = Panel::Verify {
+                    self.cur_mut().panel = Panel::Verify {
                         chat: chat.id.clone(),
                         code: chat.verification_code.clone(),
                         member: None,
@@ -693,18 +850,24 @@ impl AppState {
                 self.show_member_verify(Who::Id(id));
             }
             Action::ConfirmVerify => {
-                if let Panel::Verify { chat, code, member } = &self.panel {
+                let command = match &self.cur().panel {
+                    Panel::Verify { chat, code, member } => {
+                        Some(match member {
+                            Some(member) => Command::VerifyMember(
+                                chat.clone(),
+                                member.clone(),
+                                code.clone(),
+                            ),
+                            None => {
+                                Command::Verify(chat.clone(), code.clone())
+                            }
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(command) = command {
                     self.action_pending = true;
-                    return vec![match member {
-                        Some(member) => Command::VerifyMember(
-                            chat.clone(),
-                            member.clone(),
-                            code.clone(),
-                        ),
-                        None => {
-                            Command::Verify(chat.clone(), code.clone())
-                        }
-                    }];
+                    return vec![command];
                 }
             }
             Action::CreateGroup(name) => {
@@ -739,17 +902,17 @@ impl AppState {
             }
             Action::ShowInvites => {
                 if self.active_group().is_some() {
-                    self.panel = Panel::Invites;
+                    self.cur_mut().panel = Panel::Invites;
                 }
             }
             Action::ShowRequests => {
                 if self.active_group().is_some() {
-                    self.panel = Panel::Requests;
+                    self.cur_mut().panel = Panel::Requests;
                 }
             }
             Action::ShowMembers => {
                 if self.active_group().is_some() {
-                    self.panel = Panel::Members;
+                    self.cur_mut().panel = Panel::Members;
                 }
             }
             Action::Revoke(number) => {
@@ -824,18 +987,18 @@ impl AppState {
                 self.action_pending = true;
                 return vec![Command::DeleteMessage(chat, id)];
             }
-            Action::ShowEnroll => self.panel = Panel::Enroll,
+            Action::ShowEnroll => self.cur_mut().panel = Panel::Enroll,
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {
                     self.fail("This server code is for another server");
                     return Vec::new();
                 }
-                self.panel = Panel::None;
+                self.cur_mut().panel = Panel::None;
                 self.action_pending = true;
                 return vec![Command::Enroll(code.enrollment)];
             }
             Action::Enroll(token) => {
-                self.panel = Panel::None;
+                self.cur_mut().panel = Panel::None;
                 self.action_pending = true;
                 return vec![Command::Enroll(token)];
             }
@@ -844,7 +1007,7 @@ impl AppState {
                     Some(Command::Leave(chat.id))
                 });
             }
-            Action::Rename(name) => match self.active.clone() {
+            Action::Rename(name) => match self.cur().active.clone() {
                 Some(id) => {
                     self.action_pending = true;
                     return vec![Command::Rename(id, name)];
@@ -855,11 +1018,11 @@ impl AppState {
                 Some(chat) => {
                     let hits = find(&chat.messages, &query);
                     if hits.is_empty() {
-                        self.search = None;
+                        self.cur_mut().search = None;
                         self.fail("No matches");
                     } else {
                         let current = hits.len() - 1;
-                        self.search =
+                        self.cur_mut().search =
                             Some(Matches { query, hits, current });
                     }
                 }
@@ -868,15 +1031,15 @@ impl AppState {
             Action::SearchNext => self.move_search(true),
             Action::SearchPrevious => self.move_search(false),
             Action::ClosePanel => {
-                if matches!(self.panel, Panel::None) {
-                    self.search = None;
+                if matches!(self.cur().panel, Panel::None) {
+                    self.cur_mut().search = None;
                 }
-                self.panel = Panel::None;
+                self.cur_mut().panel = Panel::None;
             }
-            Action::Status => self.panel = Panel::Status,
+            Action::Status => self.cur_mut().panel = Panel::Status,
             Action::Debug => {
                 if self.debug.is_some() {
-                    self.panel = Panel::Debug;
+                    self.cur_mut().panel = Panel::Debug;
                 } else {
                     self.fail("Start with --debug to use this command");
                 }
@@ -894,9 +1057,12 @@ impl AppState {
             Action::MarkRead => {
                 let chat = self.active_chat();
                 let unread = chat.is_some_and(|chat| chat.unread > 0);
-                if self.at_bottom && unread && !self.read_pending {
-                    if let Some(id) = self.active.clone() {
-                        self.read_pending = true;
+                if self.cur().at_bottom
+                    && unread
+                    && !self.cur().read_pending
+                {
+                    if let Some(id) = self.cur().active.clone() {
+                        self.cur_mut().read_pending = true;
                         return vec![Command::MarkRead(id)];
                     }
                 }

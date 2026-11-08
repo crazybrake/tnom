@@ -63,7 +63,8 @@ impl SearchBar {
             return;
         }
         let state = &self.bridge.read(cx).session.state;
-        let same = state.search.as_ref().is_some_and(|s| s.query == query);
+        let same =
+            state.view().search.as_ref().is_some_and(|s| s.query == query);
         let action = if same {
             Action::SearchPrevious
         } else {
@@ -74,7 +75,7 @@ impl SearchBar {
 
     fn step(&mut self, older: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.bridge.read(cx).session.state.search.is_none() {
+        if self.bridge.read(cx).session.state.view().search.is_none() {
             return;
         }
         let action = if older {
@@ -109,7 +110,7 @@ impl Render for SearchBar {
             return div().into_any_element();
         }
         let state = &self.bridge.read(cx).session.state;
-        let count = match &state.search {
+        let count = match &state.view().search {
             Some(found) => {
                 format!("{} of {}", found.current + 1, found.hits.len())
             }

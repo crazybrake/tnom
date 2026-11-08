@@ -83,7 +83,7 @@ fn errored(state: &AppState) -> bool {
 fn the_first_chat_opens_after_unlock() {
     let state = open(vec![chat("a", "ann"), chat("b", "bob")]);
     assert!(matches!(state.phase, Phase::Open));
-    assert_eq!(state.active.as_deref(), Some("a"));
+    assert_eq!(state.view().active.as_deref(), Some("a"));
 }
 
 #[test]
@@ -254,9 +254,9 @@ fn open_selects_an_exact_name_then_a_unique_prefix() {
     let mut state =
         open(vec![chat("a", "ann"), chat("b", "bob"), chat("c", "bobby")]);
     state.dispatch(Action::Open("bob".into()));
-    assert_eq!(state.active.as_deref(), Some("b"));
+    assert_eq!(state.view().active.as_deref(), Some("b"));
     state.dispatch(Action::Open("BOBB".into()));
-    assert_eq!(state.active.as_deref(), Some("c"));
+    assert_eq!(state.view().active.as_deref(), Some("c"));
 }
 
 #[test]
@@ -264,10 +264,10 @@ fn open_with_an_ambiguous_name_selects_nothing_and_gives_a_notice() {
     let mut state =
         open(vec![chat("a", "ann"), chat("b", "bob"), chat("c", "bob")]);
     state.dispatch(Action::Open("bob".into()));
-    assert_eq!(state.active.as_deref(), Some("a"));
+    assert_eq!(state.view().active.as_deref(), Some("a"));
     assert!(errored(&state));
     state.dispatch(Action::Open("nobody".into()));
-    assert_eq!(state.active.as_deref(), Some("a"));
+    assert_eq!(state.view().active.as_deref(), Some("a"));
     assert!(errored(&state));
 }
 
@@ -310,16 +310,16 @@ fn mark_read_is_sent_only_when_active_at_bottom_with_unread() {
     view.first_unread = Some(0);
     view.messages.push(message("hi", false));
     let mut state = open(vec![view.clone()]);
-    state.at_bottom = false;
+    state.view_mut().at_bottom = false;
     assert!(state.dispatch(Action::MarkRead).is_empty());
-    state.at_bottom = true;
+    state.view_mut().at_bottom = true;
     let commands = state.dispatch(Action::MarkRead);
     assert!(matches!(commands.as_slice(), [Command::MarkRead(_)]));
     assert!(state.dispatch(Action::MarkRead).is_empty());
     state.apply(Event::Read(snapshot(vec![view])));
     assert!(!state.dispatch(Action::MarkRead).is_empty());
     let mut state = open(vec![chat("a", "ann")]);
-    state.at_bottom = true;
+    state.view_mut().at_bottom = true;
     assert!(state.dispatch(Action::MarkRead).is_empty());
 }
 
@@ -331,13 +331,13 @@ fn the_new_marker_stays_after_the_chat_is_read() {
     view.unread = 1;
     view.first_unread = Some(1);
     let mut state = open(vec![view.clone(), chat("b", "bob")]);
-    assert_eq!(state.new_marker, Some(1));
+    assert_eq!(state.view().new_marker, Some(1));
     view.unread = 0;
     view.first_unread = None;
     state.apply(Event::Read(snapshot(vec![view, chat("b", "bob")])));
-    assert_eq!(state.new_marker, Some(1));
+    assert_eq!(state.view().new_marker, Some(1));
     state.dispatch(Action::SelectChat("b".into()));
-    assert_eq!(state.new_marker, None);
+    assert_eq!(state.view().new_marker, None);
 }
 
 #[test]
@@ -348,22 +348,22 @@ fn invitation_panel_keeps_the_code_until_closed() {
         snapshot(vec![chat("a", "ann")]),
     ));
     state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
-    assert!(matches!(&state.panel, Panel::Invitation(code)
+    assert!(matches!(&state.view().panel, Panel::Invitation(code)
         if code.as_str() == "im1:code"));
     state.dispatch(Action::ClosePanel);
-    assert!(matches!(state.panel, Panel::None));
+    assert!(matches!(state.view().panel, Panel::None));
 }
 
 #[test]
 fn unavailable_debug_gives_a_notice_and_keeps_state() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::Debug);
-    assert!(matches!(state.panel, Panel::None));
+    assert!(matches!(state.view().panel, Panel::None));
     assert!(errored(&state));
     let mut state = AppState::new(false, PathBuf::from("/p"), true);
     state.apply(Event::Ready(snapshot(vec![chat("a", "ann")])));
     state.dispatch(Action::Debug);
-    assert!(matches!(state.panel, Panel::Debug));
+    assert!(matches!(state.view().panel, Panel::Debug));
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn rename_refused_by_the_worker_reports_the_failure() {
 fn help_for_one_command_shows_only_that_command() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::Help(Some("verify".into())));
-    let Panel::Help(lines) = &state.panel else {
+    let Panel::Help(lines) = &state.view().panel else {
         panic!("expected help");
     };
     assert_eq!(lines.len(), 1);
@@ -462,14 +462,14 @@ fn search_next_and_previous_wrap_around() {
     view.messages.push(message("x", true));
     let mut state = open(vec![view]);
     state.dispatch(Action::Search("x".into()));
-    let current = |s: &AppState| s.search.as_ref().unwrap().current;
+    let current = |s: &AppState| s.view().search.as_ref().unwrap().current;
     assert_eq!(current(&state), 1);
     state.dispatch(Action::SearchNext);
     assert_eq!(current(&state), 0);
     state.dispatch(Action::SearchPrevious);
     assert_eq!(current(&state), 1);
     state.dispatch(Action::ClosePanel);
-    assert!(state.search.is_none());
+    assert!(state.view().search.is_none());
 }
 
 #[test]
@@ -565,7 +565,7 @@ fn a_chat_from_your_own_join_is_not_new() {
         snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
     ));
     assert!(!state.is_new("b"));
-    assert_eq!(state.active.as_deref(), Some("b"));
+    assert_eq!(state.view().active.as_deref(), Some("b"));
     assert!(notice(&state).contains("accepted"));
 }
 
@@ -574,7 +574,7 @@ fn a_first_chat_opens_and_is_reported() {
     let mut state = open(Vec::new());
     state.notice = None;
     state.apply(Event::Update(snapshot(vec![chat("b", "bob")]), true));
-    assert_eq!(state.active.as_deref(), Some("b"));
+    assert_eq!(state.view().active.as_deref(), Some("b"));
     assert!(notice(&state).contains("bob"));
     assert!(!state.is_new("b"));
 }
@@ -699,11 +699,11 @@ fn a_reader_sees_no_send_suggestion_and_send_is_refused() {
 fn group_panels_open_in_a_group() {
     let mut state = open(vec![group(Role::Owner, Rights::ALL)]);
     state.dispatch(Action::ShowMembers);
-    assert!(matches!(state.panel, Panel::Members));
+    assert!(matches!(state.view().panel, Panel::Members));
     state.dispatch(Action::ShowRequests);
-    assert!(matches!(state.panel, Panel::Requests));
+    assert!(matches!(state.view().panel, Panel::Requests));
     state.dispatch(Action::ShowInvites);
-    assert!(matches!(state.panel, Panel::Invites));
+    assert!(matches!(state.view().panel, Panel::Invites));
     let commands =
         state.dispatch(Action::Link { uses: 3, days: 2, approval: true });
     assert!(matches!(commands.as_slice(), [Command::CreateInvite(_, _)]));
@@ -729,7 +729,7 @@ fn rights_change_from_the_current_admin_rights() {
 fn verify_names_a_member_in_a_group() {
     let mut state = open(vec![group(Role::Member, Rights::SEND)]);
     state.dispatch(Action::ShowVerify(Some("fox-c".into())));
-    let Panel::Verify { code, member, .. } = &state.panel else {
+    let Panel::Verify { code, member, .. } = &state.view().panel else {
         panic!("expected the verify panel");
     };
     assert_eq!(code, "code-fox-cat");
@@ -746,13 +746,13 @@ fn verify_names_a_member_in_a_group() {
 fn a_new_enrollment_secret_goes_to_the_worker() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::ShowEnroll);
-    assert!(matches!(state.panel, Panel::Enroll));
+    assert!(matches!(state.view().panel, Panel::Enroll));
     let commands = state.dispatch(Action::Enroll(Fixed([3; 32])));
     assert!(matches!(
         commands.as_slice(),
         [Command::Enroll(token)] if *token == Fixed([3; 32])
     ));
-    assert!(matches!(state.panel, Panel::None));
+    assert!(matches!(state.view().panel, Panel::None));
 }
 
 #[test]
@@ -916,7 +916,7 @@ fn an_alias_and_a_verify_panel_work_by_id() {
             if *id == bee && alias == "Bea"
     ));
     state.dispatch(Action::ShowVerifyMember(bee.clone()));
-    let Panel::Verify { code, member, .. } = &state.panel else {
+    let Panel::Verify { code, member, .. } = &state.view().panel else {
         panic!("no verify panel");
     };
     assert_eq!(code, "code-bee");

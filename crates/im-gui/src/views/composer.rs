@@ -97,7 +97,7 @@ impl ComposerView {
                     banners(chat).contains(&Banner::ReadOnly)
                 });
                 let notice = error_notice(state);
-                let active = state.active.clone();
+                let active = state.view().active.clone();
                 (state.take_composer_update(), active, read_only, notice)
             });
         if active != self.chat {

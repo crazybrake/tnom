@@ -253,7 +253,7 @@ fn update_position(
         feed.scroll += added;
     }
     feed.count = chat.messages.len();
-    let hit = state.search.as_ref().and_then(|search| {
+    let hit = state.view().search.as_ref().and_then(|search| {
         let found = search.hits.get(search.current)?;
         Some((found.message, found.start, search.current))
     });
@@ -299,8 +299,9 @@ pub(super) fn draw(
         chat,
         width: area.width as usize,
         style,
-        marker: state.new_marker,
+        marker: state.view().new_marker,
         hit: state
+            .view()
             .search
             .as_ref()
             .and_then(|search| search.hits.get(search.current))

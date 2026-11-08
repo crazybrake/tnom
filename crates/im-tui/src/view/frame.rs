@@ -149,7 +149,7 @@ fn status_line(
         spans.push(Span::styled(notice.text.clone(), tone));
         return Line::from(spans);
     }
-    if let Some(search) = &state.search {
+    if let Some(search) = &state.view().search {
         let position = search.current + 1;
         let text = format!(
             "search {position}/{} · Enter next · Esc close",
@@ -181,7 +181,7 @@ fn suggestion_lines(
     ui: &UiState,
     width: u16,
 ) -> Vec<Line<'static>> {
-    if !matches!(state.panel, Panel::None) {
+    if !matches!(state.view().panel, Panel::None) {
         return Vec::new();
     }
     let found = suggestions(ui.composer.text(), state.place());

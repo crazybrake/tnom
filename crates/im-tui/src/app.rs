@@ -75,13 +75,13 @@ impl App {
         KeyContext {
             composer_empty: self.ui.composer.text().is_empty(),
             form: !matches!(state.phase, Phase::Open)
-                || matches!(state.panel, Panel::Enroll),
-            enroll: matches!(state.panel, Panel::Enroll),
-            panel: !matches!(state.panel, Panel::None),
-            picker: matches!(state.panel, Panel::Chats { .. }),
-            invitation: matches!(state.panel, Panel::Invitation(_)),
-            verify: matches!(state.panel, Panel::Verify { .. }),
-            search: state.search.is_some(),
+                || matches!(state.view().panel, Panel::Enroll),
+            enroll: matches!(state.view().panel, Panel::Enroll),
+            panel: !matches!(state.view().panel, Panel::None),
+            picker: matches!(state.view().panel, Panel::Chats { .. }),
+            invitation: matches!(state.view().panel, Panel::Invitation(_)),
+            verify: matches!(state.view().panel, Panel::Verify { .. }),
+            search: state.view().search.is_some(),
             search_prompt: self.saved_draft.is_some(),
             command_text: self.ui.composer.is_command_text(),
             selecting: self.ui.selection.is_some(),
@@ -219,7 +219,7 @@ impl App {
         if is_secret_text(text) {
             return;
         }
-        let active = self.session.state.active.clone();
+        let active = self.session.state.view().active.clone();
         let text = Zeroizing::new(text.to_owned());
         self.ui.histories.entry(active).or_default().push(&text);
     }
@@ -357,7 +357,7 @@ impl App {
                 if composer.up(width) {
                     return;
                 }
-                let active = self.session.state.active.clone();
+                let active = self.session.state.view().active.clone();
                 let history = self.ui.histories.entry(active).or_default();
                 // Past the oldest entry, Up selects messages, also where
                 // a terminal does not send Alt-Up.
@@ -376,7 +376,7 @@ impl App {
                 if composer.down(width) {
                     return;
                 }
-                let active = self.session.state.active.clone();
+                let active = self.session.state.view().active.clone();
                 let history = self.ui.histories.entry(active).or_default();
                 let Some(text) = history.newer() else {
                     return;
@@ -466,7 +466,8 @@ impl App {
     }
 
     fn copy_invitation(&mut self) {
-        let Panel::Invitation(code) = &self.session.state.panel else {
+        let Panel::Invitation(code) = &self.session.state.view().panel
+        else {
             return;
         };
         if copy_with_system_tool(code) {
@@ -501,7 +502,7 @@ impl App {
         if !matches!(state.phase, Phase::Open) {
             return;
         }
-        match state.panel {
+        match state.view().panel {
             Panel::None => {
                 self.ui.composer.insert_paste(text);
                 self.composer_changed();
@@ -587,7 +588,7 @@ impl App {
                     self.ui.form = Some(Wizard::incomplete());
                 }
             }
-            Phase::Open if matches!(state.panel, Panel::Enroll) => {
+            Phase::Open if matches!(state.view().panel, Panel::Enroll) => {
                 let open =
                     self.ui.form.as_ref().is_some_and(Wizard::is_enroll);
                 if !open {
@@ -596,12 +597,12 @@ impl App {
             }
             Phase::Open | Phase::Stopped => self.ui.form = None,
         }
-        if matches!(state.panel, Panel::None) {
+        if matches!(state.view().panel, Panel::None) {
             self.ui.panel_scroll = 0;
             self.ui.picker = Default::default();
         }
-        self.session.state.at_bottom = self.ui.feed.scroll == 0;
-        if matches!(self.session.state.panel, Panel::None) {
+        self.session.state.view_mut().at_bottom = self.ui.feed.scroll == 0;
+        if matches!(self.session.state.view().panel, Panel::None) {
             self.session.perform(Action::MarkRead);
         }
         // A new form for the service steps takes the presets at once.
@@ -799,7 +800,7 @@ mod tests {
         app.ui.composer.set("/open b");
         app.submit_composer();
         let state = &app.session.state;
-        assert_eq!(state.active.as_deref(), Some("b"));
+        assert_eq!(state.view().active.as_deref(), Some("b"));
         assert_eq!(app.ui.composer.text(), "bee");
         assert_eq!(state.draft("a"), "mine");
         assert_eq!(state.draft("b"), "bee");

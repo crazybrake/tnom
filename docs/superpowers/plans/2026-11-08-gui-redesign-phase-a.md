@@ -66,7 +66,7 @@ section "phase A design".
 
 ---
 
-### task 1: per-window view state in im-app
+### Task 1: per-window view state in im-app
 
 **Files:**
 
@@ -153,7 +153,7 @@ section "phase A design".
 - [ ] **Step 6: commit** `refactor: keep the state of one window in
   ViewState`.
 
-### task 2: layout model
+### Task 2: layout model
 
 **Files:**
 
@@ -202,7 +202,7 @@ section "phase A design".
 
 - [ ] **Step 5: commit** `feat: add the layout model of im-gui`.
 
-### task 3: key model
+### Task 3: key model
 
 **Files:**
 
@@ -253,7 +253,7 @@ section "phase A design".
 
 - [ ] **Step 5: commit** `feat: add the key model of im-gui`.
 
-### task 4: chat menu model
+### Task 4: chat menu model
 
 **Files:**
 
@@ -285,7 +285,7 @@ section "phase A design".
 
 - [ ] **Step 5: commit** `feat: add the chat menu model of im-gui`.
 
-### task 5: theme tokens, icons, and avatar colors
+### Task 5: theme tokens, icons, and avatar colors
 
 **Files:**
 
@@ -334,7 +334,7 @@ section "phase A design".
 - [ ] **Step 5: commit** `feat: add theme tokens, icons, and avatar
   colors to im-gui`.
 
-### task 6: feed groups, date separators, and time
+### Task 6: feed groups, date separators, and time
 
 **Files:**
 
@@ -375,7 +375,7 @@ section "phase A design".
 - [ ] **Step 5: commit** `feat: group messages and show days in the
   im-gui feed`.
 
-### task 7: window shell with one or two panels
+### Task 7: window shell with one or two panels
 
 **Files:**
 
@@ -425,7 +425,7 @@ section "phase A design".
 
 - [ ] **Step 5: commit** `feat: show one or two panels in im-gui`.
 
-### task 8: chat header, chat menu, and keyboard control
+### Task 8: chat header, chat menu, and keyboard control
 
 **Files:**
 
@@ -466,7 +466,7 @@ section "phase A design".
 - [ ] **Step 5: commit** `feat: add the chat header, the chat menu, and
   full keyboard control to im-gui`.
 
-### task 9: more windows
+### Task 9: more windows
 
 **Files:**
 
@@ -500,7 +500,7 @@ section "phase A design".
 
 - [ ] **Step 5: commit** `feat: open a chat in its own im-gui window`.
 
-### task 10: documents and full check
+### Task 10: documents and full check
 
 **Files:**
 

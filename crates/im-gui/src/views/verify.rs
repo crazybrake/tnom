@@ -49,7 +49,7 @@ impl Render for VerifySheet {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = &self.bridge.read(cx).session.state;
-        let Panel::Verify { chat, code, .. } = &state.panel else {
+        let Panel::Verify { chat, code, .. } = &state.view().panel else {
             return nothing().into_any_element();
         };
         let chat = state.snapshot.chats.iter().find(|c| c.id == *chat);

@@ -136,7 +136,7 @@ impl NewChat {
     // The QR code is made once for each new invitation.
     fn sync_qr(&mut self, cx: &App) {
         let state = &self.bridge.read(cx).session.state;
-        let Panel::Invitation(code) = &state.panel else {
+        let Panel::Invitation(code) = &state.view().panel else {
             self.qr = None;
             return;
         };

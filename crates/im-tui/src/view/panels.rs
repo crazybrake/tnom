@@ -44,7 +44,7 @@ pub fn verify_ready(
     width: u16,
     height: u16,
 ) -> bool {
-    let Panel::Verify { code, .. } = &state.panel else {
+    let Panel::Verify { code, .. } = &state.view().panel else {
         return false;
     };
     let inner = panel_width(width).saturating_sub(4) as usize;
@@ -299,7 +299,9 @@ fn draw_group_panel(
     };
     let room = panel_width(area.width).saturating_sub(4) as usize;
     let row = |text: String| plain(fit(&text, room));
-    let (title, mut lines): (&str, Vec<Line<'static>>) = match state.panel
+    let (title, mut lines): (&str, Vec<Line<'static>>) = match state
+        .view()
+        .panel
     {
         Panel::Members => (
             "Members",
@@ -426,7 +428,7 @@ pub(super) fn draw(
     ui: &mut UiState,
 ) {
     let style = ui.style;
-    match &state.panel {
+    match &state.view().panel {
         Panel::None => {}
         Panel::Help(rows) => {
             let room = panel_width(area.width).saturating_sub(4) as usize;

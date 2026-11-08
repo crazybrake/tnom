@@ -71,13 +71,13 @@ impl Sidebar {
     fn refresh(&mut self, filter_changed: bool, cx: &mut Context<Self>) {
         let filter = self.search.read(cx).value();
         let state = &self.bridge.read(cx).session.state;
-        let seen = (state.generation(), state.active.clone());
+        let seen = (state.generation(), state.view().active.clone());
         if !filter_changed && self.seen.as_ref() == Some(&seen) {
             return;
         }
         self.seen = Some(seen);
         let rows = chat_rows(state, &filter);
-        self.active = state.active.clone();
+        self.active = state.view().active.clone();
         if rows.len() != self.sizes.len() {
             let row = size(px(1.), px(ROW_HEIGHT));
             self.sizes = Rc::new(vec![row; rows.len()]);

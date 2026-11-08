@@ -178,7 +178,7 @@ pub fn status_sheet(
     cx: &App,
 ) -> Option<AnyElement> {
     let state = &bridge.read(cx).session.state;
-    if !matches!(state.panel, Panel::Status) {
+    if !matches!(state.view().panel, Panel::Status) {
         return None;
     }
     let muted = cx.theme().muted_foreground;

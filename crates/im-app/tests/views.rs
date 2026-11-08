@@ -1,0 +1,203 @@
+//! The state of more windows: each window has its own `ViewState`.
+use im_app::action::Action;
+use im_app::state::{AppState, Panel};
+use im_app::view::ViewId;
+use im_app::worker::{Command, Event};
+use im_core::client::{
+    ChatView, Delivery, MessageView, Setup, Snapshot, Verification,
+};
+use im_core::group::Rights;
+use std::path::PathBuf;
+use zeroize::Zeroizing;
+
+fn chat(id: &str, label: &str) -> ChatView {
+    ChatView {
+        id: id.into(),
+        label: label.into(),
+        setup: Setup::Ready,
+        verification: Verification::Verified,
+        verification_code: format!("code-{id}"),
+        messages: Vec::new(),
+        draft: String::new(),
+        problem: None,
+        unread: 0,
+        first_unread: None,
+        kind: im_core::group::GroupKind::Direct,
+        members: Vec::new(),
+        title: String::new(),
+        role: None,
+        requests: Vec::new(),
+        invites: Vec::new(),
+        rights: Rights(0),
+        admin_rights: Rights(0),
+        history_differs: false,
+        own_name: None,
+    }
+}
+
+fn with_text(id: &str, text: &str) -> ChatView {
+    let mut chat = chat(id, id);
+    chat.messages.push(MessageView {
+        id: text.into(),
+        outgoing: false,
+        text: text.into(),
+        timestamp: 1000,
+        delivery: Delivery::PeerReceived,
+        sender: None,
+        sender_own_name: None,
+        sender_clash: false,
+        deleted: false,
+        can_delete: false,
+    });
+    chat
+}
+
+fn unread(id: &str) -> ChatView {
+    let mut chat = chat(id, id);
+    chat.unread = 2;
+    chat
+}
+
+fn snapshot(chats: Vec<ChatView>) -> Snapshot {
+    Snapshot {
+        chats,
+        own_label: "id 00000000".into(),
+        server: "127.0.0.1:7443".into(),
+    }
+}
+
+fn open(chats: Vec<ChatView>) -> AppState {
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    state.apply(Event::Ready(snapshot(chats)));
+    state
+}
+
+fn active(state: &AppState, id: ViewId) -> Option<String> {
+    state.view_of(id).and_then(|view| view.active.clone())
+}
+
+#[test]
+fn two_views_have_separate_search() {
+    let mut state = open(vec![with_text("a", "x"), with_text("b", "x")]);
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("b".into()));
+    state.dispatch_in(second, Action::Search("x".into()));
+    assert!(state.view_of(second).unwrap().search.is_some());
+    assert!(state.view_of(ViewId::MAIN).unwrap().search.is_none());
+}
+
+#[test]
+fn a_chat_shows_in_one_view() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("a".into()));
+    assert_eq!(active(&state, ViewId::MAIN), None);
+    assert_eq!(active(&state, second).as_deref(), Some("a"));
+    assert_eq!(state.view_showing(&"a".to_owned()), Some(second));
+}
+
+#[test]
+fn a_view_without_auto_select_stays_empty() {
+    let mut state = open(Vec::new());
+    let second = state.add_view(false);
+    state.apply(Event::Update(
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+        true,
+    ));
+    assert_eq!(active(&state, second), None);
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+}
+
+#[test]
+fn set_auto_select_off_keeps_the_main_view_empty() {
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    state.set_auto_select(ViewId::MAIN, false);
+    state.apply(Event::Ready(snapshot(vec![chat("a", "ann")])));
+    assert_eq!(active(&state, ViewId::MAIN), None);
+}
+
+#[test]
+fn unselect_leaves_the_view_without_a_chat() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.set_auto_select(ViewId::MAIN, false);
+    state.dispatch(Action::Unselect);
+    assert_eq!(active(&state, ViewId::MAIN), None);
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
+    assert_eq!(active(&state, ViewId::MAIN), None);
+}
+
+#[test]
+fn mark_read_uses_the_view() {
+    let mut state = open(vec![unread("a"), unread("b")]);
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("b".into()));
+    state.view_mut_of(second).unwrap().at_bottom = false;
+    assert!(state.dispatch_in(second, Action::MarkRead).is_empty());
+    let commands = state.dispatch_in(ViewId::MAIN, Action::MarkRead);
+    assert!(matches!(commands.as_slice(),
+        [Command::MarkRead(id)] if id == "a"));
+}
+
+#[test]
+fn a_gone_chat_leaves_each_view() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("b".into()));
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
+    assert_eq!(active(&state, second), None);
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+}
+
+#[test]
+fn an_event_panel_goes_to_the_sender_view() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::Contact);
+    state.apply(Event::Invitation(
+        Zeroizing::new("im1:code".to_owned()),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    let panel = &state.view_of(second).unwrap().panel;
+    assert!(matches!(panel, Panel::Invitation(_)));
+    let main = &state.view_of(ViewId::MAIN).unwrap().panel;
+    assert!(matches!(main, Panel::None));
+}
+
+#[test]
+fn sent_moves_the_view_of_the_chat_to_the_bottom() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("b".into()));
+    state.dispatch_in(
+        second,
+        Action::Send(Zeroizing::new("hello".to_owned())),
+    );
+    state.view_mut_of(second).unwrap().at_bottom = false;
+    state.view_mut_of(ViewId::MAIN).unwrap().at_bottom = false;
+    state.take_composer_update_of(ViewId::MAIN);
+    state.apply(Event::Sent(
+        "b".into(),
+        Zeroizing::new("hello".to_owned()),
+        snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
+    ));
+    assert!(state.view_of(second).unwrap().at_bottom);
+    assert!(!state.view_of(ViewId::MAIN).unwrap().at_bottom);
+    let update = state.take_composer_update_of(second);
+    assert_eq!(update.as_deref().map(String::as_str), Some(""));
+    assert!(state.take_composer_update_of(ViewId::MAIN).is_none());
+}
+
+#[test]
+fn removing_a_view_frees_its_chat() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    let second = state.add_view(false);
+    state.dispatch_in(second, Action::SelectChat("b".into()));
+    state.remove_view(second);
+    assert!(state.view_of(second).is_none());
+    assert_eq!(state.view_showing(&"b".to_owned()), None);
+    state.remove_view(ViewId::MAIN);
+    assert!(state.view_of(ViewId::MAIN).is_some());
+}

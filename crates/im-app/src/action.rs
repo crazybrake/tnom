@@ -12,6 +12,8 @@ pub enum Action {
     ShowChats,
     Open(String),
     SelectChat(ChatId),
+    /// The view shows no chat, as the GUI chat list does.
+    Unselect,
     Contact,
     Join(Zeroizing<String>),
     /// In a group, the value names a member.

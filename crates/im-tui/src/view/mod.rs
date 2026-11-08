@@ -154,7 +154,7 @@ pub fn draw(frame: &mut Frame, state: &AppState, ui: &mut UiState) {
         Phase::Open => {
             frame::draw_main(frame, area, state, ui);
             panels::draw(frame, area, state, ui);
-            if matches!(state.panel, im_app::state::Panel::Enroll) {
+            if matches!(state.view().panel, im_app::state::Panel::Enroll) {
                 forms::draw(frame, area, state, ui);
             }
         }

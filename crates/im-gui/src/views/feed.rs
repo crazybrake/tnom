@@ -94,8 +94,11 @@ impl Feed {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_hit(cx);
         let state = &self.bridge.read(cx).session.state;
-        let seen =
-            (state.generation(), state.new_marker, state.active.clone());
+        let seen = (
+            state.generation(),
+            state.view().new_marker,
+            state.view().active.clone(),
+        );
         if self.seen.as_ref() == Some(&seen) {
             return;
         }
@@ -107,7 +110,7 @@ impl Feed {
             return;
         };
         let id = chat.id.clone();
-        let rows = feed_rows_at(chat, state.new_marker);
+        let rows = feed_rows_at(chat, state.view().new_marker);
         self.banners = banners(chat);
         self.empty = if chat.setup == Setup::Pending {
             "Waiting for the other person. An invitation works once."
@@ -157,7 +160,7 @@ impl Feed {
     // A new current search hit scrolls the list to its message.
     fn follow_hit(&mut self, cx: &mut Context<Self>) {
         let state = &self.bridge.read(cx).session.state;
-        let Some(found) = &state.search else {
+        let Some(found) = &state.view().search else {
             self.hit = None;
             return;
         };
@@ -191,7 +194,7 @@ impl Feed {
     fn marks(&self, cx: &App) -> Marks {
         let state = &self.bridge.read(cx).session.state;
         let (Some(found), Some(chat)) =
-            (&state.search, state.active_chat())
+            (&state.view().search, state.active_chat())
         else {
             return Marks::default();
         };
@@ -335,7 +338,7 @@ impl Feed {
         };
         let bottom = !place.scroller.read(cx).is_scrolled_up();
         self.bridge.update(cx, |bridge, _| {
-            bridge.session.state.at_bottom = bottom;
+            bridge.session.state.view_mut().at_bottom = bottom;
         });
         if bottom && window.is_window_active() {
             perform_quiet(&self.bridge, Action::MarkRead, cx);

@@ -114,7 +114,7 @@ when the width changes:
   with that chat selected.
 - wide to narrow: the open chat shows; with no open chat the list shows.
 - the draft, the scroll place, and the search stay. they live in
-  `ChatView`, not in a view.
+  `ViewState`, not in a view.
 
 the info panel (members, invitations, roles):
 
@@ -230,17 +230,17 @@ Delete Chat...          (red)
 `model/chat_menu.rs` maps the chat state, the role, and the rights to the
 items. it extends `model/menu.rs`. tests cover each role.
 
-### ChatView in im-app
+### ViewState in im-app
 
 `AppState` in `crates/im-app/src/state.rs` has one open chat for the
 whole app. phase A moves the state of one window to a new type
-`ChatView`:
+`ViewState` (`im_core::client::ChatView` is another type):
 
 - `active`, `search`, `at_bottom`, `new_marker`;
 - the message selection in phase C.
 
 `AppState` keeps the shared state: the snapshot, the drafts per chat, the
-profile, the worker, the notice, and `views: BTreeMap<ViewId, ChatView>`.
+profile, the worker, the notice, and `views: BTreeMap<ViewId, ViewState>`.
 commands that need the open chat (send, search, message deletion,
 `/invite`, and others) take a `ViewId`. the terminal client has one view
 `ViewId::MAIN`. its behavior and its checks do not change.
@@ -289,7 +289,7 @@ phase A also adds to the feed:
 
 ### testing
 
-- `im-app`: two `ChatView` values with separate search and read marks,
+- `im-app`: two `ViewState` values with separate search and read marks,
   the move of a chat to another view, and the deletion of a chat that a
   view shows.
 - `im-gui`: the models `layout`, `keys`, and `chat_menu`, and the rule of

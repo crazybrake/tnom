@@ -144,6 +144,10 @@ impl Shell {
             alt: stroke.modifiers.alt,
             command: stroke.modifiers.platform,
         };
+        // the unlock screen has its own fields and keys.
+        if self.covered(cx) {
+            return;
+        }
         let Some(key) = key_of(&stroke.key, mods) else {
             return;
         };

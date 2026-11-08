@@ -983,4 +983,21 @@ mod tests {
         keys(cx, "escape down enter");
         assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
     }
+
+    #[gpui::test]
+    fn keys_do_nothing_while_the_session_is_covered(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(500.), px(700.)));
+        cx.run_until_parked();
+        bridge.update(cx, |b, _| {
+            b.session.state.phase =
+                im_app::state::Phase::Locked { first: false };
+        });
+        keys(cx, "escape");
+        assert_eq!(screen.read_with(cx, |s, _| s.narrow), Narrow::Chat);
+    }
 }

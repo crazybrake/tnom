@@ -541,7 +541,9 @@ impl Shell {
                     .flex_col()
                     .bg(background)
                     .child(bar)
-                    .child(div().flex_1().child(self.info.clone())),
+                    .child(
+                        div().flex_1().min_h_0().child(self.info.clone()),
+                    ),
             );
         }
         column

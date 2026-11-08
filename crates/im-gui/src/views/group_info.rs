@@ -381,16 +381,25 @@ impl InfoPanel {
                         .flex()
                         .items_center()
                         .gap(t.space[1])
-                        .child(div().flex_1().text_sm().child(text))
                         .child(
-                            Button::new(("revoke", index))
-                                .ghost()
-                                .label("Revoke")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.revoke_row(index, cx)
-                                    },
-                                )),
+                            div().flex_1().min_w_0().text_sm().child(text),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .debug_selector(move || {
+                                    format!("revoke-{index}")
+                                })
+                                .child(
+                                    Button::new(("revoke", index))
+                                        .ghost()
+                                        .label("Revoke")
+                                        .on_click(cx.listener(
+                                            move |this, _, _, cx| {
+                                                this.revoke_row(index, cx)
+                                            },
+                                        )),
+                                ),
                         ),
                 );
             }
@@ -405,7 +414,13 @@ impl InfoPanel {
                         .flex()
                         .items_center()
                         .gap(t.space[1])
-                        .child(div().flex_1().truncate().child(name))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(name),
+                        )
                         .child(
                             Button::new(("approve", index))
                                 .primary()
@@ -611,9 +626,19 @@ impl InfoPanel {
                         .min_w_0()
                         .flex()
                         .gap_1()
-                        .child(div().truncate().child(row.title.clone()))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(t.text_body)
+                                .child(row.title.clone()),
+                        )
                         .when_some(row.hint.clone(), |line, hint| {
-                            line.child(div().text_color(muted).child(hint))
+                            line.child(
+                                div()
+                                    .text_size(t.text_body)
+                                    .text_color(muted)
+                                    .child(hint),
+                            )
                         }),
                 )
                 .child(
@@ -662,6 +687,7 @@ impl InfoPanel {
                 div()
                     .text_sm()
                     .text_color(muted)
+                    .debug_selector(|| "members-title".into())
                     .child(format!("Members ({count})")),
             )
             .child(list);
@@ -1162,5 +1188,34 @@ mod tests {
         let (info, bridge, cx) = info(cx);
         choose(&info, id(2), MemberAction::RemoveAlias, cx);
         assert_eq!(performed(&bridge, cx), ["AliasOf "]);
+    }
+
+    #[gpui::test]
+    fn the_revoke_button_fits_a_narrow_panel(cx: &mut TestAppContext) {
+        let (_info, _bridge, cx) = with_lists(cx);
+        let button = cx.debug_bounds("revoke-0").expect("revoke button");
+        assert!(button.right() <= gpui::px(320.), "{button:?}");
+    }
+
+    #[gpui::test]
+    fn the_info_panel_scrolls(cx: &mut TestAppContext) {
+        let (_info, _bridge, cx) = with_lists(cx);
+        cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(300.)));
+        cx.run_until_parked();
+        let before =
+            cx.debug_bounds("members-title").expect("title").top();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(100.), gpui::px(150.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                gpui::px(0.),
+                gpui::px(-200.),
+            )),
+            modifiers: Default::default(),
+            touch_phase: Default::default(),
+            source: Default::default(),
+        });
+        cx.run_until_parked();
+        let after = cx.debug_bounds("members-title").expect("title").top();
+        assert!(after < before, "before {before:?}, after {after:?}");
     }
 }

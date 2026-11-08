@@ -31,7 +31,11 @@ fn row(member: &MemberView) -> MemberRow {
     MemberRow {
         id: member.id.clone(),
         title: clean_text(title),
-        hint: member_hint(member.own_name.as_deref(), member.name_clash),
+        hint: if member.own {
+            Some("(you)".to_owned())
+        } else {
+            member_hint(member.own_name.as_deref(), member.name_clash)
+        },
         role: member.role,
         verified: member.verified,
         own: member.own,
@@ -264,5 +268,12 @@ mod tests {
             [Verify, SetAlias, RemoveAlias]
         );
         assert_eq!(RemoveAlias.label(), "Remove Alias");
+    }
+
+    #[test]
+    fn the_own_member_is_marked() {
+        let chat = team(super::Role::Owner, Rights::ALL);
+        let rows = member_rows(&chat);
+        assert_eq!(rows[0].hint.as_deref(), Some("(you)"));
     }
 }

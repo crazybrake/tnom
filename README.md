@@ -265,6 +265,13 @@ Left or Esc goes back to the list. with no open chat, the list fills the
 window. drag the list border to change its width, from 240 to 420 pt. the
 info panel is a column from 1000 pt, else it covers the feed.
 
+the info panel of a group lists the members with alias, own name, role,
+and verified mark; a right click, Enter, or Shift-F10 on a member opens
+its menu: Verify, Set Alias, Remove Alias, a role, and Remove. by the
+own rights it also has a one-time code and a link form, the invitations
+with Revoke, the join requests with Approve and Reject, the group title,
+the rights of the admin role (owner), and Leave.
+
 the chat header has the search button and `⋯`, the chat menu. the same
 menu opens with a right click on a chat in the list and with Shift-F10.
 "Open in New Window" moves the chat to a window of its own. a chat shows

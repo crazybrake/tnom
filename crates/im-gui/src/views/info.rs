@@ -193,9 +193,12 @@ impl Render for InfoPanel {
         let label = |text: &'static str| {
             div().text_sm().text_color(muted).child(text)
         };
+        // the panel takes the height of its content; the scroll area
+        // around it has the height of the window.
         let mut panel = div()
             .relative()
-            .size_full()
+            .w_full()
+            .min_h_full()
             .p_4()
             .flex()
             .flex_col()

@@ -240,6 +240,18 @@ the server side or leave it: its window closes and the main window shows
 - result:
 - screenshot:
 
+## 29. group info by role
+
+open the info of one group as an owner, an admin, and a reader. the
+owner sees members, invite, invitations, requests, title, admin rights,
+and Leave; the admin sees what the admin rights allow; the reader sees
+members, my name, and Leave. make a member admin, set and remove an
+alias, approve a request, and leave with an owner: the hint asks to give
+the owner role first.
+
+- result:
+- screenshot:
+
 ## links and references
 
 - `docs/superpowers/specs/2026-11-07-gui-macos-design.md`

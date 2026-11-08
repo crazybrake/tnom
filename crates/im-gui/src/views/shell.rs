@@ -1376,32 +1376,63 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_row_of_an_open_chat_menu_is_marked(cx: &mut TestAppContext) {
+    fn a_right_click_only_opens_the_menu_at_the_row(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        let before =
+            screen.read_with(cx, |s, cx| s.sidebar.read(cx).cursor);
+        let row = cx.debug_bounds("chat-row-1").expect("row 1");
+        let at = row.center();
+        cx.simulate_mouse_down(
+            at,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            at,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let (chat, menu_at, cursor, ring) =
+            screen.read_with(cx, |s, cx| {
+                let list = s.sidebar.read(cx);
+                (
+                    s.menu_chat.clone(),
+                    s.menu.as_ref().map(|m| m.1),
+                    list.cursor,
+                    list.keyboard,
+                )
+            });
+        assert_eq!(chat.as_deref(), Some("b"));
+        let menu_at = menu_at.expect("the menu is open");
+        assert!(row.contains(&menu_at), "the menu starts in the row");
+        assert_eq!(cursor, before, "the cursor stays");
+        assert!(!ring, "no ring");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    fn the_list_ring_shows_only_after_a_key(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = bridge(cx, &dir, true);
         let (screen, cx) = main_shell(bridge, cx);
         cx.simulate_resize(gpui::size(px(1000.), px(700.)));
         cx.run_until_parked();
-        let row = cx.debug_bounds("chat-row-1").expect("row 1").center();
-        cx.simulate_mouse_down(
-            row,
-            gpui::MouseButton::Right,
-            Default::default(),
-        );
-        cx.simulate_mouse_up(
-            row,
-            gpui::MouseButton::Right,
-            Default::default(),
-        );
-        cx.run_until_parked();
-        let marked = |cx: &mut gpui::VisualTestContext| {
-            screen.read_with(cx, |s, cx| {
-                s.sidebar.read(cx).menu_chat.clone()
-            })
+        let ring = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| s.sidebar.read(cx).keyboard)
         };
-        assert_eq!(marked(cx).as_deref(), Some("b"));
-        keys(cx, "escape");
-        assert_eq!(marked(cx), None);
+        let row = cx.debug_bounds("chat-row-1").expect("row 1").center();
+        cx.simulate_click(row, Default::default());
+        cx.run_until_parked();
+        assert!(!ring(cx), "a click shows no ring");
+        keys(cx, "escape down");
+        assert!(ring(cx), "a key shows the ring");
     }
 
     #[gpui::test]

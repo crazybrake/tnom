@@ -56,8 +56,9 @@ pub struct Sidebar {
     pub(crate) focus: FocusHandle,
     /// The row of the keyboard cursor.
     pub(crate) cursor: Option<usize>,
-    /// The chat whose menu is open: its row has a ring meanwhile.
-    pub(crate) menu_chat: Option<ChatId>,
+    /// True after a key moved the cursor; a mouse press clears it. The
+    /// ring shows only for keyboard use.
+    pub(crate) keyboard: bool,
     list_focused: bool,
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -98,7 +99,7 @@ impl Sidebar {
             search,
             focus: cx.focus_handle(),
             cursor: None,
-            menu_chat: None,
+            keyboard: false,
             list_focused: false,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
@@ -181,16 +182,8 @@ impl Sidebar {
             (Cursor::Last, _) => count - 1,
         };
         self.cursor = Some(next);
+        self.keyboard = true;
         self.scroll.scroll_to_item(next, ScrollStrategy::Center);
-        cx.notify();
-    }
-
-    pub(crate) fn mark_menu(
-        &mut self,
-        chat: Option<ChatId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.menu_chat = chat;
         cx.notify();
     }
 
@@ -236,11 +229,16 @@ impl Sidebar {
         let row = &self.rows[index];
         let theme = cx.theme();
         let active = self.active.as_ref() == Some(&row.id);
-        let background =
-            if active { theme.list_active } else { theme.sidebar };
-        let cursor = (self.list_focused && self.cursor == Some(index))
-            || self.menu_chat.as_ref() == Some(&row.id);
-        let hover = theme.list_hover;
+        let (selected, on_selected) = theme::selected(cx);
+        let background = if active { selected } else { theme.sidebar };
+        let cursor = self.list_focused
+            && self.keyboard
+            && self.cursor == Some(index);
+        let muted = if active {
+            on_selected.opacity(0.8)
+        } else {
+            theme::muted_text(cx)
+        };
         let mark = match row.mark {
             RowMark::None => None,
             RowMark::Unverified => Some(("!", theme.warning)),
@@ -265,8 +263,12 @@ impl Sidebar {
                     .px_2()
                     .rounded_full()
                     .text_xs()
-                    .bg(theme.primary)
-                    .text_color(theme.primary_foreground)
+                    .bg(if active { on_selected } else { theme.primary })
+                    .text_color(if active {
+                        selected
+                    } else {
+                        theme.primary_foreground
+                    })
                     .child(row.unread.to_string()),
             );
         }
@@ -284,7 +286,7 @@ impl Sidebar {
                 div()
                     .text_size(t.text_body)
                     .truncate()
-                    .text_color(theme::muted_text(cx))
+                    .text_color(muted)
                     .child(row.preview.clone()),
             );
         div()
@@ -300,7 +302,7 @@ impl Sidebar {
             .items_center()
             .gap(t.space[2])
             .bg(background)
-            .hover(move |style| style.bg(hover))
+            .when(active, |row| row.text_color(on_selected))
             .child(theme::avatar(
                 &row.title,
                 row.id.as_bytes(),
@@ -314,9 +316,9 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    // the press takes the focus: the ring goes to the
-                    // pressed row now, not to the old chat until release.
+                    // a mouse user sees the selection, not a ring.
                     this.cursor = Some(index);
+                    this.keyboard = false;
                     cx.notify();
                 }),
             )

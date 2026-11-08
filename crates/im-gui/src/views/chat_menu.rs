@@ -84,8 +84,6 @@ impl Shell {
         );
         menu.focus_handle(cx).focus(window, cx);
         self.menu = Some((menu, position, anchor));
-        self.sidebar
-            .update(cx, |list, cx| list.mark_menu(Some(chat.clone()), cx));
         self.menu_chat = Some(chat);
         cx.notify();
     }
@@ -93,7 +91,6 @@ impl Shell {
     pub(crate) fn close_chat_menu(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.menu_chat = None;
-        self.sidebar.update(cx, |list, cx| list.mark_menu(None, cx));
         cx.notify();
     }
 

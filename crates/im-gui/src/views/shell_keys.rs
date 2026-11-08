@@ -105,7 +105,12 @@ impl Shell {
         let state = &self.bridge().read(cx).session.state;
         let panel = !matches!(state.view_in(self.view).panel, Panel::None);
         let feed = self.feed.read(cx);
-        if feed.has_dialog() || self.new_chat.read(cx).is_open() || panel {
+        let info = self.info.read(cx).has_dialog();
+        if feed.has_dialog()
+            || self.new_chat.read(cx).is_open()
+            || panel
+            || info
+        {
             layers.push(Layer::Dialog);
         }
         if self.menu.is_some() || feed.has_menu() {
@@ -151,6 +156,12 @@ impl Shell {
         let Some(key) = key_of(&stroke.key, mods) else {
             return;
         };
+        // the member list of the info panel keeps its own keys; Tab and
+        // Esc still work here.
+        let members = self.info.read(cx).group.focus.is_focused(window);
+        if members && !matches!(key, Key::Tab | Key::ShiftTab | Key::Esc) {
+            return;
+        }
         let (zone, field) = self.zone(window, cx);
         if field && zone == Zone::List && !list_field_key(key) {
             return;
@@ -296,7 +307,9 @@ impl Shell {
                 }
             }
             Layer::Dialog => {
-                if self.feed.read(cx).has_dialog() {
+                if self.info.read(cx).has_dialog() {
+                    self.info.update(cx, |info, cx| info.close_dialog(cx));
+                } else if self.feed.read(cx).has_dialog() {
                     self.feed.update(cx, |feed, cx| {
                         feed.confirm_delete(false, cx)
                     });

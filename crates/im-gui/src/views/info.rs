@@ -1,10 +1,12 @@
 //! The Info panel of the open chat: the local chat name and the
 //! verification state. Also the Status sheet of the profile.
+use super::group_info::GroupUi;
 use super::{buttons, layer, perform_in, sheet};
 use crate::bridge::Bridge;
 use gpui::{
-    div, px, AnyElement, App, AppContext, Context, Entity, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window,
+    div, px, AnyElement, App, AppContext, Context, Entity,
+    InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -23,6 +25,9 @@ pub struct InfoPanel {
     pub(crate) name: Entity<InputState>,
     /// The own name in a group, which the other members see.
     pub(crate) own: Entity<InputState>,
+    /// The alias field of the alias sheet of a member.
+    pub(crate) alias: Entity<InputState>,
+    pub(crate) group: GroupUi,
     /// The chat whose label is in the name field.
     chat: Option<ChatId>,
     _subscriptions: Vec<Subscription>,
@@ -40,7 +45,14 @@ impl InfoPanel {
         });
         let own = cx
             .new(|cx| InputState::new(window, cx).placeholder("No name"));
+        let alias =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Alias"));
         let subscriptions = vec![
+            cx.subscribe(&alias, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.submit_alias(cx)
+                }
+            }),
             cx.subscribe(&own, |this, _, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.set_own_name(cx)
@@ -61,9 +73,23 @@ impl InfoPanel {
             open: false,
             name,
             own,
+            alias,
+            group: GroupUi::new(cx.focus_handle()),
             chat: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(crate) fn bridge(&self) -> &Entity<Bridge> {
+        &self.bridge
+    }
+
+    pub(crate) fn view(&self) -> ViewId {
+        self.view
+    }
+
+    pub(crate) fn keep(&mut self, subscription: Subscription) {
+        self._subscriptions.push(subscription);
     }
 
     pub(crate) fn toggle(
@@ -125,7 +151,7 @@ fn verification(state: Verification) -> &'static str {
 impl Render for InfoPanel {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = self.view;
@@ -142,6 +168,7 @@ impl Render for InfoPanel {
             div().text_sm().text_color(muted).child(text)
         };
         let mut panel = div()
+            .relative()
             .size_full()
             .p_4()
             .flex()
@@ -177,6 +204,7 @@ impl Render for InfoPanel {
                         }),
                     ),
                 ));
+            panel = self.group_part(panel, window, cx);
         }
         if direct {
             let bridge = self.bridge.clone();
@@ -200,7 +228,12 @@ impl Render for InfoPanel {
                     ),
             );
         }
-        panel.into_any_element()
+        div()
+            .id("info")
+            .size_full()
+            .overflow_y_scroll()
+            .child(panel)
+            .into_any_element()
     }
 }
 

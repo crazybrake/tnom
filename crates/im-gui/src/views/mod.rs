@@ -3,6 +3,7 @@
 mod chat_menu;
 mod composer;
 mod feed;
+mod group_info;
 mod header;
 mod info;
 mod new_chat;
@@ -145,6 +146,25 @@ fn action_name(action: &Action) -> String {
         Action::ClosePanel => "ClosePanel".into(),
         Action::Status => "Status".into(),
         Action::DeleteMessage(id) => format!("DeleteMessage {id}"),
+        Action::ShowVerifyMember(_) => "ShowVerifyMember".into(),
+        Action::SetRoleOf(_, role) => format!(
+            "SetRoleOf {}",
+            crate::model::members::role_label(*role)
+        ),
+        Action::RemoveMember(_) => "RemoveMember".into(),
+        Action::AliasOf(_, alias) => {
+            format!("AliasOf {}", alias.as_deref().unwrap_or(""))
+        }
+        Action::Invite => "Invite".into(),
+        Action::Link { uses, days, approval } => {
+            format!("Link {uses} {days} {approval}")
+        }
+        Action::Revoke(n) => format!("Revoke {n}"),
+        Action::Approve(n) => format!("Approve {n}"),
+        Action::Reject(n) => format!("Reject {n}"),
+        Action::Title(title) => format!("Title {title}"),
+        Action::Rights(changes) => format!("Rights {changes:?}"),
+        Action::Leave => "Leave".into(),
         Action::SetName(name) => {
             format!("SetName {}", name.as_deref().unwrap_or(""))
         }

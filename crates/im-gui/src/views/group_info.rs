@@ -1,0 +1,634 @@
+//! The group part of the info panel: members and their menu, then the
+//! sections that the own rights allow. The rules are in
+//! `model::members`; this file draws them and performs the actions.
+use super::info::InfoPanel;
+use super::theme;
+use super::{buttons, layer, perform_in, popup, sheet, MenuEntry};
+use crate::model::members::{
+    member_menu, member_rows, role_label, MemberAction, MemberRow,
+};
+use gpui::{
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
+    AnyElement, Bounds, Context, DismissEvent, Div, Entity, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, Styled, Window,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::Input;
+use gpui_component::menu::PopupMenu;
+use gpui_component::ActiveTheme;
+use im_app::action::Action;
+use im_core::client::ChatView;
+use im_core::group::MemberId;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The state of the group part of one info panel.
+pub(crate) struct GroupUi {
+    menu: Option<(MemberId, Entity<PopupMenu>, Point<Pixels>)>,
+    pub(crate) cursor: Option<usize>,
+    alias_for: Option<MemberId>,
+    remove: Option<MemberId>,
+    pub(crate) focus: FocusHandle,
+    /// The member row at the cursor writes its place here at each frame.
+    cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl GroupUi {
+    pub(crate) fn new(focus: FocusHandle) -> Self {
+        Self {
+            menu: None,
+            cursor: None,
+            alias_for: None,
+            remove: None,
+            focus,
+            cursor_bounds: Rc::default(),
+        }
+    }
+}
+
+impl InfoPanel {
+    fn group_chat<'a>(&self, cx: &'a gpui::App) -> Option<&'a ChatView> {
+        let state = &self.bridge().read(cx).session.state;
+        state.active_chat_of(self.view())
+    }
+
+    fn rows(&self, cx: &gpui::App) -> Vec<MemberRow> {
+        self.group_chat(cx).map(member_rows).unwrap_or_default()
+    }
+
+    fn knows(&self, member: &MemberId, cx: &gpui::App) -> bool {
+        self.group_chat(cx).is_some_and(|chat| {
+            chat.members.iter().any(|m| &m.id == member)
+        })
+    }
+
+    /// The member of the open menu.
+    #[cfg(test)]
+    pub(crate) fn member_menu_of(&self) -> Option<MemberId> {
+        self.group.menu.as_ref().map(|(id, _, _)| id.clone())
+    }
+
+    /// True while a sheet or a menu of the group part is open.
+    pub(crate) fn has_dialog(&self) -> bool {
+        self.group.menu.is_some()
+            || self.group.alias_for.is_some()
+            || self.group.remove.is_some()
+    }
+
+    /// Esc: the top sheet or menu of the group part closes.
+    pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.group.menu.take().is_none()
+            && self.group.alias_for.take().is_none()
+        {
+            self.group.remove = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_member_menu(
+        &mut self,
+        member: MemberId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.group_chat(cx) else {
+            return;
+        };
+        let rows = member_rows(chat);
+        let Some(row) = rows.iter().find(|r| r.id == member) else {
+            return;
+        };
+        let actions = member_menu(chat, row);
+        if actions.is_empty() {
+            return;
+        }
+        let panel = cx.weak_entity();
+        let entries = actions
+            .into_iter()
+            .map(|action| {
+                let (panel, member) = (panel.clone(), member.clone());
+                MenuEntry::Item(
+                    action.label(),
+                    Rc::new(move |window, cx| {
+                        let member = member.clone();
+                        let _ = panel.update(cx, |info, cx| {
+                            info.choose_member(member, action, window, cx)
+                        });
+                    }),
+                )
+            })
+            .collect();
+        let menu = popup(entries, window, cx);
+        self.keep(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.group.menu = None;
+            cx.notify();
+        }));
+        menu.focus_handle(cx).focus(window, cx);
+        self.group.menu = Some((member, menu, at));
+        cx.notify();
+    }
+
+    /// Runs a menu item. A member that is gone now gets nothing.
+    pub(crate) fn choose_member(
+        &mut self,
+        member: MemberId,
+        action: MemberAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.group.menu = None;
+        if !self.knows(&member, cx) {
+            cx.notify();
+            return;
+        }
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        match action {
+            MemberAction::Verify => perform_in(
+                &bridge,
+                view,
+                Action::ShowVerifyMember(member),
+                cx,
+            ),
+            MemberAction::Role(role) => perform_in(
+                &bridge,
+                view,
+                Action::SetRoleOf(member, role),
+                cx,
+            ),
+            MemberAction::Remove => self.group.remove = Some(member),
+            MemberAction::SetAlias => {
+                let alias = self
+                    .group_chat(cx)
+                    .and_then(|c| {
+                        c.members.iter().find(|m| m.id == member)
+                    })
+                    .and_then(|m| m.alias.clone())
+                    .unwrap_or_default();
+                self.alias.update(cx, |field, cx| {
+                    field.set_value(alias, window, cx);
+                    field.focus(window, cx);
+                });
+                self.group.alias_for = Some(member);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_remove(
+        &mut self,
+        yes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(member) = self.group.remove.take() {
+            if yes && self.knows(&member, cx) {
+                let (bridge, view) = (self.bridge().clone(), self.view());
+                perform_in(
+                    &bridge,
+                    view,
+                    Action::RemoveMember(member),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    /// Sets the alias of the member; an empty field removes it.
+    pub(crate) fn submit_alias(&mut self, cx: &mut Context<Self>) {
+        let Some(member) = self.group.alias_for.take() else {
+            return;
+        };
+        let text = self.alias.read(cx).value().trim().to_owned();
+        let alias = (!text.is_empty()).then_some(text);
+        if self.knows(&member, cx) {
+            let (bridge, view) = (self.bridge().clone(), self.view());
+            perform_in(&bridge, view, Action::AliasOf(member, alias), cx);
+        }
+        cx.notify();
+    }
+
+    // Up and Down move in the members; Enter and Shift-F10 open the
+    // menu of the member at the cursor, under its row.
+    fn member_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let count = self.rows(cx).len();
+        if count == 0 {
+            return;
+        }
+        let stroke = &event.keystroke;
+        let at = self.group.cursor;
+        match (stroke.key.as_str(), stroke.modifiers.shift) {
+            ("up", false) => {
+                self.group.cursor =
+                    Some(at.map_or(0, |at| at.saturating_sub(1)));
+            }
+            ("down", false) => {
+                self.group.cursor =
+                    Some(at.map_or(0, |at| (at + 1).min(count - 1)));
+            }
+            ("enter", false) | ("f10", true) => {
+                let rows = self.rows(cx);
+                let Some(row) = at.and_then(|at| rows.get(at)) else {
+                    return;
+                };
+                let place = self
+                    .group
+                    .cursor_bounds
+                    .get()
+                    .map_or(point(px(16.), px(120.)), |b| b.bottom_left());
+                self.open_member_menu(row.id.clone(), place, window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The members section, the group sheets, and the member menu.
+    pub(crate) fn group_part(
+        &mut self,
+        panel: Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let rows = self.rows(cx);
+        let t = theme::tokens();
+        let theme = cx.theme();
+        let (muted, ring) = (theme.muted_foreground, theme.ring);
+        let focused = self.group.focus.is_focused(window);
+        let mut list = div()
+            .id("members")
+            .track_focus(&self.group.focus)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.member_key(event, window, cx)
+            }));
+        for (index, row) in rows.iter().enumerate() {
+            let at_cursor = focused && self.group.cursor == Some(index);
+            let id = row.id.clone();
+            let mut line = div()
+                .id(("member", index))
+                .debug_selector(|| format!("member-{index}"))
+                .relative()
+                .flex()
+                .items_center()
+                .gap(t.space[1])
+                .px(t.space[1])
+                .py(t.space[0])
+                .rounded(t.radius_small)
+                .child(theme::avatar(&row.title, &row.id.0 .0, px(28.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .gap_1()
+                        .child(div().truncate().child(row.title.clone()))
+                        .when_some(row.hint.clone(), |line, hint| {
+                            line.child(div().text_color(muted).child(hint))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(t.text_small)
+                        .text_color(muted)
+                        .child(role_label(row.role)),
+                )
+                .when(row.verified, |line| line.child("✓"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.group.cursor = Some(index);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(
+                        move |this, event: &MouseDownEvent, window, cx| {
+                            this.open_member_menu(
+                                id.clone(),
+                                event.position,
+                                window,
+                                cx,
+                            )
+                        },
+                    ),
+                );
+            if at_cursor {
+                let place = self.group.cursor_bounds.clone();
+                line = line.border_2().border_color(ring).child(
+                    canvas(
+                        move |b, _, _| place.set(Some(b)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
+            list = list.child(line);
+        }
+        let count = rows.len();
+        let mut panel = panel
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(format!("Members ({count})")),
+            )
+            .child(list);
+        if let Some((_, menu, at)) = &self.group.menu {
+            let menu = anchored()
+                .position(*at)
+                .snap_to_window()
+                .child(menu.clone());
+            panel = panel.child(deferred(menu));
+        }
+        for sheet in self.group_sheets(cx) {
+            panel = panel.child(sheet);
+        }
+        panel
+    }
+
+    fn group_sheets(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut sheets = Vec::new();
+        if self.group.alias_for.is_some() {
+            let card = sheet("Alias", cx)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Only on this device. Empty removes it."),
+                )
+                .child(Input::new(&self.alias))
+                .child(
+                    buttons()
+                        .child(
+                            Button::new("alias-cancel")
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.group.alias_for = None;
+                                        cx.notify();
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new("alias-set")
+                                .primary()
+                                .label("Set")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| this.submit_alias(cx),
+                                )),
+                        ),
+                );
+            sheets.push(layer(card, cx).into_any_element());
+        }
+        if let Some(member) = self.group.remove.clone() {
+            let name = self
+                .rows(cx)
+                .into_iter()
+                .find(|r| r.id == member)
+                .map(|r| r.title)
+                .unwrap_or_default();
+            let card = sheet("Remove the member?", cx)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!(
+                            "{name} leaves the group for each member."
+                        )),
+                )
+                .child(
+                    buttons()
+                        .child(
+                            Button::new("remove-cancel")
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.confirm_remove(false, cx)
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new("remove-yes")
+                                .danger()
+                                .label("Remove")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.confirm_remove(true, cx)
+                                    },
+                                )),
+                        ),
+                );
+            sheets.push(layer(card, cx).into_any_element());
+        }
+        sheets
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::info::InfoPanel;
+    use crate::bridge::Bridge;
+    use crate::model::fixtures::group;
+    use crate::model::members::MemberAction;
+    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+    use im_app::action::Action;
+    use im_app::view::ViewId;
+    use im_app::worker::Event;
+    use im_core::client::{ChatView, MemberView, Snapshot};
+    use im_core::group::{MemberId, Rights, Role};
+    use im_wire::Fixed;
+
+    fn id(n: u8) -> MemberId {
+        MemberId(Fixed([n; 32]))
+    }
+
+    fn member(n: u8, name: &str, role: Role, own: bool) -> MemberView {
+        MemberView {
+            id: id(n),
+            name: name.into(),
+            own_name: None,
+            alias: None,
+            name_clash: false,
+            role,
+            verified: false,
+            own,
+            code: "1111".into(),
+        }
+    }
+
+    fn team(members: Vec<MemberView>) -> ChatView {
+        let mut chat = group("g", "Team", Rights::ALL);
+        chat.role = Some(Role::Owner);
+        chat.members = members;
+        chat
+    }
+
+    fn three() -> Vec<MemberView> {
+        vec![
+            member(1, "me", Role::Owner, true),
+            member(2, "amy", Role::Admin, false),
+            member(3, "zed", Role::Member, false),
+        ]
+    }
+
+    fn snapshot(chat: ChatView) -> Snapshot {
+        Snapshot {
+            chats: vec![chat],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }
+    }
+
+    fn info(
+        cx: &mut TestAppContext,
+    ) -> (Entity<InfoPanel>, Entity<Bridge>, &mut VisualTestContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        std::mem::forget(dir);
+        bridge.session.state.apply(Event::Ready(snapshot(team(three()))));
+        bridge.session.perform(Action::SelectChat("g".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(900.)));
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        (info, bridge, cx)
+    }
+
+    fn performed(
+        bridge: &Entity<Bridge>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        bridge.read_with(cx, |b, _| b.performed.clone())
+    }
+
+    fn choose(
+        info: &Entity<InfoPanel>,
+        member: MemberId,
+        action: MemberAction,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| {
+                info.choose_member(member, action, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_member_list_shows_each_member(cx: &mut TestAppContext) {
+        let (_info, _bridge, cx) = info(cx);
+        for n in 0..3 {
+            let selector: &'static str =
+                Box::leak(format!("member-{n}").into_boxed_str());
+            assert!(cx.debug_bounds(selector).is_some(), "row {n}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_right_click_on_a_member_opens_its_menu(cx: &mut TestAppContext) {
+        let (info, _bridge, cx) = info(cx);
+        let at = cx.debug_bounds("member-1").expect("row").center();
+        cx.simulate_mouse_down(
+            at,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let open = info.read_with(cx, |i, _| i.member_menu_of());
+        assert_eq!(open, Some(id(2)));
+    }
+
+    #[gpui::test]
+    fn make_admin_performs_set_role_of(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(3), MemberAction::Role(Role::Admin), cx);
+        assert_eq!(performed(&bridge, cx), ["SetRoleOf admin"]);
+    }
+
+    #[gpui::test]
+    fn remove_waits_for_the_confirmation(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(3), MemberAction::Remove, cx);
+        assert!(performed(&bridge, cx).is_empty());
+        info.update(cx, |info, cx| info.confirm_remove(true, cx));
+        assert_eq!(performed(&bridge, cx), ["RemoveMember"]);
+    }
+
+    #[gpui::test]
+    fn set_alias_performs_alias_of(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(2), MemberAction::SetAlias, cx);
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| {
+                info.alias
+                    .update(cx, |f, cx| f.set_value("Amy B", window, cx));
+                info.submit_alias(cx);
+            })
+        });
+        assert_eq!(performed(&bridge, cx), ["AliasOf Amy B"]);
+    }
+
+    #[gpui::test]
+    fn an_empty_alias_removes_it(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(2), MemberAction::SetAlias, cx);
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| {
+                info.alias
+                    .update(cx, |f, cx| f.set_value("  ", window, cx));
+                info.submit_alias(cx);
+            })
+        });
+        assert_eq!(performed(&bridge, cx), ["AliasOf "]);
+    }
+
+    #[gpui::test]
+    fn a_menu_of_a_gone_member_does_nothing(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        let mut members = three();
+        members.remove(2);
+        bridge.update(cx, |b, cx| {
+            b.session
+                .state
+                .apply(Event::Update(snapshot(team(members)), true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        choose(&info, id(3), MemberAction::Role(Role::Admin), cx);
+        assert!(performed(&bridge, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn keys_move_in_the_members_and_open_a_menu(cx: &mut TestAppContext) {
+        let (info, _bridge, cx) = info(cx);
+        cx.update(|window, cx| {
+            let focus = info.read(cx).group.focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        let open = info.read_with(cx, |i, _| i.member_menu_of());
+        assert_eq!(open, Some(id(2)), "the second row is amy");
+    }
+}

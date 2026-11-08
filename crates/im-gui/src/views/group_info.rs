@@ -5,7 +5,8 @@ use super::info::InfoPanel;
 use super::theme;
 use super::{buttons, layer, perform_in, popup, sheet, MenuEntry};
 use crate::model::members::{
-    member_menu, member_rows, role_label, MemberAction, MemberRow,
+    member_menu, member_rows, role_label, sections, MemberAction,
+    MemberRow,
 };
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
@@ -14,11 +15,18 @@ use gpui::{
     MouseDownEvent, ParentElement, Pixels, Point, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::Input;
 use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
+use im_app::commands::{
+    LINK_DAYS, LINK_USES, MAX_LINK_DAYS, MAX_LINK_USES,
+};
+use im_app::text::clean_text;
+use im_app::time::day;
 use im_core::client::ChatView;
+use im_core::group::InviteKind;
 use im_core::group::MemberId;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -74,14 +82,16 @@ impl InfoPanel {
         self.group.menu.is_some()
             || self.group.alias_for.is_some()
             || self.group.remove.is_some()
+            || self.link_open
     }
 
     /// Esc: the top sheet or menu of the group part closes.
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
         if self.group.menu.take().is_none()
             && self.group.alias_for.take().is_none()
+            && self.group.remove.take().is_none()
         {
-            self.group.remove = None;
+            self.link_open = false;
         }
         cx.notify();
     }
@@ -207,6 +217,201 @@ impl InfoPanel {
             perform_in(&bridge, view, Action::AliasOf(member, alias), cx);
         }
         cx.notify();
+    }
+
+    /// A one-time code; the invitation sheet shows it with a QR code.
+    pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::Invite, cx);
+    }
+
+    pub(crate) fn open_link_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (uses, days) = (LINK_USES.to_string(), LINK_DAYS.to_string());
+        self.link_uses.update(cx, |field, cx| {
+            field.set_value(uses, window, cx);
+            field.focus(window, cx);
+        });
+        self.link_days
+            .update(cx, |field, cx| field.set_value(days, window, cx));
+        self.link_approval = false;
+        self.link_error = None;
+        self.link_open = true;
+        cx.notify();
+    }
+
+    /// The same limits as `/link`: 1 to 1000 uses, 1 to 30 days.
+    pub(crate) fn submit_link(&mut self, cx: &mut Context<Self>) {
+        let number =
+            |field: &Entity<gpui_component::input::InputState>| {
+                field.read(cx).value().trim().parse::<u32>().ok()
+            };
+        let (uses, days) =
+            (number(&self.link_uses), number(&self.link_days));
+        let uses = uses.filter(|n| (1..=MAX_LINK_USES).contains(n));
+        let days = days.filter(|n| (1..=MAX_LINK_DAYS).contains(n));
+        let (Some(uses), Some(days)) = (uses, days) else {
+            self.link_error = Some("Uses: 1 to 1000; days: 1 to 30");
+            cx.notify();
+            return;
+        };
+        self.link_open = false;
+        let approval = self.link_approval;
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(
+            &bridge,
+            view,
+            Action::Link { uses, days, approval },
+            cx,
+        );
+        cx.notify();
+    }
+
+    // The core numbers the rows from 1, in the order of the snapshot.
+    pub(crate) fn revoke_row(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::Revoke(index + 1), cx);
+    }
+
+    pub(crate) fn approve_row(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::Approve(index + 1), cx);
+    }
+
+    pub(crate) fn reject_row(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::Reject(index + 1), cx);
+    }
+
+    fn invite_part(&self, panel: Div, cx: &mut Context<Self>) -> Div {
+        let Some(chat) = self.group_chat(cx) else {
+            return panel;
+        };
+        if !sections(chat).invite {
+            return panel;
+        }
+        let invites: Vec<(usize, String)> = chat
+            .invites
+            .iter()
+            .enumerate()
+            .map(|(index, invite)| {
+                let kind = match invite.kind {
+                    InviteKind::Once => "one-time code",
+                    InviteKind::Link => "link",
+                };
+                let approval =
+                    if invite.approval { ", approval" } else { "" };
+                let text = format!(
+                    "{kind}, {} uses left, until {}{approval}",
+                    invite.uses_left,
+                    day(invite.expires_at)
+                );
+                (index, text)
+            })
+            .collect();
+        let requests: Vec<(usize, String)> = chat
+            .requests
+            .iter()
+            .map(|name| clean_text(name))
+            .enumerate()
+            .collect();
+        let t = theme::tokens();
+        let muted = cx.theme().muted_foreground;
+        let label =
+            |text: String| div().text_sm().text_color(muted).child(text);
+        let mut panel = panel.child(label("Invite".into())).child(
+            div()
+                .flex()
+                .gap(t.space[1])
+                .child(
+                    Button::new("invite-once")
+                        .label("One-time code")
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.invite(cx)),
+                        ),
+                )
+                .child(
+                    Button::new("invite-link").label("Link...").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.open_link_form(window, cx)
+                        }),
+                    ),
+                ),
+        );
+        if !invites.is_empty() {
+            panel = panel
+                .child(label(format!("Invitations ({})", invites.len())));
+            for (index, text) in invites {
+                panel = panel.child(
+                    div()
+                        .debug_selector(move || format!("invite-{index}"))
+                        .flex()
+                        .items_center()
+                        .gap(t.space[1])
+                        .child(div().flex_1().text_sm().child(text))
+                        .child(
+                            Button::new(("revoke", index))
+                                .ghost()
+                                .label("Revoke")
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.revoke_row(index, cx)
+                                    },
+                                )),
+                        ),
+                );
+            }
+        }
+        if !requests.is_empty() {
+            panel = panel
+                .child(label(format!("Requests ({})", requests.len())));
+            for (index, name) in requests {
+                panel = panel.child(
+                    div()
+                        .debug_selector(move || format!("request-{index}"))
+                        .flex()
+                        .items_center()
+                        .gap(t.space[1])
+                        .child(div().flex_1().truncate().child(name))
+                        .child(
+                            Button::new(("approve", index))
+                                .primary()
+                                .label("Approve")
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.approve_row(index, cx)
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new(("reject", index))
+                                .ghost()
+                                .label("Reject")
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.reject_row(index, cx)
+                                    },
+                                )),
+                        ),
+                );
+            }
+        }
+        panel
     }
 
     // Up and Down move in the members; Enter and Shift-F10 open the
@@ -337,7 +542,7 @@ impl InfoPanel {
             list = list.child(line);
         }
         let count = rows.len();
-        let mut panel = panel
+        let panel = panel
             .child(
                 div()
                     .text_sm()
@@ -345,6 +550,7 @@ impl InfoPanel {
                     .child(format!("Members ({count})")),
             )
             .child(list);
+        let mut panel = self.invite_part(panel, cx);
         if let Some((_, menu, at)) = &self.group.menu {
             let menu = anchored()
                 .position(*at)
@@ -360,6 +566,54 @@ impl InfoPanel {
 
     fn group_sheets(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut sheets = Vec::new();
+        if self.link_open {
+            let approval = self.link_approval;
+            let mut card = sheet("Invitation link", cx)
+                .child(div().text_sm().child("Uses (1 to 1000)"))
+                .child(Input::new(&self.link_uses))
+                .child(div().text_sm().child("Days (1 to 30)"))
+                .child(Input::new(&self.link_days))
+                .child(
+                    Checkbox::new("link-approval")
+                        .label("Each join needs my approval")
+                        .checked(approval)
+                        .on_click(cx.listener(
+                            |this, checked: &bool, _, cx| {
+                                this.link_approval = *checked;
+                                cx.notify();
+                            },
+                        )),
+                );
+            if let Some(error) = self.link_error {
+                card = card.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(error),
+                );
+            }
+            card = card.child(
+                buttons()
+                    .child(
+                        Button::new("link-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.link_open = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("link-create")
+                            .primary()
+                            .label("Create")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.submit_link(cx)
+                            })),
+                    ),
+            );
+            sheets.push(layer(card, cx).into_any_element());
+        }
+
         if self.group.alias_for.is_some() {
             let card = sheet("Alias", cx)
                 .child(
@@ -630,5 +884,86 @@ mod tests {
         cx.run_until_parked();
         let open = info.read_with(cx, |i, _| i.member_menu_of());
         assert_eq!(open, Some(id(2)), "the second row is amy");
+    }
+
+    fn with_lists(
+        cx: &mut TestAppContext,
+    ) -> (Entity<InfoPanel>, Entity<Bridge>, &mut VisualTestContext) {
+        use im_core::client::InviteView;
+        use im_core::group::InviteKind;
+        let (info, bridge, cx) = info(cx);
+        let mut chat = team(three());
+        chat.requests = vec!["ann".into(), "bob".into()];
+        let invite = |kind| InviteView {
+            kind,
+            uses_left: 3,
+            expires_at: 1_900_000_000,
+            approval: false,
+        };
+        chat.invites =
+            vec![invite(InviteKind::Once), invite(InviteKind::Link)];
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(snapshot(chat), true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (info, bridge, cx)
+    }
+
+    #[gpui::test]
+    fn invite_performs_invite(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        info.update(cx, |info, cx| info.invite(cx));
+        assert_eq!(performed(&bridge, cx), ["Invite"]);
+    }
+
+    #[gpui::test]
+    fn the_link_form_performs_link(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        let fill = |uses: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                info.update(cx, |info, cx| {
+                    info.open_link_form(window, cx);
+                    info.link_uses
+                        .update(cx, |f, cx| f.set_value(uses, window, cx));
+                    info.link_days
+                        .update(cx, |f, cx| f.set_value("7", window, cx));
+                    info.link_approval = true;
+                    info.submit_link(cx);
+                })
+            });
+        };
+        fill("x", cx);
+        assert!(performed(&bridge, cx).is_empty());
+        assert!(info
+            .read_with(cx, |i, _| i.link_open && i.link_error.is_some()));
+        fill("5", cx);
+        assert_eq!(performed(&bridge, cx), ["Link 5 7 true"]);
+        assert!(info.read_with(cx, |i, _| !i.link_open));
+    }
+
+    #[gpui::test]
+    fn revoke_sends_the_place_of_the_row(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = with_lists(cx);
+        info.update(cx, |info, cx| info.revoke_row(1, cx));
+        assert_eq!(performed(&bridge, cx), ["Revoke 2"]);
+    }
+
+    #[gpui::test]
+    fn approve_and_reject_send_the_place_of_the_row(
+        cx: &mut TestAppContext,
+    ) {
+        let (info, bridge, cx) = with_lists(cx);
+        info.update(cx, |info, cx| info.approve_row(0, cx));
+        info.update(cx, |info, cx| info.reject_row(1, cx));
+        assert_eq!(performed(&bridge, cx), ["Approve 1", "Reject 2"]);
+    }
+
+    #[gpui::test]
+    fn the_lists_show_with_their_rows(cx: &mut TestAppContext) {
+        let (_info, _bridge, cx) = with_lists(cx);
+        for name in ["invite-0", "invite-1", "request-0", "request-1"] {
+            assert!(cx.debug_bounds(name).is_some(), "{name}");
+        }
     }
 }

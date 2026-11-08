@@ -3,10 +3,10 @@ use im_core::group::{Rights, Role};
 use im_core::server_code::{is_server_code, SERVER_CODE_PREFIX};
 use zeroize::Zeroizing;
 
-const LINK_USES: u32 = 50;
-const LINK_DAYS: u32 = 7;
-const MAX_LINK_USES: u32 = 1000;
-const MAX_LINK_DAYS: u32 = 30;
+pub const LINK_USES: u32 = 50;
+pub const LINK_DAYS: u32 = 7;
+pub const MAX_LINK_USES: u32 = 1000;
+pub const MAX_LINK_DAYS: u32 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Availability {

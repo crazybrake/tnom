@@ -28,6 +28,12 @@ pub struct InfoPanel {
     /// The alias field of the alias sheet of a member.
     pub(crate) alias: Entity<InputState>,
     pub(crate) group: GroupUi,
+    /// The link form: uses, days, approval, and its state.
+    pub(crate) link_uses: Entity<InputState>,
+    pub(crate) link_days: Entity<InputState>,
+    pub(crate) link_approval: bool,
+    pub(crate) link_open: bool,
+    pub(crate) link_error: Option<&'static str>,
     /// The chat whose label is in the name field.
     chat: Option<ChatId>,
     _subscriptions: Vec<Subscription>,
@@ -47,6 +53,8 @@ impl InfoPanel {
             .new(|cx| InputState::new(window, cx).placeholder("No name"));
         let alias =
             cx.new(|cx| InputState::new(window, cx).placeholder("Alias"));
+        let link_uses = cx.new(|cx| InputState::new(window, cx));
+        let link_days = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.subscribe(&alias, |this, _, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -75,6 +83,11 @@ impl InfoPanel {
             own,
             alias,
             group: GroupUi::new(cx.focus_handle()),
+            link_uses,
+            link_days,
+            link_approval: false,
+            link_open: false,
+            link_error: None,
             chat: None,
             _subscriptions: subscriptions,
         }

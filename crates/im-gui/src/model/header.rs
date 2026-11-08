@@ -1,15 +1,15 @@
 //! The two lines of the chat header.
 use im_app::text::clean_text;
 use im_core::client::{ChatView, Verification};
-use im_core::group::GroupKind;
+use im_core::group::{GroupKind, Rights};
 
 /// The grey line under the title. A link problem comes first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subtitle {
     None,
-    /// The member count and the own name in the group, which the other
-    /// members see.
-    Members(usize, Option<String>),
+    /// The member count, the own name in the group, which the other
+    /// members see, and the join requests that wait for the own answer.
+    Members(usize, Option<String>, usize),
     NotVerified,
     KeyChanged,
     Offline,
@@ -20,13 +20,18 @@ impl Subtitle {
     pub fn text(&self) -> String {
         match self {
             Self::None => String::new(),
-            Self::Members(count, own) => {
+            Self::Members(count, own, requests) => {
                 let count = match count {
                     1 => "1 member".to_owned(),
                     n => format!("{n} members"),
                 };
                 let own = own.as_deref().unwrap_or("no name");
-                format!("{count} · you: {own}")
+                let waiting = match requests {
+                    0 => String::new(),
+                    1 => " · 1 request".to_owned(),
+                    n => format!(" · {n} requests"),
+                };
+                format!("{count} · you: {own}{waiting}")
             }
             Self::NotVerified => "not verified".to_owned(),
             Self::KeyChanged => "identity changed".to_owned(),
@@ -55,6 +60,11 @@ pub fn header_lines(
         (_, GroupKind::Group, _) => Subtitle::Members(
             chat.members.len(),
             chat.own_name.as_deref().map(clean_text),
+            if chat.rights.has(Rights::INVITE) {
+                chat.requests.len()
+            } else {
+                0
+            },
         ),
         (_, _, Verification::Unverified) => Subtitle::NotVerified,
         (_, _, Verification::KeyChanged) => Subtitle::KeyChanged,
@@ -74,7 +84,7 @@ mod tests {
         let (title, subtitle) = header_lines(&team, Some(true));
         assert_eq!(title, "Team");
         assert_eq!(subtitle.text(), "0 members · you: no name");
-        let one = Subtitle::Members(1, Some("Ann".into()));
+        let one = Subtitle::Members(1, Some("Ann".into()), 0);
         assert_eq!(one.text(), "1 member · you: Ann");
     }
 
@@ -83,7 +93,25 @@ mod tests {
         let mut team = group("g", "Team", 1);
         team.own_name = Some("Al\u{202e}ice".into());
         let (_, subtitle) = header_lines(&team, Some(true));
-        assert_eq!(subtitle, Subtitle::Members(0, Some("Al ice".into())));
+        assert_eq!(
+            subtitle,
+            Subtitle::Members(0, Some("Al ice".into()), 0)
+        );
+    }
+
+    #[test]
+    fn the_header_counts_the_requests() {
+        let mut team = group("g", "Team", im_core::group::Rights::INVITE);
+        team.requests = vec!["ann".into(), "bob".into()];
+        let (_, subtitle) = header_lines(&team, Some(true));
+        assert_eq!(
+            subtitle.text(),
+            "0 members · you: no name · 2 requests"
+        );
+        let mut plain = team.clone();
+        plain.rights = im_core::group::Rights(0);
+        let (_, subtitle) = header_lines(&plain, Some(true));
+        assert_eq!(subtitle.text(), "0 members · you: no name");
     }
 
     #[test]

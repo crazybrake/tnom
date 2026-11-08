@@ -252,6 +252,25 @@ the owner role first.
 - result:
 - screenshot:
 
+## 30. group events
+
+in a group of three, add a member, make a member admin, change the
+title, and remove a member. each member sees a grey line in the center
+for each change, with `You` for itself. Up and Down in the feed and the
+message menu skip the lines.
+
+- result:
+- screenshot:
+
+## 31. delete a direct chat
+
+open the info of a direct chat and press "Delete the chat", then Delete.
+the chat goes from the list. the peer sees "The other person left the
+chat", cannot send, and can delete the chat too.
+
+- result:
+- screenshot:
+
 ## links and references
 
 - `docs/superpowers/specs/2026-11-07-gui-macos-design.md`

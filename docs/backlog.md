@@ -49,6 +49,27 @@ Privacy Pass:
   registrations.
 - how the change replaces `/enroll` and `imd --rotate-enrollment`.
 
+## anonymous direct contact from a group
+
+### problem of contact
+
+groups are anonymous: a member knows the others only by a local name.
+a member who wants to talk to another member alone has no way to do it
+without a contact code from outside, which shows who the person is.
+
+### idea for contact
+
+a member sends a contact request to another member inside the group,
+sealed to that member. the receiver accepts or ignores it. on accept, a
+new direct chat starts with new keys, so that the direct chat does not
+link to the group identity on the server. the owner asked for this on
+2026-11-08.
+
+### open points for contact
+
+- spam: a limit of requests, and a group right to send them.
+- whether the direct chat shows that it came from a group.
+
 ## more devices for one account
 
 ### problem of one device

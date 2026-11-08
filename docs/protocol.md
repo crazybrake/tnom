@@ -134,6 +134,11 @@ ready. a joiner that gets `closed` reports that the code was used.
 - the cursor, history, and outbox change in one vault transaction.
 - if the oldest record on the server is newer than the cursor plus one,
   the chat gets the problem `retention expired`.
+- a person who deletes a direct chat first appends a `left` record and
+  then deletes the chat on the device. the peer closes the chat with the
+  problem `peer left` and a system line; its history stays until it
+  deletes the chat too. a closed chat is deleted with no record. an old
+  client does not know the record and skips it.
 
 ## identity verification contract
 
@@ -284,6 +289,25 @@ its device. another member with the write token commits it. when the
 leaver held the manage token, the owner then rotates the write and manage
 tokens and sends access records. a reader has no write token, so its
 entry stays until a manager removes it.
+
+### group events
+
+each client makes system lines from the group log; they never go to the
+server. after each merged commit, the client compares the old and the
+new group state: a new member gives `X joined`, a member that left by
+its own proposal `X left`, another gone member `X was removed`, a new
+role `X is now ROLE`, a new title `title changed to T`, and new admin
+rights `admin rights changed`. `X` is the alias or the local name, and
+the own member is `You`. the first state of a group (the create or the
+join) and the own removal give no line. a line is stored in the
+encrypted history; it is not unread, and search, selection, menus, and
+deletion skip it.
+
+### joining again
+
+a former member can join again with a new invitation. it has a new
+member key, and the client deletes the stored MLS group of the old
+membership with the same group ID, when no open chat uses it.
 
 ### group messages
 

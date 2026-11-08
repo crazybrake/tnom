@@ -34,11 +34,14 @@ text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. groups have up to
 1000 members with the roles owner, admin, member, and reader, one-time
 codes and links with optional approval, removal, leaving, local member
-names, own names, aliases, and titles. the author or a member with
+names, own names, aliases, and titles. each client shows a grey line
+for each join, leave, removal, role, title, and admin rights change. a
+former member can join again. a direct chat can be deleted; the peer
+then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 668 Rust tests (Linux skips the `im-gui`
+input. macOS passes 761 Rust tests (Linux skips the `im-gui`
 tests) and 156 real terminal-process checks (159 with
 `--probe-burst`). the
 proof covers complete 32768-byte raw and paced messages, verification,
@@ -336,7 +339,7 @@ the owner role to another member before it leaves.
 | `/contact` | create a code for a new direct chat |
 | `/join CODE` | accept an invitation |
 | `/verify [MEMBER]` | compare and confirm the identity code |
-| `/rename NAME` | set the local chat name |
+| `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, and version |
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
@@ -354,7 +357,7 @@ the owner role to another member before it leaves.
 | `/title NAME` | set the group title for all members |
 | `/name [NAME]` | set or remove your own name in this group |
 | `/alias MEMBER [NAME]` | set or remove a local alias for a member |
-| `/leave` | leave this group |
+| `/leave` | leave this group, or delete this direct chat |
 
 group commands show only in a group, and only when your role has the
 right. `MEMBER` is an alias or a local name, or a unique prefix of one.

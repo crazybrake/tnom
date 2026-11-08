@@ -11,10 +11,11 @@ use crate::model::feed::Status;
 use crate::model::feed::{changed_range, feed_rows_at, Bubble, FeedRow};
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::{
-    anchored, deferred, div, point, px, AnyElement, App, AppContext,
-    ClipboardItem, Context, DismissEvent, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, Render, Styled, Subscription, WeakEntity, Window,
+    anchored, deferred, div, point, px, relative, AnyElement, App,
+    AppContext, ClipboardItem, Context, DismissEvent, Entity, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, Render, Styled, Subscription,
+    WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::PopupMenu;
@@ -489,7 +490,9 @@ fn bubble(
         (theme::bubble_in(cx), theme.secondary_foreground)
     };
     let mut body = div()
+        .debug_selector(|| format!("bubble-{}", bubble.id))
         .max_w(t.bubble_width)
+        .min_w_0()
         .px(t.space[2])
         .py(t.space[1] * 0.75)
         .rounded(t.radius_bubble)
@@ -516,11 +519,13 @@ fn bubble(
         }
         body = body.child(name);
     }
-    let mut text = div().child(bubble.text.clone());
+    // min_w_0 lets the text wrap when the chat is narrower than the
+    // bubble: a flex item is never smaller than its text by default.
+    let mut text = div().flex_1().min_w_0().child(bubble.text.clone());
     if bubble.deleted {
         text = text.italic().opacity(0.7);
     }
-    let mut line = div().flex().items_end().gap_2().child(text);
+    let mut line = div().flex().items_end().gap_2().min_w_0().child(text);
     let at_cursor = marks.cursor.as_ref() == Some(&bubble.id);
     line = line.child(
         div()
@@ -559,7 +564,9 @@ fn bubble(
     let gap = if bubble.first_of_group { t.space[1] } else { px(1.) };
     let row = div().group("bubble").w_full().flex().px_4().pt(gap);
     let row = if bubble.outgoing { row.justify_end() } else { row };
-    row.child(body).into_any_element()
+    let lane = div().flex().min_w_0().max_w(relative(0.85));
+    let lane = if bubble.outgoing { lane.justify_end() } else { lane };
+    row.child(lane.child(body)).into_any_element()
 }
 
 fn day_row(date: &str, cx: &App) -> AnyElement {

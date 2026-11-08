@@ -1317,4 +1317,58 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(shown(cx), Some(crate::model::layout::Info::Closed));
     }
+
+    #[gpui::test]
+    fn a_long_message_wraps_in_a_narrow_chat(cx: &mut TestAppContext) {
+        use crate::model::fixtures::message;
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::bind_keys(cx);
+        });
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut b = chat("b", Setup::Ready);
+        let long = "word ".repeat(60);
+        b.messages = vec![message("m1", &long, false)];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![b],
+            own_label: String::new(),
+            server: String::new(),
+        }));
+        bridge.session.perform(Action::SelectChat("b".into()));
+        let bridge = cx.new(|_| bridge);
+        let (_screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_resize(gpui::size(px(420.), px(700.)));
+        cx.run_until_parked();
+        let bounds =
+            cx.debug_bounds("bubble-m1").expect("the bubble shows");
+        assert!(
+            bounds.right() <= px(420.),
+            "the bubble ends at {:?} in a 420 pt window",
+            bounds.right()
+        );
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_row_opens_that_chat(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        let second = cx.debug_bounds("chat-row-1").expect("row 1");
+        cx.simulate_click(second.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+        // the list is narrow now, next to the chat: read the rows again.
+        let first = cx.debug_bounds("chat-row-0").expect("row 0");
+        cx.simulate_click(first.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+        let cursor =
+            screen.read_with(cx, |s, cx| s.sidebar.read(cx).cursor);
+        assert_eq!(cursor, Some(0));
+    }
 }

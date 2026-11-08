@@ -276,6 +276,7 @@ impl Sidebar {
             );
         div()
             .id(index)
+            .debug_selector(|| format!("chat-row-{index}"))
             .w_full()
             .min_w_0()
             .overflow_hidden()

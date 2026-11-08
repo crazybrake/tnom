@@ -8,6 +8,7 @@ pub mod feed;
 pub mod header;
 pub mod keys;
 pub mod layout;
+pub mod members;
 pub mod menu;
 pub mod qr;
 pub mod settings;

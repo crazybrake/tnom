@@ -1491,3 +1491,125 @@ fn deleting_the_old_chat_keeps_the_new_membership() -> Result<()> {
     assert_eq!(incoming(&bob, &again), ["welcome back"]);
     Ok(())
 }
+
+/// A group of alice with an approval link, and bob's code for it.
+fn link_group(
+    fixture: &Fixture,
+) -> Result<(Client, Client, String, String)> {
+    let mut alice = fixture.client("a")?;
+    let bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), link(5, true))?;
+    sync_all(&mut [&mut alice])?;
+    Ok((alice, bob, group, code))
+}
+
+/// Alice approves the one request, and bob becomes a member.
+fn approve_one(
+    alice: &mut Client,
+    bob: &mut Client,
+    group: &str,
+    bob_group: &str,
+) -> Result<()> {
+    sync_all(&mut [&mut *alice, &mut *bob])?;
+    assert_eq!(view(alice, group).requests.len(), 1);
+    alice.approve(group.to_owned(), 1)?;
+    sync_all(&mut [&mut *alice, &mut *bob])?;
+    assert_eq!(view(bob, bob_group).setup, Setup::Ready);
+    assert_eq!(view(alice, group).members.len(), 2);
+    assert_eq!(bob.snapshot()?.chats.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn join_attempt_repeated_import_returns_the_same_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let other = alice.create_invite(group.clone(), link(5, true))?;
+    sync_all(&mut [&mut alice])?;
+    let first = bob.join(&code)?;
+    assert_eq!(bob.join(&code)?, first);
+    assert_eq!(bob.join(&other)?, first);
+    approve_one(&mut alice, &mut bob, &group, &first)
+}
+
+#[test]
+fn join_attempt_a_member_opens_its_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(ids[1].clone(), Some("other"))?;
+    let code = alice.create_invite(ids[0].clone(), link(5, true))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let posts = fixture.shared.appends.lock().unwrap().len();
+    assert_eq!(bob.join(&code)?, ids[1]);
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&alice, &ids[0]).requests.len(), 0);
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    assert_eq!(bob.snapshot()?.chats.len(), 1);
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), posts);
+    // The owner opens its own group with any of its codes.
+    assert_eq!(alice.join(&code)?, ids[0]);
+    Ok(())
+}
+
+#[test]
+fn join_attempt_survives_a_lost_post_reply() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    fixture.fault(Fault::LosePostReply);
+    assert!(bob.join(&code).is_err());
+    fixture.fault(Fault::None);
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    let again = bob.join(&code)?;
+    assert_eq!(bob.snapshot()?.chats.len(), 1);
+    approve_one(&mut alice, &mut bob, &group, &again)
+}
+
+#[test]
+fn join_attempt_survives_a_failed_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    fixture.fault(Fault::CreateLogUnavailable);
+    assert!(bob.join(&code).is_err());
+    let waiting = bob.snapshot()?.chats;
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].setup, Setup::Pending);
+    fixture.fault(Fault::None);
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    approve_one(&mut alice, &mut bob, &group, &waiting[0].id)
+}
+
+#[test]
+fn join_attempt_survives_a_failed_post() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    fixture.fault(Fault::PostUnavailable);
+    assert!(bob.join(&code).is_err());
+    let id = bob.snapshot()?.chats[0].id.clone();
+    fixture.fault(Fault::None);
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    approve_one(&mut alice, &mut bob, &group, &id)
+}
+
+#[test]
+fn join_attempt_survives_a_failed_welcome_fetch() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let id = bob.join(&code)?;
+    sync_all(&mut [&mut alice])?;
+    alice.approve(group.clone(), 1)?;
+    sync_all(&mut [&mut alice])?;
+    fixture.fault(Fault::FetchUnavailable);
+    assert!(bob.sync().is_err());
+    fixture.fault(Fault::None);
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &id).setup, Setup::Ready);
+    Ok(())
+}

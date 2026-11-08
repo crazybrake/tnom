@@ -95,6 +95,11 @@ application tables, all inside the encrypted database, represent:
   records, and the stage: creating, joining, ready, or closed.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
+- a group join attempt has the stage "preparing" until its reply log
+  exists, then "joining". it holds the expected MLS group ID, the
+  invitation kind, the join box with its write token, the invitation
+  secret, the key package, the exact sealed request, and whether the
+  post is not tried, unknown, or stored. the welcome removes these.
 - a group chat also holds the group state of the last merged epoch,
   waiting join requests, a read cursor for each join box, a pending
   commit with its log number and follow-up records, the join boxes to
@@ -128,7 +133,9 @@ the enrollment hash, logs with the hashes of their read, write, and
 manage tokens, the next number and the last append time of each log,
 records with their time, the hash of their record token, and the digest
 of a deleted record, join boxes with the hash of their write token,
-and join requests. the server keeps no epochs.
+and join requests. a post of the same bytes into the same open box
+gives the first number and stores no second row. the server keeps no
+epochs.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest
@@ -168,6 +175,18 @@ delivery credentials, and acceptance ciphertext share the same boundary.
 durable rejected-input records must not consume invitations or modify
 trusted MLS state. ACK of rejected transport data follows that record,
 not an application success receipt.
+
+a group join attempt saves each step before the next network call:
+
+1. the member key, the key package, and the code data, before the reply
+   log is made. a restart makes the log for this key, never a new key.
+2. the reply log and the sealed request, before the first post.
+3. "unknown" before each post, and "stored" after the reply. a retry
+   posts the same bytes; the server gives the first number again and
+   stores nothing twice. a refused first post deletes the attempt; a
+   refused later post waits for the welcome, because an earlier post
+   may be stored.
+4. the joined MLS group and the ready chat, in one transaction.
 
 when any operation fails, roll back and discard every mutated in-memory
 group from that attempt. reopen or reload durable state before retrying.

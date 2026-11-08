@@ -3,7 +3,10 @@ use super::{
 };
 use crate::{
     chat_crypto,
-    group::{load_signer, GroupKind, GroupState, LogRef, MemberId, Role},
+    group::{
+        load_signer, GroupKind, GroupState, InviteKind, LogRef, MemberId,
+        Role,
+    },
     identity::{verification_code, SYMBOLS},
     vault::{random_bytes, record_get, record_put},
 };
@@ -112,8 +115,43 @@ pub(super) enum Stage {
         #[serde(default)]
         expected: Option<Token>,
     },
+    /// A group join attempt with its member key, before its reply log
+    /// exists.
+    PreparingGroupJoin {
+        expires_at: u64,
+    },
     Ready,
     Closed,
+}
+
+/// The state of the post of a join request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Posted {
+    /// No post was tried.
+    No,
+    /// A post was tried, and the server may have stored it.
+    Unknown,
+    /// The server stored the request.
+    Yes,
+}
+
+/// One durable attempt to join a group. A retry, a restart, or another
+/// code of the same group goes on with it: the same member key, reply
+/// log, and request bytes. It stays in the vault until the welcome.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PendingJoin {
+    pub group_id: Token,
+    pub kind: InviteKind,
+    pub join_box: LogId,
+    pub write: Token,
+    /// The invitation secret, to seal the request once the reply log
+    /// exists.
+    pub secret: Token,
+    pub package: Blob,
+    /// The exact sealed request; a retry posts the same bytes.
+    pub request: Option<Blob>,
+    pub posted: Posted,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -271,6 +309,9 @@ pub(super) struct Chat {
     /// Local aliases of members. They never leave this device.
     #[serde(default)]
     pub aliases: Vec<(MemberId, String)>,
+    /// The group join attempt, until the welcome.
+    #[serde(default)]
+    pub pending_join: Option<PendingJoin>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -433,6 +474,7 @@ impl Chat {
             deleted_seqs: Vec::new(),
             own_names: Vec::new(),
             aliases: Vec::new(),
+            pending_join: None,
         })
     }
 

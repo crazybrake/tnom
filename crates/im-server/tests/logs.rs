@@ -379,6 +379,44 @@ fn join_box_accepts_requests_until_closed() {
 }
 
 #[test]
+fn a_repeated_post_returns_its_first_number() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    post(&mut service, &join_box, &write, vec![1]);
+    let first = post(&mut service, &join_box, &write, vec![2]);
+    let again = post(&mut service, &join_box, &write, vec![2]);
+    assert!(matches!(first, Outcome::Ok(Reply::Posted { number: 2 })));
+    assert!(matches!(again, Outcome::Ok(Reply::Posted { number: 2 })));
+    let reply = ok(
+        &mut service,
+        Operation::FetchJoins {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box: join_box.clone(),
+            after: 0,
+        },
+    );
+    let Reply::Joins { requests } = reply else {
+        panic!("expected joins")
+    };
+    assert_eq!(requests.len(), 2);
+    // The write token comes first, and a closed box stays closed.
+    let wrong = post(&mut service, &join_box, &Fixed([9; 32]), vec![2]);
+    assert!(matches!(wrong, Outcome::Error(Code::Unauthorized)));
+    ok(
+        &mut service,
+        Operation::CloseJoinBox {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box: join_box.clone(),
+        },
+    );
+    let closed = post(&mut service, &join_box, &write, vec![2]);
+    assert!(matches!(closed, Outcome::Error(Code::Closed)));
+}
+
+#[test]
 fn join_box_limits() {
     let (_dir, mut service) = service();
     let log = log(&mut service);
@@ -390,11 +428,11 @@ fn join_box_limits() {
         vec![0; MAX_JOIN_REQUEST + 1],
     );
     assert!(matches!(large, Outcome::Error(Code::Invalid)));
-    for _ in 0..64 {
-        let posted = post(&mut service, &join_box, &write, vec![1]);
+    for byte in 0..64u8 {
+        let posted = post(&mut service, &join_box, &write, vec![byte]);
         assert!(matches!(posted, Outcome::Ok(_)));
     }
-    let full = post(&mut service, &join_box, &write, vec![1]);
+    let full = post(&mut service, &join_box, &write, vec![200]);
     assert!(matches!(full, Outcome::Error(Code::Quota)));
     let wrong = post(&mut service, &join_box, &Fixed([9; 32]), vec![1]);
     assert!(matches!(wrong, Outcome::Error(Code::Unauthorized)));

@@ -1087,6 +1087,8 @@ pub(super) fn join_from_welcome(
     chat.group_state = Some(group);
     chat.name_members()?;
     chat.stage = Stage::Ready;
+    // The key package, the secret, and the request are not needed now.
+    chat.pending_join = None;
     Ok(true)
 }
 

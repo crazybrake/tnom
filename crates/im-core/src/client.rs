@@ -1,6 +1,7 @@
 mod chain;
 mod delete;
 mod group;
+mod join;
 mod names;
 mod state;
 mod sync;
@@ -118,6 +119,19 @@ impl Problem {
             im_wire::Code::Conflict => Self::Conflict,
             im_wire::Code::Closed => Self::Expired,
         })
+    }
+}
+
+/// The problem of a code that cannot be read or is expired.
+fn code_problem(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<UnsupportedCode>() {
+        return JoinProblem::Unsupported.into();
+    }
+    match error.downcast_ref::<ExpiredCode>() {
+        Some(ExpiredCode { kind: GroupKind::Group }) => {
+            JoinProblem::Expired.into()
+        }
+        _ => JoinProblem::Invalid.into(),
     }
 }
 
@@ -458,21 +472,11 @@ impl Client {
     }
 
     /// Sends a join request for a contact code. The chat is ready when the
-    /// creator answers in the reply log of this chat.
+    /// creator answers in the reply log of this chat. A code for a group
+    /// that the profile is in, or waits for, opens that chat: it posts no
+    /// request, also when the code is expired.
     pub fn join(&mut self, text: &str) -> Result<ChatId> {
-        let code =
-            ContactCode::decode(text.trim(), now()?).map_err(|error| {
-                if error.is::<UnsupportedCode>() {
-                    return JoinProblem::Unsupported;
-                }
-                match error.downcast_ref::<ExpiredCode>() {
-                    Some(ExpiredCode { kind: GroupKind::Group }) => {
-                        JoinProblem::Expired
-                    }
-                    _ => JoinProblem::Invalid,
-                }
-            })?;
-        let group = code.kind == GroupKind::Group;
+        let code = ContactCode::read(text.trim()).map_err(code_problem)?;
         let state = self.state()?;
         let own_box = state.chats.iter().any(|chat| {
             matches!(&chat.stage, Stage::Creating { join_box, .. }
@@ -484,10 +488,20 @@ impl Client {
                 && code.pin == state.connection.pin,
             JoinProblem::OtherService
         );
+        if let Some(admission) = &code.admission {
+            if let Some(id) = join::existing(&state, &admission.group_id) {
+                self.resume_join(&id)?;
+                return Ok(id);
+            }
+        }
+        code.check_expiry(now()?).map_err(code_problem)?;
         ensure!(
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
+        if code.admission.is_some() {
+            return self.start_group_join(&code);
+        }
         let (own, package) = self.vault.transaction(|conn| {
             let (signer, credential, own) = new_identity(conn)?;
             let package =
@@ -511,9 +525,6 @@ impl Client {
             Ok(_) => return Err(anyhow!("unexpected service response")),
             Err(error) => {
                 return Err(match error.downcast_ref::<ServiceError>() {
-                    Some(ServiceError(Code::Closed)) if group => {
-                        JoinProblem::Expired.into()
-                    }
                     Some(ServiceError(Code::Closed)) => {
                         JoinProblem::Used.into()
                     }
@@ -526,22 +537,15 @@ impl Client {
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let mut chat = Chat::new(
+            let chat = Chat::new(
                 own.clone(),
                 Stage::Joining {
                     reply: reply.clone(),
                     expires_at: code.expires_at,
-                    group,
-                    expected: code
-                        .admission
-                        .as_ref()
-                        .map(|admission| admission.group_id.clone()),
+                    group: false,
+                    expected: None,
                 },
             )?;
-            if group {
-                chat.kind = GroupKind::Group;
-                chat.label = code.title.clone();
-            }
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
@@ -770,9 +774,9 @@ impl Client {
                 Verification::Unverified
             };
             let setup = match chat.stage {
-                Stage::Creating { .. } | Stage::Joining { .. } => {
-                    Setup::Pending
-                }
+                Stage::Creating { .. }
+                | Stage::Joining { .. }
+                | Stage::PreparingGroupJoin { .. } => Setup::Pending,
                 Stage::Ready => Setup::Ready,
                 Stage::Closed => Setup::Expired,
             };

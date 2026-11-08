@@ -173,8 +173,13 @@ impl Client {
             let index = state.chat_index(&id)?;
             let result = match state.chats[index].stage.clone() {
                 Stage::Creating { .. } => self.accept_join(&id),
+                Stage::PreparingGroupJoin { .. } => self.resume_join(&id),
+                // A group attempt posts its saved request first, if the
+                // server may not have it yet.
                 Stage::Joining { reply, expires_at, .. } => {
-                    self.await_welcome(&id, &reply, expires_at)
+                    self.resume_join(&id).and_then(|()| {
+                        self.await_welcome(&id, &reply, expires_at)
+                    })
                 }
                 Stage::Ready
                     if state.chats[index].kind

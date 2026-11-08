@@ -598,6 +598,19 @@ fn dispatch(
                 "DELETE FROM join_requests WHERE box_id=?1 AND stored_at<?2",
                 params![id.0.as_slice(), cutoff],
             )?;
+            // A client that lost the reply posts the same bytes again;
+            // it gets the first number, and nothing is stored twice.
+            let stored: Option<i64> = conn
+                .query_row(
+                    "SELECT number FROM join_requests
+                     WHERE box_id=?1 AND payload=?2",
+                    params![id.0.as_slice(), request.data()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(number) = stored {
+                return Ok(Reply::Posted { number: number as u64 });
+            }
             let count: i64 = conn.query_row(
                 "SELECT count(*) FROM join_requests WHERE box_id=?1",
                 [id.0.as_slice()],

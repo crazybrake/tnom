@@ -47,6 +47,12 @@ pub enum Fault {
     LoseRotateReply,
     /// Each fetch gets `unavailable`.
     FetchUnavailable,
+    /// Each new log gets `unavailable`, and nothing is made.
+    CreateLogUnavailable,
+    /// Each join post gets `unavailable`, and nothing is stored.
+    PostUnavailable,
+    /// The server stores each join post, and the client sees an error.
+    LosePostReply,
 }
 
 #[derive(Clone)]
@@ -121,6 +127,17 @@ impl Mailbox for Direct {
             && matches!(operation, Operation::Fetch { .. })
         {
             return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        let post = matches!(operation, Operation::PostJoin { .. });
+        let create = matches!(operation, Operation::CreateLog { .. });
+        if (fault == Fault::PostUnavailable && post)
+            || (fault == Fault::CreateLogUnavailable && create)
+        {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::LosePostReply && post {
+            self.call(operation)?;
+            return Err(anyhow!("connection lost"));
         }
         if fault == Fault::DoubleJoin
             && matches!(operation, Operation::PostJoin { .. })

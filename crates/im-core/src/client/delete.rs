@@ -32,7 +32,8 @@ pub(super) fn allowed(
     message: &History,
     actor: Actor,
 ) -> bool {
-    if message.deleted {
+    // A system line is not a message, and no record of it exists.
+    if message.deleted || message.event.is_some() {
         return false;
     }
     match actor {

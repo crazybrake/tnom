@@ -450,6 +450,16 @@ fn search_is_case_insensitive_for_unicode() {
 }
 
 #[test]
+fn search_skips_events() {
+    let mut line = message("bob joined", false);
+    line.event = Some("bob joined".into());
+    let messages = [line, message("hi bob", false)];
+    let hits = find(&messages, "bob");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message, 1);
+}
+
+#[test]
 fn search_finds_each_hit_and_an_empty_query_finds_nothing() {
     let messages = [message("aa a", false), message("b", true)];
     assert_eq!(find(&messages, "a").len(), 3);

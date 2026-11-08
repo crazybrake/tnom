@@ -945,3 +945,26 @@ fn members_panel_shows_aliases_and_own_names() {
     assert!(line("bee-dog").contains("(anna!)"), "{text}");
     assert!(line("cat-elk").contains("(me)"), "{text}");
 }
+
+#[test]
+fn an_event_is_a_dim_line() {
+    let mut view = chat("a", "ann");
+    let mut line = message("", false, Delivery::PeerReceived);
+    line.id = "event-1-0".into();
+    line.event = Some("bob \u{202e}joined".into());
+    view.messages =
+        vec![line, message("hello", false, Delivery::PeerReceived)];
+    let (state, mut ui) = open(vec![view]);
+    let lines = screen(80, 16, &state, &mut ui);
+    let at = lines
+        .iter()
+        .position(|row| row.contains("bob  joined"))
+        .expect("event line");
+    let row = &lines[at];
+    // No author and no time: the line is centered.
+    assert!(!row.contains("ann"), "{row:?}");
+    assert!(!row.contains(':'), "{row:?}");
+    let lead = row.len() - row.trim_start().len();
+    assert!(lead > 20, "{row:?}");
+    assert!(lines.iter().any(|row| row.contains("hello")));
+}

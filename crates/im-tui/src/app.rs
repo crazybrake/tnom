@@ -98,7 +98,9 @@ impl App {
             .session
             .state
             .active_chat()
-            .and_then(|chat| chat.messages.last())
+            .and_then(|chat| {
+                chat.messages.iter().rev().find(|m| m.event.is_none())
+            })
             .map(|message| message.id.clone());
         match last {
             Some(id) => {
@@ -118,7 +120,9 @@ impl App {
         let Some(chat) = self.session.state.active_chat() else {
             return self.end_selection();
         };
-        let messages = &chat.messages;
+        // A system line cannot be selected, so the steps skip it.
+        let messages: Vec<_> =
+            chat.messages.iter().filter(|m| m.event.is_none()).collect();
         let Some(last) = messages.len().checked_sub(1) else {
             return self.end_selection();
         };
@@ -909,6 +913,40 @@ mod tests {
         app.ui.composer.clear();
         app.composer_changed();
         app
+    }
+
+    fn event(id: &str) -> im_core::client::MessageView {
+        let mut line = text(id, false);
+        line.text = String::new();
+        line.event = Some(format!("{id} joined"));
+        line
+    }
+
+    #[test]
+    fn selection_skips_events() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = empty_app(&root);
+        show(
+            &mut app,
+            vec![
+                text("one", true),
+                event("e1"),
+                text("two", true),
+                event("e2"),
+            ],
+        );
+        app.edit(LocalEdit::StartSelection);
+        assert_eq!(app.ui.selection.as_deref(), Some("two"));
+        app.edit(LocalEdit::SelectionMove(-1));
+        assert_eq!(app.ui.selection.as_deref(), Some("one"));
+        app.edit(LocalEdit::SelectionMove(1));
+        assert_eq!(app.ui.selection.as_deref(), Some("two"));
+        app.edit(LocalEdit::SelectionMove(1));
+        assert_eq!(app.ui.selection.as_deref(), Some("two"));
+        show(&mut app, vec![event("e3")]);
+        app.end_selection();
+        app.edit(LocalEdit::StartSelection);
+        assert!(app.ui.selection.is_none());
     }
 
     #[test]

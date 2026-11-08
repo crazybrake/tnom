@@ -86,6 +86,16 @@ fn message_rows(
     if context.marker == Some(index) {
         rows.push(divider("new", width, style));
     }
+    // A system line of a group change has no author and no time.
+    if let Some(event) = &message.event {
+        let text = fit(&clean_text(event), width);
+        let left = width.saturating_sub(cell_width(&text)) / 2;
+        rows.push(Line::styled(
+            format!("{}{text}", " ".repeat(left)),
+            style.dim(),
+        ));
+        return rows;
+    }
     let name_cells = (width / 5).min(MAX_NAME_CELLS);
     let label = match &message.sender {
         // A group row names its sender; a verified member has a mark.

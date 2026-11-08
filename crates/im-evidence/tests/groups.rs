@@ -1420,3 +1420,21 @@ fn a_local_name_resets_to_the_group_title() -> Result<()> {
     assert_eq!(view(&bob, &ids[1]).label, "Team");
     Ok(())
 }
+
+#[test]
+fn an_event_cannot_be_deleted() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let line = view(&alice, &ids[0])
+        .messages
+        .into_iter()
+        .find(|message| message.event.is_some())
+        .expect("event");
+    // The owner may delete each message, but an event is none.
+    assert!(!line.can_delete);
+    assert!(alice.delete_message(ids[0].clone(), &line.id).is_err());
+    assert_eq!(events(&alice, &ids[0]).len(), 1);
+    Ok(())
+}

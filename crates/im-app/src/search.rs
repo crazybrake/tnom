@@ -35,6 +35,10 @@ pub fn find(messages: &[MessageView], query: &str) -> Vec<Hit> {
     }
     let mut hits = Vec::new();
     for (message, view) in messages.iter().enumerate() {
+        // A system line is not a message.
+        if view.event.is_some() {
+            continue;
+        }
         let mut start = 0;
         while start < view.text.len() {
             if let Some(length) = match_length(&view.text[start..], &query)

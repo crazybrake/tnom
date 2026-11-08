@@ -18,7 +18,10 @@ TLS have executable tests and recorded evidence.
 
 the macOS client `im-gui` (GPUI) shows the same chats, with a chat list,
 a feed, a composer, invitations, verification, search, deletion, and
-optional Touch ID unlock. `im-gui` and `im` use the same profiles, one
+optional Touch ID unlock. its window shows the list and the chat side by
+side when it is wide, and one of them when it is narrow. a chat can open
+in its own window, and each function works with the keyboard alone.
+`im-gui` and `im` use the same profiles, one
 client at a time: a lock file `profile.lock` makes the second client
 say "The profile is open in another im client; close it first". the
 log server prints a server code (`ims1:`) that holds the endpoint, the
@@ -35,7 +38,7 @@ names, own names, aliases, and titles. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 599 Rust tests (Linux skips the `im-gui`
+input. macOS passes 668 Rust tests (Linux skips the `im-gui`
 tests) and 156 real terminal-process checks (159 with
 `--probe-burst`). the
 proof covers complete 32768-byte raw and paced messages, verification,
@@ -244,7 +247,39 @@ second client shows "The profile is open in another im client; close it
 first". close the first client and try again. closing the window of
 `im-gui` keeps the session and the sync running; click the Dock icon to
 open the window again, and press Cmd-Q to quit. `gui.json` in the
-profile directory keeps the switches `touch_id` and `show_text`.
+profile directory keeps the switches `touch_id` and `show_text`, the
+list width, the window place, and the last open chat.
+
+the window shows the chat list and the open chat side by side when it is
+at least the list width plus 380 pt wide. a narrower window shows one of
+them: the chat has `‹` with the unread count of the other chats, and
+Left or Esc goes back to the list. with no open chat, the list fills the
+window. drag the list border to change its width, from 240 to 420 pt. the
+info panel is a column from 1000 pt, else it covers the feed.
+
+the chat header has the search button and `⋯`, the chat menu. the same
+menu opens with a right click on a chat in the list and with Shift-F10.
+"Open in New Window" moves the chat to a window of its own. a chat shows
+in one window at most: a second open brings its window to the front, and
+a window whose chat is gone closes.
+
+| key | action |
+| --- | --- |
+| Tab, Shift-Tab | move between list, header, feed, and composer |
+| Esc | close the top layer: menu, sheet, search, info; then the list |
+| Left | back to the list, when the composer is empty |
+| Up, Down, Home, End, Enter | in the list: move and open |
+| a letter | in the list: start the chat search |
+| Up, Down, Enter | in the feed: move between messages, open the menu |
+| Space, Enter | in the header: open the chat menu |
+| Shift-F10 | the menu of the chat or message in focus |
+| Cmd-K | search the chats |
+| Cmd-F | search in the chat |
+| Cmd-1 to Cmd-9 | open the first nine chats |
+| Ctrl-Tab, Ctrl-Shift-Tab | next and previous chat |
+| Cmd-I | show or hide the info panel |
+| Cmd-comma | the Status sheet |
+| Cmd-W | close the window |
 
 ### start a chat
 

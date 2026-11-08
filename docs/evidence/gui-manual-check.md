@@ -155,8 +155,10 @@ paste a server code in the composer: the refusal shows.
 
 ## 19. search, rename, and Status
 
-Cmd-F, a word, Enter, Up, Down, Esc. rename in Info. the Status button
-shows the profile path, server, and version.
+Cmd-F or the search button, a word, Enter, Up, Down, Esc. a click on the
+chat title opens Info; rename there. a click on the connection state in
+the list header, or Cmd-comma, shows the profile path, server, and
+version.
 
 - result:
 - screenshot:
@@ -171,8 +173,8 @@ stop the server: the dot goes red "offline". a toast goes away after about
 
 ## 21. themes and glyphs
 
-light and dark themes: bubble and banner colors are legible. the glyphs of
-the delivery marks show in the system font.
+light and dark themes: bubble, banner, and avatar colors are legible.
+the clock and check icons of the delivery marks are sharp at each size.
 
 - result:
 - screenshot:
@@ -207,8 +209,40 @@ profile: it arrives after the Dock click, and the chat shows no gap.
 - result:
 - screenshot:
 
+## 26. no mouse from start to a sent message
+
+put the mouse away. start `im-gui`, unlock, and with the keys only: Esc
+to the list, Down to a chat, Enter, type, Enter to send, Shift-Tab to the
+feed, Up to a message, Enter for its menu, Esc, Tab to the header, Space
+for the chat menu, Down to Info, Enter, Esc. a focus ring shows each step.
+
+- result:
+- screenshot:
+
+## 27. width change with an open chat and an open search
+
+open a chat and Cmd-F with a word. make the window narrow: only the chat
+shows, with `‹` and the unread count. make it wide: the list comes back
+with the chat selected. the search and the draft stay at each step. with
+no open chat, the list fills the window at each width.
+
+- result:
+- screenshot:
+
+## 28. two windows with two chats
+
+right click a chat, "Open in New Window". the main window goes back to
+the list. open the same chat again: its window comes to the front, and no
+third window opens. send and read in both windows. delete the chat from
+the server side or leave it: its window closes and the main window shows
+"The chat is gone, so its window closed".
+
+- result:
+- screenshot:
+
 ## links and references
 
 - `docs/superpowers/specs/2026-11-07-gui-macos-design.md`
+- `docs/superpowers/specs/2026-11-08-gui-redesign-design.md`
 - `docs/threat-model.md`
 - `crates/im-evidence/tests/shared_profile.rs`

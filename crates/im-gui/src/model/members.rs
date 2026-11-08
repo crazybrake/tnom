@@ -14,6 +14,7 @@ pub struct MemberRow {
     pub role: Role,
     pub verified: bool,
     pub own: bool,
+    pub has_alias: bool,
 }
 
 fn rank(role: Role) -> u8 {
@@ -34,6 +35,7 @@ fn row(member: &MemberView) -> MemberRow {
         role: member.role,
         verified: member.verified,
         own: member.own,
+        has_alias: member.alias.is_some(),
     }
 }
 
@@ -74,6 +76,7 @@ pub fn sections(chat: &ChatView) -> Sections {
 pub enum MemberAction {
     Verify,
     SetAlias,
+    RemoveAlias,
     Role(Role),
     Remove,
 }
@@ -83,6 +86,7 @@ impl MemberAction {
         match self {
             Self::Verify => "Verify",
             Self::SetAlias => "Set Alias",
+            Self::RemoveAlias => "Remove Alias",
             Self::Role(Role::Owner) => "Make Owner",
             Self::Role(Role::Admin) => "Make Admin",
             Self::Role(Role::Member) => "Make Member",
@@ -108,6 +112,9 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
         return Vec::new();
     }
     let mut items = vec![MemberAction::Verify, MemberAction::SetAlias];
+    if row.has_alias {
+        items.push(MemberAction::RemoveAlias);
+    }
     if chat.rights.has(Rights::GRANT) {
         let roles = [Role::Owner, Role::Admin, Role::Member, Role::Reader];
         items.extend(
@@ -243,5 +250,19 @@ mod tests {
             "Make Admin"
         );
         assert_eq!(role_label(super::Role::Reader), "reader");
+    }
+
+    #[test]
+    fn a_member_with_an_alias_can_lose_it() {
+        use MemberAction::*;
+        let mut chat = team(super::Role::Member, Rights::SEND);
+        chat.members[0].alias = Some("Zee".into());
+        let rows = member_rows(&chat);
+        let zed = rows.iter().find(|r| r.title == "Zee").unwrap();
+        assert_eq!(
+            member_menu(&chat, zed),
+            [Verify, SetAlias, RemoveAlias]
+        );
+        assert_eq!(RemoveAlias.label(), "Remove Alias");
     }
 }

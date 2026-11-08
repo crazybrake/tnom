@@ -3,6 +3,7 @@
 use super::group_info::GroupUi;
 use super::{buttons, layer, perform_in, sheet};
 use crate::bridge::Bridge;
+use crate::model::members::sections;
 use gpui::{
     div, px, AnyElement, App, AppContext, Context, Entity,
     InteractiveElement, IntoElement, ParentElement, Render,
@@ -34,6 +35,9 @@ pub struct InfoPanel {
     pub(crate) link_approval: bool,
     pub(crate) link_open: bool,
     pub(crate) link_error: Option<&'static str>,
+    /// The group title field, for a member with the edit right.
+    pub(crate) title: Entity<InputState>,
+    pub(crate) leave_open: bool,
     /// The chat whose label is in the name field.
     chat: Option<ChatId>,
     _subscriptions: Vec<Subscription>,
@@ -55,6 +59,8 @@ impl InfoPanel {
             cx.new(|cx| InputState::new(window, cx).placeholder("Alias"));
         let link_uses = cx.new(|cx| InputState::new(window, cx));
         let link_days = cx.new(|cx| InputState::new(window, cx));
+        let title = cx
+            .new(|cx| InputState::new(window, cx).placeholder("No title"));
         let subscriptions = vec![
             cx.subscribe(&alias, |this, _, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -88,6 +94,8 @@ impl InfoPanel {
             link_approval: false,
             link_open: false,
             link_error: None,
+            title,
+            leave_open: false,
             chat: None,
             _subscriptions: subscriptions,
         }
@@ -127,7 +135,12 @@ impl InfoPanel {
                 .and_then(|c| c.own_name.as_deref())
                 .map(clean_text)
                 .unwrap_or_default();
+            let title =
+                active.map(|c| clean_text(&c.title)).unwrap_or_default();
             self.chat = id;
+            self.title.update(cx, |field, cx| {
+                field.set_value(title, window, cx)
+            });
             self.name
                 .update(cx, |name, cx| name.set_value(label, window, cx));
             self.own
@@ -205,9 +218,21 @@ impl Render for InfoPanel {
             } else {
                 title
             };
+            panel = panel.child(label("Group title, for all members"));
+            panel = if sections(chat).title {
+                panel.child(Input::new(&self.title)).child(
+                    div().flex().justify_end().child(
+                        Button::new("set-title")
+                            .label("Set title")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.submit_title(cx)
+                            })),
+                    ),
+                )
+            } else {
+                panel.child(div().child(title))
+            };
             panel = panel
-                .child(label("Group title, for all members"))
-                .child(div().child(title))
                 .child(label("My name in this group, seen by all members"))
                 .child(Input::new(&self.own))
                 .child(div().flex().justify_end().child(

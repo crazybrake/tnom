@@ -27,7 +27,17 @@ use im_app::text::clean_text;
 use im_app::time::day;
 use im_core::client::ChatView;
 use im_core::group::InviteKind;
-use im_core::group::MemberId;
+use im_core::group::{MemberId, Rights, Role};
+
+/// The rights of the admin role that an owner can change.
+const ADMIN_RIGHTS: [(u8, &str); 6] = [
+    (Rights::SEND, "Send messages"),
+    (Rights::INVITE, "Invite and answer requests"),
+    (Rights::REMOVE, "Remove members"),
+    (Rights::DELETE, "Delete messages of others"),
+    (Rights::GRANT, "Change roles"),
+    (Rights::EDIT, "Edit the group title"),
+];
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -83,6 +93,7 @@ impl InfoPanel {
             || self.group.alias_for.is_some()
             || self.group.remove.is_some()
             || self.link_open
+            || self.leave_open
     }
 
     /// Esc: the top sheet or menu of the group part closes.
@@ -90,8 +101,9 @@ impl InfoPanel {
         if self.group.menu.take().is_none()
             && self.group.alias_for.take().is_none()
             && self.group.remove.take().is_none()
+            && !std::mem::take(&mut self.link_open)
         {
-            self.link_open = false;
+            self.leave_open = false;
         }
         cx.notify();
     }
@@ -168,6 +180,12 @@ impl InfoPanel {
                 cx,
             ),
             MemberAction::Remove => self.group.remove = Some(member),
+            MemberAction::RemoveAlias => perform_in(
+                &bridge,
+                view,
+                Action::AliasOf(member, None),
+                cx,
+            ),
             MemberAction::SetAlias => {
                 let alias = self
                     .group_chat(cx)
@@ -414,6 +432,103 @@ impl InfoPanel {
         panel
     }
 
+    /// Sets the group title for all members.
+    pub(crate) fn submit_title(&mut self, cx: &mut Context<Self>) {
+        let title = self.title.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::Title(title), cx);
+    }
+
+    /// Adds or takes away one right of the admin role.
+    pub(crate) fn set_admin_right(
+        &mut self,
+        right: u8,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::Rights(vec![(on, right)]), cx);
+    }
+
+    pub(crate) fn ask_leave(&mut self, cx: &mut Context<Self>) {
+        self.leave_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_leave(
+        &mut self,
+        yes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let open = std::mem::take(&mut self.leave_open);
+        if open && yes {
+            let (bridge, view) = (self.bridge().clone(), self.view());
+            perform_in(&bridge, view, Action::Leave, cx);
+        }
+        cx.notify();
+    }
+
+    /// The text of the leave confirmation; an owner gets a hint first.
+    pub(crate) fn leave_text(&self, cx: &gpui::App) -> String {
+        let owner = self
+            .group_chat(cx)
+            .is_some_and(|chat| chat.role == Some(Role::Owner));
+        let mut text = String::from(
+            "You stop getting the messages of this group. To come back, \
+             you need a new invitation.",
+        );
+        if owner {
+            text.push_str(
+                " Give the owner role to another member first, so that \
+                 the group keeps an owner.",
+            );
+        }
+        text
+    }
+
+    fn admin_part(&self, panel: Div, cx: &mut Context<Self>) -> Div {
+        let Some(chat) = self.group_chat(cx) else {
+            return panel;
+        };
+        let shown = sections(chat);
+        let current = chat.admin_rights;
+        let mut panel = panel;
+        if shown.admin_rights {
+            let muted = cx.theme().muted_foreground;
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("Rights of the admin role"),
+            );
+            for (right, name) in ADMIN_RIGHTS {
+                panel = panel.child(
+                    Checkbox::new(("admin-right", right as usize))
+                        .label(name)
+                        .checked(current.has(right))
+                        .on_click(cx.listener(
+                            move |this, checked: &bool, _, cx| {
+                                this.set_admin_right(right, *checked, cx)
+                            },
+                        )),
+                );
+            }
+        }
+        panel.child(
+            div().pt(theme::tokens().space[2]).child(
+                Button::new("leave")
+                    .danger()
+                    .label("Leave the group")
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.ask_leave(cx)),
+                    ),
+            ),
+        )
+    }
+
     // Up and Down move in the members; Enter and Shift-F10 open the
     // menu of the member at the cursor, under its row.
     fn member_key(
@@ -550,7 +665,8 @@ impl InfoPanel {
                     .child(format!("Members ({count})")),
             )
             .child(list);
-        let mut panel = self.invite_part(panel, cx);
+        let panel = self.invite_part(panel, cx);
+        let mut panel = self.admin_part(panel, cx);
         if let Some((_, menu, at)) = &self.group.menu {
             let menu = anchored()
                 .position(*at)
@@ -566,6 +682,38 @@ impl InfoPanel {
 
     fn group_sheets(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut sheets = Vec::new();
+        if self.leave_open {
+            let card = sheet("Leave the group?", cx)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.leave_text(cx)),
+                )
+                .child(
+                    buttons()
+                        .child(
+                            Button::new("leave-cancel")
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.confirm_leave(false, cx)
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new("leave-yes")
+                                .danger()
+                                .label("Leave")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.confirm_leave(true, cx)
+                                    },
+                                )),
+                        ),
+                );
+            sheets.push(layer(card, cx).into_any_element());
+        }
         if self.link_open {
             let approval = self.link_approval;
             let mut card = sheet("Invitation link", cx)
@@ -965,5 +1113,54 @@ mod tests {
         for name in ["invite-0", "invite-1", "request-0", "request-1"] {
             assert!(cx.debug_bounds(name).is_some(), "{name}");
         }
+    }
+
+    #[gpui::test]
+    fn the_title_field_performs_title(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| {
+                info.title
+                    .update(cx, |f, cx| f.set_value("Team B", window, cx));
+                info.submit_title(cx);
+            })
+        });
+        assert_eq!(performed(&bridge, cx), ["Title Team B"]);
+    }
+
+    #[gpui::test]
+    fn a_check_box_changes_one_admin_right(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        info.update(cx, |info, cx| {
+            info.set_admin_right(Rights::INVITE, false, cx)
+        });
+        let expected = format!("Rights [(false, {})]", Rights::INVITE);
+        assert_eq!(performed(&bridge, cx), [expected]);
+    }
+
+    #[gpui::test]
+    fn leave_waits_for_the_confirmation(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        info.update(cx, |info, cx| info.ask_leave(cx));
+        assert!(performed(&bridge, cx).is_empty());
+        info.update(cx, |info, cx| info.confirm_leave(true, cx));
+        assert_eq!(performed(&bridge, cx), ["Leave"]);
+    }
+
+    #[gpui::test]
+    fn an_owner_sees_the_leave_hint(cx: &mut TestAppContext) {
+        let (info, _bridge, cx) = info(cx);
+        let text = info.read_with(cx, |info, cx| info.leave_text(cx));
+        assert!(
+            text.contains("Give the owner role to another member first"),
+            "{text}"
+        );
+    }
+
+    #[gpui::test]
+    fn remove_alias_performs_alias_of_none(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(2), MemberAction::RemoveAlias, cx);
+        assert_eq!(performed(&bridge, cx), ["AliasOf "]);
     }
 }

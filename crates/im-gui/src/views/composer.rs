@@ -272,7 +272,9 @@ impl Render for ComposerView {
                     .child(Banner::ReadOnly.text()),
             );
         }
+        // the same corners as the message bubbles.
         let field = Textarea::new(&self.input)
+            .rounded(super::theme::tokens().radius_bubble)
             .on_paste(paste_handler(cx.weak_entity()));
         column = column.child(
             div()

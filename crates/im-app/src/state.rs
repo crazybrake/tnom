@@ -637,6 +637,7 @@ impl AppState {
             Event::Renamed(snapshot) => {
                 self.adopt(snapshot);
                 self.action_pending = false;
+                self.say("Chat renamed on this device");
             }
             Event::Read(snapshot) => {
                 self.adopt(snapshot);

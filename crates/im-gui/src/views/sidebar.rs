@@ -56,6 +56,8 @@ pub struct Sidebar {
     pub(crate) focus: FocusHandle,
     /// The row of the keyboard cursor.
     pub(crate) cursor: Option<usize>,
+    /// The chat whose menu is open: its row has a ring meanwhile.
+    pub(crate) menu_chat: Option<ChatId>,
     list_focused: bool,
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -96,6 +98,7 @@ impl Sidebar {
             search,
             focus: cx.focus_handle(),
             cursor: None,
+            menu_chat: None,
             list_focused: false,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
@@ -182,6 +185,15 @@ impl Sidebar {
         cx.notify();
     }
 
+    pub(crate) fn mark_menu(
+        &mut self,
+        chat: Option<ChatId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_chat = chat;
+        cx.notify();
+    }
+
     pub(crate) fn cursor_chat(&self) -> Option<ChatId> {
         let row = self.rows.get(self.cursor?)?;
         Some(row.id.clone())
@@ -226,7 +238,8 @@ impl Sidebar {
         let active = self.active.as_ref() == Some(&row.id);
         let background =
             if active { theme.list_active } else { theme.sidebar };
-        let cursor = self.list_focused && self.cursor == Some(index);
+        let cursor = (self.list_focused && self.cursor == Some(index))
+            || self.menu_chat.as_ref() == Some(&row.id);
         let hover = theme.list_hover;
         let mark = match row.mark {
             RowMark::None => None,

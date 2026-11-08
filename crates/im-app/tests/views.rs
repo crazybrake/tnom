@@ -201,3 +201,12 @@ fn removing_a_view_frees_its_chat() {
     state.remove_view(ViewId::MAIN);
     assert!(state.view_of(ViewId::MAIN).is_some());
 }
+
+#[test]
+fn a_rename_says_so() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Rename("Ann B".into()));
+    state.apply(Event::Renamed(snapshot(vec![chat("a", "Ann B")])));
+    let notice = state.notice.as_ref().map(|n| n.text.as_str());
+    assert_eq!(notice, Some("Chat renamed on this device"));
+}

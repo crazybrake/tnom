@@ -132,6 +132,19 @@ impl Render for InfoPanel {
                     cx.listener(|this, _, _, cx| this.rename(cx)),
                 ),
             ));
+        if !direct {
+            // the local name hides the group title; both show here, so
+            // that a person sees what the rename changed.
+            let title = clean_text(&chat.title);
+            let title = if title.trim().is_empty() {
+                "no title".to_owned()
+            } else {
+                title
+            };
+            panel = panel
+                .child(label("Group title, for all members"))
+                .child(div().child(title));
+        }
         if direct {
             let bridge = self.bridge.clone();
             panel = panel.child(label("Identity")).child(

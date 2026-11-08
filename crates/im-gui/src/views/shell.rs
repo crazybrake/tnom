@@ -1371,4 +1371,33 @@ mod tests {
             screen.read_with(cx, |s, cx| s.sidebar.read(cx).cursor);
         assert_eq!(cursor, Some(0));
     }
+
+    #[gpui::test]
+    fn the_row_of_an_open_chat_menu_is_marked(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("chat-row-1").expect("row 1").center();
+        cx.simulate_mouse_down(
+            row,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            row,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let marked = |cx: &mut gpui::VisualTestContext| {
+            screen.read_with(cx, |s, cx| {
+                s.sidebar.read(cx).menu_chat.clone()
+            })
+        };
+        assert_eq!(marked(cx).as_deref(), Some("b"));
+        keys(cx, "escape");
+        assert_eq!(marked(cx), None);
+    }
 }

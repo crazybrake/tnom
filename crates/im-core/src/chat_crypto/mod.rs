@@ -288,6 +288,19 @@ pub(crate) fn join(
     Ok((group.group_id().as_slice().to_vec(), peer))
 }
 
+/// Deletes the stored MLS group: its epoch secrets and its context,
+/// which holds the log ID and the read token. A missing group is no
+/// error.
+pub(crate) fn forget(conn: &Connection, gid: &[u8]) -> Result<()> {
+    let provider = Provider::new(conn);
+    if let Some(mut group) =
+        MlsGroup::load(provider.storage(), &GroupId::from_slice(gid))?
+    {
+        group.delete(provider.storage())?;
+    }
+    Ok(())
+}
+
 fn load(conn: &Connection, gid: &[u8]) -> Result<MlsGroup> {
     MlsGroup::load(
         Provider::new(conn).storage(),

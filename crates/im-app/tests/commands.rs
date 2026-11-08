@@ -256,7 +256,7 @@ fn group_commands_parse_to_their_actions() {
     };
     assert_eq!(changes, [(true, Rights::INVITE), (false, Rights::REMOVE)]);
     assert!(matches!(run("/remove fox"), Action::Remove(n) if n == "fox"));
-    assert!(matches!(run("/leave"), Action::Leave));
+    assert!(matches!(run("/leave"), Action::Leave { confirmed: false }));
     assert!(matches!(run("/verify"), Action::ShowVerify(None)));
     assert!(matches!(
         run("/verify fox"),

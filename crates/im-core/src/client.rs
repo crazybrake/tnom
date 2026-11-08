@@ -553,6 +553,20 @@ impl Client {
         self.send_text(id, text, true)
     }
 
+    /// The number of MLS groups in the vault, for tests that check that
+    /// a deleted chat leaves no keys.
+    #[cfg(feature = "test-hooks")]
+    pub fn stored_groups(&mut self) -> Result<usize> {
+        self.vault.transaction(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT count(DISTINCT group_id) FROM openmls_group_data",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(usize::try_from(count)?)
+        })
+    }
+
     /// Sends with no check of own rights, as a modified client would.
     #[cfg(feature = "test-hooks")]
     pub fn send_unchecked(

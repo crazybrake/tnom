@@ -538,7 +538,12 @@ impl InfoPanel {
         let open = std::mem::take(&mut self.leave_open);
         if open && yes {
             let (bridge, view) = (self.bridge().clone(), self.view());
-            perform_in(&bridge, view, Action::Leave, cx);
+            perform_in(
+                &bridge,
+                view,
+                Action::Leave { confirmed: true },
+                cx,
+            );
         }
         self.refocus = true;
         cx.notify();

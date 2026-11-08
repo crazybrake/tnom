@@ -97,6 +97,8 @@ pub struct AppState {
     /// The chat of the main view that the profile keeps, to write it
     /// only when it changes.
     kept_chat: Option<ChatId>,
+    /// A direct chat that a first /leave asked about.
+    leave_asked: Option<ChatId>,
     action_pending: bool,
     generation: u64,
     views: BTreeMap<ViewId, ViewState>,
@@ -137,6 +139,7 @@ impl AppState {
             stored: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
             kept_chat: None,
+            leave_asked: None,
             action_pending: false,
             generation: 0,
             views: BTreeMap::from([(ViewId::MAIN, ViewState::new(true))]),
@@ -1028,18 +1031,31 @@ impl AppState {
                 self.action_pending = true;
                 return vec![Command::Enroll(token)];
             }
-            // a direct chat is deleted, and the peer gets a line.
-            Action::Leave => match self.active_chat().cloned() {
-                Some(chat) if chat.kind == GroupKind::Direct => {
-                    self.action_pending = true;
-                    return vec![Command::Leave(chat.id)];
+            // a direct chat is deleted with its history, so a typed
+            // command asks once; the GUI asks in its own sheet.
+            Action::Leave { confirmed } => {
+                match self.active_chat().cloned() {
+                    Some(chat) if chat.kind == GroupKind::Direct => {
+                        let asked = self.leave_asked.take()
+                            == Some(chat.id.clone());
+                        if !confirmed && !asked {
+                            self.leave_asked = Some(chat.id);
+                            self.say(
+                            "/leave again deletes this chat and its history; \
+                             the other person sees that you left",
+                        );
+                            return Vec::new();
+                        }
+                        self.action_pending = true;
+                        return vec![Command::Leave(chat.id)];
+                    }
+                    _ => {
+                        return self.group_command(0, |_, chat| {
+                            Some(Command::Leave(chat.id))
+                        });
+                    }
                 }
-                _ => {
-                    return self.group_command(0, |_, chat| {
-                        Some(Command::Leave(chat.id))
-                    });
-                }
-            },
+            }
             Action::Rename(name) => match self.cur().active.clone() {
                 Some(id) => {
                     self.action_pending = true;

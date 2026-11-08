@@ -120,7 +120,7 @@ pub(crate) fn commit(
     gid: &[u8],
     signer: &SignatureKeyPair,
     plan: Plan,
-) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+) -> Result<Committed> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
@@ -228,7 +228,16 @@ pub(crate) fn commit(
             && welcome.as_ref().is_none_or(|w| w.len() <= MAX_ENVELOPE),
         "commit exceeds envelope limit"
     );
-    Ok((commit, welcome))
+    Ok(Committed { commit, welcome, leaving })
+}
+
+/// An own commit, its welcome, and the members it removes by their own
+/// leave proposals. The committer cannot learn these from the rotation
+/// of tokens, because a member with no token leaves with no rotation.
+pub(crate) struct Committed {
+    pub commit: Vec<u8>,
+    pub welcome: Option<Vec<u8>>,
+    pub leaving: Vec<MemberId>,
 }
 
 /// The valid own names in the leaves of a group.
@@ -255,7 +264,7 @@ pub(crate) fn commit_proposals(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Committed>> {
     let group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
     let old = group_state(&group)?;
@@ -272,7 +281,7 @@ pub(crate) fn commit_proposals(
         state: None,
         own_name: None,
     };
-    Ok(Some(commit(conn, gid, signer, plan)?.0))
+    Ok(Some(commit(conn, gid, signer, plan)?))
 }
 
 /// A proposal that removes the sender from the group.
@@ -681,7 +690,7 @@ mod tests {
                 state: Some(next),
                 own_name: None,
             };
-            let (_, welcome) = commit(conn, &gid, &signer, plan)?;
+            let welcome = commit(conn, &gid, &signer, plan)?.welcome;
             crate::chat_crypto::merge_pending(conn, &gid)?;
             Ok((gid, welcome.expect("welcome"), id))
         })?;
@@ -735,7 +744,7 @@ mod tests {
         let id = from.id.clone();
         from.vault.transaction(|conn| {
             let signer = load_signer(conn, &id)?;
-            let (commit, _) = commit(conn, gid, &signer, plan)?;
+            let commit = commit(conn, gid, &signer, plan)?.commit;
             crate::chat_crypto::merge_pending(conn, gid)?;
             Ok(commit)
         })
@@ -908,7 +917,9 @@ mod tests {
             crate::chat_crypto::merge_pending(conn, &gid)?;
             Ok(found.expect("a commit"))
         })?;
-        let Opened::Commit(info) = open(&mut t.a, &gid, &committed)?
+        assert!(committed.leaving.contains(&t.c.id));
+        let Opened::Commit(info) =
+            open(&mut t.a, &gid, &committed.commit)?
         else {
             panic!("expected commit");
         };

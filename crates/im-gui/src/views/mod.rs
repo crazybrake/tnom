@@ -183,7 +183,7 @@ fn action_name(action: &Action) -> String {
         Action::Reject(n) => format!("Reject {n}"),
         Action::Title(title) => format!("Title {title}"),
         Action::Rights(changes) => format!("Rights {changes:?}"),
-        Action::Leave => "Leave".into(),
+        Action::Leave { .. } => "Leave".into(),
         Action::SetName(name) => {
             format!("SetName {}", name.as_deref().unwrap_or(""))
         }

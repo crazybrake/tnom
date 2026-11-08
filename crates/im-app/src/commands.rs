@@ -331,7 +331,7 @@ fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
             let name = rest.trim()[member.len()..].trim().to_owned();
             Some(Action::Alias((*member).to_owned(), Some(name)))
         }
-        ("leave", []) => Some(Action::Leave),
+        ("leave", []) => Some(Action::Leave { confirmed: false }),
         ("verify", []) => Some(Action::ShowVerify(None)),
         ("verify", [member]) => {
             Some(Action::ShowVerify(Some((*member).to_owned())))

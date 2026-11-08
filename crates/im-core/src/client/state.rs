@@ -76,6 +76,10 @@ pub(super) struct PendingCommit {
     /// Members that lose a token in this change.
     #[serde(default)]
     pub exclude: Vec<MemberId>,
+    /// Members that this commit removes by their own leave proposals.
+    /// None for a commit saved before this field.
+    #[serde(default)]
+    pub leaving: Option<Vec<MemberId>>,
 }
 
 /// New write and manage tokens, saved before the service changes them,

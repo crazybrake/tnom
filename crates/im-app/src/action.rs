@@ -59,7 +59,11 @@ pub enum Action {
     Remove(String),
     /// The same as `Remove`, for a member by its ID.
     RemoveMember(MemberId),
-    Leave,
+    /// Leaves a group or deletes a direct chat. A direct chat needs a
+    /// second unconfirmed Leave, or one confirmed by a dialog.
+    Leave {
+        confirmed: bool,
+    },
     /// Sets or removes the own name in the active group.
     SetName(Option<String>),
     /// A member, and a local alias for it, or none to remove one.

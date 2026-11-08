@@ -1438,3 +1438,56 @@ fn an_event_cannot_be_deleted() -> Result<()> {
     assert_eq!(events(&alice, &ids[0]).len(), 1);
     Ok(())
 }
+
+#[test]
+fn a_removed_reader_is_removed_in_the_feed_of_the_owner() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    let name = seen_name(&alice, &ids[0], &bob_id);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Reader)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    // A reader has no token, so the removal rotates nothing.
+    alice.remove_member(ids[0].clone(), &bob_id)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    assert_eq!(
+        events(&alice, &ids[0]).last(),
+        Some(&format!("{name} was removed"))
+    );
+    Ok(())
+}
+
+#[test]
+fn leaving_a_group_deletes_its_keys() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    assert_eq!(bob.stored_groups()?, 1);
+    bob.leave(ids[1].clone())?;
+    assert_eq!(bob.stored_groups()?, 0);
+    Ok(())
+}
+
+#[test]
+fn deleting_the_old_chat_keeps_the_new_membership() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.remove_member(ids[0].clone(), &bob_id)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let again = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &again).setup, Setup::Ready);
+    // The closed chat of the removal names the same group.
+    bob.leave(ids[1].clone())?;
+    alice.send(ids[0].clone(), "welcome back")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&bob, &again), ["welcome back"]);
+    Ok(())
+}

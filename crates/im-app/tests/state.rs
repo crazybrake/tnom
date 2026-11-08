@@ -165,13 +165,23 @@ fn a_sent_message_keeps_newer_composer_text() {
 }
 
 #[test]
-fn leave_deletes_a_direct_chat() {
+fn leave_deletes_a_direct_chat_after_a_second_leave() {
     let mut state = open(vec![chat("a", "ann")]);
-    let commands = state.dispatch(Action::Leave);
+    assert!(state.dispatch(Action::Leave { confirmed: false }).is_empty());
+    let asked = state.notice.as_ref().expect("a question");
+    assert!(asked.text.contains("again"), "{}", asked.text);
+    let commands = state.dispatch(Action::Leave { confirmed: false });
     let [Command::Leave(id)] = commands.as_slice() else {
         panic!("expected a leave command");
     };
     assert_eq!(id, "a");
+}
+
+#[test]
+fn a_confirmed_leave_deletes_a_direct_chat_at_once() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::Leave { confirmed: true });
+    assert!(matches!(commands.as_slice(), [Command::Leave(_)]));
 }
 
 #[test]

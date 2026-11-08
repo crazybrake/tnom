@@ -129,7 +129,7 @@ pub(super) fn start_commit(
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    let (commit, welcome) = chat_crypto::commit(conn, &gid, &signer, plan)
+    let committed = chat_crypto::commit(conn, &gid, &signer, plan)
         .map_err(|error| {
             if error.is::<chat_crypto::RuleBroken>() {
                 GroupProblem::NotAllowed.into()
@@ -138,15 +138,16 @@ pub(super) fn start_commit(
             }
         })?;
     chat.pending_commit = Some(PendingCommit {
-        commit: Blob::new(commit)?,
+        commit: Blob::new(committed.commit)?,
         seq: None,
-        welcome: welcome.map(Blob::new).transpose()?,
+        welcome: committed.welcome.map(Blob::new).transpose()?,
         replies,
         access,
         close,
         user,
         rotated: false,
         exclude: Vec::new(),
+        leaving: Some(committed.leaving),
     });
     Ok(())
 }
@@ -841,13 +842,22 @@ fn merged(
     // A member that leaves keeps the tokens it had, and nobody rotated
     // them. The owner changes them, so that a former manager cannot
     // rotate or open join boxes. A removal already rotated them.
-    let rotated = own.as_ref().is_some_and(|(pending, _)| pending.rotated);
+    // An own commit knows the members it removed by their leave
+    // proposals. A commit saved before that field falls back to the
+    // rotation: a removal that took a token rotated it.
+    let by_leave = |member: &MemberId| {
+        leaving.contains(member)
+            || own.as_ref().is_some_and(|(pending, _)| {
+                match &pending.leaving {
+                    Some(left) => left.contains(member),
+                    None => !pending.rotated,
+                }
+            })
+    };
     let departed_manager = old.as_ref().is_some_and(|old| {
         old.roles.keys().any(|member| {
             let left = !group.roles.contains_key(member);
-            let by_leave =
-                leaving.contains(member) || (own.is_some() && !rotated);
-            left && by_leave && old.holds_manage(member)
+            left && by_leave(member) && old.holds_manage(member)
         })
     });
     if departed_manager
@@ -884,9 +894,7 @@ fn merged(
         return Ok(());
     }
     if let Some(old) = &old {
-        let events = group_events(old, &group, |member| {
-            leaving.contains(member) || (own.is_some() && !rotated)
-        });
+        let events = group_events(old, &group, by_leave);
         for (n, event) in events.into_iter().enumerate() {
             chat.messages.push(History {
                 id: format!("event-{seq}-{n}"),
@@ -1174,11 +1182,18 @@ impl Client {
                 })?;
             }
         }
+        // The keys and the log tokens go with the chat.
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             state.chats.remove(index);
             state.outbox.retain(|item| item.chat != id);
+            // A closed chat of a removal and the chat of a new join
+            // share the group ID; the group stays for the open one.
+            let shared = state.chats.iter().any(|c| c.group == chat.group);
+            if let (Some(gid), false) = (&chat.group, shared) {
+                chat_crypto::forget(conn, gid)?;
+            }
             state.save(conn)
         })
     }
@@ -1203,6 +1218,12 @@ impl Client {
             let index = state.chat_index(&chat.id)?;
             state.chats.remove(index);
             state.outbox.retain(|item| item.chat != chat.id);
+            // A closed chat of a removal and the chat of a new join
+            // share the group ID; the group stays for the open one.
+            let shared = state.chats.iter().any(|c| c.group == chat.group);
+            if let (Some(gid), false) = (&chat.group, shared) {
+                chat_crypto::forget(conn, gid)?;
+            }
             state.save(conn)
         })
     }
@@ -1386,11 +1407,11 @@ impl Client {
             chat.leaving = false;
             let gid = chat.group.clone().ok_or_else(invalid)?;
             let signer = load_signer(conn, &chat.own)?;
-            if let Some(commit) =
+            if let Some(committed) =
                 chat_crypto::commit_proposals(conn, &gid, &signer)?
             {
                 chat.pending_commit = Some(PendingCommit {
-                    commit: Blob::new(commit)?,
+                    commit: Blob::new(committed.commit)?,
                     seq: None,
                     welcome: None,
                     replies: Vec::new(),
@@ -1399,6 +1420,7 @@ impl Client {
                     user: false,
                     rotated: false,
                     exclude: Vec::new(),
+                    leaving: Some(committed.leaving),
                 });
             }
             state.save(conn)

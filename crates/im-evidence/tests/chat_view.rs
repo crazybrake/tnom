@@ -160,8 +160,11 @@ fn deleting_a_direct_chat_tells_the_peer() -> Result<()> {
     alice.send(chat.clone(), "bye")?;
     pump(&mut alice, &mut bob)?;
     bob.mark_read(bob_chat.clone())?;
+    assert_eq!(alice.stored_groups()?, 1);
     alice.leave(chat)?;
     assert!(alice.snapshot()?.chats.is_empty());
+    // The keys and the log tokens go with the chat.
+    assert_eq!(alice.stored_groups()?, 0);
     pump(&mut alice, &mut bob)?;
     let seen = bob.snapshot()?.chats.remove(0);
     let lines: Vec<String> =
@@ -176,6 +179,7 @@ fn deleting_a_direct_chat_tells_the_peer() -> Result<()> {
     let before = fixture.shared.appends.lock().unwrap().len();
     bob.leave(bob_chat)?;
     assert!(bob.snapshot()?.chats.is_empty());
+    assert_eq!(bob.stored_groups()?, 0);
     assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
     Ok(())
 }

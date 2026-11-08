@@ -28,6 +28,7 @@ pub fn message(
         sender: None,
         deleted: false,
         can_delete: outgoing,
+        event: None,
         sender_own_name: None,
         sender_clash: false,
     }

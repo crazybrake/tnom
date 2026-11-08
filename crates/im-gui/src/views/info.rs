@@ -169,10 +169,9 @@ impl InfoPanel {
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
+        // an empty field resets the local name to the group title.
         let name = self.name.read(cx).value().trim().to_owned();
-        if !name.is_empty() {
-            perform_in(&self.bridge, self.view, Action::Rename(name), cx);
-        }
+        perform_in(&self.bridge, self.view, Action::Rename(name), cx);
         cx.notify();
     }
 }
@@ -216,7 +215,7 @@ impl Render for InfoPanel {
             .gap_2()
             .border_l_1()
             .border_color(border)
-            .child(label("Chat name, only on this device"))
+            .child(label("Chat name, only on this device; empty resets"))
             .child(Input::new(&self.name))
             .child(div().flex().justify_end().child(
                 Button::new("rename").label("Rename").on_click(

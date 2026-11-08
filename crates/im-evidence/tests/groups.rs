@@ -1407,3 +1407,16 @@ fn a_removed_member_joins_again() -> Result<()> {
     assert_eq!(view(&alice, &ids[0]).members.len(), 2);
     Ok(())
 }
+
+#[test]
+fn a_local_name_resets_to_the_group_title() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.rename(ids[1].clone(), "Mine")?;
+    assert_eq!(view(&bob, &ids[1]).label, "Mine");
+    bob.clear_label(ids[1].clone())?;
+    assert_eq!(view(&bob, &ids[1]).label, "Team");
+    Ok(())
+}

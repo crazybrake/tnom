@@ -395,11 +395,12 @@ fn suggestions_show_below_the_composer_for_slash_text() {
     let at = |needle: &str| {
         lines.iter().position(|line| line.contains(needle)).unwrap()
     };
-    assert!(at("/rename NAME") > at("› /re"));
-    assert!(lines[at("/rename NAME")].contains("set the local name"));
+    assert!(at("/rename [NAME]") > at("› /re"));
+    let rename = &lines[at("/rename [NAME]")];
+    assert!(rename.contains("set or reset the local"));
     ui.composer.set("/rename bob");
     let text = screen(80, 16, &state, &mut ui).join("\n");
-    assert!(!text.contains("set the local name"));
+    assert!(!text.contains("set or reset the local"));
 }
 
 #[test]

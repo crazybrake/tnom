@@ -248,6 +248,11 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_last_chat(Some(chat))?;
             return Ok(None);
         }
+        // An empty name resets the local name.
+        Command::Rename(chat, name) if name.trim().is_empty() => {
+            client.clear_label(chat)?;
+            Event::Renamed(client.snapshot()?)
+        }
         Command::Rename(chat, name) => {
             client.rename(chat, &name)?;
             Event::Renamed(client.snapshot()?)
@@ -633,6 +638,19 @@ mod tests {
             panic!("expected a rename event");
         };
         assert_eq!(snapshot.chats[0].label, "Ann");
+    }
+
+    #[test]
+    fn an_empty_rename_resets_the_label() {
+        let (_root, _alice, mut bob, chat) = pair();
+        let before = bob.snapshot().unwrap().chats[0].label.clone();
+        apply(&mut bob, Command::Rename(chat.clone(), "Ann".into()))
+            .unwrap();
+        let event = apply(&mut bob, Command::Rename(chat, String::new()));
+        let Ok(Some(Event::Renamed(snapshot))) = event else {
+            panic!("expected a rename event");
+        };
+        assert_eq!(snapshot.chats[0].label, before);
     }
 
     #[test]

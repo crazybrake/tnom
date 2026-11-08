@@ -89,7 +89,7 @@ fn join_keeps_the_code_in_a_secret_buffer() {
 
 #[test]
 fn missing_argument_gives_usage() {
-    for name in ["rename", "open", "join", "search"] {
+    for name in ["open", "join", "search"] {
         let Parsed::Usage(spec) = parse(&format!("/{name}")) else {
             panic!("expected usage for {name}");
         };
@@ -147,6 +147,14 @@ fn suggestions_match_prefix_and_availability() {
     assert!(names("hello", true, true).is_empty());
     assert!(names("/rename bob", true, true).is_empty());
     assert!(names("/help\nx", true, true).is_empty());
+}
+
+#[test]
+fn rename_with_no_name_resets_the_name() {
+    let Parsed::Run(Action::Rename(name)) = parse("/rename") else {
+        panic!("expected rename");
+    };
+    assert_eq!(name, "");
 }
 
 #[test]

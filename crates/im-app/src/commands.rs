@@ -104,8 +104,8 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("leave", "", "leave this group", Availability::InGroup),
     spec(
         "rename",
-        "NAME",
-        "set the local name of this chat",
+        "[NAME]",
+        "set or reset the local name of this chat",
         Availability::InChat,
     ),
     spec("search", "TEXT", "search in this chat", Availability::InChat),
@@ -355,7 +355,7 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("chats", true) => Action::ShowChats,
         ("open", false) => Action::Open(rest.to_owned()),
         ("contact", true) => Action::Contact,
-        ("rename", false) => Action::Rename(rest.to_owned()),
+        ("rename", _) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),
         ("status", true) => Action::Status,
         // The secret is typed in a hidden field, never on the command line.

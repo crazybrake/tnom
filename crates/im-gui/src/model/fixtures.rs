@@ -52,6 +52,7 @@ pub fn message(id: &str, text: &str, outgoing: bool) -> MessageView {
         sender_clash: false,
         deleted: false,
         can_delete: outgoing,
+        event: None,
     }
 }
 

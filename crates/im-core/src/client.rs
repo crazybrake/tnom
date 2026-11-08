@@ -702,6 +702,17 @@ impl Client {
         })
     }
 
+    /// Removes the local name, so that the chat shows its group title
+    /// or the peer again.
+    pub fn clear_label(&mut self, id: ChatId) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&id)?;
+            state.chats[index].label = None;
+            state.save(conn)
+        })
+    }
+
     pub fn mark_read(&mut self, id: ChatId) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;

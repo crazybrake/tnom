@@ -48,6 +48,7 @@ fn with_text(id: &str, text: &str) -> ChatView {
         sender_clash: false,
         deleted: false,
         can_delete: false,
+        event: None,
     });
     chat
 }

@@ -12,6 +12,11 @@ through an independent trusted channel before marking a peer verified.
 
 ## current status
 
+the approved [group admission plan][admission] is pending implementation.
+it requires approval for group links, keeps at most one active chat or
+pending join per profile and group, and makes retries reuse that attempt.
+the current invitation behavior described below has not changed yet.
+
 this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the log service, and pinned
 TLS have executable tests and recorded evidence.
@@ -509,6 +514,10 @@ update this README when a significant change affects it. follow the
 repository instructions for checks and commit messages.
 
 ## links and references
+
+- [group admission plan][admission]
+
+[admission]: docs/superpowers/plans/2026-11-08-group-admission.md
 
 - [project overview](PROJECT.md)
 - [repository instructions](AGENTS.md)

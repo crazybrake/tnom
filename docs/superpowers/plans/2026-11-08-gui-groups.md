@@ -19,6 +19,10 @@ change.
 **Spec:** `docs/superpowers/specs/2026-11-07-gui-macos-design.md`,
 section "phase 4 design: groups".
 
+the approved [group admission plan] replaces task 3's optional link
+approval control. its core, command, and GUI changes are pending. use
+that follow-up plan for admission work; do not add an approval toggle.
+
 ## global constraints
 
 - language of code, comments, docs: English (Simplified Technical
@@ -220,6 +224,10 @@ section "phase 4 design: groups".
 - [ ] **Step 4: commit** `docs: describe the group info of im-gui`.
 
 ## links and references
+
+- [group admission plan]
+
+[group admission plan]: 2026-11-08-group-admission.md
 
 - [spec](../specs/2026-11-07-gui-macos-design.md)
 - [redesign spec](../specs/2026-11-08-gui-redesign-design.md)

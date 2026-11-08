@@ -27,8 +27,9 @@ out of scope:
 ## goals
 
 - a person creates a group and is its owner.
-- members join by a one-time code or by a reusable link with limits. an
-  invitation can require approval by a manager.
+- members join by a one-time code or by a reusable link with limits.
+  each request from a link needs approval by a manager. see the admission
+  update below; it replaces the earlier optional approval rule.
 - roles are sets of rights. the owner configures the rights of the
   administrator role.
 - a reader can read and cannot send.
@@ -211,6 +212,54 @@ names, or roles.
 
 ## joining and invitations
 
+### admission update: 2026-11-08
+
+the owner approved these rules in conversation on 2026-11-08 and asked
+for an implementation plan for another agent. this section replaces
+conflicting invitation and GUI rules in earlier plans. it describes
+planned behavior; the implementation is still pending.
+
+- a one-time invitation gives the right to one successful admission.
+  it is consumed by the accepted add commit, not by opening the code or
+  posting a request. no second admission can use it, even with another
+  name, another profile, concurrent requests, or competing managers.
+- a reusable group link creates a request. an owner or administrator
+  with `invite` must approve it. a member with `invite` can still create
+  a link, but cannot approve its requests. one-time invitations keep the
+  existing right to invite without a separate approval.
+- link use and lifetime limits remain. only a successful admission
+  spends a use; a pending, rejected, duplicate, or failed request does
+  not. expiry and revocation still prevent admission.
+- one profile has at most one active membership in a group. opening
+  any code for that group opens the existing chat, even under another
+  own name. it posts no request and spends no use of the code.
+- one profile has at most one pending join attempt for that group.
+  opening the same code, another code, retrying after a lost reply, or
+  restarting resumes that attempt with its existing key and reply log.
+- a former member can apply again after leaving or removal. a new
+  one-time invitation permits admission; a live group link requires a
+  new approval. the former one-time invitation stays consumed.
+- names and aliases never establish identity. membership keys remain
+  separate for each chat. independent profiles cannot be identified as
+  the same person; a global identity or permanent person ban is out of
+  scope. these are client guarantees for one profile.
+- direct chat invitations keep their existing behavior.
+
+the selected approach enforces these rules in the shared core, with
+matching terminal and GUI controls. changing only the link form would
+leave other callers able to bypass approval. using one global member
+key would violate ADR 0004. both alternatives are rejected.
+
+the implementation plan uses the existing random MLS group ID in the
+sealed group code metadata to recognize all codes for the same group.
+this is an implementation choice, not a new global user identity. the
+welcome must match that ID before it replaces stored MLS state. the
+code format change and old-code rejection must be explicit; no silent
+fallback to automatic admission is allowed.
+
+see the [group admission plan]. its unchecked steps are the handoff;
+do not treat this approved design as an implemented feature.
+
 ### invitation code
 
 an invitation code holds:
@@ -338,7 +387,7 @@ new registry commands. a later GUI uses the same actions.
 | `/group NAME` | create a group | none |
 | `/contact` | create a code for a new direct chat | none |
 | `/invite` | create a one-time code for the active group | `invite` |
-| `/link [uses=N] [days=N] [approve]` | create a reusable link | `invite` |
+| `/link [uses=N] [days=N]` | create an approval-only link | `invite` |
 | `/invites`, `/revoke N` | list and revoke invitations | `invite` |
 | `/requests` | show join requests | `invite` |
 | `/approve N`, `/reject N` | decide a join request | `invite` |
@@ -471,6 +520,10 @@ a later design can:
 - keep front servers with no state, which route each request by log ID.
 
 ## links and references
+
+- [group admission plan]
+
+[group admission plan]: ../plans/2026-11-08-group-admission.md
 
 - [project overview](../../../PROJECT.md)
 - [console interface design](2026-10-31-console-ui-design.md)

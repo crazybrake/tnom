@@ -16,6 +16,9 @@ do not read whole directories. read only the lines that the task needs.
 1. see a document outline first: `rg -n '^#' FILE`. then read one section.
 1. test one crate: `cargo test -q -p CRATE 2>&1 | tail -n 30`. test the
    full workspace only before a commit.
+1. keep checks proportional to the change. for documentation-only
+   changes, check markdown, line lengths, links, and the diff. do not
+   build Rust or run code tests. a commit alone does not require them.
 1. do not start a subagent for a search that `rg` or `tags` can do.
 1. generated files are blocked for file reads: `target/`, `.cache/`,
    `.superpowers/`, `docs/evidence/runs/`, `Cargo.lock`, and `tags`.

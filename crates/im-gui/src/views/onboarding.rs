@@ -1,6 +1,7 @@
 //! The first start and unlock screens. The model is `UnlockFlow`; this
 //! file only draws it and sends the clicks to `Root`.
 use super::root::Root;
+use super::theme;
 use crate::model::unlock::{strength, Screen, UnlockFlow};
 use gpui::{
     div, px, AnyElement, App, AppContext, Context, Entity, Hsla,
@@ -93,15 +94,49 @@ fn hint(flow: &UnlockFlow) -> &'static str {
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let flow = &root.flow;
+    let t = theme::tokens();
     let theme = cx.theme();
     let (danger, muted) = (theme.danger, theme.muted_foreground);
+    let (accent, background) = (theme.primary, theme.background);
+    let on_accent = theme.primary_foreground;
+    // the card shrinks with the window: 400 pt at most, with an outer
+    // margin, so that a 360 pt window still shows the whole field.
+    let mark = div()
+        .size(px(56.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(accent)
+        .text_color(on_accent)
+        .text_size(px(22.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .child("im");
     let mut column = div()
+        .w_full()
+        .max_w(px(400.))
         .flex()
         .flex_col()
-        .gap_3()
-        .w(px(420.))
-        .child(div().text_xl().child(title(flow.screen)))
-        .child(div().text_color(muted).child(hint(flow)));
+        .gap(t.space[2])
+        .child(div().flex().justify_center().pb(t.space[1]).child(mark))
+        .child(
+            div()
+                .text_center()
+                .text_size(px(20.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title(flow.screen)),
+        );
+    let text = hint(flow);
+    if !text.is_empty() {
+        column = column.child(
+            div()
+                .text_center()
+                .text_size(t.text_body)
+                .text_color(muted)
+                .child(text),
+        );
+    }
+    column = column.child(div().h(t.space[0]));
     match flow.screen {
         Screen::Welcome => {
             column =
@@ -124,6 +159,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             column = column.child(
                 div()
                     .flex()
+                    .flex_col()
                     .gap_2()
                     .child(button(
                         "yes",
@@ -131,11 +167,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         cx,
                         |root, cx| root.accept(true, cx),
                     ))
-                    .child(Button::new("no").label("Not now").on_click(
-                        cx.listener(|root, _, _, cx| {
-                            root.accept(false, cx)
-                        }),
-                    )),
+                    .child(
+                        Button::new("no")
+                            .w_full()
+                            .label("Not now")
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                root.accept(false, cx)
+                            })),
+                    ),
             );
         }
         Screen::Busy => {
@@ -147,13 +186,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         Screen::Working | Screen::Stopped => {}
     }
     if let Some(error) = flow.error {
-        column = column.child(div().text_color(danger).child(error));
+        column = column.child(
+            div()
+                .text_center()
+                .text_size(t.text_body)
+                .text_color(danger)
+                .child(error),
+        );
     }
     div()
         .size_full()
+        .p(t.space[4])
         .flex()
         .items_center()
         .justify_center()
+        .bg(background)
         .child(column)
         .into_any_element()
 }
@@ -169,22 +216,27 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .child(Input::new(&fields.enrollment));
     } else {
         form = form.child(Input::new(&fields.main)).child(
-            Button::new("paste").label("Paste").on_click(
+            Button::new("paste").w_full().label("Paste").on_click(
                 cx.listener(|root, _, window, cx| root.paste(window, cx)),
             ),
         );
     }
     let label = if fields.advanced { "Server code" } else { "Advanced" };
-    form.child(div().flex().gap_2().child(submit_button(cx)).child(
-        Button::new("advanced").ghost().label(label).on_click(
-            cx.listener(|root, _, _, cx| root.toggle_advanced(cx)),
-        ),
-    ))
-    .into_any_element()
+    form.child(submit_button(cx))
+        .child(
+            Button::new("advanced")
+                .ghost()
+                .w_full()
+                .label(label)
+                .on_click(
+                    cx.listener(|root, _, _, cx| root.toggle_advanced(cx)),
+                ),
+        )
+        .into_any_element()
 }
 
 fn submit_button(cx: &mut Context<Root>) -> Button {
-    Button::new("submit").primary().label("Continue").on_click(
+    Button::new("submit").primary().w_full().label("Continue").on_click(
         cx.listener(|root, _, window, cx| root.submit(window, cx)),
     )
 }
@@ -197,6 +249,7 @@ fn button(
 ) -> Button {
     Button::new(id)
         .primary()
+        .w_full()
         .label(label)
         .on_click(cx.listener(move |root, _, _, cx| f(root, cx)))
 }

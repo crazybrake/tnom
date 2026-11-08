@@ -38,6 +38,14 @@ pub struct InfoPanel {
     /// The group title field, for a member with the edit right.
     pub(crate) title: Entity<InputState>,
     pub(crate) leave_open: bool,
+    /// The focus of the whole panel; the shell sees its zone by it.
+    pub(crate) focus: gpui::FocusHandle,
+    /// The member list takes the focus at the next frame, after a menu
+    /// or a sheet closes.
+    pub(crate) refocus: bool,
+    /// The generation of the snapshot at the last admin rights change;
+    /// a second change waits for a newer snapshot.
+    pub(crate) rights_at: Option<u64>,
     /// The chat whose label is in the name field.
     chat: Option<ChatId>,
     _subscriptions: Vec<Subscription>,
@@ -96,6 +104,9 @@ impl InfoPanel {
             link_error: None,
             title,
             leave_open: false,
+            focus: cx.focus_handle(),
+            refocus: false,
+            rights_at: None,
             chat: None,
             _subscriptions: subscriptions,
         }
@@ -269,11 +280,20 @@ impl Render for InfoPanel {
                     ),
             );
         }
+        if std::mem::take(&mut self.refocus) {
+            let focus = self.group.focus.clone();
+            cx.defer_in(window, move |_, window, cx| {
+                focus.focus(window, cx)
+            });
+        }
+        let sheets = self.group_sheets(window, cx);
         div()
             .id("info")
             .size_full()
+            .track_focus(&self.focus)
             .overflow_y_scroll()
             .child(panel)
+            .children(sheets)
             .into_any_element()
     }
 }

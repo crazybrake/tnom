@@ -121,10 +121,14 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
     }
     if chat.rights.has(Rights::GRANT) {
         let roles = [Role::Owner, Role::Admin, Role::Member, Role::Reader];
+        // giving the owner role is a transfer: only the owner can, and
+        // the owner becomes an admin.
+        let owner = chat.role == Some(Role::Owner);
         items.extend(
             roles
                 .into_iter()
                 .filter(|role| *role != row.role)
+                .filter(|role| owner || *role != Role::Owner)
                 .map(MemberAction::Role),
         );
     }
@@ -275,5 +279,22 @@ mod tests {
         let chat = team(super::Role::Owner, Rights::ALL);
         let rows = member_rows(&chat);
         assert_eq!(rows[0].hint.as_deref(), Some("(you)"));
+    }
+
+    #[test]
+    fn only_the_owner_sees_make_owner() {
+        use MemberAction::*;
+        let admin = team(super::Role::Admin, Rights::ALL);
+        let rows = member_rows(&admin);
+        let zed = rows.iter().find(|r| r.title == "zed").unwrap();
+        assert!(
+            !member_menu(&admin, zed).contains(&Role(super::Role::Owner))
+        );
+        let owner = team(super::Role::Owner, Rights::ALL);
+        let rows = member_rows(&owner);
+        let zed = rows.iter().find(|r| r.title == "zed").unwrap();
+        assert!(
+            member_menu(&owner, zed).contains(&Role(super::Role::Owner))
+        );
     }
 }

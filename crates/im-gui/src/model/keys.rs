@@ -7,6 +7,8 @@ pub enum Zone {
     Header,
     Feed,
     Composer,
+    /// The info panel; its fields and buttons keep their own keys.
+    Info,
 }
 
 /// A layer over the chat. Esc closes the top one first.
@@ -96,6 +98,8 @@ pub fn resolve(key: Key, focus: &Focus) -> Move {
         (Zone::Feed, Key::Enter | Key::ShiftF10) => Move::MessageMenu,
         (Zone::Feed, Key::Esc) => Move::ToComposer,
         (Zone::Header, Key::Space | Key::Enter) => Move::ChatMenu,
+        (Zone::Info, Key::Esc) => Move::ToComposer,
+        (Zone::Info, _) => Move::None,
         (_, Key::ShiftF10) => Move::ChatMenu,
         (_, Key::Esc) => back,
         (Zone::Composer, Key::Left) if !focus.composer_empty => Move::None,
@@ -143,13 +147,14 @@ pub fn key_of(name: &str, mods: Mods) -> Option<Key> {
     Some(key)
 }
 
-const ORDER: [Zone; 4] =
-    [Zone::List, Zone::Header, Zone::Feed, Zone::Composer];
+const ORDER: [Zone; 5] =
+    [Zone::List, Zone::Header, Zone::Feed, Zone::Composer, Zone::Info];
 
-fn step(zone: Zone, list_shown: bool, forward: bool) -> Zone {
+fn step(zone: Zone, shown: Shown, forward: bool) -> Zone {
     let zones: Vec<Zone> = ORDER
         .into_iter()
-        .filter(|z| list_shown || *z != Zone::List)
+        .filter(|z| shown.list || *z != Zone::List)
+        .filter(|z| shown.info || *z != Zone::Info)
         .collect();
     let at = zones.iter().position(|z| *z == zone).unwrap_or(0);
     let count = zones.len();
@@ -157,12 +162,19 @@ fn step(zone: Zone, list_shown: bool, forward: bool) -> Zone {
     zones[next % count]
 }
 
-pub fn next_zone(zone: Zone, list_shown: bool) -> Zone {
-    step(zone, list_shown, true)
+/// The zones that the window shows now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub list: bool,
+    pub info: bool,
 }
 
-pub fn previous_zone(zone: Zone, list_shown: bool) -> Zone {
-    step(zone, list_shown, false)
+pub fn next_zone(zone: Zone, shown: Shown) -> Zone {
+    step(zone, shown, true)
+}
+
+pub fn previous_zone(zone: Zone, shown: Shown) -> Zone {
+    step(zone, shown, false)
 }
 
 #[cfg(test)]
@@ -278,10 +290,43 @@ mod tests {
 
     #[test]
     fn tab_skips_the_list_when_it_is_hidden() {
-        assert_eq!(next_zone(Zone::Composer, false), Zone::Header);
-        assert_eq!(next_zone(Zone::Composer, true), Zone::List);
-        assert_eq!(previous_zone(Zone::Header, false), Zone::Composer);
-        assert_eq!(previous_zone(Zone::Header, true), Zone::List);
-        assert_eq!(next_zone(Zone::List, true), Zone::Header);
+        assert_eq!(
+            next_zone(Zone::Composer, Shown { list: false, info: false }),
+            Zone::Header
+        );
+        assert_eq!(
+            next_zone(Zone::Composer, Shown { list: true, info: false }),
+            Zone::List
+        );
+        assert_eq!(
+            previous_zone(
+                Zone::Header,
+                Shown { list: false, info: false }
+            ),
+            Zone::Composer
+        );
+        assert_eq!(
+            previous_zone(Zone::Header, Shown { list: true, info: false }),
+            Zone::List
+        );
+        assert_eq!(
+            next_zone(Zone::List, Shown { list: true, info: false }),
+            Zone::Header
+        );
+    }
+
+    #[test]
+    fn tab_reaches_the_info_when_it_shows() {
+        let both = Shown { list: true, info: true };
+        assert_eq!(next_zone(Zone::Composer, both), Zone::Info);
+        assert_eq!(next_zone(Zone::Info, both), Zone::List);
+    }
+
+    #[test]
+    fn the_info_keeps_its_keys_but_esc_leaves_it() {
+        let at = focus(Zone::Info, &[], false);
+        assert_eq!(resolve(Key::Left, &at), Move::None);
+        assert_eq!(resolve(Key::Up, &at), Move::None);
+        assert_eq!(resolve(Key::Esc, &at), Move::ToComposer);
     }
 }

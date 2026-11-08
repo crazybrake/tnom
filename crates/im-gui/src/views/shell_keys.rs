@@ -5,7 +5,7 @@ use super::shell::Shell;
 use super::sidebar::Cursor;
 use crate::model::keys::{
     key_of, next_zone, previous_zone, resolve, Focus, Key, Layer, Mods,
-    Move, Zone,
+    Move, Shown, Zone,
 };
 use crate::model::layout::Info;
 use gpui::{
@@ -89,6 +89,8 @@ impl Shell {
             (Zone::Header, false)
         } else if self.feed.read(cx).focus.is_focused(window) {
             (Zone::Feed, false)
+        } else if self.info.read(cx).focus.contains_focused(window, cx) {
+            (Zone::Info, true)
         } else {
             (Zone::Composer, true)
         }
@@ -156,13 +158,18 @@ impl Shell {
         let Some(key) = key_of(&stroke.key, mods) else {
             return;
         };
-        // the member list of the info panel keeps its own keys; Tab and
-        // Esc still work here.
-        let members = self.info.read(cx).group.focus.is_focused(window);
-        if members && !matches!(key, Key::Tab | Key::ShiftTab | Key::Esc) {
+        let (zone, field) = self.zone(window, cx);
+        // inside the info panel Tab goes from field to button; the last
+        // one leaves for the next zone through the window order.
+        if zone == Zone::Info && matches!(key, Key::Tab | Key::ShiftTab) {
+            cx.stop_propagation();
+            if key == Key::Tab {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
             return;
         }
-        let (zone, field) = self.zone(window, cx);
         if field && zone == Zone::List && !list_field_key(key) {
             return;
         }
@@ -213,10 +220,14 @@ impl Shell {
             }
             Move::SelectLast => self.list_cursor(Cursor::Last, window, cx),
             Move::NextZone | Move::PreviousZone => {
+                let zones = Shown {
+                    list: shown.list,
+                    info: shown.chat && shown.info != Info::Closed,
+                };
                 let next = if step == Move::NextZone {
-                    next_zone(zone, shown.list)
+                    next_zone(zone, zones)
                 } else {
-                    previous_zone(zone, shown.list)
+                    previous_zone(zone, zones)
                 };
                 self.focus_zone(next, shown.chat, window, cx);
             }
@@ -286,6 +297,15 @@ impl Shell {
                 focus.focus(window, cx)
             }
             (Zone::Composer, true) => self.focus_composer(window, cx),
+            (Zone::Info, true) => {
+                let info = self.info.read(cx);
+                let focus = if info.is_group(cx) {
+                    info.group.focus.clone()
+                } else {
+                    info.focus.clone()
+                };
+                focus.focus(window, cx)
+            }
         }
     }
 

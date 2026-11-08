@@ -3,7 +3,7 @@
 //! `model::members`; this file draws them and performs the actions.
 use super::info::InfoPanel;
 use super::theme;
-use super::{buttons, layer, perform_in, popup, sheet, MenuEntry};
+use super::{buttons, perform_in, popup, sheet, window_layer, MenuEntry};
 use crate::model::members::{
     member_menu, member_rows, role_label, sections, MemberAction,
     MemberRow,
@@ -11,7 +11,7 @@ use crate::model::members::{
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
     AnyElement, Bounds, Context, DismissEvent, Div, Entity, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    Focusable, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Point, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
@@ -47,6 +47,8 @@ pub(crate) struct GroupUi {
     pub(crate) cursor: Option<usize>,
     alias_for: Option<MemberId>,
     remove: Option<MemberId>,
+    /// The member who gets the owner role after a confirmation.
+    transfer: Option<MemberId>,
     pub(crate) focus: FocusHandle,
     /// The member row at the cursor writes its place here at each frame.
     cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -59,6 +61,7 @@ impl GroupUi {
             cursor: None,
             alias_for: None,
             remove: None,
+            transfer: None,
             focus,
             cursor_bounds: Rc::default(),
         }
@@ -92,8 +95,15 @@ impl InfoPanel {
         self.group.menu.is_some()
             || self.group.alias_for.is_some()
             || self.group.remove.is_some()
+            || self.group.transfer.is_some()
             || self.link_open
             || self.leave_open
+    }
+
+    pub(crate) fn is_group(&self, cx: &gpui::App) -> bool {
+        self.group_chat(cx).is_some_and(|chat| {
+            chat.kind == im_core::group::GroupKind::Group
+        })
     }
 
     /// Esc: the top sheet or menu of the group part closes.
@@ -101,10 +111,12 @@ impl InfoPanel {
         if self.group.menu.take().is_none()
             && self.group.alias_for.take().is_none()
             && self.group.remove.take().is_none()
+            && self.group.transfer.take().is_none()
             && !std::mem::take(&mut self.link_open)
         {
             self.leave_open = false;
         }
+        self.refocus = true;
         cx.notify();
     }
 
@@ -145,6 +157,7 @@ impl InfoPanel {
         let menu = popup(entries, window, cx);
         self.keep(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.group.menu = None;
+            this.refocus = true;
             cx.notify();
         }));
         menu.focus_handle(cx).focus(window, cx);
@@ -173,6 +186,9 @@ impl InfoPanel {
                 Action::ShowVerifyMember(member),
                 cx,
             ),
+            MemberAction::Role(Role::Owner) => {
+                self.group.transfer = Some(member)
+            }
             MemberAction::Role(role) => perform_in(
                 &bridge,
                 view,
@@ -220,6 +236,38 @@ impl InfoPanel {
                 );
             }
         }
+        self.refocus = true;
+        cx.notify();
+    }
+
+    /// The text of the owner transfer confirmation.
+    pub(crate) fn transfer_text(&self, cx: &gpui::App) -> String {
+        let name = self
+            .group
+            .transfer
+            .as_ref()
+            .and_then(|id| self.rows(cx).into_iter().find(|r| &r.id == id))
+            .map(|row| row.title)
+            .unwrap_or_default();
+        format!(
+            "{name} becomes the owner of the group. You become an admin, \
+             and only the new owner can give the role back."
+        )
+    }
+
+    pub(crate) fn confirm_transfer(
+        &mut self,
+        yes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(member) = self.group.transfer.take() {
+            if yes && self.knows(&member, cx) {
+                let (bridge, view) = (self.bridge().clone(), self.view());
+                let action = Action::SetRoleOf(member, Role::Owner);
+                perform_in(&bridge, view, action, cx);
+            }
+        }
+        self.refocus = true;
         cx.notify();
     }
 
@@ -234,6 +282,7 @@ impl InfoPanel {
             let (bridge, view) = (self.bridge().clone(), self.view());
             perform_in(&bridge, view, Action::AliasOf(member, alias), cx);
         }
+        self.refocus = true;
         cx.notify();
     }
 
@@ -277,6 +326,7 @@ impl InfoPanel {
             return;
         };
         self.link_open = false;
+        self.refocus = true;
         let approval = self.link_approval;
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(
@@ -464,6 +514,13 @@ impl InfoPanel {
         on: bool,
         cx: &mut Context<Self>,
     ) {
+        // each change sends a full mask from the snapshot; a second one
+        // before the next snapshot would undo the first.
+        let generation = self.bridge().read(cx).session.state.generation();
+        if self.rights_at == Some(generation) {
+            return;
+        }
+        self.rights_at = Some(generation);
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Rights(vec![(on, right)]), cx);
     }
@@ -483,6 +540,7 @@ impl InfoPanel {
             let (bridge, view) = (self.bridge().clone(), self.view());
             perform_in(&bridge, view, Action::Leave, cx);
         }
+        self.refocus = true;
         cx.notify();
     }
 
@@ -599,6 +657,7 @@ impl InfoPanel {
         let focused = self.group.focus.is_focused(window);
         let mut list = div()
             .id("members")
+            .tab_stop(true)
             .track_focus(&self.group.focus)
             .flex()
             .flex_col()
@@ -700,16 +759,53 @@ impl InfoPanel {
                 .child(menu.clone());
             panel = panel.child(deferred(menu));
         }
-        for sheet in self.group_sheets(cx) {
-            panel = panel.child(sheet);
-        }
+
         panel
     }
 
-    fn group_sheets(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The sheets of the group part, at the window level, so that they
+    /// show in the visible part and cover the whole window.
+    pub(crate) fn group_sheets(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut sheets = Vec::new();
+        if self.group.transfer.is_some() {
+            let card = sheet("Give the owner role?", cx)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.transfer_text(cx)),
+                )
+                .child(
+                    buttons()
+                        .child(
+                            Button::new("transfer-cancel")
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.confirm_transfer(false, cx)
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new("transfer-yes")
+                                .danger()
+                                .label("Make Owner")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.confirm_transfer(true, cx)
+                                    },
+                                )),
+                        ),
+                );
+            sheets.push(window_layer(card, window, cx));
+        }
         if self.leave_open {
             let card = sheet("Leave the group?", cx)
+                .debug_selector(|| "leave-sheet".into())
                 .child(
                     div()
                         .text_sm()
@@ -738,7 +834,7 @@ impl InfoPanel {
                                 )),
                         ),
                 );
-            sheets.push(layer(card, cx).into_any_element());
+            sheets.push(window_layer(card, window, cx));
         }
         if self.link_open {
             let approval = self.link_approval;
@@ -785,7 +881,7 @@ impl InfoPanel {
                             })),
                     ),
             );
-            sheets.push(layer(card, cx).into_any_element());
+            sheets.push(window_layer(card, window, cx));
         }
 
         if self.group.alias_for.is_some() {
@@ -818,7 +914,7 @@ impl InfoPanel {
                                 )),
                         ),
                 );
-            sheets.push(layer(card, cx).into_any_element());
+            sheets.push(window_layer(card, window, cx));
         }
         if let Some(member) = self.group.remove.clone() {
             let name = self
@@ -858,7 +954,7 @@ impl InfoPanel {
                                 )),
                         ),
                 );
-            sheets.push(layer(card, cx).into_any_element());
+            sheets.push(window_layer(card, window, cx));
         }
         sheets
     }
@@ -1217,5 +1313,60 @@ mod tests {
         cx.run_until_parked();
         let after = cx.debug_bounds("members-title").expect("title").top();
         assert!(after < before, "before {before:?}, after {after:?}");
+    }
+
+    #[gpui::test]
+    fn make_owner_waits_for_the_confirmation(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(3), MemberAction::Role(Role::Owner), cx);
+        assert!(performed(&bridge, cx).is_empty());
+        let text = info.read_with(cx, |info, cx| info.transfer_text(cx));
+        assert!(text.contains("You become an admin"), "{text}");
+        info.update(cx, |info, cx| info.confirm_transfer(true, cx));
+        assert_eq!(performed(&bridge, cx), ["SetRoleOf owner"]);
+    }
+
+    #[gpui::test]
+    fn a_second_right_change_waits_for_the_first(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        info.update(cx, |info, cx| {
+            info.set_admin_right(Rights::REMOVE, false, cx);
+            info.set_admin_right(Rights::GRANT, false, cx);
+        });
+        assert_eq!(
+            performed(&bridge, cx).len(),
+            1,
+            "one change at a time"
+        );
+        bridge.update(cx, |b, cx| {
+            b.session
+                .state
+                .apply(Event::Update(snapshot(team(three())), true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        info.update(cx, |info, cx| {
+            info.set_admin_right(Rights::GRANT, false, cx)
+        });
+        assert_eq!(
+            performed(&bridge, cx).len(),
+            2,
+            "a new snapshot frees it"
+        );
+    }
+
+    #[gpui::test]
+    fn the_leave_sheet_shows_in_the_visible_part(cx: &mut TestAppContext) {
+        let (info, _bridge, cx) = with_lists(cx);
+        cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(300.)));
+        cx.run_until_parked();
+        info.update(cx, |info, cx| info.ask_leave(cx));
+        cx.run_until_parked();
+        let card =
+            cx.debug_bounds("leave-sheet").expect("the sheet shows");
+        assert!(
+            card.top() >= gpui::px(0.) && card.bottom() <= gpui::px(300.),
+            "{card:?}"
+        );
     }
 }

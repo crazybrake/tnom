@@ -1478,4 +1478,68 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
     }
+
+    fn group_shell(
+        cx: &mut TestAppContext,
+        dir: &tempfile::TempDir,
+    ) -> gpui::Entity<Bridge> {
+        use crate::model::fixtures::group;
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::bind_keys(cx);
+        });
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut team = group("g", "Team", im_core::group::Rights::ALL);
+        team.role = Some(im_core::group::Role::Owner);
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![team],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("g".into()));
+        cx.new(|_| bridge)
+    }
+
+    #[gpui::test]
+    fn left_in_an_info_field_keeps_the_focus(cx: &mut TestAppContext) {
+        use gpui::Focusable;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = group_shell(cx, &dir);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1100.), px(800.)));
+        cx.run_until_parked();
+        keys(cx, "cmd-i");
+        cx.update(|window, cx| {
+            let field = screen.read(cx).info.read(cx).title.clone();
+            field.update(cx, |f, cx| f.focus(window, cx));
+        });
+        keys(cx, "left");
+        cx.update(|window, cx| {
+            let field = screen.read(cx).info.read(cx).title.clone();
+            assert!(field.focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn tab_from_the_composer_reaches_the_info(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = group_shell(cx, &dir);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1100.), px(800.)));
+        cx.run_until_parked();
+        keys(cx, "cmd-i");
+        cx.update(|window, cx| {
+            let input = screen.read(cx).composer.read(cx).input.clone();
+            input.update(cx, |f, cx| f.focus(window, cx));
+        });
+        keys(cx, "tab");
+        cx.update(|window, cx| {
+            let info = screen.read(cx).info.read(cx);
+            assert!(
+                info.group.focus.is_focused(window),
+                "the member list"
+            );
+        });
+    }
 }

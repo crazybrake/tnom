@@ -23,8 +23,9 @@ pub use shell::bind_keys;
 
 use crate::bridge::Bridge;
 use gpui::{
-    div, px, App, Div, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Styled, Window,
+    anchored, deferred, div, point, px, AnyElement, App, Div, Entity,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Styled,
+    Window,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme;
@@ -120,6 +121,24 @@ pub(crate) fn layer(card: Div, cx: &App) -> Div {
         .bg(cx.theme().overlay)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(card)
+}
+
+/// A sheet card on a dimmed layer over the whole window, drawn after
+/// the other elements, for a sheet of a scrolled or narrow panel.
+pub(crate) fn window_layer(
+    card: Div,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let size = window.viewport_size();
+    let cover = div()
+        .relative()
+        .w(size.width)
+        .h(size.height)
+        .child(layer(card, cx));
+    deferred(anchored().position(point(px(0.), px(0.))).child(cover))
+        .with_priority(1)
+        .into_any_element()
 }
 
 /// A row of buttons at the end of a sheet.

@@ -1797,9 +1797,8 @@ mod tests {
         let name = cx.debug_bounds("sender-1").expect("sender name");
         cx.simulate_click(name.center(), Default::default());
         cx.run_until_parked();
-        let open = screen.read_with(cx, |s, cx| {
-            s.feed.read(cx).member_menu.is_some()
-        });
+        let open = screen
+            .read_with(cx, |s, cx| s.feed.read(cx).member_menu.is_some());
         assert!(open);
     }
 

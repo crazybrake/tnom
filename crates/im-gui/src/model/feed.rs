@@ -137,6 +137,16 @@ fn bubble(chat: &ChatView, message: &MessageView) -> Bubble {
     }
 }
 
+/// The date of the row at `top`: the nearest day row at or above it.
+/// The feed shows it in a pill while a person scrolls.
+pub fn top_date(rows: &[FeedRow], top: usize) -> Option<String> {
+    let end = top.saturating_add(1).min(rows.len());
+    rows[..end].iter().rev().find_map(|row| match row {
+        FeedRow::Day(date) => Some(date.clone()),
+        _ => None,
+    })
+}
+
 /// The rows that changed between two lists: the old range and the
 /// new count of rows in its place. The same rows at the start and at
 /// the end stay, so that the view keeps their sizes and place.
@@ -202,6 +212,42 @@ mod tests {
         m.event = Some(text.into());
         m.timestamp = timestamp;
         m
+    }
+
+    fn day_rows() -> Vec<FeedRow> {
+        let mut team = group("g", "Team", 1);
+        team.messages = vec![
+            at("1", "zed", NOON),
+            event("2", "amy joined", NOON + DAY),
+            at("3", "zed", NOON + DAY),
+        ];
+        team.first_unread = Some(2);
+        feed_rows(&team)
+    }
+
+    #[test]
+    fn the_top_date_is_the_day_above() {
+        let rows = day_rows();
+        let first = day(NOON);
+        assert_eq!(top_date(&rows, 0).as_deref(), Some(first.as_str()));
+        assert_eq!(top_date(&rows, 1).as_deref(), Some(first.as_str()));
+    }
+
+    #[test]
+    fn an_event_or_marker_at_the_top_uses_the_day_above() {
+        let rows = day_rows();
+        let second = day(NOON + DAY);
+        // rows: Day, bubble, Day, Event, NewMessages, bubble.
+        assert!(matches!(rows[3], FeedRow::Event(_)));
+        assert!(matches!(rows[4], FeedRow::NewMessages));
+        assert_eq!(top_date(&rows, 3).as_deref(), Some(second.as_str()));
+        assert_eq!(top_date(&rows, 4).as_deref(), Some(second.as_str()));
+        assert_eq!(top_date(&rows, 99).as_deref(), Some(second.as_str()));
+    }
+
+    #[test]
+    fn no_rows_give_no_date() {
+        assert_eq!(top_date(&[], 0), None);
     }
 
     #[test]

@@ -9,17 +9,19 @@ use super::{
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::feed::Status;
-use crate::model::feed::{changed_range, feed_rows_at, Bubble, FeedRow};
+use crate::model::feed::{
+    changed_range, feed_rows_at, top_date, Bubble, FeedRow,
+};
 use crate::model::members::{
     member_header, member_menu, row as member_row, MemberAction,
 };
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::{
-    anchored, canvas, deferred, div, point, px, relative, AnyElement, App,
-    AppContext, Bounds, ClipboardItem, Context, DismissEvent, Entity,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, Render, Styled, Subscription,
-    WeakEntity, Window,
+    anchored, canvas, deferred, div, point, px, relative, Animation,
+    AnimationExt, AnyElement, App, AppContext, Bounds, ClipboardItem,
+    Context, DismissEvent, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, Render, Styled, Subscription, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::PopupMenu;
@@ -34,6 +36,7 @@ use im_core::group::MemberId;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 /// A choice in the member menu of a sender name. The shell runs it in
 /// the Info panel, which owns the member actions and sheets.
@@ -42,6 +45,11 @@ pub enum FeedEvent {
 }
 
 impl gpui::EventEmitter<FeedEvent> for Feed {}
+
+/// How long the date pill stays after the last hand scroll.
+pub const DATE_PILL: Duration = Duration::from_secs(2);
+/// How long the date pill fades out.
+const PILL_FADE: Duration = Duration::from_millis(200);
 
 // The list state and the rows that it shows, for one chat.
 struct Place {
@@ -72,6 +80,14 @@ pub struct Feed {
     pub(crate) confirm: Option<MessageId>,
     /// The query and place of the search hit that the list shows.
     hit: Option<(String, usize)>,
+    /// The date pill while a person scrolls, and its fade state.
+    pub(crate) pill: Option<String>,
+    pill_fading: bool,
+    /// Each hand scroll counts up; a timer clears only its own pill.
+    pill_count: u64,
+    /// Set before the feed itself scrolls the list (a jump, a new
+    /// message, an open), so that the next list change shows no date.
+    jumping: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -119,6 +135,10 @@ impl Feed {
             cursor_bounds: Rc::new(Cell::new(None)),
             confirm: None,
             hit: None,
+            pill: None,
+            pill_fading: false,
+            pill_count: 0,
+            jumping: false,
             _subscriptions: subscriptions,
         };
         feed.refresh(window, cx);
@@ -166,6 +186,7 @@ impl Feed {
                     changed_range(&place.rows, &rows)
                 {
                     place.rows = Rc::new(rows);
+                    self.jumping = true;
                     place.scroller.update(cx, |scroller, cx| {
                         scroller.splice(range, count, cx);
                     });
@@ -184,7 +205,10 @@ impl Feed {
                 let scroll = cx.observe_in(
                     &scroller,
                     window,
-                    |this, _, window, cx| this.scrolled(window, cx),
+                    |this, _, window, cx| {
+                        this.list_changed(cx);
+                        this.scrolled(window, cx)
+                    },
                 );
                 let place = Place {
                     scroller,
@@ -193,6 +217,9 @@ impl Feed {
                 };
                 self.places.insert(id.clone(), place);
             }
+        }
+        if self.chat.as_ref() != Some(&id) {
+            self.pill = None;
         }
         self.chat = Some(id);
         self.scrolled(window, cx);
@@ -218,6 +245,8 @@ impl Feed {
             return;
         };
         self.hit = Some(hit);
+        // a jump is not a hand scroll: no date shows.
+        self.pill = None;
         let chat = self.chat.as_ref();
         let Some(place) = chat.and_then(|c| self.places.get(c)) else {
             return;
@@ -226,6 +255,7 @@ impl Feed {
             |row| matches!(row, FeedRow::Message(b) if b.id == id),
         );
         if let Some(index) = index {
+            self.jumping = true;
             place.scroller.update(cx, |scroller, cx| {
                 scroller.scroll_to_item(index, cx);
             });
@@ -402,7 +432,7 @@ impl Feed {
         cx.notify();
     }
 
-    fn scroll_to(&self, id: &MessageId, cx: &mut Context<Self>) {
+    fn scroll_to(&mut self, id: &MessageId, cx: &mut Context<Self>) {
         let chat = self.chat.as_ref();
         let Some(place) = chat.and_then(|c| self.places.get(c)) else {
             return;
@@ -411,6 +441,7 @@ impl Feed {
             |row| matches!(row, FeedRow::Message(b) if &b.id == id),
         );
         if let Some(index) = index {
+            self.jumping = true;
             place.scroller.update(cx, |scroller, cx| {
                 scroller.scroll_to_item(index, cx);
             });
@@ -532,6 +563,85 @@ impl Feed {
                     ),
             );
         Some(layer(card, cx).into_any_element())
+    }
+
+    /// The list state changed. A change that the feed made itself (a
+    /// jump, a new message) hides the date; any other is a hand scroll.
+    fn list_changed(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.jumping) {
+            self.pill = None;
+            cx.notify();
+        } else {
+            self.hand_scrolled(cx);
+        }
+    }
+
+    /// A scroll by hand: the pill shows the date of the top row and goes
+    /// `DATE_PILL` after the last scroll.
+    fn hand_scrolled(&mut self, cx: &mut Context<Self>) {
+        let chat = self.chat.as_ref();
+        let Some(place) = chat.and_then(|c| self.places.get(c)) else {
+            return;
+        };
+        let top = place.scroller.read(cx).logical_scroll_top().item_ix;
+        self.pill = top_date(&place.rows, top);
+        self.pill_fading = false;
+        self.pill_count += 1;
+        let count = self.pill_count;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DATE_PILL).await;
+            let _ = this.update(cx, |feed, cx| {
+                if feed.pill_count == count {
+                    feed.pill_fading = true;
+                    cx.notify();
+                }
+            });
+            cx.background_executor().timer(PILL_FADE).await;
+            let _ = this.update(cx, |feed, cx| {
+                if feed.pill_count == count {
+                    feed.pill = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn pill_element(&self, cx: &App) -> Option<AnyElement> {
+        let date = self.pill.as_ref()?;
+        let t = theme::tokens();
+        let pill = div()
+            .debug_selector(|| "date-pill".into())
+            .px(t.space[2])
+            .py_0p5()
+            .rounded_full()
+            .bg(cx.theme().muted)
+            .text_size(t.text_small)
+            .text_color(theme::muted_text(cx))
+            .shadow_sm()
+            .child(date.clone());
+        let pill = if self.pill_fading {
+            pill.with_animation(
+                ("date-pill", self.pill_count),
+                Animation::new(PILL_FADE),
+                |pill, delta| pill.opacity(1. - delta),
+            )
+            .into_any_element()
+        } else {
+            pill.into_any_element()
+        };
+        Some(
+            div()
+                .absolute()
+                .top(t.space[1])
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(pill)
+                .into_any_element(),
+        )
     }
 
     // The state marks a chat read only while the feed is at the bottom
@@ -864,7 +974,10 @@ impl Render for Feed {
             move |index, _, cx| row(&rows, index, &marks, &feed, cx),
         )
         .with_jump_button_label("Newest");
-        column = column.child(div().flex_1().min_h_0().child(list));
+        let pill = self.pill_element(cx);
+        column = column.child(
+            div().relative().flex_1().min_h_0().child(list).children(pill),
+        );
         if let Some(menu) = self.menu_element() {
             column = column.child(menu);
         }
@@ -1055,5 +1168,103 @@ mod tests {
             at.x >= bubble.left() - px(8.)
                 && at.x <= bubble.right() + px(8.)
         );
+    }
+
+    // 60 messages over two days, so that the feed scrolls.
+    fn long_feed(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::Entity<Bridge>,
+        gpui::Entity<Feed>,
+        &mut gpui::VisualTestContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        std::mem::forget(dir);
+        let mut alpha = chat("a", "Alpha");
+        alpha.messages = (0..60)
+            .map(|n| {
+                let mut m = message(&format!("m{n}"), "text", n % 2 == 0);
+                m.timestamp = 1_700_000_000 + n * 3_000;
+                m
+            })
+            .collect();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge
+            .session
+            .perform(im_app::action::Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (feed, cx) = cx.add_window_view(|window, cx| {
+            Feed::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(500.), px(400.)));
+        cx.run_until_parked();
+        (bridge, feed, cx)
+    }
+
+    fn wheel(cx: &mut gpui::VisualTestContext) {
+        cx.simulate_mouse_move(
+            point(px(250.), px(200.)),
+            None,
+            Default::default(),
+        );
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(250.), px(200.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(300.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    fn pill(
+        feed: &gpui::Entity<Feed>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Option<String> {
+        feed.read_with(cx, |feed, _| feed.pill.clone())
+    }
+
+    #[gpui::test]
+    fn a_hand_scroll_shows_the_date(cx: &mut TestAppContext) {
+        let (_, feed, cx) = long_feed(cx);
+        assert_eq!(pill(&feed, cx), None, "an open shows no date");
+        wheel(cx);
+        let shown = pill(&feed, cx).expect("a date");
+        assert_eq!(shown.len(), "2023-11-14".len(), "{shown}");
+        assert!(cx.debug_bounds("date-pill").is_some());
+    }
+
+    #[gpui::test]
+    fn the_date_goes_after_two_seconds(cx: &mut TestAppContext) {
+        let (_, feed, cx) = long_feed(cx);
+        wheel(cx);
+        assert!(pill(&feed, cx).is_some());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(pill(&feed, cx).is_some(), "still there after 1 s");
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(pill(&feed, cx), None);
+        assert!(cx.debug_bounds("date-pill").is_none());
+    }
+
+    #[gpui::test]
+    fn a_search_jump_shows_no_date(cx: &mut TestAppContext) {
+        let (bridge, feed, cx) = long_feed(cx);
+        wheel(cx);
+        assert!(pill(&feed, cx).is_some());
+        bridge.update(cx, |b, cx| {
+            b.session
+                .perform(im_app::action::Action::Search("text".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(pill(&feed, cx), None);
     }
 }

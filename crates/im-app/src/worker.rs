@@ -351,6 +351,17 @@ fn action_failure_message(error: &anyhow::Error) -> &'static str {
     )
 }
 
+/// The failure of a new invitation code. The server limits the open
+/// codes of one group, so a quota there names them.
+fn invite_failure_message(error: &anyhow::Error) -> &'static str {
+    match Problem::from_error(error) {
+        Some(Problem::Quota) => {
+            "Too many open invitations in this group; revoke one"
+        }
+        _ => action_failure_message(error),
+    }
+}
+
 fn sync_online(result: &Result<()>) -> bool {
     result.is_ok()
         || result
@@ -454,6 +465,8 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                             | Command::MarkRead(_)
                             | Command::LastChat(_)
                     );
+                    let invite =
+                        matches!(command, Command::CreateInvite(..));
                     match apply(client, command) {
                         Ok(Some(event)) => {
                             if events.send(event).is_err() {
@@ -462,7 +475,11 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                         }
                         Ok(None) => {}
                         Err(error) => {
-                            let problem = action_failure_message(&error);
+                            let problem = if invite {
+                                invite_failure_message(&error)
+                            } else {
+                                action_failure_message(&error)
+                            };
                             tracing::info!(problem, "action failed");
                             let event = if background {
                                 Event::Problem(problem)
@@ -687,6 +704,20 @@ mod tests {
         assert_eq!(
             action_failure_message(&failure),
             Problem::Quota.description()
+        );
+    }
+
+    #[test]
+    fn a_quota_on_a_new_code_names_the_open_invitations() {
+        let failure = ServiceError(Code::Quota).into();
+        assert_eq!(
+            invite_failure_message(&failure),
+            "Too many open invitations in this group; revoke one"
+        );
+        let other = anyhow::Error::from(JoinProblem::Used);
+        assert_eq!(
+            invite_failure_message(&other),
+            action_failure_message(&other)
         );
     }
 

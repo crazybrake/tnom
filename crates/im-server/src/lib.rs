@@ -553,7 +553,10 @@ fn dispatch(
             enrolled(conn, &enrollment)?;
             authorize(conn, &log, &manage, Access::Manage)?;
             let boxes: i64 = conn.query_row(
-                "SELECT count(*) FROM join_boxes WHERE log_id=?1",
+                // a closed box takes no more requests, so only the
+                // open ones count to the limit.
+                "SELECT count(*) FROM join_boxes
+                 WHERE log_id=?1 AND open=1",
                 [log.0.as_slice()],
                 |row| row.get(0),
             )?;

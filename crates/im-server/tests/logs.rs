@@ -582,6 +582,24 @@ fn join_boxes_for_one_log_are_limited() {
 }
 
 #[test]
+fn closed_join_boxes_do_not_count_to_the_limit() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    for _ in 0..16 {
+        let (join_box, _) = join_box(&mut service, &log);
+        ok(
+            &mut service,
+            Operation::CloseJoinBox {
+                log: log.id.clone(),
+                manage: log.manage.clone(),
+                join_box,
+            },
+        );
+    }
+    join_box(&mut service, &log);
+}
+
+#[test]
 fn the_server_has_a_total_size_limit() {
     let (_dir, mut service) = service();
     service.set_total_limit(10);

@@ -1880,4 +1880,32 @@ mod tests {
             screen.read_with(cx, |s, cx| s.info.read(cx).has_dialog());
         assert!(!dialog, "an invisible sheet holds the keys");
     }
+
+    #[gpui::test]
+    fn esc_in_the_chat_search_leaves_the_search(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.sidebar.update(cx, |list, cx| {
+                    list.start_filter('b', window, cx)
+                })
+            })
+        });
+        cx.run_until_parked();
+        keys(cx, "escape");
+        let text = screen.read_with(cx, |s, cx| {
+            s.sidebar.read(cx).search.read(cx).value().to_string()
+        });
+        assert_eq!(text, "", "the filter is cleared");
+        let field_focused = cx.update(|window, cx| {
+            use gpui::Focusable;
+            let list = screen.read(cx).sidebar.read(cx);
+            list.search.read(cx).focus_handle(cx).is_focused(window)
+        });
+        assert!(!field_focused, "the focus leaves the field");
+    }
 }

@@ -170,6 +170,15 @@ impl Shell {
             }
             return;
         }
+        // Esc in the chat search leaves the search: the filter goes and
+        // the rows take the focus.
+        if field && zone == Zone::List && key == Key::Esc {
+            cx.stop_propagation();
+            self.sidebar
+                .update(cx, |list, cx| list.clear_filter(window, cx));
+            self.focus_list(window, cx);
+            return;
+        }
         if field && zone == Zone::List && !list_field_key(key) {
             return;
         }

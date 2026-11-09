@@ -203,6 +203,17 @@ impl Sidebar {
         }
     }
 
+    /// Esc in the search field: the filter goes, and all chats show.
+    pub(crate) fn clear_filter(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.refresh(true, cx);
+    }
+
     /// A letter in the list starts the search with that letter.
     pub(crate) fn start_filter(
         &mut self,

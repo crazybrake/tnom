@@ -59,9 +59,14 @@ pub(crate) fn perform_quiet_in(
     bridge.update(cx, |bridge, _| bridge.session.perform_in(view, action));
 }
 
+/// What a menu item does.
+pub(crate) type MenuRun = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// An item of a popup menu: a label and what it does, or a line.
 pub(crate) enum MenuEntry {
-    Item(&'static str, Rc<dyn Fn(&mut Window, &mut App)>),
+    Item(&'static str, MenuRun),
+    /// An item in the danger color.
+    Danger(&'static str, MenuRun),
     Separator,
 }
 
@@ -77,6 +82,12 @@ pub(crate) fn popup(
                 MenuEntry::Item(label, run) => menu.item(
                     PopupMenuItem::new(label)
                         .on_click(move |_, window, cx| run(window, cx)),
+                ),
+                MenuEntry::Danger(label, run) => menu.item(
+                    PopupMenuItem::element(move |_, cx| {
+                        div().text_color(cx.theme().danger).child(label)
+                    })
+                    .on_click(move |_, window, cx| run(window, cx)),
                 ),
                 MenuEntry::Separator => menu.separator(),
             };
@@ -139,6 +150,20 @@ pub(crate) fn window_layer(
     deferred(anchored().position(point(px(0.), px(0.))).child(cover))
         .with_priority(1)
         .into_any_element()
+}
+
+/// A field with the button that applies it, on one row. The field
+/// shrinks in a narrow panel; the button keeps its width.
+pub(crate) fn field_row(
+    field: impl IntoElement,
+    button: impl IntoElement,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(theme::tokens().space[1])
+        .child(div().flex_1().min_w_0().child(field))
+        .child(div().flex_none().child(button))
 }
 
 /// A row of buttons at the end of a sheet.

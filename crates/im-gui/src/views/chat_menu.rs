@@ -2,7 +2,7 @@
 //! at Shift-F10. The items come from `model::chat_menu`.
 use super::shell::Shell;
 use super::theme;
-use super::{popup, MenuEntry};
+use super::{perform_in, popup, MenuEntry, MenuRun};
 use crate::model::chat_menu::{chat_menu, ChatAction, MenuItem};
 use crate::model::layout::{Info, INFO_WIDTH};
 use gpui::{
@@ -10,6 +10,7 @@ use gpui::{
     DismissEvent, Focusable, Global, IntoElement, ParentElement, Pixels,
     Point, Window,
 };
+use im_app::action::Action;
 use im_core::client::ChatId;
 use std::rc::Rc;
 
@@ -58,21 +59,24 @@ impl Shell {
         let shell = cx.weak_entity();
         let entries = chat_menu(found, self.secondary)
             .into_iter()
-            .map(|item| match item {
-                MenuItem::Separator => MenuEntry::Separator,
-                MenuItem::Action(action) => {
-                    let (shell, chat) = (shell.clone(), chat.clone());
-                    MenuEntry::Item(
-                        action.label(),
-                        Rc::new(move |window, cx| {
-                            let chat = chat.clone();
-                            let _ = shell.update(cx, |shell, cx| {
-                                shell.run_chat_action(
-                                    action, chat, window, cx,
-                                )
-                            });
-                        }),
-                    )
+            .map(|item| {
+                let (action, danger) = match item {
+                    MenuItem::Separator => return MenuEntry::Separator,
+                    MenuItem::Action(action) => (action, false),
+                    MenuItem::Danger(action) => (action, true),
+                };
+                let (shell, chat) = (shell.clone(), chat.clone());
+                let run: MenuRun = Rc::new(move |window, cx| {
+                    let chat = chat.clone();
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.run_chat_action(action, chat, window, cx)
+                    });
+                });
+                let label = action.label_for(found);
+                if danger {
+                    MenuEntry::Danger(label, run)
+                } else {
+                    MenuEntry::Item(label, run)
                 }
             })
             .collect();
@@ -94,7 +98,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn run_chat_action(
+    pub(crate) fn run_chat_action(
         &mut self,
         action: ChatAction,
         chat: ChatId,
@@ -102,17 +106,40 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.close_chat_menu(cx);
-        match action {
-            ChatAction::OpenInNewWindow => {
-                let hook =
-                    cx.try_global::<OpenWindow>().map(|h| h.0.clone());
-                if let Some(open) = hook {
-                    open(chat, cx);
-                }
+        if action == ChatAction::OpenInNewWindow {
+            let hook = cx.try_global::<OpenWindow>().map(|h| h.0.clone());
+            if let Some(open) = hook {
+                open(chat, cx);
             }
-            ChatAction::Info => {
-                self.open_chat(chat, window, cx);
+            return;
+        }
+        // the other actions act on the open chat of this window, so the
+        // chat of the menu opens first. a chat that shows in another
+        // window does not open here: then nothing happens.
+        self.open_chat(chat.clone(), window, cx);
+        let state = &self.bridge().read(cx).session.state;
+        if state.view_in(self.view).active.as_ref() != Some(&chat) {
+            return;
+        }
+        match action {
+            ChatAction::OpenInNewWindow => {}
+            ChatAction::Rename => {
                 self.show_info(window, cx);
+                self.info
+                    .update(cx, |info, cx| info.ask_rename(window, cx));
+            }
+            ChatAction::ResetName => {
+                let (bridge, view) = (self.bridge().clone(), self.view);
+                perform_in(
+                    &bridge,
+                    view,
+                    Action::Rename(String::new()),
+                    cx,
+                );
+            }
+            ChatAction::Leave => {
+                self.show_info(window, cx);
+                self.info.update(cx, |info, cx| info.ask_leave(cx));
             }
         }
     }

@@ -101,6 +101,7 @@ impl InfoPanel {
             || self.group.transfer.is_some()
             || self.link_open
             || self.leave_open
+            || self.rename_open
     }
 
     pub(crate) fn is_group(&self, cx: &gpui::App) -> bool {
@@ -116,6 +117,7 @@ impl InfoPanel {
             && self.group.remove.take().is_none()
             && self.group.transfer.take().is_none()
             && !std::mem::take(&mut self.link_open)
+            && !std::mem::take(&mut self.rename_open)
         {
             self.leave_open = false;
         }

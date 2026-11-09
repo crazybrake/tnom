@@ -228,7 +228,7 @@ fn main() -> Result<()> {
     }
     // a link with approval: dave asks to join and waits for alice.
     all[0].perform(Action::SelectChat(group.clone()));
-    all[0].perform(Action::Link { uses: 5, days: 7, approval: true });
+    all[0].perform(Action::Link { uses: 5, days: 7 });
     if spin(&mut all, "link code", |a| code(&a[0]).is_some()).is_ok() {
         let invite = code(&all[0]).unwrap();
         all[0].perform(Action::ClosePanel);

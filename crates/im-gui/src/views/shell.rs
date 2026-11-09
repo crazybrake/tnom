@@ -672,6 +672,7 @@ impl Render for Shell {
 mod tests {
     use super::Shell;
     use crate::bridge::Bridge;
+    use crate::model::chat_menu::ChatAction;
     use crate::model::layout::Narrow;
     use gpui::{px, AppContext, ClipboardItem, TestAppContext};
     use im_app::action::Action;
@@ -1614,5 +1615,123 @@ mod tests {
                 && at.y <= plus.bottom() + px(8.),
             "menu at {at:?}, plus {plus:?}"
         );
+    }
+
+    fn performed(
+        bridge: &gpui::Entity<Bridge>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Vec<String> {
+        bridge.read_with(cx, |b, _| b.performed.clone())
+    }
+
+    // chat "b" becomes a group with the title "Team" and a local name.
+    fn renamed_group(
+        bridge: &gpui::Entity<Bridge>,
+        cx: &mut TestAppContext,
+    ) {
+        bridge.update(cx, |b, _| {
+            let chats = &mut b.session.state.snapshot.chats;
+            let team = chats.iter_mut().find(|c| c.id == "b").unwrap();
+            team.kind = GroupKind::Group;
+            team.title = "Team".into();
+        });
+    }
+
+    #[gpui::test]
+    fn a_menu_rename_opens_the_sheet_and_renames(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        keys(cx, "shift-f10 down enter");
+        assert!(cx.debug_bounds("rename-sheet").is_some());
+        let field = screen.read_with(cx, |s, cx| {
+            s.info.read(cx).rename_field.read(cx).value().to_string()
+        });
+        assert_eq!(field, "Chat a");
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.info.update(cx, |info, cx| {
+                    info.rename_field
+                        .update(cx, |f, cx| f.set_value("Bob", window, cx))
+                })
+            })
+        });
+        keys(cx, "enter");
+        assert_eq!(performed(&bridge, cx), ["Rename Bob"]);
+        assert!(cx.debug_bounds("rename-sheet").is_none());
+    }
+
+    #[gpui::test]
+    fn a_menu_reset_sends_an_empty_rename(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        renamed_group(&bridge, cx);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()))
+        });
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.run_chat_action(
+                    ChatAction::ResetName,
+                    "b".into(),
+                    window,
+                    cx,
+                )
+            })
+        });
+        assert_eq!(performed(&bridge, cx), ["Rename "]);
+    }
+
+    #[gpui::test]
+    fn a_menu_leave_asks_first(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        // the menu of the pending chat "a": Rename, a line, Delete.
+        keys(cx, "shift-f10 down down enter");
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        assert!(performed(&bridge, cx).is_empty());
+        screen.update(cx, |s, cx| {
+            s.info.update(cx, |info, cx| info.confirm_leave(true, cx))
+        });
+        assert_eq!(performed(&bridge, cx), ["Leave"]);
+    }
+
+    #[gpui::test]
+    fn a_menu_on_another_chat_acts_on_that_chat(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        renamed_group(&bridge, cx);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("chat-row-1").expect("row 1").center();
+        cx.simulate_mouse_down(
+            row,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            row,
+            gpui::MouseButton::Right,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            screen.read_with(cx, |s, _| s.menu_chat.clone()).as_deref(),
+            Some("b")
+        );
+        // b: Open in New Window, Rename, Reset Name.
+        keys(cx, "down down down enter");
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+        // the open of "b" performs its own actions first.
+        let done = performed(&bridge, cx);
+        assert_eq!(done.last().map(String::as_str), Some("Rename "));
     }
 }

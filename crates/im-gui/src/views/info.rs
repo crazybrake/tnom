@@ -1,7 +1,7 @@
 //! The Info panel of the open chat: the local chat name and the
 //! verification state. Also the Status sheet of the profile.
 use super::group_info::GroupUi;
-use super::{buttons, layer, perform_in, sheet};
+use super::{buttons, field_row, layer, perform_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::members::sections;
 use gpui::{
@@ -37,6 +37,10 @@ pub struct InfoPanel {
     /// The group title field, for a member with the edit right.
     pub(crate) title: Entity<InputState>,
     pub(crate) leave_open: bool,
+    /// The field of the rename sheet; the sheet shows while it is
+    /// open.
+    pub(crate) rename_field: Entity<InputState>,
+    pub(crate) rename_open: bool,
     /// The focus of the whole panel; the shell sees its zone by it.
     pub(crate) focus: gpui::FocusHandle,
     /// The member list takes the focus at the next frame, after a menu
@@ -68,7 +72,18 @@ impl InfoPanel {
         let link_days = cx.new(|cx| InputState::new(window, cx));
         let title = cx
             .new(|cx| InputState::new(window, cx).placeholder("No title"));
+        let rename_field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Chat name")
+        });
         let subscriptions = vec![
+            cx.subscribe(
+                &rename_field,
+                |this, _, event: &InputEvent, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.submit_rename(cx)
+                    }
+                },
+            ),
             cx.subscribe(&alias, |this, _, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.submit_alias(cx)
@@ -102,6 +117,8 @@ impl InfoPanel {
             link_error: None,
             title,
             leave_open: false,
+            rename_field,
+            rename_open: false,
             focus: cx.focus_handle(),
             refocus: false,
             rights_at: None,
@@ -164,6 +181,72 @@ impl InfoPanel {
         let name = (!text.is_empty()).then_some(text);
         perform_in(&self.bridge, self.view, Action::SetName(name), cx);
         cx.notify();
+    }
+
+    /// Opens the rename sheet with the shown name of the open chat.
+    pub(crate) fn ask_rename(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &self.bridge.read(cx).session.state;
+        let Some(chat) = state.active_chat_of(self.view) else {
+            return;
+        };
+        let label = clean_text(&chat.label);
+        self.rename_field.update(cx, |field, cx| {
+            field.set_value(label, window, cx);
+            field.focus(window, cx);
+        });
+        self.rename_open = true;
+        cx.notify();
+    }
+
+    /// Sends the name of the rename sheet; an empty name resets it.
+    pub(crate) fn submit_rename(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.rename_open) {
+            return;
+        }
+        let name = self.rename_field.read(cx).value().trim().to_owned();
+        perform_in(&self.bridge, self.view, Action::Rename(name), cx);
+        self.refocus = true;
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        self.rename_open = false;
+        self.refocus = true;
+        cx.notify();
+    }
+
+    fn rename_sheet(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let card = sheet("Rename the chat", cx)
+            .debug_selector(|| "rename-sheet".into())
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Only on this device; empty resets"),
+            )
+            .child(field_row(
+                Input::new(&self.rename_field),
+                Button::new("rename-yes")
+                    .primary()
+                    .label("Rename")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.submit_rename(cx)
+                    })),
+            ))
+            .child(buttons().child(
+                Button::new("rename-cancel").label("Cancel").on_click(
+                    cx.listener(|this, _, _, cx| this.cancel_rename(cx)),
+                ),
+            ));
+        window_layer(card, window, cx)
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
@@ -294,7 +377,10 @@ impl Render for InfoPanel {
                 focus.focus(window, cx)
             });
         }
-        let sheets = self.group_sheets(window, cx);
+        let mut sheets = self.group_sheets(window, cx);
+        if self.rename_open {
+            sheets.push(self.rename_sheet(window, cx));
+        }
         div()
             .id("info")
             .size_full()

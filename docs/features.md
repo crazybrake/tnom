@@ -1,0 +1,131 @@
+# feature map
+
+## status
+
+this map lists each feature, the code that makes it, its key rules,
+and the tests that prove it. read it before you open code: it tells
+you which file and which lines a task needs. update it in the same
+commit as a feature change. the state is of 2026-11-09.
+
+## profiles and storage
+
+- one encrypted SQLCipher vault per profile: `im-core/src/vault.rs`.
+  `profile.lock` lets one client at a time open a profile.
+- the client state is one JSON record in the vault (`State` in
+  `client/state.rs`). new fields use `#[serde(default)]`, so old
+  profiles read; `deny_unknown_fields` is on most structs.
+- MLS state lives in the openmls SQLite tables of the same vault. a
+  deleted chat deletes its MLS group (`chat_crypto::forget`), unless a
+  rejoined chat uses the same group ID.
+- tests: `im-core/tests/foundation.rs`, `profile_lock.rs`,
+  `im-evidence/tests/profile.rs`, `shared_profile.rs`.
+
+## direct chats
+
+- a contact code (`group/contact.rs`, magic `IMINV003`) holds the
+  endpoint, pin, join box, write token, and secret; it lives 24 hours.
+- setup: `Client::create_contact` and `Client::join` (`client.rs`),
+  `accept_join` and `await_welcome` (`client/sync.rs`).
+- texts, receipts, and deletion: `client.rs` (`send`), `client/sync.rs`
+  (`receive`), `client/delete.rs`.
+- delete a chat: `/leave` (asks twice in the TUI) or "Delete the chat"
+  in the GUI Info. `leave_direct` (`client/group.rs`) appends an
+  encrypted `App::Left`; the peer closes the chat with
+  `Problem::PeerLeft` and a system line. offline delete is not
+  possible.
+- tests: `im-evidence/tests/direct_chat.rs`, `chat_view.rs`.
+
+## groups
+
+- state: `GroupState` (`group/extension.rs`) in the MLS group context:
+  title, admin rights, members-invite flag, roles, invitations.
+- roles and rights: owner, admin, member, reader; `Rights` bits SEND,
+  INVITE, REMOVE, DELETE, GRANT, EDIT. `rights_of` gives the rights of
+  a member; admins share one set (`admin_rights`).
+- rules: `group/rules.rs` `check` runs on each member for each commit;
+  a commit that breaks a rule is not merged. `may_approve`: an owner,
+  or an admin with INVITE.
+- commits: `client/group.rs` `start_commit`, `append_commit`,
+  `merged`; `chat_crypto/group.rs` `commit`, `open`. the first valid
+  commit of an epoch in the log wins.
+- token rotation on removal or demotion: `Client::change`, `rotate`.
+- tests: `im-core/tests/group_rules.rs`, `group_state.rs`,
+  `im-evidence/tests/groups.rs`.
+
+## invitations and admission
+
+- a group code (`IMINV004`) seals the MLS group ID, the invitation kind,
+  and the title. an old `IMINV003` group code is refused
+  (`UnsupportedCode`, `JoinProblem::Unsupported`).
+- a one-time code admits once with no approval (its creator adds the
+  request). each link request waits for `may_approve`; `create_invite`
+  refuses other options. `auto_admits` in `client/group.rs`.
+- one attempt per group: `client/join.rs`. `existing` finds an open
+  chat or attempt by the MLS ID of the code; `PendingJoin` keeps the
+  key package, the secret, and the exact sealed request; a retry posts
+  the same bytes. the server returns the first number for a repeated
+  post (`im-server/src/lib.rs`, `PostJoin`).
+- a joiner accepts only a welcome with the expected group ID
+  (`chat_crypto::join_group`).
+- tests: `join_attempt_*`, `admission_policy_*` in
+  `im-evidence/tests/groups.rs`; `im-core/tests/contact.rs`.
+
+## group events
+
+- `merged` compares the old and new state and stores system lines as
+  `History.event` (`GroupEvent` in `client/state.rs`). the text comes
+  from `names::event_line`: alias or local name, `You` for the own
+  member. events are never sent, never unread, and have no menu,
+  search hit, selection, or delete.
+- the committer knows the leaving members from `PendingCommit.leaving`.
+- clients: `MessageView.event`; TUI `view/feed.rs`, GUI
+  `FeedRow::Event` in `model/feed.rs`.
+- tests: `events_*`, `an_event_*` in `groups.rs`; feed model tests.
+
+## names
+
+- local names (two random words), own names in the MLS leaf, aliases,
+  and chat labels: `client/names.rs`. a label resets with an empty
+  `/rename` or an empty field in the GUI (`Client::clear_label`).
+
+## hash chain and history checks
+
+- `client/chain.rs`: members keep a hash chain over the group log and
+  see when the server shows a different or incomplete history.
+
+## clients
+
+- shared application state: `im-app/src/state.rs` (actions to
+  commands, events to state), `action.rs`, `commands.rs` (slash
+  commands, `Place` for suggestions), `worker.rs` (calls `Client`).
+- terminal: `im-tui/src/{app,keys}.rs`, views in `im-tui/src/view/`.
+- macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests),
+  views in `im-gui/src/views/`. group Info: `views/group_info.rs`;
+  chat Info: `views/info.rs`.
+- live check of the GUI with real data: `tools/gui-stand/` (see its
+  README); headless screenshots, no screen permission.
+
+## server
+
+- `im-server/src/lib.rs`: logs with read, write, and manage tokens,
+  join boxes, records, deletion, enrollment. `main.rs` prints the
+  server code `ims1:`.
+
+## proofs
+
+- `scripts/prove_first_chat.py --probe-burst`: real terminal processes
+  for direct chats, groups, admission, and storage scans.
+- `docs/evidence/gui-manual-check.md`: checks that need a person.
+
+## open work
+
+see `docs/backlog.md`: rights for one member, GUI requests of
+2026-11-09, reply to a message, anonymous direct contact, and more
+devices.
+
+## links and references
+
+- [protocol](protocol.md)
+- [storage](storage.md)
+- [threat model](threat-model.md)
+- [backlog](backlog.md)

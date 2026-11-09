@@ -22,6 +22,8 @@ do not read whole directories. read only the lines that the task needs.
 1. do not start a subagent for a search that `rg` or `tags` can do.
 1. generated files are blocked for file reads: `target/`, `.cache/`,
    `.superpowers/`, `docs/evidence/runs/`, `Cargo.lock`, and `tags`.
+1. features and their code: `docs/features.md`. read it first to find
+   the files, rules, and tests of a feature; update it with the feature.
 1. current status: README.md, section "current status".
    `docs/handoff.md` describes the project before the code existed. do not
    use it as the current state.
@@ -34,6 +36,8 @@ do not read whole directories. read only the lines that the task needs.
 | group MLS: commits, leave | `crates/im-core/src/chat_crypto/group.rs` |
 | client API | `crates/im-core/src/client.rs`, `client/{state,sync}.rs` |
 | client groups, invitations | `crates/im-core/src/client/group.rs` |
+| group join attempt | `crates/im-core/src/client/join.rs` |
+| group code format | `crates/im-core/src/group/contact.rs` |
 | deletion, names, chain | `im-core/src/client/{delete,names,chain}.rs` |
 | chat identity, contact codes | `crates/im-core/src/group/` |
 | group state, rules | `crates/im-core/src/group/{extension,rules}.rs` |
@@ -51,6 +55,8 @@ do not read whole directories. read only the lines that the task needs.
 | options and logs | `crates/im-cli/src/` |
 | product name, paths | `crates/im-core/src/{brand,paths}.rs` |
 | tests across crates | `crates/im-evidence/tests/` |
+| GUI check with live data | `tools/gui-stand/README.md` |
+| open work | `docs/backlog.md` |
 | terminal proof | `scripts/prove_first_chat.py` |
 | protocol, storage, threats | `docs/{protocol,storage,threat-model}.md` |
 | design and open questions | `PROJECT.md` (read by section) |

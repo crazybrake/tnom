@@ -49,6 +49,13 @@ Privacy Pass:
   registrations.
 - how the change replaces `/enroll` and `imd --rotate-enrollment`.
 
+## reply to a message
+
+the owner asked on 2026-11-09 for a reply: a message that names an
+earlier message and shows a short quote of it. the reference goes
+inside the encrypted text, so it is a protocol change; it needs a spec
+for the record format, a deleted or unknown target, and both clients.
+
 ## rights for one member
 
 the owner asked on 2026-11-09 for rights that an admin gives to one

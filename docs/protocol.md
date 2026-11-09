@@ -252,10 +252,23 @@ join box, and creator. the join secret is SHA-256 over
 can compute it, but only a manager can fetch the requests, and only a
 code holder can post one.
 
-the creator of an invitation without approval adds its requests. with
-approval, each manager sees the requests, and any one approves. a used
-up, revoked, or expired invitation closes its join box, and a joiner gets
-"This invitation is used up or expired".
+a one-time code admits once with no approval: its creator adds the
+request. each request of a link waits until an owner, or an admin with
+`invite`, approves it. a member with `invite` can make a link but not
+approve its requests. a use is spent only by the accepted add commit;
+a waiting, rejected, or repeated request spends none. each member
+refuses a commit that spends a link use when its committer is not an
+approver, and a new link record with no approval flag. a link record
+from before this rule loads and syncs, but its requests wait for
+approval too. a used up, revoked, or expired invitation closes its
+join box, and a joiner gets "This invitation is used up or expired".
+
+one profile has at most one open chat or join attempt for a group. a
+code of a group that the profile is in, or waits for, opens that chat
+and posts nothing, also when the code is expired. the attempt keeps its
+member key, reply log, and exact sealed request across retries and
+restarts; a post of the same bytes into the same box gets the first
+number from the server and is not stored twice.
 
 the welcome goes to the reply log of the joiner as `IMW2`, the log number
 of the add commit (8 bytes), the chain hash at that number (32 bytes),

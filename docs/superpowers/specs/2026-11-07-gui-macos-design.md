@@ -446,10 +446,12 @@ in `im-gui`. a section shows only when the own role has its right.
 - member menu: Verify, Set alias, Role (owner, admin, member, reader)
   with `GRANT`, Remove with `REMOVE`.
 - invite (`INVITE`): a one-time code with QR and Copy; a link form with
-  uses, days, and approval.
+  uses and days, and the fixed rule "Each join needs approval by an
+  owner or admin" (admission update of 2026-11-08).
 - invitations (`INVITE`): live codes and links with kind, uses left, and
   expiry; Revoke.
-- requests (`INVITE`): waiting join requests by name; Approve, Reject;
+- requests (owner, or admin with `INVITE`): waiting join requests by
+  name; Approve, Reject;
   a count in the chat header.
 - group title (`EDIT`): a field for all members.
 - admin rights (owner): check boxes for the rights of the admin role.

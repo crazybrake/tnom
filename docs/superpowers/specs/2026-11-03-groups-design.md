@@ -216,8 +216,8 @@ names, or roles.
 
 the owner approved these rules in conversation on 2026-11-08 and asked
 for an implementation plan for another agent. this section replaces
-conflicting invitation and GUI rules in earlier plans. it describes
-planned behavior; the implementation is still pending.
+conflicting invitation and GUI rules in earlier plans. the behavior is
+implemented since 2026-11-09.
 
 - a one-time invitation gives the right to one successful admission.
   it is consumed by the accepted add commit, not by opening the code or
@@ -257,8 +257,8 @@ welcome must match that ID before it replaces stored MLS state. the
 code format change and old-code rejection must be explicit; no silent
 fallback to automatic admission is allowed.
 
-see the [group admission plan]. its unchecked steps are the handoff;
-do not treat this approved design as an implemented feature.
+see the [group admission plan]. the plan is implemented (2026-11-09);
+its ledger notes the rulings.
 
 ### invitation code
 

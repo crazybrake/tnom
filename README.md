@@ -12,10 +12,10 @@ through an independent trusted channel before marking a peer verified.
 
 ## current status
 
-the approved [group admission plan][admission] is pending implementation.
-it requires approval for group links, keeps at most one active chat or
-pending join per profile and group, and makes retries reuse that attempt.
-the current invitation behavior described below has not changed yet.
+group admission follows the [group admission plan][admission]: a
+one-time code admits once, each link request waits for an owner or an
+admin with `invite`, and a profile has at most one chat or join attempt
+for a group. retries and restarts reuse that attempt.
 
 this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the log service, and pinned
@@ -38,7 +38,7 @@ the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. groups have up to
 1000 members with the roles owner, admin, member, and reader, one-time
-codes and links with optional approval, removal, leaving, local member
+codes, links that need approval, removal, leaving, local member
 names, own names, aliases, and titles. each client shows a grey line
 for each join, leave, removal, role, title, and admin rights change. a
 former member can join again. a direct chat can be deleted; the peer
@@ -46,9 +46,8 @@ then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 761 Rust tests (Linux skips the `im-gui`
-tests) and 156 real terminal-process checks (159 with
-`--probe-burst`). the
+input. macOS passes 798 Rust tests (Linux skips the `im-gui`
+tests) and 162 real terminal-process checks with `--probe-burst`. the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,
 aliases, and deletion. each chat has its own identity and its own log on
@@ -319,11 +318,13 @@ a window whose chat is gone closes.
 
 1. run `/group NAME`. you are the owner.
 2. run `/invite` for a one-time code, or `/link` for a code that several
-   people can use: `/link uses=10 days=3 approve`. a link has 50 uses and
-   lives 7 days by default; `approve` makes each request wait.
-3. each person runs `/join CODE`. with approval, the top line shows
-   `N requests`; `/requests` lists them, and `/approve N` or `/reject N`
-   decides.
+   people can use: `/link uses=10 days=3`. a link has 50 uses and lives
+   7 days by default, and each request waits for approval.
+3. each person runs `/join CODE`. a one-time code admits at once. for a
+   link, the top line shows `N requests`; `/requests` lists them, and an
+   owner or an admin with `invite` decides with `/approve N` or
+   `/reject N`. a second `/join` of any code of the same group opens
+   the chat or the waiting attempt and sends nothing.
 4. `/members` lists members with their roles. each member has a random
    local name that only your client knows; other people see other names.
 5. `/role MEMBER admin` gives a role, and `/remove MEMBER` removes a
@@ -352,9 +353,9 @@ the owner role to another member before it leaves.
 | `/quit` | quit |
 | `/group NAME` | create a group |
 | `/invite` | create a one-time code for this group |
-| `/link [uses=N] [days=N] [approve]` | create a reusable link |
+| `/link [uses=N] [days=N]` | create a link; each join needs approval |
 | `/invites`, `/revoke N` | show or revoke the invitations |
-| `/requests`, `/approve N`, `/reject N` | decide join requests |
+| `/requests`, `/approve N`, `/reject N` | decide requests (owner, admin) |
 | `/members` | show members and roles |
 | `/role MEMBER ROLE` | change a role: owner, admin, member, reader |
 | `/rights +RIGHT -RIGHT` | change the rights of the admin role |
@@ -519,6 +520,7 @@ repository instructions for checks and commit messages.
 
 [admission]: docs/superpowers/plans/2026-11-08-group-admission.md
 
+- [feature map](docs/features.md)
 - [project overview](PROJECT.md)
 - [repository instructions](AGENTS.md)
 - [coding style](docs/rules/code.md)

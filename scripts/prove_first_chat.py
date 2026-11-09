@@ -43,14 +43,17 @@ def complete_invitation(text):
         return False
     if base64.urlsafe_b64encode(data).decode().rstrip("=") != value:
         return False
-    if len(data) < 148 or data[:8] != b"IMINV003" or data[8] > 1:
+    # IMINV003 is a direct code; IMINV004 a group code with the sealed
+    # group ID, invitation kind, and title.
+    magic = {b"IMINV003": 0, b"IMINV004": 1}.get(data[:8])
+    if len(data) < 148 or magic is None or data[8] != magic:
         return False
     endpoint = int.from_bytes(data[145:147], "big")
     if not 0 < endpoint <= 1024:
         return False
     if data[8] == 0:
         return len(data) == 147 + endpoint
-    return len(data) > 147 + endpoint + 24 + 16
+    return len(data) > 147 + endpoint + 24 + 16 + 33
 
 
 def projection_screen(pyte):
@@ -1076,7 +1079,8 @@ class Proof:
         self.send(actor, "/join " + code + "\r")
         try:
             self.wait(actor.name + "_join_sent", lambda: (
-                "Invitation accepted" in actor.text()), seconds=20)
+                "Invitation accepted" in actor.text()
+                or "Waiting for approval" in actor.text()), seconds=20)
         except Failed:
             for line in actor.screen.display[-3:]:
                 print("INFO screen " + line.strip()[:120], flush=True)
@@ -1103,7 +1107,8 @@ class Proof:
         self.send(alice, "/group " + title + "\r")
         self.wait("group_created", lambda: (
             title in self.top(alice) and "1 members" in self.top(alice)))
-        code = self.invitation("/link approve")
+        # A link always waits for approval; "approve" is not needed.
+        code = self.invitation("/link")
         self.close_panel(alice, "y copy")
         # One join at a time, so that the request list keeps this order.
         for count, actor in enumerate((bob, carol, dave), start=1):
@@ -1111,6 +1116,14 @@ class Proof:
             self.wait("request_seen", lambda: (
                 self.request_count(alice) >= count))
         self.wait("three_requests", lambda: (
+            "3 requests" in self.top(alice)))
+        self.require("link_join_waits_for_approval", (
+            "Waiting for approval" in bob.text()
+            and "1 members" in self.top(alice)))
+        # A second import while waiting posts no second request.
+        self.send(bob, "/join " + code + "\r")
+        self.settle(2.0)
+        self.require("link_reimport_reuses_the_attempt", (
             "3 requests" in self.top(alice)))
         self.send(alice, "/requests\r")
         self.wait("requests_panel", lambda: "Join requests" in alice.text())
@@ -1126,6 +1139,14 @@ class Proof:
             title in self.top(actor) and "4 members" in self.top(actor)
             for actor in (alice, bob, carol, dave)))
         self.pass_check("group_link_with_approval")
+        # The code of a group that bob is in opens that chat again.
+        self.send(bob, "/join " + code + "\r")
+        self.wait("member_import_opens_the_group", lambda: (
+            "already" in bob.text() and title in self.top(bob)))
+        self.settle(2.0)
+        self.require("member_import_adds_nobody", (
+            "4 members" in self.top(alice)
+            and "requests" not in self.top(alice)))
 
         self.send(alice, "/role " + bob_name + " admin\r")
         self.wait("group_role_change", lambda: (

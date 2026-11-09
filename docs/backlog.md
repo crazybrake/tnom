@@ -64,14 +64,6 @@ one set for the role, and only an owner or admin approves a link
 request. it changes the group state format and the commit rules, so it
 needs its own spec after the group admission plan.
 
-## sender id in the GUI feed
-
-the GUI finds the member of a sender name by the shown name, because
-`MessageView` has no sender id. when a member leaves and a current
-member later gets the same shown name (a local name or an alias), the
-old messages open the menu of the current member. the fix adds the
-sender `MemberId` to `MessageView` (a core change) and compares ids.
-
 ## anonymous direct contact from a group
 
 ### problem of contact

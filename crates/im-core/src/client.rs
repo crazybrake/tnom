@@ -155,6 +155,9 @@ pub struct MessageView {
     pub delivery: Delivery,
     /// The alias or local name of the sender of an incoming group text.
     pub sender: Option<String>,
+    /// The member who sent an incoming group text. A view finds the
+    /// member by it, as two members can have the same shown name.
+    pub sender_id: Option<MemberId>,
     /// The own name of the sender, as a hint.
     pub sender_own_name: Option<String>,
     /// Another member uses the same own name as the sender.
@@ -856,6 +859,7 @@ impl Client {
                             .sender
                             .as_ref()
                             .map(|member| names::shown(chat, member)),
+                        sender_id: message.sender.clone(),
                         sender_own_name: message
                             .sender
                             .as_ref()

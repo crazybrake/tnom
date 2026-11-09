@@ -512,6 +512,7 @@ fn group_texts_get_no_receipts() -> Result<()> {
     let own = texts(&alice, &ids[0]).remove(0);
     assert_eq!(own.delivery, Delivery::ServerAccepted);
     assert_eq!(own.sender, None);
+    assert_eq!(own.sender_id, None);
     Ok(())
 }
 
@@ -552,6 +553,7 @@ fn local_names_are_unique_and_stable_across_reopen() -> Result<()> {
         .find(|m| m.id == bob_id)
         .map(|m| m.name);
     assert_eq!(message.sender, bob_name);
+    assert_eq!(message.sender_id, Some(bob_id));
     Ok(())
 }
 

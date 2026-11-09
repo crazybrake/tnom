@@ -1768,8 +1768,10 @@ mod tests {
         team.members = vec![me, member(2, "zed")];
         let mut one = message("1", "hello", false);
         one.sender = Some("zed".into());
+        one.sender_id = Some(member(2, "zed").id);
         let mut two = message("2", "hi", false);
         two.sender = Some("me".into());
+        two.sender_id = Some(member(1, "me").id);
         team.messages = vec![one, two];
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {

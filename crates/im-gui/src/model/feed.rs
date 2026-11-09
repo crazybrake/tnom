@@ -123,9 +123,9 @@ fn bubble(chat: &ChatView, message: &MessageView) -> Bubble {
         outgoing: message.outgoing,
         text,
         member: message
-            .sender
-            .as_deref()
-            .and_then(|name| sender_member(chat, name))
+            .sender_id
+            .as_ref()
+            .and_then(|id| sender_member(chat, id))
             .map(|member| member.id.clone()),
         sender,
         hint,
@@ -251,11 +251,30 @@ mod tests {
     }
 
     #[test]
+    fn a_former_member_never_finds_a_member_of_the_same_name() {
+        use crate::model::fixtures::member;
+        let mut team = group("g", "Team", 1);
+        // zed (2) left; amy (3) now has the alias "zed".
+        let mut amy = member(3, "amy");
+        amy.alias = Some("zed".into());
+        team.members = vec![amy];
+        let mut old = at("1", "zed", NOON);
+        old.sender_id = Some(member(2, "zed").id);
+        team.messages = vec![old];
+        let shown = feed_rows(&team);
+        assert_eq!(bubbles(&shown)[0].member, None);
+    }
+
+    #[test]
     fn a_bubble_knows_the_member_of_its_sender() {
         use crate::model::fixtures::member;
         let mut team = group("g", "Team", 1);
         team.members = vec![member(2, "zed")];
-        team.messages = vec![at("1", "zed", NOON), at("2", "gone", NOON)];
+        let mut one = at("1", "zed", NOON);
+        one.sender_id = Some(member(2, "zed").id);
+        let mut two = at("2", "gone", NOON);
+        two.sender_id = Some(member(9, "gone").id);
+        team.messages = vec![one, two];
         let shown = feed_rows(&team);
         let members: Vec<_> =
             bubbles(&shown).iter().map(|b| b.member.clone()).collect();

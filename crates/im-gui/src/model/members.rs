@@ -142,21 +142,14 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
     items
 }
 
-/// The member that wrote as `sender`: the one other member whose alias,
-/// else local name, is `sender`; none or two give `None`. A former
-/// member with the same shown name is not seen (see docs/backlog.md).
+/// The current member with the ID of a sender, not the own member. A
+/// former member gives `None`, so that a menu never opens on another
+/// member with the same shown name.
 pub fn sender_member<'a>(
     chat: &'a ChatView,
-    sender: &str,
+    sender: &MemberId,
 ) -> Option<&'a MemberView> {
-    let shown =
-        |m: &&MemberView| m.alias.as_deref().unwrap_or(&m.name) == sender;
-    let mut found = chat.members.iter().filter(shown);
-    let member = found.next()?;
-    match (found.next(), member.own) {
-        (None, false) => Some(member),
-        _ => None,
-    }
+    chat.members.iter().find(|m| &m.id == sender && !m.own)
 }
 
 /// The header lines of a member menu and sheet: the local name, the own
@@ -338,33 +331,34 @@ mod tests {
     }
 
     #[test]
-    fn a_sender_name_finds_its_member() {
-        let mut chat = team(Role::Owner, Rights::ALL);
-        chat.members[1].alias = Some("Amy A".into());
-        let zed = sender_member(&chat, "zed").map(|m| m.name.as_str());
-        assert_eq!(zed, Some("zed"));
-        let amy = sender_member(&chat, "Amy A").map(|m| m.name.as_str());
-        assert_eq!(amy, Some("amy"));
-        assert!(sender_member(&chat, "amy").is_none(), "alias hides it");
+    fn a_sender_id_finds_its_member() {
+        let chat = team(Role::Owner, Rights::ALL);
+        let zed = &chat.members[0];
+        let found = sender_member(&chat, &zed.id).map(|m| m.name.as_str());
+        assert_eq!(found, Some("zed"));
     }
 
     #[test]
-    fn an_unclear_sender_name_finds_none() {
+    fn the_same_shown_name_finds_the_right_member() {
         let mut chat = team(Role::Owner, Rights::ALL);
         chat.members[1].alias = Some("zed".into());
-        assert!(sender_member(&chat, "zed").is_none());
+        let amy = chat.members[1].id.clone();
+        let found = sender_member(&chat, &amy).map(|m| m.name.as_str());
+        assert_eq!(found, Some("amy"));
     }
 
     #[test]
     fn a_former_member_is_not_found() {
         let chat = team(Role::Owner, Rights::ALL);
-        assert!(sender_member(&chat, "gone").is_none());
+        let gone = member(9, "zed", Role::Member, false);
+        assert!(sender_member(&chat, &gone.id).is_none());
     }
 
     #[test]
     fn the_own_member_is_not_found() {
         let chat = team(Role::Owner, Rights::ALL);
-        assert!(sender_member(&chat, "me").is_none());
+        let me = chat.members.iter().find(|m| m.own).unwrap();
+        assert!(sender_member(&chat, &me.id).is_none());
     }
 
     #[test]

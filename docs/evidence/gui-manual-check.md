@@ -271,6 +271,37 @@ chat", cannot send, and can delete the chat too.
 - result:
 - screenshot:
 
+## 32. chat menu on another chat
+
+open chat A. right click chat B in the list and choose Rename…; enter a
+name. chat B opens and gets the name; chat A keeps its name. right
+click a renamed group, choose Reset Name: the title shows again. choose
+Leave the Group: the confirmation shows first.
+
+- result:
+- screenshot:
+
+## 33. member menu and sheet from the feed
+
+in a group, click the sender name of a message from another member.
+the menu shows the names and the member actions. choose More…: the
+member sheet shows the alias field with Set on its row, the role, the
+verification, and Remove. set an alias; the feed shows it. the own
+messages and the messages of a former member open no menu.
+
+- result:
+- screenshot:
+
+## 34. date pill on a trackpad
+
+open a chat with messages of more than one day. scroll with two
+fingers: a pill with the date of the top row shows at the top. two
+seconds after the scroll stops it fades out. a search jump and a new
+message show no pill. the composer shows no focus ring.
+
+- result:
+- screenshot:
+
 ## links and references
 
 - `docs/superpowers/specs/2026-11-07-gui-macos-design.md`

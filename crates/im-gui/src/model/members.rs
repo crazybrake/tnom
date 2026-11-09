@@ -143,8 +143,8 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
 }
 
 /// The member that wrote as `sender`: the one other member whose alias,
-/// else local name, is `sender`. Two such members, or none (a former
-/// member), give `None`, so that a menu never opens on a wrong member.
+/// else local name, is `sender`; none or two give `None`. A former
+/// member with the same shown name is not seen (see docs/backlog.md).
 pub fn sender_member<'a>(
     chat: &'a ChatView,
     sender: &str,

@@ -23,7 +23,9 @@ TLS have executable tests and recorded evidence.
 
 the macOS client `im-gui` (GPUI) shows the same chats, with a chat list,
 a feed, a composer, invitations, verification, search, deletion, and
-optional Touch ID unlock. its window shows the list and the chat side by
+optional Touch ID unlock. a chat menu renames, resets, and leaves a
+chat; a click on a sender name opens a member menu; a date shows at the
+top while the feed scrolls. its window shows the list and the chat side by
 side when it is wide, and one of them when it is narrow. a chat can open
 in its own window, and each function works with the keyboard alone.
 `im-gui` and `im` use the same profiles, one
@@ -46,7 +48,7 @@ then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 798 Rust tests (Linux skips the `im-gui`
+input. macOS passes 825 Rust tests (Linux skips the `im-gui`
 tests) and 162 real terminal-process checks with `--probe-burst`. the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,

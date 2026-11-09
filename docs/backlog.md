@@ -64,20 +64,13 @@ one set for the role, and only an owner or admin approves a link
 request. it changes the group state format and the commit rules, so it
 needs its own spec after the group admission plan.
 
-## GUI requests of 2026-11-09
+## sender id in the GUI feed
 
-the owner asked for these after the group admission plan:
-
-- chat menu: drop "Open in new window" and "Info" as the only items
-  (a click on the chat header opens Info); add "Leave the group",
-  "Rename", and "Reset the name".
-- Info: put each button on the same row as its field, at the right.
-- group feed: a click on a sender name opens a member menu with the
-  local name, the own name, and the alias, and the actions remove,
-  rights, and "more" (a pane with the member details to edit).
-- composer: no focus ring; the blinking caret shows the focus.
-- feed: while the feed scrolls, the date of the top row shows at the
-  top; it goes about two seconds after the scroll stops.
+the GUI finds the member of a sender name by the shown name, because
+`MessageView` has no sender id. when a member leaves and a current
+member later gets the same shown name (a local name or an alias), the
+old messages open the menu of the current member. the fix adds the
+sender `MemberId` to `MessageView` (a core change) and compares ids.
 
 ## anonymous direct contact from a group
 

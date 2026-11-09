@@ -102,6 +102,13 @@ commit as a feature change. the state is of 2026-11-09.
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests),
   views in `im-gui/src/views/`. group Info: `views/group_info.rs`;
   chat Info: `views/info.rs`.
+- GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
+  `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
+- GUI member menu from a sender name, and the member sheet:
+  `model/members.rs` (`sender_member`, `member_header`),
+  `views/feed.rs` (`FeedEvent`), `views/group_info.rs`.
+- GUI date pill while the feed scrolls: `model/feed.rs` (`top_date`),
+  `views/feed.rs` (`DATE_PILL`, `jumping`).
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
 

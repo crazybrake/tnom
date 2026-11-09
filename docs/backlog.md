@@ -87,6 +87,8 @@ link to the group identity on the server. the owner asked for this on
 
 ## more devices for one account
 
+design: `docs/superpowers/specs/2026-11-10-multi-device-design.md`.
+
 ### problem of one device
 
 each profile is one device with its own MLS keys. a person cannot use one

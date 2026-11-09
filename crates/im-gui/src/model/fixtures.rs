@@ -1,10 +1,11 @@
 //! Chat values for the model tests.
 use im_app::state::AppState;
 use im_app::worker::Event;
+use im_core::client::MemberView;
 use im_core::client::{
     ChatView, Delivery, MessageView, Setup, Snapshot, Verification,
 };
-use im_core::group::{GroupKind, Rights};
+use im_core::group::{GroupKind, MemberId, Rights, Role};
 use std::path::PathBuf;
 
 pub fn chat(id: &str, label: &str) -> ChatView {
@@ -65,4 +66,18 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
         last_chat: None,
     }));
     state
+}
+
+pub fn member(n: u8, name: &str) -> MemberView {
+    MemberView {
+        id: MemberId(im_wire::Fixed([n; 32])),
+        name: name.into(),
+        own_name: None,
+        alias: None,
+        name_clash: false,
+        role: Role::Member,
+        verified: false,
+        own: false,
+        code: String::new(),
+    }
 }

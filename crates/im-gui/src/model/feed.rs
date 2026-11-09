@@ -1,10 +1,12 @@
 //! The rows of the message feed.
 use super::chats::DELETED;
+use super::members::sender_member;
 use im_app::text::member_hint;
 use im_app::time::{clock, day};
 use im_core::client::{
     unsafe_display_char, ChatView, Delivery, MessageId, MessageView,
 };
+use im_core::group::MemberId;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct Bubble {
     pub text: String,
     pub sender: Option<String>,
     pub hint: Option<String>,
+    /// The member who wrote it, when the sender name finds one member.
+    pub member: Option<MemberId>,
     pub status: Status,
     pub deleted: bool,
     pub can_delete: bool,
@@ -80,7 +84,7 @@ pub fn feed_rows_at(
         let joined = !new_day
             && !marked
             && last.is_some_and(|before| same_group(before, message));
-        let mut shown = bubble(message);
+        let mut shown = bubble(chat, message);
         shown.first_of_group = !joined;
         rows.push(FeedRow::Message(shown));
         last = Some(message);
@@ -95,7 +99,7 @@ fn same_group(before: &MessageView, message: &MessageView) -> bool {
             < GROUP_SECONDS
 }
 
-fn bubble(message: &MessageView) -> Bubble {
+fn bubble(chat: &ChatView, message: &MessageView) -> Bubble {
     let status = match (message.outgoing, message.delivery) {
         (false, _) => Status::None,
         (true, Delivery::Queued) => Status::Clock,
@@ -118,6 +122,11 @@ fn bubble(message: &MessageView) -> Bubble {
         id: message.id.clone(),
         outgoing: message.outgoing,
         text,
+        member: message
+            .sender
+            .as_deref()
+            .and_then(|name| sender_member(chat, name))
+            .map(|member| member.id.clone()),
         sender,
         hint,
         status,
@@ -193,6 +202,18 @@ mod tests {
         m.event = Some(text.into());
         m.timestamp = timestamp;
         m
+    }
+
+    #[test]
+    fn a_bubble_knows_the_member_of_its_sender() {
+        use crate::model::fixtures::member;
+        let mut team = group("g", "Team", 1);
+        team.members = vec![member(2, "zed")];
+        team.messages = vec![at("1", "zed", NOON), at("2", "gone", NOON)];
+        let shown = feed_rows(&team);
+        let members: Vec<_> =
+            bubbles(&shown).iter().map(|b| b.member.clone()).collect();
+        assert_eq!(members, [Some(team.members[0].id.clone()), None]);
     }
 
     #[test]

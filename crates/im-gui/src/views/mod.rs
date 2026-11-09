@@ -67,6 +67,8 @@ pub(crate) enum MenuEntry {
     Item(&'static str, MenuRun),
     /// An item in the danger color.
     Danger(&'static str, MenuRun),
+    /// A line of text that does nothing, such as a header.
+    Label(String),
     Separator,
 }
 
@@ -89,6 +91,9 @@ pub(crate) fn popup(
                     })
                     .on_click(move |_, window, cx| run(window, cx)),
                 ),
+                MenuEntry::Label(text) => {
+                    menu.item(PopupMenuItem::label(text))
+                }
                 MenuEntry::Separator => menu.separator(),
             };
         }

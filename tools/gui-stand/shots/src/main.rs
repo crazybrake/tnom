@@ -50,6 +50,33 @@ impl Run {
         }
     }
 
+    fn click(&mut self, window: AnyWindowHandle, x: f32, y: f32) {
+        use gpui::{
+            Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+            PlatformInput,
+        };
+        let at = gpui::point(px(x), px(y));
+        let down = PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        for event in [down, up] {
+            let _ = self.cx.update_window(window, move |_, window, cx| {
+                window.dispatch_event(event, cx)
+            });
+            self.settle(100);
+        }
+    }
+
     fn resize(&mut self, window: AnyWindowHandle, width: f32) {
         let _ = self.cx.update_window(window, |_, window, _| {
             window.resize(size(px(width), px(700.)))

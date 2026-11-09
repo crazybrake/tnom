@@ -26,7 +26,7 @@ fn rank(role: Role) -> u8 {
     }
 }
 
-fn row(member: &MemberView) -> MemberRow {
+pub fn row(member: &MemberView) -> MemberRow {
     let title = member.alias.as_deref().unwrap_or(&member.name);
     MemberRow {
         id: member.id.clone(),
@@ -83,6 +83,8 @@ pub enum MemberAction {
     RemoveAlias,
     Role(Role),
     Remove,
+    /// Opens the member sheet; only the feed menu has it.
+    More,
 }
 
 impl MemberAction {
@@ -96,6 +98,7 @@ impl MemberAction {
             Self::Role(Role::Member) => "Make Member",
             Self::Role(Role::Reader) => "Make Reader",
             Self::Remove => "Remove",
+            Self::More => "More…",
         }
     }
 }
@@ -135,7 +138,39 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
     if chat.rights.has(Rights::REMOVE) {
         items.push(MemberAction::Remove);
     }
+    items.push(MemberAction::More);
     items
+}
+
+/// The member that wrote as `sender`: the one other member whose alias,
+/// else local name, is `sender`. Two such members, or none (a former
+/// member), give `None`, so that a menu never opens on a wrong member.
+pub fn sender_member<'a>(
+    chat: &'a ChatView,
+    sender: &str,
+) -> Option<&'a MemberView> {
+    let shown =
+        |m: &&MemberView| m.alias.as_deref().unwrap_or(&m.name) == sender;
+    let mut found = chat.members.iter().filter(shown);
+    let member = found.next()?;
+    match (found.next(), member.own) {
+        (None, false) => Some(member),
+        _ => None,
+    }
+}
+
+/// The header lines of a member menu and sheet: the local name, the own
+/// name (with `!` on a clash), and the alias.
+pub fn member_header(member: &MemberView) -> Vec<String> {
+    let mut lines = vec![clean_text(&member.name)];
+    if let Some(own) = &member.own_name {
+        let mark = if member.name_clash { "!" } else { "" };
+        lines.push(format!("own name: {}{mark}", clean_text(own)));
+    }
+    if let Some(alias) = &member.alias {
+        lines.push(format!("alias: {}", clean_text(alias)));
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -247,12 +282,16 @@ mod tests {
                 Role(super::Role::Owner),
                 Role(super::Role::Member),
                 Role(super::Role::Reader),
-                Remove
+                Remove,
+                More
             ]
         );
         let plain = team(super::Role::Member, Rights::SEND);
         let rows = member_rows(&plain);
-        assert_eq!(member_menu(&plain, &rows[1]), [Verify, SetAlias]);
+        assert_eq!(
+            member_menu(&plain, &rows[1]),
+            [Verify, SetAlias, More]
+        );
         assert_eq!(
             MemberAction::Role(super::Role::Admin).label(),
             "Make Admin"
@@ -269,7 +308,7 @@ mod tests {
         let zed = rows.iter().find(|r| r.title == "Zee").unwrap();
         assert_eq!(
             member_menu(&chat, zed),
-            [Verify, SetAlias, RemoveAlias]
+            [Verify, SetAlias, RemoveAlias, More]
         );
         assert_eq!(RemoveAlias.label(), "Remove Alias");
     }
@@ -296,5 +335,62 @@ mod tests {
         assert!(
             member_menu(&owner, zed).contains(&Role(super::Role::Owner))
         );
+    }
+
+    #[test]
+    fn a_sender_name_finds_its_member() {
+        let mut chat = team(Role::Owner, Rights::ALL);
+        chat.members[1].alias = Some("Amy A".into());
+        let zed = sender_member(&chat, "zed").map(|m| m.name.as_str());
+        assert_eq!(zed, Some("zed"));
+        let amy = sender_member(&chat, "Amy A").map(|m| m.name.as_str());
+        assert_eq!(amy, Some("amy"));
+        assert!(sender_member(&chat, "amy").is_none(), "alias hides it");
+    }
+
+    #[test]
+    fn an_unclear_sender_name_finds_none() {
+        let mut chat = team(Role::Owner, Rights::ALL);
+        chat.members[1].alias = Some("zed".into());
+        assert!(sender_member(&chat, "zed").is_none());
+    }
+
+    #[test]
+    fn a_former_member_is_not_found() {
+        let chat = team(Role::Owner, Rights::ALL);
+        assert!(sender_member(&chat, "gone").is_none());
+    }
+
+    #[test]
+    fn the_own_member_is_not_found() {
+        let chat = team(Role::Owner, Rights::ALL);
+        assert!(sender_member(&chat, "me").is_none());
+    }
+
+    #[test]
+    fn the_header_has_names_and_alias() {
+        let mut bob = member(5, "koala", Role::Member, false);
+        assert_eq!(member_header(&bob), ["koala"]);
+        bob.own_name = Some("Bob".into());
+        bob.name_clash = true;
+        bob.alias = Some("Bo".into());
+        assert_eq!(
+            member_header(&bob),
+            ["koala", "own name: Bob!", "alias: Bo"]
+        );
+    }
+
+    #[test]
+    fn more_is_the_last_item() {
+        let chat = team(Role::Owner, Rights::ALL);
+        let zed = member_rows(&chat)
+            .into_iter()
+            .find(|r| r.title == "zed")
+            .unwrap();
+        let items = member_menu(&chat, &zed);
+        assert_eq!(items.last(), Some(&MemberAction::More));
+        assert_eq!(MemberAction::More.label(), "More…");
+        let me = member_rows(&chat).into_iter().find(|r| r.own).unwrap();
+        assert!(member_menu(&chat, &me).is_empty());
     }
 }

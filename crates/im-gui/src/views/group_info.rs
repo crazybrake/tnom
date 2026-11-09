@@ -7,8 +7,8 @@ use super::{
     buttons, field_row, perform_in, popup, sheet, window_layer, MenuEntry,
 };
 use crate::model::members::{
-    member_menu, member_rows, role_label, sections, MemberAction,
-    MemberRow,
+    member_header, member_menu, member_rows, role_label, row, sections,
+    MemberAction, MemberRow,
 };
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
@@ -21,6 +21,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::Input;
 use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
+use gpui_component::Sizable;
 use im_app::action::Action;
 use im_app::commands::{
     LINK_DAYS, LINK_USES, MAX_LINK_DAYS, MAX_LINK_USES,
@@ -54,6 +55,8 @@ pub(crate) struct GroupUi {
     remove: Option<MemberId>,
     /// The member who gets the owner role after a confirmation.
     transfer: Option<MemberId>,
+    /// The member of the member sheet.
+    pub(crate) sheet_member: Option<MemberId>,
     pub(crate) focus: FocusHandle,
     /// The member row at the cursor writes its place here at each frame.
     cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -67,6 +70,7 @@ impl GroupUi {
             alias_for: None,
             remove: None,
             transfer: None,
+            sheet_member: None,
             focus,
             cursor_bounds: Rc::default(),
         }
@@ -101,6 +105,7 @@ impl InfoPanel {
             || self.group.alias_for.is_some()
             || self.group.remove.is_some()
             || self.group.transfer.is_some()
+            || self.group.sheet_member.is_some()
             || self.link_open
             || self.leave_open
             || self.rename_open
@@ -118,6 +123,7 @@ impl InfoPanel {
             && self.group.alias_for.take().is_none()
             && self.group.remove.take().is_none()
             && self.group.transfer.take().is_none()
+            && self.group.sheet_member.take().is_none()
             && !std::mem::take(&mut self.link_open)
             && !std::mem::take(&mut self.rename_open)
         {
@@ -209,6 +215,19 @@ impl InfoPanel {
                 Action::AliasOf(member, None),
                 cx,
             ),
+            MemberAction::More => {
+                let alias = self
+                    .group_chat(cx)
+                    .and_then(|c| {
+                        c.members.iter().find(|m| m.id == member)
+                    })
+                    .and_then(|m| m.alias.clone())
+                    .unwrap_or_default();
+                self.alias.update(cx, |field, cx| {
+                    field.set_value(alias, window, cx)
+                });
+                self.group.sheet_member = Some(member);
+            }
             MemberAction::SetAlias => {
                 let alias = self
                     .group_chat(cx)
@@ -227,6 +246,104 @@ impl InfoPanel {
         cx.notify();
     }
 
+    /// The Set button of the member sheet; an empty field removes the
+    /// alias.
+    pub(crate) fn submit_sheet_alias(&mut self, cx: &mut Context<Self>) {
+        let Some(member) = self.group.sheet_member.clone() else {
+            return;
+        };
+        if !self.knows(&member, cx) {
+            return;
+        }
+        let text = self.alias.read(cx).value().trim().to_owned();
+        let alias = (!text.is_empty()).then_some(text);
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        perform_in(&bridge, view, Action::AliasOf(member, alias), cx);
+        cx.notify();
+    }
+
+    /// The member sheet: names, alias, role, verification, and remove.
+    fn member_sheet(
+        &self,
+        member: &MemberId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let chat = self.group_chat(cx)?;
+        let found = chat.members.iter().find(|m| &m.id == member)?;
+        let actions = member_menu(chat, &row(found));
+        let muted = cx.theme().muted_foreground;
+        let small =
+            |text: String| div().text_sm().text_color(muted).child(text);
+        let header = member_header(found);
+        let mut card = sheet(&header[0], cx)
+            .debug_selector(|| "member-sheet".into())
+            .children(header[1..].iter().cloned().map(small))
+            .child(small("Alias, only on this device".into()))
+            .child(field_row(
+                Input::new(&self.alias),
+                Button::new("sheet-alias")
+                    .debug_selector(|| "sheet-alias".into())
+                    .label("Set")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.submit_sheet_alias(cx)
+                    })),
+            ));
+        let mut role =
+            div().flex().flex_wrap().items_center().gap_2().child(
+                div()
+                    .flex_1()
+                    .child(format!("Role: {}", role_label(found.role))),
+            );
+        let mut verify = div().flex().items_center().gap_2().child(
+            div().flex_1().child(if found.verified {
+                "Verified"
+            } else {
+                "Not verified"
+            }),
+        );
+        let mut remove = None;
+        for action in actions {
+            let id = member.clone();
+            let pick = cx.listener(move |this, _, window, cx| {
+                this.choose_member(id.clone(), action, window, cx)
+            });
+            let button = Button::new(action.label()).label(action.label());
+            match action {
+                MemberAction::Role(_) => {
+                    role = role.child(button.small().on_click(pick))
+                }
+                MemberAction::Verify => {
+                    verify = verify.child(button.on_click(pick))
+                }
+                MemberAction::Remove => {
+                    remove = Some(
+                        button
+                            .danger()
+                            .label("Remove from group")
+                            .on_click(pick),
+                    )
+                }
+                _ => {}
+            }
+        }
+        card = card.child(role).child(verify);
+        let mut end = buttons();
+        if let Some(remove) = remove {
+            end = end.child(remove);
+        }
+        card = card.child(end.child(
+            Button::new("member-close").label("Close").on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.group.sheet_member = None;
+                    this.refocus = true;
+                    cx.notify();
+                }),
+            ),
+        ));
+        Some(window_layer(card, window, cx))
+    }
+
     pub(crate) fn confirm_remove(
         &mut self,
         yes: bool,
@@ -234,6 +351,8 @@ impl InfoPanel {
     ) {
         if let Some(member) = self.group.remove.take() {
             if yes && self.knows(&member, cx) {
+                // the member goes, and its sheet with it.
+                self.group.sheet_member = None;
                 let (bridge, view) = (self.bridge().clone(), self.view());
                 perform_in(
                     &bridge,
@@ -801,6 +920,11 @@ impl InfoPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut sheets = Vec::new();
+        // the member sheet first: its remove and owner sheets show over
+        // it.
+        if let Some(member) = self.group.sheet_member.clone() {
+            sheets.extend(self.member_sheet(&member, window, cx));
+        }
         if self.group.transfer.is_some() {
             let card = sheet("Give the owner role?", cx)
                 .child(

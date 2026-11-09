@@ -4,11 +4,15 @@
 use super::theme::{self, Icon};
 use super::{
     buttons, layer, perform_in, perform_quiet_in, popup, sheet, MenuEntry,
+    MenuRun,
 };
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::feed::Status;
 use crate::model::feed::{changed_range, feed_rows_at, Bubble, FeedRow};
+use crate::model::members::{
+    member_header, member_menu, row as member_row, MemberAction,
+};
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::{
     anchored, canvas, deferred, div, point, px, relative, AnyElement, App,
@@ -26,9 +30,18 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
+use im_core::group::MemberId;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// A choice in the member menu of a sender name. The shell runs it in
+/// the Info panel, which owns the member actions and sheets.
+pub enum FeedEvent {
+    Member(MemberId, MemberAction),
+}
+
+impl gpui::EventEmitter<FeedEvent> for Feed {}
 
 // The list state and the rows that it shows, for one chat.
 struct Place {
@@ -49,6 +62,8 @@ pub struct Feed {
     /// The message of the open context menu and the click place.
     pub(crate) menu: Option<(Bubble, Point<Pixels>)>,
     popup: Option<Entity<PopupMenu>>,
+    /// The member menu of a sender name and its place.
+    pub(crate) member_menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
     pub(crate) focus: FocusHandle,
     /// The message of the keyboard cursor.
     pub(crate) cursor: Option<MessageId>,
@@ -98,6 +113,7 @@ impl Feed {
             seen: None,
             menu: None,
             popup: None,
+            member_menu: None,
             focus: cx.focus_handle(),
             cursor: None,
             cursor_bounds: Rc::new(Cell::new(None)),
@@ -286,11 +302,63 @@ impl Feed {
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.popup = None;
+        self.member_menu = None;
         cx.notify();
     }
 
     pub(crate) fn has_menu(&self) -> bool {
-        self.menu.is_some()
+        self.menu.is_some() || self.member_menu.is_some()
+    }
+
+    /// The menu of a sender name: a header with the names, then the
+    /// items of the member menu of Info.
+    pub(crate) fn open_member_menu(
+        &mut self,
+        member: MemberId,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &self.bridge.read(cx).session.state;
+        let Some(chat) = state.active_chat_of(self.view) else {
+            return;
+        };
+        let Some(found) = chat.members.iter().find(|m| m.id == member)
+        else {
+            return;
+        };
+        let actions = member_menu(chat, &member_row(found));
+        if actions.is_empty() {
+            return;
+        }
+        let feed = cx.weak_entity();
+        let mut entries: Vec<MenuEntry> = member_header(found)
+            .into_iter()
+            .map(MenuEntry::Label)
+            .collect();
+        entries.push(MenuEntry::Separator);
+        entries.extend(actions.into_iter().map(|action| {
+            let (feed, member) = (feed.clone(), member.clone());
+            MenuEntry::Item(
+                action.label(),
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let member = member.clone();
+                    let _ = feed.update(cx, |feed, cx| {
+                        feed.close_menu(cx);
+                        cx.emit(FeedEvent::Member(member, action));
+                    });
+                }) as MenuRun,
+            )
+        }));
+        let popup = popup(entries, window, cx);
+        self._subscriptions.push(
+            cx.subscribe(&popup, |this, _, _: &DismissEvent, cx| {
+                this.close_menu(cx)
+            }),
+        );
+        popup.focus_handle(cx).focus(window, cx);
+        self.member_menu = Some((popup, position));
+        cx.notify();
     }
 
     pub(crate) fn has_dialog(&self) -> bool {
@@ -426,8 +494,11 @@ impl Feed {
     }
 
     fn menu_element(&self) -> Option<AnyElement> {
-        let (_, position) = self.menu.as_ref()?;
-        let popup = self.popup.clone()?;
+        let (popup, position) = match (&self.menu, &self.member_menu) {
+            (_, Some((popup, at))) => (popup.clone(), at),
+            (Some((_, at)), None) => (self.popup.clone()?, at),
+            (None, None) => return None,
+        };
         let menu =
             anchored().position(*position).snap_to_window().child(popup);
         Some(deferred(menu).into_any_element())
@@ -532,6 +603,28 @@ fn bubble(
             .text_sm()
             .text_color(theme.link)
             .child(sender.clone());
+        // a click on the name of a known member opens its menu.
+        if let Some(member) = bubble.member.clone() {
+            let feed = feed.clone();
+            name = name
+                .debug_selector(|| format!("sender-{}", bubble.id))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        let member = member.clone();
+                        let _ = feed.update(cx, |feed, cx| {
+                            feed.open_member_menu(
+                                member,
+                                event.position,
+                                window,
+                                cx,
+                            )
+                        });
+                    },
+                );
+        }
         if let Some(hint) = &bubble.hint {
             name = name.child(
                 div()

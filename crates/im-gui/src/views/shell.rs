@@ -3,7 +3,7 @@
 //! layout model says. A secondary window shows one chat.
 use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
-use super::feed::Feed;
+use super::feed::{Feed, FeedEvent};
 use super::info::{status_sheet, InfoPanel};
 use super::new_chat::NewChat;
 use super::perform_in;
@@ -92,6 +92,18 @@ impl Shell {
         let profile = bridge.read(cx).session.state.path.clone();
         let settings = GuiSettings::load(&profile);
         let subscriptions = vec![
+            cx.subscribe_in(
+                &feed,
+                window,
+                |this, _, event: &FeedEvent, window, cx| {
+                    let FeedEvent::Member(member, action) = event;
+                    let (member, action) = (member.clone(), *action);
+                    this.show_info(window, cx);
+                    this.info.update(cx, |info, cx| {
+                        info.choose_member(member, action, window, cx)
+                    });
+                },
+            ),
             cx.observe_in(&bridge, window, |this, _, window, cx| {
                 this.check_gone(window, cx);
                 cx.notify()
@@ -1733,5 +1745,117 @@ mod tests {
         // the open of "b" performs its own actions first.
         let done = performed(&bridge, cx);
         assert_eq!(done.last().map(String::as_str), Some("Rename "));
+    }
+
+    // the open group "g": the own member "me" and "zed"; message 1 is
+    // from zed, message 2 from a name that is the own local name.
+    fn team_shell<'a>(
+        cx: &'a mut TestAppContext,
+        dir: &tempfile::TempDir,
+    ) -> (
+        gpui::Entity<Bridge>,
+        gpui::Entity<Shell>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        use crate::model::fixtures::{group, member, message};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::bind_keys(cx);
+        });
+        let mut team = group("g", "Team", 63);
+        let mut me = member(1, "me");
+        me.own = true;
+        team.members = vec![me, member(2, "zed")];
+        let mut one = message("1", "hello", false);
+        one.sender = Some("zed".into());
+        let mut two = message("2", "hi", false);
+        two.sender = Some("me".into());
+        team.messages = vec![one, two];
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![team],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("g".into()));
+        let bridge = cx.new(|_| bridge);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+        cx.run_until_parked();
+        (bridge, screen, cx)
+    }
+
+    fn zed() -> im_core::group::MemberId {
+        im_core::group::MemberId(im_wire::Fixed([2; 32]))
+    }
+
+    #[gpui::test]
+    fn a_sender_name_click_opens_the_menu(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, screen, cx) = team_shell(cx, &dir);
+        let name = cx.debug_bounds("sender-1").expect("sender name");
+        cx.simulate_click(name.center(), Default::default());
+        cx.run_until_parked();
+        let open = screen.read_with(cx, |s, cx| {
+            s.feed.read(cx).member_menu.is_some()
+        });
+        assert!(open);
+    }
+
+    #[gpui::test]
+    fn the_own_name_opens_nothing(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, _, cx) = team_shell(cx, &dir);
+        assert!(cx.debug_bounds("bubble-2").is_some());
+        assert!(cx.debug_bounds("sender-2").is_none());
+    }
+
+    #[gpui::test]
+    fn more_opens_the_member_sheet(cx: &mut TestAppContext) {
+        use crate::model::members::MemberAction;
+        use crate::views::feed::FeedEvent;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, screen, cx) = team_shell(cx, &dir);
+        screen.update(cx, |s, cx| {
+            s.feed.update(cx, |_, cx| {
+                cx.emit(FeedEvent::Member(zed(), MemberAction::More))
+            })
+        });
+        cx.run_until_parked();
+        let open = screen.read_with(cx, |s, cx| s.info.read(cx).open);
+        assert!(open);
+        assert!(cx.debug_bounds("member-sheet").is_some());
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("member-sheet").is_none());
+    }
+
+    #[gpui::test]
+    fn the_sheet_sets_an_alias(cx: &mut TestAppContext) {
+        use crate::model::members::MemberAction;
+        let dir = tempfile::tempdir().unwrap();
+        let (bridge, screen, cx) = team_shell(cx, &dir);
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.show_info(window, cx);
+                s.info.update(cx, |info, cx| {
+                    info.choose_member(
+                        zed(),
+                        MemberAction::More,
+                        window,
+                        cx,
+                    );
+                    info.alias.update(cx, |f, cx| {
+                        f.set_value("Zee", window, cx)
+                    });
+                })
+            })
+        });
+        cx.run_until_parked();
+        let set = cx.debug_bounds("sheet-alias").expect("Set button");
+        cx.simulate_click(set.center(), Default::default());
+        cx.run_until_parked();
+        let done = performed(&bridge, cx);
+        assert_eq!(done.last().map(String::as_str), Some("AliasOf Zee"));
     }
 }

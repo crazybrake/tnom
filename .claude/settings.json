@@ -8,5 +8,8 @@
       "Read(./Cargo.lock)",
       "Read(./tags)"
     ]
+  },
+  "enabledPlugins": {
+    "superpowers@anthropic-plugin-directory": true
   }
 }

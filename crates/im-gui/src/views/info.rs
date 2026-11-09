@@ -297,11 +297,16 @@ impl Render for InfoPanel {
             .border_l_1()
             .border_color(border)
             .child(label("Chat name, only on this device; empty resets"))
-            .child(Input::new(&self.name))
-            .child(div().flex().justify_end().child(
-                Button::new("rename").label("Rename").on_click(
-                    cx.listener(|this, _, _, cx| this.rename(cx)),
-                ),
+            .child(field_row(
+                div()
+                    .debug_selector(|| "name-field".into())
+                    .child(Input::new(&self.name)),
+                Button::new("rename")
+                    .debug_selector(|| "rename".into())
+                    .label("Rename")
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.rename(cx)),
+                    ),
             ));
         if !direct {
             // the local name hides the group title; both show here, so
@@ -314,27 +319,32 @@ impl Render for InfoPanel {
             };
             panel = panel.child(label("Group title, for all members"));
             panel = if sections(chat).title {
-                panel.child(Input::new(&self.title)).child(
-                    div().flex().justify_end().child(
-                        Button::new("set-title")
-                            .label("Set title")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.submit_title(cx)
-                            })),
-                    ),
-                )
+                panel.child(field_row(
+                    div()
+                        .debug_selector(|| "title-field".into())
+                        .child(Input::new(&self.title)),
+                    Button::new("set-title")
+                        .debug_selector(|| "set-title".into())
+                        .label("Set title")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.submit_title(cx)
+                        })),
+                ))
             } else {
                 panel.child(div().child(title))
             };
             panel = panel
                 .child(label("My name in this group, seen by all members"))
-                .child(Input::new(&self.own))
-                .child(div().flex().justify_end().child(
-                    Button::new("own-name").label("Set name").on_click(
-                        cx.listener(|this, _, _, cx| {
+                .child(field_row(
+                    div()
+                        .debug_selector(|| "own-field".into())
+                        .child(Input::new(&self.own)),
+                    Button::new("own-name")
+                        .debug_selector(|| "own-name".into())
+                        .label("Set name")
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.set_own_name(cx)
-                        }),
-                    ),
+                        })),
                 ));
             panel = self.group_part(panel, window, cx);
         }
@@ -537,5 +547,52 @@ mod tests {
         });
         let performed = bridge.read_with(cx, |b, _| b.performed.clone());
         assert_eq!(performed, ["SetName Tony"]);
+    }
+
+    #[gpui::test]
+    fn info_buttons_share_a_row_with_their_field(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::group;
+        use gpui::{px, size, AppContext};
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::Snapshot;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![group("g", "Team", 63)],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("g".into()));
+        let bridge = cx.new(|_| bridge);
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(size(px(260.), px(900.)));
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        for (field, button) in [
+            ("name-field", "rename"),
+            ("title-field", "set-title"),
+            ("own-field", "own-name"),
+        ] {
+            let f = cx.debug_bounds(field).expect(field);
+            let b = cx.debug_bounds(button).expect(button);
+            let middle = b.center().y;
+            assert!(
+                f.top() <= middle && middle <= f.bottom(),
+                "{button} {b:?} is not beside {field} {f:?}"
+            );
+            assert!(b.right() <= px(260.), "{button} {b:?} is cut");
+            assert!(f.right() <= b.left(), "{field} overlaps {button}");
+        }
     }
 }

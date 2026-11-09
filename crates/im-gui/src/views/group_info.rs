@@ -3,7 +3,9 @@
 //! `model::members`; this file draws them and performs the actions.
 use super::info::InfoPanel;
 use super::theme;
-use super::{buttons, perform_in, popup, sheet, window_layer, MenuEntry};
+use super::{
+    buttons, field_row, perform_in, popup, sheet, window_layer, MenuEntry,
+};
 use crate::model::members::{
     member_menu, member_rows, role_label, sections, MemberAction,
     MemberRow,
@@ -919,28 +921,23 @@ impl InfoPanel {
                         .text_color(cx.theme().muted_foreground)
                         .child("Only on this device. Empty removes it."),
                 )
-                .child(Input::new(&self.alias))
-                .child(
-                    buttons()
-                        .child(
-                            Button::new("alias-cancel")
-                                .label("Cancel")
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.group.alias_for = None;
-                                        cx.notify();
-                                    },
-                                )),
-                        )
-                        .child(
-                            Button::new("alias-set")
-                                .primary()
-                                .label("Set")
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| this.submit_alias(cx),
-                                )),
-                        ),
-                );
+                .child(field_row(
+                    Input::new(&self.alias),
+                    Button::new("alias-set")
+                        .primary()
+                        .label("Set")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.submit_alias(cx)
+                        })),
+                ))
+                .child(buttons().child(
+                    Button::new("alias-cancel").label("Cancel").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.group.alias_for = None;
+                            cx.notify();
+                        }),
+                    ),
+                ));
             sheets.push(window_layer(card, window, cx));
         }
         if let Some(member) = self.group.remove.clone() {

@@ -109,6 +109,16 @@ pub struct AppState {
     next_view: u32,
 }
 
+/// An owner, or an admin with `invite`, decides join requests. The
+/// core refuses a stale decision too.
+pub fn approver(chat: &ChatView) -> bool {
+    match chat.role {
+        Some(Role::Owner) => true,
+        Some(Role::Admin) => chat.admin_rights.has(Rights::INVITE),
+        _ => false,
+    }
+}
+
 // Text typed as a command can hold a secret, so it stays in memory.
 fn is_command_text(text: &str) -> bool {
     commands::is_secret_text(text)
@@ -261,6 +271,7 @@ impl AppState {
             chat: chat.is_some(),
             group: chat.is_some_and(|chat| chat.kind == GroupKind::Group),
             rights: chat.map_or(Rights(0), |chat| chat.rights),
+            approver: chat.is_some_and(approver),
             debug: self.debug.is_some(),
         }
     }
@@ -596,11 +607,26 @@ impl AppState {
                 self.cur_mut().panel = Panel::Invitation(text);
                 self.action_pending = false;
             }
+            // a code of a known group opens its chat; nothing is sent.
             Event::Imported(chat, snapshot) => {
                 self.adopt(snapshot);
+                let found = self
+                    .snapshot
+                    .chats
+                    .iter()
+                    .find(|c| c.id == chat)
+                    .map(|c| (c.kind, c.setup));
                 self.select(chat);
                 self.action_pending = false;
-                self.say("Invitation accepted; setup pending");
+                self.say(match found {
+                    Some((GroupKind::Group, Setup::Ready)) => {
+                        "You are in this group already; it is open"
+                    }
+                    Some((GroupKind::Group, _)) => {
+                        "Waiting for approval to join the group"
+                    }
+                    _ => "Invitation accepted; setup pending",
+                });
             }
             Event::Sent(chat, text, snapshot) => {
                 let matches = self.draft(&chat) == text.as_str();
@@ -916,7 +942,7 @@ impl AppState {
                     ))
                 });
             }
-            Action::Link { uses, days, approval } => {
+            Action::Link { uses, days } => {
                 return self.group_command(Rights::INVITE, |_, chat| {
                     Some(Command::CreateInvite(
                         chat.id,
@@ -924,7 +950,7 @@ impl AppState {
                             kind: InviteKind::Link,
                             uses,
                             days,
-                            approval,
+                            approval: true,
                         },
                     ))
                 });

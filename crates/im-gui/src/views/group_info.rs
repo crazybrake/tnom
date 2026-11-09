@@ -29,6 +29,9 @@ use im_core::client::ChatView;
 use im_core::group::{GroupKind, InviteKind};
 use im_core::group::{MemberId, Rights, Role};
 
+/// The fixed rule of a link, in the link form.
+const LINK_RULE: &str = "Each join needs approval by an owner or admin";
+
 /// The rights of the admin role that an owner can change.
 const ADMIN_RIGHTS: [(u8, &str); 6] = [
     (Rights::SEND, "Send messages"),
@@ -304,7 +307,6 @@ impl InfoPanel {
         });
         self.link_days
             .update(cx, |field, cx| field.set_value(days, window, cx));
-        self.link_approval = false;
         self.link_error = None;
         self.link_open = true;
         cx.notify();
@@ -327,14 +329,8 @@ impl InfoPanel {
         };
         self.link_open = false;
         self.refocus = true;
-        let approval = self.link_approval;
         let (bridge, view) = (self.bridge().clone(), self.view());
-        perform_in(
-            &bridge,
-            view,
-            Action::Link { uses, days, approval },
-            cx,
-        );
+        perform_in(&bridge, view, Action::Link { uses, days }, cx);
         cx.notify();
     }
 
@@ -454,7 +450,7 @@ impl InfoPanel {
                 );
             }
         }
-        if !requests.is_empty() {
+        if !requests.is_empty() && self.decides(cx) {
             panel = panel
                 .child(label(format!("Requests ({})", requests.len())));
             for (index, name) in requests {
@@ -523,6 +519,11 @@ impl InfoPanel {
         self.rights_at = Some(generation);
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Rights(vec![(on, right)]), cx);
+    }
+
+    /// An owner, or an admin with `invite`, decides the requests.
+    pub(crate) fn decides(&self, cx: &gpui::App) -> bool {
+        self.group_chat(cx).is_some_and(im_app::state::approver)
     }
 
     pub(crate) fn ask_leave(&mut self, cx: &mut Context<Self>) {
@@ -866,22 +867,17 @@ impl InfoPanel {
             sheets.push(window_layer(card, window, cx));
         }
         if self.link_open {
-            let approval = self.link_approval;
             let mut card = sheet("Invitation link", cx)
                 .child(div().text_sm().child("Uses (1 to 1000)"))
                 .child(Input::new(&self.link_uses))
                 .child(div().text_sm().child("Days (1 to 30)"))
                 .child(Input::new(&self.link_days))
                 .child(
-                    Checkbox::new("link-approval")
-                        .label("Each join needs my approval")
-                        .checked(approval)
-                        .on_click(cx.listener(
-                            |this, checked: &bool, _, cx| {
-                                this.link_approval = *checked;
-                                cx.notify();
-                            },
-                        )),
+                    div()
+                        .debug_selector(|| "link-rule".into())
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(LINK_RULE),
                 );
             if let Some(error) = self.link_error {
                 card = card.child(
@@ -1210,6 +1206,35 @@ mod tests {
     }
 
     #[gpui::test]
+    fn only_an_approver_decides_requests(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = with_lists(cx);
+        assert!(info.read_with(cx, |i, cx| i.decides(cx)));
+        assert!(cx.debug_bounds("request-0").is_some());
+        let mut chat = team(three());
+        chat.role = Some(Role::Member);
+        chat.rights = Rights(Rights::SEND | Rights::INVITE);
+        chat.requests = vec!["ann".into()];
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(snapshot(chat), true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!info.read_with(cx, |i, cx| i.decides(cx)));
+        assert!(cx.debug_bounds("request-0").is_none());
+    }
+
+    #[gpui::test]
+    fn the_link_form_states_the_approval_rule(cx: &mut TestAppContext) {
+        let (info, _bridge, cx) = info(cx);
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.open_link_form(window, cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("link-rule").is_some());
+        assert!(cx.debug_bounds("link-approval").is_none());
+    }
+
+    #[gpui::test]
     fn invite_performs_invite(cx: &mut TestAppContext) {
         let (info, bridge, cx) = info(cx);
         info.update(cx, |info, cx| info.invite(cx));
@@ -1227,7 +1252,6 @@ mod tests {
                         .update(cx, |f, cx| f.set_value(uses, window, cx));
                     info.link_days
                         .update(cx, |f, cx| f.set_value("7", window, cx));
-                    info.link_approval = true;
                     info.submit_link(cx);
                 })
             });
@@ -1237,7 +1261,7 @@ mod tests {
         assert!(info
             .read_with(cx, |i, _| i.link_open && i.link_error.is_some()));
         fill("5", cx);
-        assert_eq!(performed(&bridge, cx), ["Link 5 7 true"]);
+        assert_eq!(performed(&bridge, cx), ["Link 5 7"]);
         assert!(info.read_with(cx, |i, _| !i.link_open));
     }
 

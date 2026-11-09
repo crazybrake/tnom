@@ -605,6 +605,17 @@ fn a_pending_chat_explains_what_to_do() {
 }
 
 #[test]
+fn a_pending_group_waits_for_approval() {
+    let mut view = chat("g", "Team");
+    view.kind = GroupKind::Group;
+    view.setup = Setup::Pending;
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 14, &state, &mut ui).join("\n");
+    assert!(text.contains("Waiting for approval"), "{text}");
+    assert!(!text.contains("/contact"), "{text}");
+}
+
+#[test]
 fn a_new_chat_is_marked_on_the_top_line_and_in_the_picker() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.apply(im_app::worker::Event::Update(

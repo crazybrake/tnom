@@ -10,7 +10,13 @@ use im_core::server_code::ServerCode;
 use im_wire::Fixed;
 
 fn names(input: &str, chat: bool, debug: bool) -> Vec<&'static str> {
-    let place = Place { chat, group: false, rights: Rights(0), debug };
+    let place = Place {
+        chat,
+        group: false,
+        rights: Rights(0),
+        approver: false,
+        debug,
+    };
     suggestions(input, place).iter().map(|c| c.name).collect()
 }
 
@@ -19,6 +25,7 @@ fn in_group(input: &str, rights: u8) -> Vec<&'static str> {
         chat: true,
         group: true,
         rights: Rights(rights),
+        approver: rights == Rights::ALL,
         debug: false,
     };
     suggestions(input, place).iter().map(|c| c.name).collect()
@@ -233,13 +240,11 @@ fn group_commands_parse_to_their_actions() {
         matches!(run("/group Team A"), Action::CreateGroup(n) if n == "Team A")
     );
     assert!(matches!(run("/invite"), Action::Invite));
-    assert!(matches!(
-        run("/link"),
-        Action::Link { uses: 50, days: 7, approval: false }
-    ));
+    assert!(matches!(run("/link"), Action::Link { uses: 50, days: 7 }));
+    // "approve" is an old word for the same: each link needs approval.
     assert!(matches!(
         run("/link uses=3 days=2 approve"),
-        Action::Link { uses: 3, days: 2, approval: true }
+        Action::Link { uses: 3, days: 2 }
     ));
     assert!(matches!(run("/invites"), Action::ShowInvites));
     assert!(matches!(run("/revoke 2"), Action::Revoke(2)));
@@ -320,6 +325,7 @@ fn help_for_a_place_lists_only_its_commands() {
         chat: true,
         group: false,
         rights: Rights(0),
+        approver: false,
         debug: false,
     };
     let lines = help_lines_for(direct).join("\n");
@@ -441,4 +447,14 @@ fn a_code_inside_a_line_is_still_text() {
 #[test]
 fn leave_is_there_in_a_direct_chat() {
     assert!(names("/le", true, false).contains(&"leave"));
+}
+
+#[test]
+fn only_an_approver_sees_approve_and_reject() {
+    let member = in_group("/", Rights::SEND | Rights::INVITE);
+    assert!(member.contains(&"link"));
+    assert!(!member.contains(&"approve"));
+    assert!(!member.contains(&"reject"));
+    let owner = in_group("/", Rights::ALL);
+    assert!(owner.contains(&"approve"));
 }

@@ -9,6 +9,9 @@ pub enum Banner {
     HistoryDiffers,
     Problem(&'static str),
     SetupPending,
+    /// A group join that waits for an owner or admin, or for the
+    /// welcome of a one-time code.
+    WaitingForApproval,
     ReadOnly,
 }
 
@@ -25,6 +28,9 @@ impl Banner {
             }
             Self::Problem(text) => text,
             Self::SetupPending => "Setup pending; waiting for the person",
+            Self::WaitingForApproval => {
+                "Waiting for approval to join the group"
+            }
             Self::ReadOnly => "Read only",
         }
     }
@@ -48,7 +54,9 @@ pub fn banners(chat: &ChatView) -> Vec<Banner> {
     if chat.history_differs {
         out.push(Banner::HistoryDiffers);
     }
-    if chat.setup == Setup::Pending {
+    if chat.setup == Setup::Pending && !direct {
+        out.push(Banner::WaitingForApproval);
+    } else if chat.setup == Setup::Pending {
         out.push(Banner::SetupPending);
     } else if direct
         && chat.setup == Setup::Ready
@@ -107,5 +115,16 @@ mod tests {
         bob.setup = Setup::Pending;
         bob.verification = Verification::Unverified;
         assert_eq!(banners(&bob), [Banner::SetupPending]);
+    }
+
+    #[test]
+    fn a_pending_group_waits_for_approval() {
+        let mut team = crate::model::fixtures::group("g", "Team", 0);
+        team.setup = Setup::Pending;
+        assert_eq!(banners(&team), [Banner::WaitingForApproval]);
+        assert_eq!(
+            Banner::WaitingForApproval.text(),
+            "Waiting for approval to join the group"
+        );
     }
 }

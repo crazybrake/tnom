@@ -39,10 +39,10 @@ pub enum Action {
     Setup(SetupInput),
     CreateGroup(String),
     Invite,
+    /// A reusable link; each join through it waits for approval.
     Link {
         uses: u32,
         days: u32,
-        approval: bool,
     },
     ShowInvites,
     Revoke(usize),

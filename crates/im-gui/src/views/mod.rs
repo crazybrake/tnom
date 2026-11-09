@@ -175,8 +175,8 @@ fn action_name(action: &Action) -> String {
             format!("AliasOf {}", alias.as_deref().unwrap_or(""))
         }
         Action::Invite => "Invite".into(),
-        Action::Link { uses, days, approval } => {
-            format!("Link {uses} {days} {approval}")
+        Action::Link { uses, days } => {
+            format!("Link {uses} {days}")
         }
         Action::Revoke(n) => format!("Revoke {n}"),
         Action::Approve(n) => format!("Approve {n}"),

@@ -133,7 +133,11 @@ impl Feed {
         let id = chat.id.clone();
         let rows = feed_rows_at(chat, state.view_in(self.view).new_marker);
         self.banners = banners(chat);
-        self.empty = if chat.setup == Setup::Pending {
+        self.empty = if chat.setup == Setup::Pending
+            && chat.kind == im_core::group::GroupKind::Group
+        {
+            "Waiting for approval by an owner or admin of the group."
+        } else if chat.setup == Setup::Pending {
             "Waiting for the other person. An invitation works once."
         } else {
             "No messages yet."

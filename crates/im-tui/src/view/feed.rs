@@ -300,7 +300,13 @@ pub(super) fn draw(
     };
     update_position(&mut ui.feed, state, chat, &context);
     if chat.messages.is_empty() {
-        let text = if chat.setup == Setup::Pending {
+        let group = chat.kind == im_core::group::GroupKind::Group;
+        let text = if chat.setup == Setup::Pending && group {
+            vec![
+                " Waiting for approval by an owner or admin of the group."
+                    .to_owned(),
+            ]
+        } else if chat.setup == Setup::Pending {
             vec![
                 " Waiting for the other person.".to_owned(),
                 " An invitation works once. If it was used before, ask"

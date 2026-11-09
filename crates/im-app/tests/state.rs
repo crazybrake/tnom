@@ -736,9 +736,28 @@ fn group_panels_open_in_a_group() {
     assert!(matches!(state.view().panel, Panel::Requests));
     state.dispatch(Action::ShowInvites);
     assert!(matches!(state.view().panel, Panel::Invites));
-    let commands =
-        state.dispatch(Action::Link { uses: 3, days: 2, approval: true });
-    assert!(matches!(commands.as_slice(), [Command::CreateInvite(_, _)]));
+    let commands = state.dispatch(Action::Link { uses: 3, days: 2 });
+    let [Command::CreateInvite(_, options)] = commands.as_slice() else {
+        panic!("expected an invitation");
+    };
+    // A link always waits for approval.
+    assert!(options.approval);
+    assert_eq!(options.uses, 3);
+}
+
+#[test]
+fn an_import_of_a_known_group_opens_it_with_a_fitting_notice() {
+    let ready = group(Role::Member, Rights::SEND);
+    let mut state = open(vec![ready.clone()]);
+    state.apply(Event::Imported("g".into(), snapshot(vec![ready])));
+    let text = &state.notice.as_ref().expect("notice").text;
+    assert!(text.contains("already"), "{text}");
+    let mut waiting = group(Role::Member, Rights::SEND);
+    waiting.setup = Setup::Pending;
+    let mut state = open(vec![waiting.clone()]);
+    state.apply(Event::Imported("g".into(), snapshot(vec![waiting])));
+    let text = &state.notice.as_ref().expect("notice").text;
+    assert!(text.contains("Waiting for approval"), "{text}");
 }
 
 #[test]

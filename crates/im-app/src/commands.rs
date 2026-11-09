@@ -23,6 +23,8 @@ pub struct Place {
     pub group: bool,
     /// The own rights in the group.
     pub rights: Rights,
+    /// An owner, or an admin with `invite`: it may decide requests.
+    pub approver: bool,
     pub debug: bool,
 }
 
@@ -70,7 +72,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     ),
     spec(
         "link",
-        "[uses=N] [days=N] [approve]",
+        "[uses=N] [days=N]",
         "reusable link",
         Availability::InGroup,
     ),
@@ -270,21 +272,20 @@ fn right(text: &str) -> Option<u8> {
 }
 
 fn link(rest: &str) -> Option<Action> {
-    let (mut uses, mut days, mut approval) = (LINK_USES, LINK_DAYS, false);
+    let (mut uses, mut days) = (LINK_USES, LINK_DAYS);
     for word in rest.split_whitespace() {
         if let Some(value) = word.strip_prefix("uses=") {
             uses = value.parse().ok()?;
         } else if let Some(value) = word.strip_prefix("days=") {
             days = value.parse().ok()?;
-        } else if word == "approve" {
-            approval = true;
-        } else {
+        } else if word != "approve" {
+            // "approve" is an old word: each link needs approval now.
             return None;
         }
     }
     let valid = (1..=MAX_LINK_USES).contains(&uses)
         && (1..=MAX_LINK_DAYS).contains(&days);
-    valid.then_some(Action::Link { uses, days, approval })
+    valid.then_some(Action::Link { uses, days })
 }
 
 fn rights(rest: &str) -> Option<Action> {
@@ -437,7 +438,10 @@ pub fn suggestions(
             Availability::Always => true,
             Availability::InChat => place.chat,
             Availability::InGroup => {
-                place.group && place.rights.has(needs(spec.name))
+                let decides = matches!(spec.name, "approve" | "reject");
+                place.group
+                    && place.rights.has(needs(spec.name))
+                    && (!decides || place.approver)
             }
             Availability::WithDebug => place.debug,
         })

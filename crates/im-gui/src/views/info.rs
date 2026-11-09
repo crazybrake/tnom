@@ -32,7 +32,6 @@ pub struct InfoPanel {
     /// The link form: uses, days, approval, and its state.
     pub(crate) link_uses: Entity<InputState>,
     pub(crate) link_days: Entity<InputState>,
-    pub(crate) link_approval: bool,
     pub(crate) link_open: bool,
     pub(crate) link_error: Option<&'static str>,
     /// The group title field, for a member with the edit right.
@@ -99,7 +98,6 @@ impl InfoPanel {
             group: GroupUi::new(cx.focus_handle()),
             link_uses,
             link_days,
-            link_approval: false,
             link_open: false,
             link_error: None,
             title,

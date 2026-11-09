@@ -980,7 +980,10 @@ impl Render for Feed {
             place.scroller.clone(),
             move |index, _, cx| row(&rows, index, &marks, &feed, cx),
         )
-        .with_jump_button_label("Newest");
+        .with_jump_button_label("Newest")
+        // the list puts 32 px under each row; the rows set their own
+        // gap (`bubble`, `day_row`), so the list adds none.
+        .with_row_style(gpui::StyleRefinement::default().pb(px(0.)));
         let pill = self.pill_element(cx);
         column = column.child(
             div().relative().flex_1().min_h_0().child(list).children(pill),
@@ -1290,5 +1293,43 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(pill(&feed, cx), None);
+    }
+
+    #[gpui::test]
+    fn bubbles_stand_close(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut alpha = chat("a", "Alpha");
+        let mut one = message("m1", "one", false);
+        one.timestamp = 1_700_000_000;
+        let mut two = message("m2", "two", false);
+        two.timestamp = 1_700_000_010;
+        let mut three = message("m3", "three", true);
+        three.timestamp = 1_700_000_020;
+        alpha.messages = vec![one, two, three];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge
+            .session
+            .perform(im_app::action::Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let (_feed, cx) = cx.add_window_view(|window, cx| {
+            Feed::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.run_until_parked();
+        let at = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            cx.debug_bounds(id).expect(id)
+        };
+        let one = at(cx, "bubble-m1");
+        let two = at(cx, "bubble-m2");
+        let three = at(cx, "bubble-m3");
+        // one sender in a row: nearly no gap; another sender: a small one.
+        assert!(two.top() - one.bottom() <= px(2.), "{one:?} {two:?}");
+        assert!(three.top() - two.bottom() <= px(8.), "{two:?} {three:?}");
     }
 }

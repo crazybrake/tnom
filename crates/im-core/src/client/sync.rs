@@ -430,7 +430,7 @@ impl Client {
             // The creator can answer until the code expires. After one
             // more day, the chat stops waiting.
             if expires_at + WELCOME_WAIT <= now()? {
-                chat.stage = Stage::Closed;
+                super::join::close_attempt(chat);
                 state.save(conn)?;
             }
             Ok(())
@@ -489,7 +489,7 @@ impl Client {
     }
 }
 
-const WELCOME_WAIT: u64 = 24 * 60 * 60;
+use super::join::WELCOME_WAIT;
 
 // Handles one log record. A record that cannot be read is skipped, so
 // that it cannot stop the records after it.

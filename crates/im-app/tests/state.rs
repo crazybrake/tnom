@@ -757,7 +757,7 @@ fn an_import_of_a_known_group_opens_it_with_a_fitting_notice() {
     let mut state = open(vec![waiting.clone()]);
     state.apply(Event::Imported("g".into(), snapshot(vec![waiting])));
     let text = &state.notice.as_ref().expect("notice").text;
-    assert!(text.contains("Waiting for approval"), "{text}");
+    assert!(text.contains("Waiting to join"), "{text}");
 }
 
 #[test]

@@ -29,7 +29,7 @@ impl Banner {
             Self::Problem(text) => text,
             Self::SetupPending => "Setup pending; waiting for the person",
             Self::WaitingForApproval => {
-                "Waiting for approval to join the group"
+                "Waiting to join; a link needs approval by an owner or admin"
             }
             Self::ReadOnly => "Read only",
         }
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(banners(&team), [Banner::WaitingForApproval]);
         assert_eq!(
             Banner::WaitingForApproval.text(),
-            "Waiting for approval to join the group"
+            "Waiting to join; a link needs approval by an owner or admin"
         );
     }
 }

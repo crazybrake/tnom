@@ -136,7 +136,8 @@ impl Feed {
         self.empty = if chat.setup == Setup::Pending
             && chat.kind == im_core::group::GroupKind::Group
         {
-            "Waiting for approval by an owner or admin of the group."
+            "Waiting to be added to the group. A link needs approval by \
+             an owner or admin."
         } else if chat.setup == Setup::Pending {
             "Waiting for the other person. An invitation works once."
         } else {

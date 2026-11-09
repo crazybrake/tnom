@@ -303,8 +303,8 @@ pub(super) fn draw(
         let group = chat.kind == im_core::group::GroupKind::Group;
         let text = if chat.setup == Setup::Pending && group {
             vec![
-                " Waiting for approval by an owner or admin of the group."
-                    .to_owned(),
+                " Waiting to be added to the group.".to_owned(),
+                " A link needs approval by an owner or admin.".to_owned(),
             ]
         } else if chat.setup == Setup::Pending {
             vec![

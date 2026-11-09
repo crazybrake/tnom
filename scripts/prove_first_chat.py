@@ -1080,7 +1080,7 @@ class Proof:
         try:
             self.wait(actor.name + "_join_sent", lambda: (
                 "Invitation accepted" in actor.text()
-                or "Waiting for approval" in actor.text()), seconds=20)
+                or "Waiting to join" in actor.text()), seconds=20)
         except Failed:
             for line in actor.screen.display[-3:]:
                 print("INFO screen " + line.strip()[:120], flush=True)
@@ -1118,7 +1118,7 @@ class Proof:
         self.wait("three_requests", lambda: (
             "3 requests" in self.top(alice)))
         self.require("link_join_waits_for_approval", (
-            "Waiting for approval" in bob.text()
+            "Waiting to join" in bob.text()
             and "1 members" in self.top(alice)))
         # A second import while waiting posts no second request.
         self.send(bob, "/join " + code + "\r")

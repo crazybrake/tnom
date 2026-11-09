@@ -29,6 +29,29 @@ pub(super) fn existing(state: &State, group_id: &Token) -> Option<ChatId> {
         .map(|chat| chat.id.clone())
 }
 
+/// A creator answers until its code expires; after one more day, a
+/// joiner stops waiting. An attempt with no reply log yet stops at the
+/// expiry of its code.
+pub(super) const WELCOME_WAIT: u64 = 24 * 60 * 60;
+
+pub(super) fn waiting_is_over(stage: &Stage, now: u64) -> bool {
+    match stage {
+        Stage::Joining { expires_at, .. } => {
+            expires_at.saturating_add(WELCOME_WAIT) <= now
+        }
+        Stage::PreparingGroupJoin { expires_at } => *expires_at <= now,
+        _ => false,
+    }
+}
+
+/// Ends a waiting chat. The invitation secret, the key package, and the
+/// request go with the attempt, so a closed chat keeps no secret of the
+/// join box.
+pub(super) fn close_attempt(chat: &mut Chat) {
+    chat.stage = Stage::Closed;
+    chat.pending_join = None;
+}
+
 impl Client {
     /// Saves a new attempt with its member key, then goes on with it.
     pub(super) fn start_group_join(
@@ -77,10 +100,12 @@ impl Client {
         if chat.pending_join.is_none() {
             return Ok(());
         }
+        // A post that keeps failing (a full box) must not keep the
+        // attempt waiting past its time.
+        if waiting_is_over(&chat.stage, now()?) {
+            return self.end_join(id, None);
+        }
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
-            if expires_at <= now()? {
-                return self.end_join(id, None);
-            }
             let (reply, _) =
                 create_log(self.mailbox.as_mut(), &state.enrollment)?;
             self.vault.transaction(|conn| {
@@ -178,12 +203,62 @@ impl Client {
             if problem.is_some() {
                 state.chats.remove(index);
             } else {
-                let chat = &mut state.chats[index];
-                chat.stage = Stage::Closed;
-                chat.pending_join = None;
+                close_attempt(&mut state.chats[index]);
             }
             state.save(conn)
         })?;
         problem.map_or(Ok(()), |problem| Err(problem.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::{InviteKind, LogRef, MemberId};
+
+    fn reply() -> LogRef {
+        LogRef {
+            log: Fixed([1; 32]),
+            read: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+        }
+    }
+
+    #[test]
+    fn a_waiting_attempt_ends_after_its_wait_also_with_no_post() {
+        let joining = Stage::Joining {
+            reply: reply(),
+            expires_at: 100,
+            group: true,
+            expected: None,
+        };
+        assert!(!waiting_is_over(&joining, 100));
+        assert!(waiting_is_over(&joining, 100 + WELCOME_WAIT));
+        let preparing = Stage::PreparingGroupJoin { expires_at: 100 };
+        assert!(!waiting_is_over(&preparing, 99));
+        assert!(waiting_is_over(&preparing, 100));
+        assert!(!waiting_is_over(&Stage::Ready, u64::MAX));
+    }
+
+    #[test]
+    fn a_closed_attempt_keeps_no_secret() -> Result<()> {
+        let mut chat = Chat::new(
+            MemberId(Fixed([4; 32])),
+            Stage::PreparingGroupJoin { expires_at: 1 },
+        )?;
+        chat.pending_join = Some(PendingJoin {
+            group_id: Fixed([5; 32]),
+            kind: InviteKind::Link,
+            join_box: Fixed([6; 32]),
+            write: Fixed([7; 32]),
+            secret: Fixed([8; 32]),
+            package: Blob::new(vec![9])?,
+            request: None,
+            posted: Posted::Unknown,
+        });
+        close_attempt(&mut chat);
+        assert!(matches!(chat.stage, Stage::Closed));
+        assert!(chat.pending_join.is_none());
+        Ok(())
     }
 }

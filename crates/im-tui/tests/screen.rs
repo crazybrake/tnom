@@ -611,7 +611,7 @@ fn a_pending_group_waits_for_approval() {
     view.setup = Setup::Pending;
     let (state, mut ui) = open(vec![view]);
     let text = screen(80, 14, &state, &mut ui).join("\n");
-    assert!(text.contains("Waiting for approval"), "{text}");
+    assert!(text.contains("Waiting to be added"), "{text}");
     assert!(!text.contains("/contact"), "{text}");
 }
 

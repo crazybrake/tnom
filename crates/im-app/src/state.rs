@@ -623,7 +623,7 @@ impl AppState {
                         "You are in this group already; it is open"
                     }
                     Some((GroupKind::Group, _)) => {
-                        "Waiting for approval to join the group"
+                        "Waiting to join the group; a link needs approval"
                     }
                     _ => "Invitation accepted; setup pending",
                 });

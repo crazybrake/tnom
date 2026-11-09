@@ -228,7 +228,7 @@ impl ComposerView {
     }
 }
 
-fn error_notice(state: &AppState) -> Option<String> {
+pub(crate) fn error_notice(state: &AppState) -> Option<String> {
     state
         .notice
         .as_ref()

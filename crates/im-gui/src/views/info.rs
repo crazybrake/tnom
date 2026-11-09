@@ -41,6 +41,10 @@ pub struct InfoPanel {
     /// open.
     pub(crate) rename_field: Entity<InputState>,
     pub(crate) rename_open: bool,
+    /// A failed action of this panel, such as a new code over the
+    /// quota; the composer line is out of view of the panel.
+    pub(crate) notice: Option<String>,
+    seen_notice: Option<String>,
     /// The focus of the whole panel; the shell sees its zone by it.
     pub(crate) focus: gpui::FocusHandle,
     /// The member list takes the focus at the next frame, after a menu
@@ -119,6 +123,8 @@ impl InfoPanel {
             leave_open: false,
             rename_field,
             rename_open: false,
+            notice: None,
+            seen_notice: None,
             focus: cx.focus_handle(),
             refocus: false,
             rights_at: None,
@@ -152,9 +158,17 @@ impl InfoPanel {
     // Another chat puts its label into the field.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.bridge.read(cx).session.state;
+        let failed = super::composer::error_notice(state);
+        if failed != self.seen_notice {
+            self.seen_notice = failed.clone();
+            if self.open {
+                self.notice = failed;
+            }
+        }
         let active = state.active_chat_of(self.view);
         let id = active.map(|chat| chat.id.clone());
         if id != self.chat {
+            self.notice = None;
             let label = active.map(|c| clean_text(&c.label));
             let label = label.unwrap_or_default();
             let own = active
@@ -296,6 +310,13 @@ impl Render for InfoPanel {
             .gap_2()
             .border_l_1()
             .border_color(border)
+            .children(self.notice.clone().map(|text| {
+                div()
+                    .debug_selector(|| "info-notice".into())
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(text)
+            }))
             .child(label("Chat name, only on this device; empty resets"))
             .child(field_row(
                 div()
@@ -594,5 +615,44 @@ mod tests {
             assert!(b.right() <= px(260.), "{button} {b:?} is cut");
             assert!(f.right() <= b.left(), "{field} overlaps {button}");
         }
+    }
+
+    #[gpui::test]
+    fn a_failed_action_shows_in_the_panel(cx: &mut gpui::TestAppContext) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::group;
+        use gpui::AppContext;
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::Snapshot;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![group("g", "Team", 63)],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+        }));
+        bridge.session.perform(Action::SelectChat("g".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("info-notice").is_none());
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Failed(false, "Quota here"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("info-notice").is_some());
+        let shown = info.read_with(cx, |info, _| info.notice.clone());
+        assert_eq!(shown.as_deref(), Some("Quota here"));
     }
 }

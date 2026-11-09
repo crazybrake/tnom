@@ -272,10 +272,15 @@ impl Render for ComposerView {
                     .child(Banner::ReadOnly.text()),
             );
         }
-        // the same corners as the message bubbles.
+        // the same corners as the message bubbles. the field draws no
+        // focus ring: the wrapper draws one fixed border, and the caret
+        // shows the focus.
+        let radius = super::theme::tokens().radius_bubble;
         let field = Textarea::new(&self.input)
-            .rounded(super::theme::tokens().radius_bubble)
+            .bordered(false)
+            .rounded(radius)
             .on_paste(paste_handler(cx.weak_entity()));
+        let input_border = cx.theme().input;
         column = column.child(
             div()
                 .capture_action(cx.listener(
@@ -291,6 +296,9 @@ impl Render for ComposerView {
                 // the field passes a plain Enter on; it ends here, so
                 // that the key does not come back as a typed line break.
                 .on_action(|_: &Enter, _, _| {})
+                .border_1()
+                .border_color(input_border)
+                .rounded(radius)
                 .child(field),
         );
         let refused = self.model.refused.map(str::to_owned);

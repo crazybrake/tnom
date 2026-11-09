@@ -15,6 +15,8 @@ pub struct Tokens {
     pub avatar_header: Pixels,
     pub text_small: Pixels,
     pub text_body: Pixels,
+    /// The sender name in a group bubble: a little under the text.
+    pub text_sender: Pixels,
     pub text_title: Pixels,
     pub bubble_width: Pixels,
 }
@@ -29,6 +31,7 @@ static TOKENS: Tokens = Tokens {
     avatar_header: px(34.),
     text_small: px(12.),
     text_body: px(14.),
+    text_sender: px(13.),
     text_title: px(15.),
     bubble_width: px(520.),
 };
@@ -114,4 +117,14 @@ fn bytes(name: Icon) -> &'static [u8] {
 /// caller can set another size with `Styled::size`.
 pub fn icon(name: Icon) -> Glyph {
     Glyph::default().data(bytes(name))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_sender_name_is_a_little_smaller_than_the_text() {
+        let t = super::tokens();
+        assert!(t.text_sender < t.text_body);
+        assert!(t.text_sender > t.text_small);
+    }
 }

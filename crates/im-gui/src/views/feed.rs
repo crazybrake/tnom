@@ -717,7 +717,7 @@ fn bubble(
         let mut name = div()
             .flex()
             .gap_1()
-            .text_sm()
+            .text_size(t.text_sender)
             .text_color(theme.link)
             .child(sender.clone());
         // a click on the name of a known member opens its menu.

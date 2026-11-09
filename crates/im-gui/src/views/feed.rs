@@ -568,7 +568,14 @@ impl Feed {
     /// The list state changed. A change that the feed made itself (a
     /// jump, a new message) hides the date; any other is a hand scroll.
     fn list_changed(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.jumping) {
+        // the Newest button of the list jumps to the end and follows
+        // the tail: a jump, not a hand scroll.
+        let following = self
+            .chat
+            .as_ref()
+            .and_then(|c| self.places.get(c))
+            .is_some_and(|p| p.scroller.read(cx).is_following_tail());
+        if std::mem::take(&mut self.jumping) || following {
             self.pill = None;
             cx.notify();
         } else {
@@ -1263,6 +1270,23 @@ mod tests {
             b.session
                 .perform(im_app::action::Action::Search("text".into()));
             cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(pill(&feed, cx), None);
+    }
+
+    #[gpui::test]
+    fn the_newest_button_shows_no_date(cx: &mut TestAppContext) {
+        let (_, feed, cx) = long_feed(cx);
+        wheel(cx);
+        cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        assert_eq!(pill(&feed, cx), None);
+        // the Newest button of the list calls scroll_to_end.
+        feed.update(cx, |feed, cx| {
+            let chat = feed.chat.clone().unwrap();
+            let scroller = feed.places[&chat].scroller.clone();
+            scroller.update(cx, |s, cx| s.scroll_to_end(cx));
         });
         cx.run_until_parked();
         assert_eq!(pill(&feed, cx), None);

@@ -922,8 +922,13 @@ impl InfoPanel {
         let mut sheets = Vec::new();
         // the member sheet first: its remove and owner sheets show over
         // it.
+        // a member that is gone takes its sheet with it, so that no
+        // invisible sheet holds the keys.
         if let Some(member) = self.group.sheet_member.clone() {
-            sheets.extend(self.member_sheet(&member, window, cx));
+            match self.member_sheet(&member, window, cx) {
+                Some(card) => sheets.push(card),
+                None => self.group.sheet_member = None,
+            }
         }
         if self.group.transfer.is_some() {
             let card = sheet("Give the owner role?", cx)

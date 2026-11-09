@@ -1857,4 +1857,27 @@ mod tests {
         let done = performed(&bridge, cx);
         assert_eq!(done.last().map(String::as_str), Some("AliasOf Zee"));
     }
+
+    #[gpui::test]
+    fn the_sheet_of_a_gone_member_closes(cx: &mut TestAppContext) {
+        use crate::model::members::MemberAction;
+        use crate::views::feed::FeedEvent;
+        let dir = tempfile::tempdir().unwrap();
+        let (bridge, screen, cx) = team_shell(cx, &dir);
+        screen.update(cx, |s, cx| {
+            s.feed.update(cx, |_, cx| {
+                cx.emit(FeedEvent::Member(zed(), MemberAction::More))
+            })
+        });
+        cx.run_until_parked();
+        bridge.update(cx, |b, cx| {
+            let chats = &mut b.session.state.snapshot.chats;
+            chats[0].members.retain(|m| m.id != zed());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let dialog =
+            screen.read_with(cx, |s, cx| s.info.read(cx).has_dialog());
+        assert!(!dialog, "an invisible sheet holds the keys");
+    }
 }

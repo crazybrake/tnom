@@ -33,7 +33,9 @@ sections 5, 6, and 9; stage 1 of section 10.
   its own root.
 - test one crate: `cargo test -q -p im-core 2>&1 | tail -n 30`.
 
-## decisions that differ from the spec
+## decisions made in this plan
+
+the spec has them too since 2026-11-10.
 
 - the caps record uses the `App` format of the project:
   `{"kind":"caps","version":1,"caps":["devices-v1"]}`.

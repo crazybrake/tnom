@@ -551,7 +551,5 @@ loss or duplicate display.
 - [Signal safety numbers][signal-keys]
 
 [signal-keys]: https://support.signal.org/hc/en-us/articles/360007060632
-[first-chat-design]:
-  docs/superpowers/specs/2026-10-30-first-chat-design.md
-[first-chat-plan]:
-  docs/superpowers/plans/2026-10-30-first-chat.md
+[first-chat-design]: docs/superpowers/specs/2026-10-30-first-chat-design.md
+[first-chat-plan]: docs/superpowers/plans/2026-10-30-first-chat.md

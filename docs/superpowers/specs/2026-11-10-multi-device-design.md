@@ -2,76 +2,75 @@
 
 ## status and scope
 
-the owner approved this design in conversation on 2026-11-10. it
-replaces the idea in `docs/backlog.md`, section "more devices for one
-account", and answers open question 7 of `PROJECT.md`.
+the owner approved this design in conversation on 2026-11-10. it replaces
+the idea in `docs/backlog.md`, section "more devices for one account", and
+answers open question 7 of `PROJECT.md`.
 
-goal: a person uses up to 5 devices at the same time. each device gets
-the messages of each chat and can send in each chat.
+goal: a person uses up to 5 devices at the same time. each device gets the
+messages of each chat and can send in each chat.
 
 out of scope:
 
 - old history: a new device sees only the records after its join.
 - a copied profile: each device has its own profile and password.
-- key transparency: the project has one self-hosted server and no
-  outside auditor of a key log.
+- key transparency: the project has one self-hosted server and no outside
+  auditor of a key log.
 - a safe change of a stolen root: see section 7, scenario C.
 
 ## 1. model
 
-- there is no account. each chat has its own key of the person: the
-  root. the root is the current `MemberId`, the signature key of the
-  first leaf of the person in that chat. chats stay unlinkable by key.
-- each device is its own MLS leaf in each chat, with its own signature
-  key for each chat. two devices never share a leaf, because they would
-  use the same key generation in one epoch.
-- the devices of a person are the only members of a hidden MLS group:
-  the self group. it carries the device list, events between the
-  devices, synced own data, and the root backup. it is a normal log on
-  the server of the profile. no message of a chat goes through it.
-- the primary device holds the roots of all chats. the device that
-  creates a chat or accepts an invitation makes the root of that chat,
-  sends it to the primary through the self group, and erases its copy
-  when the primary confirms.
-- the root backup is in the self group context, encrypted with a
-  recovery key. so the loss of the primary does not break the chats.
+- there is no account. each chat has its own key of the person: the root.
+  the root is the current `MemberId`, the signature key of the first leaf
+  of the person in that chat. chats stay unlinkable by key.
+- each device is its own MLS leaf in each chat, with its own signature key
+  for each chat. two devices never share a leaf, because they would use the
+  same key generation in one epoch.
+- the devices of a person are the only members of a hidden MLS group: the
+  self group. it carries the device list, events between the devices,
+  synced own data, and the root backup. it is a normal log on the server of
+  the profile. no message of a chat goes through it.
+- the primary device holds the roots of all chats. the device that creates
+  a chat or accepts an invitation makes the root of that chat, sends it to
+  the primary through the self group, and erases its copy when the primary
+  confirms.
+- the root backup is in the self group context, encrypted with a recovery
+  key. so the loss of the primary does not break the chats.
 
 terms: D1 is the primary, D2 is a new device.
 
 ## 2. threats
 
-the threat model gets these entries. section 7 and the rules below
-give the controls.
+the threat model gets these entries. section 7 and the rules below give the
+controls.
 
-- m1: a stranger links a device with a seen or caught link code.
-  control: one use, 10 minutes, SAS on both screens, approval on D1.
-- m2: a member or the server shows a foreign leaf as a device of a
-  person. control: the root signature in `im.device.v1`.
-- m3: the verification code ignores new devices. control: the code
-  covers the roots; a new device gives a system line.
-- m4: a short access to an unlocked device adds a hidden device.
-  control: the profile password for a link, the device list, system
-  lines.
+- m1: a stranger links a device with a seen or caught link code.  control:
+  one use, 10 minutes, SAS on both screens, approval on D1.
+- m2: a member or the server shows a foreign leaf as a device of a person.
+  control: the root signature in `im.device.v1`.
+- m3: the verification code ignores new devices. control: the code covers
+  the roots; a new device gives a system line.
+- m4: a short access to an unlocked device adds a hidden device.  control:
+  the profile password for a link, the device list, system lines.
 - m5: a lost device reads until its removal. control: any own device
   removes it; no peer must be online.
-- m6: a removed device keeps the log tokens. control: a manager
-  rotates the write and manage tokens.
-- m7: the server links the chats of a person by the join times.
-  control: joins with pauses; an explicit limit.
+- m6: a removed device keeps the log tokens. control: a manager rotates the
+  write and manage tokens.
+- m7: the server links the chats of a person by the join times.  control:
+  joins with pauses; an explicit limit.
 - m8: peers see the number of devices. a fixed property of the model.
-- m9: two own devices commit at the same time. control: the current
-  commit order (`t3`).
-- m10: an old client rejects or misreads device leaves. control: the
-  `caps` signal and the required capabilities.
+- m9: two own devices commit at the same time. control: the current commit
+  order (`t3`).
+- m10: an old client rejects or misreads device leaves. control: the `caps`
+  signal and the required capabilities.
 
 ## 3. recovery key
 
-- 128 random bits, shown one time as 24 words, written on paper. a
-  password that a person makes is not safe here: each device of the
-  self group gets the backup and can try passwords offline.
+- 128 random bits, shown one time as 24 words, written on paper. a password
+  that a person makes is not safe here: each device of the self group gets
+  the backup and can try passwords offline.
 - D1 makes the key at the first link and asks for two of its words.
-- a lost key is changed on D1 after the profile password: D1 encrypts
-  the roots again and commits the new backup.
+- a lost key is changed on D1 after the profile password: D1 encrypts the
+  roots again and commits the new backup.
 
 ## 4. link a device
 
@@ -82,166 +81,165 @@ first link, when there is no self group:
 
 each link:
 
-1. D1 asks for the profile password and shows a QR code and the text
-   code `im:` with the magic `IMLNK001`: the server pin, a join box ID,
-   the box write token, a link secret, the endpoint, and an expiry of
-   10 minutes. a code is used one time.
-2. D2 reads the code, takes a device name, and posts a sealed request
-   with a self group key package and the name.
-3. both devices show a short code from the link secret and the keys of
-   both devices. the person confirms the match on D1.
+1. D1 asks for the profile password and shows a QR code and the text code
+`im:` with the magic `IMLNK001`: the server pin, a join box ID, the box
+write token, a link secret, the endpoint, and an expiry of 10 minutes. a
+code is used one time.
+2. D2 reads the code, takes a device name, and posts a sealed request with
+a self group key package and the name.
+3. both devices show a short code from the link secret and the keys of both
+devices. the person confirms the match on D1.
 4. D1 commits D2 into the self group and sends the welcome.
-5. D2 makes a new signature key for each chat and sends a key package
-   for each chat through the self group.
-6. for each chat, D1 signs the binding with the root and commits the
-   Add. the commits come one by one with pauses (`m7`).
+5. D2 makes a new signature key for each chat and sends a key package for
+each chat through the self group.
+6. for each chat, D1 signs the binding with the root and commits the Add.
+the commits come one by one with pauses (`m7`).
 
-a link without D1: any device of the self group asks for the recovery
-key, opens the backup, and becomes the primary.
+a link without D1: any device of the self group asks for the recovery key,
+opens the backup, and becomes the primary.
 
 ## 5. binding of a leaf to a person
 
 - the leaf extension `im.device.v1` (type `0xF0A4`) holds the root (32
   bytes) and the root signature over SHA-256 of the ASCII domain
-  `im-device-link-v1`, one zero byte, the MLS group ID, and the
-  signature key of the leaf. the group ID stops a copy into another
-  chat. the credential stays a `BasicCredential` with the leaf key.
-- a leaf without the extension is a new person, as now. the root leaf
-  needs no binding, so the chats that exist do not change.
-- accept a leaf with the extension only when the signature is valid,
-  the root is a person of the group, and a leaf of the same root made
-  the commit. else reject the commit and do not merge it.
-- roles in `im.group.v2` stay keyed by the root. `rules.rs` maps the
-  sender leaf to its root before each check. a device has no rights of
-  its own.
-- any person, a reader too, may add and remove its own leaves with a
-  valid binding. the leaves of others need the current rights. in a
-  direct chat this rule is the only commit that the joiner may make.
+  `im-device-link-v1`, one zero byte, the MLS group ID, and the signature
+  key of the leaf. the group ID stops a copy into another chat. the
+  credential stays a `BasicCredential` with the leaf key.
+- a leaf without the extension is a new person, as now. the root leaf needs
+  no binding, so the chats that exist do not change.
+- accept a leaf with the extension only when the signature is valid, the
+  root is a person of the group, and a leaf of the same root made the
+  commit. else reject the commit and do not merge it.
+- roles in `im.group.v2` stay keyed by the root. `rules.rs` maps the sender
+  leaf to its root before each check. a device has no rights of its own.
+- any person, a reader too, may add and remove its own leaves with a valid
+  binding. the leaves of others need the current rights. in a direct chat
+  this rule is the only commit that the joiner may make.
 - a direct chat has exactly 2 persons, not 2 leaves.
-- the sender of a message is its root: the feed shows all devices of
-  Alice as Alice. a message from D2 shows as "you" on D1.
-- a message is delivered when one device of the peer got it. a receipt
-  from an own device is not a delivery; it moves the read marker.
+- the sender of a message is its root: the feed shows all devices of Alice
+  as Alice. a message from D2 shows as "you" on D1 from stage 3; until
+  then the client drops a direct text from an own device.
+- an access record goes to each leaf of a person, sealed to the leaf key,
+  from stage 2. in stage 1 no device exists outside tests, so access
+  records go to roots only.
+- a message is delivered when one device of the peer got it. a receipt from
+  an own device is not a delivery; it moves the read marker.
 - all devices of a person put the same own name from the self group in
   `im.member.v1`. a peer takes the name from any leaf of the root.
 - the peer sees "device 2", not the device name.
 
 ## 6. verification and limits
 
-- the verification code keeps its formula over the two roots. the
-  verified status stays when a device joins. a change of the device set
-  gives a system line. Info shows the number of devices of each member
-  and the date of the last change.
-- at most 5 leaves for one root (`RuleError::Devices`) and 5 leaves in
-  the self group; D1 makes no link code at the limit.
-- at most 5000 leaves in a group, checked in `im-wire`, so a foreign
-  client cannot send a larger tree. `MAX_MEMBERS = 1000` stays and
-  counts persons.
+- the verification code keeps its formula over the two roots. the verified
+  status stays when a device joins. a change of the device set gives a
+  system line. Info shows the number of devices of each member and the date
+  of the last change.
+- at most 5 leaves for one root (`RuleError::Devices`) and 5 leaves in the
+  self group; D1 makes no link code at the limit.
+- at most 5000 leaves in a group, checked in `im-core`, where the MLS tree
+  is parsed, so a foreign client cannot send a larger tree.
+  `MAX_MEMBERS = 1000` stays and counts persons.
 
 ## 7. removal, loss, and theft
 
-a locked device with an unknown password is a lost device: the vault
-keys are in SQLCipher. the screen asks "lost" or "maybe unlocked or
-the password is known".
+a locked device with an unknown password is a lost device: the vault keys
+are in SQLCipher. the screen asks "lost" or "maybe unlocked or the password
+is known".
 
 scenario A, remove a device that is not the primary:
 
 1. any own device commits the Remove in the self group.
-2. the same device removes the leaf in each chat. the queue is in the
-   vault and goes on after a stop. no peer must be online; the leak
-   lasts until the own device has gone through all chats.
-3. the client of a manager (the creator of a direct chat) sees the
-   removal and rotates the write and manage tokens, as in
-   `docs/protocol.md`, section "removal, demotion, and leaving". until
-   then the removed device can append records that nobody can decrypt,
-   at the rate limit (`d3`).
+2. the same device removes the leaf in each chat. the queue is in the vault
+and goes on after a stop. no peer must be online; the leak lasts until the
+own device has gone through all chats.
+3. the client of a manager (the creator of a direct chat) sees the removal
+and rotates the write and manage tokens, as in `docs/protocol.md`, section
+"removal, demotion, and leaving". until then the removed device can append
+records that nobody can decrypt, at the rate limit (`d3`).
 
-the device list wins: each own device compares the self group list
-with the leaves of its roots in each chat. it removes a leaf of an own
-root that is not in the list and shows "a foreign device was found".
-so a stolen device cannot keep a leaf that it added before its
-removal.
+the device list wins: each own device compares the self group list with the
+leaves of its roots in each chat. it removes a leaf of an own root that is
+not in the list and shows "a foreign device was found".  so a stolen device
+cannot keep a leaf that it added before its removal.
 
 scenario B, the primary is lost:
 
-1. another device asks for the recovery key, opens the backup, and
-   becomes the primary.
-2. it removes the leaves of the old primary in the self group and in
-   each chat.
+1. another device asks for the recovery key, opens the backup, and becomes
+the primary.
+2. it removes the leaves of the old primary in the self group and in each
+chat.
 3. the roots do not change, so the verified status stays.
 
 scenario C, the primary is stolen and maybe unlocked:
 
-- the thief has the roots. no in-band change of a root is safe, because
-  the thief can make the same change.
-- an own device removes all leaves of the root in each chat in one
-  commit. with no leaf, the root cannot commit in that chat. peers see
-  "Alice reported a stolen device and left".
+- the thief has the roots. no in-band change of a root is safe, because the
+  thief can make the same change.
+- an own device removes all leaves of the root in each chat in one commit.
+  with no leaf, the root cannot commit in that chat. peers see "Alice
+  reported a stolen device and left".
 - the person joins again as a new person: a new contact code or an
   invitation, and a new comparison.
-- limit: if the thief first removes the leaves of the other devices,
-  the thief stays. peers must be warned outside the program.
-- the same applies to a stolen device that holds roots not yet sent to
-  the primary.
+- limit: if the thief first removes the leaves of the other devices, the
+  thief stays. peers must be warned outside the program.
+- the same applies to a stolen device that holds roots not yet sent to the
+  primary.
 
 ## 8. self group
 
 - context extension `im.self.v1` (type `0xF0A5`): the device list with
-  names, the limit, and the root backup. the context, not the log,
-  holds them, because the server drops old records.
-- events: a new chat with its log and tokens, key packages for a
-  device, a root for the primary, its confirmation, a deleted chat, a
-  removed device.
-- synced data: own names for peers, chat names, read markers,
-  `last_chat`.
+  names, the limit, and the root backup. the context, not the log, holds
+  them, because the server drops old records.
+- events: a new chat with its log and tokens, key packages for a device, a
+  root for the primary, its confirmation, a deleted chat, a removed device.
+- synced data: own names for peers, chat names, read markers, `last_chat`.
 - the delete of a chat or a leave is an act of the person: one commit
-  removes all own leaves and sends `left`. the other devices get the
-  event and delete the chat.
-- when the server of the self group is down, sync stops and the chats
-  keep working.
+  removes all own leaves and sends `left`. the other devices get the event
+  and delete the chat.
+- when the server of the self group is down, sync stops and the chats keep
+  working.
 
 ## 9. compatibility and migration
 
-- an updated client sends one `{"caps":["devices-v1"]}` record to each
-  chat. an old client skips it, as it skips `left`.
-- D1 adds a device to a chat only when each person of the chat sent
-  the signal. else D1 shows "Bob uses an old version; the device joins
-  after the update" and keeps the chat in the queue.
+- an updated client sends one caps record to each chat, in the `App`
+  format: `{"kind":"caps","version":1,"caps":["devices-v1"]}`. an old
+  client skips it, as it skips `left`.
+- D1 adds a device to a chat only when each person of the chat sent the
+  signal. else D1 shows "Bob uses an old version; the device joins after
+  the update" and keeps the chat in the queue.
 - the commit that adds the first device to a chat adds `0xF0A4` to
   `RequiredCapabilities`. then MLS refuses the key package of an old
   client, and the inviter sees a clear error.
-- the chats that exist do not change: the root is the current
-  `MemberId`, and the primary is the device that holds the profile.
-- a vault migration adds tables: devices and the self group, the roots
-  on this device, and the queues of adds, removals, and root transfers.
+- the chats that exist do not change: the root is the current `MemberId`,
+  and the primary is the device that holds the profile.
+- a vault migration adds tables: devices and the self group, the roots on
+  this device, and the queues of adds, removals, and root transfers.
 
 ## 10. stages
 
 each stage has its own plan, its own tests, and a working state.
 
 1. binding and rules in `im-core`: `im.device.v1`, root mapping in
-   `rules.rs`, own leaves, the limits, the `caps` signal. test: two
-   devices of one person added by hand to a direct chat and a group.
-2. self group and link: `IMLNK001`, SAS, welcome, D2 into all chats
-   with pauses. terminal commands `/devices`, `/link`, `/link <code>`.
-3. sync through the self group: new chats and invitations from D2,
-   root transfer, names, read markers, chat deletion.
+`rules.rs`, own leaves, the limits, the `caps` signal. test: two devices of
+one person added by hand to a direct chat and a group.
+2. self group and link: `IMLNK001`, SAS, welcome, D2 into all chats with
+pauses. terminal commands `/devices`, `/link`, `/link <code>`.
+3. sync through the self group: new chats and invitations from D2, root
+transfer, names, read markers, chat deletion.
 4. removal and recovery: scenarios A, B, C, the device list check, the
-   recovery key, token rotation by a manager.
+recovery key, token rotation by a manager.
 5. GUI: devices screen, QR, SAS, recovery key, system lines.
-6. documents: `docs/protocol.md`, `docs/threat-model.md` (`m1` to
-   `m10`), `docs/storage.md`, `docs/features.md`, `README.md`; close the
-   backlog item.
+6. documents: `docs/protocol.md`, `docs/threat-model.md` (`m1` to `m10`),
+`docs/storage.md`, `docs/features.md`, `README.md`; close the backlog item.
 
 ## testing
 
-- `im-core` unit tests: binding signature, a binding from another
-  group, a leaf of a foreign root, the limits, own leaves by a reader,
-  a joiner commit in a direct chat.
-- `crates/im-evidence/tests/`: alice with two devices and bob; a
-  message from each device reaches bob and the other device; removal
-  of a device and token rotation; loss of the primary with the
-  recovery key; an old client blocks the add.
+- `im-core` unit tests: binding signature, a binding from another group, a
+  leaf of a foreign root, the limits, own leaves by a reader, a joiner
+  commit in a direct chat.
+- `crates/im-evidence/tests/`: alice with two devices and bob; a message
+  from each device reaches bob and the other device; removal of a device
+  and token rotation; loss of the primary with the recovery key; an old
+  client blocks the add.
 - terminal proof for link and removal, as `scripts/prove_first_chat.py`.
 
 ## links and references

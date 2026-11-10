@@ -14,6 +14,7 @@ use anyhow::{anyhow, Result};
 use im_wire::{Blob, Fixed, LogId, Token};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
@@ -312,6 +313,12 @@ pub(super) struct Chat {
     /// The group join attempt, until the welcome.
     #[serde(default)]
     pub pending_join: Option<PendingJoin>,
+    /// This client told the chat that it supports devices.
+    #[serde(default)]
+    pub caps_sent: bool,
+    /// Persons (roots) that said that their client supports devices.
+    #[serde(default)]
+    pub peer_caps: BTreeSet<MemberId>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -336,6 +343,8 @@ pub(super) enum Purpose {
     },
     /// A deletion record.
     Delete,
+    /// A caps record.
+    Caps,
     /// Removes one record on the server; it appends nothing.
     Erase {
         seq: u64,
@@ -398,6 +407,40 @@ pub(super) enum App {
     Left {
         version: u16,
     },
+    /// The names of the features that the client supports.
+    Caps {
+        version: u16,
+        caps: Vec<String>,
+    },
+}
+
+/// The name that says that a client adds devices to chats.
+pub(super) const DEVICES_V1: &str = "devices-v1";
+const MAX_CAPS: usize = 16;
+const MAX_CAP_NAME: usize = 32;
+
+/// Checks a caps record: `None` when it breaks the limits, else
+/// whether it names `devices-v1`.
+pub(super) fn caps_support(version: u16, caps: &[String]) -> Option<bool> {
+    let fits = version == 1
+        && caps.len() <= MAX_CAPS
+        && caps.iter().all(|name| name.len() <= MAX_CAP_NAME);
+    fits.then(|| caps.iter().any(|name| name == DEVICES_V1))
+}
+
+/// True when each other person of the chat sent caps with devices.
+// Stage 2 reads this before it adds a device.
+#[allow(dead_code)]
+pub(crate) fn devices_ready(chat: &Chat) -> bool {
+    match (&chat.group_state, &chat.peer) {
+        (Some(group), _) => group
+            .roles
+            .keys()
+            .filter(|member| **member != chat.own)
+            .all(|member| chat.peer_caps.contains(member)),
+        (None, Some(peer)) => chat.peer_caps.contains(peer),
+        (None, None) => false,
+    }
 }
 
 /// True when the vault holds data but no client state of this format.
@@ -475,6 +518,8 @@ impl Chat {
             own_names: Vec::new(),
             aliases: Vec::new(),
             pending_join: None,
+            caps_sent: false,
+            peer_caps: BTreeSet::new(),
         })
     }
 
@@ -512,6 +557,13 @@ impl Chat {
             || hex::encode(&member.0 .0[..4]),
             |(_, name)| name.clone(),
         )
+    }
+
+    /// Takes a caps record of a person; an own device adds nothing.
+    pub fn note_caps(&mut self, from: &MemberId, support: Option<bool>) {
+        if support == Some(true) && *from != self.own {
+            self.peer_caps.insert(from.clone());
+        }
     }
 
     pub fn ready(&self) -> bool {

@@ -578,6 +578,15 @@ impl Client {
         })
     }
 
+    /// Whether this client sent caps to a chat, and whether each other
+    /// person of it sent caps.
+    #[cfg(feature = "test-hooks")]
+    pub fn caps_state(&self, id: &str) -> Result<(bool, bool)> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        Ok((chat.caps_sent, state::devices_ready(chat)))
+    }
+
     /// Sends with no check of own rights, as a modified client would.
     #[cfg(feature = "test-hooks")]
     pub fn send_unchecked(

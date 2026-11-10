@@ -162,6 +162,44 @@ impl Client {
         }
     }
 
+    /// Queues one caps record for a ready chat that has sent none. The
+    /// flag and the record change in the same transaction.
+    fn queue_caps(&mut self, id: &str) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let chat = &state.chats[index];
+            let group = chat.kind == crate::group::GroupKind::Group;
+            let ready = chat.ready()
+                && chat.candidate.is_none()
+                && chat.log.is_some()
+                && (!group
+                    || (chat.writable && chat.group_state.is_some()));
+            if !ready || chat.caps_sent || state.outbox.len() >= MAX_OUTBOX
+            {
+                return Ok(());
+            }
+            let payload = seal(
+                conn,
+                chat,
+                &App::Caps {
+                    version: 1,
+                    caps: vec![DEVICES_V1.to_owned()],
+                },
+            )?;
+            state.outbox.push(Outgoing {
+                chat: id.to_owned(),
+                payload,
+                purpose: Purpose::Caps,
+                log: None,
+                record_hash: None,
+                attempted: false,
+            });
+            state.chats[index].caps_sent = true;
+            state.save(conn)
+        })
+    }
+
     /// Sends waiting records and reads each chat log. The first network
     /// error is the result; the other chats still get their turn.
     pub fn sync(&mut self) -> Result<()> {
@@ -191,6 +229,9 @@ impl Client {
                 Stage::Closed => Ok(()),
             };
             if let Err(error) = result {
+                first.get_or_insert(error);
+            }
+            if let Err(error) = self.queue_caps(&id) {
                 first.get_or_insert(error);
             }
         }
@@ -524,11 +565,11 @@ fn receive(
         &creator.0,
         payload.data(),
     );
-    let plaintext = match opened {
+    let (plaintext, sender) = match opened {
         // A device shows its own texts from stage 3; until then the
         // client drops a text of an own device.
         Ok(Some((_, from))) if from == chat.own => return Ok(()),
-        Ok(Some((plaintext, _))) => plaintext,
+        Ok(Some((plaintext, from))) => (plaintext, from),
         Ok(None) => return Ok(()),
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {
@@ -618,6 +659,11 @@ fn receive(
             let chat_id = chat.id.clone();
             state.outbox.retain(|item| item.chat != chat_id);
         }
+        Ok(App::Caps { version, caps }) => {
+            if Some(&sender) == chat.peer.as_ref() {
+                chat.note_caps(&sender, caps_support(version, &caps));
+            }
+        }
         Ok(App::Access { .. } | App::Left { .. }) | Err(_) => {}
     }
     Ok(())
@@ -631,6 +677,34 @@ pub(super) fn valid_text(version: u16, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::valid_text;
+    use crate::client::state::{caps_support, decode};
+    use serde::Deserialize;
+
+    // An old client: the same tag setup, but no `Caps` variant.
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum OldApp {
+        Left { version: u16 },
+    }
+
+    #[test]
+    fn an_old_client_skips_caps() {
+        let caps = br#"{"kind":"caps","version":1,"caps":["devices-v1"]}"#;
+        // `receive` ignores a failed decode in its `Err(_)` arm.
+        assert!(serde_json::from_slice::<OldApp>(caps).is_err());
+        assert!(decode(caps).is_ok());
+    }
+
+    #[test]
+    fn caps_with_too_many_names_are_skipped() {
+        let names = |n: usize| vec!["devices-v1".to_owned(); n];
+        assert_eq!(caps_support(1, &names(16)), Some(true));
+        assert_eq!(caps_support(1, &names(17)), None);
+        assert_eq!(caps_support(1, &["x".repeat(33)]), None);
+        assert_eq!(caps_support(2, &names(1)), None);
+        assert_eq!(caps_support(1, &["other".to_owned()]), Some(false));
+    }
 
     #[test]
     fn incoming_text_must_be_version_one_and_in_bounds() {

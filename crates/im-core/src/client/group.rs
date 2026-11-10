@@ -771,6 +771,16 @@ pub(super) fn receive_group(
             Ok(App::Access { to, sealed, .. }) if to == chat.own => {
                 receive_access(conn, chat, &gid, &from, sealed.data())
             }
+            Ok(App::Caps { version, caps }) => {
+                let member = chat
+                    .group_state
+                    .as_ref()
+                    .is_some_and(|group| group.roles.contains_key(&from));
+                if member {
+                    chat.note_caps(&from, caps_support(version, &caps));
+                }
+                Ok(())
+            }
             _ => Ok(()),
         },
         Ok(Opened::Commit(info)) => {
@@ -908,6 +918,14 @@ fn merged(
     chat.box_cursors.retain(|(invite, _)| {
         group.invites.iter().any(|record| record.id == *invite)
     });
+    // A new person cannot read the caps of earlier epochs, so each
+    // member sends its caps again.
+    if old.as_ref().is_some_and(|old| {
+        group.roles.keys().any(|member| !old.roles.contains_key(member))
+    }) {
+        chat.caps_sent = false;
+    }
+    chat.peer_caps.retain(|member| group.roles.contains_key(member));
     chat.group_state = Some(group.clone());
     chat.name_members()?;
     let chat_id = chat.id.clone();

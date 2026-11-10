@@ -199,8 +199,17 @@ scenario C, the primary is stolen and maybe unlocked:
   working.
 - the self group is also the "saved messages" chat of the person. a `text`
   record shows in that chat; the feed does not show the event records,
-  which have other kinds. each device keeps its own history in the vault,
-  so a new device sees only the records that the server still keeps.
+  which have other kinds. each device keeps its own history in the vault.
+- history transfer: MLS does not let a new leaf read old epochs, so after
+  a new device joins, an old device sends the history of the notes and of
+  each chat into the self group, in `history` records of at most the
+  record limit. the new device puts them in its vault with their first
+  dates. a log keeps at most 64 MiB, so a larger history goes as its last
+  part, and the new device shows "older messages were not moved". the
+  transfer waits in the queue while the old device is offline.
+- a stolen device that is not removed yet gets the history too. it reads
+  all new messages anyway, and the link needs the SAS, so the risk grows
+  little; `docs/threat-model.md` names it in stage 6.
 - the client makes the self group with one leaf, before a second device
   exists, so the saved messages work from the first day. a new device
   then joins the group that exists.
@@ -231,7 +240,8 @@ one person added by hand to a direct chat and a group.
 2. self group and link: `IMLNK001`, SAS, welcome, D2 into all chats with
 pauses. terminal commands `/devices`, `/link`, `/link <code>`.
 3. sync through the self group: new chats and invitations from D2, root
-transfer, names, read markers, chat deletion.
+transfer, names, read markers, chat deletion, saved messages, history
+transfer.
 4. removal and recovery: scenarios A, B, C, the device list check, the
 recovery key, token rotation by a manager.
 5. GUI: devices screen, QR, SAS, recovery key, system lines.

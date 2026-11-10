@@ -140,7 +140,9 @@ commit as a feature change. the state is of 2026-11-09.
   `devices_ready`), `queue_caps` in `client/sync.rs`, caps again after
   an add in `client/group.rs`. a group reader sends no caps; stage 2
   reads its leaf capabilities instead.
-- tests: unit tests in `group/device.rs`, `client/sync.rs`; see
+- tests: unit tests in `group/device.rs`, `client/sync.rs`,
+  `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;
+  `im-core/tests/group_rules.rs`, `im-evidence/tests/caps.rs`; see
   [protocol](protocol.md#devices).
 
 ## open work

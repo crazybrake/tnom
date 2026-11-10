@@ -233,6 +233,13 @@ scenario C, the primary is stolen and maybe unlocked:
 - the commit that adds the first device to a chat adds `0xF0A4` to
   `RequiredCapabilities`. then MLS refuses the key package of an old
   client, and the inviter sees a clear error.
+- a leaf made before the update lists no `0xF0A4`, so MLS refuses the
+  first device add. stage 2 allows a capabilities-only update of the own
+  leaf (same signature key, same link, new capabilities) in both rule
+  sets. a client sends it next to its caps record when its leaf lacks
+  `0xF0A4`, and `devices_ready` reads the leaf capabilities of all
+  leaves. a reader who joined before the update blocks devices in that
+  group until it becomes a writer or joins again.
 - the chats that exist do not change: the root is the current `MemberId`,
   and the primary is the device that holds the profile.
 - a vault migration adds tables: devices and the self group, the roots on
@@ -247,6 +254,9 @@ each stage has its own plan, its own tests, and a working state.
 one person added by hand to a direct chat and a group.
 2. self group and link: `IMLNK001`, SAS, welcome, D2 into all chats with
 pauses. terminal commands `/devices`, `/link`, `/link <code>`.
+each incoming group record computes only the root of its sender for
+application and proposal messages, or reads roots from a cache per
+epoch: today `leaf_roots` checks each link of the tree for each record.
 3. sync through the self group: new chats and invitations from D2, root
 transfer, names, read markers, chat deletion, saved messages, history
 transfer.

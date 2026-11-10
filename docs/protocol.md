@@ -418,8 +418,9 @@ welcome. a link is bad when it does not parse, has a version other than
 
 1. a device add needs a valid link, and a leaf of the same root makes
    the commit. a device has no rights of its own; a role is by root.
-1. in a group the root must be a person of the group. a reader too may
-   add and remove its own leaves.
+1. in a group the root must be a person of the group. the rules let a
+   reader add and remove its own leaves, but a reader has no write
+   token, so it cannot append the commit.
 1. a leaf may be removed by a leaf of its root, or by its own proposal.
    a removal of a leaf of another person is a removal of that person
    only when all its leaves go, and needs the right to remove.
@@ -446,6 +447,10 @@ group context, in a group and in a direct chat. then MLS refuses the key
 package of a client that does not list `im.device.v1`, and the inviter
 sees an error. each member checks that the extensions of a device commit
 are the expected ones.
+
+a leaf made before this change lists no `0xF0A4`, so MLS refuses the
+first device add while such a leaf stays. stage 2 lets a client update
+the capabilities of its own leaf, with the same signature key and link.
 
 ### caps record
 

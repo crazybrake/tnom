@@ -656,9 +656,8 @@ pub(crate) fn seal_to_member(
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
     let group = load(conn, gid)?;
-    let present = group
-        .members()
-        .any(|member| member_id(&member).ok().as_ref() == Some(to));
+    // The root leaf can go while a device stays, so look for the root.
+    let present = leaf_roots(&group)?.values().any(|root| root == to);
     ensure!(present, "member missing");
     let sealed = provider
         .crypto()
@@ -1577,12 +1576,27 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_device_stays_when_its_root_leaf_goes() -> Result<()> {
-        let mut t = trio()?;
+    fn rename(
+        member: &mut Member,
+        gid: &[u8],
+        name: &str,
+    ) -> Result<Vec<u8>> {
+        let plan = Plan { own_name: Some(Some(name.into())), ..empty() };
+        make_commit(member, gid, plan)
+    }
+
+    /// Alice with the name "anna" on her root leaf and on a2; then a2
+    /// removes the root leaf. All have merged; returns a2.
+    fn root_leaf_gone(t: &mut Trio) -> Result<Member> {
         let gid = t.gid.clone();
         let (mut a2, added) = device_of(&mut t.a, &gid)?;
         merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+        let named = rename(&mut t.a, &gid, "anna")?;
+        merge_all(vec![&mut t.b, &mut t.c, &mut a2], &gid, &named)?;
+        let named = rename(&mut a2, &gid, "anna")?;
+        merge_all(vec![&mut t.a, &mut t.b, &mut t.c], &gid, &named)?;
+        let names = t.b.vault.transaction(|conn| own_names(conn, &gid))?;
+        assert_eq!(names, [(t.a.id.clone(), "anna".to_owned())]);
         let plan = Plan { remove_leaves: vec![t.a.id.clone()], ..empty() };
         let removal = make_commit(&mut a2, &gid, plan)?;
         let Opened::Commit(info) = open(&mut t.b, &gid, &removal)? else {
@@ -1591,11 +1605,88 @@ mod tests {
         assert_eq!(info.new_state.roles.get(&t.a.id), Some(&Role::Owner));
         assert!(info.removed.is_empty());
         merge_all(vec![&mut t.c], &gid, &removal)?;
+        Ok(a2)
+    }
+
+    #[test]
+    fn a_device_stays_when_its_root_leaf_goes() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let mut a2 = root_leaf_gone(&mut t)?;
         let hello = text(&mut a2, &gid, b"still alice")?;
         let Opened::Text(_, from) = open(&mut t.b, &gid, &hello)? else {
             panic!("expected text");
         };
         assert!(from == t.a.id);
+        let names = t.b.vault.transaction(|conn| own_names(conn, &gid))?;
+        assert_eq!(names, [(t.a.id.clone(), "anna".to_owned())]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_seals_to_a_root_whose_leaf_went() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        root_leaf_gone(&mut t)?;
+        let to = t.a.id.clone();
+        let sealed = t
+            .b
+            .vault
+            .transaction(|conn| seal_to_member(conn, &gid, &to, b"token"));
+        assert!(sealed.is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_leave_of_one_device_keeps_the_person() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut a2, added) = device_of(&mut t.a, &gid)?;
+        merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+        let id = a2.id.clone();
+        let proposal = a2.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            leave(conn, &gid, &signer)
+        })?;
+        let alice = t.a.id.clone();
+        for member in [&mut t.a, &mut t.b, &mut t.c] {
+            let Opened::Leaving(who) = open(member, &gid, &proposal)?
+            else {
+                panic!("expected leaving");
+            };
+            assert!(who == alice);
+        }
+        let id = t.b.id.clone();
+        let committed = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            let found = commit_proposals(conn, &gid, &signer)?;
+            crate::chat_crypto::merge_pending(conn, &gid)?;
+            Ok(found.expect("a commit"))
+        })?;
+        assert!(committed.leaving.is_empty());
+        for member in [&mut t.a, &mut t.c] {
+            let Opened::Commit(info) =
+                open(member, &gid, &committed.commit)?
+            else {
+                panic!("expected commit");
+            };
+            assert!(info.leaving.is_empty() && info.removed.is_empty());
+            assert_eq!(
+                info.devices,
+                vec![DeviceChange {
+                    root: alice.clone(),
+                    added: false,
+                    own_proposal: true,
+                }]
+            );
+            assert_eq!(
+                info.new_state.roles.get(&alice),
+                Some(&Role::Owner)
+            );
+        }
+        assert_eq!(leaves(&mut t.c, &gid)?, 3);
+        let hello = text(&mut t.a, &gid, b"still here")?;
+        assert!(matches!(open(&mut t.b, &gid, &hello)?, Opened::Text(..)));
         Ok(())
     }
 

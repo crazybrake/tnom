@@ -507,9 +507,13 @@ impl Client {
         }
         let (own, package) = self.vault.transaction(|conn| {
             let (signer, credential, own) = new_identity(conn)?;
-            let package =
-                chat_crypto::key_package(conn, &signer, credential)?
-                    .tls_serialize_detached()?;
+            let package = chat_crypto::key_package(
+                conn,
+                &signer,
+                credential,
+                openmls::prelude::Extensions::empty(),
+            )?
+            .tls_serialize_detached()?;
             Ok((own, package))
         })?;
         let (reply, _) =

@@ -1,6 +1,7 @@
 //! Groups: an identity and a server log for each chat.
 
 pub mod contact;
+pub mod device;
 pub mod extension;
 pub mod identity;
 pub mod rules;

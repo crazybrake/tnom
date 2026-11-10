@@ -1,3 +1,4 @@
+use super::device::{DeviceLink, DEVICE_EXTENSION_TYPE};
 use super::MemberId;
 use crate::client::unsafe_display_char;
 use anyhow::{anyhow, ensure, Result};
@@ -227,17 +228,25 @@ pub fn valid_own_name(name: &str) -> bool {
 /// The leaf extensions for an own name; none removes it.
 pub fn member_extensions(
     name: Option<&str>,
+    link: Option<&DeviceLink>,
 ) -> Result<Extensions<LeafNode>> {
-    let Some(name) = name else {
-        return Ok(Extensions::empty());
-    };
-    let info =
-        MemberInfo { version: MEMBER_VERSION, name: name.to_owned() };
-    Extensions::from_vec(vec![Extension::Unknown(
-        MEMBER_EXTENSION_TYPE,
-        UnknownExtension(serde_json::to_vec(&info)?),
-    )])
-    .map_err(|_| anyhow!("invalid leaf extensions"))
+    let mut list = Vec::new();
+    if let Some(name) = name {
+        let info =
+            MemberInfo { version: MEMBER_VERSION, name: name.to_owned() };
+        list.push(Extension::Unknown(
+            MEMBER_EXTENSION_TYPE,
+            UnknownExtension(serde_json::to_vec(&info)?),
+        ));
+    }
+    if let Some(link) = link {
+        list.push(Extension::Unknown(
+            DEVICE_EXTENSION_TYPE,
+            UnknownExtension(link.to_bytes()?),
+        ));
+    }
+    Extensions::from_vec(list)
+        .map_err(|_| anyhow!("invalid leaf extensions"))
 }
 
 /// The raw member extension of a leaf. A commit that changes it is a
@@ -264,6 +273,7 @@ pub fn capabilities() -> Capabilities {
         Some(&[
             ExtensionType::Unknown(EXTENSION_TYPE),
             ExtensionType::Unknown(MEMBER_EXTENSION_TYPE),
+            ExtensionType::Unknown(DEVICE_EXTENSION_TYPE),
         ]),
         None,
         None,

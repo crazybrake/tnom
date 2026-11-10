@@ -125,10 +125,12 @@ pub(crate) fn key_package(
     conn: &Connection,
     signer: &SignatureKeyPair,
     credential: CredentialWithKey,
+    extensions: Extensions<LeafNode>,
 ) -> Result<KeyPackage> {
     let provider = Provider::new(conn);
     Ok(KeyPackage::builder()
         .leaf_node_capabilities(extension::capabilities())
+        .leaf_node_extensions(extensions)
         .build(SUITE, &provider, signer, credential)?
         .key_package()
         .clone())
@@ -477,7 +479,15 @@ mod tests {
         let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
         let (package, b_key) = b.transaction(|conn| {
             let (signer, credential, id) = new_identity(conn)?;
-            Ok((key_package(conn, &signer, credential)?, id.0))
+            Ok((
+                key_package(
+                    conn,
+                    &signer,
+                    credential,
+                    Extensions::empty(),
+                )?,
+                id.0,
+            ))
         })?;
         let (gid, welcome, a_key) = a.transaction(|conn| {
             let (signer, credential, id) = new_identity(conn)?;
@@ -1001,7 +1011,15 @@ mod tests {
         let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
         let (package, own) = b.transaction(|conn| {
             let (signer, credential, id) = new_identity(conn)?;
-            Ok((key_package(conn, &signer, credential)?, id.0))
+            Ok((
+                key_package(
+                    conn,
+                    &signer,
+                    credential,
+                    Extensions::empty(),
+                )?,
+                id.0,
+            ))
         })?;
         let welcome = a.transaction(|conn| {
             let provider = Provider::new(conn);

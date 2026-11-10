@@ -62,9 +62,13 @@ impl Client {
         let id = self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let (signer, credential, own) = new_identity(conn)?;
-            let package =
-                chat_crypto::key_package(conn, &signer, credential)?
-                    .tls_serialize_detached()?;
+            let package = chat_crypto::key_package(
+                conn,
+                &signer,
+                credential,
+                openmls::prelude::Extensions::empty(),
+            )?
+            .tls_serialize_detached()?;
             let mut chat = Chat::new(
                 own,
                 Stage::PreparingGroupJoin { expires_at: code.expires_at },

@@ -156,7 +156,8 @@ pub(crate) fn commit(
     let current = group.own_leaf_node().and_then(extension::member_bytes);
     let renamed = match &plan.own_name {
         Some(name) => {
-            let next = extension::member_extensions(name.as_deref())?;
+            let next =
+                extension::member_extensions(name.as_deref(), None)?;
             next.unknown(extension::MEMBER_EXTENSION_TYPE)
                 .map(|found| found.0.clone())
                 != current
@@ -181,6 +182,7 @@ pub(crate) fn commit(
         let parameters = LeafNodeParameters::builder()
             .with_extensions(extension::member_extensions(
                 name.as_deref(),
+                None,
             )?)
             .with_capabilities(extension::capabilities())
             .build();
@@ -671,7 +673,15 @@ mod tests {
         let package = |vault: &mut Vault| {
             vault.transaction(|conn| {
                 let (signer, credential, id) = new_identity(conn)?;
-                Ok((key_package(conn, &signer, credential)?, id))
+                Ok((
+                    key_package(
+                        conn,
+                        &signer,
+                        credential,
+                        Extensions::empty(),
+                    )?,
+                    id,
+                ))
             })
         };
         let (b_package, b_id) = package(&mut b_vault)?;
@@ -1035,7 +1045,15 @@ mod tests {
         let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
         let (package, b_id) = b.transaction(|conn| {
             let (signer, credential, id) = new_identity(conn)?;
-            Ok((key_package(conn, &signer, credential)?, id))
+            Ok((
+                key_package(
+                    conn,
+                    &signer,
+                    credential,
+                    Extensions::empty(),
+                )?,
+                id,
+            ))
         })?;
         let welcome = a.transaction(|conn| {
             let (signer, credential, id) = new_identity(conn)?;

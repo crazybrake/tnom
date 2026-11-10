@@ -124,6 +124,25 @@ commit as a feature change. the state is of 2026-11-09.
   for direct chats, groups, admission, and storage scans.
 - `docs/evidence/gui-manual-check.md`: checks that need a person.
 
+## devices
+
+- stage 1 of more devices for one person; the link flow and the self
+  group come in stage 2, so a device exists only in tests.
+- leaf binding: `group/device.rs` (`im.device.v1`, `0xF0A4`, digest,
+  `root_of`, `classify`, limits 5 leaves per root and 5000 per group).
+- rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device
+  change needs the root of the leaf.
+- MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),
+  `chat_crypto/group.rs` (commit, open, welcome); the first device adds
+  `0xF0A4` to `RequiredCapabilities` (`extension::context_extensions`).
+  a bad link on any leaf refuses the commit or welcome.
+- caps record: `App::Caps` in `client/state.rs` (`caps_support`,
+  `devices_ready`), `queue_caps` in `client/sync.rs`, caps again after
+  an add in `client/group.rs`. a group reader sends no caps; stage 2
+  reads its leaf capabilities instead.
+- tests: unit tests in `group/device.rs`, `client/sync.rs`; see
+  [protocol](protocol.md#devices).
+
 ## open work
 
 see `docs/backlog.md`: rights for one member, GUI requests of

@@ -17,6 +17,9 @@ one-time code admits once, each link request waits for an owner or an
 admin with `invite`, and a profile has at most one chat or join attempt
 for a group. retries and restarts reuse that attempt.
 
+stage 1 of more devices for one person is in: a leaf can bind to a
+person with `im.device.v1`; devices exist only in tests until stage 2.
+
 this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the log service, and pinned
 TLS have executable tests and recorded evidence.

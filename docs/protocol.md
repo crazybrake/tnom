@@ -177,7 +177,8 @@ displayed code; a changed code rejects it.
 ## group state contract
 
 the credential of each member is a `BasicCredential` that holds the
-signature key of that chat. only the creator commits in a direct chat.
+signature key of that chat. in a direct chat only a leaf of the creator
+commits; see [devices](#devices).
 an authenticated key replacement blocks the chat and needs a new contact
 code and a new comparison. a log number never authorizes a membership
 decision.
@@ -390,13 +391,88 @@ still counts for all members. the update keeps the signature key and the
 credential of the leaf. other members show an own name only as a hint
 after the alias or the local name.
 
+## devices
+
+stage 1 of more devices for one person; see the
+[design][devices]. there is no link flow and no self group yet: a
+device exists only in tests. the link flow and the self group come in
+stage 2.
+
+### device leaf
+
+a device is one more MLS leaf of a person. the person is its root, the
+signature key of the first leaf. the leaf extension `im.device.v1` (type
+`0xF0A4`) holds JSON with `version: 1`, `root` (32 bytes), and
+`signature`. the root signs the SHA-256 digest of the ASCII domain
+`im-device-link-v1`, one zero byte, the MLS group ID, and the signature
+key of the leaf. the group ID stops a copy into another chat. the
+credential stays a `BasicCredential` with the key of the leaf.
+
+a leaf without the extension is its own root, so a chat that exists does
+not change. a bad `im.device.v1` on any leaf refuses the whole commit or
+welcome. a link is bad when it does not parse, has a version other than
+1, names the leaf as its own root, or has an invalid signature.
+
+### rules of device leaves
+
+1. a device add needs a valid link, and a leaf of the same root makes
+   the commit. a device has no rights of its own; a role is by root.
+1. in a group the root must be a person of the group. a reader too may
+   add and remove its own leaves.
+1. a leaf may be removed by a leaf of its root, or by its own proposal.
+   a removal of a leaf of another person is a removal of that person
+   only when all its leaves go, and needs the right to remove.
+1. at most 5 leaves for one root (`RuleError::Devices`), and at most
+   5000 leaves in a group. `MAX_MEMBERS` stays 1000 and counts persons.
+1. a device commit changes something, and it changes no group state
+   other than `RequiredCapabilities`.
+
+in a direct chat the old check "leaf 0 is the creator" is replaced. the
+creator is one of the two persons, and the roots of the chat are exactly
+those two persons, at most 5 leaves each. the reason: MLS reuses a blank
+leaf slot, so the creator is not always at leaf 0. the rights of the
+creator belong to any leaf whose root is the creator. a joiner takes a
+welcome with only the two first leaves.
+
+a record is sealed to a root also when the root leaf has gone and a
+device stays.
+
+### capabilities of the group
+
+the first device add puts `0xF0A4` into `RequiredCapabilities` of the
+group context, in a group and in a direct chat. then MLS refuses the key
+package of a client that does not list `im.device.v1`, and the inviter
+sees an error. each member checks that the extensions of a device commit
+are the expected ones.
+
+### caps record
+
+an updated client sends one `App` record to each ready chat:
+`{"kind":"caps","version":1,"caps":["devices-v1"]}`. an old client skips
+it, as it skips `left`. a client skips a record with a version other than
+1, more than 16 names, or a name over 32 bytes. caps from the own root
+are ignored.
+
+the record goes again after a commit adds a new person to a group,
+because a new member cannot read older epochs. a chat is ready for
+devices when each other person of it sent caps with `devices-v1`.
+
+a group reader has no write token, so it cannot append a device commit
+or a caps record. it keeps one leaf in the group, and its other devices
+do not join that group until it becomes a writer. for a reader, `0xF0A4`
+in its MLS leaf capabilities is the support signal. stage 2 changes
+`devices_ready` to that rule; today `devices_ready` needs a caps record
+from each other person.
+
 ## links and references
 
 - [project](../PROJECT.md)
 - [groups design][groups]
+- [devices design][devices]
 - [ADR 0004](adr/0004-identity-and-log-for-each-chat.md)
 - [storage contract](storage.md)
 - [threat model](threat-model.md)
 - [MLS specification](https://www.rfc-editor.org/rfc/rfc9420)
 
 [groups]: superpowers/specs/2026-11-03-groups-design.md
+[devices]: superpowers/specs/2026-11-10-multi-device-design.md

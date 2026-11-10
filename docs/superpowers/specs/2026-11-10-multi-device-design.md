@@ -112,9 +112,14 @@ opens the backup, and becomes the primary.
   commit. else reject the commit and do not merge it.
 - roles in `im.group.v2` stay keyed by the root. `rules.rs` maps the sender
   leaf to its root before each check. a device has no rights of its own.
-- any person, a reader too, may add and remove its own leaves with a valid
-  binding. the leaves of others need the current rights. in a direct chat
-  this rule is the only commit that the joiner may make.
+- any person with a write token may add and remove its own leaves with a
+  valid binding. the leaves of others need the current rights. in a direct
+  chat this rule is the only commit that the joiner may make.
+- a reader of a group has no write token, so it cannot append a commit or
+  a caps record. a reader keeps one leaf in the group; its other devices do
+  not join that group and show "read only on the device NAME". when the
+  reader becomes a writer, its devices join. a reader may still remove its
+  own leaf by a leave proposal, as now.
 - a direct chat has exactly 2 persons, not 2 leaves.
 - the sender of a message is its root: the feed shows all devices of Alice
   as Alice. a message from D2 shows as "you" on D1 from stage 3; until
@@ -222,6 +227,9 @@ scenario C, the primary is stolen and maybe unlocked:
 - D1 adds a device to a chat only when each person of the chat sent the
   signal. else D1 shows "Bob uses an old version; the device joins after
   the update" and keeps the chat in the queue.
+- a reader sends no caps record. for a reader, the client reads the
+  capabilities of its leaf in the MLS tree: `0xF0A4` there is the same
+  signal. stage 2 changes `devices_ready` to this rule.
 - the commit that adds the first device to a chat adds `0xF0A4` to
   `RequiredCapabilities`. then MLS refuses the key package of an old
   client, and the inviter sees a clear error.

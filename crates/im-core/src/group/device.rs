@@ -216,14 +216,15 @@ mod tests {
     }
 
     /// A leaf whose extension bytes come from `make`, with its key.
+    /// `make` gets the signer and the key of the leaf.
     fn leaf_with(
-        make: impl FnOnce(&MemberId) -> Option<Vec<u8>>,
+        make: impl FnOnce(&SignatureKeyPair, &MemberId) -> Option<Vec<u8>>,
     ) -> (LeafNode, MemberId) {
         let (_directory, mut vault) = vault();
         let (package, id) = vault
             .transaction(|conn| {
                 let (signer, credential, id) = new_identity(conn)?;
-                let extensions = match make(&id) {
+                let extensions = match make(&signer, &id) {
                     Some(bytes) => {
                         Extensions::from_vec(vec![Extension::Unknown(
                             DEVICE_EXTENSION_TYPE,
@@ -265,14 +266,14 @@ mod tests {
 
     #[test]
     fn a_leaf_without_a_link_is_its_own_root() {
-        let (leaf, id) = leaf_with(|_| None);
+        let (leaf, id) = leaf_with(|_, _| None);
         assert_eq!(root_of(&leaf, &[1; 32]).unwrap(), id);
     }
 
     #[test]
     fn a_leaf_with_a_valid_link_has_the_root_of_the_link() {
         let root = root();
-        let (leaf, _) = leaf_with(|id| {
+        let (leaf, _) = leaf_with(|_, id| {
             sign_link(&root, &[1; 32], id).unwrap().to_bytes().ok()
         });
         let expected = MemberId(Fixed(root.public().try_into().unwrap()));
@@ -282,7 +283,7 @@ mod tests {
     #[test]
     fn a_leaf_with_a_bad_link_is_an_error() {
         let root = root();
-        let (leaf, _) = leaf_with(|id| {
+        let (leaf, _) = leaf_with(|_, id| {
             let mut link = sign_link(&root, &[1; 32], id).unwrap();
             let mut bytes = link.signature.data().to_vec();
             bytes[0] ^= 1;
@@ -293,9 +294,17 @@ mod tests {
     }
 
     #[test]
+    fn a_link_of_a_leaf_to_itself_is_an_error() {
+        let (leaf, _) = leaf_with(|signer, id| {
+            sign_link(signer, &[1; 32], id).unwrap().to_bytes().ok()
+        });
+        assert!(root_of(&leaf, &[1; 32]).is_err());
+    }
+
+    #[test]
     fn a_link_of_another_version_is_an_error() {
         let root = root();
-        let (leaf, _) = leaf_with(|id| {
+        let (leaf, _) = leaf_with(|_, id| {
             let link = sign_link(&root, &[1; 32], id).unwrap();
             let wire = WireLink {
                 version: 2,

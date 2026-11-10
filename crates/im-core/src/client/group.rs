@@ -1302,6 +1302,8 @@ impl Client {
                 leaving: &[],
                 renamed: false,
                 devices: &[],
+                // This check is for role changes only; the commit
+                // checks the device counts.
                 most_devices: 1,
                 leaves: 0,
             })

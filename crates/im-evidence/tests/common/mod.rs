@@ -158,11 +158,14 @@ pub enum Lie {
     Digest(Blob),
     /// Fetch replies show the record with this payload as deleted.
     Erase(Blob),
+    /// The first fetch reply with this payload leaves the record out.
+    HideOnce(Blob),
 }
 
 pub struct Lying {
     inner: Direct,
     lie: Lie,
+    hidden: bool,
 }
 
 impl Mailbox for Lying {
@@ -179,6 +182,12 @@ impl Mailbox for Lying {
         };
         match &self.lie {
             Lie::Hide(blob) => records.retain(|r| !same(r, blob)),
+            Lie::HideOnce(blob) if !self.hidden => {
+                let count = records.len();
+                records.retain(|r| !same(r, blob));
+                self.hidden = records.len() < count;
+            }
+            Lie::HideOnce(_) => {}
             Lie::Digest(blob) => {
                 for record in records.iter_mut() {
                     if same(record, blob) {
@@ -297,7 +306,11 @@ impl Fixture {
     pub fn reopen_lying(&self, name: &str, lie: Lie) -> Result<Client> {
         Client::open(
             Vault::open(&self.root.path().join(name), PASSWORD)?,
-            Box::new(Lying { inner: Direct(self.shared.clone()), lie }),
+            Box::new(Lying {
+                inner: Direct(self.shared.clone()),
+                lie,
+                hidden: false,
+            }),
         )
     }
 

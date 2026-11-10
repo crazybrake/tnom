@@ -165,28 +165,29 @@ impl Client {
     /// Queues one caps record for a ready chat that has sent none. The
     /// flag and the record change in the same transaction.
     fn queue_caps(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        if !wants_caps(&state, state.chat_index(id)?) {
+            return Ok(());
+        }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(id)?;
-            let chat = &state.chats[index];
-            let group = chat.kind == crate::group::GroupKind::Group;
-            let ready = chat.ready()
-                && chat.candidate.is_none()
-                && chat.log.is_some()
-                && (!group
-                    || (chat.writable && chat.group_state.is_some()));
-            if !ready || chat.caps_sent || state.outbox.len() >= MAX_OUTBOX
-            {
+            if !wants_caps(&state, index) {
                 return Ok(());
             }
-            let payload = seal(
-                conn,
-                chat,
-                &App::Caps {
-                    version: 1,
-                    caps: vec![DEVICES_V1.to_owned()],
-                },
-            )?;
+            let caps = App::Caps {
+                version: 1,
+                caps: vec![DEVICES_V1.to_owned()],
+            };
+            // A stored proposal stops a seal until its commit; a later
+            // sync tries again.
+            let payload = match seal(conn, &state.chats[index], &caps) {
+                Ok(payload) => payload,
+                Err(error) if error.is::<rusqlite::Error>() => {
+                    return Err(error);
+                }
+                Err(_) => return Ok(()),
+            };
             state.outbox.push(Outgoing {
                 chat: id.to_owned(),
                 payload,
@@ -532,6 +533,17 @@ impl Client {
 
 use super::join::WELCOME_WAIT;
 
+// Whether a chat is ready for its caps record and has sent none.
+fn wants_caps(state: &State, index: usize) -> bool {
+    let chat = &state.chats[index];
+    let group = chat.kind == crate::group::GroupKind::Group;
+    let ready = chat.ready()
+        && chat.candidate.is_none()
+        && chat.log.is_some()
+        && (!group || (chat.writable && chat.group_state.is_some()));
+    ready && !chat.caps_sent && state.outbox.len() < MAX_OUTBOX
+}
+
 // Handles one log record. A record that cannot be read is skipped, so
 // that it cannot stop the records after it.
 fn receive(
@@ -566,8 +578,8 @@ fn receive(
         payload.data(),
     );
     let (plaintext, sender) = match opened {
-        // A device shows its own texts from stage 3; until then the
-        // client drops a text of an own device.
+        // A device shows its own records from stage 3; until then the
+        // client drops each record of an own device.
         Ok(Some((_, from))) if from == chat.own => return Ok(()),
         Ok(Some((plaintext, from))) => (plaintext, from),
         Ok(None) => return Ok(()),

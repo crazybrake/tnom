@@ -320,6 +320,7 @@ impl Client {
             let plan = Plan {
                 adds: Vec::new(),
                 removes: Vec::new(),
+                remove_leaves: Vec::new(),
                 state: Some(next),
                 own_name: None,
             };
@@ -350,6 +351,7 @@ impl Client {
             let plan = Plan {
                 adds: Vec::new(),
                 removes: Vec::new(),
+                remove_leaves: Vec::new(),
                 state: Some(next),
                 own_name: None,
             };
@@ -401,6 +403,7 @@ impl Client {
             let plan = Plan {
                 adds: vec![package(&request)?],
                 removes: Vec::new(),
+                remove_leaves: Vec::new(),
                 state: Some(next),
                 own_name: None,
             };
@@ -616,6 +619,7 @@ impl Client {
             let plan = Plan {
                 adds,
                 removes: Vec::new(),
+                remove_leaves: Vec::new(),
                 state: Some(next),
                 own_name: None,
             };
@@ -1085,7 +1089,7 @@ pub(super) fn join_from_welcome(
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
     let Ok((gid, group)) = chat_crypto::join_group(
-        conn, welcome, &chat.own, expected, active,
+        conn, welcome, &chat.own, &chat.own, expected, active,
     ) else {
         return Ok(false);
     };
@@ -1334,6 +1338,7 @@ impl Client {
             let plan = Plan {
                 adds: Vec::new(),
                 removes,
+                remove_leaves: Vec::new(),
                 state: Some(next),
                 own_name: None,
             };

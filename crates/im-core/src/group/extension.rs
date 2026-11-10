@@ -280,16 +280,18 @@ pub fn capabilities() -> Capabilities {
     )
 }
 
-/// Group context extensions for a new group.
+/// Group context extensions for a group state. With `devices`, each
+/// leaf must list `im.device.v1`; the first device of a group sets it.
 pub fn context_extensions(
     state: &GroupState,
+    devices: bool,
 ) -> Result<Extensions<GroupContext>> {
+    let mut types = vec![ExtensionType::Unknown(EXTENSION_TYPE)];
+    if devices {
+        types.push(ExtensionType::Unknown(DEVICE_EXTENSION_TYPE));
+    }
     let required = Extension::RequiredCapabilities(
-        RequiredCapabilitiesExtension::new(
-            &[ExtensionType::Unknown(EXTENSION_TYPE)],
-            &[],
-            &[],
-        ),
+        RequiredCapabilitiesExtension::new(&types, &[], &[]),
     );
     Extensions::from_vec(vec![required, state.to_extension()?])
         .map_err(|_| anyhow!("invalid group extensions"))

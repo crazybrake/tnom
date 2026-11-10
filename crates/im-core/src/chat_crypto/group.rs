@@ -7,7 +7,9 @@ use super::{
 };
 use crate::{
     group::{
-        check, extension, Change, GroupKind, GroupState, MemberId, Role,
+        check,
+        device::{self, DeviceChange},
+        extension, Change, GroupKind, GroupState, MemberId, Role,
         RuleError,
     },
     mls::Provider,
@@ -25,6 +27,7 @@ use openmls_traits::{
     OpenMlsProvider,
 };
 use rusqlite::Connection;
+use std::collections::{BTreeMap, BTreeSet};
 use tls_codec::{Deserialize as _, Serialize as _};
 use zeroize::Zeroizing;
 
@@ -39,6 +42,7 @@ const ACCESS_HPKE: HpkeConfig = HpkeConfig(
 pub(crate) struct Plan {
     pub adds: Vec<KeyPackage>,
     pub removes: Vec<MemberId>,
+    pub remove_leaves: Vec<MemberId>,
     pub state: Option<GroupState>,
     /// A new own name in the own leaf; `Some(None)` removes it.
     pub own_name: Option<Option<String>>,
@@ -63,6 +67,7 @@ pub(crate) struct CommitInfo {
     pub added: Vec<MemberId>,
     pub removed: Vec<MemberId>,
     pub leaving: Vec<MemberId>,
+    pub devices: Vec<DeviceChange>,
     pub new_state: GroupState,
 }
 
@@ -91,12 +96,63 @@ fn group_state(group: &MlsGroup) -> Result<GroupState> {
     Ok(state)
 }
 
-/// Members whose own remove proposal waits in the proposal store.
+/// The root of each leaf of a group, by leaf key. A leaf with a bad
+/// device link is an error, so that its commit or welcome is refused.
+fn leaf_roots(group: &MlsGroup) -> Result<BTreeMap<MemberId, MemberId>> {
+    let gid = group.group_id().as_slice();
+    let mut roots = BTreeMap::new();
+    for member in group.members() {
+        let leaf =
+            group.public_group().leaf(member.index).ok_or_else(invalid)?;
+        let root = crate::group::device::root_of(leaf, gid)
+            .map_err(|_| invalid())?;
+        let key = member_key(&member.credential, &member.signature_key)?;
+        roots.insert(MemberId(key), root);
+    }
+    Ok(roots)
+}
+
+/// The group has a device: each leaf must list `im.device.v1`.
+fn devices_on(group: &MlsGroup) -> bool {
+    let wanted = ExtensionType::Unknown(device::DEVICE_EXTENSION_TYPE);
+    group
+        .public_group()
+        .required_capabilities()
+        .is_some_and(|found| found.extension_types().contains(&wanted))
+}
+
+/// The own leaf extensions with a new own name. A device keeps its
+/// link, else it would become a new person.
+fn own_extensions(
+    group: &MlsGroup,
+    name: Option<&str>,
+) -> Result<Extensions<LeafNode>> {
+    let mut extensions = extension::member_extensions(name, None)?;
+    let link = group.own_leaf_node().and_then(|leaf| {
+        leaf.extensions().unknown(device::DEVICE_EXTENSION_TYPE)
+    });
+    if let Some(link) = link {
+        extensions
+            .add(Extension::Unknown(
+                device::DEVICE_EXTENSION_TYPE,
+                link.clone(),
+            ))
+            .map_err(|_| invalid())?;
+    }
+    Ok(extensions)
+}
+
+/// Leaves whose own remove proposal waits in the proposal store and can
+/// go into a commit. The owner cannot leave while others stay, so the
+/// proposals of the last leaves of the owner are never committed.
 fn leaving_members(
     group: &MlsGroup,
-    members: &[Member],
-) -> Result<Vec<MemberId>> {
-    let mut found = Vec::new();
+    roots: &BTreeMap<MemberId, MemberId>,
+    old: &GroupState,
+    removing: &BTreeSet<MemberId>,
+) -> Result<BTreeSet<MemberId>> {
+    let members: Vec<_> = group.members().collect();
+    let mut found = BTreeSet::new();
     for queued in group.pending_proposals() {
         let Proposal::Remove(remove) = queued.proposal() else {
             continue;
@@ -105,8 +161,20 @@ fn leaving_members(
         if queued.sender() == &Sender::Member(remove.removed())
             && remove.removed() != group.own_leaf_index()
         {
-            let member = pinned(members, queued.sender())?;
-            found.push(member_id(member)?);
+            let leaf = member_id(pinned(&members, queued.sender())?)?;
+            if !removing.contains(&leaf) {
+                found.insert(leaf);
+            }
+        }
+    }
+    if let Some(owner) = old.owner() {
+        let stays = roots.iter().any(|(leaf, root)| {
+            root == owner
+                && !found.contains(leaf)
+                && !removing.contains(leaf)
+        });
+        if !stays && old.roles.len() > 1 {
+            found.retain(|leaf| roots.get(leaf) != Some(owner));
         }
     }
     Ok(found)
@@ -124,33 +192,52 @@ pub(crate) fn commit(
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
-    let own_leaf = group.own_leaf_index();
     let old = group_state(&group)?;
     let own = MemberId(Fixed(
         signer.public().try_into().map_err(|_| invalid())?,
     ));
-    let mut added = Vec::new();
+    let before = leaf_roots(&group)?;
+    let committer = before.get(&own).cloned().ok_or_else(invalid)?;
+    let mut after = before.clone();
     for package in &plan.adds {
         ensure!(package.ciphersuite() == SUITE, "invalid key package");
-        added.push(package_id(package)?);
+        let root = device::root_of(package.leaf_node(), gid)
+            .map_err(|_| invalid())?;
+        after.insert(package_id(package)?, root);
     }
-    let mut removals = Vec::new();
+    // A person goes with all its leaves.
+    let mut removing = BTreeSet::new();
     for id in &plan.removes {
-        let member = members
-            .iter()
-            .find(|member| member_id(member).ok().as_ref() == Some(id))
-            .ok_or_else(|| anyhow!("member missing"))?;
-        removals.push(member.index);
+        let count = removing.len();
+        removing.extend(
+            before
+                .iter()
+                .filter(|(_, root)| *root == id)
+                .map(|(leaf, _)| leaf.clone()),
+        );
+        ensure!(removing.len() > count, "member missing");
     }
-    // The owner cannot leave while others stay, so its proposal is
-    // never committed.
-    let owner = old.owner().cloned();
-    let leaving: Vec<_> = leaving_members(&group, &members)?
-        .into_iter()
-        .filter(|id| Some(id) != owner.as_ref() || old.roles.len() == 1)
-        .collect();
+    for leaf in &plan.remove_leaves {
+        ensure!(before.contains_key(leaf), "member missing");
+        removing.insert(leaf.clone());
+    }
+    let proposed = leaving_members(&group, &before, &old, &removing)?;
+    let mut removals = Vec::new();
+    let mut leaving_leaves = Vec::new();
+    for member in &members {
+        let leaf = member_id(member)?;
+        if removing.contains(&leaf) {
+            removals.push(member.index);
+        } else if proposed.contains(&leaf) {
+            leaving_leaves.push(member.index);
+        } else {
+            continue;
+        }
+        after.remove(&leaf);
+    }
+    let roster = device::classify(&before, &after, &proposed);
     let mut new = plan.state.unwrap_or_else(|| old.clone());
-    for id in &leaving {
+    for id in &roster.leaving {
         new.roles.remove(id);
     }
     let current = group.own_leaf_node().and_then(extension::member_bytes);
@@ -167,43 +254,44 @@ pub(crate) fn commit(
     check(&Change {
         old: &old,
         new: &new,
-        committer: &own,
-        added: &added,
-        removed: &plan.removes,
-        leaving: &leaving,
+        committer: &committer,
+        added: &roster.added,
+        removed: &roster.removed,
+        leaving: &roster.leaving,
         renamed,
-        devices: &[],
-        most_devices: 1,
-        leaves: 0,
+        devices: &roster.devices,
+        most_devices: roster.most_devices,
+        leaves: roster.leaves,
     })
     .map_err(RuleBroken)?;
+    let parameters = match &plan.own_name {
+        Some(name) => Some(
+            LeafNodeParameters::builder()
+                .with_extensions(own_extensions(&group, name.as_deref())?)
+                .with_capabilities(extension::capabilities())
+                .build(),
+        ),
+        None => None,
+    };
+    // The first device makes MLS refuse key packages of old clients.
+    let was = devices_on(&group);
+    let devices = was || roster.devices.iter().any(|change| change.added);
     let mut builder = group
         .commit_builder()
         .propose_adds(plan.adds)
         .propose_removals(removals);
-    if let Some(name) = &plan.own_name {
-        let parameters = LeafNodeParameters::builder()
-            .with_extensions(extension::member_extensions(
-                name.as_deref(),
-                None,
-            )?)
-            .with_capabilities(extension::capabilities())
-            .build();
+    if let Some(parameters) = parameters {
         builder = builder
             .force_self_update(true)
             .leaf_node_parameters(parameters);
     }
-    if new != old {
+    if new != old || devices != was {
         builder = builder
             .propose_group_context_extensions(
-                extension::context_extensions(&new)?,
+                extension::context_extensions(&new, devices)?,
             )
             .map_err(|_| invalid())?;
     }
-    let owner_leaf = members
-        .iter()
-        .find(|member| member_id(member).ok() == owner)
-        .map(|member| member.index);
     let bundle = builder
         .load_psks(provider.storage())
         .map_err(|_| invalid())?
@@ -215,9 +303,7 @@ pub(crate) fn commit(
             match queued.proposal() {
                 Proposal::Remove(remove) => {
                     queued.sender() == &Sender::Member(remove.removed())
-                        && remove.removed() != own_leaf
-                        && (Some(remove.removed()) != owner_leaf
-                            || old.roles.len() == 1)
+                        && leaving_leaves.contains(&remove.removed())
                 }
                 _ => false,
             }
@@ -233,7 +319,7 @@ pub(crate) fn commit(
             && welcome.as_ref().is_none_or(|w| w.len() <= MAX_ENVELOPE),
         "commit exceeds envelope limit"
     );
-    Ok(Committed { commit, welcome, leaving })
+    Ok(Committed { commit, welcome, leaving: roster.leaving })
 }
 
 /// An own commit, its welcome, and the members it removes by their own
@@ -245,20 +331,25 @@ pub(crate) struct Committed {
     pub leaving: Vec<MemberId>,
 }
 
-/// The valid own names in the leaves of a group.
+/// The valid own names in the leaves of a group, by root. A root with
+/// more leaves takes the name of the first leaf that has one.
 pub(crate) fn own_names(
     conn: &Connection,
     gid: &[u8],
 ) -> Result<Vec<(MemberId, String)>> {
     let group = load(conn, gid)?;
-    let mut names = Vec::new();
+    let roots = leaf_roots(&group)?;
+    let mut names: Vec<(MemberId, String)> = Vec::new();
     for member in group.members() {
         let name = group
             .public_group()
             .leaf(member.index)
             .and_then(extension::own_name_of);
+        let root = roots.get(&member_id(&member)?).ok_or_else(invalid)?;
         if let Some(name) = name {
-            names.push((member_id(&member)?, name));
+            if !names.iter().any(|(id, _)| id == root) {
+                names.push((root.clone(), name));
+            }
         }
     }
     Ok(names)
@@ -271,18 +362,16 @@ pub(crate) fn commit_proposals(
     signer: &SignatureKeyPair,
 ) -> Result<Option<Committed>> {
     let group = load(conn, gid)?;
-    let members: Vec<_> = group.members().collect();
     let old = group_state(&group)?;
-    let owner = old.owner().cloned();
-    let waiting = leaving_members(&group, &members)?
-        .into_iter()
-        .any(|id| Some(&id) != owner.as_ref() || old.roles.len() == 1);
-    if !waiting {
+    let roots = leaf_roots(&group)?;
+    if leaving_members(&group, &roots, &old, &BTreeSet::new())?.is_empty()
+    {
         return Ok(None);
     }
     let plan = Plan {
         adds: Vec::new(),
         removes: Vec::new(),
+        remove_leaves: Vec::new(),
         state: None,
         own_name: None,
     };
@@ -327,6 +416,7 @@ pub(crate) fn open_group(
     ensure!(group.ciphersuite() == SUITE, "invalid group");
     let old = group_state(&group)?;
     let members: Vec<_> = group.members().collect();
+    let before = leaf_roots(&group)?;
     let message = parse(ciphertext)?
         .try_into_protocol_message()
         .map_err(|_| invalid())?;
@@ -340,7 +430,9 @@ pub(crate) fn open_group(
         .process_message(&provider, message)
         .map_err(process_error)?;
     let sender = pinned(&members, processed.sender())?;
-    let from = member_id(sender)?;
+    // A device sends as its root.
+    let from =
+        before.get(&member_id(sender)?).cloned().ok_or_else(invalid)?;
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
             Ok(Opened::Text(message.into_bytes(), from))
@@ -358,13 +450,16 @@ pub(crate) fn open_group(
             Ok(Opened::Leaving(from))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
-            let mut added = Vec::new();
-            let mut removed = Vec::new();
-            let mut leaving = Vec::new();
+            let mut after = before.clone();
+            let mut proposed = BTreeSet::new();
             for queued in staged.queued_proposals() {
                 match queued.proposal() {
                     Proposal::Add(add) => {
-                        added.push(package_id(add.key_package())?);
+                        let package = add.key_package();
+                        let root =
+                            device::root_of(package.leaf_node(), gid)
+                                .map_err(|_| invalid())?;
+                        after.insert(package_id(package)?, root);
                     }
                     Proposal::Remove(remove) => {
                         let target = members
@@ -373,18 +468,17 @@ pub(crate) fn open_group(
                                 member.index == remove.removed()
                             })
                             .ok_or_else(invalid)?;
-                        let id = member_id(target)?;
+                        let leaf = member_id(target)?;
                         if queued.sender()
                             == &Sender::Member(remove.removed())
                         {
-                            leaving.push(id);
+                            proposed.insert(leaf.clone());
                         } else if queued.sender()
-                            == &Sender::Member(sender.index)
+                            != &Sender::Member(sender.index)
                         {
-                            removed.push(id);
-                        } else {
                             return Err(invalid());
                         }
+                        after.remove(&leaf);
                     }
                     Proposal::GroupContextExtensions(_) => {}
                     _ => return Err(invalid()),
@@ -393,6 +487,10 @@ pub(crate) fn open_group(
             let mut renamed = false;
             if let Some(leaf) = staged.update_path_leaf_node() {
                 leaf_change(leaf, sender)?;
+                // An update keeps the root, so a device cannot drop its
+                // link and become a new person.
+                let root = device::root_of(leaf, gid).ok();
+                ensure!(root.as_ref() == Some(&from), invalid());
                 let before = group
                     .public_group()
                     .leaf(sender.index)
@@ -402,30 +500,37 @@ pub(crate) fn open_group(
             let extensions = staged.group_context().extensions();
             let new_state = GroupState::from_extensions(extensions)
                 .map_err(|_| invalid())?;
+            let roster = device::classify(&before, &after, &proposed);
             // Only the group state may change, so no other context
-            // extension can come in without a right.
-            if *extensions != extension::context_extensions(&new_state)? {
+            // extension can come in without a right. The first device
+            // turns on the device capability.
+            let devices = devices_on(&group)
+                || roster.devices.iter().any(|change| change.added);
+            let expected =
+                extension::context_extensions(&new_state, devices)?;
+            if *extensions != expected {
                 return Err(invalid());
             }
             check(&Change {
                 old: &old,
                 new: &new_state,
                 committer: &from,
-                added: &added,
-                removed: &removed,
-                leaving: &leaving,
+                added: &roster.added,
+                removed: &roster.removed,
+                leaving: &roster.leaving,
                 renamed,
-                devices: &[],
-                most_devices: 1,
-                leaves: 0,
+                devices: &roster.devices,
+                most_devices: roster.most_devices,
+                leaves: roster.leaves,
             })
             .map_err(|_| invalid())?;
             group.merge_staged_commit(&provider, *staged)?;
             Ok(Opened::Commit(Box::new(CommitInfo {
                 committer: from,
-                added,
-                removed,
-                leaving,
+                added: roster.added,
+                removed: roster.removed,
+                leaving: roster.leaving,
+                devices: roster.devices,
                 new_state,
             })))
         }
@@ -444,16 +549,18 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
     Ok(welcome)
 }
 
-/// Joins a group from a welcome. The new member must be in the roles of
-/// the group state, and the group must have the `expected` ID of the
-/// code. A stored group with that ID that no chat in `active` uses is
-/// from an earlier membership (a leave or a removal), so it is deleted
-/// first. With no expected ID (a join from before codes named the
-/// group), stored state is never replaced.
+/// Joins a group from a welcome. The new leaf must be `own_leaf`, and
+/// its root `own_root` must be in the roles of the group state. The
+/// group must have the `expected` ID of the code. A stored group with
+/// that ID that no chat in `active` uses is from an earlier membership
+/// (a leave or a removal), so it is deleted first. With no expected ID
+/// (a join from before codes named the group), stored state is never
+/// replaced.
 pub(crate) fn join_group(
     conn: &Connection,
     bytes: &[u8],
-    own: &MemberId,
+    own_leaf: &MemberId,
+    own_root: &MemberId,
     expected: Option<&Token>,
     active: &[Vec<u8>],
 ) -> Result<(Vec<u8>, GroupState)> {
@@ -506,13 +613,28 @@ pub(crate) fn join_group(
         .members()
         .find(|member| member.index == staged.own_leaf_index())
         .ok_or_else(invalid)?;
-    if member_id(&local)? != *own
+    let leaf = staged.own_leaf_node().ok_or_else(invalid)?;
+    let root = device::root_of(leaf, gid.as_slice()).ok();
+    // A new person joins as a member; a device joins a person.
+    let role = state.roles.get(own_root);
+    let allowed = if own_leaf == own_root {
+        role == Some(&Role::Member)
+    } else {
+        role.is_some()
+    };
+    if member_id(&local)? != *own_leaf
+        || root.as_ref() != Some(own_root)
         || state.kind != GroupKind::Group
-        || state.roles.get(own) != Some(&Role::Member)
+        || !allowed
     {
         return Err(invalid());
     }
-    let group = staged.into_group(&provider).map_err(welcome_error)?;
+    let mut group = staged.into_group(&provider).map_err(welcome_error)?;
+    // A bad link on any leaf refuses the whole welcome.
+    if leaf_roots(&group).is_err() {
+        group.delete(provider.storage())?;
+        return Err(invalid());
+    }
     Ok((group.group_id().as_slice().to_vec(), state))
 }
 
@@ -598,12 +720,14 @@ fn unchecked_commit(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
+    adds: Vec<KeyPackage>,
     extensions: Extensions<GroupContext>,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let bundle = group
         .commit_builder()
+        .propose_adds(adds)
         .propose_group_context_extensions(extensions)
         .map_err(|_| invalid())?
         .load_psks(provider.storage())
@@ -612,20 +736,23 @@ fn unchecked_commit(
         .map_err(|_| invalid())?
         .stage_commit(&provider)
         .map_err(|_| invalid())?;
-    Ok(bundle.into_messages().0.to_bytes()?)
+    let (commit, welcome, _) = bundle.into_messages();
+    let welcome = welcome.map(|welcome| welcome.to_bytes()).transpose()?;
+    Ok((commit.to_bytes()?, welcome))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::chat_crypto::{create_group, key_package, seal};
+    use crate::group::device::{sign_link, DeviceChange};
     use crate::group::{
         load_signer, new_identity, GroupState, InviteKind, InviteRecord,
         MemberId, Role,
     };
     use crate::vault::Vault;
     use anyhow::Result;
-    use im_wire::Fixed;
+    use im_wire::{Blob, Fixed};
 
     const PASSWORD: &[u8] = b"synthetic group crypto password";
     const NOW: u64 = 1_800_000_000;
@@ -633,6 +760,7 @@ mod tests {
     struct Member {
         vault: Vault,
         id: MemberId,
+        _home: Option<tempfile::TempDir>,
     }
 
     struct Trio {
@@ -702,9 +830,8 @@ mod tests {
             next.invites[0].uses_left = 3;
             let plan = Plan {
                 adds: vec![b_package.clone(), c_package.clone()],
-                removes: Vec::new(),
                 state: Some(next),
-                own_name: None,
+                ..empty()
             };
             let welcome = commit(conn, &gid, &signer, plan)?.welcome;
             crate::chat_crypto::merge_pending(conn, &gid)?;
@@ -713,7 +840,7 @@ mod tests {
         for (vault, id) in [(&mut b_vault, &b_id), (&mut c_vault, &c_id)] {
             let expected = Fixed(gid.as_slice().try_into()?);
             let (joined, state) = vault.transaction(|conn| {
-                join_group(conn, &welcome, id, Some(&expected), &[])
+                join_group(conn, &welcome, id, id, Some(&expected), &[])
             })?;
             assert!(joined == gid);
             assert_eq!(state.roles.len(), 3);
@@ -723,9 +850,9 @@ mod tests {
             _directory: directory,
             gid,
             welcome,
-            a: Member { vault: a_vault, id: a_id },
-            b: Member { vault: b_vault, id: b_id },
-            c: Member { vault: c_vault, id: c_id },
+            a: Member { vault: a_vault, id: a_id, _home: None },
+            b: Member { vault: b_vault, id: b_id, _home: None },
+            c: Member { vault: c_vault, id: c_id, _home: None },
         };
         Ok(trio)
     }
@@ -805,6 +932,7 @@ mod tests {
         let plan = Plan {
             adds: Vec::new(),
             removes: Vec::new(),
+            remove_leaves: Vec::new(),
             state: None,
             own_name: Some(Some("anna".into())),
         };
@@ -857,16 +985,20 @@ mod tests {
         let mut bad = current(&mut t.b, &gid)?;
         bad.roles.insert(t.c.id.clone(), Role::Admin);
         let id = t.b.id.clone();
-        let forged = t.b.vault.transaction(|conn| {
-            let signer = load_signer(conn, &id)?;
-            // A modified client skips its own check.
-            unchecked_commit(
-                conn,
-                &gid,
-                &signer,
-                extension::context_extensions(&bad)?,
-            )
-        })?;
+        let forged =
+            t.b.vault
+                .transaction(|conn| {
+                    let signer = load_signer(conn, &id)?;
+                    // A modified client skips its own check.
+                    unchecked_commit(
+                        conn,
+                        &gid,
+                        &signer,
+                        Vec::new(),
+                        extension::context_extensions(&bad, false)?,
+                    )
+                })?
+                .0;
         let before = epoch(&mut t.a, &gid)?;
         assert!(open(&mut t.a, &gid, &forged).is_err());
         assert!(open(&mut t.c, &gid, &forged).is_err());
@@ -878,6 +1010,7 @@ mod tests {
         let plan = Plan {
             adds: Vec::new(),
             removes: Vec::new(),
+            remove_leaves: Vec::new(),
             state: Some(good),
             own_name: None,
         };
@@ -903,6 +1036,7 @@ mod tests {
         let plan = Plan {
             adds: Vec::new(),
             removes: Vec::new(),
+            remove_leaves: Vec::new(),
             state: Some(bad),
             own_name: None,
         };
@@ -958,6 +1092,7 @@ mod tests {
         let plan = Plan {
             adds: Vec::new(),
             removes: vec![t.c.id.clone()],
+            remove_leaves: Vec::new(),
             state: Some(next),
             own_name: None,
         };
@@ -1028,18 +1163,22 @@ mod tests {
         let gid = t.gid.clone();
         let same = current(&mut t.b, &gid)?;
         let id = t.b.id.clone();
-        let forged = t.b.vault.transaction(|conn| {
-            let signer = load_signer(conn, &id)?;
-            let mut list: Vec<Extension> =
-                extension::context_extensions(&same)?
-                    .iter()
-                    .cloned()
-                    .collect();
-            list.push(Extension::ExternalSenders(Vec::new()));
-            let extra = Extensions::from_vec(list)
-                .map_err(|_| anyhow::anyhow!("extensions"))?;
-            unchecked_commit(conn, &gid, &signer, extra)
-        })?;
+        let forged = t
+            .b
+            .vault
+            .transaction(|conn| {
+                let signer = load_signer(conn, &id)?;
+                let mut list: Vec<Extension> =
+                    extension::context_extensions(&same, false)?
+                        .iter()
+                        .cloned()
+                        .collect();
+                list.push(Extension::ExternalSenders(Vec::new()));
+                let extra = Extensions::from_vec(list)
+                    .map_err(|_| anyhow::anyhow!("extensions"))?;
+                unchecked_commit(conn, &gid, &signer, Vec::new(), extra)
+            })?
+            .0;
         assert!(open(&mut t.a, &gid, &forged).is_err());
         Ok(())
     }
@@ -1075,7 +1214,7 @@ mod tests {
                 .commit_builder()
                 .propose_adds(vec![package.clone()])
                 .propose_group_context_extensions(
-                    extension::context_extensions(&next)?,
+                    extension::context_extensions(&next, false)?,
                 )
                 .map_err(|_| anyhow::anyhow!("proposal"))?
                 .load_psks(provider.storage())
@@ -1089,7 +1228,8 @@ mod tests {
             Ok(bundle.into_messages().1.expect("welcome").to_bytes()?)
         })?;
         let joined = b.transaction(|conn| {
-            Ok(join_group(conn, &welcome, &b_id, None, &[]).is_err())
+            Ok(join_group(conn, &welcome, &b_id, &b_id, None, &[])
+                .is_err())
         })?;
         assert!(joined);
         Ok(())
@@ -1103,7 +1243,7 @@ mod tests {
         let other = Fixed([1; 32]);
         t.b.vault.transaction(|conn| {
             let refused =
-                join_group(conn, &welcome, &id, Some(&other), &[]);
+                join_group(conn, &welcome, &id, &id, Some(&other), &[]);
             assert!(refused.is_err());
             // The group of b is still there and works.
             crate::chat_crypto::load(conn, &gid)?;
@@ -1124,6 +1264,7 @@ mod tests {
         let plan = Plan {
             adds: Vec::new(),
             removes: Vec::new(),
+            remove_leaves: Vec::new(),
             state: Some(next),
             own_name: None,
         };
@@ -1133,6 +1274,377 @@ mod tests {
             Opened::Commit(_)
         ));
         assert!(matches!(open(&mut t.c, &gid, &early)?, Opened::Text(..)));
+        Ok(())
+    }
+
+    fn empty() -> Plan {
+        Plan {
+            adds: Vec::new(),
+            removes: Vec::new(),
+            remove_leaves: Vec::new(),
+            state: None,
+            own_name: None,
+        }
+    }
+
+    /// A new vault with a leaf key and a key package that `root` links
+    /// to itself in the group. With `bad`, the link signature is wrong.
+    fn new_device(
+        root: &mut Member,
+        gid: &[u8],
+        bad: bool,
+    ) -> Result<(Member, KeyPackage)> {
+        let home = tempfile::tempdir()?;
+        let mut vault = Vault::create(&home.path().join("d"), PASSWORD)?;
+        let root_id = root.id.clone();
+        let root_signer =
+            root.vault.transaction(|conn| load_signer(conn, &root_id))?;
+        let (id, package) = vault.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            let mut link = sign_link(&root_signer, gid, &id)?;
+            if bad {
+                let mut bytes = link.signature.data().to_vec();
+                bytes[0] ^= 1;
+                link.signature = Blob::new(bytes)?;
+            }
+            let extensions =
+                extension::member_extensions(None, Some(&link))?;
+            let package =
+                key_package(conn, &signer, credential, extensions)?;
+            Ok((id, package))
+        })?;
+        Ok((Member { vault, id, _home: Some(home) }, package))
+    }
+
+    /// Adds a device of `member` and joins it. Also returns the commit
+    /// that the other leaves must open.
+    fn device_of(
+        member: &mut Member,
+        gid: &[u8],
+    ) -> Result<(Member, Vec<u8>)> {
+        let (mut device, package) = new_device(member, gid, false)?;
+        let id = member.id.clone();
+        let committed = member.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            let plan = Plan { adds: vec![package], ..empty() };
+            let committed = commit(conn, gid, &signer, plan)?;
+            crate::chat_crypto::merge_pending(conn, gid)?;
+            Ok(committed)
+        })?;
+        let welcome = committed.welcome.expect("welcome");
+        let expected = Fixed(gid.try_into()?);
+        let leaf = device.id.clone();
+        device.vault.transaction(|conn| {
+            join_group(conn, &welcome, &leaf, &id, Some(&expected), &[])
+        })?;
+        Ok((device, committed.commit))
+    }
+
+    fn merge_all(
+        members: Vec<&mut Member>,
+        gid: &[u8],
+        bytes: &[u8],
+    ) -> Result<()> {
+        for member in members {
+            let opened = open(member, gid, bytes)?;
+            assert!(matches!(opened, Opened::Commit(_)));
+        }
+        Ok(())
+    }
+
+    fn leaves(member: &mut Member, gid: &[u8]) -> Result<usize> {
+        member.vault.transaction(|conn| {
+            Ok(crate::chat_crypto::load(conn, gid)?.members().count())
+        })
+    }
+
+    /// A key package of a new person. With `old`, it is from a client
+    /// from before devices: its leaf does not list `im.device.v1`.
+    fn new_package(
+        old: bool,
+    ) -> Result<(tempfile::TempDir, MemberId, KeyPackage)> {
+        let home = tempfile::tempdir()?;
+        let mut vault = Vault::create(&home.path().join("n"), PASSWORD)?;
+        let (id, package) = vault.transaction(|conn| {
+            let (signer, credential, id) = new_identity(conn)?;
+            if !old {
+                let none = Extensions::empty();
+                let package =
+                    key_package(conn, &signer, credential, none)?;
+                return Ok((id, package));
+            }
+            let capabilities = Capabilities::new(
+                None,
+                None,
+                Some(&[
+                    ExtensionType::Unknown(extension::EXTENSION_TYPE),
+                    ExtensionType::Unknown(
+                        extension::MEMBER_EXTENSION_TYPE,
+                    ),
+                ]),
+                None,
+                None,
+            );
+            let package = KeyPackage::builder()
+                .leaf_node_capabilities(capabilities)
+                .build(SUITE, &Provider::new(conn), &signer, credential)?
+                .key_package()
+                .clone();
+            Ok((id, package))
+        })?;
+        Ok((home, id, package))
+    }
+
+    #[test]
+    fn a_text_from_a_device_opens_as_its_root() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut a2, added) = device_of(&mut t.a, &gid)?;
+        merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+        let hello = text(&mut a2, &gid, b"from a2")?;
+        let Opened::Text(body, from) = open(&mut t.b, &gid, &hello)?
+        else {
+            panic!("expected text");
+        };
+        assert_eq!(body, b"from a2");
+        assert!(from == t.a.id);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_reads_texts_of_others() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut a2, added) = device_of(&mut t.a, &gid)?;
+        merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+        let hello = text(&mut t.b, &gid, b"from bob")?;
+        let Opened::Text(body, from) = open(&mut a2, &gid, &hello)? else {
+            panic!("expected text");
+        };
+        assert_eq!(body, b"from bob");
+        assert!(from == t.b.id);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reader_adds_its_own_device() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let mut next = current(&mut t.a, &gid)?;
+        next.roles.insert(t.c.id.clone(), Role::Reader);
+        let plan = Plan { state: Some(next), ..empty() };
+        let demoted = make_commit(&mut t.a, &gid, plan)?;
+        merge_all(vec![&mut t.b, &mut t.c], &gid, &demoted)?;
+        let (_c2, added) = device_of(&mut t.c, &gid)?;
+        for member in [&mut t.a, &mut t.b] {
+            let Opened::Commit(info) = open(member, &gid, &added)? else {
+                panic!("expected commit");
+            };
+            assert!(info.committer == t.c.id);
+            assert!(info.added.is_empty());
+            assert_eq!(info.devices.len(), 1);
+        }
+        assert_eq!(leaves(&mut t.a, &gid)?, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_with_a_link_to_another_root_is_refused() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (_device, package) = new_device(&mut t.a, &gid, false)?;
+        let plan = Plan { adds: vec![package.clone()], ..empty() };
+        assert!(make_commit(&mut t.b, &gid, plan).is_err());
+        let state = current(&mut t.b, &gid)?;
+        let id = t.b.id.clone();
+        let forged = t.b.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            unchecked_commit(
+                conn,
+                &gid,
+                &signer,
+                vec![package],
+                extension::context_extensions(&state, true)?,
+            )
+        })?;
+        let before = epoch(&mut t.a, &gid)?;
+        assert!(open(&mut t.a, &gid, &forged.0).is_err());
+        assert!(open(&mut t.c, &gid, &forged.0).is_err());
+        assert_eq!(epoch(&mut t.a, &gid)?, before);
+        assert_eq!(epoch(&mut t.c, &gid)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_link_in_a_welcome_is_refused() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut device, package) = new_device(&mut t.a, &gid, true)?;
+        let plan = Plan { adds: vec![package.clone()], ..empty() };
+        assert!(make_commit(&mut t.a, &gid, plan).is_err());
+        let state = current(&mut t.a, &gid)?;
+        let id = t.a.id.clone();
+        let (forged, welcome) = t.a.vault.transaction(|conn| {
+            let signer = load_signer(conn, &id)?;
+            unchecked_commit(
+                conn,
+                &gid,
+                &signer,
+                vec![package],
+                extension::context_extensions(&state, true)?,
+            )
+        })?;
+        let before = epoch(&mut t.b, &gid)?;
+        assert!(open(&mut t.b, &gid, &forged).is_err());
+        assert_eq!(epoch(&mut t.b, &gid)?, before);
+        let welcome = welcome.expect("welcome");
+        let expected = Fixed(gid.as_slice().try_into()?);
+        let leaf = device.id.clone();
+        let refused = device.vault.transaction(|conn| {
+            let joined = join_group(
+                conn,
+                &welcome,
+                &leaf,
+                &id,
+                Some(&expected),
+                &[],
+            );
+            let stored = MlsGroup::load(
+                Provider::new(conn).storage(),
+                &GroupId::from_slice(&gid),
+            )?;
+            Ok(joined.is_err() && stored.is_none())
+        })?;
+        assert!(refused);
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_person_removes_all_its_leaves() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut b2, added) = device_of(&mut t.b, &gid)?;
+        merge_all(vec![&mut t.a, &mut t.c], &gid, &added)?;
+        let (mut b3, added) = device_of(&mut t.b, &gid)?;
+        merge_all(vec![&mut t.a, &mut t.c, &mut b2], &gid, &added)?;
+        assert_eq!(leaves(&mut t.a, &gid)?, 5);
+        let mut next = current(&mut t.a, &gid)?;
+        next.roles.remove(&t.b.id);
+        let plan = Plan {
+            removes: vec![t.b.id.clone()],
+            state: Some(next),
+            ..empty()
+        };
+        let removal = make_commit(&mut t.a, &gid, plan)?;
+        let Opened::Commit(info) = open(&mut t.c, &gid, &removal)? else {
+            panic!("expected commit");
+        };
+        assert_eq!(info.removed, vec![t.b.id.clone()]);
+        assert!(info.devices.is_empty());
+        assert!(!info.new_state.roles.contains_key(&t.b.id));
+        assert_eq!(leaves(&mut t.c, &gid)?, 2);
+        let _ = open(&mut b3, &gid, &removal);
+        let secret = text(&mut t.a, &gid, b"secret")?;
+        assert!(open(&mut b3, &gid, &secret).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_removes_another_own_device() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut a2, added) = device_of(&mut t.a, &gid)?;
+        merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+        let (a3, added) = device_of(&mut t.a, &gid)?;
+        merge_all(vec![&mut t.b, &mut t.c, &mut a2], &gid, &added)?;
+        let plan = Plan { remove_leaves: vec![a3.id.clone()], ..empty() };
+        let removal = make_commit(&mut a2, &gid, plan)?;
+        let Opened::Commit(info) = open(&mut t.b, &gid, &removal)? else {
+            panic!("expected commit");
+        };
+        assert!(info.committer == t.a.id);
+        assert!(info.removed.is_empty() && info.leaving.is_empty());
+        assert_eq!(
+            info.devices,
+            vec![DeviceChange {
+                root: t.a.id.clone(),
+                added: false,
+                own_proposal: false,
+            }]
+        );
+        merge_all(vec![&mut t.a, &mut t.c], &gid, &removal)?;
+        assert_eq!(leaves(&mut t.b, &gid)?, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_stays_when_its_root_leaf_goes() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let (mut a2, added) = device_of(&mut t.a, &gid)?;
+        merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+        let plan = Plan { remove_leaves: vec![t.a.id.clone()], ..empty() };
+        let removal = make_commit(&mut a2, &gid, plan)?;
+        let Opened::Commit(info) = open(&mut t.b, &gid, &removal)? else {
+            panic!("expected commit");
+        };
+        assert_eq!(info.new_state.roles.get(&t.a.id), Some(&Role::Owner));
+        assert!(info.removed.is_empty());
+        merge_all(vec![&mut t.c], &gid, &removal)?;
+        let hello = text(&mut a2, &gid, b"still alice")?;
+        let Opened::Text(_, from) = open(&mut t.b, &gid, &hello)? else {
+            panic!("expected text");
+        };
+        assert!(from == t.a.id);
+        Ok(())
+    }
+
+    #[test]
+    fn a_sixth_device_is_refused_by_its_author() -> Result<()> {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let mut devices = Vec::new();
+        let mut packages = Vec::new();
+        for _ in 0..4 {
+            let (device, package) = new_device(&mut t.a, &gid, false)?;
+            devices.push(device);
+            packages.push(package);
+        }
+        let plan = Plan { adds: packages, ..empty() };
+        make_commit(&mut t.a, &gid, plan)?;
+        assert_eq!(leaves(&mut t.a, &gid)?, 7);
+        let (_sixth, package) = new_device(&mut t.a, &gid, false)?;
+        let plan = Plan { adds: vec![package], ..empty() };
+        let error = make_commit(&mut t.a, &gid, plan).err().expect("err");
+        assert!(matches!(
+            error.downcast_ref::<RuleBroken>(),
+            Some(RuleBroken(RuleError::Devices))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_key_package_is_refused_after_the_first_device() -> Result<()>
+    {
+        let mut t = trio()?;
+        let gid = t.gid.clone();
+        let invite = |t: &mut Trio, id: &MemberId| -> Result<GroupState> {
+            let mut next = current(&mut t.a, &gid)?;
+            next.roles.insert(id.clone(), Role::Member);
+            next.invites[0].uses_left -= 1;
+            Ok(next)
+        };
+        let (_a2, _) = device_of(&mut t.a, &gid)?;
+        let (_old_home, old_id, old) = new_package(true)?;
+        let next = invite(&mut t, &old_id)?;
+        let plan = Plan { adds: vec![old], state: Some(next), ..empty() };
+        let error = make_commit(&mut t.a, &gid, plan).err().expect("err");
+        assert!(error.downcast_ref::<RuleBroken>().is_none());
+        // The same add with a package of a current client works.
+        let (_new_home, new_id, new) = new_package(false)?;
+        let next = invite(&mut t, &new_id)?;
+        let plan = Plan { adds: vec![new], state: Some(next), ..empty() };
+        make_commit(&mut t.a, &gid, plan)?;
         Ok(())
     }
 }

@@ -158,6 +158,7 @@ impl Client {
             let plan = Plan {
                 adds: Vec::new(),
                 removes: Vec::new(),
+                remove_leaves: Vec::new(),
                 state: None,
                 own_name: Some(name.map(str::to_owned)),
             };

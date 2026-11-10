@@ -151,7 +151,7 @@ pub(crate) fn create_group(
             .use_ratchet_tree_extension(true)
             .capabilities(extension::capabilities())
             .with_group_context_extensions(extension::context_extensions(
-                state,
+                state, false,
             )?)
             .sender_ratchet_configuration(
                 SenderRatchetConfiguration::default(),

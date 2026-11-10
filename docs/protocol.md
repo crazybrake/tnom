@@ -178,7 +178,8 @@ displayed code; a changed code rejects it.
 
 the credential of each member is a `BasicCredential` that holds the
 signature key of that chat. in a direct chat only a leaf of the creator
-commits; see [devices](#devices).
+commits updates and group changes. a leaf of the joiner may only add and
+remove leaves of the joiner; see [devices](#devices).
 an authenticated key replacement blocks the chat and needs a new contact
 code and a new comparison. a log number never authorizes a membership
 decision.
@@ -431,8 +432,9 @@ in a direct chat the old check "leaf 0 is the creator" is replaced. the
 creator is one of the two persons, and the roots of the chat are exactly
 those two persons, at most 5 leaves each. the reason: MLS reuses a blank
 leaf slot, so the creator is not always at leaf 0. the rights of the
-creator belong to any leaf whose root is the creator. a joiner takes a
-welcome with only the two first leaves.
+creator belong to any leaf whose root is the creator. the joiner may add
+and remove its own leaves. the first welcome of a direct chat has only
+the two first leaves.
 
 a record is sealed to a root also when the root leaf has gone and a
 device stays.

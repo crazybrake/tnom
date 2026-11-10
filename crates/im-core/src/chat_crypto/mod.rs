@@ -1,5 +1,7 @@
 use crate::{
-    group::{extension, GroupState},
+    group::{
+        check, device, extension, Change, GroupKind, GroupState, MemberId,
+    },
     mls::Provider,
     vault::random_bytes,
 };
@@ -8,6 +10,7 @@ use im_wire::{Fixed, Token, MAX_ENVELOPE};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use rusqlite::Connection;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use tls_codec::Deserialize;
 
@@ -76,26 +79,48 @@ fn member_key(credential: &Credential, signature: &[u8]) -> Result<Token> {
     Ok(Fixed(signature.try_into().map_err(|_| invalid())?))
 }
 
-fn roster(members: &[Member], own: &Token, peer: &Token) -> Result<()> {
-    if members.len() != 2 || own == peer {
+/// The root of each leaf of a group, by leaf key. A leaf with a bad
+/// device link is an error, so that its commit or welcome is refused.
+pub(super) fn leaf_roots(
+    group: &MlsGroup,
+) -> Result<BTreeMap<MemberId, MemberId>> {
+    let gid = group.group_id().as_slice();
+    let mut roots = BTreeMap::new();
+    for member in group.members() {
+        let leaf =
+            group.public_group().leaf(member.index).ok_or_else(invalid)?;
+        let root = device::root_of(leaf, gid).map_err(|_| invalid())?;
+        let key = member_key(&member.credential, &member.signature_key)?;
+        roots.insert(MemberId(key), root);
+    }
+    Ok(roots)
+}
+
+/// A direct chat has exactly the persons `own` and `peer`, each with
+/// at most `MAX_DEVICES` leaves. The map goes from leaf to root.
+fn roster(
+    roots: &BTreeMap<MemberId, MemberId>,
+    own: &Token,
+    peer: &Token,
+) -> Result<()> {
+    if own == peer {
         return Err(invalid());
     }
-    let mut found_own = false;
-    let mut found_peer = false;
-    for member in members {
-        if member.index.u32() > 1 {
-            return Err(invalid());
-        }
-        let key = member_key(&member.credential, &member.signature_key)?;
-        if &key == own && !found_own {
-            found_own = true;
-        } else if &key == peer && !found_peer {
-            found_peer = true;
+    let mut counts = [0usize; 2];
+    for root in roots.values() {
+        let slot = if root.0 == *own {
+            0
+        } else if root.0 == *peer {
+            1
         } else {
             return Err(invalid());
-        }
+        };
+        counts[slot] += 1;
     }
-    if !found_own || !found_peer || members[0].index == members[1].index {
+    if counts
+        .iter()
+        .any(|count| *count == 0 || *count > device::MAX_DEVICES)
+    {
         return Err(invalid());
     }
     Ok(())
@@ -278,15 +303,24 @@ pub(crate) fn join(
         .find(|member| member.index.u32() == 0)
         .ok_or_else(invalid)?;
     let peer = member_key(&creator.credential, &creator.signature_key)?;
-    roster(&members, own, &peer)?;
     let local = members
         .iter()
         .find(|member| member.index == staged.own_leaf_index())
         .ok_or_else(invalid)?;
-    if member_key(&local.credential, &local.signature_key)? != *own {
+    // A person joins a chat with only the two first leaves.
+    if members.len() != 2
+        || member_key(&local.credential, &local.signature_key)? != *own
+    {
         return Err(invalid());
     }
-    let group = staged.into_group(&provider).map_err(welcome_error)?;
+    let mut group = staged.into_group(&provider).map_err(welcome_error)?;
+    if leaf_roots(&group)
+        .and_then(|roots| roster(&roots, own, &peer))
+        .is_err()
+    {
+        group.delete(provider.storage())?;
+        return Err(invalid());
+    }
     Ok((group.group_id().as_slice().to_vec(), peer))
 }
 
@@ -351,6 +385,16 @@ fn leaf_change(leaf: &LeafNode, expected: &Member) -> Result<()> {
     Ok(())
 }
 
+fn leaf_id(leaf: &LeafNode) -> Result<MemberId> {
+    Ok(MemberId(member_key(
+        leaf.credential(),
+        leaf.signature_key().as_slice(),
+    )?))
+}
+
+/// Opens a record of a direct chat. Returns the text and the root of
+/// its sender, or `None` after a commit. `own`, `peer`, and `creator`
+/// are roots.
 pub(crate) fn open(
     conn: &Connection,
     gid: &[u8],
@@ -358,25 +402,19 @@ pub(crate) fn open(
     peer: &Token,
     creator: &Token,
     ciphertext: &[u8],
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<(Vec<u8>, MemberId)>> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
-    roster(&members, own, peer)?;
-    let first = members
-        .iter()
-        .find(|member| member.index.u32() == 0)
-        .ok_or_else(invalid)?;
-    if member_key(&first.credential, &first.signature_key)? != *creator
+    let before = leaf_roots(&group)?;
+    roster(&before, own, peer)?;
+    // MLS can put a later leaf in the slot of the creator leaf, so the
+    // creator is a person of the chat, not leaf 0.
+    let local = group.own_leaf_node().ok_or_else(invalid)?;
+    if (creator != own && creator != peer)
+        || before.get(&leaf_id(local)?).map(|root| &root.0) != Some(own)
         || group.ciphersuite() != SUITE
     {
-        return Err(invalid());
-    }
-    let local = members
-        .iter()
-        .find(|member| member.index == group.own_leaf_index())
-        .ok_or_else(invalid)?;
-    if member_key(&local.credential, &local.signature_key)? != *own {
         return Err(invalid());
     }
     let message = parse(ciphertext)?
@@ -396,29 +434,48 @@ pub(crate) fn open(
             }
         })?;
     let sender = pinned(&members, processed.sender())?;
-    if member_key(&sender.credential, &sender.signature_key)? != *peer {
-        return Err(invalid());
-    }
+    // A device sends as its root.
+    let from = before
+        .get(&MemberId(member_key(
+            &sender.credential,
+            &sender.signature_key,
+        )?))
+        .cloned()
+        .ok_or_else(invalid)?;
+    // A new key on an own leaf is no change of the peer.
+    let changed = |leaf: &LeafNode, member: &Member| {
+        leaf_change(leaf, member).map_err(|error| {
+            if from.0 == *peer {
+                error
+            } else {
+                invalid()
+            }
+        })
+    };
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
-            Ok(Some(message.into_bytes()))
+            Ok(Some((message.into_bytes(), from)))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
-            if member_key(&sender.credential, &sender.signature_key)?
-                != *creator
-                || staged.self_removed()
-                || staged.queued_proposals().any(|proposal| {
-                    !matches!(proposal.proposal(), Proposal::Update(_))
-                })
-            {
+            if staged.self_removed() {
                 return Err(invalid());
             }
+            let updates = staged.queued_proposals().all(|proposal| {
+                matches!(proposal.proposal(), Proposal::Update(_))
+            });
+            if from.0 != *creator || !updates {
+                device_commit(&group, &members, &before, sender, &staged)?;
+            }
             if let Some(leaf) = staged.update_path_leaf_node() {
-                leaf_change(leaf, sender)?;
+                changed(leaf, sender)?;
+                // An update keeps the root, so a device cannot drop its
+                // link and become a new person.
+                let root = device::root_of(leaf, gid).ok();
+                ensure!(root.as_ref() == Some(&from), invalid());
             }
             for update in staged.update_proposals() {
                 let member = pinned(&members, update.sender())?;
-                leaf_change(update.update_proposal().leaf_node(), member)?;
+                changed(update.update_proposal().leaf_node(), member)?;
             }
             group.merge_staged_commit(&provider, *staged)?;
             Ok(None)
@@ -427,7 +484,7 @@ pub(crate) fn open(
             let Proposal::Update(update) = proposal.proposal() else {
                 return Err(invalid());
             };
-            leaf_change(update.leaf_node(), sender)?;
+            changed(update.leaf_node(), sender)?;
             // A stored proposal would block each later own message until a
             // commit, and this version makes no such commit.
             Err(invalid())
@@ -435,637 +492,232 @@ pub(crate) fn open(
         _ => Err(invalid()),
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::group::{new_identity, MemberId};
-    use crate::{mls::Provider, vault::Vault};
-    use im_wire::Fixed;
-    use openmls_basic_credential::SignatureKeyPair;
-    use openmls_traits::types::SignatureScheme;
 
-    const SUITE: Ciphersuite =
-        Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-    const PASSWORD: &[u8] = b"synthetic chat crypto password";
-
-    struct Pair {
-        directory: tempfile::TempDir,
-        a: Vault,
-        b: Vault,
-        gid: Vec<u8>,
-        a_key: Token,
-        b_key: Token,
-    }
-
-    fn credential(signer: &SignatureKeyPair) -> CredentialWithKey {
-        CredentialWithKey {
-            credential: BasicCredential::new(signer.to_public_vec())
-                .into(),
-            signature_key: signer.to_public_vec().into(),
+/// Checks a commit of a direct chat that only adds or removes leaves
+/// of the root of its sender. The two persons must stay.
+fn device_commit(
+    group: &MlsGroup,
+    members: &[Member],
+    before: &BTreeMap<MemberId, MemberId>,
+    sender: &Member,
+    staged: &StagedCommit,
+) -> Result<()> {
+    let gid = group.group_id().as_slice();
+    let committer = before
+        .get(&MemberId(member_key(
+            &sender.credential,
+            &sender.signature_key,
+        )?))
+        .ok_or_else(invalid)?;
+    let mut after = before.clone();
+    for queued in staged.queued_proposals() {
+        if queued.sender() != &Sender::Member(sender.index) {
+            return Err(invalid());
+        }
+        match queued.proposal() {
+            Proposal::Add(add) => {
+                let leaf = add.key_package().leaf_node();
+                let root =
+                    device::root_of(leaf, gid).map_err(|_| invalid())?;
+                after.insert(leaf_id(leaf)?, root);
+            }
+            Proposal::Remove(remove) => {
+                let target =
+                    pinned(members, &Sender::Member(remove.removed()))?;
+                after.remove(&MemberId(member_key(
+                    &target.credential,
+                    &target.signature_key,
+                )?));
+            }
+            Proposal::GroupContextExtensions(_) => {}
+            _ => return Err(invalid()),
         }
     }
-
-    fn tokens() -> GroupState {
-        GroupState::direct(Fixed([4; 32]), Fixed([5; 32]), Fixed([6; 32]))
-    }
-
-    fn signer_of(conn: &Connection, key: &Token) -> SignatureKeyPair {
-        crate::group::load_signer(conn, &MemberId(key.clone())).unwrap()
-    }
-
-    fn pair() -> Result<Pair> {
-        let directory = tempfile::tempdir()?;
-        let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
-        let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
-        let (package, b_key) = b.transaction(|conn| {
-            let (signer, credential, id) = new_identity(conn)?;
-            Ok((
-                key_package(
-                    conn,
-                    &signer,
-                    credential,
-                    Extensions::empty(),
-                )?,
-                id.0,
-            ))
-        })?;
-        let (gid, welcome, a_key) = a.transaction(|conn| {
-            let (signer, credential, id) = new_identity(conn)?;
-            let gid = create_group(conn, &signer, credential, &tokens())?;
-            let (_, welcome) = add_member(conn, &gid, &signer, &package)?;
-            assert!(pending_commit(conn, &gid)?);
-            merge_pending(conn, &gid)?;
-            Ok((gid, welcome, id.0))
-        })?;
-        assert_eq!(gid.len(), 32);
-        let refs = welcome_refs(&welcome)?;
-        assert_eq!(refs.len(), 1);
-        let (joined, peer) =
-            b.transaction(|conn| join(conn, &welcome, &b_key))?;
-        assert!(gid == joined);
-        assert_eq!(peer, a_key);
-        Ok(Pair { directory, a, b, gid, a_key, b_key })
-    }
-
-    #[test]
-    fn each_identity_is_new() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let mut vault =
-            Vault::create(&directory.path().join("v"), PASSWORD)?;
-        let (first, second) = vault.transaction(|conn| {
-            Ok((new_identity(conn)?.2, new_identity(conn)?.2))
-        })?;
-        assert!(first != second);
-        Ok(())
-    }
-
-    #[test]
-    fn a_signer_reopens_from_the_vault() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("v");
-        let mut vault = Vault::create(&path, PASSWORD)?;
-        let id = vault.transaction(|conn| Ok(new_identity(conn)?.2))?;
-        drop(vault);
-        let mut vault = Vault::open(&path, PASSWORD)?;
-        let signer = vault
-            .transaction(|conn| crate::group::load_signer(conn, &id))?;
-        assert_eq!(signer.public(), id.0 .0.as_slice());
-        Ok(())
-    }
-
-    #[test]
-    fn group_state_round_trips_through_a_real_group() -> Result<()> {
-        let mut pair = pair()?;
-        let gid = pair.gid.clone();
-        for vault in [&mut pair.a, &mut pair.b] {
-            let found = vault.transaction(|conn| state(conn, &gid))?;
-            assert!(found.read == Fixed([5; 32]));
-            assert!(found.write == Some(Fixed([6; 32])));
-            assert_eq!(found.kind, crate::group::GroupKind::Direct);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn a_key_package_without_the_extension_capability_cannot_join(
-    ) -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
-        let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
-        let package = b.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let (signer, credential, _) = new_identity(conn)?;
-            Ok(KeyPackage::builder()
-                .build(SUITE, &provider, &signer, credential)?
-                .key_package()
-                .clone())
-        })?;
-        a.transaction(|conn| {
-            let (signer, credential, _) = new_identity(conn)?;
-            let gid = create_group(conn, &signer, credential, &tokens())?;
-            assert!(add_member(conn, &gid, &signer, &package).is_err());
-            assert!(!pending_commit(conn, &gid)?);
-            Ok(())
-        })
-    }
-
-    fn update(
-        vault: &mut Vault,
-        gid: &[u8],
-        rotate: bool,
-    ) -> Result<(Vec<u8>, Option<Token>)> {
-        vault.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let own: Token = Fixed(
-                MlsGroup::load(
-                    provider.storage(),
-                    &GroupId::from_slice(gid),
-                )?
-                .unwrap()
-                .own_leaf()
-                .unwrap()
-                .signature_key()
-                .as_slice()
-                .try_into()?,
-            );
-            let signer = signer_of(conn, &own);
-            let mut group = MlsGroup::load(
-                provider.storage(),
-                &GroupId::from_slice(gid),
-            )?
-            .unwrap();
-            let replacement =
-                SignatureKeyPair::new(SignatureScheme::ED25519)?;
-            let bundle = if rotate {
-                group.self_update_with_new_signer(
-                    &provider,
-                    &signer,
-                    NewSignerBundle {
-                        signer: &replacement,
-                        credential_with_key: credential(&replacement),
-                    },
-                    LeafNodeParameters::default(),
-                )?
-            } else {
-                group.self_update(
-                    &provider,
-                    &signer,
-                    LeafNodeParameters::default(),
-                )?
-            };
-            let packet = bundle.commit().to_bytes()?;
-            group.merge_pending_commit(&provider)?;
-            let key = rotate
-                .then(|| Fixed(replacement.public().try_into().unwrap()));
-            Ok((packet, key))
-        })
-    }
-
-    #[test]
-    fn real_groups_reopen_and_exchange_authenticated_text() -> Result<()> {
-        let Pair { directory, a, b, gid, a_key, b_key } = pair()?;
-        drop((a, b));
-        let mut a = Vault::open(&directory.path().join("a"), PASSWORD)?;
-        let mut b = Vault::open(&directory.path().join("b"), PASSWORD)?;
-        let packet = a.transaction(|conn| {
-            seal(conn, &gid, &signer_of(conn, &a_key), b"hello")
-        })?;
-        let plaintext = b.transaction(|conn| {
-            open(conn, &gid, &b_key, &a_key, &a_key, &packet)
-        })?;
-        assert!(plaintext.as_deref() == Some(b"hello".as_slice()));
-        let packet = b.transaction(|conn| {
-            seal(conn, &gid, &signer_of(conn, &b_key), b"reply")
-        })?;
-        let plaintext = a.transaction(|conn| {
-            open(conn, &gid, &a_key, &b_key, &a_key, &packet)
-        })?;
-        assert!(plaintext.as_deref() == Some(b"reply".as_slice()));
-        Ok(())
-    }
-
-    #[test]
-    fn real_signed_key_rotation_is_blocked_before_merge() -> Result<()> {
-        let mut pair = pair()?;
-        let old = pair.a.transaction(|conn| {
-            seal(
-                conn,
-                &pair.gid,
-                &signer_of(conn, &pair.a_key),
-                b"old authenticated identity",
-            )
-        })?;
-        let (packet, replacement) = update(&mut pair.a, &pair.gid, true)?;
-        let error = pair
-            .b
-            .transaction(|conn| {
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &pair.a_key,
-                    &packet,
-                )
-            })
-            .unwrap_err();
-        let change = error
-            .downcast_ref::<KeyChange>()
-            .expect("real authenticated rotation must be distinguished");
-        assert_eq!(&change.candidate, replacement.as_ref().unwrap());
-        let plaintext = pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &old,
-            )
-        })?;
-        assert!(
-            plaintext.as_deref()
-                == Some(b"old authenticated identity".as_slice())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn modified_rotation_never_creates_a_key_change() -> Result<()> {
-        let mut pair = pair()?;
-        let old = pair.a.transaction(|conn| {
-            seal(
-                conn,
-                &pair.gid,
-                &signer_of(conn, &pair.a_key),
-                b"intact trusted state",
-            )
-        })?;
-        let (mut packet, _) = update(&mut pair.a, &pair.gid, true)?;
-        let last = packet.len() - 1;
-        packet[last] ^= 1;
-        let error = pair
-            .b
-            .transaction(|conn| {
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &pair.a_key,
-                    &packet,
-                )
-            })
-            .unwrap_err();
-        assert!(error.downcast_ref::<InvalidPacket>().is_some());
-        assert!(error.downcast_ref::<KeyChange>().is_none());
-        let plaintext = pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &old,
-            )
-        })?;
-        assert!(
-            plaintext.as_deref()
-                == Some(b"intact trusted state".as_slice())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn normal_creator_update_advances_epoch_and_allows_text() -> Result<()>
+    let own = &committer.0;
+    let peer = before
+        .values()
+        .find(|root| *root != committer)
+        .ok_or_else(invalid)?;
+    roster(&after, own, &peer.0)?;
+    let roster = device::classify(before, &after, &BTreeSet::new());
+    let old = GroupState::from_group(group)?;
+    let extensions = staged.group_context().extensions();
+    let new =
+        GroupState::from_extensions(extensions).map_err(|_| invalid())?;
+    // The first device turns on the device capability.
+    let devices = group::devices_on(group)
+        || roster.devices.iter().any(|change| change.added);
+    if roster.devices.is_empty()
+        || *extensions != extension::context_extensions(&new, devices)?
     {
-        let mut pair = pair()?;
-        let (packet, _) = update(&mut pair.a, &pair.gid, false)?;
-        let content = pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &packet,
-            )
-        })?;
-        assert!(content.is_none());
-        let packet = pair.a.transaction(|conn| {
-            seal(
-                conn,
-                &pair.gid,
-                &signer_of(conn, &pair.a_key),
-                b"new epoch text",
-            )
-        })?;
-        let plaintext = pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &packet,
-            )
-        })?;
-        assert!(
-            plaintext.as_deref() == Some(b"new epoch text".as_slice())
-        );
-        Ok(())
+        return Err(invalid());
     }
-
-    #[test]
-    fn future_epoch_is_pending_until_authenticated_commit() -> Result<()> {
-        let mut pair = pair()?;
-        let (commit, _) = update(&mut pair.a, &pair.gid, false)?;
-        let packet = pair.a.transaction(|conn| {
-            seal(
-                conn,
-                &pair.gid,
-                &signer_of(conn, &pair.a_key),
-                b"future epoch text",
-            )
-        })?;
-        let error = pair
-            .b
-            .transaction(|conn| {
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &pair.a_key,
-                    &packet,
-                )
-            })
-            .unwrap_err();
-        assert!(error.downcast_ref::<PendingEpoch>().is_some());
-        pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &commit,
-            )
-        })?;
-        let plaintext = pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &packet,
-            )
-        })?;
-        assert!(
-            plaintext.as_deref() == Some(b"future epoch text".as_slice())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn noncreator_cannot_commit_normal_updates() -> Result<()> {
-        let mut pair = pair()?;
-        let (packet, _) = update(&mut pair.b, &pair.gid, false)?;
-        let error = pair
-            .a
-            .transaction(|conn| {
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.a_key,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &packet,
-                )
-            })
-            .unwrap_err();
-        assert!(error.downcast_ref::<InvalidPacket>().is_some());
-        Ok(())
-    }
-
-    #[test]
-    fn storage_failure_never_becomes_a_discardable_packet() -> Result<()> {
-        let mut pair = pair()?;
-        let packet = pair.a.transaction(|conn| {
-            seal(
-                conn,
-                &pair.gid,
-                &signer_of(conn, &pair.a_key),
-                b"retry after storage failure",
-            )
-        })?;
-        let error = pair
-            .b
-            .transaction(|conn| {
-                conn.execute_batch(
-                    "CREATE TEMP TRIGGER reject_crypto_state
-                 BEFORE INSERT ON openmls_group_data
-                 BEGIN
-                    SELECT RAISE(ABORT,'injected storage failure');
-                 END;",
-                )?;
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &pair.a_key,
-                    &packet,
-                )
-            })
-            .unwrap_err();
-        assert!(error.downcast_ref::<InvalidPacket>().is_none());
-        assert!(error.downcast_ref::<rusqlite::Error>().is_some());
-        let plaintext = pair.b.transaction(|conn| {
-            open(
-                conn,
-                &pair.gid,
-                &pair.b_key,
-                &pair.a_key,
-                &pair.a_key,
-                &packet,
-            )
-        })?;
-        assert!(
-            plaintext.as_deref()
-                == Some(b"retry after storage failure".as_slice())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn bounded_out_of_order_messages_remain_decryptable() -> Result<()> {
-        let mut pair = pair()?;
-        let first = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, &signer_of(conn, &pair.a_key), b"first")
-        })?;
-        let second = pair.a.transaction(|conn| {
-            seal(conn, &pair.gid, &signer_of(conn, &pair.a_key), b"second")
-        })?;
-        for (packet, expected) in [
-            (&second, b"second".as_slice()),
-            (&first, b"first".as_slice()),
-        ] {
-            let plaintext = pair.b.transaction(|conn| {
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &pair.a_key,
-                    packet,
-                )
-            })?;
-            assert!(plaintext.as_deref() == Some(expected));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn an_update_proposal_does_not_block_later_messages() -> Result<()> {
-        let mut pair = pair()?;
-        let proposal = pair.b.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let signer = signer_of(conn, &pair.b_key);
-            let mut group = load(conn, &pair.gid)?;
-            let (message, _) = group.propose_self_update(
-                &provider,
-                &signer,
-                LeafNodeParameters::default(),
-            )?;
-            group.clear_pending_proposals(provider.storage())?;
-            Ok(message.to_bytes()?)
-        })?;
-        let (a_key, b_key, gid) =
-            (pair.a_key.clone(), pair.b_key.clone(), pair.gid.clone());
-        let refused = pair.a.transaction(|conn| {
-            Ok(open(conn, &gid, &a_key, &b_key, &a_key, &proposal)
-                .is_err())
-        })?;
-        assert!(refused);
-        let text = pair.b.transaction(|conn| {
-            seal(conn, &gid, &signer_of(conn, &b_key), b"after")
-        })?;
-        let plaintext = pair.a.transaction(|conn| {
-            open(conn, &gid, &a_key, &b_key, &a_key, &text)
-        })?;
-        assert!(plaintext.as_deref() == Some(b"after".as_slice()));
-        pair.a.transaction(|conn| {
-            seal(conn, &gid, &signer_of(conn, &a_key), b"receipt")
-        })?;
-        Ok(())
-    }
-
-    #[test]
-    fn authenticated_update_proposal_blocks_key_change() -> Result<()> {
-        let mut pair = pair()?;
-        let (packet, candidate) = pair.b.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let signer = signer_of(conn, &pair.b_key);
-            let replacement =
-                SignatureKeyPair::new(SignatureScheme::ED25519)?;
-            let mut group = load(conn, &pair.gid)?;
-            let (message, _) = group.propose_self_update_with_new_signer(
-                &provider,
-                &signer,
-                NewSignerBundle {
-                    signer: &replacement,
-                    credential_with_key: credential(&replacement),
-                },
-                LeafNodeParameters::default(),
-            )?;
-            let candidate = Fixed(replacement.public().try_into()?);
-            Ok((message.to_bytes()?, candidate))
-        })?;
-        let error = pair
-            .a
-            .transaction(|conn| {
-                open(
-                    conn,
-                    &pair.gid,
-                    &pair.a_key,
-                    &pair.b_key,
-                    &pair.a_key,
-                    &packet,
-                )
-            })
-            .unwrap_err();
-        let change = error.downcast_ref::<KeyChange>().expect(
-            "authenticated update proposal must detect replacement",
-        );
-        assert_eq!(change.candidate, candidate);
-        Ok(())
-    }
-
-    #[test]
-    fn joining_three_member_roster_is_rejected_and_keys_roll_back(
-    ) -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
-        let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
-        let (package, own) = b.transaction(|conn| {
-            let (signer, credential, id) = new_identity(conn)?;
-            Ok((
-                key_package(
-                    conn,
-                    &signer,
-                    credential,
-                    Extensions::empty(),
-                )?,
-                id.0,
-            ))
-        })?;
-        let welcome = a.transaction(|conn| {
-            let provider = Provider::new(conn);
-            let (signer, _, _) = new_identity(conn)?;
-            let extra = SignatureKeyPair::new(SignatureScheme::ED25519)?;
-            let extra_package = KeyPackage::builder().build(
-                SUITE,
-                &provider,
-                &extra,
-                credential(&extra),
-            )?;
-            let config = MlsGroupCreateConfig::builder()
-                .ciphersuite(SUITE)
-                .use_ratchet_tree_extension(true)
-                .build();
-            let mut group = MlsGroup::new_with_group_id(
-                &provider,
-                &signer,
-                &config,
-                GroupId::from_slice(&[7; 32]),
-                credential(&signer),
-            )?;
-            group.add_members(
-                &provider,
-                &signer,
-                std::slice::from_ref(extra_package.key_package()),
-            )?;
-            group.merge_pending_commit(&provider)?;
-            let (_, welcome, _) = group.add_members(
-                &provider,
-                &signer,
-                std::slice::from_ref(&package),
-            )?;
-            Ok(welcome.to_bytes()?)
-        })?;
-        let error =
-            b.transaction(|conn| join(conn, &welcome, &own)).unwrap_err();
-        assert!(error.downcast_ref::<InvalidPacket>().is_some());
-        let valid = a.transaction(|conn| {
-            let (signer, credential, _) = new_identity(conn)?;
-            let gid = create_group(conn, &signer, credential, &tokens())?;
-            let (_, welcome) = add_member(conn, &gid, &signer, &package)?;
-            merge_pending(conn, &gid)?;
-            Ok(welcome)
-        })?;
-        b.transaction(|conn| join(conn, &valid, &own))?;
-        Ok(())
-    }
+    check(&Change {
+        old: &old,
+        new: &new,
+        committer,
+        added: &roster.added,
+        removed: &roster.removed,
+        leaving: &roster.leaving,
+        renamed: false,
+        devices: &roster.devices,
+        most_devices: roster.most_devices,
+        leaves: roster.leaves,
+    })
+    .map_err(|_| invalid())
 }
+
+/// Adds and removes leaves of `own` in a direct chat. The commit stays
+/// pending until the server log accepts it. Also returns a welcome
+/// when the commit adds.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn change_devices(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    own: &Token,
+    peer: &Token,
+    adds: &[KeyPackage],
+    removes: &[MemberId],
+) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    let before = leaf_roots(&group)?;
+    let leaf = MemberId(Fixed(
+        signer.public().try_into().map_err(|_| invalid())?,
+    ));
+    let committer = before.get(&leaf).cloned().ok_or_else(invalid)?;
+    ensure!(committer.0 == *own, invalid());
+    let mut after = before.clone();
+    for package in adds {
+        ensure!(package.ciphersuite() == SUITE, invalid());
+        let leaf = package.leaf_node();
+        let root = device::root_of(leaf, gid).map_err(|_| invalid())?;
+        after.insert(leaf_id(leaf)?, root);
+    }
+    let mut removals = Vec::new();
+    for member in group.members() {
+        let key = MemberId(member_key(
+            &member.credential,
+            &member.signature_key,
+        )?);
+        if removes.contains(&key) {
+            removals.push(member.index);
+            after.remove(&key);
+        }
+    }
+    ensure!(removals.len() == removes.len(), "member missing");
+    roster(&after, own, peer)?;
+    let roster = device::classify(&before, &after, &BTreeSet::new());
+    ensure!(!roster.devices.is_empty(), invalid());
+    let state = GroupState::from_group(&group)?;
+    check(&Change {
+        old: &state,
+        new: &state,
+        committer: &committer,
+        added: &roster.added,
+        removed: &roster.removed,
+        leaving: &roster.leaving,
+        renamed: false,
+        devices: &roster.devices,
+        most_devices: roster.most_devices,
+        leaves: roster.leaves,
+    })
+    .map_err(RuleBroken)?;
+    // The first device makes MLS refuse key packages of old clients.
+    let was = group::devices_on(&group);
+    let devices = was || roster.devices.iter().any(|change| change.added);
+    let mut builder = group
+        .commit_builder()
+        .propose_adds(adds.iter().cloned())
+        .propose_removals(removals);
+    if devices != was {
+        builder = builder
+            .propose_group_context_extensions(
+                extension::context_extensions(&state, devices)?,
+            )
+            .map_err(|_| invalid())?;
+    }
+    let bundle = builder
+        .load_psks(provider.storage())
+        .map_err(|_| invalid())?
+        // A device adds others too, so its welcome must carry the tree.
+        .use_ratchet_tree_extension(true)
+        .build(provider.rand(), provider.crypto(), signer, |queued| {
+            queued.proposal_or_ref_type() == ProposalOrRefType::Proposal
+        })
+        .map_err(|_| invalid())?
+        .stage_commit(&provider)
+        .map_err(|_| anyhow!("commit staging failed"))?;
+    let (commit, welcome, _) = bundle.into_messages();
+    let commit = commit.to_bytes()?;
+    let welcome = welcome.map(|welcome| welcome.to_bytes()).transpose()?;
+    ensure!(
+        commit.len() <= MAX_ENVELOPE
+            && welcome.as_ref().is_none_or(|w| w.len() <= MAX_ENVELOPE),
+        "commit exceeds envelope limit"
+    );
+    Ok((commit, welcome))
+}
+
+/// Joins a direct chat as a device of `own`. The new leaf must be
+/// `own_leaf` with a link to `own`, and the chat must have the two
+/// persons `own` and `peer`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn join_device(
+    conn: &Connection,
+    bytes: &[u8],
+    own_leaf: &Token,
+    own: &Token,
+    peer: &Token,
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let config =
+        MlsGroupJoinConfig::builder()
+            .use_ratchet_tree_extension(true)
+            .sender_ratchet_configuration(
+                SenderRatchetConfiguration::default(),
+            )
+            .max_past_epochs(MAX_PAST_EPOCHS)
+            .build();
+    let processed = ProcessedWelcome::new_from_welcome(
+        &provider,
+        &config,
+        welcome(bytes)?,
+    )
+    .map_err(welcome_error)?;
+    let gid = processed.unverified_group_info().group_id().clone();
+    ensure!(
+        MlsGroup::load(provider.storage(), &gid)?.is_none(),
+        invalid()
+    );
+    let staged = processed
+        .into_staged_welcome(&provider, None)
+        .map_err(welcome_error)?;
+    let context = staged.group_context();
+    let state = GroupState::from_extensions(context.extensions())
+        .map_err(|_| invalid())?;
+    let leaf = staged.own_leaf_node().ok_or_else(invalid)?;
+    let root = device::root_of(leaf, gid.as_slice()).ok();
+    if context.protocol_version() != ProtocolVersion::Mls10
+        || gid.as_slice().len() != 32
+        || state.kind != GroupKind::Direct
+        || leaf_id(leaf)?.0 != *own_leaf
+        || root.map(|root| root.0).as_ref() != Some(own)
+    {
+        return Err(invalid());
+    }
+    let mut group = staged.into_group(&provider).map_err(welcome_error)?;
+    // A bad link on any leaf, or a third person, refuses the welcome.
+    if leaf_roots(&group)
+        .and_then(|roots| roster(&roots, own, peer))
+        .is_err()
+    {
+        group.delete(provider.storage())?;
+        return Err(invalid());
+    }
+    Ok(gid.to_vec())
+}
+
+#[cfg(test)]
+mod tests;

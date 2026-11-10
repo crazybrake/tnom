@@ -2,8 +2,8 @@
 //! leave proposals; and records sealed to one member.
 
 use super::{
-    invalid, leaf_change, load, member_key, parse, pinned, welcome_error,
-    SUITE,
+    invalid, leaf_change, leaf_roots, load, member_key, parse, pinned,
+    welcome_error, SUITE,
 };
 use crate::{
     group::{
@@ -96,24 +96,8 @@ fn group_state(group: &MlsGroup) -> Result<GroupState> {
     Ok(state)
 }
 
-/// The root of each leaf of a group, by leaf key. A leaf with a bad
-/// device link is an error, so that its commit or welcome is refused.
-fn leaf_roots(group: &MlsGroup) -> Result<BTreeMap<MemberId, MemberId>> {
-    let gid = group.group_id().as_slice();
-    let mut roots = BTreeMap::new();
-    for member in group.members() {
-        let leaf =
-            group.public_group().leaf(member.index).ok_or_else(invalid)?;
-        let root = crate::group::device::root_of(leaf, gid)
-            .map_err(|_| invalid())?;
-        let key = member_key(&member.credential, &member.signature_key)?;
-        roots.insert(MemberId(key), root);
-    }
-    Ok(roots)
-}
-
 /// The group has a device: each leaf must list `im.device.v1`.
-fn devices_on(group: &MlsGroup) -> bool {
+pub(super) fn devices_on(group: &MlsGroup) -> bool {
     let wanted = ExtensionType::Unknown(device::DEVICE_EXTENSION_TYPE);
     group
         .public_group()

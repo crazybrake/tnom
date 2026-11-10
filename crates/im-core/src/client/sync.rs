@@ -525,7 +525,10 @@ fn receive(
         payload.data(),
     );
     let plaintext = match opened {
-        Ok(Some(plaintext)) => plaintext,
+        // A device shows its own texts from stage 3; until then the
+        // client drops a text of an own device.
+        Ok(Some((_, from))) if from == chat.own => return Ok(()),
+        Ok(Some((plaintext, _))) => plaintext,
         Ok(None) => return Ok(()),
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {

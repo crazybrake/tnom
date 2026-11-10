@@ -197,6 +197,13 @@ scenario C, the primary is stolen and maybe unlocked:
   and delete the chat.
 - when the server of the self group is down, sync stops and the chats keep
   working.
+- the self group is also the "saved messages" chat of the person. a `text`
+  record shows in that chat; the feed does not show the event records,
+  which have other kinds. each device keeps its own history in the vault,
+  so a new device sees only the records that the server still keeps.
+- the client makes the self group with one leaf, before a second device
+  exists, so the saved messages work from the first day. a new device
+  then joins the group that exists.
 
 ## 9. compatibility and migration
 

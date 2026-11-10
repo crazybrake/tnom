@@ -765,15 +765,25 @@ fn foreign_add(pair: &mut Pair, package: &KeyPackage) -> Result<Vec<u8>> {
 fn a_device_linked_to_the_peer_is_refused() -> Result<()> {
     let mut pair = pair()?;
     let (gid, a_key) = (pair.gid.clone(), pair.a_key.clone());
+    let b_key = pair.b_key.clone();
+    // A first device turns devices on, so that only the root check of
+    // the next add can refuse it.
+    let (_a2, commit) =
+        device_of(&mut pair.a, &a_key, &a_key, &b_key, &gid)?;
+    pair.b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
     let root = pair.a.transaction(|conn| Ok(signer_of(conn, &a_key)))?;
     let (_device, package) = device_package(Some(&root), &gid)?;
     let commit = foreign_add(&mut pair, &package)?;
     let before = epoch(&mut pair.a, &gid)?;
-    let b_key = pair.b_key.clone();
-    let opened = pair.a.transaction(|conn| {
-        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
-    });
-    assert!(opened.is_err());
+    let error = pair
+        .a
+        .transaction(|conn| {
+            open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+        })
+        .unwrap_err();
+    assert!(error.downcast_ref::<InvalidPacket>().is_some());
     assert_eq!(epoch(&mut pair.a, &gid)?, before);
     Ok(())
 }
@@ -786,10 +796,13 @@ fn a_third_person_is_refused() -> Result<()> {
     let commit = foreign_add(&mut pair, &package)?;
     let before = epoch(&mut pair.a, &gid)?;
     let (a_key, b_key) = (pair.a_key.clone(), pair.b_key.clone());
-    let opened = pair.a.transaction(|conn| {
-        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
-    });
-    assert!(opened.is_err());
+    let error = pair
+        .a
+        .transaction(|conn| {
+            open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+        })
+        .unwrap_err();
+    assert!(error.downcast_ref::<InvalidPacket>().is_some());
     assert_eq!(epoch(&mut pair.a, &gid)?, before);
     Ok(())
 }

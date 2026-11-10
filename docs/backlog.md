@@ -106,8 +106,18 @@ sessions of an account.
 
 - how the members of a group see that two leaves are one person.
 - how the verification code covers more devices.
-- how a new device gets the history, or if it gets none.
+- how a new device gets the history: an old device sends it, see the
+  spec, section 8.
 - the change to the protocol and the threat model.
+
+## documents for users
+
+the owner asked on 2026-11-10 for documents for users, for the site and
+for GitHub. they go into `docs/user/` as Markdown, so the text changes
+with the code in one commit; a site can come from the same files later.
+first: install, the first chat, the comparison of the verification code,
+"the key of the peer changed", groups and invitations. devices come after
+stage 2 of the devices spec, when the link flow exists.
 
 ## links and references
 

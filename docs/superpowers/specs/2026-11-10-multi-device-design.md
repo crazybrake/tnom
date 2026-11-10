@@ -247,6 +247,10 @@ recovery key, token rotation by a manager.
 5. GUI: devices screen, QR, SAS, recovery key, system lines.
 6. documents: `docs/protocol.md`, `docs/threat-model.md` (`m1` to `m10`),
 `docs/storage.md`, `docs/features.md`, `README.md`; close the backlog item.
+a check with separate program instances: a device profile next to alice
+in `tools/gui-stand` and a test with a real server in
+`crates/im-evidence/tests/`. a copy of a profile directory is not a new
+device: it has the same leaf key.
 
 ## testing
 

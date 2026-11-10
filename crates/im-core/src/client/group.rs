@@ -1279,6 +1279,9 @@ impl Client {
                 removed: &removes,
                 leaving: &[],
                 renamed: false,
+                devices: &[],
+                most_devices: 1,
+                leaves: 0,
             })
             .map_err(|_| GroupProblem::NotAllowed)?;
             let loses = current.roles.keys().any(|member| {

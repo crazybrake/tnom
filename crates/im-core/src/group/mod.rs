@@ -6,6 +6,7 @@ pub mod extension;
 pub mod identity;
 pub mod rules;
 
+pub use device::{DeviceChange, Roster};
 pub use extension::{
     valid_title, GroupKind, GroupState, InviteKind, InviteRecord, Rights,
     Role, EXTENSION_TYPE,

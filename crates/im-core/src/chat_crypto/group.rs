@@ -172,6 +172,9 @@ pub(crate) fn commit(
         removed: &plan.removes,
         leaving: &leaving,
         renamed,
+        devices: &[],
+        most_devices: 1,
+        leaves: 0,
     })
     .map_err(RuleBroken)?;
     let mut builder = group
@@ -412,6 +415,9 @@ pub(crate) fn open_group(
                 removed: &removed,
                 leaving: &leaving,
                 renamed,
+                devices: &[],
+                most_devices: 1,
+                leaves: 0,
             })
             .map_err(|_| invalid())?;
             group.merge_staged_commit(&provider, *staged)?;

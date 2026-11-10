@@ -2,6 +2,7 @@
 //! The check is pure: the same change gives the same result on each
 //! member, so members do not split on a decision.
 
+use super::device::{DeviceChange, MAX_DEVICES, MAX_LEAVES};
 use super::{
     valid_title, GroupKind, GroupState, InviteKind, InviteRecord,
     MemberId, Rights, Role,
@@ -24,6 +25,13 @@ pub struct Change<'a> {
     /// The committer changed the own name in its leaf. This needs no
     /// right.
     pub renamed: bool,
+    /// Changes of single leaves. `committer` is the root of the leaf
+    /// that made the commit.
+    pub devices: &'a [DeviceChange],
+    /// The most leaves of one root after the commit.
+    pub most_devices: usize,
+    /// The leaves of the group after the commit.
+    pub leaves: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +44,7 @@ pub enum RuleError {
     Fixed,
     Direct,
     Size,
+    Devices,
     /// A commit that changes nothing. It needs no right, so a member
     /// could use it to win each epoch before a manager.
     Empty,
@@ -91,11 +100,13 @@ pub fn check(change: &Change) -> Rule {
         !change.added.is_empty()
             || !change.removed.is_empty()
             || !change.leaving.is_empty()
+            || !change.devices.is_empty()
             || change.renamed
             || new != old,
         RuleError::Empty,
     )?;
     let rights = old.rights_of(change.committer);
+    devices(change, true)?;
     adds(change, rights)?;
     removals(change, rights)?;
     roster(change)?;
@@ -121,6 +132,7 @@ pub fn check(change: &Change) -> Rule {
 }
 
 fn direct(change: &Change) -> Rule {
+    devices(change, false)?;
     require(
         change.added.len() <= 1
             && change.removed.is_empty()
@@ -128,6 +140,26 @@ fn direct(change: &Change) -> Rule {
             && change.new == change.old,
         RuleError::Direct,
     )
+}
+
+/// A device change needs no right, but only the root of the leaf may
+/// make it. A person that leaves with all leaves is not one.
+fn devices(change: &Change, group: bool) -> Rule {
+    require(
+        change.most_devices <= MAX_DEVICES && change.leaves <= MAX_LEAVES,
+        RuleError::Devices,
+    )?;
+    for device in change.devices {
+        let own = device.root == *change.committer;
+        let allowed = if device.added {
+            // A direct chat: the crypto layer checks the root.
+            own && (!group || change.old.roles.contains_key(&device.root))
+        } else {
+            own || device.own_proposal
+        };
+        require(allowed, RuleError::Devices)?;
+    }
+    Ok(())
 }
 
 fn adds(change: &Change, rights: Rights) -> Rule {

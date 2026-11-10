@@ -1,3 +1,4 @@
+use im_core::group::device::DeviceChange;
 use im_core::group::{
     check, Change, GroupState, InviteKind, InviteRecord, MemberId, Rights,
     Role, RuleError,
@@ -60,6 +61,9 @@ struct Case {
     removed: Vec<MemberId>,
     leaving: Vec<MemberId>,
     renamed: bool,
+    devices: Vec<DeviceChange>,
+    most_devices: usize,
+    leaves: usize,
 }
 
 fn by(committer: u8) -> Case {
@@ -69,6 +73,9 @@ fn by(committer: u8) -> Case {
         removed: Vec::new(),
         leaving: Vec::new(),
         renamed: false,
+        devices: Vec::new(),
+        most_devices: 1,
+        leaves: 0,
     }
 }
 
@@ -93,6 +100,15 @@ impl Case {
         self
     }
 
+    fn device(mut self, root: u8, added: bool, own: bool) -> Self {
+        self.devices.push(DeviceChange {
+            root: member(root),
+            added,
+            own_proposal: own,
+        });
+        self
+    }
+
     fn run(
         &self,
         old: &GroupState,
@@ -106,6 +122,9 @@ impl Case {
             removed: &self.removed,
             leaving: &self.leaving,
             renamed: self.renamed,
+            devices: &self.devices,
+            most_devices: self.most_devices,
+            leaves: self.leaves,
         })
     }
 }
@@ -626,4 +645,69 @@ fn an_old_link_with_no_approval_flag_still_loads_and_needs_approval() {
         by(MEMBER).adds(NEW).run(&old, &new),
         Err(RuleError::Invitation)
     );
+}
+
+#[test]
+fn a_reader_adds_an_own_device() {
+    let old = group();
+    let case = by(READER).device(READER, true, false);
+    assert_eq!(case.run(&old, &old.clone()), Ok(()));
+}
+
+#[test]
+fn a_member_cannot_add_a_device_of_another() {
+    let old = group();
+    let case = by(MEMBER).device(READER, true, false);
+    assert_eq!(case.run(&old, &old.clone()), Err(RuleError::Devices));
+    let case = by(MEMBER).device(99, true, false);
+    assert_eq!(case.run(&old, &old.clone()), Err(RuleError::Devices));
+}
+
+#[test]
+fn nobody_removes_one_foreign_device() {
+    let old = group();
+    let case = by(OWNER).device(MEMBER, false, false);
+    assert_eq!(case.run(&old, &old.clone()), Err(RuleError::Devices));
+}
+
+#[test]
+fn a_device_may_propose_its_own_removal() {
+    let old = group();
+    let case = by(READER).device(MEMBER, false, true);
+    assert_eq!(case.run(&old, &old.clone()), Ok(()));
+}
+
+#[test]
+fn a_sixth_device_is_refused() {
+    let old = group();
+    let mut case = by(READER).device(READER, true, false);
+    case.most_devices = 6;
+    assert_eq!(case.run(&old, &old.clone()), Err(RuleError::Devices));
+}
+
+#[test]
+fn more_than_5000_leaves_are_refused() {
+    let old = group();
+    let mut case = by(READER).device(READER, true, false);
+    case.leaves = 5001;
+    assert_eq!(case.run(&old, &old.clone()), Err(RuleError::Devices));
+    case.leaves = 5000;
+    assert_eq!(case.run(&old, &old.clone()), Ok(()));
+}
+
+#[test]
+fn a_direct_chat_allows_own_devices() {
+    let old =
+        GroupState::direct(Fixed([1; 32]), Fixed([2; 32]), Fixed([3; 32]));
+    let case = by(OWNER).device(OWNER, true, false);
+    assert_eq!(case.run(&old, &old.clone()), Ok(()));
+    let case = by(OWNER).device(NEW, true, false);
+    assert_eq!(case.run(&old, &old.clone()), Err(RuleError::Devices));
+}
+
+#[test]
+fn a_device_change_is_not_empty() {
+    let old = group();
+    let case = by(MEMBER).device(MEMBER, true, false);
+    assert_eq!(case.run(&old, &old.clone()), Ok(()));
 }

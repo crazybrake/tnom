@@ -11,6 +11,7 @@ use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::signatures::Signer;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The private-range MLS leaf extension type of `im.device.v1`.
 pub const DEVICE_EXTENSION_TYPE: u16 = 0xF0A4;
@@ -112,6 +113,85 @@ pub fn root_of(leaf: &LeafNode, gid: &[u8]) -> Result<MemberId> {
     ensure!(link.root != own, "invalid device link");
     ensure!(verify_link(&link, gid, &own), "invalid device link");
     Ok(link.root)
+}
+
+/// One change of the leaves of a person, not of the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceChange {
+    pub root: MemberId,
+    pub added: bool,
+    /// The leaf proposed its own removal.
+    pub own_proposal: bool,
+}
+
+/// What a commit changes in the persons and in their leaves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Roster {
+    pub added: Vec<MemberId>,
+    pub removed: Vec<MemberId>,
+    pub leaving: Vec<MemberId>,
+    pub devices: Vec<DeviceChange>,
+    /// The most leaves of one root after the commit.
+    pub most_devices: usize,
+    /// The leaves of the group after the commit.
+    pub leaves: usize,
+}
+
+/// Sorts the leaf changes of a commit into person changes and device
+/// changes. The maps go from leaf to root. `proposed` holds the leaves
+/// that proposed their own removal.
+pub fn classify(
+    before: &BTreeMap<MemberId, MemberId>,
+    after: &BTreeMap<MemberId, MemberId>,
+    proposed: &BTreeSet<MemberId>,
+) -> Roster {
+    let roots_before: BTreeSet<&MemberId> = before.values().collect();
+    let mut kept: BTreeMap<&MemberId, usize> = BTreeMap::new();
+    for root in after.values() {
+        *kept.entry(root).or_default() += 1;
+    }
+    let mut roster = Roster {
+        most_devices: kept.values().copied().max().unwrap_or(0),
+        leaves: after.len(),
+        ..Roster::default()
+    };
+    for (leaf, root) in after {
+        if before.contains_key(leaf) {
+            continue;
+        }
+        if leaf == root && !roots_before.contains(root) {
+            roster.added.push(root.clone());
+        } else {
+            roster.devices.push(DeviceChange {
+                root: root.clone(),
+                added: true,
+                own_proposal: false,
+            });
+        }
+    }
+    for root in &roots_before {
+        if kept.contains_key(root) {
+            continue;
+        }
+        let own = before
+            .iter()
+            .filter(|(_, r)| r == root)
+            .all(|(leaf, _)| proposed.contains(leaf));
+        let list =
+            if own { &mut roster.leaving } else { &mut roster.removed };
+        list.push((*root).clone());
+    }
+    for (leaf, root) in before {
+        if after.contains_key(leaf) || !kept.contains_key(root) {
+            continue;
+        }
+        roster.devices.push(DeviceChange {
+            root: root.clone(),
+            added: false,
+            own_proposal: proposed.contains(leaf),
+        });
+    }
+    roster
 }
 
 #[cfg(test)]
@@ -237,5 +317,82 @@ mod tests {
                 "74936f44d2c6c3c8620b0811ca346356"
             )
         );
+    }
+
+    fn map(pairs: &[(u8, u8)]) -> BTreeMap<MemberId, MemberId> {
+        pairs.iter().map(|(l, r)| (id(*l), id(*r))).collect()
+    }
+
+    fn set(leaves: &[u8]) -> BTreeSet<MemberId> {
+        leaves.iter().map(|l| id(*l)).collect()
+    }
+
+    #[test]
+    fn a_new_root_is_a_new_person() {
+        let roster =
+            classify(&map(&[(1, 1)]), &map(&[(1, 1), (2, 2)]), &set(&[]));
+        assert_eq!(roster.added, vec![id(2)]);
+        assert!(roster.devices.is_empty());
+    }
+
+    #[test]
+    fn a_new_leaf_of_a_known_root_is_a_device() {
+        let roster =
+            classify(&map(&[(1, 1)]), &map(&[(1, 1), (3, 1)]), &set(&[]));
+        assert!(roster.added.is_empty());
+        assert_eq!(
+            roster.devices,
+            vec![DeviceChange {
+                root: id(1),
+                added: true,
+                own_proposal: false
+            }]
+        );
+    }
+
+    #[test]
+    fn all_leaves_gone_by_commit_is_a_removal() {
+        let roster = classify(
+            &map(&[(1, 1), (2, 2), (3, 2)]),
+            &map(&[(1, 1)]),
+            &set(&[]),
+        );
+        assert_eq!(roster.removed, vec![id(2)]);
+        assert!(roster.leaving.is_empty());
+        assert!(roster.devices.is_empty());
+    }
+
+    #[test]
+    fn all_leaves_gone_by_own_proposals_is_leaving() {
+        let roster = classify(
+            &map(&[(1, 1), (2, 2), (3, 2)]),
+            &map(&[(1, 1)]),
+            &set(&[2, 3]),
+        );
+        assert_eq!(roster.leaving, vec![id(2)]);
+        assert!(roster.removed.is_empty());
+        assert!(roster.devices.is_empty());
+    }
+
+    #[test]
+    fn one_of_two_leaves_gone_is_a_device_change() {
+        let roster =
+            classify(&map(&[(1, 1), (2, 1)]), &map(&[(1, 1)]), &set(&[2]));
+        assert!(roster.removed.is_empty());
+        assert_eq!(
+            roster.devices,
+            vec![DeviceChange {
+                root: id(1),
+                added: false,
+                own_proposal: true
+            }]
+        );
+    }
+
+    #[test]
+    fn counts_are_after_the_commit() {
+        let after = map(&[(1, 1), (2, 1), (3, 1), (4, 4)]);
+        let roster = classify(&map(&[(1, 1)]), &after, &set(&[]));
+        assert_eq!((roster.most_devices, roster.leaves), (3, 4));
     }
 }

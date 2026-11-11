@@ -3,7 +3,7 @@
 
 use super::{
     invalid, leaf_change, leaf_roots, load, member_key, parse, pinned,
-    welcome_error, SUITE,
+    sender_root, welcome_error, SUITE,
 };
 use crate::{
     group::{
@@ -400,13 +400,18 @@ pub(crate) fn open_group(
     ensure!(group.ciphersuite() == SUITE, "invalid group");
     let old = group_state(&group)?;
     let members: Vec<_> = group.members().collect();
-    let before = leaf_roots(&group)?;
     let message = parse(ciphertext)?
         .try_into_protocol_message()
         .map_err(|_| invalid())?;
     if message.group_id().as_slice() != gid {
         return Err(invalid());
     }
+    // Only a commit changes the tree, so only a commit needs all roots.
+    let before = if matches!(message.content_type(), ContentType::Commit) {
+        Some(leaf_roots(&group)?)
+    } else {
+        None
+    };
     if message.epoch().as_u64() > group.epoch().as_u64() {
         return Err(super::PendingEpoch.into());
     }
@@ -415,8 +420,7 @@ pub(crate) fn open_group(
         .map_err(process_error)?;
     let sender = pinned(&members, processed.sender())?;
     // A device sends as its root.
-    let from =
-        before.get(&member_id(sender)?).cloned().ok_or_else(invalid)?;
+    let from = sender_root(&group, sender)?;
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
             Ok(Opened::Text(message.into_bytes(), from))
@@ -434,6 +438,7 @@ pub(crate) fn open_group(
             Ok(Opened::Leaving(from))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
+            let before = before.ok_or_else(invalid)?;
             let mut after = before.clone();
             let mut proposed = BTreeSet::new();
             for queued in staged.queued_proposals() {

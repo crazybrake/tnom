@@ -939,3 +939,23 @@ fn an_old_key_package_is_refused_after_the_first_device() -> Result<()> {
     make_commit(&mut t.a, &gid, plan)?;
     Ok(())
 }
+
+#[test]
+fn a_text_checks_only_the_link_of_its_sender() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (mut a2, added) = device_of(&mut t.a, &gid)?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+    let mut packets = Vec::new();
+    for _ in 0..10 {
+        packets.push(text(&mut a2, &gid, b"hi")?);
+    }
+    let before = device::root_checks();
+    for packet in &packets {
+        let Opened::Text(..) = open(&mut t.b, &gid, packet)? else {
+            panic!("expected text");
+        };
+    }
+    assert_eq!(device::root_checks() - before, 10);
+    Ok(())
+}

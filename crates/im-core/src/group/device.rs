@@ -92,10 +92,24 @@ pub fn verify_link(
     key.verify_strict(&link_digest(gid, leaf), &signature).is_ok()
 }
 
+#[cfg(test)]
+thread_local! {
+    static ROOT_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// The count of `root_of` calls in this thread.
+#[cfg(test)]
+pub fn root_checks() -> usize {
+    ROOT_CHECKS.with(|count| count.get())
+}
+
 /// The root of a leaf: the leaf key when the leaf has no link, else the
 /// root of a valid link. A link that does not parse, has another
 /// version, binds the leaf to itself, or does not verify is an error.
 pub fn root_of(leaf: &LeafNode, gid: &[u8]) -> Result<MemberId> {
+    #[cfg(test)]
+    ROOT_CHECKS.with(|count| count.set(count.get() + 1));
     let key: [u8; 32] = leaf
         .signature_key()
         .as_slice()

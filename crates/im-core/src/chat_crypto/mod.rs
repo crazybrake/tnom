@@ -96,6 +96,19 @@ pub(super) fn leaf_roots(
     Ok(roots)
 }
 
+/// The root of one sender, from the link of its leaf. The tree of the
+/// current epoch was checked when it merged, so a record that is no
+/// commit needs no other leaf.
+pub(super) fn sender_root(
+    group: &MlsGroup,
+    sender: &Member,
+) -> Result<MemberId> {
+    let gid = group.group_id().as_slice();
+    let leaf =
+        group.public_group().leaf(sender.index).ok_or_else(invalid)?;
+    device::root_of(leaf, gid).map_err(|_| invalid())
+}
+
 /// A direct chat has exactly the persons `own` and `peer`, each with
 /// at most `MAX_DEVICES` leaves. The map goes from leaf to root.
 fn roster(
@@ -385,6 +398,11 @@ fn leaf_change(leaf: &LeafNode, expected: &Member) -> Result<()> {
     Ok(())
 }
 
+/// Whether a member is the leaf of a root itself, not a device.
+fn member_is(member: &Member, root: &Token) -> bool {
+    member.signature_key.as_slice() == root.0.as_slice()
+}
+
 fn leaf_id(leaf: &LeafNode) -> Result<MemberId> {
     Ok(MemberId(member_key(
         leaf.credential(),
@@ -406,21 +424,28 @@ pub(crate) fn open(
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
-    let before = leaf_roots(&group)?;
-    roster(&before, own, peer)?;
-    // MLS can put a later leaf in the slot of the creator leaf, so the
-    // creator is a person of the chat, not leaf 0.
-    let local = group.own_leaf_node().ok_or_else(invalid)?;
-    if (creator != own && creator != peer)
-        || before.get(&leaf_id(local)?).map(|root| &root.0) != Some(own)
-        || group.ciphersuite() != SUITE
-    {
-        return Err(invalid());
-    }
     let message = parse(ciphertext)?
         .try_into_protocol_message()
         .map_err(|_| invalid())?;
     if message.group_id().as_slice() != gid {
+        return Err(invalid());
+    }
+    // Only a commit changes the tree, so only a commit needs all roots.
+    let before = if matches!(message.content_type(), ContentType::Commit) {
+        let before = leaf_roots(&group)?;
+        roster(&before, own, peer)?;
+        // MLS can put a later leaf in the slot of the creator leaf, so
+        // the creator is a person of the chat, not leaf 0.
+        let local = group.own_leaf_node().ok_or_else(invalid)?;
+        if before.get(&leaf_id(local)?).map(|root| &root.0) != Some(own) {
+            return Err(invalid());
+        }
+        Some(before)
+    } else {
+        None
+    };
+    if (creator != own && creator != peer) || group.ciphersuite() != SUITE
+    {
         return Err(invalid());
     }
     if message.epoch().as_u64() > group.epoch().as_u64() {
@@ -435,17 +460,11 @@ pub(crate) fn open(
         })?;
     let sender = pinned(&members, processed.sender())?;
     // A device sends as its root.
-    let from = before
-        .get(&MemberId(member_key(
-            &sender.credential,
-            &sender.signature_key,
-        )?))
-        .cloned()
-        .ok_or_else(invalid)?;
+    let from = sender_root(&group, sender)?;
     // A new key on an own leaf is no change of the peer.
     let changed = |leaf: &LeafNode, member: &Member| {
         leaf_change(leaf, member).map_err(|error| {
-            if from.0 == *peer {
+            if from.0 == *peer && member_is(member, peer) {
                 error
             } else {
                 invalid()
@@ -463,8 +482,9 @@ pub(crate) fn open(
             let updates = staged.queued_proposals().all(|proposal| {
                 matches!(proposal.proposal(), Proposal::Update(_))
             });
+            let before = before.as_ref().ok_or_else(invalid)?;
             if from.0 != *creator || !updates {
-                device_commit(&group, &members, &before, sender, &staged)?;
+                device_commit(&group, &members, before, sender, &staged)?;
             }
             if let Some(leaf) = staged.update_path_leaf_node() {
                 changed(leaf, sender)?;

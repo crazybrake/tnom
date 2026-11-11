@@ -859,3 +859,63 @@ fn a_device_works_after_the_creator_leaf_goes() -> Result<()> {
     assert_eq!(from, MemberId(a_key));
     Ok(())
 }
+
+#[test]
+fn a_direct_text_checks_only_the_link_of_its_sender() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (mut a2, commit) =
+        device_of(&mut a, &a_key, &a_key, &b_key, &gid)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    let mut packets = Vec::new();
+    for _ in 0..10 {
+        packets.push(text(&mut a2.vault, &gid, &a2.key, b"hi")?);
+    }
+    let before = device::root_checks();
+    for packet in &packets {
+        b.transaction(|conn| {
+            open(conn, &gid, &b_key, &a_key, &a_key, packet)
+        })?
+        .expect("text");
+    }
+    assert_eq!(device::root_checks() - before, 10);
+    Ok(())
+}
+
+#[test]
+fn a_new_key_on_a_device_leaf_of_the_peer_is_refused() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (mut a2, commit) =
+        device_of(&mut a, &a_key, &a_key, &b_key, &gid)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    let (packet, _) = update(&mut a2.vault, &gid, true)?;
+    let error = b
+        .transaction(|conn| {
+            open(conn, &gid, &b_key, &a_key, &a_key, &packet)
+        })
+        .unwrap_err();
+    assert!(error.downcast_ref::<KeyChange>().is_none());
+    assert!(error.downcast_ref::<InvalidPacket>().is_some());
+    Ok(())
+}
+
+#[test]
+fn a_new_key_on_the_root_leaf_of_the_peer_is_a_key_change() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (_a2, commit) = device_of(&mut a, &a_key, &a_key, &b_key, &gid)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    let (packet, key) = update(&mut a, &gid, true)?;
+    let error = b
+        .transaction(|conn| {
+            open(conn, &gid, &b_key, &a_key, &a_key, &packet)
+        })
+        .unwrap_err();
+    let change = error.downcast_ref::<KeyChange>().expect("key change");
+    assert_eq!(Some(&change.candidate), key.as_ref());
+    Ok(())
+}

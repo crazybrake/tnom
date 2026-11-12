@@ -220,7 +220,7 @@ by another name, set `--public-endpoint HOST:PORT` (env
 
 restart with no options. the server keeps the enrollment secret in its
 encrypted profile: `imd --show-enrollment` shows it again on the
-terminal, and `--setup` on an existing profile shows it and keeps it.
+terminal (it works while the server runs), and `--setup` on an existing profile shows it and keeps it.
 only `imd --rotate-enrollment` makes a new secret, for example after a
 leak. existing chats go on, but each client must then run `/enroll` with
 the new secret before it can create a chat. the pin is the SHA-256 hash

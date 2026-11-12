@@ -7,9 +7,10 @@ use im_cli::{
 use im_core::brand;
 use im_core::client::ConnectionInfo;
 use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
+use im_core::profile_lock::ProfileBusy;
 use im_core::server_code::ServerCode;
 use im_core::vault::{
-    harden_process, random_bytes, record_get, record_put, Vault,
+    harden_process, random_bytes, record_put, Vault, WrongPassword,
 };
 use im_server::QueueService;
 use im_wire::{read_frame, write_frame, Fixed, Request, Token};
@@ -142,7 +143,7 @@ fn reserve_connection(
 const ENROLLMENT_SECRET: &str = "server-enrollment-secret";
 
 fn stored_enrollment(vault: &mut Vault) -> Result<Option<Token>> {
-    vault.transaction(|conn| record_get(conn, ENROLLMENT_SECRET))
+    vault.get(ENROLLMENT_SECRET)
 }
 
 const MAX_ENDPOINT: usize = 1024;
@@ -479,7 +480,9 @@ fn run() -> Exit {
         Err(Exit::Interrupted) => return Exit::Interrupted,
         Err(exit) => return fail(exit, "The password could not be read"),
     };
-    let vault = if exists {
+    let vault = if exists && (cli.show_enrollment || cli.print_pin) {
+        Vault::open_read_only(&profile, secret.as_bytes())
+    } else if exists {
         Vault::open(&profile, secret.as_bytes())
     } else if ensure_parent(&profile).is_err() {
         return fail(
@@ -490,8 +493,20 @@ fn run() -> Exit {
         Vault::create(&profile, secret.as_bytes())
     };
     drop(secret);
-    let Ok(mut vault) = vault else {
-        return fail(Exit::NoPermission, "The profile could not open");
+    let mut vault = match vault {
+        Ok(vault) => vault,
+        Err(error) if error.is::<ProfileBusy>() => {
+            return fail(
+                Exit::NoPermission,
+                "The profile is in use by another program",
+            );
+        }
+        Err(error) if error.is::<WrongPassword>() => {
+            return fail(Exit::NoPermission, "The password is wrong");
+        }
+        Err(_) => {
+            return fail(Exit::NoPermission, "The profile could not open");
+        }
     };
     let creates = cli.setup || cli.rotate_enrollment;
     let mut tls = match tls_record(&mut vault, creates) {

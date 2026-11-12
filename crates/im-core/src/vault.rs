@@ -23,7 +23,7 @@ const MAGIC: &[u8; 8] = b"IMKEY001";
 pub struct Vault {
     connection: Connection,
     path: PathBuf,
-    _lock: ProfileLock,
+    _lock: Option<ProfileLock>,
 }
 
 fn private_file(path: &Path) -> Result<File> {
@@ -68,6 +68,27 @@ fn keyed_connection(path: &Path, key: &[u8; 32]) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags)?;
     apply_key(&conn, key)?;
     configure_connection(conn)
+}
+
+fn read_only_connection(
+    path: &Path,
+    key: &[u8; 32],
+) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let conn = Connection::open_with_flags(path, flags)?;
+    apply_key(&conn, key)?;
+    let version: String =
+        conn.pragma_query_value(None, "cipher_version", |row| row.get(0))?;
+    ensure!(!version.is_empty(), "SQLCipher is required");
+    conn.execute_batch(
+        "PRAGMA cipher_memory_security=ON;
+         PRAGMA temp_store=MEMORY;
+         PRAGMA trusted_schema=OFF;",
+    )?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    Ok(conn)
 }
 
 fn apply_key(conn: &Connection, key: &[u8; 32]) -> Result<()> {
@@ -198,6 +219,20 @@ impl Vault {
     }
 
     pub fn open(path: &Path, password: &[u8]) -> Result<Self> {
+        Self::open_with(path, password, false)
+    }
+
+    /// Opens a profile for reading only. It takes no profile lock, so
+    /// it works while another client has the profile open. Writes fail.
+    pub fn open_read_only(path: &Path, password: &[u8]) -> Result<Self> {
+        Self::open_with(path, password, true)
+    }
+
+    fn open_with(
+        path: &Path,
+        password: &[u8],
+        read_only: bool,
+    ) -> Result<Self> {
         let meta = fs::symlink_metadata(path)?;
         ensure!(meta.is_dir(), "unsafe profile path");
         ensure!(
@@ -205,14 +240,22 @@ impl Vault {
             "unsafe profile mode"
         );
         let path = fs::canonicalize(path)?;
-        let lock = ProfileLock::acquire(&path)?;
+        let lock = if read_only {
+            None
+        } else {
+            Some(ProfileLock::acquire(&path)?)
+        };
         let key = unwrap_key(&path, password)?;
         let db = path.join("vault.db");
         let meta = fs::symlink_metadata(&db)?;
         ensure!(meta.is_file(), "unsafe database path");
         ensure!(meta.permissions().mode() & 0o077 == 0, "unsafe DB mode");
         let key: &[u8; 32] = key.as_slice().try_into()?;
-        let connection = keyed_connection(&db, key)?;
+        let connection = if read_only {
+            read_only_connection(&db, key)?
+        } else {
+            keyed_connection(&db, key)?
+        };
         Ok(Self { connection, path: path.to_path_buf(), _lock: lock })
     }
 
@@ -310,6 +353,57 @@ mod tests {
                 KEY_IN_SQL.store(true, Ordering::SeqCst);
             }
         }
+    }
+
+    const PASSWORD: &[u8] = b"synthetic test password";
+
+    #[test]
+    fn read_only_open_works_while_the_profile_is_locked() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        let mut writer = Vault::create(&path, PASSWORD)?;
+        writer.transaction(|c| record_put(c, "k", &"v".to_owned()))?;
+        assert!(Vault::open(&path, PASSWORD).is_err());
+        let reader = Vault::open_read_only(&path, PASSWORD)?;
+        assert_eq!(reader.get::<String>("k")?.as_deref(), Some("v"));
+        writer.transaction(|c| record_put(c, "k", &"w".to_owned()))?;
+        assert_eq!(reader.get::<String>("k")?.as_deref(), Some("w"));
+        Ok(())
+    }
+
+    #[test]
+    fn read_only_open_works_on_a_closed_profile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        let mut v = Vault::create(&path, PASSWORD)?;
+        v.transaction(|c| record_put(c, "k", &"v".to_owned()))?;
+        drop(v);
+        let reader = Vault::open_read_only(&path, PASSWORD)?;
+        assert_eq!(reader.get::<String>("k")?.as_deref(), Some("v"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_only_vault_refuses_writes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        drop(Vault::create(&path, PASSWORD)?);
+        let mut reader = Vault::open_read_only(&path, PASSWORD)?;
+        let put =
+            reader.transaction(|c| record_put(c, "k", &"v".to_owned()));
+        assert!(put.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_only_open_with_a_bad_password_is_wrong_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        drop(Vault::create(&path, PASSWORD).unwrap());
+        let error = Vault::open_read_only(&path, b"another test password")
+            .err()
+            .unwrap();
+        assert!(error.is::<WrongPassword>());
     }
 
     #[test]

@@ -264,6 +264,35 @@ mod operator {
     }
 
     #[test]
+    fn print_pin_works_while_the_server_runs() {
+        let (root, profile, pin) = prepared();
+        let log = root.path().join("log");
+        let server = running(&log, root.path(), &profile);
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--print-pin");
+        let output = finish(command);
+        signal(&server, libc::SIGTERM);
+        server.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.trim(), pin);
+    }
+
+    #[test]
+    fn a_held_profile_gives_its_own_error_text() {
+        let (root, profile, _) = prepared();
+        let log = root.path().join("log");
+        let server = running(&log, root.path(), &profile);
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        let output = finish(command);
+        signal(&server, libc::SIGTERM);
+        server.wait_with_output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("in use by another program"), "{text}");
+    }
+
+    #[test]
     fn wrong_password_exits_77() {
         let (root, profile, _) = prepared();
         let mut command = imd(root.path());
@@ -273,6 +302,8 @@ mod operator {
         child.stdin.take().unwrap().write_all(wrong).unwrap();
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(77));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("password is wrong"), "{text}");
     }
 
     #[test]

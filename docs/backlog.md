@@ -192,6 +192,38 @@ for the stage of device removal.
   with no link.
 - `LinkJoin.join_box` is required under `deny_unknown_fields`: fine
   while stage 2 is unshipped.
+- the tolerant reader of `own.offer` and `own.joining` drops any
+  value that does not parse, not only the old shape
+  (`state.rs:93-101`); no round-trip test of a current `LinkJoin`.
+  the reply HPKE uses ChaCha20-Poly1305, the MLS suite uses AES-128-GCM
+  (documented). `reply_key` is not checked when the request comes.
+- `link_device`: a join box stays if `create_log` fails after it; the
+  reply logs of expired or rejected offers are never closed. a failed
+  `initialize_from_link` leaves one unused identity leaf. no notice
+  "this device is not linked" after the wait ends, only on an action.
+- a transfer that starts has an empty `late` list, so a group shows
+  its title until the first step; the "and N more" text is untested.
+- `imd`: a read-only open of a profile that needs WAL recovery after a
+  crash fails with the general text; start the server once to recover.
+- the first device is named "device 1"; there is no rename of a device.
+- the GUI `build.rs` repeats the commit logic of `im-cli`.
+
+## remove this device and sign out
+
+the owner asked on 2026-11-12 for an action "remove this device" (sign
+out of this device). before the profile data goes, the device removes
+its leaf from the self group and from each chat, so no dead leaf stays
+and the slot of 5 devices is free. a primary hands the primary role to
+another device first, or the action warns that no device can link a new
+one. today a deleted profile leaves its leaves in all chats, and a
+deleted primary leaves the other devices with no primary. it belongs to
+stage 4 (removal and recovery) of the devices spec.
+
+## product name
+
+the owner picks the product name later. all names come from
+`crates/im-core/src/brand.rs`; the GUI process name in the menu bar is
+still "im-gui" and must come from `DISPLAY_NAME`.
 
 ## documents for users
 

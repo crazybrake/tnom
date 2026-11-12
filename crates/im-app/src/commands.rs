@@ -128,6 +128,13 @@ pub const REGISTRY: &[CommandSpec] = &[
         "enter a new enrollment secret of the service",
         Availability::Always,
     ),
+    spec("devices", "", "show your devices", Availability::Always),
+    spec(
+        "device",
+        "link | join CODE NAME | confirm | reject",
+        "link another device",
+        Availability::Always,
+    ),
     spec("debug", "", "show debug data", Availability::WithDebug),
     spec("quit", "", "quit", Availability::Always),
 ];
@@ -214,7 +221,52 @@ pub fn secret_kind(input: &str) -> Option<SecretKind> {
 }
 
 pub fn is_secret_text(input: &str) -> bool {
-    secret_kind(input).is_some()
+    secret_kind(input).is_some() || device_join_rest(input).is_some()
+}
+
+const DEVICE_JOIN: &str = "/device";
+
+// The text after `/device join`, which holds a link code.
+fn device_join_rest(input: &str) -> Option<&str> {
+    let text = without_frame(input);
+    let name = text.get(..DEVICE_JOIN.len())?;
+    let rest = &text[DEVICE_JOIN.len()..];
+    if !name.eq_ignore_ascii_case(DEVICE_JOIN)
+        || !rest.starts_with(char::is_whitespace)
+    {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let word = rest.split_whitespace().next()?;
+    let tail = &rest[word.len()..];
+    (word.eq_ignore_ascii_case("join")
+        && (tail.is_empty() || tail.starts_with(char::is_whitespace)))
+    .then_some(tail)
+}
+
+// `/device` words: the code is the first word, the name is the rest.
+fn device_action(rest: &str) -> Option<Action> {
+    let trimmed = rest.trim();
+    match trimmed {
+        "link" => return Some(Action::StartLink),
+        "confirm" => return Some(Action::ConfirmLink(true)),
+        "reject" => return Some(Action::ConfirmLink(false)),
+        _ => {}
+    }
+    let tail = trimmed.strip_prefix("join")?;
+    if !tail.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let tail = tail.trim_start();
+    let word = tail.split_whitespace().next()?;
+    let name = tail[word.len()..].trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(Action::JoinDevice {
+        code: code_from(word),
+        name: name.to_owned(),
+    })
 }
 
 // A code copied from a panel can hold line breaks and box characters.
@@ -366,6 +418,11 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("status", true) => Action::Status,
         // The secret is typed in a hidden field, never on the command line.
         ("enroll", true) => Action::ShowEnroll,
+        ("devices", true) => Action::ShowDevices,
+        ("device", _) => match device_action(rest) {
+            Some(action) => action,
+            None => return Parsed::Usage(spec),
+        },
         ("debug", true) => Action::Debug,
         ("quit", true) => Action::Quit,
         _ => return Parsed::Usage(spec),

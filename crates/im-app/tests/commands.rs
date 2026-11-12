@@ -121,12 +121,13 @@ fn extra_arguments_are_a_usage_error() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 28);
+    assert_eq!(REGISTRY.len(), 30);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
             "role" => "x admin",
             "rights" => "+send",
+            "device" => "link",
             _ if spec.args.starts_with('[') || spec.args.is_empty() => "",
             _ => "x",
         };
@@ -150,7 +151,7 @@ fn suggestions_match_prefix_and_availability() {
     assert!(!names("/", false, false).contains(&"verify"));
     assert!(names("/", true, false).contains(&"verify"));
     assert!(!names("/de", true, false).contains(&"debug"));
-    assert_eq!(names("/de", true, true), ["debug"]);
+    assert_eq!(names("/de", true, true), ["devices", "device", "debug"]);
     assert!(names("hello", true, true).is_empty());
     assert!(names("/rename bob", true, true).is_empty());
     assert!(names("/help\nx", true, true).is_empty());
@@ -457,4 +458,30 @@ fn only_an_approver_sees_approve_and_reject() {
     assert!(!member.contains(&"reject"));
     let owner = in_group("/", Rights::ALL);
     assert!(owner.contains(&"approve"));
+}
+
+#[test]
+fn device_join_parses_the_code_and_the_name() {
+    let Action::JoinDevice { code, name } =
+        run("/device join im2:abc my phone")
+    else {
+        panic!("expected a device join");
+    };
+    assert_eq!(code.as_str(), "im2:abc");
+    assert_eq!(name, "my phone");
+    assert!(matches!(run("/devices"), Action::ShowDevices));
+    assert!(matches!(run("/device link"), Action::StartLink));
+    assert!(matches!(run("/device confirm"), Action::ConfirmLink(true)));
+    assert!(matches!(run("/device reject"), Action::ConfirmLink(false)));
+    assert!(usage("/device join im2:abc"));
+    assert!(usage("/device"));
+    assert!(usage("/device link secret-in-plain-text"));
+}
+
+#[test]
+fn device_join_line_is_secret() {
+    assert!(is_secret_text("/device join im2:abc phone"));
+    assert!(is_secret_text("  /DEVICE join"));
+    assert!(!is_secret_text("/device link"));
+    assert!(!is_secret_text("/devices"));
 }

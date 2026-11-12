@@ -51,6 +51,9 @@ pub enum Panel {
     Invites,
     /// A hidden input for a new enrollment secret.
     Enroll,
+    Devices,
+    /// A hidden input for the profile password of a device link.
+    LinkPassword,
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
@@ -612,6 +615,11 @@ impl AppState {
                 self.action_pending = false;
             }
             // a code of a known group opens its chat; nothing is sent.
+            Event::LinkCode(_, snapshot) | Event::LinkSas(_, snapshot) => {
+                self.adopt(snapshot);
+                self.cur_mut().panel = Panel::Devices;
+                self.action_pending = false;
+            }
             Event::Imported(chat, snapshot) => {
                 self.adopt(snapshot);
                 let found = self
@@ -1047,6 +1055,21 @@ impl AppState {
                 return vec![Command::DeleteMessage(chat, id)];
             }
             Action::ShowEnroll => self.cur_mut().panel = Panel::Enroll,
+            Action::ShowDevices => self.cur_mut().panel = Panel::Devices,
+            Action::StartLink => self.cur_mut().panel = Panel::LinkPassword,
+            Action::LinkPassword(password) => {
+                self.cur_mut().panel = Panel::Devices;
+                self.action_pending = true;
+                return vec![Command::LinkDevice(password)];
+            }
+            Action::JoinDevice { code, name } => {
+                self.action_pending = true;
+                return vec![Command::JoinDevice(code, name)];
+            }
+            Action::ConfirmLink(accept) => {
+                self.action_pending = true;
+                return vec![Command::ConfirmLink(accept)];
+            }
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {
                     self.fail("This server code is for another server");

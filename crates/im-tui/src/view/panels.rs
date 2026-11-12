@@ -445,6 +445,8 @@ pub(super) fn draw(
         Panel::Debug => draw_debug(frame, area, state, style),
         // The form view draws the hidden input of `/enroll`.
         Panel::Enroll => {}
+        // Task 12 draws the devices panel and the password input.
+        Panel::Devices | Panel::LinkPassword => {}
         Panel::Members | Panel::Requests | Panel::Invites => {
             draw_group_panel(frame, area, state, style);
         }

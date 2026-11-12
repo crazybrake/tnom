@@ -1023,3 +1023,45 @@ fn only_a_new_snapshot_changes_the_generation() {
     state.apply(Event::Synced(12));
     assert_eq!(state.generation(), ready);
 }
+
+#[test]
+fn device_link_asks_for_the_password() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(state.dispatch(Action::StartLink).is_empty());
+    assert!(matches!(state.view().panel, Panel::LinkPassword));
+    let commands = state
+        .dispatch(Action::LinkPassword(Zeroizing::new("pw".to_owned())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::LinkDevice(password)] if password.as_str() == "pw"
+    ));
+    assert!(matches!(state.view().panel, Panel::Devices));
+    state.dispatch(Action::ShowDevices);
+    assert!(matches!(state.view().panel, Panel::Devices));
+}
+
+#[test]
+fn device_confirm_sends_confirm_link() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::ConfirmLink(true));
+    assert!(matches!(commands.as_slice(), [Command::ConfirmLink(true)]));
+}
+
+#[test]
+fn device_join_and_link_events_open_the_devices_panel() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::JoinDevice {
+        code: Zeroizing::new("im2:abc".to_owned()),
+        name: "phone".into(),
+    });
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::JoinDevice(code, name)]
+            if code.as_str() == "im2:abc" && name == "phone"
+    ));
+    let snapshot = state.snapshot.clone();
+    state.apply(Event::LinkSas("fox-cat".into(), snapshot.clone()));
+    assert!(matches!(state.view().panel, Panel::Devices));
+    state.apply(Event::LinkCode(Zeroizing::new("c".into()), snapshot));
+    assert!(matches!(state.view().panel, Panel::Devices));
+}

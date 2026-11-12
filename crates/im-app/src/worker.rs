@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use im_core::{
     client::{
-        ChatId, Client, ConnectionInfo, GroupProblem, InviteOptions,
+        ChatId, Client, ConnectionInfo, DeviceProblem, GroupProblem, InviteOptions,
         JoinProblem, Problem, Snapshot,
     },
     group::{MemberId, Rights, Role},
@@ -56,6 +56,9 @@ pub enum Command {
     Alias(ChatId, MemberId, Option<String>),
     Title(ChatId, String),
     DeleteMessage(ChatId, String),
+    LinkDevice(Zeroizing<String>),
+    JoinDevice(Zeroizing<String>, String),
+    ConfirmLink(bool),
 }
 
 pub enum Event {
@@ -63,6 +66,10 @@ pub enum Event {
     Ready(Snapshot),
     Update(Snapshot, bool),
     Invitation(Zeroizing<String>, Snapshot),
+    /// The code of a device link; it is also in the snapshot.
+    LinkCode(Zeroizing<String>, Snapshot),
+    /// The check words of a device link.
+    LinkSas(String, Snapshot),
     Imported(ChatId, Snapshot),
     Sent(ChatId, Zeroizing<String>, Snapshot),
     Verified(Snapshot),
@@ -330,6 +337,25 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_enrollment(token)?;
             Event::Changed("Enrollment secret updated", client.snapshot()?)
         }
+        Command::LinkDevice(password) => {
+            let text = Zeroizing::new(
+                client.link_device(password.as_bytes())?,
+            );
+            Event::LinkCode(text, client.snapshot()?)
+        }
+        Command::JoinDevice(code, name) => {
+            let sas = client.join_device(&code, &name)?;
+            Event::LinkSas(sas, client.snapshot()?)
+        }
+        Command::ConfirmLink(accept) => {
+            client.confirm_link(accept)?;
+            let text = if accept {
+                "Device link confirmed"
+            } else {
+                "Device link rejected"
+            };
+            Event::Changed(text, client.snapshot()?)
+        }
         Command::Quit => return Ok(Some(Event::Stopped)),
         Command::Unlock { .. } | Command::Setup(_) => {
             return Err(anyhow!("already open"));
@@ -338,7 +364,23 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     Ok(Some(event))
 }
 
+/// The reason of a failed device link, as a short text.
+fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
+    Some(match error.downcast_ref::<DeviceProblem>()? {
+        DeviceProblem::WrongPassword => "Wrong password",
+        DeviceProblem::Limit => "You have 5 devices",
+        DeviceProblem::NotEmpty => "Use a new profile for a new device",
+        DeviceProblem::Used => "This code was used",
+        DeviceProblem::Expired => "This code expired",
+        DeviceProblem::OtherService => "This code is for another server",
+        DeviceProblem::Busy => DeviceProblem::Busy.description(),
+    })
+}
+
 fn action_failure_message(error: &anyhow::Error) -> &'static str {
+    if let Some(text) = device_failure_message(error) {
+        return text;
+    }
     if let Some(problem) = error.downcast_ref::<JoinProblem>() {
         return problem.description();
     }
@@ -650,6 +692,15 @@ mod tests {
             action_failure_message(&error),
             "This invitation was already used"
         );
+    }
+
+    #[test]
+    fn a_wrong_link_password_shows_its_reason() {
+        let error = anyhow::Error::from(DeviceProblem::WrongPassword);
+        assert_eq!(device_failure_message(&error), Some("Wrong password"));
+        assert_eq!(action_failure_message(&error), "Wrong password");
+        let limit = anyhow::Error::from(DeviceProblem::Limit);
+        assert_eq!(action_failure_message(&limit), "You have 5 devices");
     }
 
     #[test]

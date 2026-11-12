@@ -79,4 +79,15 @@ pub enum Action {
     Enroll(Token),
     /// A server code in `/enroll`: it enrolls only on its own server.
     EnrollCode(ServerCode),
+    ShowDevices,
+    /// Opens a hidden input for the profile password of a link.
+    StartLink,
+    LinkPassword(Zeroizing<String>),
+    /// The code is a secret; the name is for the new device.
+    JoinDevice {
+        code: Zeroizing<String>,
+        name: String,
+    },
+    /// Accepts (true) or rejects (false) the device link.
+    ConfirmLink(bool),
 }

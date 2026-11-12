@@ -485,3 +485,33 @@ fn device_join_line_is_secret() {
     assert!(!is_secret_text("/device link"));
     assert!(!is_secret_text("/devices"));
 }
+
+const LINK: &str = "im:SU1MTkswAAAA";
+
+#[test]
+fn multi_line_device_join_is_never_text() {
+    let parsed = parse("/device join im:x phone\n");
+    assert!(!matches!(parsed, Parsed::Text(_)));
+    let Parsed::Run(Action::JoinDevice { code, name }) =
+        parse("/device join im:abcd  phone\n")
+    else {
+        panic!("expected a join");
+    };
+    assert_eq!(code.as_str(), "im:abcd");
+    assert_eq!(name, "phone");
+}
+
+#[test]
+fn a_bare_link_code_is_a_secret_and_never_text() {
+    for input in [LINK, "│ im:SU1MTkswAA │"] {
+        assert!(is_secret_text(input), "{input}");
+        assert_eq!(secret_kind(input), Some(SecretKind::LinkCode));
+        assert!(matches!(parse(input), Parsed::Refused(_)));
+    }
+    assert!(matches!(
+        parse(&format!("title\n{LINK}\n")),
+        Parsed::Refused(_)
+    ));
+    assert_eq!(secret_kind("im:abc"), None);
+    assert!(matches!(parse("im:abc"), Parsed::Text(_)));
+}

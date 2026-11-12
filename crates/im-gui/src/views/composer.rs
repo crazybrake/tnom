@@ -221,7 +221,7 @@ impl ComposerView {
                 cx.emit(InvitationPasted);
                 true
             }
-            PasteResult::ServerCode => true,
+            PasteResult::ServerCode | PasteResult::LinkCode => true,
         };
         cx.notify();
         consumed

@@ -1,6 +1,8 @@
 //! The composer text, its history, and the secret checks.
 use im_app::action::Action;
-use im_app::commands::{invitation_code, secret_kind, SecretKind};
+use im_app::commands::{
+    invitation_code, secret_kind, SecretKind, LINK_CODE_REFUSED,
+};
 use im_app::history::InputHistory;
 use zeroize::Zeroizing;
 
@@ -14,6 +16,7 @@ pub enum PasteResult {
     Inserted,
     Invitation(Zeroizing<String>),
     ServerCode,
+    LinkCode,
 }
 
 /// The text of one chat. The view copies the field text into `text`
@@ -34,6 +37,10 @@ impl Composer {
             Some(SecretKind::ServerCode) => {
                 self.refused = Some(SERVER_CODE_REFUSED);
                 PasteResult::ServerCode
+            }
+            Some(SecretKind::LinkCode) => {
+                self.refused = Some(LINK_CODE_REFUSED);
+                PasteResult::LinkCode
             }
             Some(SecretKind::Invitation) => {
                 self.refused = None;
@@ -57,6 +64,10 @@ impl Composer {
         match secret_kind(&self.text) {
             Some(SecretKind::ServerCode) => {
                 self.refused = Some(SERVER_CODE_REFUSED);
+                return None;
+            }
+            Some(SecretKind::LinkCode) => {
+                self.refused = Some(LINK_CODE_REFUSED);
                 return None;
             }
             Some(SecretKind::Invitation) => {
@@ -150,6 +161,24 @@ mod tests {
         assert_eq!(composer.paste(code), PasteResult::ServerCode);
         assert_eq!(composer.text.as_str(), "note ");
         assert_eq!(composer.refused, Some(SERVER_CODE_REFUSED));
+    }
+
+    #[test]
+    fn a_pasted_link_code_is_refused() {
+        let mut composer = with("note ");
+        let code = "im:SU1MTkswAAAA";
+        assert_eq!(composer.paste(code), PasteResult::LinkCode);
+        assert_eq!(composer.text.as_str(), "note ");
+        assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
+    }
+
+    #[test]
+    fn a_typed_link_code_is_not_sent_or_kept() {
+        let mut composer = with("im:SU1MTkswAAAA");
+        assert!(composer.enter().is_none());
+        assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
+        composer.text = Zeroizing::new(String::new());
+        assert!(!composer.up());
     }
 
     #[test]

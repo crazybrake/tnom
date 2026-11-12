@@ -1,4 +1,5 @@
 use crate::action::Action;
+use im_core::group::link_code::is_link_code;
 use im_core::group::{Rights, Role};
 use im_core::server_code::{is_server_code, SERVER_CODE_PREFIX};
 use zeroize::Zeroizing;
@@ -203,11 +204,20 @@ const SERVER_CODE_REFUSED: &str =
 pub enum SecretKind {
     Invitation,
     ServerCode,
+    LinkCode,
 }
 
-/// The kind of secret in a text that holds an invitation code or a
-/// server code, on any number of lines. Such text is never stored as a
-/// draft and never sent as a message.
+/// The reason to refuse a bare device link code.
+pub const LINK_CODE_REFUSED: &str =
+    "This is a device link code. Use it on your new device.";
+
+fn has_link_line(input: &str) -> bool {
+    input.lines().any(|line| is_link_code(without_frame(line).trim()))
+}
+
+/// The kind of secret in a text that holds an invitation code, a
+/// server code, or a link code, on any number of lines. Such text is
+/// never stored as a draft and never sent as a message.
 pub fn secret_kind(input: &str) -> Option<SecretKind> {
     if is_server_code(input) || has_code_line(input, SERVER_CODE_PREFIX) {
         Some(SecretKind::ServerCode)
@@ -215,6 +225,8 @@ pub fn secret_kind(input: &str) -> Option<SecretKind> {
         || has_code_line(input, CODE_PREFIX)
     {
         Some(SecretKind::Invitation)
+    } else if has_link_line(input) {
+        Some(SecretKind::LinkCode)
     } else {
         None
     }
@@ -267,6 +279,18 @@ fn device_action(rest: &str) -> Option<Action> {
         code: code_from(word),
         name: name.to_owned(),
     })
+}
+
+// A pasted `/device join` line can end with line breaks.
+fn parse_device_join(rest: &str) -> Parsed {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    match device_action(&format!("join {}", words.join(" "))) {
+        Some(action) => Parsed::Run(action),
+        None => match find("device") {
+            Some(spec) => Parsed::Usage(spec),
+            None => Parsed::Empty,
+        },
+    }
 }
 
 // A code copied from a panel can hold line breaks and box characters.
@@ -446,6 +470,12 @@ pub fn parse(input: &str) -> Parsed {
     }
     if has_code_line(input, CODE_PREFIX) {
         return parse_join("");
+    }
+    if let Some(rest) = device_join_rest(input) {
+        return parse_device_join(rest);
+    }
+    if secret_kind(input) == Some(SecretKind::LinkCode) {
+        return Parsed::Refused(LINK_CODE_REFUSED);
     }
     if let Some(text) = input.strip_prefix("//") {
         return Parsed::Text(Zeroizing::new(format!("/{text}")));

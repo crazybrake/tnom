@@ -1056,7 +1056,9 @@ impl AppState {
             }
             Action::ShowEnroll => self.cur_mut().panel = Panel::Enroll,
             Action::ShowDevices => self.cur_mut().panel = Panel::Devices,
-            Action::StartLink => self.cur_mut().panel = Panel::LinkPassword,
+            Action::StartLink => {
+                self.cur_mut().panel = Panel::LinkPassword
+            }
             Action::LinkPassword(password) => {
                 self.cur_mut().panel = Panel::Devices;
                 self.action_pending = true;

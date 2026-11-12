@@ -1,8 +1,8 @@
 use anyhow::{anyhow, Result};
 use im_core::{
     client::{
-        ChatId, Client, ConnectionInfo, DeviceProblem, GroupProblem, InviteOptions,
-        JoinProblem, Problem, Snapshot,
+        ChatId, Client, ConnectionInfo, DeviceProblem, GroupProblem,
+        InviteOptions, JoinProblem, Problem, Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -338,9 +338,8 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             Event::Changed("Enrollment secret updated", client.snapshot()?)
         }
         Command::LinkDevice(password) => {
-            let text = Zeroizing::new(
-                client.link_device(password.as_bytes())?,
-            );
+            let text =
+                Zeroizing::new(client.link_device(password.as_bytes())?);
             Event::LinkCode(text, client.snapshot()?)
         }
         Command::JoinDevice(code, name) => {

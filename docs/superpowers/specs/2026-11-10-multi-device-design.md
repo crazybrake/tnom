@@ -289,9 +289,22 @@ pause is random, 5 to 60 seconds.
 each incoming group record computes only the root of its sender for
 application and proposal messages, or reads roots from a cache per
 epoch: today `leaf_roots` checks each link of the tree for each record.
-3. sync through the self group: new chats and invitations from D2, root
-transfer, names, read markers, chat deletion, saved messages, history
-transfer.
+3. sync through the self group, in three plans (owner decision
+2026-11-12):
+   - 3a: a new chat or an accepted invitation on any device reaches
+     all own devices; root transfer; chat deletion and leave as an act
+     of the person.
+   - 3b: synced data: own names for peers, chat names, verified
+     marks, read markers, `last_chat`.
+   - 3c: saved messages and history transfer.
+
+   in 3a, a device that is not the primary and made a chat adds the
+   primary to that chat itself, because only a member can commit the
+   add. the primary then brings the other devices, as in stage 2.
+   after the primary confirms, that device changes the signature key
+   of its own leaf to a new key bound to the root, in one update
+   commit, and then erases the root. a person stays in a chat while
+   any leaf of its root is there, so the root leaf can go.
 4. removal and recovery: scenarios A, B, C, the device list check, the
 recovery key, token rotation by a manager.
 5. GUI: devices screen, QR, SAS, recovery key, system lines.

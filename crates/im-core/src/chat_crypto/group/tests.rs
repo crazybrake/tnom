@@ -831,6 +831,19 @@ fn a_device_stays_when_its_root_leaf_goes() -> Result<()> {
     Ok(())
 }
 
+/// The leaf keys of one root.
+fn leaves_of(
+    conn: &Connection,
+    gid: &[u8],
+    root: &MemberId,
+) -> Result<Vec<MemberId>> {
+    Ok(leaf_map(conn, gid)?
+        .into_iter()
+        .filter(|(_, found)| found == root)
+        .map(|(leaf, _)| leaf)
+        .collect())
+}
+
 #[test]
 fn a_record_does_not_seal_to_a_root_whose_leaf_went() -> Result<()> {
     let mut t = trio()?;

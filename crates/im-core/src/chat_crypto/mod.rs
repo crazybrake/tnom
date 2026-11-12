@@ -21,9 +21,11 @@ const MAX_PAST_EPOCHS: usize = 4;
 
 mod group;
 
+#[cfg(test)]
+pub(crate) use group::seal_to_member;
 pub(crate) use group::{
-    commit, commit_proposals, join_group, leave, leaves_of,
-    open_from_group, open_group, own_names, root_of_leaf, seal_to_member,
+    commit, commit_proposals, join_group, leaf_map, leave,
+    open_from_group, open_group, own_names, seal_to_leaf,
     update_group_capabilities, Opened, Plan, RuleBroken,
 };
 

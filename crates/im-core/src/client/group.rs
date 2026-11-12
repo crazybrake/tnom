@@ -11,7 +11,7 @@ use crate::{
             open_request, ContactCode, GroupAdmission, LIFETIME,
             MAX_LINK_LIFE,
         },
-        load_signer, new_identity, Change, GroupKind, GroupState,
+        device, load_signer, new_identity, Change, GroupKind, GroupState,
         InviteKind, InviteRecord, LogRef, MemberId, Rights, Role,
     },
 };
@@ -21,7 +21,7 @@ use openmls::prelude::KeyPackage;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 use zeroize::Zeroizing;
 
 /// The start of a welcome record in a reply log of a group joiner. The
@@ -139,9 +139,8 @@ pub(super) fn start_commit(
         .adds
         .iter()
         .map(|package| {
-            super::sync::member(
-                package.leaf_node().signature_key().as_slice(),
-            )
+            // A device gets its record as a leaf of the root it links.
+            device::root_of(package.leaf_node(), &gid)
         })
         .collect::<Result<Vec<_>>>()?;
     let committed = chat_crypto::commit(conn, &gid, &signer, plan)
@@ -1034,12 +1033,17 @@ fn queue_access(
     let all: Vec<MemberId> = group.roles.keys().cloned().collect();
     let own_leaf = chat.own_leaf().clone();
     let chat_id = chat.id.clone();
+    // One tree walk checks all device links.
+    let mut leaves: BTreeMap<MemberId, Vec<MemberId>> = BTreeMap::new();
+    for (leaf, root) in chat_crypto::leaf_map(conn, &gid)? {
+        leaves.entry(root).or_default().push(leaf);
+    }
     for member in members.unwrap_or(&all) {
         if exclude.contains(member) {
             continue;
         }
-        for leaf in chat_crypto::leaves_of(conn, &gid, member)? {
-            if leaf == own_leaf || state.outbox.len() >= MAX_OUTBOX {
+        for leaf in leaves.get(member).into_iter().flatten() {
+            if *leaf == own_leaf || state.outbox.len() >= MAX_OUTBOX {
                 continue;
             }
             // The record is sealed when it is sent, so it carries the
@@ -1047,7 +1051,7 @@ fn queue_access(
             state.outbox.push(Outgoing {
                 chat: chat_id.clone(),
                 payload: Blob::new(vec![0])?,
-                purpose: Purpose::Access { to: leaf },
+                purpose: Purpose::Access { to: leaf.clone() },
                 log: None,
                 record_hash: None,
                 attempted: false,
@@ -1067,7 +1071,8 @@ pub(super) fn seal_access(
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat.group_state.clone().ok_or_else(invalid)?;
     let log = chat.log.clone().ok_or_else(invalid)?;
-    let Some(member) = chat_crypto::root_of_leaf(conn, &gid, leaf)? else {
+    let leaves = chat_crypto::leaf_map(conn, &gid)?;
+    let Some(member) = leaves.get(leaf).cloned() else {
         return Ok(None);
     };
     if !group.roles.contains_key(&member) {
@@ -1084,7 +1089,7 @@ pub(super) fn seal_access(
     };
     let plaintext = Zeroizing::new(serde_json::to_vec(&access)?);
     let sealed =
-        chat_crypto::seal_to_member(conn, &gid, leaf, &plaintext)?;
+        chat_crypto::seal_to_leaf(conn, &gid, &leaves, leaf, &plaintext)?;
     // MLS carries the record, so the receiver knows its sender.
     let payload = seal(
         conn,
@@ -1493,7 +1498,11 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{chat_crypto::create_group, vault::Vault};
+    use crate::{
+        chat_crypto::{create_group, key_package},
+        group::extension::member_extensions,
+        vault::Vault,
+    };
 
     /// A chat of root `own` on a device with another leaf key, and
     /// a record that the owner sealed to that leaf.
@@ -1562,6 +1571,83 @@ mod tests {
             .unwrap();
         assert!(chat.writable);
         assert_eq!(chat.log.unwrap().write, Fixed([6; 32]));
+    }
+
+    #[test]
+    fn adding_a_linked_package_queues_access_to_its_leaf() {
+        let home = tempfile::tempdir().unwrap();
+        let mut vault = Vault::create(
+            &home.path().join("d"),
+            b"synthetic group password",
+        )
+        .unwrap();
+        let (mut state, device_leaf) = vault
+            .transaction(|conn| {
+                let (signer, credential, own) = new_identity(conn)?;
+                let (dev_signer, dev_credential, leaf) =
+                    new_identity(conn)?;
+                let group = GroupState::group(
+                    Fixed([4; 32]),
+                    Fixed([5; 32]),
+                    "team",
+                    own.clone(),
+                )?;
+                let gid = create_group(conn, &signer, credential, &group)?;
+                let link = device::sign_link(&signer, &gid, &leaf)?;
+                let package = key_package(
+                    conn,
+                    &dev_signer,
+                    dev_credential,
+                    member_extensions(None, Some(&link))?,
+                )?;
+                let mut chat = Chat::new(own, Stage::Ready)?;
+                chat.group = Some(gid.clone());
+                chat.group_state = Some(group.clone());
+                let plan = Plan {
+                    adds: vec![package],
+                    removes: Vec::new(),
+                    remove_leaves: Vec::new(),
+                    state: None,
+                    own_name: None,
+                };
+                start_commit(
+                    conn,
+                    &mut chat,
+                    plan,
+                    Vec::new(),
+                    Vec::new(),
+                    false,
+                )?;
+                chat_crypto::merge_pending(conn, &gid)?;
+                let state = State {
+                    connection: super::super::ConnectionInfo {
+                        endpoint: String::new(),
+                        pin: Fixed([0; 32]),
+                    },
+                    enrollment: Fixed([0; 32]),
+                    chats: vec![chat],
+                    outbox: Vec::new(),
+                    last_chat: None,
+                };
+                Ok((state, leaf))
+            })
+            .unwrap();
+        let access =
+            state.chats[0].pending_commit.as_ref().unwrap().access.clone();
+        vault
+            .transaction(|conn| {
+                queue_access(conn, &mut state, 0, Some(&access), &[])
+            })
+            .unwrap();
+        let sent: Vec<_> = state
+            .outbox
+            .iter()
+            .map(|item| match &item.purpose {
+                Purpose::Access { to } => Some(to.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, vec![Some(device_leaf)]);
     }
 
     #[test]

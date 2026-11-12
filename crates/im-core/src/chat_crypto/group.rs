@@ -653,42 +653,38 @@ fn access_key(member: &MemberId) -> Result<[u8; 32]> {
     Ok(key.to_montgomery().to_bytes())
 }
 
-/// The leaf keys of one root in the tree.
-pub(crate) fn leaves_of(
+/// The root of each leaf key in the tree. It checks every device link,
+/// so a caller that needs it more than once keeps the result.
+pub(crate) fn leaf_map(
     conn: &Connection,
     gid: &[u8],
-    root: &MemberId,
-) -> Result<Vec<MemberId>> {
-    let group = load(conn, gid)?;
-    Ok(leaf_roots(&group)?
-        .into_iter()
-        .filter(|(_, found)| found == root)
-        .map(|(leaf, _)| leaf)
-        .collect())
-}
-
-/// The root of one leaf key, or `None` when the tree has no such leaf.
-pub(crate) fn root_of_leaf(
-    conn: &Connection,
-    gid: &[u8],
-    leaf: &MemberId,
-) -> Result<Option<MemberId>> {
-    let group = load(conn, gid)?;
-    Ok(leaf_roots(&group)?.remove(leaf))
+) -> Result<BTreeMap<MemberId, MemberId>> {
+    leaf_roots(&load(conn, gid)?)
 }
 
 /// Seals a record that only one leaf can open, such as the tokens of
-/// the rights of its person.
+/// the rights of its person. The leaf must be in `leaves`.
+#[cfg(test)]
 pub(crate) fn seal_to_member(
     conn: &Connection,
     gid: &[u8],
     to: &MemberId,
     plaintext: &[u8],
 ) -> Result<Vec<u8>> {
+    seal_to_leaf(conn, gid, &leaf_map(conn, gid)?, to, plaintext)
+}
+
+/// Like `seal_to_member`, with the leaf map of the caller.
+pub(crate) fn seal_to_leaf(
+    conn: &Connection,
+    gid: &[u8],
+    leaves: &BTreeMap<MemberId, MemberId>,
+    to: &MemberId,
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
-    let group = load(conn, gid)?;
     // The root leaf can go while a device stays, so `to` is a leaf.
-    ensure!(leaf_roots(&group)?.contains_key(to), "leaf missing");
+    ensure!(leaves.contains_key(to), "leaf missing");
     let sealed = provider
         .crypto()
         .hpke_seal(

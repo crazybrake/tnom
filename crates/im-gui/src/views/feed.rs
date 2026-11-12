@@ -1,6 +1,7 @@
 //! The message feed: banners and a virtual list that follows the
 //! newest message. Each chat has its own list state, so each chat
 //! keeps its scroll place. A right click on a message opens its menu.
+use super::onboarding::is_new_profile;
 use super::theme::{self, Icon};
 use super::{
     buttons, layer, perform_in, perform_quiet_in, popup, sheet, MenuEntry,
@@ -16,6 +17,7 @@ use crate::model::members::{
     member_header, member_menu, row as member_row, MemberAction,
 };
 use crate::model::menu::{message_actions, MessageAction};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     anchored, canvas, deferred, div, point, px, relative, Animation,
     AnimationExt, AnyElement, App, AppContext, Bounds, ClipboardItem,
@@ -945,14 +947,35 @@ impl Render for Feed {
         }
         let place = self.chat.as_ref().and_then(|c| self.places.get(c));
         let Some(place) = place else {
+            let bridge = self.bridge.clone();
+            let view = self.view;
+            let new_profile = is_new_profile(
+                &self.bridge.read(cx).session.state.snapshot,
+            );
             return column.child(
                 div()
                     .flex_1()
                     .flex()
+                    .flex_col()
+                    .gap_3()
                     .items_center()
                     .justify_center()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No chat yet"),
+                    .child("No chat yet")
+                    .when(new_profile, |column| {
+                        column.child(
+                            Button::new("link-other-device")
+                                .label("Link to my other device")
+                                .on_click(move |_, _, cx| {
+                                    perform_in(
+                                        &bridge,
+                                        view,
+                                        Action::ShowDevices,
+                                        cx,
+                                    )
+                                }),
+                        )
+                    }),
             );
         };
         if place.rows.is_empty() {

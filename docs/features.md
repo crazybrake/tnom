@@ -176,6 +176,13 @@ commit as a feature change. the state is of 2026-11-09.
   starts its cursor and chain at the add and takes the tokens of the
   offer. access records go to each leaf of a person.
   tests: `im-evidence/tests/devices.rs`.
+- Devices window (stage 2, GUI): `im-gui/src/views/devices.rs`
+  (`DevicesSheet`: list, password, QR code and Copy, request with
+  SAS, join form), app menu "Devices…" in `platform/macos.rs`, the
+  entry "Link to my other device" in `views/feed.rs` for a new profile
+  (`is_new_profile` in `views/onboarding.rs`). the code, QR code, and
+  password go away when the window closes or the code expires.
+  tests: `views/devices.rs`.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;

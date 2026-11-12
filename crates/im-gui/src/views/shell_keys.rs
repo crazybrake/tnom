@@ -24,6 +24,7 @@ actions!(
         PreviousChat,
         ShowInfo,
         ShowSettings,
+        ShowDevices,
         CloseWindow,
         Chat1,
         Chat2,
@@ -110,6 +111,7 @@ impl Shell {
         let info = self.info.read(cx).has_dialog();
         if feed.has_dialog()
             || self.new_chat.read(cx).is_open()
+            || self.devices.read(cx).is_open()
             || panel
             || info
         {
@@ -344,6 +346,8 @@ impl Shell {
                     });
                 } else if self.new_chat.read(cx).is_open() {
                     self.new_chat.update(cx, |n, cx| n.close(window, cx));
+                } else if self.devices.read(cx).is_open() {
+                    self.devices.update(cx, |d, cx| d.close(window, cx));
                 } else {
                     let view = self.view;
                     super::perform_in(
@@ -437,6 +441,9 @@ impl Shell {
             }))
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
                 this.show_status(cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowDevices, _, cx| {
+                this.show_devices(cx)
             }))
             .on_action(cx.listener(
                 |this, _: &CloseWindow, window, cx| {

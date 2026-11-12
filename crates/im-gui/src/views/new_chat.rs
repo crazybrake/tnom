@@ -297,7 +297,7 @@ impl NewChat {
 
 // The modules are drawn as rectangles, black on white, so that a camera
 // reads them in a dark theme too.
-fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
+pub(super) fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
     let side = qr.side as f32 * MODULE;
     let qr = qr.clone();
     div()

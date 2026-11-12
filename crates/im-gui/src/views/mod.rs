@@ -2,6 +2,7 @@
 //! GPUI types.
 mod chat_menu;
 mod composer;
+mod devices;
 mod feed;
 mod group_info;
 mod header;
@@ -20,6 +21,7 @@ pub mod windows;
 pub use chat_menu::OpenWindow;
 pub use root::Root;
 pub use shell::bind_keys;
+pub use shell_keys::ShowDevices;
 
 use crate::bridge::Bridge;
 use gpui::{
@@ -205,6 +207,13 @@ fn action_name(action: &Action) -> String {
             format!("AliasOf {}", alias.as_deref().unwrap_or(""))
         }
         Action::Invite => "Invite".into(),
+        Action::ShowDevices => "ShowDevices".into(),
+        Action::StartLink => "StartLink".into(),
+        Action::LinkPassword(_) => "LinkPassword".into(),
+        Action::ConfirmLink(yes) => format!("ConfirmLink {yes}"),
+        Action::JoinDevice { code, name } => {
+            format!("JoinDevice {} {name}", code.as_str())
+        }
         Action::Link { uses, days } => {
             format!("Link {uses} {days}")
         }

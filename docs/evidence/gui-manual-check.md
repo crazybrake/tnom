@@ -302,6 +302,24 @@ message show no pill. the composer shows no focus ring.
 - result:
 - screenshot:
 
+## 35. the Devices window
+
+open the app menu "im: NAME" and choose "Devices…". the window lists
+this device with "this device" and "primary". click "Link a device",
+type the password: the QR code, the text code, Copy, and "expires in N
+min" show. Copy puts the code on the clipboard only when you click it.
+close the window and open it again: the code is gone until you link
+again. on a second profile, start a link to the code; the first window
+shows "NAME wants to link. Compare the code on both screens" with the
+same number as the new device. "They match" links, "Cancel" does not.
+a new profile with no chat shows "Link to my other device": paste the
+code, name the device, and compare the number. the lists of chats that
+wait show "joins soon", "waits: PERSON uses an old version", or "read
+only on this device".
+
+- result:
+- screenshot:
+
 ## links and references
 
 - `docs/superpowers/specs/2026-11-07-gui-macos-design.md`

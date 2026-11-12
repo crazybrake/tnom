@@ -118,3 +118,18 @@ pub fn set_identity(name: &str) {
     }
     NSProcessInfo::processInfo().setProcessName(&NSString::from_str(name));
 }
+
+/// The app menu: "Devices…" opens the Devices window of the active
+/// window, and Quit ends the app.
+pub fn set_menus(
+    cx: &mut gpui::App,
+    name: &str,
+    devices: impl gpui::Action,
+    quit: impl gpui::Action,
+) {
+    cx.set_menus([gpui::Menu::new(name.to_owned()).items([
+        gpui::MenuItem::action("Devices…", devices),
+        gpui::MenuItem::separator(),
+        gpui::MenuItem::action("Quit", quit),
+    ])]);
+}

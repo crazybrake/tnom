@@ -10,6 +10,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::ActiveTheme;
+use im_core::client::Snapshot;
 use zeroize::Zeroizing;
 
 /// The text fields of the screens. Each holds a secret, so the root
@@ -55,6 +56,12 @@ impl Fields {
         field.update(cx, |state, cx| state.set_value("", window, cx));
         out
     }
+}
+
+/// A new profile: no chat and no device yet. It can link to the first
+/// device of the person.
+pub(super) fn is_new_profile(snapshot: &Snapshot) -> bool {
+    snapshot.chats.is_empty() && snapshot.devices.is_empty()
 }
 
 fn title(screen: Screen) -> &'static str {

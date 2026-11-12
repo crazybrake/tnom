@@ -1,0 +1,843 @@
+//! The Devices window: the devices of the person, "Link a device"
+//! with a QR code, the request that waits for a compare, and the join
+//! form of a new profile. The link code, the password, and the pasted
+//! code are secrets: they stay in zeroized memory and in masked
+//! fields, and they go away when the window closes.
+use super::new_chat::qr_code;
+use super::onboarding::{is_new_profile, Fields};
+use super::{buttons, layer, nothing, perform_in, sheet};
+use crate::bridge::Bridge;
+use crate::model::qr::QrModules;
+use gpui::{
+    div, AnyElement, AppContext, ClipboardItem, Context, Entity,
+    InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::ActiveTheme;
+use im_app::action::Action;
+use im_app::commands::code_from;
+use im_app::state::Panel;
+use im_app::text::clean_text;
+use im_app::view::ViewId;
+use im_core::client::{Snapshot, TransferState};
+use std::rc::Rc;
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+const TICK: Duration = Duration::from_secs(15);
+
+/// The seconds since the epoch.
+fn clock() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// "expires in N min" for a code that is still valid.
+pub(crate) fn expires_text(expires_at: u64, now: u64) -> Option<String> {
+    let left = expires_at.checked_sub(now).filter(|s| *s > 0)?;
+    Some(format!("expires in {} min", left.div_ceil(60)))
+}
+
+/// The state of a chat that a new device did not join yet.
+pub(crate) fn transfer_text(state: &TransferState) -> String {
+    match state {
+        TransferState::Soon => "joins soon".to_owned(),
+        TransferState::OldPeer(person) => {
+            format!("waits: {} uses an old version", clean_text(person))
+        }
+        TransferState::ReadOnly => "read only on this device".to_owned(),
+    }
+}
+
+/// The code to show: it waits for a request and is not expired.
+fn open_code(snapshot: &Snapshot, now: u64) -> Option<Zeroizing<String>> {
+    let link = snapshot.link.as_ref()?;
+    if link.request.is_some() || link.expires_at <= now {
+        return None;
+    }
+    link.code.clone()
+}
+
+pub struct DevicesSheet {
+    bridge: Entity<Bridge>,
+    view: ViewId,
+    /// Masked: the profile password of a link.
+    pub(crate) password: Entity<InputState>,
+    /// Masked: the pasted link code of the first device.
+    pub(crate) code: Entity<InputState>,
+    pub(crate) name: Entity<InputState>,
+    /// True while the join form of a new profile is open.
+    pub(crate) joining: bool,
+    /// The shown link code and its QR code.
+    qr: Option<(Zeroizing<String>, Rc<QrModules>)>,
+    copied: bool,
+    /// Redraws the "expires in" text while a code shows.
+    ticker: Option<Task<()>>,
+    clock: fn() -> u64,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl DevicesSheet {
+    pub fn new(
+        bridge: Entity<Bridge>,
+        view: ViewId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Password")
+        });
+        let code = cx.new(|cx| {
+            InputState::new(window, cx).masked(true).placeholder("im:...")
+        });
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Name of this device")
+        });
+        let subscriptions = vec![
+            cx.observe(&bridge, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &password,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.send_password(window, cx)
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &name,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.send_join(window, cx)
+                    }
+                },
+            ),
+        ];
+        Self {
+            bridge,
+            view,
+            password,
+            code,
+            name,
+            joining: false,
+            qr: None,
+            copied: false,
+            ticker: None,
+            clock,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// True while the join form is open.
+    pub(crate) fn is_open(&self) -> bool {
+        self.joining
+    }
+
+    /// True while a link code or its QR code is in this view.
+    #[cfg(test)]
+    pub(crate) fn has_code(&self) -> bool {
+        self.qr.is_some()
+    }
+
+    /// Opens the join form for the first device.
+    pub(crate) fn open_join(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.joining = true;
+        perform_in(&self.bridge, self.view, Action::ClosePanel, cx);
+        self.code.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Closes the join form and clears its fields.
+    pub(crate) fn close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        Fields::take(&self.code, window, cx);
+        self.joining = false;
+        cx.notify();
+    }
+
+    pub(crate) fn send_join(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.joining {
+            return;
+        }
+        let text = Fields::take(&self.code, window, cx);
+        let code = code_from(&text);
+        let name = Fields::take(&self.name, window, cx);
+        if code.is_empty() || name.trim().is_empty() {
+            self.joining = false;
+            cx.notify();
+            return;
+        }
+        self.joining = false;
+        let name = name.trim().to_owned();
+        perform_in(
+            &self.bridge,
+            self.view,
+            Action::JoinDevice { code, name },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn send_password(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let password = Fields::take(&self.password, window, cx);
+        if password.is_empty() {
+            return;
+        }
+        perform_in(
+            &self.bridge,
+            self.view,
+            Action::LinkPassword(password),
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn close_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        Fields::take(&self.password, window, cx);
+        perform_in(&self.bridge, self.view, Action::ClosePanel, cx);
+        cx.notify();
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        // the toolkit keeps the clipboard text as a plain string.
+        if let Some((code, _)) = &self.qr {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                code.as_str().to_owned(),
+            ));
+            self.copied = true;
+        }
+        cx.notify();
+    }
+
+    // The code shows only in an open window, before a request comes,
+    // and before it expires; otherwise the view drops it. The QR code
+    // is made once for each new code.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.bridge.read(cx).session.state;
+        let panel = &state.view_in(self.view).panel;
+        let shown = matches!(panel, Panel::Devices)
+            .then(|| open_code(&state.snapshot, (self.clock)()))
+            .flatten();
+        let password = matches!(panel, Panel::LinkPassword);
+        let Some(code) = shown else {
+            self.qr = None;
+            self.ticker = None;
+            self.copied = false;
+            self.clear_hidden(password, window, cx);
+            return;
+        };
+        self.clear_hidden(password, window, cx);
+        if self.qr.as_ref().is_some_and(|(old, _)| *old == code) {
+            return;
+        }
+        self.qr =
+            QrModules::new(&code).map(|modules| (code, Rc::new(modules)));
+        self.copied = false;
+        self.ticker = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(TICK).await;
+            let more = this.update(cx, |this, cx| {
+                cx.notify();
+                this.qr.is_some()
+            });
+            if !more.unwrap_or(false) {
+                break;
+            }
+        }));
+    }
+
+    // A field that is not on the screen holds no text.
+    fn clear_hidden(
+        &mut self,
+        password: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !password && !self.password.read(cx).value().is_empty() {
+            Fields::take(&self.password, window, cx);
+        }
+        if !self.joining && !self.code.read(cx).value().is_empty() {
+            Fields::take(&self.code, window, cx);
+        }
+    }
+
+    fn password_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let card = sheet("Link a device", cx)
+            .debug_selector(|| "link-password-sheet".into())
+            .child(div().text_sm().text_color(muted).child(
+                "Type the password of this profile. The new device \
+                 gets a code after that.",
+            ))
+            .child(Input::new(&self.password))
+            .child(
+                buttons()
+                    .child(
+                        Button::new("link-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.close_panel(window, cx)
+                                },
+                            )),
+                    )
+                    .child(
+                        Button::new("link-continue")
+                            .primary()
+                            .label("Continue")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.send_password(window, cx)
+                                },
+                            )),
+                    ),
+            );
+        layer(card, cx).into_any_element()
+    }
+
+    fn join_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let card = sheet("Link to my other device", cx)
+            .debug_selector(|| "join-sheet".into())
+            .child(div().text_sm().text_color(muted).child(
+                "Paste the link code from your other device. Then name \
+                 this device.",
+            ))
+            .child(Input::new(&self.code))
+            .child(Input::new(&self.name))
+            .child(
+                buttons()
+                    .child(
+                        Button::new("join-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.close(window, cx)
+                                },
+                            )),
+                    )
+                    .child(
+                        Button::new("join-send")
+                            .primary()
+                            .label("Link")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.send_join(window, cx)
+                                },
+                            )),
+                    ),
+            );
+        layer(card, cx).into_any_element()
+    }
+
+    fn devices_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = &self.bridge.read(cx).session.state;
+        let snapshot = &state.snapshot;
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let (view, now) = (self.view, (self.clock)());
+        let mut card =
+            sheet("Devices", cx).debug_selector(|| "devices-sheet".into());
+        for (index, device) in snapshot.devices.iter().enumerate() {
+            let mut tags = Vec::new();
+            if device.this {
+                tags.push("this device");
+            }
+            if device.primary {
+                tags.push("primary");
+            }
+            card = card.child(
+                div()
+                    .debug_selector(move || format!("device-{index}"))
+                    .flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(clean_text(&device.name)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(tags.join(", ")),
+                    ),
+            );
+        }
+        if let Some(sas) = &snapshot.link_sas {
+            card = card
+                .child(
+                    div().text_sm().text_color(muted).child(
+                        "Compare this code with your other device.",
+                    ),
+                )
+                .child(div().text_2xl().child(sas.clone()));
+        }
+        let link = snapshot.link.as_ref();
+        let request = link.and_then(|l| l.request.as_ref());
+        if let Some((name, sas)) = request {
+            let bridge = self.bridge.clone();
+            let accept = self.bridge.clone();
+            card = card
+                .child(div().text_sm().child(format!(
+                    "{} wants to link. Compare the code on both \
+                     screens:",
+                    clean_text(name)
+                )))
+                .child(
+                    div()
+                        .debug_selector(|| "link-request".into())
+                        .text_2xl()
+                        .child(sas.clone()),
+                )
+                .child(
+                    buttons()
+                        .child(
+                            Button::new("link-no")
+                                .debug_selector(|| "link-no".into())
+                                .label("Cancel")
+                                .on_click(move |_, _, cx| {
+                                    perform_in(
+                                        &bridge,
+                                        view,
+                                        Action::ConfirmLink(false),
+                                        cx,
+                                    )
+                                }),
+                        )
+                        .child(
+                            Button::new("link-yes")
+                                .debug_selector(|| "link-yes".into())
+                                .primary()
+                                .label("They match")
+                                .on_click(move |_, _, cx| {
+                                    perform_in(
+                                        &accept,
+                                        view,
+                                        Action::ConfirmLink(true),
+                                        cx,
+                                    )
+                                }),
+                        ),
+                );
+        } else if let Some((code, qr)) = &self.qr {
+            let left = link
+                .and_then(|l| expires_text(l.expires_at, now))
+                .unwrap_or_default();
+            let copied = if self.copied { "Copied" } else { "Copy" };
+            card = card
+                .child(div().text_sm().text_color(muted).child(
+                    "Open this code on the new device. It works once.",
+                ))
+                .child(
+                    div()
+                        .debug_selector(|| "link-qr".into())
+                        .flex()
+                        .justify_center()
+                        .child(qr_code(qr)),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "link-code".into())
+                        .text_xs()
+                        .font_family("Menlo")
+                        .text_color(muted)
+                        .overflow_hidden()
+                        .child(code.as_str().to_owned()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().text_sm().child(left))
+                        .child(
+                            Button::new("link-copy")
+                                .label(copied)
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| this.copy(cx),
+                                )),
+                        ),
+                );
+        }
+        if !snapshot.transfers.is_empty() {
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(border);
+            for transfer in &snapshot.transfers {
+                let label = snapshot
+                    .chats
+                    .iter()
+                    .find(|c| c.id == transfer.chat)
+                    .map_or(transfer.chat.clone(), |c| c.label.clone());
+                list = list.child(div().text_sm().child(format!(
+                    "{}: {}",
+                    clean_text(&label),
+                    transfer_text(&transfer.state)
+                )));
+            }
+            card = card.child(list);
+        }
+        let busy = link.is_some() || snapshot.link_sas.is_some();
+        let new_profile = is_new_profile(snapshot);
+        let bridge = self.bridge.clone();
+        let mut row = buttons().child(
+            Button::new("devices-close").label("Close").on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.close_panel(window, cx)
+                }),
+            ),
+        );
+        if new_profile && !busy {
+            row = row.child(
+                Button::new("devices-join")
+                    .debug_selector(|| "devices-join".into())
+                    .label("Link to my other device")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_join(window, cx)
+                    })),
+            );
+        }
+        if !busy {
+            row = row.child(
+                Button::new("devices-link")
+                    .debug_selector(|| "devices-link".into())
+                    .primary()
+                    .label("Link a device")
+                    .on_click(move |_, _, cx| {
+                        perform_in(&bridge, view, Action::StartLink, cx)
+                    }),
+            );
+        }
+        layer(card.child(row), cx).into_any_element()
+    }
+}
+
+impl Render for DevicesSheet {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.sync(window, cx);
+        if self.joining {
+            return self.join_sheet(cx);
+        }
+        let state = &self.bridge.read(cx).session.state;
+        let panel = &state.view_in(self.view).panel;
+        let (password, devices) = (
+            matches!(panel, Panel::LinkPassword),
+            matches!(panel, Panel::Devices),
+        );
+        if password {
+            self.password_sheet(cx)
+        } else if devices {
+            self.devices_sheet(cx)
+        } else {
+            nothing().into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::fixtures::chat;
+    use gpui::{TestAppContext, VisualTestContext};
+    use im_app::worker::Event;
+    use im_core::client::{DeviceView, LinkView, TransferView};
+
+    fn snapshot(devices: Vec<DeviceView>) -> Snapshot {
+        Snapshot {
+            chats: Vec::new(),
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+            devices,
+            link: None,
+            link_sas: None,
+            transfers: Vec::new(),
+        }
+    }
+
+    fn device(name: &str, this: bool, primary: bool) -> DeviceView {
+        DeviceView { name: name.into(), this, primary }
+    }
+
+    fn link(
+        code: Option<&str>,
+        request: Option<(&str, &str)>,
+    ) -> LinkView {
+        LinkView {
+            code: code.map(|c| Zeroizing::new(c.to_owned())),
+            request: request.map(|(n, s)| (n.into(), s.into())),
+            expires_at: clock() + 600,
+        }
+    }
+
+    fn setup(
+        cx: &mut TestAppContext,
+        snapshot: Snapshot,
+    ) -> (Entity<DevicesSheet>, Entity<Bridge>, &mut VisualTestContext)
+    {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        std::mem::forget(dir);
+        bridge.session.state.apply(Event::Ready(snapshot));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (sheet, cx) = cx.add_window_view(move |window, cx| {
+            DevicesSheet::new(shared, ViewId::MAIN, window, cx)
+        });
+        (sheet, bridge, cx)
+    }
+
+    fn show(bridge: &Entity<Bridge>, cx: &mut VisualTestContext) {
+        bridge.update(cx, |b, cx| {
+            b.session.state.view_mut().panel = Panel::Devices;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    fn update(
+        bridge: &Entity<Bridge>,
+        snapshot: Snapshot,
+        cx: &mut VisualTestContext,
+    ) {
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    fn performed(
+        bridge: &Entity<Bridge>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        bridge.read_with(cx, |b, _| b.performed.clone())
+    }
+
+    #[gpui::test]
+    fn the_devices_window_lists_the_devices(cx: &mut TestAppContext) {
+        let devices = vec![
+            device("Laptop", true, true),
+            device("Phone", false, false),
+        ];
+        let (_sheet, bridge, cx) = setup(cx, snapshot(devices));
+        assert!(cx.debug_bounds("devices-sheet").is_none());
+        show(&bridge, cx);
+        assert!(cx.debug_bounds("devices-sheet").is_some());
+        assert!(cx.debug_bounds("device-0").is_some());
+        assert!(cx.debug_bounds("device-1").is_some());
+        assert!(cx.debug_bounds("device-2").is_none());
+    }
+
+    #[test]
+    fn the_texts_of_a_transfer_and_a_code_expiry() {
+        assert_eq!(transfer_text(&TransferState::Soon), "joins soon");
+        assert_eq!(
+            transfer_text(&TransferState::OldPeer("Bob".into())),
+            "waits: Bob uses an old version"
+        );
+        assert_eq!(
+            transfer_text(&TransferState::ReadOnly),
+            "read only on this device"
+        );
+        assert_eq!(
+            expires_text(700, 100).as_deref(),
+            Some("expires in 10 min")
+        );
+        assert_eq!(
+            expires_text(101, 100).as_deref(),
+            Some("expires in 1 min")
+        );
+        assert_eq!(expires_text(100, 100), None);
+        let _ = TransferView {
+            chat: String::new(),
+            state: TransferState::Soon,
+        };
+    }
+
+    #[gpui::test]
+    fn link_a_device_asks_for_the_password_first(cx: &mut TestAppContext) {
+        let (sheet, bridge, cx) =
+            setup(cx, snapshot(vec![device("Laptop", true, true)]));
+        show(&bridge, cx);
+        let at = cx.debug_bounds("devices-link").expect("button").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert_eq!(performed(&bridge, cx), ["StartLink"]);
+        assert!(cx.debug_bounds("link-password-sheet").is_some());
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet.password.update(cx, |f, cx| {
+                f.set_value("secret pass", window, cx)
+            });
+            sheet.send_password(window, cx);
+        });
+        assert_eq!(performed(&bridge, cx), ["StartLink", "LinkPassword"]);
+        let left = sheet.read_with(cx, |s, cx| {
+            s.password.read(cx).value().to_string()
+        });
+        assert_eq!(left, "");
+    }
+
+    #[gpui::test]
+    fn an_empty_password_sends_nothing(cx: &mut TestAppContext) {
+        let (sheet, bridge, cx) = setup(cx, snapshot(Vec::new()));
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet.send_password(window, cx)
+        });
+        assert!(performed(&bridge, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_request_shows_the_sas_and_two_buttons(cx: &mut TestAppContext) {
+        let mut shot = snapshot(vec![device("Laptop", true, true)]);
+        shot.link = Some(link(Some("im:code"), None));
+        let (sheet, bridge, cx) = setup(cx, shot.clone());
+        show(&bridge, cx);
+        assert!(cx.debug_bounds("link-qr").is_some());
+        assert!(cx.debug_bounds("link-code").is_some());
+        assert!(sheet.read_with(cx, |s, _| s.has_code()));
+        shot.link = Some(link(None, Some(("Phone", "123 456"))));
+        update(&bridge, shot, cx);
+        assert!(cx.debug_bounds("link-request").is_some());
+        assert!(cx.debug_bounds("link-qr").is_none());
+        assert!(cx.debug_bounds("link-code").is_none());
+        assert!(!sheet.read_with(cx, |s, _| s.has_code()));
+        let yes = cx.debug_bounds("link-yes").expect("match").center();
+        cx.simulate_click(yes, Default::default());
+        let no = cx.debug_bounds("link-no").expect("cancel").center();
+        cx.simulate_click(no, Default::default());
+        assert_eq!(
+            performed(&bridge, cx),
+            ["ConfirmLink true", "ConfirmLink false"]
+        );
+    }
+
+    #[gpui::test]
+    fn the_code_goes_away_when_the_window_closes(cx: &mut TestAppContext) {
+        let mut shot = snapshot(vec![device("Laptop", true, true)]);
+        shot.link = Some(link(Some("im:code"), None));
+        let (sheet, bridge, cx) = setup(cx, shot);
+        show(&bridge, cx);
+        assert!(sheet.read_with(cx, |s, _| s.has_code()));
+        bridge.update(cx, |b, cx| {
+            b.session.perform(Action::ClosePanel);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!sheet.read_with(cx, |s, _| s.has_code()));
+        assert!(cx.debug_bounds("link-qr").is_none());
+    }
+
+    #[gpui::test]
+    fn an_expired_code_goes_away(cx: &mut TestAppContext) {
+        let mut shot = snapshot(vec![device("Laptop", true, true)]);
+        let mut old = link(Some("im:code"), None);
+        old.expires_at = clock() - 1;
+        shot.link = Some(old);
+        let (sheet, bridge, cx) = setup(cx, shot);
+        show(&bridge, cx);
+        assert!(!sheet.read_with(cx, |s, _| s.has_code()));
+        assert!(cx.debug_bounds("link-code").is_none());
+    }
+
+    #[gpui::test]
+    fn a_password_left_in_the_field_is_cleared_on_close(
+        cx: &mut TestAppContext,
+    ) {
+        let (sheet, bridge, cx) = setup(cx, snapshot(Vec::new()));
+        bridge.update(cx, |b, cx| {
+            b.session.state.view_mut().panel = Panel::LinkPassword;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet
+                .password
+                .update(cx, |f, cx| f.set_value("typed", window, cx))
+        });
+        bridge.update(cx, |b, cx| {
+            b.session.perform(Action::ClosePanel);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let left = sheet.read_with(cx, |s, cx| {
+            s.password.read(cx).value().to_string()
+        });
+        assert_eq!(left, "");
+    }
+
+    #[gpui::test]
+    fn onboarding_can_link_to_another_device(cx: &mut TestAppContext) {
+        let (sheet, bridge, cx) = setup(cx, snapshot(Vec::new()));
+        show(&bridge, cx);
+        let at = cx.debug_bounds("devices-join").expect("entry").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("join-sheet").is_some());
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet.code.update(cx, |f, cx| {
+                f.set_value("│ im:abc\n│ def │", window, cx)
+            });
+            sheet
+                .name
+                .update(cx, |f, cx| f.set_value("Phone", window, cx));
+            sheet.send_join(window, cx);
+        });
+        assert_eq!(
+            performed(&bridge, cx),
+            ["ClosePanel", "JoinDevice im:abcdef Phone"]
+        );
+        let (code, name) = sheet.read_with(cx, |s, cx| {
+            (
+                s.code.read(cx).value().to_string(),
+                s.name.read(cx).value().to_string(),
+            )
+        });
+        assert_eq!((code.as_str(), name.as_str()), ("", ""));
+    }
+
+    #[gpui::test]
+    fn a_profile_with_chats_has_no_join_entry(cx: &mut TestAppContext) {
+        let mut shot = snapshot(vec![device("Laptop", true, true)]);
+        shot.chats = vec![chat("a", "Alice")];
+        let (_sheet, bridge, cx) = setup(cx, shot);
+        show(&bridge, cx);
+        assert!(cx.debug_bounds("devices-join").is_none());
+    }
+}

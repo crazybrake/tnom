@@ -217,6 +217,12 @@ mod mac {
             im_gui::views::bind_keys(cx);
             let name = app_name(&bridge.session.state.path);
             im_gui::platform::macos::set_identity(&name);
+            im_gui::platform::macos::set_menus(
+                cx,
+                &name,
+                im_gui::views::ShowDevices,
+                Quit,
+            );
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
             let bridge = cx.new(|_| bridge);

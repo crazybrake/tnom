@@ -168,7 +168,8 @@ pub fn invitation_code(input: &str) -> Zeroizing<String> {
     code_from(join_rest(input).unwrap_or(input))
 }
 
-fn code_from(rest: &str) -> Zeroizing<String> {
+/// A pasted code with no frame and no white space.
+pub fn code_from(rest: &str) -> Zeroizing<String> {
     let mut start = 0;
     let mut offset = 0;
     for line in rest.split_inclusive('\n') {

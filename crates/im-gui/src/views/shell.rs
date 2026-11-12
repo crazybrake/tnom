@@ -3,6 +3,7 @@
 //! layout model says. A secondary window shows one chat.
 use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
+use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
 use super::info::{status_sheet, InfoPanel};
 use super::new_chat::NewChat;
@@ -64,6 +65,7 @@ pub struct Shell {
     pub(crate) feed: Entity<Feed>,
     pub(crate) composer: Entity<ComposerView>,
     pub(crate) new_chat: Entity<NewChat>,
+    pub(crate) devices: Entity<DevicesSheet>,
     pub(crate) search: Entity<SearchBar>,
     pub(crate) info: Entity<InfoPanel>,
     verify: Entity<VerifySheet>,
@@ -85,6 +87,8 @@ impl Shell {
         let composer =
             cx.new(|cx| ComposerView::new(b(), view, window, cx));
         let new_chat = cx.new(|cx| NewChat::new(b(), view, window, cx));
+        let devices =
+            cx.new(|cx| DevicesSheet::new(b(), view, window, cx));
         let search = cx.new(|cx| SearchBar::new(b(), view, window, cx));
         let info = cx.new(|cx| InfoPanel::new(b(), view, window, cx));
         let verify = cx.new(|cx| VerifySheet::new(b(), view, cx));
@@ -197,6 +201,7 @@ impl Shell {
             feed,
             composer,
             new_chat,
+            devices,
             search,
             info,
             verify,
@@ -486,6 +491,11 @@ impl Shell {
         });
     }
 
+    pub(crate) fn show_devices(&mut self, cx: &mut Context<Self>) {
+        let view = self.view;
+        perform_in(&self.bridge, view, Action::ShowDevices, cx);
+    }
+
     pub(crate) fn show_status(&mut self, cx: &mut Context<Self>) {
         let view = self.view;
         perform_in(&self.bridge, view, Action::Status, cx);
@@ -676,7 +686,7 @@ impl Render for Shell {
         if let Some(menu) = self.chat_menu_element() {
             screen = screen.child(menu);
         }
-        screen.child(self.new_chat.clone())
+        screen.child(self.new_chat.clone()).child(self.devices.clone())
     }
 }
 

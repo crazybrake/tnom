@@ -299,7 +299,9 @@ to the Touch ID offer and types the password at each start.
 the Devices window of the GUI shows a device link code as text and as
 a QR code. the toolkit needs a string that is not zeroized for the
 text, so the GUI copies the shown code into one. the copy can stay in
-freed memory. the code lives at most 10 minutes and works one time.
+freed memory. the terminal has the same limit, because the strings
+of ratatui are not zeroized. the code lives at most 10 minutes and
+works one time.
 
 the profile lock (`profile.lock`, an advisory `flock`) stops two honest
 clients from writing one profile. it does not stop a hostile program of

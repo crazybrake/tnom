@@ -500,7 +500,8 @@ the devices exchange events as application records of the self group.
 each event is JSON with `kind` and `version: 1`. these kinds exist:
 
 1. `offer`, from D1: `to` (leaf of D2) and the chat: group ID, kind,
-   log with tokens, manage token, root, peer, creator, and label.
+   log with tokens, manage token, root, peer, creator, label, and
+   `own_name`.
 1. `leaf`, from D2: `gid` and `leaf`, the new leaf key for the chat.
 1. `link`, from D1: `to`, `gid`, and `link`, the `im.device.v1`
    binding signed by the root.

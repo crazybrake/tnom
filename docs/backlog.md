@@ -110,6 +110,89 @@ sessions of an account.
   spec, section 8.
 - the change to the protocol and the threat model.
 
+## devices stage 2 follow-ups
+
+from the final review of stage 2. raise the priority of the first item
+for the stage of device removal.
+
+- the sender index of a past epoch: a leaf index of an old epoch can
+  point at another device after a removal. needs a check before the
+  removal stage.
+- the ghost device on D1 when D2 retries after D1 confirmed. tie to the
+  device removal stage.
+- `sync_self` skips the trailing `flush()` after an error
+  (`sync.rs:229,270`). log a non-network `sync_self` error with
+  `tracing::warn`; do not put it in `first`.
+- a device-add commit that the service refuses for good keeps
+  `Committing` and blocks all transfers (`group.rs:465-494`,
+  `transfer.rs:703,726-734`).
+- a closed or removed chat keeps a "joins soon" transfer
+  (`transfer.rs:735-741`); the Closed chat keeps a Waiting view.
+- D2 shows the SAS about a day after a reject or an expiry
+  (`devices.rs:150,504`).
+- a lost Leaf or Package, or a failed `join_device`: the transfer
+  stops with no re-send, and D1 marks it Done. `commit_add` maps
+  non-db errors to `Ok(false)`, so the transfer is dropped for good
+  (`transfer.rs:526,608`).
+- own text from another device has no `record_token`, so this device
+  cannot erase its server copy.
+- a direct chat shows no peer device count (`MemberView` only for
+  groups).
+- both owner devices run the departed-manager rotation: one wasted
+  request, it converges, untested (`group.rs:903,1404`).
+- a device add holds the pending-commit slot: a user group change gets
+  Busy with no reason.
+- demotion is not checked at the Offered step (tokens are dead after
+  the rotation, no leak).
+- a pre-upgrade `Access{to: root}` outbox entry is dropped if the root
+  leaf went before the flush (`client/group.rs:1070`); `queue_access`
+  skips a role holder with no leaf, untested (`client/group.rs:1041`).
+- `join_self` compares leaf-key sets; add member count == list length
+  (`self_group.rs:414`). `load_psks` and build storage errors map to
+  invalid (`self_group.rs:357`). no tests for primary change,
+  Remove or Update proposal, path leaf change
+  (`self_group.rs:470,474,492`). `to_extension` does not validate; add
+  a comment (`self_state.rs:917`).
+- `await_link_welcome`: a fetch error skips the `WELCOME_WAIT` cleanup
+  (`devices.rs:443`). the self log and the reply log are made before a
+  transaction that can fail; the reply log manage token is dropped
+  (`devices.rs:225,318`).
+- the `LinkReply` AEAD has no AAD and the header has no version
+  (`link_code.rs:201-245`). `decode` allows 300 s skew past the 10 min
+  life (`link_code.rs:86,167`). error text "invalid code" against
+  "invalid link code" (`link_code.rs:137`). `FIXED_SAS` sits after its
+  use (`link_code.rs:362`).
+- a forged Welcome has a junk payload; only the forged Offer proves the
+  primary check. the welcome payload chain hash is unused and the
+  comment disagrees (`transfer.rs:377,428`). the test helper `offer()`
+  builds a Link (`transfer.rs:742`). the D2 chat is Unverified (stage
+  3).
+- a direct append failure skips `read_log` in that sync (`sync.rs:850`).
+  `start_update` hides non-SQLite errors with no log line
+  (`sync.rs:917`). `own_leaf_ready` loads the MLS group at each sync
+  (`sync.rs:908`).
+- the sender leaf goes through `root_of` twice for a commit
+  (`mod.rs:436`, `group.rs:411`). Capabilities are compared by `==`,
+  which depends on order (`mod.rs:410,441`). the lost-commit evidence
+  test does not assert the loss (`caps.rs:1042`). `device_chat` builds
+  `GroupState` twice (`client/group.rs:1499`).
+- no tests for own Left ignored, own Caps skip, removal line and count
+  down, `MemberView.devices` through `Client`. the comment of
+  `device_counts` has a poor wording.
+- `/device` subcommands are case-sensitive but `device_join_rest` is
+  not. the `LinkSas` and `LinkCode` event payloads are unused. the
+  worker mapping of `LinkDevice`, `JoinDevice`, `ConfirmLink` is
+  untested. an unreachable `None` arm in `parse_device_join`. the
+  comment of `Event::Imported` sits above the new arm (`state.rs:617`).
+- the GUI Devices window: `sync` runs from `render()` and changes
+  fields (`devices.rs:355,383`), an unused `TransferView` line (797), an
+  unused `clock` field, an expiry seen only on the 15 s tick, tests
+  check presence and not the SAS text, a tempdir leak in tests, the
+  empty-feed button takes two steps. `panels.rs:513` calls `now()`
+  with no link.
+- `LinkJoin.join_box` is required under `deny_unknown_fields`: fine
+  while stage 2 is unshipped.
+
 ## documents for users
 
 the owner asked on 2026-11-10 for documents for users, for the site and

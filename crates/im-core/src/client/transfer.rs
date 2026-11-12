@@ -44,8 +44,24 @@ pub(super) enum SelfApp {
     Link { version: u16, to: MemberId, gid: Blob, link: DeviceLink },
     /// The key package of the new device for the chat.
     Package { version: u16, gid: Blob, package: Blob },
-    /// The welcome of the add, in the form of a reply log record.
-    Welcome { version: u16, to: MemberId, gid: Blob, payload: Blob },
+    /// The welcome of the add, in the form of a reply log record, and
+    /// the tokens at the add: the offer can hold rotated ones.
+    Welcome {
+        version: u16,
+        to: MemberId,
+        gid: Blob,
+        payload: Blob,
+        #[serde(default)]
+        access: Option<WelcomeAccess>,
+    },
+}
+
+/// The log tokens of the primary when it sends the welcome.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WelcomeAccess {
+    pub write: Token,
+    pub manage: Option<Token>,
 }
 
 /// What a new device needs to use a chat.
@@ -234,8 +250,8 @@ pub(super) fn receive(
         SelfApp::Package { gid, package, .. } => {
             packaged(state, gid.data(), from, package)
         }
-        SelfApp::Welcome { gid, payload, .. } => {
-            welcomed(conn, state, gid.data(), payload.data())
+        SelfApp::Welcome { gid, payload, access, .. } => {
+            welcomed(conn, state, gid.data(), payload.data(), access)
         }
     })
 }
@@ -362,6 +378,7 @@ fn welcomed(
     state: &mut State,
     gid: &[u8],
     payload: &[u8],
+    access: Option<WelcomeAccess>,
 ) -> Result<()> {
     let own = state.own.as_ref().ok_or_else(invalid)?;
     let Some(position) = own
@@ -374,7 +391,12 @@ fn welcomed(
     if state.chats.len() >= MAX_CHATS || chat_of(state, gid).is_some() {
         return Ok(());
     }
-    let arrival = own.arrivals[position].clone();
+    let mut arrival = own.arrivals[position].clone();
+    // The tokens at the add replace the tokens of the offer.
+    if let Some(access) = access {
+        arrival.offer.log.write = access.write;
+        arrival.offer.manage = access.manage;
+    }
     let chat = match arrival.offer.kind {
         GroupKind::Direct => join_direct(conn, arrival, gid, payload)?,
         GroupKind::Group => {
@@ -501,6 +523,15 @@ pub(super) fn added(
     payload.extend_from_slice(&seq.to_be_bytes());
     payload.extend_from_slice(&chain.0);
     payload.extend_from_slice(welcome.data());
+    // A rotation after the offer changed the tokens; these are current.
+    let holds = chat
+        .group_state
+        .as_ref()
+        .is_none_or(|group| group.holds_manage(&chat.own));
+    let access = chat.log.as_ref().map(|log| WelcomeAccess {
+        write: log.write.clone(),
+        manage: chat.manage.clone().filter(|_| holds),
+    });
     let Some(own) = state.own.as_mut() else { return Ok(()) };
     if let Some(transfer) = own
         .transfer
@@ -515,6 +546,7 @@ pub(super) fn added(
         to: device,
         gid: Blob::new(gid)?,
         payload: Blob::new(payload)?,
+        access,
     });
     Ok(())
 }
@@ -878,6 +910,7 @@ impl Client {
                             chat.group.clone().ok_or_else(invalid)?,
                         )?,
                         payload: Blob::new(payload)?,
+                        access: None,
                     });
                 }
             }

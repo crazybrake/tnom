@@ -672,3 +672,43 @@ fn a_member_removal_removes_both_devices() -> Result<()> {
     assert!(!incoming(&phone, &p_group)?.contains(&text));
     Ok(())
 }
+
+#[test]
+fn the_new_device_gets_the_tokens_of_the_add() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut alice = fixture.client("a")?;
+    let ids = group_of(&mut [&mut bob, &mut alice])?;
+    let alice_id = own_id(&alice, &ids[1])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    let code = alice.link_device(PASSWORD)?;
+    phone.join_device(&code, "Phone")?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    // The offer goes out with the write token of this moment.
+    alice.sync()?;
+    assert_eq!(
+        alice.snapshot()?.transfers,
+        vec![TransferView {
+            chat: ids[1].clone(),
+            state: TransferState::Soon,
+        }]
+    );
+    // The demotion rotates the write token.
+    bob.set_role(ids[0].clone(), &alice_id, Role::Reader)?;
+    settle(&mut [&mut bob, &mut alice, &mut phone])?;
+    assert!(phone.snapshot()?.chats.is_empty());
+    assert_eq!(
+        alice.snapshot()?.transfers[0].state,
+        TransferState::ReadOnly
+    );
+    bob.set_role(ids[0].clone(), &alice_id, Role::Member)?;
+    settle(&mut [&mut bob, &mut alice, &mut phone])?;
+    let p_group = only_chat(&phone)?;
+    phone.send(p_group, "with the new token")?;
+    settle(&mut [&mut bob, &mut alice, &mut phone])?;
+    let text = "with the new token".to_owned();
+    assert!(incoming(&bob, &ids[0])?.contains(&text));
+    Ok(())
+}

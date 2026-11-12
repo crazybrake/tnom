@@ -730,6 +730,49 @@ impl Client {
     }
 }
 
+#[cfg(feature = "test-hooks")]
+impl Client {
+    /// Sends an offer and a welcome of each own chat to each other
+    /// device, with no check of the primary, as a modified client
+    /// would.
+    pub fn forge_self_events(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_ref().ok_or_else(invalid)?;
+            let devices = own.devices.as_ref().ok_or_else(invalid)?;
+            let mut forged = Vec::new();
+            for device in devices.leaves() {
+                if device == own.leaf {
+                    continue;
+                }
+                for chat in state.chats.iter().filter(|c| transferable(c))
+                {
+                    forged.push(offer_of(chat, &device)?);
+                    let mut payload = WELCOME_MAGIC.to_vec();
+                    payload.extend_from_slice(&[0; 40]);
+                    forged.push(SelfApp::Welcome {
+                        version: EVENT_VERSION,
+                        to: device.clone(),
+                        gid: Blob::new(
+                            chat.group.clone().ok_or_else(invalid)?,
+                        )?,
+                        payload: Blob::new(payload)?,
+                    });
+                }
+            }
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            own.outbox.extend(forged);
+            state.save(conn)
+        })?;
+        self.flush_self()
+    }
+
+    /// The number of offered chats that this device did not join yet.
+    pub fn arrivals(&self) -> Result<usize> {
+        Ok(self.state()?.own.map_or(0, |own| own.arrivals.len()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

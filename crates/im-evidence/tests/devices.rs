@@ -313,11 +313,15 @@ fn the_new_device_joins_a_direct_chat_and_sends() -> Result<()> {
     let got = ("to both".to_owned(), false);
     assert!(texts(&alice, &a_chat)?.contains(&got));
     assert!(texts(&phone, &p_chat)?.contains(&got));
+    // Each side shows the add once.
+    let count = |lines: Vec<String>| {
+        lines.iter().filter(|l| l.ends_with("a new device")).count()
+    };
     let new = "you have a new device".to_owned();
     assert!(events(&alice, &a_chat)?.contains(&new));
-    assert!(events(&bob, &b_chat)?
-        .iter()
-        .any(|line| line.ends_with("has a new device")));
+    assert_eq!(count(events(&alice, &a_chat)?), 1);
+    assert_eq!(count(events(&bob, &b_chat)?), 1);
+    assert!(count(events(&phone, &p_chat)?) <= 1);
     Ok(())
 }
 
@@ -424,6 +428,40 @@ fn only_the_primary_sends_offers() -> Result<()> {
     assert!(phone.snapshot()?.transfers.is_empty());
     assert!(tablet.snapshot()?.transfers.is_empty());
     assert!(alice.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_device_skips_primary_events_from_another_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, _) = fixture.pair()?;
+    let mut phone = fixture.client("a2")?;
+    let mut tablet = fixture.client("a3")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(phone.snapshot()?.chats.len(), 1);
+    // The primary now sees bob as old, so it offers nothing more.
+    drop(alice);
+    fixture.edit_state("a", |state| {
+        state["chats"][0]["peer_caps"] = serde_json::json!([]);
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    link(&mut alice, &mut tablet, &mut [&mut phone, &mut bob], "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    let before = alice.snapshot()?.transfers;
+    // The phone sends offers and welcomes as only the primary may.
+    phone.forge_self_events()?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(tablet.arrivals()?, 0);
+    assert!(tablet.snapshot()?.chats.is_empty());
+    assert_eq!(alice.arrivals()?, 0);
+    assert_eq!(alice.snapshot()?.chats.len(), 1);
+    assert_eq!(alice.snapshot()?.transfers, before);
+    // The same events from the primary are taken.
+    alice.forge_self_events()?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(tablet.arrivals()?, 1);
     Ok(())
 }
 

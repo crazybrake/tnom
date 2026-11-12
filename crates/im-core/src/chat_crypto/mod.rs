@@ -23,7 +23,8 @@ mod group;
 
 pub(crate) use group::{
     commit, commit_proposals, join_group, leave, open_from_group,
-    open_group, own_names, seal_to_member, Opened, Plan, RuleBroken,
+    open_group, own_names, seal_to_member, update_group_capabilities,
+    Opened, Plan, RuleBroken,
 };
 
 pub(crate) struct KeyChange {
@@ -157,6 +158,37 @@ fn welcome(bytes: &[u8]) -> Result<Welcome> {
     Ok(welcome)
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static OLD_LEAVES: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Makes the new leaves of this thread list no `im.device.v1`, as the
+/// leaves of a client before stage 1 did.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) fn make_old_leaves(on: bool) {
+    OLD_LEAVES.with(|old| old.set(on));
+}
+
+/// The capabilities of a new leaf.
+fn leaf_capabilities() -> Capabilities {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if OLD_LEAVES.with(std::cell::Cell::get) {
+        return Capabilities::new(
+            None,
+            None,
+            Some(&[
+                ExtensionType::Unknown(extension::EXTENSION_TYPE),
+                ExtensionType::Unknown(extension::MEMBER_EXTENSION_TYPE),
+            ]),
+            None,
+            None,
+        );
+    }
+    extension::capabilities()
+}
+
 /// A key package for one chat identity. Its leaf lists the extension
 /// of the group state, which each member must support.
 pub(crate) fn key_package(
@@ -167,7 +199,7 @@ pub(crate) fn key_package(
 ) -> Result<KeyPackage> {
     let provider = Provider::new(conn);
     Ok(KeyPackage::builder()
-        .leaf_node_capabilities(extension::capabilities())
+        .leaf_node_capabilities(leaf_capabilities())
         .leaf_node_extensions(extensions)
         .build(SUITE, &provider, signer, credential)?
         .key_package()
@@ -187,7 +219,7 @@ pub(crate) fn create_group(
         MlsGroupCreateConfig::builder()
             .ciphersuite(SUITE)
             .use_ratchet_tree_extension(true)
-            .capabilities(extension::capabilities())
+            .capabilities(leaf_capabilities())
             .with_group_context_extensions(extension::context_extensions(
                 state, false,
             )?)
@@ -288,11 +320,14 @@ pub(crate) fn join(
     own: &Token,
 ) -> Result<(Vec<u8>, Token)> {
     let provider = Provider::new(conn);
+    // A text sealed just before a commit opens after it, as for the
+    // creator.
     let config =
         MlsGroupJoinConfig::builder()
             .sender_ratchet_configuration(
                 SenderRatchetConfiguration::default(),
             )
+            .max_past_epochs(MAX_PAST_EPOCHS)
             .build();
     let staged = ProcessedWelcome::new_from_welcome(
         &provider,
@@ -483,7 +518,12 @@ pub(crate) fn open(
                 matches!(proposal.proposal(), Proposal::Update(_))
             });
             let before = before.as_ref().ok_or_else(invalid)?;
-            if from.0 != *creator || !updates {
+            let old = group.public_group().leaf(sender.index);
+            // Each person may give its leaf the capabilities of this
+            // version.
+            let capabilities =
+                old.is_some_and(|old| capabilities_only(old, &staged));
+            if (from.0 != *creator || !updates) && !capabilities {
                 device_commit(&group, &members, before, sender, &staged)?;
             }
             if let Some(leaf) = staged.update_path_leaf_node() {
@@ -678,6 +718,90 @@ pub(crate) fn change_devices(
         "commit exceeds envelope limit"
     );
     Ok((commit, welcome))
+}
+
+/// Whether a leaf lists `im.device.v1` in its capabilities.
+fn lists_devices(leaf: &LeafNode) -> bool {
+    let wanted = ExtensionType::Unknown(device::DEVICE_EXTENSION_TYPE);
+    leaf.capabilities().extensions().contains(&wanted)
+}
+
+/// True when each leaf lists `im.device.v1`. Else MLS refuses the
+/// commit of the first device.
+pub(crate) fn leaves_ready(conn: &Connection, gid: &[u8]) -> Result<bool> {
+    let group = load(conn, gid)?;
+    let tree = group.public_group();
+    let ready = group
+        .members()
+        .all(|member| tree.leaf(member.index).is_some_and(lists_devices));
+    Ok(ready)
+}
+
+/// True when the own leaf lists `im.device.v1`.
+pub(crate) fn own_leaf_ready(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<bool> {
+    let group = load(conn, gid)?;
+    Ok(group.own_leaf_node().is_some_and(lists_devices))
+}
+
+/// A commit with no proposals whose own leaf keeps its key and its
+/// extensions and gets the capabilities of this version. The commit
+/// stays pending until the server log accepts it.
+fn capabilities_commit(
+    conn: &Connection,
+    mut group: MlsGroup,
+    signer: &SignatureKeyPair,
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let leaf = group.own_leaf_node().ok_or_else(invalid)?;
+    // The others refuse an update that changes nothing.
+    ensure!(*leaf.capabilities() != extension::capabilities(), invalid());
+    let parameters = LeafNodeParameters::builder()
+        .with_extensions(leaf.extensions().clone())
+        .with_capabilities(extension::capabilities())
+        .build();
+    let bundle = group
+        .commit_builder()
+        .force_self_update(true)
+        .leaf_node_parameters(parameters)
+        .load_psks(provider.storage())
+        .map_err(|_| invalid())?
+        .build(provider.rand(), provider.crypto(), signer, |_| false)
+        .map_err(|_| invalid())?
+        .stage_commit(&provider)
+        .map_err(|_| anyhow!("commit staging failed"))?;
+    let commit = bundle.into_messages().0.to_bytes()?;
+    ensure!(commit.len() <= MAX_ENVELOPE, "commit exceeds envelope limit");
+    Ok(commit)
+}
+
+/// Whether a commit has no proposals and only gives the leaf `old` of
+/// its sender the capabilities of this version.
+pub(super) fn capabilities_only(
+    old: &LeafNode,
+    staged: &StagedCommit,
+) -> bool {
+    let wanted = extension::capabilities();
+    staged.queued_proposals().next().is_none()
+        && staged.update_path_leaf_node().is_some_and(|leaf| {
+            leaf.extensions() == old.extensions()
+                && *leaf.capabilities() == wanted
+                && *old.capabilities() != wanted
+        })
+}
+
+/// Updates the capabilities of the own leaf in a direct chat.
+pub(crate) fn update_capabilities(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+) -> Result<Vec<u8>> {
+    let group = load(conn, gid)?;
+    let state = GroupState::from_group(&group)?;
+    ensure!(state.kind == GroupKind::Direct, "not a direct chat");
+    capabilities_commit(conn, group, signer)
 }
 
 /// Joins a direct chat as a device of `own`. The new leaf must be

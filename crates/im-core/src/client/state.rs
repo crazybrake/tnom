@@ -428,19 +428,28 @@ pub(super) fn caps_support(version: u16, caps: &[String]) -> Option<bool> {
     fits.then(|| caps.iter().any(|name| name == DEVICES_V1))
 }
 
-/// True when each other person of the chat sent caps with devices.
-// Stage 2 reads this before it adds a device.
-#[allow(dead_code)]
-pub(crate) fn devices_ready(chat: &Chat) -> bool {
-    match (&chat.group_state, &chat.peer) {
+/// True when each other writer of the chat sent caps with devices and
+/// each leaf lists `im.device.v1`. A reader sends no caps, so only its
+/// leaf counts.
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+pub(crate) fn devices_ready(
+    conn: &Connection,
+    chat: &Chat,
+) -> Result<bool> {
+    let Some(gid) = &chat.group else {
+        return Ok(false);
+    };
+    let sent = match (&chat.group_state, &chat.peer) {
         (Some(group), _) => group
             .roles
             .keys()
             .filter(|member| **member != chat.own)
+            .filter(|member| super::group::tokens(group, member).0)
             .all(|member| chat.peer_caps.contains(member)),
         (None, Some(peer)) => chat.peer_caps.contains(peer),
         (None, None) => false,
-    }
+    };
+    Ok(sent && chat_crypto::leaves_ready(conn, gid)?)
 }
 
 /// True when the vault holds data but no client state of this format.

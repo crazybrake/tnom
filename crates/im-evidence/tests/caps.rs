@@ -2,8 +2,8 @@ mod common;
 
 use anyhow::Result;
 use common::{Fixture, Lie};
-use im_core::client::{Client, InviteOptions};
-use im_core::group::InviteKind;
+use im_core::client::{ChatView, Client, InviteOptions};
+use im_core::group::{InviteKind, MemberId, Role};
 
 fn once() -> InviteOptions {
     InviteOptions {
@@ -102,4 +102,80 @@ fn a_stored_leave_proposal_does_not_stop_a_sync() -> Result<()> {
     carol.sync()?;
     assert!(carol.caps_state(&carol_group)?.0);
     Ok(())
+}
+
+#[test]
+fn a_lost_own_commit_in_a_direct_chat_is_made_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    Client::make_old_leaves(true);
+    let made = fixture.pair();
+    Client::make_old_leaves(false);
+    // Both update in the epoch of the add. The first commit in the log
+    // wins, so the other client makes its update again.
+    let (mut alice, mut bob, a, b) = made?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(alice.leaves_ready(&a)?);
+    assert!(bob.leaves_ready(&b)?);
+    assert!(alice.caps_state(&a)?.1);
+    assert!(bob.caps_state(&b)?.1);
+    alice.send(a.clone(), "after the updates")?;
+    bob.send(b.clone(), "back")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&bob, &b), ["after the updates"]);
+    assert_eq!(incoming(&alice, &a), ["back"]);
+    Ok(())
+}
+
+#[test]
+fn a_reader_with_an_old_leaf_blocks_devices() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    Client::make_old_leaves(true);
+    let joined = bob.join(&code);
+    Client::make_old_leaves(false);
+    let bob_group = joined?;
+    alice.sync()?;
+    let bob_id = others(&alice, &group).remove(0);
+    alice.set_role(group.clone(), &bob_id, Role::Reader)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    // A reader sends no caps and no update, so its old leaf blocks.
+    assert!(!bob.caps_state(&bob_group)?.0);
+    assert!(!alice.leaves_ready(&group)?);
+    assert!(!alice.caps_state(&group)?.1);
+    alice.set_role(group.clone(), &bob_id, Role::Member)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(alice.leaves_ready(&group)?);
+    assert!(alice.caps_state(&group)?.1);
+    Ok(())
+}
+
+fn incoming(client: &Client, id: &str) -> Vec<String> {
+    chat(client, id)
+        .messages
+        .into_iter()
+        .filter(|message| !message.outgoing && message.event.is_none())
+        .map(|message| message.text)
+        .collect()
+}
+
+fn others(client: &Client, id: &str) -> Vec<MemberId> {
+    chat(client, id)
+        .members
+        .into_iter()
+        .filter(|member| !member.own)
+        .map(|member| member.id)
+        .collect()
+}
+
+fn chat(client: &Client, id: &str) -> ChatView {
+    client
+        .snapshot()
+        .unwrap()
+        .chats
+        .into_iter()
+        .find(|chat| chat.id == id)
+        .expect("chat")
 }

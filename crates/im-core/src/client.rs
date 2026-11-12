@@ -578,13 +578,34 @@ impl Client {
         })
     }
 
-    /// Whether this client sent caps to a chat, and whether each other
-    /// person of it sent caps.
+    /// Whether this client sent caps to a chat, and whether the chat is
+    /// ready for devices.
     #[cfg(feature = "test-hooks")]
-    pub fn caps_state(&self, id: &str) -> Result<(bool, bool)> {
+    pub fn caps_state(&mut self, id: &str) -> Result<(bool, bool)> {
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
-        Ok((chat.caps_sent, state::devices_ready(chat)))
+        let ready = self
+            .vault
+            .transaction(|conn| state::devices_ready(conn, chat))?;
+        Ok((chat.caps_sent, ready))
+    }
+
+    /// Whether each leaf of a chat lists `im.device.v1`.
+    #[cfg(feature = "test-hooks")]
+    pub fn leaves_ready(&mut self, id: &str) -> Result<bool> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let gid = chat.group.clone().ok_or_else(|| anyhow!("no group"))?;
+        self.vault.transaction(|conn| {
+            crate::chat_crypto::leaves_ready(conn, &gid)
+        })
+    }
+
+    /// Makes the new leaves of this thread list no `im.device.v1`, as
+    /// the leaves of a client before stage 1 did.
+    #[cfg(feature = "test-hooks")]
+    pub fn make_old_leaves(on: bool) {
+        crate::chat_crypto::make_old_leaves(on);
     }
 
     /// Sends with no check of own rights, as a modified client would.

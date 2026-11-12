@@ -362,6 +362,17 @@ pub(crate) fn commit_proposals(
     Ok(Some(commit(conn, gid, signer, plan)?))
 }
 
+/// Updates the capabilities of the own leaf in a group.
+pub(crate) fn update_group_capabilities(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+) -> Result<Vec<u8>> {
+    let group = load(conn, gid)?;
+    group_state(&group)?;
+    super::capabilities_commit(conn, group, signer)
+}
+
 /// A proposal that removes the sender from the group.
 pub(crate) fn leave(
     conn: &Connection,
@@ -473,6 +484,11 @@ pub(crate) fn open_group(
                     _ => return Err(invalid()),
                 }
             }
+            let old_leaf = group.public_group().leaf(sender.index);
+            // Each person may give its leaf the capabilities of this
+            // version, also with no right.
+            let capabilities = old_leaf
+                .is_some_and(|old| super::capabilities_only(old, &staged));
             let mut renamed = false;
             if let Some(leaf) = staged.update_path_leaf_node() {
                 leaf_change(leaf, sender)?;
@@ -500,19 +516,21 @@ pub(crate) fn open_group(
             if *extensions != expected {
                 return Err(invalid());
             }
-            check(&Change {
-                old: &old,
-                new: &new_state,
-                committer: &from,
-                added: &roster.added,
-                removed: &roster.removed,
-                leaving: &roster.leaving,
-                renamed,
-                devices: &roster.devices,
-                most_devices: roster.most_devices,
-                leaves: roster.leaves,
-            })
-            .map_err(|_| invalid())?;
+            if !capabilities {
+                check(&Change {
+                    old: &old,
+                    new: &new_state,
+                    committer: &from,
+                    added: &roster.added,
+                    removed: &roster.removed,
+                    leaving: &roster.leaving,
+                    renamed,
+                    devices: &roster.devices,
+                    most_devices: roster.most_devices,
+                    leaves: roster.leaves,
+                })
+                .map_err(|_| invalid())?;
+            }
             group.merge_staged_commit(&provider, *staged)?;
             Ok(Opened::Commit(Box::new(CommitInfo {
                 committer: from,

@@ -461,7 +461,7 @@ impl Client {
         self.close_boxes(id)
     }
 
-    fn append_commit(&mut self, id: &str) -> Result<()> {
+    pub(super) fn append_commit(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;
         let chat = &state.chats[index];
@@ -1009,7 +1009,10 @@ fn merged(
 }
 
 /// Which tokens the rights of a member need: write, manage.
-fn tokens(group: &GroupState, member: &MemberId) -> (bool, bool) {
+pub(super) fn tokens(
+    group: &GroupState,
+    member: &MemberId,
+) -> (bool, bool) {
     let manage = group.holds_manage(member);
     (manage || group.rights_of(member).has(Rights::SEND), manage)
 }

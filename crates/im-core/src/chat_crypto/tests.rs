@@ -919,3 +919,147 @@ fn a_new_key_on_the_root_leaf_of_the_peer_is_a_key_change() -> Result<()> {
     assert_eq!(Some(&change.candidate), key.as_ref());
     Ok(())
 }
+
+/// A pair whose two leaves list no `im.device.v1`.
+fn old_pair() -> Result<Pair> {
+    make_old_leaves(true);
+    let made = pair();
+    make_old_leaves(false);
+    made
+}
+
+/// A commit with no proposals and a new own leaf, as a modified client
+/// could make it. It stays pending.
+fn raw_update(
+    vault: &mut Vault,
+    gid: &[u8],
+    leaf: &Token,
+    extensions: Extensions<LeafNode>,
+) -> Result<Vec<u8>> {
+    vault.transaction(|conn| {
+        let provider = Provider::new(conn);
+        let signer = signer_of(conn, leaf);
+        let mut group = load(conn, gid)?;
+        let parameters = LeafNodeParameters::builder()
+            .with_extensions(extensions)
+            .with_capabilities(extension::capabilities())
+            .build();
+        let bundle = group
+            .commit_builder()
+            .force_self_update(true)
+            .leaf_node_parameters(parameters)
+            .load_psks(provider.storage())
+            .map_err(|_| invalid())?
+            .build(provider.rand(), provider.crypto(), &signer, |_| true)
+            .map_err(|_| invalid())?
+            .stage_commit(&provider)
+            .map_err(|_| invalid())?;
+        Ok(bundle.into_messages().0.to_bytes()?)
+    })
+}
+
+fn update_caps(
+    vault: &mut Vault,
+    gid: &[u8],
+    leaf: &Token,
+) -> Result<Vec<u8>> {
+    vault.transaction(|conn| {
+        let commit =
+            update_capabilities(conn, gid, &signer_of(conn, leaf))?;
+        merge_pending(conn, gid)?;
+        Ok(commit)
+    })
+}
+
+fn ready(vault: &mut Vault, gid: &[u8]) -> Result<bool> {
+    vault.transaction(|conn| leaves_ready(conn, gid))
+}
+
+#[test]
+fn a_capabilities_update_of_the_own_leaf_is_accepted() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } =
+        old_pair()?;
+    // The joiner is no creator, so only the capabilities rule lets it in.
+    let commit = update_caps(&mut b, &gid, &b_key)?;
+    let opened = a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    assert!(opened.is_none());
+    let lists = a.transaction(|conn| {
+        let group = load(conn, &gid)?;
+        let wanted = ExtensionType::Unknown(device::DEVICE_EXTENSION_TYPE);
+        let lists = group.members().all(|member| {
+            let leaf = group.public_group().leaf(member.index).unwrap();
+            let own =
+                member.signature_key.as_slice() == b_key.0.as_slice();
+            leaf.capabilities().extensions().contains(&wanted) == own
+        });
+        Ok(lists)
+    })?;
+    assert!(lists);
+    let packet = text(&mut b, &gid, &b_key, b"after the update")?;
+    let opened = a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &packet)
+    })?;
+    assert_eq!(opened.expect("text").0, b"after the update");
+    Ok(())
+}
+
+#[test]
+fn a_capabilities_update_that_changes_the_name_is_refused() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } =
+        old_pair()?;
+    let named = extension::member_extensions(Some("bob"), None)?;
+    let commit = raw_update(&mut b, &gid, &b_key, named)?;
+    let before = epoch(&mut a, &gid)?;
+    let error = a
+        .transaction(|conn| {
+            open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+        })
+        .unwrap_err();
+    assert!(error.downcast_ref::<InvalidPacket>().is_some());
+    assert_eq!(epoch(&mut a, &gid)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_capabilities_update_that_drops_the_link_is_refused() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (mut b2, commit) =
+        device_of(&mut b, &b_key, &b_key, &a_key, &gid)?;
+    a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    let key = b2.key.clone();
+    let commit =
+        raw_update(&mut b2.vault, &gid, &key, Extensions::empty())?;
+    let before = epoch(&mut a, &gid)?;
+    let error = a
+        .transaction(|conn| {
+            open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+        })
+        .unwrap_err();
+    assert!(error.downcast_ref::<InvalidPacket>().is_some());
+    assert_eq!(epoch(&mut a, &gid)?, before);
+    Ok(())
+}
+
+#[test]
+fn an_old_leaf_blocks_devices_until_its_update() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } =
+        old_pair()?;
+    assert!(!ready(&mut a, &gid)?);
+    let commit = update_caps(&mut b, &gid, &b_key)?;
+    a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    // The own leaf of the creator is still old.
+    assert!(!ready(&mut a, &gid)?);
+    let commit = update_caps(&mut a, &gid, &a_key)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    assert!(ready(&mut a, &gid)?);
+    assert!(ready(&mut b, &gid)?);
+    Ok(())
+}

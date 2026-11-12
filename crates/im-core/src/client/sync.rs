@@ -163,8 +163,29 @@ impl Client {
     }
 
     /// Queues one caps record for a ready chat that has sent none. The
-    /// flag and the record change in the same transaction.
+    /// flag and the record change in the same transaction. An own leaf
+    /// with old capabilities also gets an update next to the record.
     fn queue_caps(&mut self, id: &str) -> Result<()> {
+        self.caps_record(id)?;
+        let state = self.state()?;
+        if !wants_update(&state, state.chat_index(id)?) {
+            return Ok(());
+        }
+        // The next sync appends the commit after the caps record, so
+        // that a joiner with no past epochs still reads the record.
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            if wants_update(&state, index)
+                && start_update(conn, &mut state.chats[index])?
+            {
+                state.save(conn)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn caps_record(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         if !wants_caps(&state, state.chat_index(id)?) {
             return Ok(());
@@ -226,7 +247,9 @@ impl Client {
                 {
                     self.sync_group(&id)
                 }
-                Stage::Ready => self.read_log(&id),
+                Stage::Ready => self
+                    .append_commit(&id)
+                    .and_then(|()| self.read_log(&id)),
                 Stage::Closed => Ok(()),
             };
             if let Err(error) = result {
@@ -533,15 +556,61 @@ impl Client {
 
 use super::join::WELCOME_WAIT;
 
+// Whether a writer can send to a chat now.
+fn may_send(chat: &Chat) -> bool {
+    let group = chat.kind == crate::group::GroupKind::Group;
+    chat.ready()
+        && chat.candidate.is_none()
+        && chat.log.is_some()
+        && (!group || (chat.writable && chat.group_state.is_some()))
+}
+
 // Whether a chat is ready for its caps record and has sent none.
 fn wants_caps(state: &State, index: usize) -> bool {
     let chat = &state.chats[index];
-    let group = chat.kind == crate::group::GroupKind::Group;
-    let ready = chat.ready()
-        && chat.candidate.is_none()
-        && chat.log.is_some()
-        && (!group || (chat.writable && chat.group_state.is_some()));
-    ready && !chat.caps_sent && state.outbox.len() < MAX_OUTBOX
+    may_send(chat) && !chat.caps_sent && state.outbox.len() < MAX_OUTBOX
+}
+
+// Whether a chat can take an own commit now. A reader makes none.
+fn wants_update(state: &State, index: usize) -> bool {
+    let chat = &state.chats[index];
+    may_send(chat) && chat.pending_commit.is_none()
+}
+
+// Saves an update of the own leaf as the pending commit when the leaf
+// lacks `im.device.v1`. A lost commit is made again in a later sync.
+fn start_update(
+    conn: &rusqlite::Connection,
+    chat: &mut Chat,
+) -> Result<bool> {
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    if chat_crypto::own_leaf_ready(conn, &gid)? {
+        return Ok(false);
+    }
+    let signer = load_signer(conn, &chat.own)?;
+    let made = if chat.kind == crate::group::GroupKind::Group {
+        chat_crypto::update_group_capabilities(conn, &gid, &signer)
+    } else {
+        chat_crypto::update_capabilities(conn, &gid, &signer)
+    };
+    let commit = match made {
+        Ok(commit) => commit,
+        Err(error) if error.is::<rusqlite::Error>() => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit)?,
+        seq: None,
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+    });
+    Ok(true)
 }
 
 // Handles one log record. A record that cannot be read is skipped, so
@@ -557,15 +626,27 @@ fn receive(
     }
     let chat = &mut state.chats[index];
     chat.cursor = chat.cursor.max(record.seq);
-    // After a peer key change, nothing from this chat counts as the peer.
-    if chat.own_records.contains(&record.seq) || chat.candidate.is_some() {
-        return Ok(());
-    }
     let (Some(gid), Some(peer), Some(creator)) =
         (chat.group.clone(), chat.peer.clone(), chat.creator.clone())
     else {
         return Ok(());
     };
+    // After a peer key change, nothing from this chat counts as the peer.
+    if chat.candidate.is_some() {
+        return Ok(());
+    }
+    // An own commit merges only as the first valid commit of its epoch.
+    if chat.own_records.contains(&record.seq) {
+        let own = chat
+            .pending_commit
+            .as_ref()
+            .is_some_and(|pending| pending.seq == Some(record.seq));
+        if own && chat_crypto::pending_commit(conn, &gid)? {
+            chat_crypto::merge_pending(conn, &gid)?;
+            chat.pending_commit = None;
+        }
+        return Ok(());
+    }
     let Some(payload) = &record.payload else {
         return Ok(());
     };
@@ -582,7 +663,11 @@ fn receive(
         // client drops each record of an own device.
         Ok(Some((_, from))) if from == chat.own => return Ok(()),
         Ok(Some((plaintext, from))) => (plaintext, from),
-        Ok(None) => return Ok(()),
+        // MLS drops an own pending commit when another commit merges.
+        Ok(None) => {
+            chat.pending_commit = None;
+            return Ok(());
+        }
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {
                 chat.candidate = Some(change.candidate.clone());

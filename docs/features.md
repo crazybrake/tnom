@@ -138,8 +138,14 @@ commit as a feature change. the state is of 2026-11-09.
   a bad link on any leaf refuses the commit or welcome.
 - caps record: `App::Caps` in `client/state.rs` (`caps_support`,
   `devices_ready`), `queue_caps` in `client/sync.rs`, caps again after
-  an add in `client/group.rs`. a group reader sends no caps; stage 2
-  reads its leaf capabilities instead.
+  an add in `client/group.rs`. a group reader sends no caps; only its
+  leaf capabilities count.
+- old leaves: an own leaf with no `0xF0A4` sends a capabilities-only
+  update next to its caps record (`update_capabilities`,
+  `update_group_capabilities`, `capabilities_only` in `chat_crypto`;
+  `start_update` in `client/sync.rs`). a direct chat uses
+  `Chat::pending_commit` as a group does. `devices_ready` also needs
+  `leaves_ready`: each leaf lists `0xF0A4`.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;
   `im-core/tests/group_rules.rs`, `im-evidence/tests/caps.rs`; see

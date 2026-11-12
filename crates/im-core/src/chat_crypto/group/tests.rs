@@ -959,3 +959,48 @@ fn a_text_checks_only_the_link_of_its_sender() -> Result<()> {
     assert_eq!(device::root_checks() - before, 10);
     Ok(())
 }
+
+fn update_caps(member: &mut Member, gid: &[u8]) -> Result<Vec<u8>> {
+    let id = member.id.clone();
+    member.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        let commit = update_group_capabilities(conn, gid, &signer)?;
+        crate::chat_crypto::merge_pending(conn, gid)?;
+        Ok(commit)
+    })
+}
+
+fn ready(member: &mut Member, gid: &[u8]) -> Result<bool> {
+    member
+        .vault
+        .transaction(|conn| crate::chat_crypto::leaves_ready(conn, gid))
+}
+
+#[test]
+fn a_capabilities_update_of_the_own_leaf_is_accepted() -> Result<()> {
+    crate::chat_crypto::make_old_leaves(true);
+    let made = trio();
+    crate::chat_crypto::make_old_leaves(false);
+    let mut t = made?;
+    let gid = t.gid.clone();
+    assert!(!ready(&mut t.a, &gid)?);
+    // A plain member has no right to change the group, but it may
+    // update the capabilities of its own leaf.
+    let commit = update_caps(&mut t.b, &gid)?;
+    assert!(matches!(open(&mut t.a, &gid, &commit)?, Opened::Commit(_)));
+    assert!(matches!(open(&mut t.c, &gid, &commit)?, Opened::Commit(_)));
+    let commit = update_caps(&mut t.c, &gid)?;
+    open(&mut t.a, &gid, &commit)?;
+    open(&mut t.b, &gid, &commit)?;
+    assert!(!ready(&mut t.a, &gid)?);
+    let commit = update_caps(&mut t.a, &gid)?;
+    open(&mut t.b, &gid, &commit)?;
+    open(&mut t.c, &gid, &commit)?;
+    for member in [&mut t.a, &mut t.b, &mut t.c] {
+        assert!(ready(member, &gid)?);
+    }
+    assert_eq!(current(&mut t.b, &gid)?, current(&mut t.a, &gid)?);
+    let packet = text(&mut t.c, &gid, b"after the update")?;
+    assert!(matches!(open(&mut t.a, &gid, &packet)?, Opened::Text(..)));
+    Ok(())
+}

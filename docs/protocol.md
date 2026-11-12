@@ -462,14 +462,22 @@ are ignored.
 
 the record goes again after a commit adds a new person to a group,
 because a new member cannot read older epochs. a chat is ready for
-devices when each other person of it sent caps with `devices-v1`.
+devices when each other writer of it sent caps with `devices-v1` and
+each leaf lists `0xF0A4` in its MLS capabilities.
 
-a group reader has no write token, so it cannot append a device commit
-or a caps record. it keeps one leaf in the group, and its other devices
-do not join that group until it becomes a writer. for a reader, `0xF0A4`
-in its MLS leaf capabilities is the support signal. stage 2 changes
-`devices_ready` to that rule; today `devices_ready` needs a caps record
-from each other person.
+a leaf made before stage 1 lists no `0xF0A4`, so MLS refuses the first
+device add. a writer with such a leaf sends a commit next to its caps
+record: no proposals, and an update path whose leaf keeps the signature
+key and the leaf extensions and gets the capabilities of this version.
+both rule sets accept that commit from each person. in a direct chat it
+merges as an own group commit does: only when the client reads it as
+the first valid commit of its epoch; a lost one is made again.
+
+a group reader has no write token, so it cannot append a device commit,
+a caps record, or this update. it keeps one leaf in the group, and its
+other devices do not join that group until it becomes a writer. for a
+reader, `0xF0A4` in its MLS leaf capabilities is the only signal, so a
+reader with an old leaf blocks devices in that group.
 
 ## links and references
 

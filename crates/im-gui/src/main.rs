@@ -220,6 +220,8 @@ mod mac {
             im_gui::platform::macos::set_menus(
                 cx,
                 &name,
+                &im_gui::views::about_title(),
+                im_gui::views::ShowAbout,
                 im_gui::views::ShowDevices,
                 Quit,
             );

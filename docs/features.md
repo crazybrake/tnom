@@ -109,6 +109,9 @@ commit as a feature change. the state is of 2026-11-09.
   `views/feed.rs` (`FeedEvent`), `views/group_info.rs`.
 - GUI date pill while the feed scrolls: `model/feed.rs` (`top_date`),
   `views/feed.rs` (`DATE_PILL`, `jumping`).
+- GUI About window (app menu "About NAME"): `views/about.rs`
+  (`version_text`, `AboutSheet`); the build hash `IM_BUILD` comes from
+  `im-gui/build.rs`. `im --version` shows `IM_COMMIT` (`im-cli`).
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
 

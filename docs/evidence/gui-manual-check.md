@@ -320,6 +320,17 @@ once", or "read only on this device".
 - result:
 - screenshot:
 
+## 36. the About window
+
+open the app menu and choose "About NAME" (first item, above
+"Devices…"). the window shows the name, and "Version X.Y.Z (build
+HASH)"; the hash is the short git hash of the build, with "-dirty" for
+a build from a changed tree. Copy puts that line on the clipboard.
+Close and Escape close the window.
+
+- result:
+- screenshot:
+
 ## links and references
 
 - `docs/superpowers/specs/2026-11-07-gui-macos-design.md`

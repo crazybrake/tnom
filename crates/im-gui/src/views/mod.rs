@@ -1,5 +1,6 @@
 //! GPUI views. Only this module tree, `bridge.rs`, and `main.rs` use
 //! GPUI types.
+mod about;
 mod chat_menu;
 mod composer;
 mod devices;
@@ -21,7 +22,8 @@ pub mod windows;
 pub use chat_menu::OpenWindow;
 pub use root::Root;
 pub use shell::bind_keys;
-pub use shell_keys::ShowDevices;
+pub use about::{title as about_title, version_text};
+pub use shell_keys::{ShowAbout, ShowDevices};
 
 use crate::bridge::Bridge;
 use gpui::{

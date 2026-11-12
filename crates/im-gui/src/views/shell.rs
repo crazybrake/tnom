@@ -3,6 +3,7 @@
 //! layout model says. A secondary window shows one chat.
 use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
+use super::about::AboutSheet;
 use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
 use super::info::{status_sheet, InfoPanel};
@@ -66,6 +67,7 @@ pub struct Shell {
     pub(crate) composer: Entity<ComposerView>,
     pub(crate) new_chat: Entity<NewChat>,
     pub(crate) devices: Entity<DevicesSheet>,
+    pub(crate) about: Entity<AboutSheet>,
     pub(crate) search: Entity<SearchBar>,
     pub(crate) info: Entity<InfoPanel>,
     verify: Entity<VerifySheet>,
@@ -89,6 +91,7 @@ impl Shell {
         let new_chat = cx.new(|cx| NewChat::new(b(), view, window, cx));
         let devices =
             cx.new(|cx| DevicesSheet::new(b(), view, window, cx));
+        let about = cx.new(|_| AboutSheet::new());
         let search = cx.new(|cx| SearchBar::new(b(), view, window, cx));
         let info = cx.new(|cx| InfoPanel::new(b(), view, window, cx));
         let verify = cx.new(|cx| VerifySheet::new(b(), view, cx));
@@ -202,6 +205,7 @@ impl Shell {
             composer,
             new_chat,
             devices,
+            about,
             search,
             info,
             verify,
@@ -686,7 +690,10 @@ impl Render for Shell {
         if let Some(menu) = self.chat_menu_element() {
             screen = screen.child(menu);
         }
-        screen.child(self.new_chat.clone()).child(self.devices.clone())
+        screen
+            .child(self.new_chat.clone())
+            .child(self.devices.clone())
+            .child(self.about.clone())
     }
 }
 

@@ -25,6 +25,7 @@ actions!(
         ShowInfo,
         ShowSettings,
         ShowDevices,
+        ShowAbout,
         CloseWindow,
         Chat1,
         Chat2,
@@ -112,6 +113,7 @@ impl Shell {
         if feed.has_dialog()
             || self.new_chat.read(cx).is_open()
             || self.devices.read(cx).is_open()
+            || self.about.read(cx).is_open()
             || panel
             || info
         {
@@ -346,6 +348,8 @@ impl Shell {
                     });
                 } else if self.new_chat.read(cx).is_open() {
                     self.new_chat.update(cx, |n, cx| n.close(window, cx));
+                } else if self.about.read(cx).is_open() {
+                    self.about.update(cx, |a, cx| a.close(cx));
                 } else if self.devices.read(cx).is_open() {
                     self.devices.update(cx, |d, cx| d.close(window, cx));
                 } else {
@@ -441,6 +445,9 @@ impl Shell {
             }))
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
                 this.show_status(cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowAbout, _, cx| {
+                this.about.update(cx, |a, cx| a.show(cx))
             }))
             .on_action(cx.listener(|this, _: &ShowDevices, _, cx| {
                 this.show_devices(cx)

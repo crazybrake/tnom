@@ -44,7 +44,10 @@ pub(crate) fn transfer_text(state: &TransferState) -> String {
     match state {
         TransferState::Soon => "joins soon".to_owned(),
         TransferState::OldPeer(person) => {
-            format!("waits: {} uses an old version", clean_text(person))
+            format!(
+                "waits until {} opens the new version once",
+                clean_text(person)
+            )
         }
         TransferState::ReadOnly => "read only on this device".to_owned(),
     }
@@ -669,7 +672,7 @@ mod tests {
         assert_eq!(transfer_text(&TransferState::Soon), "joins soon");
         assert_eq!(
             transfer_text(&TransferState::OldPeer("Bob".into())),
-            "waits: Bob uses an old version"
+            "waits until Bob opens the new version once"
         );
         assert_eq!(
             transfer_text(&TransferState::ReadOnly),

@@ -777,15 +777,30 @@ fn lists_devices(leaf: &LeafNode) -> bool {
     leaf.capabilities().extensions().contains(&wanted)
 }
 
-/// True when each leaf lists `im.device.v1`. Else MLS refuses the
-/// commit of the first device.
-pub(crate) fn leaves_ready(conn: &Connection, gid: &[u8]) -> Result<bool> {
+/// The roots of the leaves that list no `im.device.v1`.
+pub(crate) fn old_leaf_roots(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<BTreeSet<MemberId>> {
     let group = load(conn, gid)?;
     let tree = group.public_group();
-    let ready = group
-        .members()
-        .all(|member| tree.leaf(member.index).is_some_and(lists_devices));
-    Ok(ready)
+    let roots = leaf_roots(&group)?;
+    let mut old = BTreeSet::new();
+    for member in group.members() {
+        if tree.leaf(member.index).is_some_and(lists_devices) {
+            continue;
+        }
+        let key = member_key(&member.credential, &member.signature_key)?;
+        old.insert(roots.get(&MemberId(key)).ok_or_else(invalid)?.clone());
+    }
+    Ok(old)
+}
+
+/// True when each leaf lists `im.device.v1`. Else MLS refuses the
+/// commit of the first device.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) fn leaves_ready(conn: &Connection, gid: &[u8]) -> Result<bool> {
+    Ok(old_leaf_roots(conn, gid)?.is_empty())
 }
 
 /// True when the own leaf lists `im.device.v1`.

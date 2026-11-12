@@ -314,8 +314,8 @@ shows "NAME wants to link. Compare the code on both screens" with the
 same number as the new device. "They match" links, "Cancel" does not.
 a new profile with no chat shows "Link to my other device": paste the
 code, name the device, and compare the number. the lists of chats that
-wait show "joins soon", "waits: PERSON uses an old version", or "read
-only on this device".
+wait show "joins soon", "waits until PERSON opens the new version
+once", or "read only on this device".
 
 - result:
 - screenshot:

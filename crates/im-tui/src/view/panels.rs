@@ -465,7 +465,7 @@ fn draw_devices(
             let text = match &transfer.state {
                 TransferState::Soon => "joins soon".to_owned(),
                 TransferState::OldPeer(person) => format!(
-                    "waits: {} uses an old version",
+                    "waits until {} opens the new version once",
                     clean_text(person)
                 ),
                 TransferState::ReadOnly => {

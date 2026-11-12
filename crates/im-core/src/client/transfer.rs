@@ -84,7 +84,7 @@ pub(super) struct ChatOffer {
 pub enum TransferState {
     /// The device joins after the steps and the pause.
     Soon,
-    /// The peer, by this label, uses an old version.
+    /// The person, by this name, did not open the new version yet.
     OldPeer(String),
     /// This person only reads the group.
     ReadOnly,
@@ -166,6 +166,21 @@ fn shown_label(chat: &Chat) -> String {
     })
 }
 
+/// The person that a chat waits for: the label of a direct chat, else
+/// the name of one member, and "and N more" for several.
+fn waited_for(chat: &Chat, late: &[MemberId]) -> String {
+    let late: Vec<&MemberId> =
+        late.iter().filter(|member| **member != chat.own).collect();
+    if chat.kind != GroupKind::Group || late.is_empty() {
+        return shown_label(chat);
+    }
+    let first = super::names::shown(chat, late[0]);
+    match late.len() - 1 {
+        0 => first,
+        more => format!("{first} and {more} more"),
+    }
+}
+
 fn credential(leaf: &MemberId) -> CredentialWithKey {
     let public = leaf.0 .0.to_vec();
     CredentialWithKey {
@@ -215,6 +230,7 @@ pub(super) fn start(state: &mut State, devices: &[MemberId]) {
                     step: Step::Waiting(WaitReason::OldPeer),
                     not_before: 0,
                     package: None,
+                    late: Vec::new(),
                 });
             }
         }
@@ -561,7 +577,7 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
             let chat = &state.chats[chat_of(state, &t.gid)?];
             let state = match t.step {
                 Step::Waiting(WaitReason::OldPeer) => {
-                    TransferState::OldPeer(shown_label(chat))
+                    TransferState::OldPeer(waited_for(chat, &t.late))
                 }
                 Step::Waiting(WaitReason::Reader) => {
                     TransferState::ReadOnly
@@ -714,6 +730,7 @@ fn advance(
                 if !devices_ready(conn, chat)? =>
             {
                 transfer.step = Step::Waiting(WaitReason::OldPeer);
+                transfer.late = unready_members(conn, chat)?;
             }
             Step::Waiting(_) if devices_ready(conn, chat)? => {
                 if transfer.package.is_some() {
@@ -722,6 +739,9 @@ fn advance(
                     transfer.step = Step::Offered;
                     outbox.push(offer_of(chat, &transfer.device)?);
                 }
+            }
+            Step::Waiting(WaitReason::OldPeer) => {
+                transfer.late = unready_members(conn, chat)?;
             }
             // Another commit took the epoch, so the add goes again.
             Step::Committing
@@ -748,6 +768,7 @@ fn advance(
                     transfer.step = Step::Waiting(WaitReason::Reader);
                 } else if !devices_ready(conn, chat)? {
                     transfer.step = Step::Waiting(WaitReason::OldPeer);
+                    transfer.late = unready_members(conn, chat)?;
                 } else if commit_add(
                     conn,
                     &mut state.chats[index],

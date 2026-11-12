@@ -1045,7 +1045,10 @@ fn the_devices_panel_lists_the_chats_that_wait() {
     ];
     let text = screen(80, 24, &state, &mut ui).join("\n");
     assert!(text.contains("joins soon"), "{text}");
-    assert!(text.contains("waits: carol uses an old version"), "{text}");
+    assert!(
+        text.contains("waits until carol opens the new version once"),
+        "{text}"
+    );
     assert!(text.contains("read only on this device"), "{text}");
 }
 

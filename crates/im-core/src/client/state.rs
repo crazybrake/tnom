@@ -122,6 +122,9 @@ pub(super) struct Transfer {
     /// The key package of the device for this chat.
     #[serde(default)]
     pub package: Option<Blob>,
+    /// The persons whose clients the chat waits for.
+    #[serde(default)]
+    pub late: Vec<MemberId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,6 +563,35 @@ pub(super) fn caps_support(version: u16, caps: &[String]) -> Option<bool> {
     fits.then(|| caps.iter().any(|name| name == DEVICES_V1))
 }
 
+/// The other persons of the chat whose client is not ready for
+/// devices: a writer that sent no caps, or a leaf with no devices. A
+/// reader sends no caps, so only its leaf counts.
+pub(crate) fn unready_members(
+    conn: &Connection,
+    chat: &Chat,
+) -> Result<Vec<MemberId>> {
+    let Some(gid) = &chat.group else {
+        return Ok(Vec::new());
+    };
+    let mut late: BTreeSet<MemberId> =
+        match (&chat.group_state, &chat.peer) {
+            (Some(group), _) => group
+                .roles
+                .keys()
+                .filter(|member| **member != chat.own)
+                .filter(|member| super::group::tokens(group, member).0)
+                .filter(|member| !chat.peer_caps.contains(*member))
+                .cloned()
+                .collect(),
+            (None, Some(peer)) if !chat.peer_caps.contains(peer) => {
+                BTreeSet::from([peer.clone()])
+            }
+            _ => BTreeSet::new(),
+        };
+    late.extend(chat_crypto::old_leaf_roots(conn, gid)?);
+    Ok(late.into_iter().collect())
+}
+
 /// True when each other writer of the chat sent caps with devices and
 /// each leaf lists `im.device.v1`. A reader sends no caps, so only its
 /// leaf counts.
@@ -567,20 +599,12 @@ pub(crate) fn devices_ready(
     conn: &Connection,
     chat: &Chat,
 ) -> Result<bool> {
-    let Some(gid) = &chat.group else {
+    if chat.group.is_none()
+        || (chat.group_state.is_none() && chat.peer.is_none())
+    {
         return Ok(false);
-    };
-    let sent = match (&chat.group_state, &chat.peer) {
-        (Some(group), _) => group
-            .roles
-            .keys()
-            .filter(|member| **member != chat.own)
-            .filter(|member| super::group::tokens(group, member).0)
-            .all(|member| chat.peer_caps.contains(member)),
-        (None, Some(peer)) => chat.peer_caps.contains(peer),
-        (None, None) => false,
-    };
-    Ok(sent && chat_crypto::leaves_ready(conn, gid)?)
+    }
+    Ok(unready_members(conn, chat)?.is_empty())
 }
 
 /// True when the vault holds data but no client state of this format.

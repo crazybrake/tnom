@@ -384,6 +384,48 @@ fn a_peer_with_an_old_client_keeps_the_chat_waiting() -> Result<()> {
 }
 
 #[test]
+fn a_group_waits_for_the_member_with_an_old_leaf() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let bob_chat = bob.join(&code)?;
+    alice.sync()?;
+    // Carol joins with the leaf of an old client and stays there.
+    let code = alice.create_invite(group.clone(), once())?;
+    Client::make_old_leaves(true);
+    let joined = carol.join(&code);
+    Client::make_old_leaves(false);
+    joined?;
+    alice.sync()?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(phone.snapshot()?.chats.is_empty());
+    let snapshot = alice.snapshot()?;
+    sync_all(&mut [&mut bob])?;
+    let bob_id = own_id(&bob, &bob_chat)?;
+    let carol_name = snapshot.chats[0]
+        .members
+        .iter()
+        .find(|member| !member.own && member.id != bob_id)
+        .map(|member| member.name.clone())
+        .unwrap();
+    assert_eq!(
+        snapshot.transfers,
+        vec![TransferView {
+            chat: group.clone(),
+            state: TransferState::OldPeer(carol_name),
+        }]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_transfer_goes_on_after_a_restart() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, _, b_chat) = fixture.pair()?;

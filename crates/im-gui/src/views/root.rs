@@ -83,7 +83,7 @@ impl Root {
         let fields = Fields::new(window, cx);
         let mut subscriptions =
             vec![cx.observe(&bridge, |root, _, cx| root.sync(cx))];
-        for field in [&fields.main, &fields.enrollment] {
+        for field in [&fields.main, &fields.name, &fields.enrollment] {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -229,6 +229,9 @@ impl Root {
             let pin = Fields::take(&fields.pin, window, cx);
             let enrollment = Fields::take(&fields.enrollment, window, cx);
             self.flow.submit_advanced(&endpoint, &pin, enrollment)
+        } else if self.flow.screen == Screen::LinkName {
+            let input = Fields::take(&fields.name, window, cx);
+            self.flow.submit(input)
         } else {
             let input = Fields::take(&fields.main, window, cx);
             self.flow.submit(input)
@@ -251,6 +254,16 @@ impl Root {
         self.fields.main.update(cx, |state, cx| {
             state.set_value(text.as_str(), window, cx);
         });
+        cx.notify();
+    }
+
+    pub(crate) fn begin_link(&mut self, cx: &mut Context<Self>) {
+        self.flow.begin_link();
+        cx.notify();
+    }
+
+    pub(crate) fn link_seen(&mut self, cx: &mut Context<Self>) {
+        self.flow.link_seen();
         cx.notify();
     }
 
@@ -285,13 +298,19 @@ impl Render for Root {
             let field = matches!(
                 screen,
                 Screen::ServerCode
+                    | Screen::LinkCode
+                    | Screen::LinkName
                     | Screen::NewPassword
                     | Screen::Confirm
                     | Screen::Password
             );
             if field && self.focused != Some(screen) {
                 self.focused = Some(screen);
-                let main = self.fields.main.clone();
+                let main = if screen == Screen::LinkName {
+                    self.fields.name.clone()
+                } else {
+                    self.fields.main.clone()
+                };
                 cx.defer_in(window, move |_, window, cx| {
                     main.update(cx, |field, cx| field.focus(window, cx));
                 });
@@ -414,6 +433,29 @@ mod tests {
             Root::new(bridge, platform, window, cx)
         });
         window.update(cx, |root, _, cx| root.begin(cx)).unwrap();
+        cx.run_until_parked();
+        assert!(field_focused(window, cx));
+    }
+
+    #[gpui::test]
+    fn the_first_screen_offers_a_link_to_the_other_device(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        window
+            .update(cx, |root, _, cx| {
+                assert_eq!(root.flow.screen, Screen::Welcome);
+                root.begin_link(cx);
+                assert_eq!(root.flow.screen, Screen::LinkCode);
+            })
+            .unwrap();
         cx.run_until_parked();
         assert!(field_focused(window, cx));
     }

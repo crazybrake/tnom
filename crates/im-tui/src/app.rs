@@ -13,6 +13,7 @@ use im_app::commands::{
 };
 use im_app::session::Session;
 use im_app::state::{Notice, Panel, Phase};
+use im_app::worker::Start;
 use ratatui::{backend::CrosstermBackend, Terminal};
 use std::io::{stdout, Write};
 use std::path::PathBuf;
@@ -65,6 +66,9 @@ struct App {
     saved_draft: Option<Zeroizing<String>>,
     size: (u16, u16),
     failures: u32,
+    /// A new profile started from a link code: show the check words
+    /// when it opens.
+    show_link_sas: bool,
     quit_at: Option<Instant>,
     presets: SetupPresets,
 }
@@ -293,10 +297,20 @@ impl App {
             return;
         };
         match form.submit() {
-            Ok(Some(action)) => self.perform(action),
+            Ok(Some(action)) => self.start(action),
             Ok(None) => self.apply_presets(),
             Err(message) => self.notice(message.to_owned(), true),
         }
+    }
+
+    // An action of a form; a link start shows its check words later.
+    fn start(&mut self, action: Action) {
+        self.show_link_sas = matches!(
+            action,
+            Action::Unlock { setup: Some(Start::Link(_)), .. }
+                | Action::Setup(Start::Link(_))
+        );
+        self.perform(action);
     }
 
     // Fills the service steps of the form from the debug presets.
@@ -305,7 +319,7 @@ impl App {
             return;
         };
         match form.take_presets(&mut self.presets) {
-            Ok(Some(action)) => self.perform(action),
+            Ok(Some(action)) => self.start(action),
             Ok(None) => {}
             Err(message) => self.notice(message.to_owned(), true),
         }
@@ -582,6 +596,14 @@ impl App {
         let state = &self.session.state;
         let failed = state.startup_failures != self.failures;
         self.failures = state.startup_failures;
+        if failed {
+            self.show_link_sas = false;
+        }
+        if self.show_link_sas && matches!(state.phase, Phase::Open) {
+            self.show_link_sas = false;
+            self.session.perform(Action::ShowDevices);
+        }
+        let state = &self.session.state;
         match state.phase {
             Phase::Locked { first } => {
                 if failed || self.ui.form.is_none() {
@@ -673,6 +695,7 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         saved_draft: None,
         size: (size.width, size.height),
         failures: 0,
+        show_link_sas: false,
         quit_at: None,
         presets: options.presets,
     };
@@ -782,6 +805,7 @@ mod tests {
             saved_draft: None,
             size: (80, 24),
             failures: 0,
+            show_link_sas: false,
             quit_at: None,
             presets: SetupPresets::default(),
         };

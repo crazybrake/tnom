@@ -10,6 +10,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::ActiveTheme;
+use im_app::onboard;
 use im_core::client::Snapshot;
 use zeroize::Zeroizing;
 
@@ -18,6 +19,8 @@ use zeroize::Zeroizing;
 pub struct Fields {
     /// The server code or a password: one masked field.
     pub main: Entity<InputState>,
+    /// The name of this device: not a secret.
+    pub name: Entity<InputState>,
     pub endpoint: Entity<InputState>,
     pub pin: Entity<InputState>,
     pub enrollment: Entity<InputState>,
@@ -35,6 +38,7 @@ impl Fields {
         };
         Self {
             main: masked(window, cx),
+            name: plain(window, cx, "Phone"),
             endpoint: plain(window, cx, "host:port"),
             pin: plain(window, cx, "TLS pin"),
             enrollment: masked(window, cx),
@@ -68,6 +72,9 @@ fn title(screen: Screen) -> &'static str {
     match screen {
         Screen::Welcome => "Welcome to im",
         Screen::ServerCode => "Paste the server code",
+        Screen::LinkCode => "Paste the link code",
+        Screen::LinkName => onboard::LINK_NAME,
+        Screen::LinkSas => "Compare the code",
         Screen::NewPassword => "Make a password",
         Screen::Confirm => "Type the password again",
         Screen::TouchIdOffer => "Use Touch ID to open im?",
@@ -88,6 +95,10 @@ fn hint(flow: &UnlockFlow) -> &'static str {
             "The server code starts with ims1:. Get it from imd --setup."
         }
         Screen::ServerCode => "The profile has no server yet.",
+        Screen::LinkCode => {
+            "On your other device open Devices and make a link code."
+        }
+        Screen::LinkSas => onboard::COMPARE,
         Screen::NewPassword => {
             "The password encrypts the profile. Use 12 bytes or more."
         }
@@ -146,9 +157,43 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     column = column.child(div().h(t.space[0]));
     match flow.screen {
         Screen::Welcome => {
-            column =
-                column.child(button("begin", "Start", cx, |root, cx| {
+            column = column
+                .child(button("begin", "Start", cx, |root, cx| {
                     root.begin(cx)
+                }))
+                .child(link_button(cx));
+        }
+        Screen::LinkCode => {
+            column = column
+                .child(Input::new(&root.fields.main))
+                .child(
+                    Button::new("paste").w_full().label("Paste").on_click(
+                        cx.listener(|root, _, window, cx| {
+                            root.paste(window, cx)
+                        }),
+                    ),
+                )
+                .child(submit_button(cx));
+        }
+        Screen::LinkName => {
+            column = column
+                .child(Input::new(&root.fields.name))
+                .child(submit_button(cx));
+        }
+        Screen::LinkSas => {
+            let sas = root
+                .bridge()
+                .read(cx)
+                .session
+                .state
+                .snapshot
+                .link_sas
+                .clone()
+                .unwrap_or_default();
+            column = column
+                .child(div().text_center().text_size(px(28.)).child(sas))
+                .child(button("seen", "Continue", cx, |root, cx| {
+                    root.link_seen(cx)
                 }));
         }
         Screen::ServerCode => {
@@ -230,6 +275,7 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     }
     let label = if fields.advanced { "Server code" } else { "Advanced" };
     form.child(submit_button(cx))
+        .child(link_button(cx).ghost())
         .child(
             Button::new("advanced")
                 .ghost()
@@ -240,6 +286,13 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+fn link_button(cx: &mut Context<Root>) -> Button {
+    Button::new("link")
+        .w_full()
+        .label(onboard::LINK_START)
+        .on_click(cx.listener(|root, _, _, cx| root.begin_link(cx)))
 }
 
 fn submit_button(cx: &mut Context<Root>) -> Button {

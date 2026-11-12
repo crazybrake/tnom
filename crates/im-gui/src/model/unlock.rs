@@ -3,7 +3,8 @@
 use crate::model::settings::GuiSettings;
 use crate::platform::KeychainError;
 use im_app::action::Action;
-use im_app::worker::{SetupInput, UnlockFailure};
+use im_app::onboard;
+use im_app::worker::{LinkInput, SetupInput, Start, UnlockFailure};
 use im_core::client::ConnectionInfo;
 use im_core::server_code::ServerCode;
 use im_wire::Token;
@@ -29,6 +30,9 @@ const MAX_PASSWORD: usize = 1024;
 pub enum Screen {
     Welcome,
     ServerCode,
+    LinkCode,
+    LinkName,
+    LinkSas,
     NewPassword,
     Confirm,
     TouchIdOffer,
@@ -65,8 +69,15 @@ pub struct UnlockFlow {
     incomplete: bool,
     finished: bool,
     source: Source,
-    // the decoded server code, kept so that a first start can retry.
-    setup: Option<(ConnectionInfo, Token)>,
+    // the decoded server code or the link code, kept so that a first
+    // start can retry.
+    setup: Option<Start>,
+    // a link code that waits for the name of this device.
+    link_code: Option<Zeroizing<String>>,
+    // the start of the last attempt was a link code.
+    linked: bool,
+    // the Touch ID question follows the check of the link code.
+    touch_offer: bool,
     // the new or typed password while it can be needed again.
     pending: Option<Zeroizing<String>>,
     // the password of a successful typed unlock, for the Keychain.
@@ -86,6 +97,9 @@ impl UnlockFlow {
             finished: false,
             source: Source::None,
             setup: None,
+            link_code: None,
+            linked: false,
+            touch_offer: false,
             pending: None,
             saved: None,
         };
@@ -125,6 +139,26 @@ impl UnlockFlow {
         }
     }
 
+    /// The server code screen or the welcome screen goes to the link
+    /// code: the new profile gets its service from the other device.
+    pub fn begin_link(&mut self) {
+        if matches!(self.screen, Screen::Welcome | Screen::ServerCode) {
+            self.show(Screen::LinkCode, None);
+        }
+    }
+
+    /// The person compared the check words.
+    pub fn link_seen(&mut self) {
+        if self.screen != Screen::LinkSas {
+            return;
+        }
+        if self.touch_offer {
+            self.show(Screen::TouchIdOffer, None);
+        } else {
+            self.finished = true;
+        }
+    }
+
     /// The field of the current screen is sent.
     pub fn submit(&mut self, input: Zeroizing<String>) -> Step {
         match self.screen {
@@ -137,6 +171,28 @@ impl UnlockFlow {
                     Step::None
                 }
             },
+            Screen::LinkCode => {
+                match onboard::check_link_code(input.trim()) {
+                    Ok(()) => {
+                        self.link_code = Some(input);
+                        self.show(Screen::LinkName, None);
+                    }
+                    Err(text) => self.error = Some(text),
+                }
+                Step::None
+            }
+            Screen::LinkName => {
+                if let Err(text) = onboard::check_device_name(&input) {
+                    self.error = Some(text);
+                    return Step::None;
+                }
+                let Some(code) = self.link_code.take() else {
+                    self.show(Screen::LinkCode, None);
+                    return Step::None;
+                };
+                let name = input.trim().to_owned();
+                self.use_start(Start::Link(LinkInput { code, name }))
+            }
             Screen::NewPassword => {
                 if input.len() < MIN_PASSWORD {
                     self.error = Some(SHORT);
@@ -244,6 +300,8 @@ impl UnlockFlow {
                 self.setup = None;
                 self.pending = None;
                 self.show(Screen::Password, Some(WRONG));
+            } else if self.linked {
+                self.show(Screen::LinkCode, Some(onboard::LINK_FAILED));
             } else {
                 self.show(Screen::ServerCode, Some(SETUP_FAILED));
             }
@@ -292,7 +350,12 @@ impl UnlockFlow {
             return self.unlock_first();
         }
         if self.first {
-            self.show(Screen::ServerCode, None);
+            let screen = if self.linked {
+                Screen::LinkCode
+            } else {
+                Screen::ServerCode
+            };
+            self.show(screen, None);
             return Step::None;
         }
         self.start()
@@ -304,10 +367,22 @@ impl UnlockFlow {
         self.incomplete = false;
         let source = std::mem::replace(&mut self.source, Source::None);
         let password = self.pending.take();
+        let linked = std::mem::take(&mut self.linked);
         if self.first {
             self.first = false;
             self.saved = password;
-            self.show(Screen::TouchIdOffer, None);
+            self.touch_offer = true;
+            let screen = if linked {
+                Screen::LinkSas
+            } else {
+                Screen::TouchIdOffer
+            };
+            self.show(screen, None);
+            return Step::None;
+        }
+        if linked {
+            self.touch_offer = false;
+            self.show(Screen::LinkSas, None);
             return Step::None;
         }
         self.finished = true;
@@ -357,12 +432,19 @@ impl UnlockFlow {
         connection: ConnectionInfo,
         enrollment: Token,
     ) -> Step {
+        self.use_start(Start::Server(SetupInput {
+            connection,
+            enrollment,
+        }))
+    }
+
+    fn use_start(&mut self, start: Start) -> Step {
+        self.linked = matches!(start, Start::Link(_));
         if self.incomplete {
             self.show(Screen::Working, None);
-            let setup = SetupInput { connection, enrollment };
-            return Step::Perform(Action::Setup(setup));
+            return Step::Perform(Action::Setup(start));
         }
-        self.setup = Some((connection, enrollment));
+        self.setup = Some(start);
         if self.first && self.pending.is_some() {
             return self.unlock_first();
         }
@@ -373,7 +455,7 @@ impl UnlockFlow {
     // the new password and the code make the profile. both stay, so
     // that a failed first start can try again.
     fn unlock_first(&mut self) -> Step {
-        let (Some(password), Some((connection, enrollment))) =
+        let (Some(password), Some(setup)) =
             (self.pending.clone(), self.setup.clone())
         else {
             self.show(Screen::ServerCode, None);
@@ -381,8 +463,7 @@ impl UnlockFlow {
         };
         self.source = Source::Typed;
         self.show(Screen::Working, None);
-        let setup = Some(SetupInput { connection, enrollment });
-        Step::Perform(Action::Unlock { password, setup })
+        Step::Perform(Action::Unlock { password, setup: Some(setup) })
     }
 }
 
@@ -450,6 +531,9 @@ mod tests {
             panic!("expected an unlock with setup");
         };
         assert_eq!(password.as_str(), PW);
+        let Start::Server(s) = s else {
+            panic!("expected a server start");
+        };
         assert_eq!(s.connection.endpoint, "chat.example:7443");
         assert_eq!(flow.screen, Screen::Working);
         assert!(matches!(flow.opened(), Step::None));
@@ -655,5 +739,76 @@ mod tests {
         assert_eq!(strength(11), 0);
         assert!(strength(PW.len()) >= 1);
         assert_eq!(strength(40), 4);
+    }
+    fn link_text() -> Zeroizing<String> {
+        use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
+        use im_core::group::MemberId;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let code = LinkCode {
+            endpoint: "chat.example:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: now + LINK_LIFETIME,
+            primary: MemberId(Fixed([5; 32])),
+            reply_log: Fixed([6; 32]),
+            reply_read: Fixed([7; 32]),
+        };
+        code.encode().unwrap()
+    }
+
+    #[test]
+    fn a_first_start_can_link_to_the_other_device() {
+        let (mut flow, _) = UnlockFlow::new(true, &touch_id());
+        flow.begin_link();
+        assert_eq!(flow.screen, Screen::LinkCode);
+        // a server code is not a link code.
+        assert!(matches!(flow.submit(code()), Step::None));
+        assert_eq!(flow.screen, Screen::LinkCode);
+        assert_eq!(flow.error, Some(onboard::NOT_LINK_CODE));
+        assert!(matches!(flow.submit(link_text()), Step::None));
+        assert_eq!(flow.screen, Screen::LinkName);
+        assert!(matches!(flow.submit(text("  ")), Step::None));
+        assert_eq!(flow.screen, Screen::LinkName);
+        assert!(matches!(flow.submit(text("Phone")), Step::None));
+        assert_eq!(flow.screen, Screen::NewPassword);
+        assert!(matches!(flow.submit(text(PW)), Step::None));
+        let Step::Perform(Action::Unlock { setup: Some(start), .. }) =
+            flow.submit(text(PW))
+        else {
+            panic!("expected an unlock with a link start");
+        };
+        let Start::Link(link) = start else {
+            panic!("expected a link start");
+        };
+        assert_eq!(link.name, "Phone");
+        assert!(link.code.starts_with("im:"));
+        assert!(matches!(flow.opened(), Step::None));
+        assert_eq!(flow.screen, Screen::LinkSas);
+        flow.link_seen();
+        assert_eq!(flow.screen, Screen::TouchIdOffer);
+    }
+
+    #[test]
+    fn a_failed_link_asks_for_a_new_code() {
+        let (mut flow, _) = UnlockFlow::new(true, &touch_id());
+        flow.begin_link();
+        for value in [link_text(), text("Phone"), text(PW), text(PW)] {
+            let _ = flow.submit(value);
+        }
+        let _ = flow.failed(UnlockFailure::Other);
+        assert_eq!(flow.screen, Screen::LinkCode);
+        assert_eq!(flow.error, Some(onboard::LINK_FAILED));
+        // a new code and a name go straight to the unlock again.
+        let _ = flow.submit(link_text());
+        let step = flow.submit(text("Phone"));
+        assert!(matches!(
+            step,
+            Step::Perform(Action::Unlock { setup: Some(_), .. })
+        ));
     }
 }

@@ -1,6 +1,8 @@
 use im_app::action::Action;
-use im_app::worker::SetupInput;
+use im_app::onboard;
+use im_app::worker::{LinkInput, SetupInput, Start};
 use im_core::client::ConnectionInfo;
+use im_core::group::link_code::is_link_code;
 use im_core::server_code::{is_server_code, ServerCode};
 use im_wire::Token;
 use zeroize::Zeroizing;
@@ -13,6 +15,7 @@ enum Stage {
     Pin,
     Enrollment,
     LinkPassword,
+    LinkName,
 }
 
 /// Service values from the environment in debug mode, so that a test
@@ -34,6 +37,8 @@ pub struct Wizard {
     password: Zeroizing<String>,
     endpoint: String,
     pin: Option<Token>,
+    /// A link code that waits for the name of this device.
+    link_code: Option<Zeroizing<String>>,
 }
 
 impl Wizard {
@@ -48,6 +53,7 @@ impl Wizard {
             password: Zeroizing::new(String::new()),
             endpoint: String::new(),
             pin: None,
+            link_code: None,
         }
     }
 
@@ -93,7 +99,8 @@ impl Wizard {
                 Stage::Enrollment => presets.enrollment.take(),
                 Stage::Password
                 | Stage::Confirmation
-                | Stage::LinkPassword => None,
+                | Stage::LinkPassword
+                | Stage::LinkName => None,
             };
             let Some(value) = value else {
                 return Ok(None);
@@ -155,13 +162,17 @@ impl Wizard {
         match self.stage {
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
-            Stage::Endpoint => "Server code, or endpoint host:port",
+            Stage::Endpoint => {
+                "Server code, link code, or endpoint host:port"
+            }
+            Stage::LinkName => "Name of this device:",
             Stage::Pin => "TLS pin:",
             Stage::Enrollment => "Enrollment:",
         }
     }
 
-    // A server code holds the enrollment secret, so it is hidden.
+    // A server code holds the enrollment secret and a link code holds
+    // a link secret, so both are hidden.
     pub fn masked(&self) -> bool {
         matches!(
             self.stage,
@@ -170,7 +181,8 @@ impl Wizard {
                 | Stage::Enrollment
                 | Stage::LinkPassword
         ) || (matches!(self.stage, Stage::Endpoint)
-            && is_server_code(&self.input))
+            && (is_server_code(&self.input)
+                || is_link_code(self.input.trim())))
     }
 
     pub fn submit(&mut self) -> Result<Option<Action>, &'static str> {
@@ -212,6 +224,19 @@ impl Wizard {
                 self.stage = Stage::Endpoint;
             }
             Stage::Endpoint => {
+                if is_link_code(self.input.trim()) {
+                    if let Err(message) =
+                        onboard::check_link_code(self.input.trim())
+                    {
+                        self.input.clear();
+                        return Err(message);
+                    }
+                    self.link_code = Some(Zeroizing::new(std::mem::take(
+                        &mut *self.input,
+                    )));
+                    self.stage = Stage::LinkName;
+                    return Ok(None);
+                }
                 if is_server_code(&self.input) {
                     let code = self.decode()?;
                     self.input.clear();
@@ -224,6 +249,15 @@ impl Wizard {
                 }
                 self.endpoint = std::mem::take(&mut *self.input);
                 self.stage = Stage::Pin;
+            }
+            Stage::LinkName => {
+                onboard::check_device_name(&self.input)?;
+                let code =
+                    self.link_code.take().ok_or("Enter the code")?;
+                let name = self.input.trim().to_owned();
+                self.input.clear();
+                let link = LinkInput { code, name };
+                return Ok(Some(self.start(Start::Link(link))));
             }
             Stage::Pin => {
                 self.pin = Some(token(self.input.as_str())?);
@@ -268,15 +302,19 @@ impl Wizard {
         enrollment: Token,
     ) -> Action {
         let setup = SetupInput { connection, enrollment };
+        self.start(Start::Server(setup))
+    }
+
+    fn start(&mut self, start: Start) -> Action {
         if self.incomplete {
-            return Action::Setup(setup);
+            return Action::Setup(start);
         }
         Action::Unlock {
             password: std::mem::replace(
                 &mut self.password,
                 Zeroizing::new(String::new()),
             ),
-            setup: Some(setup),
+            setup: Some(start),
         }
     }
 }
@@ -312,6 +350,9 @@ mod tests {
             wizard.take_presets(&mut presets)
         else {
             panic!("expected an unlock with setup");
+        };
+        let Start::Server(setup) = setup else {
+            panic!("expected a server start");
         };
         assert_eq!(setup.connection.endpoint, "127.0.0.1:7443");
         assert!(presets.pin.is_none() && presets.enrollment.is_none());
@@ -353,12 +394,18 @@ mod tests {
             wizard.input.push_str(text);
             assert!(matches!(wizard.submit(), Ok(None)));
         }
-        assert_eq!(wizard.label(), "Server code, or endpoint host:port");
+        assert_eq!(
+            wizard.label(),
+            "Server code, link code, or endpoint host:port"
+        );
         wizard.input.push_str(&code());
         let Ok(Some(Action::Unlock { setup: Some(s), .. })) =
             wizard.submit()
         else {
             panic!("expected an unlock with setup");
+        };
+        let Start::Server(s) = s else {
+            panic!("expected a server start");
         };
         assert_eq!(s.connection.endpoint, "chat.example:7443");
         assert!(wizard.input.is_empty());
@@ -383,5 +430,80 @@ mod tests {
             panic!("expected an enroll code");
         };
         assert_eq!(code.enrollment, im_wire::Fixed([3; 32]));
+    }
+
+    fn link_text() -> Zeroizing<String> {
+        use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
+        use im_core::group::MemberId;
+        use im_wire::Fixed;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        LinkCode {
+            endpoint: "chat.example:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: now + LINK_LIFETIME,
+            primary: MemberId(Fixed([5; 32])),
+            reply_log: Fixed([6; 32]),
+            reply_read: Fixed([7; 32]),
+        }
+        .encode()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_link_code_is_hidden_and_asks_for_a_device_name() {
+        let mut wizard = Wizard::new(true);
+        for text in ["long password 1", "long password 1"] {
+            wizard.input.push_str(text);
+            assert!(matches!(wizard.submit(), Ok(None)));
+        }
+        assert!(!wizard.masked());
+        wizard.input.push_str(&link_text());
+        assert!(wizard.masked());
+        assert!(matches!(wizard.submit(), Ok(None)));
+        assert!(wizard.input.is_empty());
+        assert_eq!(wizard.label(), "Name of this device:");
+        assert!(!wizard.masked());
+        wizard.input.push_str("  ");
+        assert!(wizard.submit().is_err());
+        wizard.input.clear();
+        wizard.input.push_str("Phone");
+        let Ok(Some(Action::Unlock { setup: Some(start), password })) =
+            wizard.submit()
+        else {
+            panic!("expected an unlock with a link start");
+        };
+        assert_eq!(password.as_str(), "long password 1");
+        let Start::Link(link) = start else {
+            panic!("expected a link start");
+        };
+        assert_eq!(link.name, "Phone");
+        assert!(link.code.starts_with("im:"));
+    }
+
+    #[test]
+    fn a_bad_link_code_is_refused_and_cleared() {
+        let mut wizard = Wizard::incomplete();
+        // The magic of a link code, but no fields: it is damaged.
+        wizard.input.push_str("im:SU1MTkswMDIAAAAA");
+        assert_eq!(wizard.submit().err(), Some(onboard::NOT_LINK_CODE));
+        assert!(wizard.input.is_empty());
+    }
+
+    #[test]
+    fn an_incomplete_profile_sets_up_from_a_link_code() {
+        let mut wizard = Wizard::incomplete();
+        wizard.input.push_str(&link_text());
+        assert!(matches!(wizard.submit(), Ok(None)));
+        wizard.input.push_str("Phone");
+        assert!(matches!(
+            wizard.submit(),
+            Ok(Some(Action::Setup(Start::Link(_))))
+        ));
     }
 }

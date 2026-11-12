@@ -21,6 +21,8 @@ pub const MAX_LINK_LIFE: u64 = 30 * LIFETIME;
 const MAGIC: &[u8; 8] = b"IMINV003";
 /// A group code with the sealed group ID and invitation kind.
 const GROUP_MAGIC: &[u8; 8] = b"IMINV004";
+/// A device link code: not a contact code.
+const LINK_MAGIC: &[u8; 8] = b"IMLNK001";
 const MAX_ENDPOINT: usize = 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
@@ -153,6 +155,9 @@ impl ContactCode {
             Ok(head)
         };
         let magic = take(8)?;
+        if magic == LINK_MAGIC {
+            return Err(UnsupportedCode.into());
+        }
         let current = magic == GROUP_MAGIC;
         ensure!(current || magic == MAGIC, "invalid code");
         let kind = match (take(1)?[0], current) {

@@ -1,0 +1,319 @@
+//! The code that links a new device, the sealed request of that
+//! device, and the short string that a user compares on both devices.
+
+use super::{extension::valid_own_name, LogRef, MemberId};
+use anyhow::{anyhow, ensure, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use chacha20poly1305::{
+    aead::{Aead, KeyInit},
+    XChaCha20Poly1305, XNonce,
+};
+use im_wire::{Fixed, LogId, Token, MAX_JOIN_REQUEST};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+pub const LINK_LIFETIME: u64 = 10 * 60;
+const PREFIX: &str = "im:";
+const MAGIC: &[u8; 8] = b"IMLNK001";
+const MAX_ENDPOINT: usize = 1024;
+const MAX_CODE: usize = 4096;
+const NONCE: usize = 24;
+const KEY_LABEL: &[u8] = b"im-link-request-v1\0";
+const SAS_LABEL: &[u8] = b"im-link-sas-v1\0";
+const CLOCK_SKEW: u64 = 300;
+
+/// The code that D1 shows and D2 reads to start a link.
+pub struct LinkCode {
+    pub endpoint: String,
+    pub pin: Token,
+    pub join_box: LogId,
+    pub write: Token,
+    pub secret: Zeroizing<[u8; 32]>,
+    pub expires_at: u64,
+    /// The self group leaf of D1; the SAS and the welcome check use it.
+    pub primary: MemberId,
+}
+
+fn invalid() -> anyhow::Error {
+    anyhow!("invalid link code")
+}
+
+/// True if the text starts like a link code. No expiry, no decode.
+pub fn is_link_code(text: &str) -> bool {
+    // 8 characters hold exactly the first 6 bytes of the magic.
+    let head = URL_SAFE_NO_PAD.encode(&MAGIC[..6]);
+    text.strip_prefix(PREFIX).is_some_and(|body| body.starts_with(&head))
+}
+
+impl LinkCode {
+    pub fn encode(&self) -> Result<Zeroizing<String>> {
+        ensure!(
+            !self.endpoint.is_empty()
+                && self.endpoint.len() <= MAX_ENDPOINT,
+            "invalid endpoint"
+        );
+        let mut bytes = Zeroizing::new(Vec::with_capacity(256));
+        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(&self.expires_at.to_be_bytes());
+        bytes.extend_from_slice(&self.pin.0);
+        bytes.extend_from_slice(&self.join_box.0);
+        bytes.extend_from_slice(&self.write.0);
+        bytes.extend_from_slice(&*self.secret);
+        bytes.extend_from_slice(&self.primary.0 .0);
+        bytes.extend_from_slice(
+            &(self.endpoint.len() as u16).to_be_bytes(),
+        );
+        bytes.extend_from_slice(self.endpoint.as_bytes());
+        let text = URL_SAFE_NO_PAD.encode(bytes.as_slice());
+        Ok(Zeroizing::new(format!("{PREFIX}{text}")))
+    }
+
+    /// Accepts only the canonical form, so that one code has one text,
+    /// and only a code that is not expired.
+    pub fn decode(text: &str, now: u64) -> Result<Self> {
+        ensure!(text.len() <= MAX_CODE && text.is_ascii(), "invalid code");
+        let body = text.strip_prefix(PREFIX).ok_or_else(invalid)?;
+        let bytes = Zeroizing::new(
+            URL_SAFE_NO_PAD.decode(body).map_err(|_| invalid())?,
+        );
+        ensure!(
+            URL_SAFE_NO_PAD.encode(bytes.as_slice()) == body,
+            "invalid code"
+        );
+        let mut input = bytes.as_slice();
+        let mut take = |length: usize| -> Result<&[u8]> {
+            ensure!(input.len() >= length, "invalid link code");
+            let (head, tail) = input.split_at(length);
+            input = tail;
+            Ok(head)
+        };
+        ensure!(take(8)? == MAGIC, "invalid link code");
+        let expires_at = u64::from_be_bytes(take(8)?.try_into()?);
+        let pin = Fixed(take(32)?.try_into()?);
+        let join_box = Fixed(take(32)?.try_into()?);
+        let write = Fixed(take(32)?.try_into()?);
+        let secret = Zeroizing::new(take(32)?.try_into()?);
+        let primary = MemberId(Fixed(take(32)?.try_into()?));
+        let length = u16::from_be_bytes(take(2)?.try_into()?) as usize;
+        ensure!((1..=MAX_ENDPOINT).contains(&length), "invalid link code");
+        let endpoint = std::str::from_utf8(take(length)?)
+            .map_err(|_| invalid())?
+            .to_owned();
+        ensure!(input.is_empty(), "invalid link code");
+        ensure!(
+            expires_at > now
+                && expires_at <= now + LINK_LIFETIME + CLOCK_SKEW,
+            "expired link code"
+        );
+        Ok(Self {
+            endpoint,
+            pin,
+            join_box,
+            write,
+            secret,
+            expires_at,
+            primary,
+        })
+    }
+}
+
+/// What D2 posts to the join box: its self group key package, its
+/// name, and where D1 answers.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkRequest {
+    /// The self group key package of D2.
+    pub key_package: Vec<u8>,
+    pub name: String,
+    pub reply: LogRef,
+}
+
+fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
+    let mut hash = Sha256::new();
+    hash.update(KEY_LABEL);
+    hash.update(secret);
+    let key = Zeroizing::new(<[u8; 32]>::from(hash.finalize()));
+    XChaCha20Poly1305::new(key.as_slice().into())
+}
+
+/// Encrypts a link request. Only a holder of the code can make one.
+pub fn seal_link_request(
+    secret: &[u8; 32],
+    request: &LinkRequest,
+) -> Result<Vec<u8>> {
+    ensure!(valid_own_name(&request.name), "invalid device name");
+    let plaintext = Zeroizing::new(serde_json::to_vec(request)?);
+    let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
+    let ciphertext = cipher(secret)
+        .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
+        .map_err(|_| anyhow!("request encryption failed"))?;
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(&ciphertext);
+    ensure!(sealed.len() <= MAX_JOIN_REQUEST, "link request too large");
+    Ok(sealed)
+}
+
+pub fn open_link_request(
+    secret: &[u8; 32],
+    bytes: &[u8],
+) -> Result<LinkRequest> {
+    ensure!(
+        bytes.len() > NONCE && bytes.len() <= MAX_JOIN_REQUEST,
+        "invalid link request"
+    );
+    let (nonce, ciphertext) = bytes.split_at(NONCE);
+    let plaintext = Zeroizing::new(
+        cipher(secret)
+            .decrypt(XNonce::from_slice(nonce), ciphertext)
+            .map_err(|_| anyhow!("invalid link request"))?,
+    );
+    let request: LinkRequest = serde_json::from_slice(&plaintext)
+        .map_err(|_| anyhow!("invalid link request"))?;
+    ensure!(valid_own_name(&request.name), "invalid link request");
+    Ok(request)
+}
+
+/// 6 digits as "123 456". Both devices show it for a visual compare.
+pub fn sas(
+    secret: &[u8; 32],
+    primary: &MemberId,
+    device: &MemberId,
+) -> String {
+    let mut hash = Sha256::new();
+    hash.update(SAS_LABEL);
+    hash.update(secret);
+    hash.update(primary.0 .0);
+    hash.update(device.0 .0);
+    let digest = hash.finalize();
+    let number =
+        u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]])
+            % 1_000_000;
+    format!("{:03} {:03}", number / 1000, number % 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::contact::{ContactCode, UnsupportedCode};
+
+    fn code() -> LinkCode {
+        LinkCode {
+            endpoint: "127.0.0.1:7000".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 1_000 + LINK_LIFETIME,
+            primary: MemberId(Fixed([5; 32])),
+        }
+    }
+
+    fn request(name: &str) -> LinkRequest {
+        LinkRequest {
+            key_package: vec![9; 40],
+            name: name.into(),
+            reply: LogRef {
+                log: Fixed([6; 32]),
+                read: Fixed([7; 32]),
+                write: Fixed([8; 32]),
+            },
+        }
+    }
+
+    #[test]
+    fn a_link_code_round_trips() {
+        let text = code().encode().unwrap();
+        assert!(is_link_code(&text));
+        let back = LinkCode::decode(&text, 1_000).unwrap();
+        assert_eq!(back.endpoint, "127.0.0.1:7000");
+        assert_eq!(back.pin, Fixed([1; 32]));
+        assert_eq!(back.join_box, Fixed([2; 32]));
+        assert_eq!(back.write, Fixed([3; 32]));
+        assert_eq!(*back.secret, [4; 32]);
+        assert_eq!(back.expires_at, 1_000 + LINK_LIFETIME);
+        assert_eq!(back.primary, MemberId(Fixed([5; 32])));
+        assert!(!is_link_code("im:abc"));
+        assert!(!is_link_code("hello"));
+    }
+
+    #[test]
+    fn a_link_code_has_one_text() {
+        let mut one = code();
+        one.endpoint = "127.0.0.1:700".into(); // 191 bytes: spare bits
+        let text = one.encode().unwrap();
+        // The last character carries unused bits: change them.
+        let mut other = text.to_string();
+        let last = other.pop().unwrap();
+        let alt = if last == 'A' { 'B' } else { 'A' };
+        other.push(alt);
+        assert!(LinkCode::decode(&other, 1_000).is_err());
+        assert!(LinkCode::decode(&format!("{}=", text.as_str()), 1_000)
+            .is_err());
+    }
+
+    #[test]
+    fn an_expired_link_code_fails() {
+        let text = code().encode().unwrap();
+        let at = code().expires_at;
+        assert!(LinkCode::decode(&text, at - 1).is_ok());
+        assert!(LinkCode::decode(&text, at + 1).is_err());
+        // Too far in the future: not a code of this lifetime.
+        assert!(LinkCode::decode(&text, 0).is_err());
+    }
+
+    #[test]
+    fn a_link_request_opens_only_with_its_secret() {
+        let sealed =
+            seal_link_request(&[4; 32], &request("Phone")).unwrap();
+        let back = open_link_request(&[4; 32], &sealed).unwrap();
+        assert_eq!(back.name, "Phone");
+        assert_eq!(back.key_package, vec![9; 40]);
+        assert_eq!(back.reply.log, Fixed([6; 32]));
+        assert!(open_link_request(&[5; 32], &sealed).is_err());
+    }
+
+    #[test]
+    fn a_bad_device_name_is_refused() {
+        assert!(seal_link_request(&[4; 32], &request("")).is_err());
+        assert!(seal_link_request(&[4; 32], &request("a\nb")).is_err());
+    }
+
+    #[test]
+    fn the_sas_is_fixed() {
+        let a = MemberId(Fixed([1; 32]));
+        let b = MemberId(Fixed([2; 32]));
+        let mut hash = Sha256::new();
+        hash.update(b"im-link-sas-v1\0");
+        hash.update([4u8; 32]);
+        hash.update([1u8; 32]);
+        hash.update([2u8; 32]);
+        let d = hash.finalize();
+        let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
+        let text = sas(&[4; 32], &a, &b);
+        assert_eq!(text, format!("{:03} {:03}", n / 1000, n % 1000));
+        assert_eq!(text.len(), 7);
+        assert_eq!(text, sas(&[4; 32], &a, &b));
+        assert_eq!(text, FIXED_SAS);
+    }
+
+    const FIXED_SAS: &str = "646 677";
+
+    #[test]
+    fn the_sas_changes_with_each_key() {
+        let a = MemberId(Fixed([1; 32]));
+        let b = MemberId(Fixed([2; 32]));
+        let c = MemberId(Fixed([3; 32]));
+        let base = sas(&[4; 32], &a, &b);
+        assert_ne!(base, sas(&[5; 32], &a, &b));
+        assert_ne!(base, sas(&[4; 32], &c, &b));
+        assert_ne!(base, sas(&[4; 32], &a, &c));
+    }
+
+    #[test]
+    fn a_contact_code_reader_refuses_a_link_code() {
+        let text = code().encode().unwrap();
+        let err = ContactCode::read(&text).err().unwrap();
+        assert!(err.downcast_ref::<UnsupportedCode>().is_some());
+    }
+}

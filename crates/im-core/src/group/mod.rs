@@ -4,6 +4,7 @@ pub mod contact;
 pub mod device;
 pub mod extension;
 pub mod identity;
+pub mod link_code;
 pub mod rules;
 
 pub use device::{DeviceChange, Roster};

@@ -151,6 +151,22 @@ pub(super) fn views(
     Ok((devices, link, link_sas))
 }
 
+/// A profile can join as a device if it has no chats and is in no
+/// self group. A link that still waits for its welcome does not count.
+fn may_join(state: &State) -> bool {
+    state.chats.is_empty()
+        && state
+            .own
+            .as_ref()
+            .is_none_or(|own| own.gid.is_none() && own.devices.is_none())
+}
+
+/// The join box of a link that still waits.
+fn waiting_box(state: &State) -> Option<&im_wire::LogId> {
+    let joining = state.own.as_ref()?.joining.as_ref()?;
+    Some(&joining.join_box)
+}
+
 impl Client {
     /// Makes a link code for a new device. The first call makes the
     /// self group with this device as its primary. A second call while
@@ -289,10 +305,7 @@ impl Client {
         name: &str,
     ) -> Result<String> {
         let state = self.state()?;
-        ensure!(
-            state.chats.is_empty() && state.own.is_none(),
-            DeviceProblem::NotEmpty
-        );
+        ensure!(may_join(&state), DeviceProblem::NotEmpty);
         let code =
             LinkCode::decode(text.trim(), now()?).map_err(|error| {
                 if error.is::<ExpiredLink>() {
@@ -305,6 +318,10 @@ impl Client {
             code.endpoint == state.connection.endpoint
                 && code.pin == state.connection.pin,
             DeviceProblem::OtherService
+        );
+        ensure!(
+            waiting_box(&state) != Some(&code.join_box),
+            DeviceProblem::Busy
         );
         let name = name.trim();
         ensure!(valid_own_name(name), "invalid device name");
@@ -345,10 +362,9 @@ impl Client {
         let shown = sas(&code.secret, &code.primary, &leaf);
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            ensure!(
-                state.chats.is_empty() && state.own.is_none(),
-                DeviceProblem::NotEmpty
-            );
+            ensure!(may_join(&state), DeviceProblem::NotEmpty);
+            // A new code replaces a link that still waits: its leaf is
+            // in no group, and a late welcome for it opens nothing.
             state.own = Some(OwnDevices {
                 gid: None,
                 leaf: leaf.clone(),
@@ -363,6 +379,7 @@ impl Client {
                     sas: shown.clone(),
                     secret: Fixed(*code.secret),
                     expires_at: code.expires_at,
+                    join_box: code.join_box.clone(),
                 }),
                 pending: None,
                 transfer: Vec::new(),

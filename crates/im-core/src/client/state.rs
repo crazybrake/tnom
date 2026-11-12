@@ -95,6 +95,8 @@ pub(super) struct LinkJoin {
     /// Opens the reply; it holds the self log tokens.
     pub secret: Token,
     pub expires_at: u64,
+    /// The box of the code; a repeat of the same code is refused.
+    pub join_box: LogId,
 }
 
 /// One part of the history for a new device.

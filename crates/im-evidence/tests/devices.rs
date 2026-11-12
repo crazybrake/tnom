@@ -150,6 +150,16 @@ fn a_rejected_request_adds_no_device() -> Result<()> {
     assert_eq!(first.snapshot()?.devices.len(), 1);
     assert!(second.snapshot()?.devices.is_empty());
     assert!(first.confirm_link(true).is_err());
+    // The waiting device can try again with a new code.
+    let code = first.link_device(PASSWORD)?;
+    let sas = second.join_device(&code, "Phone")?;
+    assert_eq!(second.snapshot()?.link_sas.as_deref(), Some(&*sas));
+    first.sync()?;
+    assert_eq!(request_of(&first), Some(("Phone".to_owned(), sas)));
+    first.confirm_link(true)?;
+    sync_all(&mut [&mut first, &mut second])?;
+    assert_eq!(first.snapshot()?.devices.len(), 2);
+    assert_eq!(second.snapshot()?.devices.len(), 2);
     Ok(())
 }
 
@@ -161,9 +171,17 @@ fn a_profile_with_chats_cannot_join_as_a_device() -> Result<()> {
     let code = first.link_device(PASSWORD)?;
     let error = bob.join_device(&code, "Phone").unwrap_err();
     assert_eq!(problem(&error), Some(DeviceProblem::NotEmpty));
-    // A device of a person cannot join a second time either.
+    // A waiting device cannot post to the same code again.
     let mut second = fixture.client("d2")?;
     second.join_device(&code, "Phone")?;
+    let error = second.join_device(&code, "Phone").unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::Busy));
+    // A linked device cannot join a second time.
+    first.sync()?;
+    first.confirm_link(true)?;
+    sync_all(&mut [&mut first, &mut second])?;
+    assert_eq!(second.snapshot()?.devices.len(), 2);
+    let code = first.link_device(PASSWORD)?;
     let error = second.join_device(&code, "Phone").unwrap_err();
     assert_eq!(problem(&error), Some(DeviceProblem::NotEmpty));
     let error = first.join_device(&code, "Phone").unwrap_err();

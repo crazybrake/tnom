@@ -177,6 +177,12 @@ commit as a feature change. the state is of 2026-11-09.
   for each other device at each sync; `Chat::maker` is skipped.
   tests: `im-evidence/tests/devices_sync.rs`.
   tests: `im-evidence/tests/devices.rs`.
+- rekey of the own leaf (stage 3a): `rekey_leaf`, `is_rekey`, and
+  `apply_rekey` in `chat_crypto/mod.rs`; one commit with no proposals
+  gives the own leaf a new key with a link to the same root. the
+  others accept it as a device change of that root in a direct chat
+  and in a group (`open_devices`, `open_group`); each other new leaf
+  key stays refused. tests: `rekey` tests in `chat_crypto/tests.rs`.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,
   `join_group_chat`). a reader gets no offer

@@ -1,6 +1,7 @@
 use crate::{
     group::{
-        check, device, extension, Change, GroupKind, GroupState, MemberId,
+        check, device, extension, new_identity, Change, GroupKind,
+        GroupState, MemberId,
     },
     mls::Provider,
     vault::random_bytes,
@@ -571,14 +572,19 @@ pub(crate) fn open_devices(
             // version.
             let capabilities =
                 old.is_some_and(|old| capabilities_only(old, &staged));
+            // Each person may give its leaf a new key with a link to
+            // its root. It is a device change of that root.
+            let rekey = old.is_some_and(|old| is_rekey(old, &staged, gid));
             let mut devices = Vec::new();
-            if (from.0 != *creator || !updates) && !capabilities {
+            if (from.0 != *creator || !updates || rekey) && !capabilities {
                 devices = device_commit(
-                    &group, &members, before, sender, &staged,
+                    &group, &members, before, sender, &staged, rekey,
                 )?;
             }
             if let Some(leaf) = staged.update_path_leaf_node() {
-                changed(leaf, sender)?;
+                if !rekey {
+                    changed(leaf, sender)?;
+                }
                 // An update keeps the root, so a device cannot drop its
                 // link and become a new person.
                 let root = device::root_of(leaf, gid).ok();
@@ -612,6 +618,7 @@ fn device_commit(
     before: &BTreeMap<MemberId, MemberId>,
     sender: &Member,
     staged: &StagedCommit,
+    rekey: bool,
 ) -> Result<Vec<device::DeviceChange>> {
     let gid = group.group_id().as_slice();
     let committer = before
@@ -643,6 +650,9 @@ fn device_commit(
             Proposal::GroupContextExtensions(_) => {}
             _ => return Err(invalid()),
         }
+    }
+    if rekey {
+        apply_rekey(&mut after, sender, staged)?;
     }
     let own = &committer.0;
     let peer = before
@@ -856,6 +866,128 @@ pub(super) fn capabilities_only(
                 && *leaf.capabilities() == wanted
                 && *old.capabilities() != wanted
         })
+}
+
+/// Gives the own leaf a new signature key with a link to `root`, in
+/// one commit with no proposals. The other leaf extensions and the
+/// capabilities stay. The others count the new leaf as a device, so
+/// the chat must have the device capability on. The commit stays
+/// pending until the server log accepts it. Returns the commit and
+/// the new leaf.
+// The client uses it in a later task.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn rekey_leaf(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    root: &SignatureKeyPair,
+) -> Result<(Vec<u8>, MemberId)> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    let leaf = group.own_leaf_node().ok_or_else(invalid)?.clone();
+    let root_id =
+        MemberId(Fixed(root.public().try_into().map_err(|_| invalid())?));
+    ensure!(
+        device::root_of(&leaf, gid).ok() == Some(root_id)
+            && group::devices_on(&group),
+        invalid()
+    );
+    let (new_signer, credential, id) = new_identity(conn)?;
+    let link = device::sign_link(root, gid, &id)?;
+    let mut list: Vec<_> = leaf
+        .extensions()
+        .iter()
+        .filter(|found| !is_link(found))
+        .cloned()
+        .collect();
+    list.push(Extension::Unknown(
+        device::DEVICE_EXTENSION_TYPE,
+        UnknownExtension(link.to_bytes()?),
+    ));
+    let parameters = LeafNodeParameters::builder()
+        .with_extensions(
+            Extensions::from_vec(list).map_err(|_| invalid())?,
+        )
+        .with_capabilities(leaf.capabilities().clone())
+        .build();
+    let bundle = group
+        .commit_builder()
+        // A pending proposal would make the others refuse the rekey.
+        .consume_proposal_store(false)
+        .leaf_node_parameters(parameters)
+        .load_psks(provider.storage())
+        .map_err(|_| invalid())?
+        .build_with_new_signer(
+            provider.rand(),
+            provider.crypto(),
+            signer,
+            NewSignerBundle {
+                signer: &new_signer,
+                credential_with_key: credential,
+            },
+            |_| false,
+        )
+        .map_err(|_| invalid())?
+        .stage_commit(&provider)
+        .map_err(|_| anyhow!("commit staging failed"))?;
+    let commit = bundle.into_messages().0.to_bytes()?;
+    ensure!(commit.len() <= MAX_ENVELOPE, "commit exceeds envelope limit");
+    Ok((commit, id))
+}
+
+fn is_link(extension: &Extension) -> bool {
+    extension.extension_type()
+        == ExtensionType::Unknown(device::DEVICE_EXTENSION_TYPE)
+}
+
+/// Whether a commit has no proposals and only gives the leaf `old` of
+/// its sender a new signature key with a link to the same root. The
+/// other extensions and the capabilities must stay.
+pub(super) fn is_rekey(
+    old: &LeafNode,
+    staged: &StagedCommit,
+    gid: &[u8],
+) -> bool {
+    let Some(new) = staged.update_path_leaf_node() else {
+        return false;
+    };
+    let (Ok(key), Ok(root), Ok(was)) = (
+        leaf_id(new),
+        device::root_of(new, gid),
+        device::root_of(old, gid),
+    ) else {
+        return false;
+    };
+    let others = |leaf: &LeafNode| -> Vec<Extension> {
+        leaf.extensions()
+            .iter()
+            .filter(|found| !is_link(found))
+            .cloned()
+            .collect()
+    };
+    staged.queued_proposals().next().is_none()
+        && new.signature_key() != old.signature_key()
+        // The new leaf must have a link, so the root key cannot return.
+        && key != root
+        && root == was
+        && new.capabilities() == old.capabilities()
+        && others(new) == others(old)
+}
+
+/// Moves the root of the sender leaf to the new leaf of a rekey in the
+/// map `after`, from leaf to root.
+pub(super) fn apply_rekey(
+    after: &mut BTreeMap<MemberId, MemberId>,
+    sender: &Member,
+    staged: &StagedCommit,
+) -> Result<()> {
+    let old =
+        MemberId(member_key(&sender.credential, &sender.signature_key)?);
+    let leaf = staged.update_path_leaf_node().ok_or_else(invalid)?;
+    let root = after.remove(&old).ok_or_else(invalid)?;
+    // A key of another leaf cannot come back as the new key.
+    ensure!(after.insert(leaf_id(leaf)?, root).is_none(), invalid());
+    Ok(())
 }
 
 /// Updates the capabilities of the own leaf in a direct chat.

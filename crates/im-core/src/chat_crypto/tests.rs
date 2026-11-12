@@ -1066,3 +1066,271 @@ fn an_old_leaf_blocks_devices_until_its_update() -> Result<()> {
     assert!(ready(&mut b, &gid)?);
     Ok(())
 }
+
+/// Gives the leaf `leaf` a new key with a link to `root` and merges.
+fn rekey(
+    vault: &mut Vault,
+    gid: &[u8],
+    leaf: &Token,
+    root: &Token,
+) -> Result<(Vec<u8>, Token)> {
+    vault.transaction(|conn| {
+        let signer = signer_of(conn, leaf);
+        let root = signer_of(conn, root);
+        let (commit, id) = rekey_leaf(conn, gid, &signer, &root)?;
+        merge_pending(conn, gid)?;
+        Ok((commit, id.0))
+    })
+}
+
+/// A rekey as a modified client could make it: `root` signs the link,
+/// the leaf gets the name `name`, and the leaves `removes` go.
+fn forged_rekey(
+    vault: &mut Vault,
+    gid: &[u8],
+    leaf: &Token,
+    root: &SignatureKeyPair,
+    name: Option<&str>,
+    removes: &[Token],
+) -> Result<Vec<u8>> {
+    vault.transaction(|conn| {
+        let provider = Provider::new(conn);
+        let signer = signer_of(conn, leaf);
+        let mut group = load(conn, gid)?;
+        let (new, credential, id) = new_identity(conn)?;
+        let link = device::sign_link(root, gid, &id)?;
+        let extensions = extension::member_extensions(name, Some(&link))?;
+        let indexes: Vec<_> = group
+            .members()
+            .filter(|member| {
+                removes.iter().any(|key| {
+                    member.signature_key.as_slice() == key.0.as_slice()
+                })
+            })
+            .map(|member| member.index)
+            .collect();
+        let parameters = LeafNodeParameters::builder()
+            .with_extensions(extensions)
+            .with_capabilities(extension::capabilities())
+            .build();
+        let bundle = group
+            .commit_builder()
+            .propose_removals(indexes)
+            .leaf_node_parameters(parameters)
+            .load_psks(provider.storage())
+            .map_err(|_| invalid())?
+            .build_with_new_signer(
+                provider.rand(),
+                provider.crypto(),
+                &signer,
+                NewSignerBundle {
+                    signer: &new,
+                    credential_with_key: credential,
+                },
+                |_| true,
+            )
+            .map_err(|_| invalid())?
+            .stage_commit(&provider)
+            .map_err(|_| invalid())?;
+        Ok(bundle.into_messages().0.to_bytes()?)
+    })
+}
+
+fn roots(
+    vault: &mut Vault,
+    gid: &[u8],
+) -> Result<BTreeMap<MemberId, MemberId>> {
+    vault.transaction(|conn| leaf_roots(&load(conn, gid)?))
+}
+
+#[test]
+fn a_root_leaf_rekeys_to_a_bound_key_in_a_direct_chat() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (mut a2, commit) =
+        device_of(&mut a, &a_key, &a_key, &b_key, &gid)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    let (commit, leaf) = rekey(&mut a, &gid, &a_key, &a_key)?;
+    assert_ne!(leaf, a_key);
+    for (vault, own, peer) in
+        [(&mut b, &b_key, &a_key), (&mut a2.vault, &a_key, &b_key)]
+    {
+        let opened = vault.transaction(|conn| {
+            open(conn, &gid, own, peer, &a_key, &commit)
+        })?;
+        assert!(opened.is_none());
+    }
+    let found = roots(&mut b, &gid)?;
+    assert_eq!(
+        found.get(&MemberId(leaf.clone())),
+        Some(&MemberId(a_key.clone()))
+    );
+    assert!(!found.contains_key(&MemberId(a_key.clone())));
+    let persons: BTreeSet<_> = found.values().collect();
+    assert_eq!(persons.len(), 2);
+    let packet = text(&mut a, &gid, &leaf, b"after the rekey")?;
+    let (body, from) = b
+        .transaction(|conn| {
+            open(conn, &gid, &b_key, &a_key, &a_key, &packet)
+        })?
+        .expect("text");
+    assert_eq!(body, b"after the rekey");
+    assert_eq!(from, MemberId(a_key.clone()));
+    // The own leaf of the rekey still opens the texts of the peer.
+    let packet = text(&mut b, &gid, &b_key, b"to the new leaf")?;
+    let opened = a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &packet)
+    })?;
+    assert_eq!(opened.expect("text").0, b"to the new leaf");
+    Ok(())
+}
+
+#[test]
+fn a_root_leaf_rekeys_to_a_bound_key_in_a_group() -> Result<()> {
+    use group_tests::{device_of, text, trio};
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (mut a2, added) = device_of(&mut t.a, &gid)?;
+    for member in [&mut t.b, &mut t.c] {
+        member.vault.transaction(|conn| open_group(conn, &gid, &added))?;
+    }
+    let a_key = t.a.id.0.clone();
+    let (commit, leaf) = rekey(&mut t.a.vault, &gid, &a_key, &a_key)?;
+    for member in [&mut t.b, &mut t.c, &mut a2] {
+        let opened = member
+            .vault
+            .transaction(|conn| open_group(conn, &gid, &commit))?;
+        let Opened::Commit(info) = opened else {
+            panic!("expected a commit");
+        };
+        assert!(info.committer == t.a.id);
+        assert!(info.added.is_empty() && info.removed.is_empty());
+    }
+    let found = roots(&mut t.b.vault, &gid)?;
+    assert_eq!(
+        found.get(&MemberId(leaf.clone())),
+        Some(&MemberId(a_key.clone()))
+    );
+    assert!(!found.contains_key(&MemberId(a_key.clone())));
+    t.a.id = MemberId(leaf);
+    let hello = text(&mut t.a, &gid, b"after the rekey")?;
+    let opened =
+        t.b.vault.transaction(|conn| open_group(conn, &gid, &hello))?;
+    let Opened::Text(body, from) = opened else {
+        panic!("expected text");
+    };
+    assert_eq!(body, b"after the rekey");
+    assert_eq!(from, MemberId(a_key));
+    Ok(())
+}
+
+#[test]
+fn a_rekey_to_a_foreign_root_is_refused() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (_a2, commit) = device_of(&mut a, &a_key, &a_key, &b_key, &gid)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    let other = SignatureKeyPair::new(SignatureScheme::ED25519)?;
+    let commit = forged_rekey(&mut a, &gid, &a_key, &other, None, &[])?;
+    let before = epoch(&mut b, &gid)?;
+    let opened = b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    });
+    assert!(opened.is_err());
+    assert_eq!(epoch(&mut b, &gid)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_rekey_to_a_foreign_root_is_refused_in_a_group() -> Result<()> {
+    let mut t = group_tests::trio()?;
+    let gid = t.gid.clone();
+    let other = SignatureKeyPair::new(SignatureScheme::ED25519)?;
+    let a_key = t.a.id.0.clone();
+    let commit =
+        forged_rekey(&mut t.a.vault, &gid, &a_key, &other, None, &[])?;
+    let before = epoch(&mut t.b.vault, &gid)?;
+    let opened =
+        t.b.vault.transaction(|conn| open_group(conn, &gid, &commit));
+    assert!(opened.is_err());
+    assert_eq!(epoch(&mut t.b.vault, &gid)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_rekey_with_a_proposal_is_refused() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (a2, commit) = device_of(&mut a, &a_key, &a_key, &b_key, &gid)?;
+    b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    })?;
+    let root = a.transaction(|conn| Ok(signer_of(conn, &a_key)))?;
+    let removes = [a2.key.clone()];
+    let commit =
+        forged_rekey(&mut a, &gid, &a_key, &root, None, &removes)?;
+    let before = epoch(&mut b, &gid)?;
+    let opened = b.transaction(|conn| {
+        open(conn, &gid, &b_key, &a_key, &a_key, &commit)
+    });
+    assert!(opened.is_err());
+    assert_eq!(epoch(&mut b, &gid)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_rekey_that_changes_the_name_is_refused() -> Result<()> {
+    let mut t = group_tests::trio()?;
+    let gid = t.gid.clone();
+    let a_key = t.a.id.0.clone();
+    let root =
+        t.a.vault.transaction(|conn| Ok(signer_of(conn, &a_key)))?;
+    let commit = forged_rekey(
+        &mut t.a.vault,
+        &gid,
+        &a_key,
+        &root,
+        Some("new name"),
+        &[],
+    )?;
+    let before = epoch(&mut t.b.vault, &gid)?;
+    let opened =
+        t.b.vault.transaction(|conn| open_group(conn, &gid, &commit));
+    assert!(opened.is_err());
+    assert_eq!(epoch(&mut t.b.vault, &gid)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_bound_leaf_can_rekey_again() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    // The joiner is no creator, so only the rekey rule lets it in.
+    let (_b2, commit) = device_of(&mut b, &b_key, &b_key, &a_key, &gid)?;
+    a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    let (commit, first) = rekey(&mut b, &gid, &b_key, &b_key)?;
+    a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    let (commit, second) = rekey(&mut b, &gid, &first, &b_key)?;
+    let opened = a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    assert!(opened.is_none());
+    let found = roots(&mut a, &gid)?;
+    assert_eq!(
+        found.get(&MemberId(second.clone())),
+        Some(&MemberId(b_key.clone()))
+    );
+    assert!(!found.contains_key(&MemberId(first.clone())));
+    let packet = text(&mut b, &gid, &second, b"second key")?;
+    let (_, from) = a
+        .transaction(|conn| {
+            open(conn, &gid, &a_key, &b_key, &a_key, &packet)
+        })?
+        .expect("text");
+    assert_eq!(from, MemberId(b_key));
+    Ok(())
+}

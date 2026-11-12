@@ -489,9 +489,18 @@ pub(crate) fn open_group(
             // version, also with no right.
             let capabilities = old_leaf
                 .is_some_and(|old| super::capabilities_only(old, &staged));
+            // Each person may give its leaf a new key with a link to
+            // its root. It is a device change of that root.
+            let rekey = old_leaf
+                .is_some_and(|old| super::is_rekey(old, &staged, gid));
+            if rekey {
+                super::apply_rekey(&mut after, sender, &staged)?;
+            }
             let mut renamed = false;
             if let Some(leaf) = staged.update_path_leaf_node() {
-                leaf_change(leaf, sender)?;
+                if !rekey {
+                    leaf_change(leaf, sender)?;
+                }
                 // An update keeps the root, so a device cannot drop its
                 // link and become a new person.
                 let root = device::root_of(leaf, gid).ok();

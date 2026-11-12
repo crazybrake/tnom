@@ -17,7 +17,9 @@ use crate::{
     },
 };
 use anyhow::{anyhow, ensure, Result};
-use im_wire::{Blob, Fixed, LogId, Operation, Reply, Token, MAX_FETCH};
+use im_wire::{
+    Blob, Code, Fixed, LogId, Operation, Reply, Token, MAX_FETCH,
+};
 use openmls::prelude::KeyPackage;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -473,14 +475,35 @@ impl Client {
             return Ok(());
         }
         let log = chat.log.clone().ok_or_else(invalid)?;
-        let Reply::Appended { seq } =
-            self.mailbox.request(Operation::Append {
+        #[cfg(feature = "test-hooks")]
+        let hook = pending
+            .device
+            .is_some()
+            .then(|| self.refuse_append.take())
+            .flatten();
+        #[cfg(not(feature = "test-hooks"))]
+        let hook: Option<Code> = None;
+        let sent = match hook {
+            Some(code) => Err(ServiceError(code).into()),
+            None => self.mailbox.request(Operation::Append {
                 log: log.log,
                 write: log.write,
                 record: pending.commit.clone(),
                 record_hash: None,
-            })?
-        else {
+            }),
+        };
+        let refused = pending.device.is_some()
+            && sent.as_ref().is_err_and(|error| {
+                error.downcast_ref::<ServiceError>().is_some_and(
+                    |ServiceError(code)| {
+                        !matches!(code, Code::Unavailable | Code::Quota)
+                    },
+                )
+            });
+        if let (true, Some(device)) = (refused, &pending.device) {
+            return self.drop_refused_add(index, device);
+        }
+        let Reply::Appended { seq } = sent? else {
             return Err(anyhow!("unexpected service response"));
         };
         self.vault.transaction(|conn| {
@@ -490,6 +513,31 @@ impl Client {
                 pending.seq = Some(seq);
             }
             chat.note_own_record(seq);
+            state.save(conn)
+        })
+    }
+
+    /// The service refused a device add for good. The commit goes,
+    /// and the transfer ends, so other transfers can go on.
+    fn drop_refused_add(
+        &mut self,
+        index: usize,
+        device: &MemberId,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let chat = &mut state.chats[index];
+            let gid = chat.group.clone().ok_or_else(invalid)?;
+            chat_crypto::clear_pending(conn, &gid)?;
+            chat.pending_commit = None;
+            if let Some(own) = state.own.as_mut() {
+                for t in own.transfer.iter_mut() {
+                    if t.gid == gid && t.device == *device {
+                        t.step = Step::Done;
+                        t.package = None;
+                    }
+                }
+            }
             state.save(conn)
         })
     }

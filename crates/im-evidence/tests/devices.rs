@@ -440,6 +440,49 @@ fn a_group_waits_for_the_member_with_an_old_leaf() -> Result<()> {
 }
 
 #[test]
+fn a_refused_add_does_not_block_other_transfers() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, _) = fixture.pair()?;
+    let (mut carol, _) = contact(&fixture, &mut alice, "c")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    // The service refuses the first device add for good.
+    alice.refuse_next_append(Code::Invalid);
+    link(&mut alice, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    assert_eq!(phone.snapshot()?.chats.len(), 1);
+    assert!(alice
+        .snapshot()?
+        .transfers
+        .iter()
+        .all(|t| t.state != TransferState::Soon));
+    Ok(())
+}
+
+#[test]
+fn a_closed_chat_ends_its_transfer() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (alice, mut bob, a_chat, b_chat) = fixture.pair()?;
+    // An old client of bob sent no caps.
+    drop(alice);
+    fixture.edit_state("a", |state| {
+        state["chats"][0]["peer_caps"] = serde_json::json!([]);
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(alice.snapshot()?.transfers.len(), 1);
+    bob.leave(b_chat)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(alice.snapshot()?.transfers.is_empty());
+    assert!(phone.snapshot()?.chats.is_empty());
+    let _ = a_chat;
+    Ok(())
+}
+
+#[test]
 fn a_transfer_goes_on_after_a_restart() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, _, b_chat) = fixture.pair()?;

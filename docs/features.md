@@ -171,6 +171,8 @@ commit as a feature change. the state is of 2026-11-09.
   `devices_ready`; else the chat waits (`TransferState::OldPeer`). the
   welcome goes after the merge (`PendingCommit.device`, `receive` in
   `client/sync.rs`). `Snapshot.transfers` shows the waiting chats.
+  a final refusal of the add ends the transfer (`drop_refused_add` in
+  `client/group.rs`); a closed chat ends its transfers (`advance`).
   tests: `im-evidence/tests/devices.rs`.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,

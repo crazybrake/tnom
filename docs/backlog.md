@@ -123,11 +123,6 @@ for the stage of device removal.
 - `sync_self` skips the trailing `flush()` after an error
   (`sync.rs:229,270`). log a non-network `sync_self` error with
   `tracing::warn`; do not put it in `first`.
-- a device-add commit that the service refuses for good keeps
-  `Committing` and blocks all transfers (`group.rs:465-494`,
-  `transfer.rs:703,726-734`).
-- a closed or removed chat keeps a "joins soon" transfer
-  (`transfer.rs:735-741`); the Closed chat keeps a Waiting view.
 - D2 shows the SAS about a day after a reject or an expiry
   (`devices.rs:150,504`).
 - a lost Leaf or Package, or a failed `join_device`: the transfer

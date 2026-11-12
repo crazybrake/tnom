@@ -316,6 +316,9 @@ pub struct Client {
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
     link_pause_min: u64,
+    /// A test code that the next device add append fails with.
+    #[cfg(feature = "test-hooks")]
+    refuse_append: Option<im_wire::Code>,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -394,6 +397,8 @@ impl Client {
             mailbox,
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
+            #[cfg(feature = "test-hooks")]
+            refuse_append: None,
         })
     }
 
@@ -407,6 +412,8 @@ impl Client {
             mailbox,
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
+            #[cfg(feature = "test-hooks")]
+            refuse_append: None,
         })
     }
 
@@ -647,6 +654,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn set_link_pause(&mut self, max: std::time::Duration) {
         self.link_pause = max;
+    }
+
+    /// Makes the service refuse the next append of a device add
+    /// commit with `code`.
+    #[cfg(feature = "test-hooks")]
+    pub fn refuse_next_append(&mut self, code: im_wire::Code) {
+        self.refuse_append = Some(code);
     }
 
     /// Fixes the pause after the add of a device to a chat.

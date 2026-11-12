@@ -714,8 +714,12 @@ fn advance(
     }
     let now = now()?;
     let mut transfers = own.transfer;
-    // A deleted chat ends its transfers.
-    transfers.retain(|t| chat_of(state, &t.gid).is_some());
+    // A deleted or closed chat ends its transfers.
+    transfers.retain(|t| {
+        chat_of(state, &t.gid).is_some_and(|i| {
+            !matches!(state.chats[i].stage, Stage::Closed)
+        })
+    });
     let mut outbox = Vec::new();
     let mut busy = transfers.iter().any(|t| t.step == Step::Committing);
     let mut paused = None;

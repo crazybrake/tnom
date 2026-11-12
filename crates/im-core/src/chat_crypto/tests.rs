@@ -1334,3 +1334,31 @@ fn a_bound_leaf_can_rekey_again() -> Result<()> {
     assert_eq!(from, MemberId(b_key));
     Ok(())
 }
+
+#[test]
+fn a_rekey_waits_for_a_pending_leave() -> Result<()> {
+    let mut t = group_tests::trio()?;
+    let gid = t.gid.clone();
+    let (mut a2, added) = group_tests::device_of(&mut t.a, &gid)?;
+    for member in [&mut t.b, &mut t.c] {
+        member.vault.transaction(|conn| open_group(conn, &gid, &added))?;
+    }
+    let c_key = t.c.id.0.clone();
+    let proposal = t.c.vault.transaction(|conn| {
+        group::leave(conn, &gid, &signer_of(conn, &c_key))
+    })?;
+    for vault in [&mut t.a.vault, &mut a2.vault] {
+        vault.transaction(|conn| open_group(conn, &gid, &proposal))?;
+    }
+    let a_key = t.a.id.0.clone();
+    let before = epoch(&mut t.a.vault, &gid)?;
+    assert!(rekey(&mut t.a.vault, &gid, &a_key, &a_key).is_err());
+    assert_eq!(epoch(&mut t.a.vault, &gid)?, before);
+    let pending = t.a.vault.transaction(|conn| {
+        let group = load(conn, &gid)?;
+        let pending = group.pending_proposals().count();
+        Ok((pending, group.pending_commit().is_some()))
+    })?;
+    assert_eq!(pending, (1, false));
+    Ok(())
+}

@@ -868,13 +868,9 @@ pub(super) fn capabilities_only(
         })
 }
 
-/// Gives the own leaf a new signature key with a link to `root`, in
-/// one commit with no proposals. The other leaf extensions and the
-/// capabilities stay. The others count the new leaf as a device, so
-/// the chat must have the device capability on. The commit stays
-/// pending until the server log accepts it. Returns the commit and
-/// the new leaf.
-// The client uses it in a later task.
+/// Gives the own leaf a new key with a link to `root`, in one pending
+/// commit with no proposals. Other leaf fields stay. Returns the commit
+/// and the new leaf.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn rekey_leaf(
     conn: &Connection,
@@ -891,6 +887,12 @@ pub(crate) fn rekey_leaf(
         device::root_of(&leaf, gid).ok() == Some(root_id)
             && group::devices_on(&group),
         invalid()
+    );
+    // A stored proposal, such as a leave, must not get lost. The
+    // caller tries again after a commit takes it.
+    ensure!(
+        group.pending_proposals().next().is_none(),
+        "pending proposals block the rekey"
     );
     let (new_signer, credential, id) = new_identity(conn)?;
     let link = device::sign_link(root, gid, &id)?;

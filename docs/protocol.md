@@ -448,20 +448,26 @@ characters and has no other form.
 
 | bytes | field |
 | --- | --- |
-| 8 | magic `IMLNK001` |
+| 8 | magic `IMLNK002` |
 | 8 | expiry, seconds, big-endian |
 | 32 | server pin |
 | 32 | join box log ID |
 | 32 | write token of the join box |
 | 32 | link secret |
 | 32 | self group leaf (signature key) of D1 |
+| 32 | reply log ID, made by D1 for D2 |
+| 32 | read token of the reply log |
 | 2 | endpoint length, big-endian, 1 to 1024 |
 | n | endpoint, UTF-8 |
 
 a code lives 10 minutes. a reader refuses an expired code, a code that
 expires later than 10 minutes plus 5 minutes of clock skew, and a code
-with bytes left over. a contact code reader and a group code reader
-refuse a link code.
+with bytes left over. a code with the old magic `IMLNK001` is invalid.
+a contact code reader and a group code reader refuse both magics.
+
+D1 makes the reply log when it makes the code, with its own enrollment
+secret, so D2 needs no enrollment secret to start. the code holds only
+the read token of the reply log; D1 keeps the write and manage tokens.
 
 ### link request and reply
 
@@ -469,9 +475,8 @@ D2 posts one sealed request to the join box. the key is SHA-256 of the
 ASCII `im-link-request-v1`, one zero byte, and the link secret. the
 cipher is XChaCha20-Poly1305 with a random 24-byte nonce in front of
 the ciphertext. the plain text is JSON with `key_package` (the self
-group key package of D2), `name` (a device name), and `reply` (the
-log, read token, and write token where D1 answers). only a holder of
-the code can make a request.
+group key package of D2) and `name` (a device name). D1 answers in the
+reply log of the code. only a holder of the code can make a request.
 
 both devices show the same string of 6 digits ("123 456"): the first 4
 bytes of SHA-256 of `im-link-sas-v1`, one zero byte, the link secret,
@@ -483,8 +488,10 @@ code.
 after the confirm D1 commits D2 into the self group. the reply uses
 the same cipher, with the key from `im-link-reply-v1`, one zero byte,
 and the link secret. the plain text is the self log ID, its read token,
-its write token (96 bytes), and then the MLS welcome. the tokens are
-in the sealed reply, so the join box and the server do not see them.
+its write token, the enrollment secret of D1 (128 bytes), and then the
+MLS welcome. the tokens and the enrollment secret are in the sealed
+reply, so the join box and the server do not see them. D2 keeps the
+enrollment secret as its own, if it has none, and then makes logs.
 
 ### self group
 

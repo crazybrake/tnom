@@ -44,7 +44,10 @@ the threat model gets these entries. section 7 and the rules below give the
 controls.
 
 - m1: a stranger links a device with a seen or caught link code.  control:
-  one use, 10 minutes, SAS on both screens, approval on D1.
+  one use, 10 minutes, SAS on both screens, approval on D1. a seen code
+  also names a reply log; its read token alone gives only ciphertext
+  sealed with the link secret, and the enrollment secret travels only in
+  that seal.
 - m2: a member or the server shows a foreign leaf as a device of a person.
   control: the root signature in `im.device.v1`.
 - m3: the verification code ignores new devices. control: the code covers
@@ -84,16 +87,21 @@ the first start.
 each link:
 
 1. D1 asks for the profile password and shows a QR code and the text code
-`im:` with the magic `IMLNK001`: the server pin, a join box ID, the box
-write token, a link secret, the endpoint, and an expiry of 10 minutes. a
-code is used one time.
+`im:` with the magic `IMLNK002`: the server pin, a join box ID, the box
+write token, a link secret, the ID and read token of a reply log that D1
+made for D2, the endpoint, and an expiry of 10 minutes. a code is used
+one time.
 2. D2 reads the code, takes a device name, and posts a sealed request with
-a self group key package and the name.
+a self group key package and the name. D2 needs no server enrollment: a
+new profile can start from the code (`initialize_from_link`).
 3. both devices show a short code from the link secret and the keys of both
 devices. the person confirms the match on D1. if the person rejects it, a
 waiting D2 can try again with a new code.
-4. D1 commits D2 into the self group and sends the reply. the reply holds
-the self log with its tokens and the welcome, sealed with the link secret.
+4. D1 commits D2 into the self group and sends the reply in the reply log.
+the reply holds the self log with its tokens, the enrollment secret of
+D1, and the welcome, sealed with the link secret. D2 keeps the enrollment
+secret as its own. a D2 that gets no reply stays a profile with no
+enrollment ("This device is not linked. Use a new link code.").
 5. D2 makes a new signature key for each chat and sends the leaf key
 through the self group.
 6. D1 signs the binding of that leaf with the root and sends the link.
@@ -213,8 +221,9 @@ scenario C, the primary is stolen and maybe unlocked:
   each with `kind` and `version: 1`; the byte forms are in
   `docs/protocol.md`. later stages add a root for the primary, its
   confirmation, a deleted chat, and a removed device.
-- the link reply carries the self log tokens and the welcome, sealed with
-  the link secret, so the server does not see them.
+- the link reply carries the self log tokens, the enrollment secret of
+  D1, and the welcome, sealed with the link secret, so the server does
+  not see them.
 - synced data: own names for peers, chat names, read markers, `last_chat`.
 - the delete of a chat or a leave is an act of the person: one commit
   removes all own leaves and sends `left`. the other devices get the event
@@ -271,7 +280,7 @@ each stage has its own plan, its own tests, and a working state.
 1. binding and rules in `im-core`: `im.device.v1`, root mapping in
 `rules.rs`, own leaves, the limits, the `caps` signal. test: two devices of
 one person added by hand to a direct chat and a group.
-2. self group and link: `IMLNK001`, SAS, welcome, D2 into all chats with
+2. self group and link: `IMLNK002`, SAS, welcome, D2 into all chats with
 pauses. terminal commands `/devices`, `/device link`, `/device join CODE
 NAME`, `/device confirm`, `/device reject`; the group `/link` stays. the
 pause is random, 5 to 60 seconds.

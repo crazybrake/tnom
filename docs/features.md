@@ -196,6 +196,18 @@ commit as a feature change. the state is of 2026-11-09.
   `/device join CODE NAME`, `/device confirm`, `/device reject`
   (`im-app/src/commands.rs`); a bare link code in a chat line is
   refused. tests: `im-tui/tests/screen.rs`.
+- new profile from a link code (no enrollment): `Client::
+  initialize_from_link`, `link_connection` (`client/devices.rs`); D1
+  makes the reply log in `link_device` and keeps its tokens in
+  `LinkOffer`; `LinkReply` holds the enrollment of D1
+  (`group/link_code.rs`); `State.enrollment` is `Option`, and a log
+  action without it gives `DeviceProblem::NotLinked`. the worker
+  start is `Start` (`im-app/src/worker.rs`), the shared texts are in
+  `im-app/src/onboard.rs`. GUI: screens `LinkCode`, `LinkName`,
+  `LinkSas` (`im-gui/src/model/unlock.rs`, `views/onboarding.rs`).
+  terminal: the endpoint step of `Wizard` takes a link code, then a
+  device name. tests: `im-evidence/tests/devices.rs`
+  (`a_device_links_without_an_enrollment`).
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;

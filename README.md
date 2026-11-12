@@ -19,7 +19,8 @@ for a group. retries and restarts reuse that attempt.
 
 stages 1 and 2 of more devices for one person are in: a leaf binds to
 a person with `im.device.v1`, and `/device link` (or "Devices..." in the
-GUI) links a new device with a link code and a 6-digit compare. the new
+GUI) links a new device with a link code and a 6-digit compare. a new
+profile can start from the link code alone, with no server code. the new
 device then joins each direct chat and group one by one after a random
 pause. removal, recovery, saved messages, and history come in later
 stages.

@@ -249,6 +249,17 @@ fn both_devices_list_two_devices() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_device_that_is_not_primary_gets_no_code() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let mut second = fixture.client("d2")?;
+    link(&mut first, &mut second, &mut [], "Phone")?;
+    let error = second.link_device(PASSWORD).unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::NotPrimary));
+    Ok(())
+}
+
 /// Enough rounds for a device to finish its transfers.
 fn settle(clients: &mut [&mut Client]) -> Result<()> {
     for _ in 0..8 {

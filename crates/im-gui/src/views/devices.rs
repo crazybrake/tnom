@@ -16,6 +16,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::commands::code_from;
+use im_app::onboard;
 use im_app::state::Panel;
 use im_app::text::clean_text;
 use im_app::view::ViewId;
@@ -78,6 +79,8 @@ pub struct DevicesSheet {
     /// Redraws the "expires in" text while a code shows.
     ticker: Option<Task<()>>,
     clock: fn() -> u64,
+    /// The password panel was open at the last sync.
+    password_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -131,6 +134,7 @@ impl DevicesSheet {
             copied: false,
             ticker: None,
             clock,
+            password_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -245,6 +249,11 @@ impl DevicesSheet {
             .then(|| open_code(&state.snapshot, (self.clock)()))
             .flatten();
         let password = matches!(panel, Panel::LinkPassword);
+        // The password must not go to the composer of the chat.
+        if password && !self.password_open {
+            self.password.update(cx, |field, cx| field.focus(window, cx));
+        }
+        self.password_open = password;
         let Some(code) = shown else {
             self.qr = None;
             self.ticker = None;
@@ -530,7 +539,17 @@ impl DevicesSheet {
                     })),
             );
         }
-        if !busy {
+        let elsewhere = onboard::link_elsewhere(&snapshot.devices);
+        if let Some(text) = &elsewhere {
+            card = card.child(
+                div()
+                    .debug_selector(|| "link-elsewhere".into())
+                    .text_sm()
+                    .text_color(muted)
+                    .child(clean_text(text)),
+            );
+        }
+        if !busy && elsewhere.is_none() {
             row = row.child(
                 Button::new("devices-link")
                     .debug_selector(|| "devices-link".into())
@@ -667,6 +686,20 @@ mod tests {
         assert!(cx.debug_bounds("device-2").is_none());
     }
 
+    #[gpui::test]
+    fn a_device_that_is_not_primary_has_no_link_button(
+        cx: &mut TestAppContext,
+    ) {
+        let devices = vec![
+            device("Laptop", false, true),
+            device("Phone", true, false),
+        ];
+        let (_sheet, bridge, cx) = setup(cx, snapshot(devices));
+        show(&bridge, cx);
+        assert!(cx.debug_bounds("devices-link").is_none());
+        assert!(cx.debug_bounds("link-elsewhere").is_some());
+    }
+
     #[test]
     fn the_texts_of_a_transfer_and_a_code_expiry() {
         assert_eq!(transfer_text(&TransferState::Soon), "joins soon");
@@ -714,6 +747,37 @@ mod tests {
             s.password.read(cx).value().to_string()
         });
         assert_eq!(left, "");
+    }
+
+    #[gpui::test]
+    fn the_password_field_takes_the_focus(cx: &mut TestAppContext) {
+        let (sheet, bridge, cx) =
+            setup(cx, snapshot(vec![device("Laptop", true, true)]));
+        show(&bridge, cx);
+        let at = cx.debug_bounds("devices-link").expect("button").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        let focused = |cx: &mut gpui::VisualTestContext| {
+            sheet.update_in(cx, |s, window, cx| {
+                use gpui::Focusable;
+                s.password.focus_handle(cx).is_focused(window)
+            })
+        };
+        assert!(focused(cx));
+        // "/device link" opens the same panel with no click.
+        bridge.update(cx, |b, cx| {
+            b.session.perform(Action::ClosePanel);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        sheet.update_in(cx, |_, window, cx| window.blur(cx));
+        assert!(!focused(cx));
+        bridge.update(cx, |b, cx| {
+            b.session.state.view_mut().panel = Panel::LinkPassword;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(focused(cx));
     }
 
     #[gpui::test]

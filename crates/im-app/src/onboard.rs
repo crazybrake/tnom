@@ -1,7 +1,7 @@
 //! The texts and checks that the GUI and the terminal share when a new
 //! profile starts from a link code.
 
-use im_core::client::{Client, DeviceProblem};
+use im_core::client::{Client, DeviceProblem, DeviceView};
 use im_core::group::extension::valid_own_name;
 
 pub const LINK_START: &str = "Link to my other device";
@@ -30,5 +30,39 @@ pub fn check_device_name(name: &str) -> Result<(), &'static str> {
         Ok(())
     } else {
         Err(BAD_NAME)
+    }
+}
+
+/// The text in place of "link a device" on a device that is not the
+/// primary; None on the primary or with no self group.
+pub fn link_elsewhere(devices: &[DeviceView]) -> Option<String> {
+    let this = devices.iter().find(|device| device.this)?;
+    if this.primary {
+        return None;
+    }
+    let primary = devices.iter().find(|device| device.primary)?;
+    Some(format!("Link a new device on {}.", primary.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(name: &str, this: bool, primary: bool) -> DeviceView {
+        DeviceView { name: name.into(), this, primary }
+    }
+
+    #[test]
+    fn only_a_device_that_is_not_primary_links_elsewhere() {
+        assert_eq!(link_elsewhere(&[]), None);
+        let on_primary =
+            [device("Laptop", true, true), device("Phone", false, false)];
+        assert_eq!(link_elsewhere(&on_primary), None);
+        let on_phone =
+            [device("Laptop", false, true), device("Phone", true, false)];
+        assert_eq!(
+            link_elsewhere(&on_phone).as_deref(),
+            Some("Link a new device on Laptop.")
+        );
     }
 }

@@ -478,7 +478,11 @@ fn draw_devices(
             )));
         }
     }
-    if snapshot.link.is_none() && snapshot.link_sas.is_none() {
+    if let Some(text) = im_app::onboard::link_elsewhere(&snapshot.devices)
+    {
+        lines.push(plain(""));
+        lines.push(plain(fit(&clean_text(&text), room)));
+    } else if snapshot.link.is_none() && snapshot.link_sas.is_none() {
         lines.push(plain(""));
         lines.push(plain("/device link  adds a device"));
     }

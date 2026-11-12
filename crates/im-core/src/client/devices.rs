@@ -45,6 +45,8 @@ pub enum DeviceProblem {
     Busy,
     /// This device has no enrollment secret: it waits for a link.
     NotLinked,
+    /// Only the primary device makes link codes.
+    NotPrimary,
 }
 
 impl DeviceProblem {
@@ -65,6 +67,7 @@ impl DeviceProblem {
             Self::NotLinked => {
                 "This device is not linked. Use a new link code."
             }
+            Self::NotPrimary => "Link a new device on your primary device",
         }
     }
 }
@@ -205,7 +208,7 @@ impl Client {
             let devices = own.devices.as_ref().ok_or_else(invalid)?;
             ensure!(
                 devices.primary == own.leaf,
-                "only the first device can link a device"
+                DeviceProblem::NotPrimary
             );
             ensure!(
                 devices.devices.len() < MAX_DEVICES,

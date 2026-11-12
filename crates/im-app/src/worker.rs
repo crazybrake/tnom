@@ -412,6 +412,9 @@ fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
         DeviceProblem::OtherService => "This code is for another server",
         DeviceProblem::Busy => DeviceProblem::Busy.description(),
         DeviceProblem::NotLinked => DeviceProblem::NotLinked.description(),
+        DeviceProblem::NotPrimary => {
+            DeviceProblem::NotPrimary.description()
+        }
     })
 }
 

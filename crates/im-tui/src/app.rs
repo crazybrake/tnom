@@ -75,8 +75,14 @@ impl App {
         KeyContext {
             composer_empty: self.ui.composer.text().is_empty(),
             form: !matches!(state.phase, Phase::Open)
-                || matches!(state.view().panel, Panel::Enroll),
-            enroll: matches!(state.view().panel, Panel::Enroll),
+                || matches!(
+                    state.view().panel,
+                    Panel::Enroll | Panel::LinkPassword
+                ),
+            enroll: matches!(
+                state.view().panel,
+                Panel::Enroll | Panel::LinkPassword
+            ),
             panel: !matches!(state.view().panel, Panel::None),
             picker: matches!(state.view().panel, Panel::Chats { .. }),
             invitation: matches!(state.view().panel, Panel::Invitation(_)),
@@ -597,6 +603,15 @@ impl App {
                     self.ui.form.as_ref().is_some_and(Wizard::is_enroll);
                 if !open {
                     self.ui.form = Some(Wizard::enroll());
+                }
+            }
+            Phase::Open
+                if matches!(state.view().panel, Panel::LinkPassword) =>
+            {
+                let open =
+                    self.ui.form.as_ref().is_some_and(Wizard::is_link);
+                if !open {
+                    self.ui.form = Some(Wizard::link_password());
                 }
             }
             Phase::Open | Phase::Stopped => self.ui.form = None,

@@ -77,7 +77,9 @@ controls.
 first link, when there is no self group:
 
 1. D1 asks for the profile password.
-2. D1 makes the self group, the recovery key, and the backup.
+2. D1 makes the self group. the recovery key and the backup come in
+stage 4. D1 makes the self group at its first `/device link`, not at
+the first start.
 
 each link:
 
@@ -88,12 +90,24 @@ code is used one time.
 2. D2 reads the code, takes a device name, and posts a sealed request with
 a self group key package and the name.
 3. both devices show a short code from the link secret and the keys of both
-devices. the person confirms the match on D1.
-4. D1 commits D2 into the self group and sends the welcome.
-5. D2 makes a new signature key for each chat and sends a key package for
-each chat through the self group.
-6. for each chat, D1 signs the binding with the root and commits the Add.
-the commits come one by one with pauses (`m7`).
+devices. the person confirms the match on D1. if the person rejects it, a
+waiting D2 can try again with a new code.
+4. D1 commits D2 into the self group and sends the reply. the reply holds
+the self log with its tokens and the welcome, sealed with the link secret.
+5. D2 makes a new signature key for each chat and sends the leaf key
+through the self group.
+6. D1 signs the binding of that leaf with the root and sends the link.
+7. D2 sends a key package for the leaf. the link needs the leaf key before
+the key package, so a chat needs one more exchange than steps 5 and 6 of
+the first plan showed.
+8. for each chat, D1 commits the Add. the commits come one by one with a
+random pause of 5 to 60 seconds (`m7`). the self Welcome event carries the
+current tokens of the chat, because the offer can hold rotated ones.
+
+`/device join` needs a profile with no chats and no self group: a device
+is a new profile on the same server. a chat made after the link gets no
+transfer until stage 3. D2 shows no chat that waits; D1 shows the state of
+each chat in the devices view.
 
 a link without D1: any device of the self group asks for the recovery key,
 opens the backup, and becomes the primary.
@@ -122,11 +136,12 @@ opens the backup, and becomes the primary.
   own leaf by a leave proposal, as now.
 - a direct chat has exactly 2 persons, not 2 leaves.
 - the sender of a message is its root: the feed shows all devices of Alice
-  as Alice. a message from D2 shows as "you" on D1 from stage 3; until
-  then the client drops a direct text from an own device.
+  as Alice. a text from an own device shows as an own text ("you") from
+  stage 2, in a direct chat and in a group.
 - an access record goes to each leaf of a person, sealed to the leaf key,
-  from stage 2. in stage 1 no device exists outside tests, so access
-  records go to roots only.
+  from stage 2. D2 gets the log tokens of each chat (and a manage token,
+  if D1 has it) in the offer event; later rotations reach D2 by access
+  records.
 - a message is delivered when one device of the peer got it. a receipt from
   an own device is not a delivery; it moves the read marker.
 - all devices of a person put the same own name from the self group in
@@ -194,8 +209,12 @@ scenario C, the primary is stolen and maybe unlocked:
 - context extension `im.self.v1` (type `0xF0A5`): the device list with
   names, the limit, and the root backup. the context, not the log, holds
   them, because the server drops old records.
-- events: a new chat with its log and tokens, key packages for a device, a
-  root for the primary, its confirmation, a deleted chat, a removed device.
+- events: in stage 2 `offer`, `leaf`, `link`, `package`, and `welcome`,
+  each with `kind` and `version: 1`; the byte forms are in
+  `docs/protocol.md`. later stages add a root for the primary, its
+  confirmation, a deleted chat, and a removed device.
+- the link reply carries the self log tokens and the welcome, sealed with
+  the link secret, so the server does not see them.
 - synced data: own names for peers, chat names, read markers, `last_chat`.
 - the delete of a chat or a leave is an act of the person: one commit
   removes all own leaves and sends `left`. the other devices get the event
@@ -253,7 +272,9 @@ each stage has its own plan, its own tests, and a working state.
 `rules.rs`, own leaves, the limits, the `caps` signal. test: two devices of
 one person added by hand to a direct chat and a group.
 2. self group and link: `IMLNK001`, SAS, welcome, D2 into all chats with
-pauses. terminal commands `/devices`, `/link`, `/link <code>`.
+pauses. terminal commands `/devices`, `/device link`, `/device join CODE
+NAME`, `/device confirm`, `/device reject`; the group `/link` stays. the
+pause is random, 5 to 60 seconds.
 each incoming group record computes only the root of its sender for
 application and proposal messages, or reads roots from a cache per
 epoch: today `leaf_roots` checks each link of the tree for each record.

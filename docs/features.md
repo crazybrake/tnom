@@ -126,8 +126,9 @@ commit as a feature change. the state is of 2026-11-09.
 
 ## devices
 
-- stage 1 of more devices for one person; the link flow and the self
-  group come in stage 2, so a device exists only in tests.
+- stages 1 and 2 of more devices for one person: the leaf binding, the
+  link flow, the self group, and the transfer of chats. the recovery
+  key, saved messages, and removal come later.
 - leaf binding: `group/device.rs` (`im.device.v1`, `0xF0A4`, digest,
   `root_of`, `classify`, limits 5 leaves per root and 5000 per group).
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device
@@ -183,6 +184,15 @@ commit as a feature change. the state is of 2026-11-09.
   (`is_new_profile` in `views/onboarding.rs`). the code, QR code, and
   password go away when the window closes or the code expires.
   tests: `views/devices.rs`.
+- terminal panels (stage 2): `draw_devices` in
+  `im-tui/src/view/panels.rs` (list, code, request with SAS, waiting
+  chats, and the commands `/device confirm` and `/device reject`); the
+  password of `/device link` is a hidden form (`Wizard::link_password`
+  in `im-tui/src/setup.rs`), never in the input history. the link code
+  shows only in this panel. commands: `/devices`, `/device link`,
+  `/device join CODE NAME`, `/device confirm`, `/device reject`
+  (`im-app/src/commands.rs`); a bare link code in a chat line is
+  refused. tests: `im-tui/tests/screen.rs`.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;

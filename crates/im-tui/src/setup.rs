@@ -12,6 +12,7 @@ enum Stage {
     Endpoint,
     Pin,
     Enrollment,
+    LinkPassword,
 }
 
 /// Service values from the environment in debug mode, so that a test
@@ -28,6 +29,7 @@ pub struct Wizard {
     first: bool,
     incomplete: bool,
     enroll: bool,
+    link: bool,
     pub input: Zeroizing<String>,
     password: Zeroizing<String>,
     endpoint: String,
@@ -41,6 +43,7 @@ impl Wizard {
             first,
             incomplete: false,
             enroll: false,
+            link: false,
             input: Zeroizing::new(String::new()),
             password: Zeroizing::new(String::new()),
             endpoint: String::new(),
@@ -63,6 +66,14 @@ impl Wizard {
         wizard
     }
 
+    /// The hidden password input of `/device link`.
+    pub fn link_password() -> Self {
+        let mut wizard = Self::new(false);
+        wizard.link = true;
+        wizard.stage = Stage::LinkPassword;
+        wizard
+    }
+
     /// Fills the endpoint, pin, and enrollment steps from the presets,
     /// never a password and never `/enroll`. A refused value is gone, so
     /// the person types it.
@@ -70,7 +81,7 @@ impl Wizard {
         &mut self,
         presets: &mut SetupPresets,
     ) -> Result<Option<Action>, &'static str> {
-        if self.enroll {
+        if self.enroll || self.link {
             return Ok(None);
         }
         loop {
@@ -80,7 +91,9 @@ impl Wizard {
                 }
                 Stage::Pin => presets.pin.take(),
                 Stage::Enrollment => presets.enrollment.take(),
-                Stage::Password | Stage::Confirmation => None,
+                Stage::Password
+                | Stage::Confirmation
+                | Stage::LinkPassword => None,
             };
             let Some(value) = value else {
                 return Ok(None);
@@ -102,8 +115,14 @@ impl Wizard {
         self.enroll
     }
 
+    pub fn is_link(&self) -> bool {
+        self.link
+    }
+
     pub fn hint(&self) -> &'static str {
-        if self.enroll {
+        if self.link {
+            " Enter continue · Esc cancel"
+        } else if self.enroll {
             " Enter save · Esc cancel"
         } else {
             " Enter continue · Ctrl-C quit"
@@ -119,7 +138,9 @@ impl Wizard {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.enroll {
+        if self.link {
+            "Link a device"
+        } else if self.enroll {
             "New enrollment secret"
         } else if self.incomplete {
             "Complete encrypted profile"
@@ -132,7 +153,7 @@ impl Wizard {
 
     pub fn label(&self) -> &'static str {
         match self.stage {
-            Stage::Password => "Password:",
+            Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
             Stage::Endpoint => "Server code, or endpoint host:port",
             Stage::Pin => "TLS pin:",
@@ -144,7 +165,10 @@ impl Wizard {
     pub fn masked(&self) -> bool {
         matches!(
             self.stage,
-            Stage::Password | Stage::Confirmation | Stage::Enrollment
+            Stage::Password
+                | Stage::Confirmation
+                | Stage::Enrollment
+                | Stage::LinkPassword
         ) || (matches!(self.stage, Stage::Endpoint)
             && is_server_code(&self.input))
     }
@@ -170,6 +194,14 @@ impl Wizard {
                         setup: None,
                     }));
                 }
+            }
+            Stage::LinkPassword => {
+                if self.input.is_empty() {
+                    return Err("Type the password of this profile");
+                }
+                let password =
+                    Zeroizing::new(std::mem::take(&mut *self.input));
+                return Ok(Some(Action::LinkPassword(password)));
             }
             Stage::Confirmation => {
                 if self.input.as_str() != self.password.as_str() {

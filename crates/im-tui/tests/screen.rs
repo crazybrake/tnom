@@ -2,8 +2,8 @@ mod common;
 
 use common::*;
 use im_core::client::{
-    ChatView, Delivery, InviteView, MemberView, Problem, Setup,
-    Verification,
+    ChatView, Delivery, DeviceView, InviteView, LinkView, MemberView,
+    Problem, Setup, TransferState, TransferView, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_core::identity::SYMBOLS;
@@ -979,4 +979,85 @@ fn an_event_is_a_dim_line() {
     let lead = row.len() - row.trim_start().len();
     assert!(lead > 20, "{row:?}");
     assert!(lines.iter().any(|row| row.contains("hello")));
+}
+
+fn devices_state() -> (im_app::state::AppState, UiState) {
+    let (mut state, ui) = open(vec![chat("a", "bob")]);
+    state.snapshot.devices = vec![
+        DeviceView { name: "Laptop".into(), this: true, primary: true },
+        DeviceView { name: "Phone".into(), this: false, primary: false },
+    ];
+    state.dispatch(im_app::action::Action::ShowDevices);
+    (state, ui)
+}
+
+#[test]
+fn the_devices_panel_shows_the_sas_and_the_commands() {
+    let (mut state, mut ui) = devices_state();
+    state.snapshot.link = Some(LinkView {
+        code: None,
+        request: Some(("Phone".into(), "123 456".into())),
+        expires_at: u64::MAX,
+    });
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    assert!(text.contains("Laptop"), "{text}");
+    assert!(text.contains("this device"), "{text}");
+    assert!(text.contains("primary"), "{text}");
+    assert!(text.contains("Phone wants to link."), "{text}");
+    assert!(text.contains("Compare the code on both"), "{text}");
+    assert!(text.contains("123 456"), "{text}");
+    assert!(text.contains("/device confirm"), "{text}");
+    assert!(text.contains("/device reject"), "{text}");
+}
+
+#[test]
+fn the_devices_panel_shows_the_code_and_the_new_device_sas() {
+    let (mut state, mut ui) = devices_state();
+    state.snapshot.link = Some(LinkView {
+        code: Some(zeroize::Zeroizing::new("im:linkcode".into())),
+        request: None,
+        expires_at: u64::MAX,
+    });
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    assert!(text.contains("im:linkcode"), "{text}");
+    assert!(text.contains("/device join"), "{text}");
+    state.snapshot.link = None;
+    state.snapshot.link_sas = Some("654 321".into());
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    assert!(!text.contains("im:linkcode"), "{text}");
+    assert!(text.contains("Compare this code with your other device."));
+    assert!(text.contains("654 321"), "{text}");
+}
+
+#[test]
+fn the_devices_panel_lists_the_chats_that_wait() {
+    let (mut state, mut ui) = devices_state();
+    state.snapshot.transfers = vec![
+        TransferView { chat: "ann".into(), state: TransferState::Soon },
+        TransferView {
+            chat: "bob".into(),
+            state: TransferState::OldPeer("carol".into()),
+        },
+        TransferView {
+            chat: "dan".into(),
+            state: TransferState::ReadOnly,
+        },
+    ];
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    assert!(text.contains("joins soon"), "{text}");
+    assert!(text.contains("waits: carol uses an old version"), "{text}");
+    assert!(text.contains("read only on this device"), "{text}");
+}
+
+#[test]
+fn the_link_password_input_is_hidden() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.dispatch(im_app::action::Action::StartLink);
+    let mut wizard = im_tui::setup::Wizard::link_password();
+    wizard.input.push_str("topsecret");
+    ui.form = Some(wizard);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("Password:"), "{text}");
+    assert!(!text.contains("topsecret"), "{text}");
+    assert!(text.contains("•••"), "{text}");
 }

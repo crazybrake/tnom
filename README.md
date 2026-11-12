@@ -17,8 +17,12 @@ one-time code admits once, each link request waits for an owner or an
 admin with `invite`, and a profile has at most one chat or join attempt
 for a group. retries and restarts reuse that attempt.
 
-stage 1 of more devices for one person is in: a leaf can bind to a
-person with `im.device.v1`; devices exist only in tests until stage 2.
+stages 1 and 2 of more devices for one person are in: a leaf binds to
+a person with `im.device.v1`, and `/device link` (or "Devices..." in the
+GUI) links a new device with a link code and a 6-digit compare. the new
+device then joins each direct chat and group one by one after a random
+pause. removal, recovery, saved messages, and history come in later
+stages.
 
 this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the log service, and pinned
@@ -51,7 +55,7 @@ then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 879 Rust tests (Linux skips the `im-gui`
+input. macOS passes 970 Rust tests (Linux skips the `im-gui`
 tests) and 162 real terminal-process checks with `--probe-burst`. the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,
@@ -354,6 +358,10 @@ the owner role to another member before it leaves.
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, and version |
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
+| `/devices` | show the devices of this person |
+| `/device link` | ask for the password, show a link code |
+| `/device join CODE NAME` | link this new profile to another device |
+| `/device confirm`, `/device reject` | decide a link after the compare |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
 | `/group NAME` | create a group |

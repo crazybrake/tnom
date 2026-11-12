@@ -4,7 +4,7 @@ use crate::{cell_width, verification_visible, wrap_text};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use im_app::state::{AppState, Panel};
 use im_app::text::{clean_text, member_hint};
-use im_core::client::ChatView;
+use im_core::client::{ChatView, TransferState};
 use im_core::group::InviteKind;
 use im_core::identity::{symbols_of_code, SYMBOLS};
 use ratatui::{
@@ -398,6 +398,93 @@ fn draw_status(
     text_panel(frame, area, "Status", lines, "Esc close", style);
 }
 
+fn draw_devices(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    style: Style,
+) {
+    let room = panel_width(area.width).saturating_sub(4) as usize;
+    let snapshot = &state.snapshot;
+    let mut lines = vec![plain("Devices")];
+    for device in &snapshot.devices {
+        let mut tags = Vec::new();
+        if device.this {
+            tags.push("this device");
+        }
+        if device.primary {
+            tags.push("primary");
+        }
+        let tags = if tags.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", tags.join(", "))
+        };
+        lines.push(plain(fit(
+            &format!("  {}{tags}", clean_text(&device.name)),
+            room,
+        )));
+    }
+    let now = super::feed::now();
+    if let Some(sas) = &snapshot.link_sas {
+        lines.push(plain(""));
+        lines.push(plain("Compare this code with your other device."));
+        lines.push(plain(format!("  {}", clean_text(sas))));
+    }
+    if let Some(link) = &snapshot.link {
+        lines.push(plain(""));
+        if let Some((name, sas)) = &link.request {
+            lines.push(plain(fit(
+                &format!(
+                    "{} wants to link. Compare the code on both \
+                     screens:",
+                    clean_text(name)
+                ),
+                room,
+            )));
+            lines.push(plain(format!("  {}", clean_text(sas))));
+            lines.push(plain("/device confirm  or  /device reject"));
+        } else if let (Some(code), true) =
+            (&link.code, link.expires_at > now)
+        {
+            let left = link.expires_at - now;
+            lines.push(plain(format!(
+                "Link code (expires in {} min):",
+                left.div_ceil(60)
+            )));
+            for row in wrap_text(code, room) {
+                lines.push(plain(row));
+            }
+            lines.push(plain("On the new device: /device join CODE NAME"));
+        }
+    }
+    if !snapshot.transfers.is_empty() {
+        lines.push(plain(""));
+        lines.push(plain("Chats of the new device"));
+        for transfer in &snapshot.transfers {
+            let text = match &transfer.state {
+                TransferState::Soon => "joins soon".to_owned(),
+                TransferState::OldPeer(person) => format!(
+                    "waits: {} uses an old version",
+                    clean_text(person)
+                ),
+                TransferState::ReadOnly => {
+                    "read only on this device".to_owned()
+                }
+            };
+            lines.push(plain(fit(
+                &format!("  {}: {text}", clean_text(&transfer.chat)),
+                room,
+            )));
+        }
+    }
+    if snapshot.link.is_none() && snapshot.link_sas.is_none() {
+        lines.push(plain(""));
+        lines.push(plain("/device link  adds a device"));
+    }
+    text_panel(frame, area, "Devices", lines, "Esc close", style);
+}
+
 fn draw_debug(
     frame: &mut Frame,
     area: Rect,
@@ -443,10 +530,9 @@ pub(super) fn draw(
         }
         Panel::Status => draw_status(frame, area, state, style),
         Panel::Debug => draw_debug(frame, area, state, style),
-        // The form view draws the hidden input of `/enroll`.
-        Panel::Enroll => {}
-        // Task 12 draws the devices panel and the password input.
-        Panel::Devices | Panel::LinkPassword => {}
+        // The form view draws the hidden inputs.
+        Panel::Enroll | Panel::LinkPassword => {}
+        Panel::Devices => draw_devices(frame, area, state, style),
         Panel::Members | Panel::Requests | Panel::Invites => {
             draw_group_panel(frame, area, state, style);
         }

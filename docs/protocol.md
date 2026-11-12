@@ -394,10 +394,10 @@ after the alias or the local name.
 
 ## devices
 
-stage 1 of more devices for one person; see the
-[design][devices]. there is no link flow and no self group yet: a
-device exists only in tests. the link flow and the self group come in
-stage 2.
+stages 1 and 2 of more devices for one person; see the
+[design][devices]. stage 2 adds the link flow, the self group, and the
+transfer of direct chats and groups to a new device. the recovery key,
+saved messages, and removal come in later stages.
 
 ### device leaf
 
@@ -439,6 +439,87 @@ the two first leaves.
 
 a record is sealed to a root also when the root leaf has gone and a
 device stays.
+
+### link code
+
+the text code of a link is `im:` and the base64url form (no padding,
+canonical) of these bytes, in this order. the code is at most 4096
+characters and has no other form.
+
+| bytes | field |
+| --- | --- |
+| 8 | magic `IMLNK001` |
+| 8 | expiry, seconds, big-endian |
+| 32 | server pin |
+| 32 | join box log ID |
+| 32 | write token of the join box |
+| 32 | link secret |
+| 32 | self group leaf (signature key) of D1 |
+| 2 | endpoint length, big-endian, 1 to 1024 |
+| n | endpoint, UTF-8 |
+
+a code lives 10 minutes. a reader refuses an expired code, a code that
+expires later than 10 minutes plus 5 minutes of clock skew, and a code
+with bytes left over. a contact code reader and a group code reader
+refuse a link code.
+
+### link request and reply
+
+D2 posts one sealed request to the join box. the key is SHA-256 of the
+ASCII `im-link-request-v1`, one zero byte, and the link secret. the
+cipher is XChaCha20-Poly1305 with a random 24-byte nonce in front of
+the ciphertext. the plain text is JSON with `key_package` (the self
+group key package of D2), `name` (a device name), and `reply` (the
+log, read token, and write token where D1 answers). only a holder of
+the code can make a request.
+
+both devices show the same string of 6 digits ("123 456"): the first 4
+bytes of SHA-256 of `im-link-sas-v1`, one zero byte, the link secret,
+the leaf of D1, and the leaf of D2, as a number modulo 1000000. the
+person compares the strings and confirms on D1. D1 rejects a request
+when the person says no, and a waiting D2 can then try again with a new
+code.
+
+after the confirm D1 commits D2 into the self group. the reply uses
+the same cipher, with the key from `im-link-reply-v1`, one zero byte,
+and the link secret. the plain text is the self log ID, its read token,
+its write token (96 bytes), and then the MLS welcome. the tokens are
+in the sealed reply, so the join box and the server do not see them.
+
+### self group
+
+the self group is an MLS group of the devices of one person, in its own
+log. the group context extension `im.self.v1` (type `0xF0A5`) holds
+JSON with `version: 1`, `devices` (1 to 5 entries with `leaf`, `name`,
+and `added_at`), and `primary` (a leaf of the list). only the primary
+commits. each leaf lists only `im.self.v1` in its capabilities, so MLS
+refuses a chat key package in the self group.
+
+D1 makes the self group at its first `/device link`. after the join,
+the devices exchange events as application records of the self group.
+each event is JSON with `kind` and `version: 1`. these kinds exist:
+
+1. `offer`, from D1: `to` (leaf of D2) and the chat: group ID, kind,
+   log with tokens, manage token, root, peer, creator, and label.
+1. `leaf`, from D2: `gid` and `leaf`, the new leaf key for the chat.
+1. `link`, from D1: `to`, `gid`, and `link`, the `im.device.v1`
+   binding signed by the root.
+1. `package`, from D2: `gid` and `package`, the key package of the
+   leaf.
+1. `welcome`, from D1: `to`, `gid`, `payload` (the welcome as a reply
+   log record), and `access` (the current write and manage tokens).
+
+the order for one chat is `offer`, `leaf`, `link`, `package`, then the
+Add commit, then `welcome`. the link of a leaf needs the leaf key
+first, so D2 sends the leaf key, D1 signs the link, and D2 sends the
+key package. the `welcome` carries the tokens of the moment of the
+add, because the tokens in the offer can be older after a rotation.
+later rotations reach D2 by access records sealed to its leaf.
+
+D1 commits one add at a time and waits a random time of 5 to 60
+seconds between two adds. it makes an add only when the chat is ready
+for devices. a chat made after the link gets no transfer until stage
+3. a group reader gets no offer until its role gives `send`.
 
 ### capabilities of the group
 

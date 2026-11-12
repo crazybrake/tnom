@@ -60,7 +60,8 @@ pub struct KeyContext {
     pub picker: bool,
     pub invitation: bool,
     pub verify: bool,
-    /// The form is the hidden input of `/enroll`.
+    /// The form is a hidden input of a running client: `/enroll` or
+    /// `/device link`.
     pub enroll: bool,
     pub search: bool,
     pub search_prompt: bool,
@@ -78,7 +79,7 @@ fn composer(edit: ComposerEdit) -> UiEvent {
 }
 
 fn map_form(key: KeyEvent, control: bool, enroll: bool) -> UiEvent {
-    // The enrollment form opens in a running client, so it only closes.
+    // The enrollment and link forms open in a running client, so it only closes.
     if enroll
         && (key.code == KeyCode::Esc
             || (control && matches!(key.code, KeyCode::Char('c' | 'd'))))

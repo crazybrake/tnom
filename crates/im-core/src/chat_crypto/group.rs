@@ -767,4 +767,4 @@ fn unchecked_commit(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -183,6 +183,7 @@ mod tests {
             verified: false,
             own,
             code: String::new(),
+            devices: 1,
         }
     }
 

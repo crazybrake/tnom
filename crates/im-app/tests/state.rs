@@ -675,6 +675,7 @@ fn member(byte: u8, name: &str, own: bool) -> MemberView {
         verified: false,
         own,
         code: format!("code-{name}"),
+        devices: 1,
     }
 }
 

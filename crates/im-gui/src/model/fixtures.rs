@@ -80,5 +80,6 @@ pub fn member(n: u8, name: &str) -> MemberView {
         verified: false,
         own: false,
         code: String::new(),
+        devices: 1,
     }
 }

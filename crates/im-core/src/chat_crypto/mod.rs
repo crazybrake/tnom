@@ -19,7 +19,7 @@ const SUITE: Ciphersuite =
 /// A text sealed just before a commit still opens after it.
 const MAX_PAST_EPOCHS: usize = 4;
 
-mod group;
+pub(crate) mod group;
 
 #[cfg(test)]
 pub(crate) use group::seal_to_member;
@@ -450,6 +450,7 @@ fn leaf_id(leaf: &LeafNode) -> Result<MemberId> {
 /// Opens a record of a direct chat. Returns the text and the root of
 /// its sender, or `None` after a commit. `own`, `peer`, and `creator`
 /// are roots.
+#[cfg(test)]
 pub(crate) fn open(
     conn: &Connection,
     gid: &[u8],
@@ -458,6 +459,18 @@ pub(crate) fn open(
     creator: &Token,
     ciphertext: &[u8],
 ) -> Result<Option<(Vec<u8>, MemberId)>> {
+    Ok(open_devices(conn, gid, own, peer, creator, ciphertext)?.0)
+}
+
+/// Like `open`, and also returns the device changes of a merged commit.
+pub(crate) fn open_devices(
+    conn: &Connection,
+    gid: &[u8],
+    own: &Token,
+    peer: &Token,
+    creator: &Token,
+    ciphertext: &[u8],
+) -> Result<(Option<(Vec<u8>, MemberId)>, Vec<device::DeviceChange>)> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
@@ -510,7 +523,7 @@ pub(crate) fn open(
     };
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
-            Ok(Some((message.into_bytes(), from)))
+            Ok((Some((message.into_bytes(), from)), Vec::new()))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
             if staged.self_removed() {
@@ -525,8 +538,11 @@ pub(crate) fn open(
             // version.
             let capabilities =
                 old.is_some_and(|old| capabilities_only(old, &staged));
+            let mut devices = Vec::new();
             if (from.0 != *creator || !updates) && !capabilities {
-                device_commit(&group, &members, before, sender, &staged)?;
+                devices = device_commit(
+                    &group, &members, before, sender, &staged,
+                )?;
             }
             if let Some(leaf) = staged.update_path_leaf_node() {
                 changed(leaf, sender)?;
@@ -540,7 +556,7 @@ pub(crate) fn open(
                 changed(update.update_proposal().leaf_node(), member)?;
             }
             group.merge_staged_commit(&provider, *staged)?;
-            Ok(None)
+            Ok((None, devices))
         }
         ProcessedMessageContent::ProposalMessage(proposal) => {
             let Proposal::Update(update) = proposal.proposal() else {
@@ -563,7 +579,7 @@ fn device_commit(
     before: &BTreeMap<MemberId, MemberId>,
     sender: &Member,
     staged: &StagedCommit,
-) -> Result<()> {
+) -> Result<Vec<device::DeviceChange>> {
     let gid = group.group_id().as_slice();
     let committer = before
         .get(&MemberId(member_key(
@@ -626,7 +642,8 @@ fn device_commit(
         most_devices: roster.most_devices,
         leaves: roster.leaves,
     })
-    .map_err(|_| invalid())
+    .map_err(|_| invalid())?;
+    Ok(roster.devices)
 }
 
 /// Adds and removes leaves of `own` in a direct chat. The commit stays
@@ -866,4 +883,4 @@ pub(crate) fn join_device(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

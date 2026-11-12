@@ -12,19 +12,19 @@ use im_wire::{Blob, Fixed};
 const PASSWORD: &[u8] = b"synthetic group crypto password";
 const NOW: u64 = 1_800_000_000;
 
-struct Member {
-    vault: Vault,
-    id: MemberId,
+pub(crate) struct Member {
+    pub vault: Vault,
+    pub id: MemberId,
     _home: Option<tempfile::TempDir>,
 }
 
-struct Trio {
+pub(crate) struct Trio {
     _directory: tempfile::TempDir,
-    gid: Vec<u8>,
-    welcome: Vec<u8>,
-    a: Member,
-    b: Member,
-    c: Member,
+    pub gid: Vec<u8>,
+    pub welcome: Vec<u8>,
+    pub a: Member,
+    pub b: Member,
+    pub c: Member,
 }
 
 fn invited(owner: &MemberId) -> GroupState {
@@ -47,7 +47,7 @@ fn invited(owner: &MemberId) -> GroupState {
     state
 }
 
-fn trio() -> Result<Trio> {
+pub(crate) fn trio() -> Result<Trio> {
     let directory = tempfile::tempdir()?;
     let mut vaults = Vec::new();
     for name in ["a", "b", "c"] {
@@ -110,7 +110,11 @@ fn trio() -> Result<Trio> {
     Ok(trio)
 }
 
-fn text(from: &mut Member, gid: &[u8], body: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn text(
+    from: &mut Member,
+    gid: &[u8],
+    body: &[u8],
+) -> Result<Vec<u8>> {
     let id = from.id.clone();
     from.vault.transaction(|conn| {
         let signer = load_signer(conn, &id)?;
@@ -539,7 +543,7 @@ fn new_device(
 
 /// Adds a device of `member` and joins it. Also returns the commit
 /// that the other leaves must open.
-fn device_of(
+pub(crate) fn device_of(
     member: &mut Member,
     gid: &[u8],
 ) -> Result<(Member, Vec<u8>)> {

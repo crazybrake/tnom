@@ -651,7 +651,7 @@ fn receive(
     let Some(payload) = &record.payload else {
         return Ok(());
     };
-    let opened = chat_crypto::open(
+    let opened = chat_crypto::open_devices(
         conn,
         &gid,
         &chat.own.0,
@@ -660,13 +660,11 @@ fn receive(
         payload.data(),
     );
     let (plaintext, sender) = match opened {
-        // A device shows its own records from stage 3; until then the
-        // client drops each record of an own device.
-        Ok(Some((_, from))) if from == chat.own => return Ok(()),
-        Ok(Some((plaintext, from))) => (plaintext, from),
+        Ok((Some((plaintext, from)), _)) => (plaintext, from),
         // MLS drops an own pending commit when another commit merges.
-        Ok(None) => {
+        Ok((None, devices)) => {
             chat.pending_commit = None;
+            chat.note_devices(&devices, (record.seq, record.stored_at), 0);
             return Ok(());
         }
         Err(error) => {
@@ -680,6 +678,8 @@ fn receive(
             return Ok(());
         }
     };
+    // A record of another device of this person.
+    let mine = sender == chat.own;
     match decode(&plaintext) {
         Ok(App::Text { version, message_id, text, timestamp, .. }) => {
             if !valid_text(version, &text) {
@@ -691,16 +691,24 @@ fn receive(
             }
             chat.messages.push(History {
                 id,
-                outgoing: false,
+                outgoing: mine,
                 text,
                 timestamp,
-                delivery: Delivery::PeerReceived,
+                delivery: if mine {
+                    Delivery::ServerAccepted
+                } else {
+                    Delivery::PeerReceived
+                },
                 sender: None,
                 seq: Some(record.seq),
                 record_token: None,
                 deleted: false,
                 event: None,
             });
+            // The device that wrote the text needs no receipt.
+            if mine {
+                return Ok(());
+            }
             // A failed receipt must not stop later records.
             let Ok(receipt) = seal(
                 conn,
@@ -721,7 +729,8 @@ fn receive(
                 });
             }
         }
-        Ok(App::Receipt { acknowledged, .. }) => {
+        // A receipt from an own device is no delivery.
+        Ok(App::Receipt { acknowledged, .. }) if !mine => {
             let id = acknowledged.encode();
             if let Some(message) = chat
                 .messages
@@ -735,10 +744,14 @@ fn receive(
             super::delete::receive(
                 chat,
                 &message_id,
-                super::delete::Actor::Peer,
+                if mine {
+                    super::delete::Actor::Own
+                } else {
+                    super::delete::Actor::Peer
+                },
             );
         }
-        Ok(App::Left { version: 1 }) if chat.ready() => {
+        Ok(App::Left { version: 1 }) if chat.ready() && !mine => {
             chat.messages.push(History {
                 id: format!("event-{}-0", record.seq),
                 outgoing: false,
@@ -762,7 +775,10 @@ fn receive(
                 chat.note_caps(&sender, caps_support(version, &caps));
             }
         }
-        Ok(App::Access { .. } | App::Left { .. }) | Err(_) => {}
+        Ok(
+            App::Access { .. } | App::Left { .. } | App::Receipt { .. },
+        )
+        | Err(_) => {}
     }
     Ok(())
 }
@@ -771,6 +787,9 @@ fn receive(
 pub(super) fn valid_text(version: u16, text: &str) -> bool {
     version == 1 && !text.is_empty() && text.len() <= MAX_TEXT
 }
+
+#[cfg(test)]
+mod own_device;
 
 #[cfg(test)]
 mod tests {

@@ -1142,6 +1142,7 @@ mod tests {
             verified: false,
             own,
             code: "1111".into(),
+            devices: 1,
         }
     }
 

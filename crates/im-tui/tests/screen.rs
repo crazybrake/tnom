@@ -644,6 +644,7 @@ fn member_view(byte: u8, name: &str, role: Role, own: bool) -> MemberView {
         verified: false,
         own,
         code: String::new(),
+        devices: 1,
     }
 }
 

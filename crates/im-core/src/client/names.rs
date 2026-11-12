@@ -80,6 +80,15 @@ fn line(
         GroupEvent::PeerLeft => {
             "The other person left the chat".to_owned()
         }
+        GroupEvent::Device { root, added } => {
+            let (name, own) = who(root);
+            match (own, added) {
+                (true, true) => "you have a new device".to_owned(),
+                (true, false) => "you removed a device".to_owned(),
+                (false, true) => format!("{name} has a new device"),
+                (false, false) => format!("{name} removed a device"),
+            }
+        }
     }
 }
 

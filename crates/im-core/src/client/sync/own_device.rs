@@ -1,0 +1,235 @@
+//! Records of an own device and device lines, on a hand-made chat.
+
+use super::receive;
+use crate::chat_crypto::group::tests::{self as trio, Trio};
+use crate::chat_crypto::tests::{self as direct, Pair};
+use crate::client::state::*;
+use crate::client::{names, ConnectionInfo, Delivery};
+use crate::group::{GroupKind, MemberId};
+use crate::vault::Vault;
+use anyhow::Result;
+use im_wire::{Blob, Fixed, Record, Token};
+
+fn state(chat: Chat) -> State {
+    State {
+        connection: ConnectionInfo {
+            endpoint: "test".into(),
+            pin: Fixed([0; 32]),
+        },
+        enrollment: Fixed([0; 32]),
+        chats: vec![chat],
+        outbox: Vec::new(),
+        last_chat: None,
+    }
+}
+
+fn record(seq: u64, bytes: Vec<u8>) -> Record {
+    Record {
+        seq,
+        stored_at: 100 + seq,
+        payload: Some(Blob::new(bytes).unwrap()),
+        digest: Fixed([0; 32]),
+    }
+}
+
+fn feed(
+    vault: &mut Vault,
+    state: &mut State,
+    seq: u64,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    vault.transaction(|conn| receive(conn, state, 0, &record(seq, bytes)))
+}
+
+fn app(app: &App) -> Vec<u8> {
+    serde_json::to_vec(app).unwrap()
+}
+
+fn hello(id: u8, text: &str) -> App {
+    App::Text {
+        version: 1,
+        message_id: Fixed([id; 32]),
+        text: text.into(),
+        timestamp: 7,
+        chain: None,
+    }
+}
+
+/// The chat of the first person of a direct pair, with its device.
+fn direct_chat(pair: &Pair) -> Chat {
+    let mut chat =
+        Chat::new(MemberId(pair.a_key.clone()), Stage::Ready).unwrap();
+    chat.group = Some(pair.gid.clone());
+    chat.peer = Some(MemberId(pair.b_key.clone()));
+    chat.creator = Some(MemberId(pair.a_key.clone()));
+    chat
+}
+
+/// The chat of the first person of a group, which has a device.
+fn group_chat(t: &mut Trio) -> Result<Chat> {
+    let gid = t.gid.clone();
+    let mut chat = Chat::new(t.a.id.clone(), Stage::Ready)?;
+    chat.kind = GroupKind::Group;
+    chat.group_state = Some(
+        t.a.vault
+            .transaction(|conn| crate::chat_crypto::state(conn, &gid))?,
+    );
+    chat.group = Some(gid);
+    Ok(chat)
+}
+
+fn last_event(chat: &Chat) -> Option<GroupEvent> {
+    chat.messages.last().and_then(|message| message.event.clone())
+}
+
+#[test]
+fn a_direct_text_from_an_own_device_shows_as_own() -> Result<()> {
+    let mut p = direct::pair()?;
+    let (mut a2, _) =
+        direct::device_of(&mut p.a, &p.a_key, &p.a_key, &p.b_key, &p.gid)?;
+    let mut st = state(direct_chat(&p));
+    let bytes = app(&hello(1, "from a2"));
+    let sealed = direct::text(&mut a2.vault, &p.gid, &a2.key, &bytes)?;
+    feed(&mut p.a, &mut st, 3, sealed)?;
+    let message = &st.chats[0].messages[0];
+    assert!(message.outgoing);
+    assert_eq!(message.text, "from a2");
+    assert_eq!(message.delivery, Delivery::ServerAccepted);
+    assert!(message.sender.is_none());
+    // No receipt: the device that wrote the text knows it.
+    assert!(st.outbox.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_group_text_from_an_own_device_shows_as_own() -> Result<()> {
+    let mut t = trio::trio()?;
+    let (mut a2, _) = trio::device_of(&mut t.a, &t.gid)?;
+    let mut st = state(group_chat(&mut t)?);
+    let sealed = trio::text(&mut a2, &t.gid, &app(&hello(1, "g")))?;
+    feed(&mut t.a.vault, &mut st, 3, sealed)?;
+    let message = &st.chats[0].messages[0];
+    assert!(message.outgoing);
+    assert_eq!(message.delivery, Delivery::ServerAccepted);
+    assert!(message.sender.is_none());
+    // A text of the peer still has its sender.
+    let sealed = trio::text(&mut t.b, &t.gid, &app(&hello(2, "b")))?;
+    feed(&mut t.a.vault, &mut st, 4, sealed)?;
+    let message = &st.chats[0].messages[1];
+    assert!(!message.outgoing);
+    assert_eq!(message.sender.as_ref(), Some(&t.b.id));
+    Ok(())
+}
+
+#[test]
+fn a_receipt_from_an_own_device_is_not_a_delivery() -> Result<()> {
+    let mut p = direct::pair()?;
+    let (mut a2, _) =
+        direct::device_of(&mut p.a, &p.a_key, &p.a_key, &p.b_key, &p.gid)?;
+    let mut st = state(direct_chat(&p));
+    let id: Token = Fixed([1; 32]);
+    let own = History {
+        id: id.encode(),
+        outgoing: true,
+        text: "hi".into(),
+        timestamp: 7,
+        delivery: Delivery::ServerAccepted,
+        sender: None,
+        seq: Some(2),
+        record_token: None,
+        deleted: false,
+        event: None,
+    };
+    st.chats[0].messages.push(own);
+    let receipt = App::Receipt { version: 1, acknowledged: id.clone() };
+    let sealed =
+        direct::text(&mut a2.vault, &p.gid, &a2.key, &app(&receipt))?;
+    feed(&mut p.a, &mut st, 3, sealed)?;
+    let first = &st.chats[0].messages[0];
+    assert_eq!(first.delivery, Delivery::ServerAccepted);
+    // A receipt of the peer marks the text as now.
+    let sealed = direct::text(&mut p.b, &p.gid, &p.b_key, &app(&receipt))?;
+    feed(&mut p.a, &mut st, 4, sealed)?;
+    assert_eq!(st.chats[0].messages[0].delivery, Delivery::PeerReceived);
+    Ok(())
+}
+
+#[test]
+fn a_delete_from_an_own_device_is_an_own_delete() -> Result<()> {
+    let mut p = direct::pair()?;
+    let (mut a2, _) =
+        direct::device_of(&mut p.a, &p.a_key, &p.a_key, &p.b_key, &p.gid)?;
+    let mut st = state(direct_chat(&p));
+    let sealed = direct::text(
+        &mut a2.vault,
+        &p.gid,
+        &a2.key,
+        &app(&hello(1, "gone")),
+    )?;
+    feed(&mut p.a, &mut st, 3, sealed)?;
+    let delete = App::Delete {
+        version: 1,
+        message_id: Fixed([1; 32]),
+        seq: None,
+        chain: None,
+    };
+    let sealed =
+        direct::text(&mut a2.vault, &p.gid, &a2.key, &app(&delete))?;
+    feed(&mut p.a, &mut st, 4, sealed)?;
+    assert!(st.chats[0].messages[0].deleted);
+    Ok(())
+}
+
+#[test]
+fn a_new_device_of_the_peer_gives_a_line_in_a_direct_chat() -> Result<()> {
+    let mut p = direct::pair()?;
+    let (_b2, commit) =
+        direct::device_of(&mut p.b, &p.b_key, &p.b_key, &p.a_key, &p.gid)?;
+    let mut st = state(direct_chat(&p));
+    let peer = MemberId(p.b_key.clone());
+    assert_eq!(st.chats[0].devices_of(&peer), 1);
+    feed(&mut p.a, &mut st, 3, commit)?;
+    let chat = &st.chats[0];
+    let event = last_event(chat).expect("a line");
+    assert_eq!(
+        event,
+        GroupEvent::Device { root: peer.clone(), added: true }
+    );
+    assert!(names::event_line(chat, &event).ends_with("has a new device"));
+    // Info shows the number of devices.
+    assert_eq!(chat.devices_of(&peer), 2);
+    assert_eq!(chat.devices_of(&chat.own), 1);
+    Ok(())
+}
+
+#[test]
+fn a_new_device_of_a_member_gives_a_line_in_a_group() -> Result<()> {
+    let mut t = trio::trio()?;
+    let (_b2, commit) = trio::device_of(&mut t.b, &t.gid)?;
+    let mut st = state(group_chat(&mut t)?);
+    feed(&mut t.a.vault, &mut st, 3, commit)?;
+    let chat = &st.chats[0];
+    let event = last_event(chat).expect("a line");
+    assert_eq!(
+        event,
+        GroupEvent::Device { root: t.b.id.clone(), added: true }
+    );
+    assert_eq!(chat.devices_of(&t.b.id), 2);
+    assert_eq!(chat.devices_of(&t.c.id), 1);
+    Ok(())
+}
+
+#[test]
+fn device_lines_name_the_person() {
+    let chat = Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap();
+    let line = |root: &MemberId, added| {
+        let event = GroupEvent::Device { root: root.clone(), added };
+        names::event_line(&chat, &event)
+    };
+    assert_eq!(line(&chat.own, true), "you have a new device");
+    assert_eq!(line(&chat.own, false), "you removed a device");
+    let other = MemberId(Fixed([2; 32]));
+    let name = names::shown(&chat, &other);
+    assert_eq!(line(&other, true), format!("{name} has a new device"));
+    assert_eq!(line(&other, false), format!("{name} removed a device"));
+}

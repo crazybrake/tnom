@@ -4,8 +4,8 @@ use super::{
 use crate::{
     chat_crypto,
     group::{
-        load_signer, GroupKind, GroupState, InviteKind, LogRef, MemberId,
-        Role,
+        device::DeviceChange, load_signer, GroupKind, GroupState,
+        InviteKind, LogRef, MemberId, Role,
     },
     identity::{verification_code, SYMBOLS},
     vault::{random_bytes, record_get, record_put},
@@ -199,6 +199,11 @@ pub(super) enum GroupEvent {
     AdminRights,
     /// The peer of a direct chat deleted it.
     PeerLeft,
+    /// A person got or lost a device; `root` names the person.
+    Device {
+        root: MemberId,
+        added: bool,
+    },
 }
 
 /// The changes from `old` to `new`, in a fixed order. `by_leave` tells
@@ -322,6 +327,10 @@ pub(super) struct Chat {
     /// Persons (roots) that said that their client supports devices.
     #[serde(default)]
     pub peer_caps: BTreeSet<MemberId>,
+    /// The leaves of a person, when more than one. It follows the
+    /// device changes of the commits that this device merged.
+    #[serde(default)]
+    pub device_counts: Vec<(MemberId, usize)>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -496,6 +505,66 @@ impl Chat {
         self.leaf.as_ref().unwrap_or(&self.own)
     }
 
+    /// The number of devices of a member.
+    pub fn devices_of(&self, member: &MemberId) -> usize {
+        self.device_counts
+            .iter()
+            .find(|(known, _)| known == member)
+            .map_or(1, |(_, count)| *count)
+    }
+
+    /// Counts the device changes of a merged commit and adds a system
+    /// line for each. `seq` and `at` are those of the commit record.
+    pub fn note_devices(
+        &mut self,
+        changes: &[DeviceChange],
+        commit: (u64, u64),
+        first: usize,
+    ) {
+        let events = changes.iter().map(|change| {
+            let known = self.devices_of(&change.root);
+            let count = if change.added {
+                known + 1
+            } else {
+                known.saturating_sub(1).max(1)
+            };
+            self.device_counts.retain(|(root, _)| *root != change.root);
+            if count > 1 {
+                self.device_counts.push((change.root.clone(), count));
+            }
+            GroupEvent::Device {
+                root: change.root.clone(),
+                added: change.added,
+            }
+        });
+        let events: Vec<_> = events.collect();
+        self.add_events(events, commit, first);
+    }
+
+    /// Adds system lines for the commit at `seq`. `first` is the number
+    /// of the first line of this commit.
+    pub fn add_events(
+        &mut self,
+        events: Vec<GroupEvent>,
+        (seq, at): (u64, u64),
+        first: usize,
+    ) {
+        for (n, event) in events.into_iter().enumerate() {
+            self.messages.push(History {
+                id: format!("event-{seq}-{}", first + n),
+                outgoing: false,
+                text: String::new(),
+                timestamp: at,
+                delivery: Delivery::PeerReceived,
+                sender: None,
+                seq: None,
+                record_token: None,
+                deleted: false,
+                event: Some(event),
+            });
+        }
+    }
+
     pub fn new(own: MemberId, stage: Stage) -> Result<Self> {
         Ok(Self {
             id: hex::encode(random_bytes::<16>()?),
@@ -538,6 +607,7 @@ impl Chat {
             pending_join: None,
             caps_sent: false,
             peer_caps: BTreeSet::new(),
+            device_counts: Vec::new(),
         })
     }
 

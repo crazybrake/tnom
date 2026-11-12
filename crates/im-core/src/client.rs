@@ -186,6 +186,8 @@ pub struct MemberView {
     pub own: bool,
     /// The verification code with this member; empty for the own entry.
     pub code: String,
+    /// The number of devices of this member.
+    pub devices: usize,
 }
 
 #[derive(Clone)]
@@ -849,6 +851,7 @@ impl Client {
                                 } else {
                                     code(&chat.own, member)?
                                 },
+                                devices: chat.devices_of(member),
                             })
                         })
                         .collect::<Result<Vec<_>>>()

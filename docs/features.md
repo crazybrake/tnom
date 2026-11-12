@@ -146,7 +146,15 @@ commit as a feature change. the state is of 2026-11-09.
   `start_update` in `client/sync.rs`). a direct chat uses
   `Chat::pending_commit` as a group does. `devices_ready` also needs
   `leaves_ready`: each leaf lists `0xF0A4`.
+- own device records: a text from another leaf of the own root shows as
+  an own text (`receive` in `client/sync.rs`, `receive_group` in
+  `client/group.rs`); an own receipt is no delivery. a device change of
+  a merged commit gives a `GroupEvent::Device` line and
+  `Chat::device_counts` (`note_devices` in `client/state.rs`); a direct
+  chat gets the changes from `chat_crypto::open_devices`.
+  `MemberView.devices` shows the count.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
+  `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;
   `im-core/tests/group_rules.rs`, `im-evidence/tests/caps.rs`; see
   [protocol](protocol.md#devices).

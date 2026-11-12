@@ -9,13 +9,13 @@ const SUITE: Ciphersuite =
     Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const PASSWORD: &[u8] = b"synthetic chat crypto password";
 
-struct Pair {
-    directory: tempfile::TempDir,
-    a: Vault,
-    b: Vault,
-    gid: Vec<u8>,
-    a_key: Token,
-    b_key: Token,
+pub(crate) struct Pair {
+    pub directory: tempfile::TempDir,
+    pub a: Vault,
+    pub b: Vault,
+    pub gid: Vec<u8>,
+    pub a_key: Token,
+    pub b_key: Token,
 }
 
 fn credential(signer: &SignatureKeyPair) -> CredentialWithKey {
@@ -33,7 +33,7 @@ fn signer_of(conn: &Connection, key: &Token) -> SignatureKeyPair {
     crate::group::load_signer(conn, &MemberId(key.clone())).unwrap()
 }
 
-fn pair() -> Result<Pair> {
+pub(crate) fn pair() -> Result<Pair> {
     let directory = tempfile::tempdir()?;
     let mut a = Vault::create(&directory.path().join("a"), PASSWORD)?;
     let mut b = Vault::create(&directory.path().join("b"), PASSWORD)?;
@@ -608,10 +608,10 @@ fn joining_three_member_roster_is_rejected_and_keys_roll_back(
 }
 
 /// One device of a person: its own vault and leaf key.
-struct Device {
+pub(crate) struct Device {
     _home: tempfile::TempDir,
-    vault: Vault,
-    key: Token,
+    pub vault: Vault,
+    pub key: Token,
 }
 
 /// A key package of a new device. Its link names the key of `signer`
@@ -639,7 +639,7 @@ fn device_package(
 
 /// Adds a device of `own` from the leaf `leaf` in `vault` and joins
 /// it. Also returns the commit that the other leaves must open.
-fn device_of(
+pub(crate) fn device_of(
     vault: &mut Vault,
     leaf: &Token,
     own: &Token,
@@ -670,7 +670,7 @@ fn device_of(
     Ok((device, commit))
 }
 
-fn text(
+pub(crate) fn text(
     vault: &mut Vault,
     gid: &[u8],
     leaf: &Token,

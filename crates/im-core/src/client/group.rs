@@ -2,6 +2,7 @@
 
 use super::state::*;
 use super::{create_log, hash, ChatId, Client, Problem};
+use crate::group::device::DeviceChange;
 use crate::mailbox::ServiceError;
 use crate::{
     chat_crypto::{self, Opened, Plan},
@@ -694,7 +695,7 @@ pub(super) fn receive_group(
                 state,
                 index,
                 Some((pending, record.seq)),
-                &[],
+                (&[], &[]),
                 (record.seq, record.stored_at),
             )?;
         }
@@ -725,6 +726,8 @@ pub(super) fn receive_group(
                 {
                     super::chain::check_claim(chat, claim, record.seq);
                 }
+                // A text of another device of this person is an own text.
+                let mine = from == chat.own;
                 if allowed
                     && super::sync::valid_text(version, &text)
                     && !chat
@@ -734,11 +737,15 @@ pub(super) fn receive_group(
                 {
                     chat.messages.push(History {
                         id,
-                        outgoing: false,
+                        outgoing: mine,
                         text,
                         timestamp,
-                        delivery: super::Delivery::PeerReceived,
-                        sender: Some(from),
+                        delivery: if mine {
+                            super::Delivery::ServerAccepted
+                        } else {
+                            super::Delivery::PeerReceived
+                        },
+                        sender: (!mine).then_some(from),
                         seq: Some(record.seq),
                         record_token: None,
                         deleted: false,
@@ -760,11 +767,12 @@ pub(super) fn receive_group(
                 {
                     super::chain::check_claim(chat, claim, record.seq);
                 }
-                super::delete::receive(
-                    chat,
-                    &message_id,
-                    super::delete::Actor::Member(&from),
-                );
+                let actor = if from == chat.own {
+                    super::delete::Actor::Own
+                } else {
+                    super::delete::Actor::Member(&from)
+                };
+                super::delete::receive(chat, &message_id, actor);
                 Ok(())
             }
             Ok(App::Access { to, sealed, .. })
@@ -795,7 +803,7 @@ pub(super) fn receive_group(
                 state,
                 index,
                 None,
-                &info.leaving,
+                (&info.leaving, &info.devices),
                 (record.seq, record.stored_at),
             )?;
             // The tokens changed before the lost commit, so the others
@@ -868,7 +876,7 @@ fn merged(
     state: &mut State,
     index: usize,
     own: Option<(PendingCommit, u64)>,
-    leaving: &[MemberId],
+    (leaving, devices): (&[MemberId], &[DeviceChange]),
     (seq, at): (u64, u64),
 ) -> Result<()> {
     let chat = &mut state.chats[index];
@@ -938,22 +946,12 @@ fn merged(
         state.outbox.retain(|item| item.chat != chat_id);
         return Ok(());
     }
+    chat.device_counts.retain(|(root, _)| group.roles.contains_key(root));
     if let Some(old) = &old {
         let events = group_events(old, &group, by_leave);
-        for (n, event) in events.into_iter().enumerate() {
-            chat.messages.push(History {
-                id: format!("event-{seq}-{n}"),
-                outgoing: false,
-                text: String::new(),
-                timestamp: at,
-                delivery: super::Delivery::PeerReceived,
-                sender: None,
-                seq: None,
-                record_token: None,
-                deleted: false,
-                event: Some(event),
-            });
-        }
+        let first = events.len();
+        chat.add_events(events, (seq, at), 0);
+        chat.note_devices(devices, (seq, at), first);
     }
     let (write, manage) = tokens(&group, &chat.own);
     if !write {

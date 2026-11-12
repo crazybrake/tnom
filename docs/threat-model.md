@@ -296,6 +296,11 @@ Touch ID. the opt-in covers a stolen unlocked screen less than a
 sealed item would. a user who does not accept this limit answers "No"
 to the Touch ID offer and types the password at each start.
 
+the Devices window of the GUI shows a device link code as text and as
+a QR code. the toolkit needs a string that is not zeroized for the
+text, so the GUI copies the shown code into one. the copy can stay in
+freed memory. the code lives at most 10 minutes and works one time.
+
 the profile lock (`profile.lock`, an advisory `flock`) stops two honest
 clients from writing one profile. it does not stop a hostile program of
 the same user, which can read the files or ignore the lock. it also

@@ -1,8 +1,6 @@
-//! The Devices window: the devices of the person, "Link a device"
-//! with a QR code, the request that waits for a compare, and the join
-//! form of a new profile. The link code, the password, and the pasted
-//! code are secrets: they stay in zeroized memory and in masked
-//! fields, and they go away when the window closes.
+//! The Devices window: devices, "Link a device", and the join form.
+//! The link code, password, and pasted code are secrets: zeroized
+//! memory, masked fields; they go away when the window closes.
 use super::new_chat::qr_code;
 use super::onboarding::{is_new_profile, Fields};
 use super::{buttons, layer, nothing, perform_in, sheet};
@@ -469,6 +467,7 @@ impl DevicesSheet {
                         .font_family("Menlo")
                         .text_color(muted)
                         .overflow_hidden()
+                        // plain copy of the code: docs/threat-model.md
                         .child(code.as_str().to_owned()),
                 )
                 .child(

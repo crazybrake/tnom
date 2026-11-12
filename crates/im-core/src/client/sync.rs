@@ -263,6 +263,10 @@ impl Client {
                 first.get_or_insert(error);
             }
         }
+        // The welcomes of the adds in this sync.
+        if let Err(error) = self.flush_self() {
+            first.get_or_insert(error);
+        }
         if first.is_none() {
             first = self.flush().err();
         }
@@ -614,6 +618,7 @@ fn start_update(
         rotated: false,
         exclude: Vec::new(),
         leaving: Some(Vec::new()),
+        device: None,
     });
     Ok(true)
 }
@@ -648,8 +653,17 @@ fn receive(
             .is_some_and(|pending| pending.seq == Some(record.seq));
         if own && chat_crypto::pending_commit(conn, &gid)? {
             chat_crypto::merge_pending(conn, &gid)?;
-            chat.pending_commit = None;
+            let pending = chat.pending_commit.take();
             chat.refresh_devices(conn)?;
+            // The log accepted the add, so the welcome can go.
+            if let Some(pending) = pending {
+                super::transfer::added(
+                    state,
+                    index,
+                    pending,
+                    (record.seq, record.stored_at),
+                )?;
+            }
         }
         return Ok(());
     }

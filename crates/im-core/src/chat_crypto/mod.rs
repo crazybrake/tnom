@@ -682,7 +682,6 @@ fn device_commit(
 /// Adds and removes leaves of `own` in a direct chat. The commit stays
 /// pending until the server log accepts it. Also returns a welcome
 /// when the commit adds.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn change_devices(
     conn: &Connection,
     gid: &[u8],
@@ -859,7 +858,6 @@ pub(crate) fn update_capabilities(
 /// Joins a direct chat as a device of `own`. The new leaf must be
 /// `own_leaf` with a link to `own`, and the chat must have the two
 /// persons `own` and `peer`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn join_device(
     conn: &Connection,
     bytes: &[u8],

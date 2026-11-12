@@ -135,6 +135,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }
     }
 

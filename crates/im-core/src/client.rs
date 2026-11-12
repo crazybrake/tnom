@@ -6,9 +6,11 @@ mod join;
 mod names;
 mod state;
 mod sync;
+mod transfer;
 
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use group::{GroupProblem, InviteOptions};
+pub use transfer::{TransferState, TransferView};
 
 use crate::{
     chat_crypto,
@@ -244,6 +246,8 @@ pub struct Snapshot {
     pub link: Option<LinkView>,
     /// The SAS of a new device while it waits for the primary.
     pub link_sas: Option<String>,
+    /// The chats that a new device did not join yet.
+    pub transfers: Vec<TransferView>,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -308,6 +312,8 @@ pub fn unsafe_display_char(character: char) -> bool {
 pub struct Client {
     vault: Vault,
     mailbox: Box<dyn Mailbox>,
+    /// The longest pause after the add of a device to a chat.
+    link_pause: std::time::Duration,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -381,7 +387,7 @@ impl Client {
             }
             .save(conn)
         })?;
-        Ok(Self { vault, mailbox })
+        Ok(Self { vault, mailbox, link_pause: transfer::MAX_PAUSE })
     }
 
     pub fn open(
@@ -389,7 +395,7 @@ impl Client {
         mailbox: Box<dyn Mailbox>,
     ) -> Result<Self> {
         vault.transaction(|conn| State::load(conn).map(|_| ()))?;
-        Ok(Self { vault, mailbox })
+        Ok(Self { vault, mailbox, link_pause: transfer::MAX_PAUSE })
     }
 
     /// Replaces the enrollment secret after the service got a new one.
@@ -623,6 +629,12 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn advance_clock(seconds: u64) {
         state::advance_clock(seconds);
+    }
+
+    /// Sets the longest pause after the add of a device to a chat.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_link_pause(&mut self, max: std::time::Duration) {
+        self.link_pause = max;
     }
 
     /// Sends with no check of own rights, as a modified client would.
@@ -972,6 +984,7 @@ impl Client {
             devices,
             link,
             link_sas,
+            transfers: transfer::views(&state),
             own_label: "no name".to_owned(),
             server: state.connection.endpoint.clone(),
             last_chat: state

@@ -163,6 +163,7 @@ pub(super) fn start_commit(
         rotated: false,
         exclude: Vec::new(),
         leaving: Some(committed.leaving),
+        device: None,
     });
     Ok(())
 }
@@ -1487,6 +1488,7 @@ impl Client {
                     rotated: false,
                     exclude: Vec::new(),
                     leaving: Some(committed.leaving),
+                    device: None,
                 });
             }
             state.save(conn)

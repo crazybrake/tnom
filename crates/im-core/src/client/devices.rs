@@ -5,7 +5,7 @@
 use super::join::WELCOME_WAIT;
 use super::state::*;
 use super::sync::{member, valid_package};
-use super::{create_log, Client};
+use super::{create_log, transfer, Client};
 use crate::{
     chat_crypto::{
         self,
@@ -268,6 +268,8 @@ impl Client {
                 joining: None,
                 pending: None,
                 transfer: Vec::new(),
+                arrivals: Vec::new(),
+                outbox: Vec::new(),
             });
             state.save(conn)
         })
@@ -383,6 +385,8 @@ impl Client {
                 }),
                 pending: None,
                 transfer: Vec::new(),
+                arrivals: Vec::new(),
+                outbox: Vec::new(),
             });
             state.save(conn)
         })?;
@@ -433,6 +437,7 @@ impl Client {
                 rotated: false,
                 exclude: Vec::new(),
                 leaving: None,
+                device: None,
             });
             state.save(conn)
         })
@@ -449,7 +454,9 @@ impl Client {
         self.read_offer()?;
         self.append_self_commit()?;
         self.read_self_log()?;
-        self.send_link_welcome()
+        self.send_link_welcome()?;
+        self.advance_transfers()?;
+        self.flush_self()
     }
 
     fn await_link_welcome(&mut self) -> Result<()> {
@@ -676,6 +683,8 @@ impl Client {
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let own = state.own.as_mut().ok_or_else(invalid)?;
+                let mut joined = Vec::new();
+                let mut events = Vec::new();
                 for record in &records {
                     own.cursor = own.cursor.max(record.seq);
                     let echo = own
@@ -685,19 +694,36 @@ impl Client {
                     if echo {
                         if chat_crypto::pending_commit(conn, &gid)? {
                             chat_crypto::merge_pending(conn, &gid)?;
-                            own.devices =
-                                Some(self_group::stored_self(conn, &gid)?);
+                            let old = own
+                                .devices
+                                .as_ref()
+                                .map(SelfState::leaves)
+                                .unwrap_or_default();
+                            let new = self_group::stored_self(conn, &gid)?;
+                            joined.extend(
+                                new.leaves().difference(&old).cloned(),
+                            );
+                            own.devices = Some(new);
                         }
                         continue;
                     }
                     let Some(payload) = &record.payload else { continue };
                     // A record that does not open is skipped, so that it
                     // cannot stop the records after it.
-                    if let Ok(SelfOpened::Commit(new)) =
-                        self_group::open_self(conn, &gid, payload.data())
+                    match self_group::open_self(conn, &gid, payload.data())
                     {
-                        own.devices = Some(new);
+                        Ok(SelfOpened::Commit(new)) => {
+                            own.devices = Some(new);
+                        }
+                        Ok(SelfOpened::Event(bytes, from)) => {
+                            events.push((Zeroizing::new(bytes), from));
+                        }
+                        Err(_) => {}
                     }
+                }
+                transfer::start(&mut state, &joined);
+                for (bytes, from) in &events {
+                    transfer::receive(conn, &mut state, bytes, from)?;
                 }
                 state.save(conn)
             })?;

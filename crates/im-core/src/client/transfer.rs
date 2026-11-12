@@ -1,0 +1,788 @@
+//! The primary brings a new device into each direct chat. The two
+//! devices talk by self group events: offer, leaf, link, key package,
+//! and welcome. The adds come one by one with pauses.
+
+use super::state::*;
+use super::sync::valid_package;
+use super::Client;
+use crate::{
+    chat_crypto::{self, self_group},
+    group::{
+        device::{sign_link, verify_link, DeviceChange, DeviceLink},
+        extension::member_extensions,
+        load_signer, new_identity, GroupKind, LogRef, MemberId,
+    },
+    mailbox::ServiceError,
+};
+use anyhow::{anyhow, Result};
+use im_wire::{Blob, Code, Operation, Reply, Token};
+use openmls::prelude::{BasicCredential, CredentialWithKey};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tls_codec::Serialize as TlsSerialize;
+use zeroize::Zeroizing;
+
+const EVENT_VERSION: u16 = 1;
+/// The start of the welcome payload: the log number and the chain
+/// hash of the add commit follow, then the MLS welcome.
+const WELCOME_MAGIC: &[u8; 4] = b"IMW2";
+/// The shortest pause after an add.
+const MIN_PAUSE: u64 = 5;
+/// The longest pause after an add, if no test changes it.
+pub(super) const MAX_PAUSE: Duration = Duration::from_secs(60);
+
+/// An event between the devices of one person in the self group.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum SelfApp {
+    /// The primary offers a chat to a new device.
+    Offer { version: u16, to: MemberId, chat: Box<ChatOffer> },
+    /// The new device made its leaf key for the chat.
+    Leaf { version: u16, gid: Blob, leaf: MemberId },
+    /// The primary signed the leaf with the root of the chat.
+    Link { version: u16, to: MemberId, gid: Blob, link: DeviceLink },
+    /// The key package of the new device for the chat.
+    Package { version: u16, gid: Blob, package: Blob },
+    /// The welcome of the add, in the form of a reply log record.
+    Welcome { version: u16, to: MemberId, gid: Blob, payload: Blob },
+}
+
+/// What a new device needs to use a chat.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChatOffer {
+    pub gid: Blob,
+    pub kind: GroupKind,
+    pub log: LogRef,
+    pub manage: Option<Token>,
+    pub root: MemberId,
+    pub peer: Option<MemberId>,
+    pub creator: Option<MemberId>,
+    pub label: Option<String>,
+    pub own_name: Option<String>,
+}
+
+/// Why a new device does not join a chat yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransferState {
+    /// The device joins after the steps and the pause.
+    Soon,
+    /// The peer, by this label, uses an old version.
+    OldPeer(String),
+    /// This person only reads the group.
+    ReadOnly,
+}
+
+/// A chat that a new device did not join yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferView {
+    pub chat: String,
+    pub state: TransferState,
+}
+
+impl SelfApp {
+    fn version(&self) -> u16 {
+        match self {
+            Self::Offer { version, .. }
+            | Self::Leaf { version, .. }
+            | Self::Link { version, .. }
+            | Self::Package { version, .. }
+            | Self::Welcome { version, .. } => *version,
+        }
+    }
+}
+
+/// Whether this device takes an event from the own leaf `from`. The
+/// primary sends offers, links, and welcomes to one device; the other
+/// devices send leaves and key packages to the primary.
+fn accepts(
+    app: &SelfApp,
+    from: &MemberId,
+    own: &MemberId,
+    primary: &MemberId,
+) -> bool {
+    if app.version() != EVENT_VERSION {
+        return false;
+    }
+    match app {
+        SelfApp::Offer { to, .. }
+        | SelfApp::Link { to, .. }
+        | SelfApp::Welcome { to, .. } => {
+            from == primary && to == own && own != primary
+        }
+        SelfApp::Leaf { .. } | SelfApp::Package { .. } => {
+            own == primary && from != primary
+        }
+    }
+}
+
+/// The chats that a new device can join: ready direct chats.
+fn transferable(chat: &Chat) -> bool {
+    chat.kind == GroupKind::Direct
+        && chat.ready()
+        && chat.group.is_some()
+        && chat.peer.is_some()
+        && chat.log.is_some()
+}
+
+fn chat_of(state: &State, gid: &[u8]) -> Option<usize> {
+    state.chats.iter().position(|chat| chat.group.as_deref() == Some(gid))
+}
+
+/// The label of a direct chat, as the snapshot shows it.
+fn shown_label(chat: &Chat) -> String {
+    chat.label.clone().unwrap_or_else(|| {
+        chat.peer.as_ref().map_or_else(
+            || "new chat".to_owned(),
+            |peer| format!("peer {}", hex::encode(&peer.0 .0[..4])),
+        )
+    })
+}
+
+fn credential(leaf: &MemberId) -> CredentialWithKey {
+    let public = leaf.0 .0.to_vec();
+    CredentialWithKey {
+        credential: BasicCredential::new(public.clone()).into(),
+        signature_key: public.into(),
+    }
+}
+
+/// Keeps a database error, and skips each other error, so that a bad
+/// event cannot stop the events after it.
+fn skip_bad(result: Result<()>) -> Result<()> {
+    match result {
+        Err(error) if error.is::<rusqlite::Error>() => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// The pause after an add: random in 5 s ..= `max`.
+fn pause(max: Duration) -> Result<u64> {
+    let max = max.as_secs();
+    if max <= MIN_PAUSE {
+        return Ok(max);
+    }
+    let random = u64::from_be_bytes(crate::vault::random_bytes()?);
+    Ok(MIN_PAUSE + random % (max - MIN_PAUSE + 1))
+}
+
+/// The primary starts a transfer of each chat for each new device.
+pub(super) fn start(state: &mut State, devices: &[MemberId]) {
+    let gids: Vec<Vec<u8>> = state
+        .chats
+        .iter()
+        .filter(|chat| transferable(chat))
+        .filter_map(|chat| chat.group.clone())
+        .collect();
+    let Some(own) = state.own.as_mut() else { return };
+    for device in devices {
+        for gid in &gids {
+            let known = own
+                .transfer
+                .iter()
+                .any(|t| t.gid == *gid && t.device == *device);
+            if !known {
+                own.transfer.push(Transfer {
+                    gid: gid.clone(),
+                    device: device.clone(),
+                    step: Step::Waiting(WaitReason::OldPeer),
+                    not_before: 0,
+                    package: None,
+                });
+            }
+        }
+    }
+}
+
+/// Handles one self group event from the own leaf `from`.
+pub(super) fn receive(
+    conn: &Connection,
+    state: &mut State,
+    bytes: &[u8],
+    from: &MemberId,
+) -> Result<()> {
+    let Ok(app) = serde_json::from_slice::<SelfApp>(bytes) else {
+        return Ok(());
+    };
+    let Some(own) = &state.own else { return Ok(()) };
+    let Some(primary) = own.devices.as_ref().map(|d| d.primary.clone())
+    else {
+        return Ok(());
+    };
+    if !accepts(&app, from, &own.leaf, &primary) {
+        return Ok(());
+    }
+    skip_bad(match app {
+        SelfApp::Offer { chat, .. } => offered(conn, state, *chat),
+        SelfApp::Leaf { gid, leaf, .. } => {
+            leaf_made(conn, state, gid.data(), from, &leaf)
+        }
+        SelfApp::Link { gid, link, .. } => {
+            linked(conn, state, gid.data(), &link)
+        }
+        SelfApp::Package { gid, package, .. } => {
+            packaged(state, gid.data(), from, package)
+        }
+        SelfApp::Welcome { gid, payload, .. } => {
+            welcomed(conn, state, gid.data(), payload.data())
+        }
+    })
+}
+
+/// A new device makes its leaf for an offered chat.
+fn offered(
+    conn: &Connection,
+    state: &mut State,
+    offer: ChatOffer,
+) -> Result<()> {
+    let gid = offer.gid.data().to_vec();
+    if offer.kind != GroupKind::Direct
+        || offer.peer.is_none()
+        || chat_of(state, &gid).is_some()
+    {
+        return Ok(());
+    }
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    if own.arrivals.iter().any(|a| a.offer.gid.data() == gid) {
+        return Ok(());
+    }
+    let (_, _, leaf) = new_identity(conn)?;
+    own.outbox.push(SelfApp::Leaf {
+        version: EVENT_VERSION,
+        gid: offer.gid.clone(),
+        leaf: leaf.clone(),
+    });
+    own.arrivals.push(Arrival { offer, leaf, step: Step::Offered });
+    Ok(())
+}
+
+/// The primary signs the new leaf with the root of the chat.
+fn leaf_made(
+    conn: &Connection,
+    state: &mut State,
+    gid: &[u8],
+    from: &MemberId,
+    leaf: &MemberId,
+) -> Result<()> {
+    let Some(index) = chat_of(state, gid) else { return Ok(()) };
+    let chat = &state.chats[index];
+    // Only the device that holds the root can sign.
+    if chat.leaf.is_some() {
+        return Ok(());
+    }
+    let signer = load_signer(conn, &chat.own)?;
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    let Some(transfer) = own.transfer.iter_mut().find(|t| {
+        t.gid == gid && t.device == *from && t.step == Step::Offered
+    }) else {
+        return Ok(());
+    };
+    let link = sign_link(&signer, gid, leaf)?;
+    transfer.step = Step::Linked;
+    own.outbox.push(SelfApp::Link {
+        version: EVENT_VERSION,
+        to: from.clone(),
+        gid: Blob::new(gid.to_vec())?,
+        link,
+    });
+    Ok(())
+}
+
+/// A new device makes its key package with the link and the own name.
+fn linked(
+    conn: &Connection,
+    state: &mut State,
+    gid: &[u8],
+    link: &DeviceLink,
+) -> Result<()> {
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    let Some(arrival) = own
+        .arrivals
+        .iter_mut()
+        .find(|a| a.offer.gid.data() == gid && a.step == Step::Offered)
+    else {
+        return Ok(());
+    };
+    if link.root != arrival.offer.root
+        || !verify_link(link, gid, &arrival.leaf)
+    {
+        return Ok(());
+    }
+    let signer = load_signer(conn, &arrival.leaf)?;
+    let extensions =
+        member_extensions(arrival.offer.own_name.as_deref(), Some(link))?;
+    let package = chat_crypto::key_package(
+        conn,
+        &signer,
+        credential(&arrival.leaf),
+        extensions,
+    )?
+    .tls_serialize_detached()?;
+    arrival.step = Step::Linked;
+    own.outbox.push(SelfApp::Package {
+        version: EVENT_VERSION,
+        gid: Blob::new(gid.to_vec())?,
+        package: Blob::new(package)?,
+    });
+    Ok(())
+}
+
+/// The primary keeps the key package for the add.
+fn packaged(
+    state: &mut State,
+    gid: &[u8],
+    from: &MemberId,
+    package: Blob,
+) -> Result<()> {
+    valid_package(package.data())?;
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    if let Some(transfer) = own.transfer.iter_mut().find(|t| {
+        t.gid == gid
+            && t.device == *from
+            && t.step == Step::Linked
+            && t.package.is_none()
+    }) {
+        transfer.package = Some(package);
+    }
+    Ok(())
+}
+
+/// A new device joins the chat from the welcome of the add.
+fn welcomed(
+    conn: &Connection,
+    state: &mut State,
+    gid: &[u8],
+    payload: &[u8],
+) -> Result<()> {
+    let own = state.own.as_ref().ok_or_else(invalid)?;
+    let Some(position) = own
+        .arrivals
+        .iter()
+        .position(|a| a.offer.gid.data() == gid && a.step == Step::Linked)
+    else {
+        return Ok(());
+    };
+    if state.chats.len() >= MAX_CHATS || chat_of(state, gid).is_some() {
+        return Ok(());
+    }
+    let arrival = own.arrivals[position].clone();
+    let offer = arrival.offer;
+    let peer = offer.peer.clone().ok_or_else(invalid)?;
+    let rest = payload.strip_prefix(WELCOME_MAGIC).ok_or_else(invalid)?;
+    if rest.len() < 40 {
+        return Err(invalid());
+    }
+    let (seq, rest) = rest.split_at(8);
+    let (_, welcome) = rest.split_at(32);
+    let seq = u64::from_be_bytes(seq.try_into()?);
+    let joined = chat_crypto::join_device(
+        conn,
+        welcome,
+        &arrival.leaf.0,
+        &offer.root.0,
+        &peer.0,
+    )?;
+    if joined != gid {
+        chat_crypto::forget(conn, &joined)?;
+        return Err(invalid());
+    }
+    let mut chat = Chat::new(offer.root, Stage::Ready)?;
+    chat.group = Some(joined);
+    chat.leaf = Some(arrival.leaf);
+    chat.peer = Some(peer);
+    chat.creator = offer.creator;
+    chat.log = Some(offer.log);
+    chat.manage = offer.manage;
+    chat.label = offer.label;
+    chat.kind = offer.kind;
+    chat.cursor = seq;
+    chat.refresh_devices(conn)?;
+    state.chats.push(chat);
+    if let Some(own) = state.own.as_mut() {
+        own.arrivals.remove(position);
+    }
+    Ok(())
+}
+
+/// After the add of a device merged on the primary: a system line,
+/// the end of the transfer, and the welcome to the device.
+pub(super) fn added(
+    state: &mut State,
+    index: usize,
+    pending: PendingCommit,
+    (seq, at): (u64, u64),
+) -> Result<()> {
+    let (Some(device), Some(welcome)) = (pending.device, pending.welcome)
+    else {
+        return Ok(());
+    };
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    let change = DeviceChange {
+        root: chat.own.clone(),
+        added: true,
+        own_proposal: false,
+    };
+    chat.note_devices(&[change], (seq, at), 0);
+    // A direct chat has no chain; the new device starts at the add.
+    let mut payload = WELCOME_MAGIC.to_vec();
+    payload.extend_from_slice(&seq.to_be_bytes());
+    payload.extend_from_slice(&chat.chain.hash.0);
+    payload.extend_from_slice(welcome.data());
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    if let Some(transfer) = own
+        .transfer
+        .iter_mut()
+        .find(|t| t.gid == gid && t.device == device)
+    {
+        transfer.step = Step::Done;
+        transfer.package = None;
+    }
+    own.outbox.push(SelfApp::Welcome {
+        version: EVENT_VERSION,
+        to: device,
+        gid: Blob::new(gid)?,
+        payload: Blob::new(payload)?,
+    });
+    Ok(())
+}
+
+/// The chats that new devices did not join yet, on the primary.
+pub(super) fn views(state: &State) -> Vec<TransferView> {
+    let Some(own) = &state.own else { return Vec::new() };
+    own.transfer
+        .iter()
+        .filter(|t| t.step != Step::Done)
+        .filter_map(|t| {
+            let chat = &state.chats[chat_of(state, &t.gid)?];
+            let state = match t.step {
+                Step::Waiting(WaitReason::OldPeer) => {
+                    TransferState::OldPeer(shown_label(chat))
+                }
+                Step::Waiting(WaitReason::Reader) => {
+                    TransferState::ReadOnly
+                }
+                _ => TransferState::Soon,
+            };
+            Some(TransferView { chat: chat.id.clone(), state })
+        })
+        .collect()
+}
+
+/// The offer of one chat for a new device.
+fn offer_of(chat: &Chat, to: &MemberId) -> Result<SelfApp> {
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    Ok(SelfApp::Offer {
+        version: EVENT_VERSION,
+        to: to.clone(),
+        chat: Box::new(ChatOffer {
+            gid: Blob::new(gid)?,
+            kind: chat.kind,
+            log: chat.log.clone().ok_or_else(invalid)?,
+            manage: chat.manage.clone(),
+            root: chat.own.clone(),
+            peer: chat.peer.clone(),
+            creator: chat.creator.clone(),
+            label: chat.label.clone(),
+            own_name: super::names::own_name(chat, &chat.own)
+                .map(str::to_owned),
+        }),
+    })
+}
+
+/// Commits the add of one device to a direct chat, as the pending
+/// commit of the chat. False when the package does not fit the chat.
+fn commit_add(
+    conn: &Connection,
+    chat: &mut Chat,
+    device: &MemberId,
+    package: &Blob,
+) -> Result<bool> {
+    let (Some(gid), Some(peer)) = (chat.group.clone(), chat.peer.clone())
+    else {
+        return Ok(false);
+    };
+    let Ok(package) = valid_package(package.data()) else {
+        return Ok(false);
+    };
+    let signer = load_signer(conn, &chat.own)?;
+    let made = chat_crypto::change_devices(
+        conn,
+        &gid,
+        &signer,
+        &chat.own.0,
+        &peer.0,
+        &[package],
+        &[],
+    );
+    let (commit, welcome) = match made {
+        Ok((commit, Some(welcome))) => (commit, welcome),
+        Ok((_, None)) => {
+            chat_crypto::clear_pending(conn, &gid)?;
+            return Ok(false);
+        }
+        Err(error) if error.is::<rusqlite::Error>() => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit)?,
+        seq: None,
+        welcome: Some(Blob::new(welcome)?),
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+        device: Some(device.clone()),
+    });
+    Ok(true)
+}
+
+/// Moves each transfer of the primary one step, if it can go on now.
+/// At most one add commit waits at a time, and each add starts a
+/// pause for the others.
+fn advance(
+    conn: &Connection,
+    state: &mut State,
+    max_pause: Duration,
+) -> Result<()> {
+    let Some(own) = state.own.clone() else { return Ok(()) };
+    if own.devices.as_ref().is_none_or(|d| d.primary != own.leaf) {
+        return Ok(());
+    }
+    let now = now()?;
+    let mut transfers = own.transfer;
+    // A deleted chat ends its transfers.
+    transfers.retain(|t| chat_of(state, &t.gid).is_some());
+    let mut outbox = Vec::new();
+    let mut busy = transfers.iter().any(|t| t.step == Step::Committing);
+    let mut paused = None;
+    for transfer in &mut transfers {
+        let index = chat_of(state, &transfer.gid).ok_or_else(invalid)?;
+        let chat = &state.chats[index];
+        match transfer.step {
+            Step::Waiting(_) if devices_ready(conn, chat)? => {
+                if transfer.package.is_some() {
+                    transfer.step = Step::Linked;
+                } else {
+                    transfer.step = Step::Offered;
+                    outbox.push(offer_of(chat, &transfer.device)?);
+                }
+            }
+            // Another commit took the epoch, so the add goes again.
+            Step::Committing
+                if chat
+                    .pending_commit
+                    .as_ref()
+                    .and_then(|pending| pending.device.as_ref())
+                    != Some(&transfer.device) =>
+            {
+                transfer.step = Step::Linked;
+            }
+            Step::Linked
+                if !busy
+                    && transfer.not_before <= now
+                    && chat.pending_commit.is_none()
+                    && chat.candidate.is_none()
+                    && chat.ready() =>
+            {
+                let Some(package) = transfer.package.clone() else {
+                    continue;
+                };
+                if !devices_ready(conn, chat)? {
+                    transfer.step = Step::Waiting(WaitReason::OldPeer);
+                } else if commit_add(
+                    conn,
+                    &mut state.chats[index],
+                    &transfer.device,
+                    &package,
+                )? {
+                    transfer.step = Step::Committing;
+                    busy = true;
+                    paused = Some(now + pause(max_pause)?);
+                } else {
+                    // This device cannot join this chat.
+                    transfer.step = Step::Done;
+                    transfer.package = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(next) = paused {
+        for transfer in &mut transfers {
+            if matches!(
+                transfer.step,
+                Step::Offered | Step::Linked | Step::Waiting(_)
+            ) {
+                transfer.not_before = transfer.not_before.max(next);
+            }
+        }
+    }
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    own.transfer = transfers;
+    own.outbox.extend(outbox);
+    Ok(())
+}
+
+/// The result of a seal of the next self group event.
+enum Sealed {
+    /// A self group commit waits, so the event waits too.
+    Wait,
+    /// The event cannot be sealed; it is dropped.
+    Bad,
+    Ready(Vec<u8>),
+}
+
+impl Client {
+    /// The transfer part of sync on the primary.
+    pub(super) fn advance_transfers(&mut self) -> Result<()> {
+        let open = self.state()?.own.is_some_and(|own| {
+            own.transfer.iter().any(|t| t.step != Step::Done)
+        });
+        if !open {
+            return Ok(());
+        }
+        let max = self.link_pause;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            advance(conn, &mut state, max)?;
+            state.save(conn)
+        })
+    }
+
+    /// Sends the waiting self group events in order. A network failure
+    /// stops the flush and leaves the rest for the next call.
+    pub(super) fn flush_self(&mut self) -> Result<()> {
+        loop {
+            let Some(own) = self.state()?.own else { return Ok(()) };
+            let (Some(gid), Some(log), Some(next)) =
+                (own.gid, own.log, own.outbox.first().cloned())
+            else {
+                return Ok(());
+            };
+            let sealed = self.vault.transaction(|conn| {
+                if chat_crypto::pending_commit(conn, &gid)? {
+                    return Ok(Sealed::Wait);
+                }
+                let signer = load_signer(conn, &own.leaf)?;
+                let plaintext = Zeroizing::new(serde_json::to_vec(&next)?);
+                let sealed =
+                    self_group::seal_self(conn, &gid, &signer, &plaintext);
+                match sealed {
+                    Ok(bytes) => Ok(Sealed::Ready(bytes)),
+                    Err(error) if error.is::<rusqlite::Error>() => {
+                        Err(error)
+                    }
+                    Err(_) => Ok(Sealed::Bad),
+                }
+            })?;
+            let record = match sealed {
+                Sealed::Wait => return Ok(()),
+                Sealed::Bad => {
+                    self.drop_self_event()?;
+                    continue;
+                }
+                Sealed::Ready(bytes) => Blob::new(bytes)?,
+            };
+            let appended = self.mailbox.request(Operation::Append {
+                log: log.log,
+                write: log.write,
+                record,
+                record_hash: None,
+            });
+            match appended {
+                Ok(Reply::Appended { .. }) => self.drop_self_event()?,
+                Ok(_) => {
+                    return Err(anyhow!("unexpected service response"))
+                }
+                Err(error) => {
+                    // Only a final refusal drops the event.
+                    let retry = match error.downcast_ref::<ServiceError>()
+                    {
+                        Some(ServiceError(code)) => {
+                            matches!(code, Code::Unavailable | Code::Quota)
+                        }
+                        None => true,
+                    };
+                    if retry {
+                        return Err(error);
+                    }
+                    self.drop_self_event()?;
+                }
+            }
+        }
+    }
+
+    fn drop_self_event(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                if !own.outbox.is_empty() {
+                    own.outbox.remove(0);
+                }
+            }
+            state.save(conn)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use im_wire::Fixed;
+
+    fn id(byte: u8) -> MemberId {
+        MemberId(Fixed([byte; 32]))
+    }
+
+    fn offer(to: MemberId) -> SelfApp {
+        SelfApp::Link {
+            version: EVENT_VERSION,
+            to,
+            gid: Blob::new(vec![1; 32]).unwrap(),
+            link: DeviceLink {
+                root: id(9),
+                signature: Blob::new(vec![2; 64]).unwrap(),
+            },
+        }
+    }
+
+    fn leaf(version: u16) -> SelfApp {
+        SelfApp::Leaf {
+            version,
+            gid: Blob::new(vec![1; 32]).unwrap(),
+            leaf: id(8),
+        }
+    }
+
+    #[test]
+    fn a_device_takes_primary_events_only_from_the_primary() {
+        let (primary, own, other) = (id(1), id(2), id(3));
+        assert!(accepts(&offer(own.clone()), &primary, &own, &primary));
+        assert!(!accepts(&offer(own.clone()), &other, &own, &primary));
+        // An event for another device is skipped.
+        assert!(!accepts(&offer(other.clone()), &primary, &own, &primary));
+    }
+
+    #[test]
+    fn only_the_primary_takes_device_events() {
+        let (primary, device) = (id(1), id(2));
+        assert!(accepts(&leaf(1), &device, &primary, &primary));
+        assert!(!accepts(&leaf(1), &device, &device, &primary));
+        assert!(!accepts(&leaf(1), &primary, &primary, &primary));
+        assert!(!accepts(&leaf(2), &device, &primary, &primary));
+    }
+
+    #[test]
+    fn the_pause_is_in_its_bounds() {
+        for _ in 0..100 {
+            let value = pause(MAX_PAUSE).unwrap();
+            assert!((MIN_PAUSE..=60).contains(&value));
+        }
+        assert_eq!(pause(Duration::ZERO).unwrap(), 0);
+    }
+}

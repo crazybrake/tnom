@@ -270,6 +270,7 @@ fn an_own_commit_that_adds_a_device_counts_it() -> Result<()> {
         rotated: false,
         exclude: Vec::new(),
         leaving: Some(Vec::new()),
+        device: None,
     });
     let mut st = state(chat);
     feed(&mut p.a, &mut st, 3, vec![1])?;

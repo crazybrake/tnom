@@ -759,6 +759,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         let mut app = App {
             session,
@@ -910,6 +911,7 @@ mod tests {
                 devices: Vec::new(),
                 link: None,
                 link_sas: None,
+                transfers: Vec::new(),
             },
             true,
         ));

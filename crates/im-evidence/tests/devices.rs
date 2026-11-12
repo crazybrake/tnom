@@ -2,11 +2,14 @@ mod common;
 
 use anyhow::Result;
 use common::{advance_server_clock, Fixture, PASSWORD};
-use im_core::client::{Client, DeviceProblem, DeviceView};
+use im_core::client::{
+    Client, DeviceProblem, DeviceView, TransferState, TransferView,
+    Verification,
+};
 use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
 use im_core::mailbox::ServiceError;
 use im_wire::{Blob, Code, Operation};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn sync_all(clients: &mut [&mut Client]) -> Result<()> {
     for _ in 0..3 {
@@ -239,5 +242,209 @@ fn both_devices_list_two_devices() -> Result<()> {
     drop(second);
     let second = fixture.reopen("d2")?;
     assert_eq!(second.snapshot()?.devices.len(), 2);
+    Ok(())
+}
+
+/// Enough rounds for a device to finish its transfers.
+fn settle(clients: &mut [&mut Client]) -> Result<()> {
+    for _ in 0..8 {
+        for client in clients.iter_mut() {
+            client.sync()?;
+        }
+    }
+    Ok(())
+}
+
+/// The texts of a chat, with the outgoing flag.
+fn texts(client: &Client, id: &str) -> Result<Vec<(String, bool)>> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id).unwrap();
+    Ok(chat
+        .messages
+        .iter()
+        .filter(|message| message.event.is_none())
+        .map(|message| (message.text.clone(), message.outgoing))
+        .collect())
+}
+
+fn events(client: &Client, id: &str) -> Result<Vec<String>> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id).unwrap();
+    Ok(chat.messages.iter().filter_map(|m| m.event.clone()).collect())
+}
+
+/// A ready direct chat of `alice` with a new client `name`.
+fn contact(
+    fixture: &Fixture,
+    alice: &mut Client,
+    name: &str,
+) -> Result<(Client, String)> {
+    let mut peer = fixture.client(name)?;
+    let code = alice.create_contact()?;
+    let id = peer.join(&code)?;
+    for _ in 0..4 {
+        alice.sync()?;
+        peer.sync()?;
+    }
+    Ok((peer, id))
+}
+
+#[test]
+fn the_new_device_joins_a_direct_chat_and_sends() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_chat, b_chat) = fixture.pair()?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let chats = phone.snapshot()?.chats;
+    assert_eq!(chats.len(), 1);
+    assert!(alice.snapshot()?.transfers.is_empty());
+    let p_chat = chats[0].id.clone();
+    phone.send(p_chat.clone(), "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let sent = ("from the phone".to_owned(), true);
+    let got = ("from the phone".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&got));
+    assert!(texts(&alice, &a_chat)?.contains(&sent));
+    assert!(texts(&phone, &p_chat)?.contains(&sent));
+    bob.send(b_chat.clone(), "to both")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let got = ("to both".to_owned(), false);
+    assert!(texts(&alice, &a_chat)?.contains(&got));
+    assert!(texts(&phone, &p_chat)?.contains(&got));
+    let new = "you have a new device".to_owned();
+    assert!(events(&alice, &a_chat)?.contains(&new));
+    assert!(events(&bob, &b_chat)?
+        .iter()
+        .any(|line| line.ends_with("has a new device")));
+    Ok(())
+}
+
+#[test]
+fn the_adds_wait_for_the_pause() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, _) = fixture.pair()?;
+    let (mut carol, _) = contact(&fixture, &mut alice, "c")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::from_secs(60));
+    link(&mut alice, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    let mut all = [&mut alice, &mut phone, &mut bob, &mut carol];
+    settle(&mut all)?;
+    assert_eq!(phone.snapshot()?.chats.len(), 1);
+    let waiting = alice.snapshot()?.transfers;
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].state, TransferState::Soon);
+    Client::advance_clock(61);
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    assert_eq!(phone.snapshot()?.chats.len(), 2);
+    assert!(alice.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_peer_with_an_old_client_keeps_the_chat_waiting() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (alice, bob, a_chat, _) = fixture.pair()?;
+    // An old client of bob sent no caps.
+    drop(alice);
+    fixture.edit_state("a", |state| {
+        state["chats"][0]["peer_caps"] = serde_json::json!([]);
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    let mut bob = bob;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(phone.snapshot()?.chats.is_empty());
+    let label = alice.snapshot()?.chats[0].label.clone();
+    assert_eq!(
+        alice.snapshot()?.transfers,
+        vec![TransferView {
+            chat: a_chat.clone(),
+            state: TransferState::OldPeer(label),
+        }]
+    );
+    // After the update, bob sends caps and the device joins.
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["chats"][0]["caps_sent"] = false.into();
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(phone.snapshot()?.chats.len(), 1);
+    assert!(alice.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_transfer_goes_on_after_a_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, b_chat) = fixture.pair()?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    let code = alice.link_device(PASSWORD)?;
+    phone.join_device(&code, "Phone")?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    // The offer goes out, and the phone answers with its leaf.
+    alice.sync()?;
+    phone.sync()?;
+    assert_eq!(alice.snapshot()?.transfers.len(), 1);
+    assert!(phone.snapshot()?.chats.is_empty());
+    drop(alice);
+    drop(phone);
+    let mut alice = fixture.reopen("a")?;
+    let mut phone = fixture.reopen("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let chats = phone.snapshot()?.chats;
+    assert_eq!(chats.len(), 1);
+    phone.send(chats[0].id.clone(), "after the restart")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let got = ("after the restart".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&got));
+    Ok(())
+}
+
+#[test]
+fn only_the_primary_sends_offers() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, _) = fixture.pair()?;
+    let mut phone = fixture.client("a2")?;
+    let mut tablet = fixture.client("a3")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    link(&mut alice, &mut tablet, &mut [&mut phone, &mut bob], "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(phone.snapshot()?.chats.len(), 1);
+    assert_eq!(tablet.snapshot()?.chats.len(), 1);
+    assert!(phone.snapshot()?.transfers.is_empty());
+    assert!(tablet.snapshot()?.transfers.is_empty());
+    assert!(alice.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_verification_code_stays_after_a_device_joins() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_chat, b_chat) = fixture.pair()?;
+    let code = alice.snapshot()?.chats[0].verification_code.clone();
+    alice.verify(a_chat, &code)?;
+    bob.verify(b_chat, &code)?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    for client in [&alice, &bob] {
+        let chat = client.snapshot()?.chats[0].clone();
+        assert_eq!(chat.verification, Verification::Verified);
+        assert_eq!(chat.verification_code, code);
+    }
+    let chats = phone.snapshot()?.chats;
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].verification_code, code);
     Ok(())
 }

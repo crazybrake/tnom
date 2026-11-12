@@ -1,5 +1,7 @@
 use super::{
-    chain::ChainPoint, ClientProblem, ConnectionInfo, Delivery, Problem,
+    chain::ChainPoint,
+    transfer::{ChatOffer, SelfApp},
+    ClientProblem, ConnectionInfo, Delivery, Problem,
 };
 use crate::{
     chat_crypto,
@@ -56,9 +58,16 @@ pub(super) struct OwnDevices {
     /// A new device: the link that waits for a welcome.
     pub joining: Option<LinkJoin>,
     pub pending: Option<PendingCommit>,
-    /// The history for new devices; stage 2 task 8 fills it.
+    /// The primary: the chats that new devices join.
     #[serde(default)]
     pub transfer: Vec<Transfer>,
+    /// A new device: the chats that it joins.
+    #[serde(default)]
+    pub arrivals: Vec<Arrival>,
+    /// Self group events that wait for the log. Each is sealed when
+    /// it is sent, in the epoch of that time.
+    #[serde(default)]
+    pub outbox: Vec<SelfApp>,
 }
 
 /// An open link code of the primary, and the request that came to it.
@@ -99,10 +108,51 @@ pub(super) struct LinkJoin {
     pub join_box: LogId,
 }
 
-/// One part of the history for a new device.
+/// The primary brings one new device into one chat.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Transfer {}
+pub(super) struct Transfer {
+    /// The MLS group ID of the chat.
+    pub gid: Vec<u8>,
+    /// The self group leaf of the new device.
+    pub device: MemberId,
+    pub step: Step,
+    /// The add commit waits until this time.
+    pub not_before: u64,
+    /// The key package of the device for this chat.
+    #[serde(default)]
+    pub package: Option<Blob>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Step {
+    Offered,
+    Linked,
+    Committing,
+    Done,
+    Waiting(WaitReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum WaitReason {
+    /// A person of the chat has a client with no devices.
+    OldPeer,
+    /// This person only reads the group.
+    #[allow(dead_code)]
+    Reader,
+}
+
+/// A new device joins one chat: the offer of the primary and the leaf
+/// that this device made for the chat.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Arrival {
+    pub offer: ChatOffer,
+    pub leaf: MemberId,
+    pub step: Step,
+}
 
 /// A commit that waits for the server log. It is saved with the pending
 /// MLS commit, so that a stop before the reply cannot lose it.
@@ -151,6 +201,10 @@ pub(super) struct PendingCommit {
     /// None for a commit saved before this field.
     #[serde(default)]
     pub leaving: Option<Vec<MemberId>>,
+    /// The self group leaf of a device that this commit adds. The
+    /// welcome goes to it after the merge.
+    #[serde(default)]
+    pub device: Option<MemberId>,
 }
 
 /// New write and manage tokens, saved before the service changes them,
@@ -510,7 +564,6 @@ pub(super) fn caps_support(version: u16, caps: &[String]) -> Option<bool> {
 /// True when each other writer of the chat sent caps with devices and
 /// each leaf lists `im.device.v1`. A reader sends no caps, so only its
 /// leaf counts.
-#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
 pub(crate) fn devices_ready(
     conn: &Connection,
     chat: &Chat,

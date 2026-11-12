@@ -739,6 +739,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         if select {
             bridge.session.perform(Action::SelectChat("a".into()));
@@ -1066,6 +1067,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1116,6 +1118,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1319,6 +1322,7 @@ mod tests {
                     devices: Vec::new(),
                     link: None,
                     link_sas: None,
+                    transfers: Vec::new(),
                 },
                 true,
             ));
@@ -1420,6 +1424,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1556,6 +1561,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         let bridge = cx.new(|_| bridge);
         let (_screen, cx) = main_shell(bridge.clone(), cx);
@@ -1583,6 +1589,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         cx.new(|_| bridge)
@@ -1803,6 +1810,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            transfers: Vec::new(),
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         let bridge = cx.new(|_| bridge);

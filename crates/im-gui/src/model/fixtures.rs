@@ -68,6 +68,7 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        transfers: Vec::new(),
     }));
     state
 }

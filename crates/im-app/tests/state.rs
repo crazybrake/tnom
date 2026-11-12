@@ -63,6 +63,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        transfers: Vec::new(),
     }
 }
 
@@ -1015,6 +1016,7 @@ fn only_a_new_snapshot_changes_the_generation() {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        transfers: Vec::new(),
     }));
     let ready = state.generation();
     assert_ne!(ready, start);

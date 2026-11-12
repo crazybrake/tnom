@@ -160,6 +160,14 @@ commit as a feature change. the state is of 2026-11-09.
   merges its own commit at its echo in the self log; then the sealed
   reply with the self log and the welcome goes to the new device.
   tests: `im-evidence/tests/devices.rs`.
+- direct chats of a new device (stage 2): `client/transfer.rs`
+  (`SelfApp` events `offer`, `leaf`, `link`, `package`, `welcome`;
+  `Transfer`, `Arrival`, the self outbox in `OwnDevices`). the primary
+  commits one add at a time with a random pause of 5..=60 s, only when
+  `devices_ready`; else the chat waits (`TransferState::OldPeer`). the
+  welcome goes after the merge (`PendingCommit.device`, `receive` in
+  `client/sync.rs`). `Snapshot.transfers` shows the waiting chats.
+  tests: `im-evidence/tests/devices.rs`.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;

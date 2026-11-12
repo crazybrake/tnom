@@ -317,7 +317,7 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
     data.extend_from_slice(&3u64.to_be_bytes());
     data.extend_from_slice(&[0; 32]);
     data.extend_from_slice(&welcome);
-    let mut chat = Chat::new(d_id, Stage::Ready)?;
+    let mut chat = Chat::new(d_id.clone(), Stage::Ready)?;
     let expected: Token = Fixed(gid.as_slice().try_into()?);
     let joined = d.transaction(|conn| {
         crate::client::group::join_from_welcome(
@@ -326,6 +326,7 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
             &data,
             Some(&expected),
             &[],
+            (&d_id, &d_id),
         )
     })?;
     assert!(joined);

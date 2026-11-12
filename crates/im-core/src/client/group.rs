@@ -965,6 +965,8 @@ fn merged(
     let Some((pending, seq)) = own else {
         return Ok(());
     };
+    // The add of an own device sends its welcome by the self group.
+    super::transfer::added(state, index, &pending, (seq, at))?;
     let mut outgoing = Vec::new();
     // A broken chain gives a zero point: the joiner then knows that it
     // cannot check the history either.
@@ -1102,13 +1104,15 @@ pub(super) fn seal_access(
     Ok(Some(payload))
 }
 
-/// Joins a group from a welcome record of the reply log.
+/// Joins a group from a welcome record: of the reply log for a new
+/// person, or of the self group for a new device of `own_root`.
 pub(super) fn join_from_welcome(
     conn: &Connection,
     chat: &mut Chat,
     data: &[u8],
     expected: Option<&Token>,
     active: &[Vec<u8>],
+    (own_leaf, own_root): (&MemberId, &MemberId),
 ) -> Result<bool> {
     let Some(rest) = data.strip_prefix(WELCOME_MAGIC) else {
         return Ok(false);
@@ -1121,7 +1125,7 @@ pub(super) fn join_from_welcome(
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
     let Ok((gid, group)) = chat_crypto::join_group(
-        conn, welcome, &chat.own, &chat.own, expected, active,
+        conn, welcome, own_leaf, own_root, expected, active,
     ) else {
         return Ok(false);
     };

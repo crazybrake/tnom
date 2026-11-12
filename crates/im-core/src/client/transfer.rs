@@ -1,4 +1,4 @@
-//! The primary brings a new device into each direct chat. The two
+//! The primary brings a new device into each chat. The two
 //! devices talk by self group events: offer, leaf, link, key package,
 //! and welcome. The adds come one by one with pauses.
 
@@ -6,7 +6,7 @@ use super::state::*;
 use super::sync::valid_package;
 use super::Client;
 use crate::{
-    chat_crypto::{self, self_group},
+    chat_crypto::{self, self_group, Plan},
     group::{
         device::{sign_link, verify_link, DeviceChange, DeviceLink},
         extension::member_extensions,
@@ -15,7 +15,7 @@ use crate::{
     mailbox::ServiceError,
 };
 use anyhow::{anyhow, Result};
-use im_wire::{Blob, Code, Operation, Reply, Token};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, Token};
 use openmls::prelude::{BasicCredential, CredentialWithKey};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -117,22 +117,32 @@ fn accepts(
     }
 }
 
-/// The chats that a new device can join: ready direct chats.
+/// The chats that a new device can join: ready direct chats and
+/// groups.
 fn transferable(chat: &Chat) -> bool {
-    chat.kind == GroupKind::Direct
-        && chat.ready()
-        && chat.group.is_some()
-        && chat.peer.is_some()
-        && chat.log.is_some()
+    let joinable = match chat.kind {
+        GroupKind::Direct => chat.peer.is_some(),
+        GroupKind::Group => chat.group_state.is_some(),
+    };
+    joinable && chat.ready() && chat.group.is_some() && chat.log.is_some()
+}
+
+/// A reader of a group cannot append the add, and its other devices
+/// do not join until the role gives `send`.
+fn reads_only(chat: &Chat) -> bool {
+    let Some(group) = &chat.group_state else { return false };
+    chat.kind == GroupKind::Group
+        && !(chat.writable && super::group::tokens(group, &chat.own).0)
 }
 
 fn chat_of(state: &State, gid: &[u8]) -> Option<usize> {
     state.chats.iter().position(|chat| chat.group.as_deref() == Some(gid))
 }
 
-/// The label of a direct chat, as the snapshot shows it.
+/// The label of a chat, as the snapshot shows it.
 fn shown_label(chat: &Chat) -> String {
-    chat.label.clone().unwrap_or_else(|| {
+    let title = chat.group_state.as_ref().map(|g| g.title.clone());
+    chat.label.clone().or(title).unwrap_or_else(|| {
         chat.peer.as_ref().map_or_else(
             || "new chat".to_owned(),
             |peer| format!("peer {}", hex::encode(&peer.0 .0[..4])),
@@ -237,10 +247,8 @@ fn offered(
     offer: ChatOffer,
 ) -> Result<()> {
     let gid = offer.gid.data().to_vec();
-    if offer.kind != GroupKind::Direct
-        || offer.peer.is_none()
-        || chat_of(state, &gid).is_some()
-    {
+    let peerless = offer.kind == GroupKind::Direct && offer.peer.is_none();
+    if peerless || chat_of(state, &gid).is_some() {
         return Ok(());
     }
     let own = state.own.as_mut().ok_or_else(invalid)?;
@@ -367,6 +375,26 @@ fn welcomed(
         return Ok(());
     }
     let arrival = own.arrivals[position].clone();
+    let chat = match arrival.offer.kind {
+        GroupKind::Direct => join_direct(conn, arrival, gid, payload)?,
+        GroupKind::Group => {
+            join_group_chat(conn, state, arrival, gid, payload)?
+        }
+    };
+    state.chats.push(chat);
+    if let Some(own) = state.own.as_mut() {
+        own.arrivals.remove(position);
+    }
+    Ok(())
+}
+
+/// The direct chat of a new device; it starts at the add.
+fn join_direct(
+    conn: &Connection,
+    arrival: Arrival,
+    gid: &[u8],
+    payload: &[u8],
+) -> Result<Chat> {
     let offer = arrival.offer;
     let peer = offer.peer.clone().ok_or_else(invalid)?;
     let rest = payload.strip_prefix(WELCOME_MAGIC).ok_or_else(invalid)?;
@@ -398,11 +426,47 @@ fn welcomed(
     chat.kind = offer.kind;
     chat.cursor = seq;
     chat.refresh_devices(conn)?;
-    state.chats.push(chat);
-    if let Some(own) = state.own.as_mut() {
-        own.arrivals.remove(position);
+    Ok(chat)
+}
+
+/// The group of a new device: its cursor and chain start at the add,
+/// and the tokens come with the offer.
+fn join_group_chat(
+    conn: &Connection,
+    state: &State,
+    arrival: Arrival,
+    gid: &[u8],
+    payload: &[u8],
+) -> Result<Chat> {
+    let offer = arrival.offer;
+    let active: Vec<Vec<u8>> = state
+        .chats
+        .iter()
+        .filter(|chat| !matches!(chat.stage, Stage::Closed))
+        .filter_map(|chat| chat.group.clone())
+        .collect();
+    let expected: Token = Fixed(gid.try_into()?);
+    let mut chat = Chat::new(offer.root.clone(), Stage::Ready)?;
+    chat.leaf = Some(arrival.leaf.clone());
+    let joined = super::group::join_from_welcome(
+        conn,
+        &mut chat,
+        payload,
+        Some(&expected),
+        &active,
+        (&arrival.leaf, &offer.root),
+    )?;
+    if !joined || chat.group.as_deref() != Some(gid) {
+        return Err(invalid());
     }
-    Ok(())
+    let group = chat.group_state.clone().ok_or_else(invalid)?;
+    let (write, manage) = super::group::tokens(&group, &offer.root);
+    let log = offer.log;
+    chat.writable = write && log.write != Fixed([0; 32]);
+    chat.log = Some(log);
+    chat.manage = offer.manage.filter(|_| manage);
+    chat.label = offer.label;
+    Ok(chat)
 }
 
 /// After the add of a device merged on the primary: a system line,
@@ -410,10 +474,11 @@ fn welcomed(
 pub(super) fn added(
     state: &mut State,
     index: usize,
-    pending: PendingCommit,
+    pending: &PendingCommit,
     (seq, at): (u64, u64),
 ) -> Result<()> {
-    let (Some(device), Some(welcome)) = (pending.device, pending.welcome)
+    let (Some(device), Some(welcome)) =
+        (pending.device.clone(), &pending.welcome)
     else {
         return Ok(());
     };
@@ -425,10 +490,16 @@ pub(super) fn added(
         own_proposal: false,
     };
     chat.note_devices(&[change], (seq, at), 0);
-    // A direct chat has no chain; the new device starts at the add.
+    // The new device starts its cursor and chain at the add. A broken
+    // chain gives a zero point, as for a new person.
+    let chain = if chat.chain_broken {
+        Fixed([0; 32])
+    } else {
+        chat.chain.hash.clone()
+    };
     let mut payload = WELCOME_MAGIC.to_vec();
     payload.extend_from_slice(&seq.to_be_bytes());
-    payload.extend_from_slice(&chat.chain.hash.0);
+    payload.extend_from_slice(&chain.0);
     payload.extend_from_slice(welcome.data());
     let Some(own) = state.own.as_mut() else { return Ok(()) };
     if let Some(transfer) = own
@@ -491,14 +562,17 @@ fn offer_of(chat: &Chat, to: &MemberId) -> Result<SelfApp> {
     })
 }
 
-/// Commits the add of one device to a direct chat, as the pending
-/// commit of the chat. False when the package does not fit the chat.
+/// Commits the add of one device, as the pending commit of the chat.
+/// False when the package does not fit the chat.
 fn commit_add(
     conn: &Connection,
     chat: &mut Chat,
     device: &MemberId,
     package: &Blob,
 ) -> Result<bool> {
+    if chat.kind == GroupKind::Group {
+        return commit_group_add(conn, chat, device, package);
+    }
     let (Some(gid), Some(peer)) = (chat.group.clone(), chat.peer.clone())
     else {
         return Ok(false);
@@ -541,6 +615,42 @@ fn commit_add(
     Ok(true)
 }
 
+/// Commits the add of one device to a group by the group rules. The
+/// access records go to each leaf of the own root.
+fn commit_group_add(
+    conn: &Connection,
+    chat: &mut Chat,
+    device: &MemberId,
+    package: &Blob,
+) -> Result<bool> {
+    let Ok(package) = valid_package(package.data()) else {
+        return Ok(false);
+    };
+    let plan = Plan {
+        adds: vec![package],
+        removes: Vec::new(),
+        remove_leaves: Vec::new(),
+        state: None,
+        own_name: None,
+    };
+    let made = super::group::start_commit(
+        conn,
+        chat,
+        plan,
+        Vec::new(),
+        Vec::new(),
+        false,
+    );
+    match made {
+        Ok(()) => {}
+        Err(error) if error.is::<rusqlite::Error>() => return Err(error),
+        Err(_) => return Ok(false),
+    }
+    let pending = chat.pending_commit.as_mut().ok_or_else(invalid)?;
+    pending.device = Some(device.clone());
+    Ok(true)
+}
+
 /// Moves each transfer of the primary one step, if it can go on now.
 /// At most one add commit waits at a time, and each add starts a
 /// pause for the others.
@@ -564,6 +674,14 @@ fn advance(
         let index = chat_of(state, &transfer.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
         match transfer.step {
+            Step::Waiting(_) if reads_only(chat) => {
+                transfer.step = Step::Waiting(WaitReason::Reader);
+            }
+            Step::Waiting(WaitReason::Reader)
+                if !devices_ready(conn, chat)? =>
+            {
+                transfer.step = Step::Waiting(WaitReason::OldPeer);
+            }
             Step::Waiting(_) if devices_ready(conn, chat)? => {
                 if transfer.package.is_some() {
                     transfer.step = Step::Linked;
@@ -587,12 +705,15 @@ fn advance(
                     && transfer.not_before <= now
                     && chat.pending_commit.is_none()
                     && chat.candidate.is_none()
+                    && chat.rotation.is_none()
                     && chat.ready() =>
             {
                 let Some(package) = transfer.package.clone() else {
                     continue;
                 };
-                if !devices_ready(conn, chat)? {
+                if reads_only(chat) {
+                    transfer.step = Step::Waiting(WaitReason::Reader);
+                } else if !devices_ready(conn, chat)? {
                     transfer.step = Step::Waiting(WaitReason::OldPeer);
                 } else if commit_add(
                     conn,

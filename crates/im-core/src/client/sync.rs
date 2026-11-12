@@ -472,12 +472,14 @@ impl Client {
             for record in &records {
                 let Some(payload) = &record.payload else { continue };
                 if group {
+                    let own = chat.own.clone();
                     if super::group::join_from_welcome(
                         conn,
                         chat,
                         payload.data(),
                         expected.as_ref(),
                         &active,
+                        (&own, &own),
                     )? {
                         return state.save(conn);
                     }
@@ -660,7 +662,7 @@ fn receive(
                 super::transfer::added(
                     state,
                     index,
-                    pending,
+                    &pending,
                     (record.seq, record.stored_at),
                 )?;
             }

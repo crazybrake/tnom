@@ -3,10 +3,11 @@ mod common;
 use anyhow::Result;
 use common::{advance_server_clock, Fixture, PASSWORD};
 use im_core::client::{
-    Client, DeviceProblem, DeviceView, TransferState, TransferView,
-    Verification,
+    Client, DeviceProblem, DeviceView, InviteOptions, Setup,
+    TransferState, TransferView, Verification,
 };
 use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
+use im_core::group::{InviteKind, MemberId, Role};
 use im_core::mailbox::ServiceError;
 use im_wire::{Blob, Code, Operation};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -484,5 +485,190 @@ fn the_verification_code_stays_after_a_device_joins() -> Result<()> {
     let chats = phone.snapshot()?.chats;
     assert_eq!(chats.len(), 1);
     assert_eq!(chats[0].verification_code, code);
+    Ok(())
+}
+
+fn once() -> InviteOptions {
+    InviteOptions {
+        kind: InviteKind::Once,
+        uses: 1,
+        days: 1,
+        approval: false,
+    }
+}
+
+/// A group of `clients[0]` (owner) and the others, each joined by a
+/// one-time code. The result holds the chat ID of each client.
+fn group_of(clients: &mut [&mut Client]) -> Result<Vec<String>> {
+    let group = clients[0].create_group("Team")?;
+    let mut ids = vec![group.clone()];
+    for index in 1..clients.len() {
+        let code = clients[0].create_invite(group.clone(), once())?;
+        ids.push(clients[index].join(&code)?);
+        sync_all(clients)?;
+    }
+    sync_all(clients)?;
+    Ok(ids)
+}
+
+fn own_id(client: &Client, id: &str) -> Result<MemberId> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id).unwrap();
+    Ok(chat.members.iter().find(|m| m.own).unwrap().id.clone())
+}
+
+fn incoming(client: &Client, id: &str) -> Result<Vec<String>> {
+    Ok(texts(client, id)?
+        .into_iter()
+        .filter(|(_, outgoing)| !outgoing)
+        .map(|(text, _)| text)
+        .collect())
+}
+
+/// The only chat of a new device.
+fn only_chat(client: &Client) -> Result<String> {
+    let chats = client.snapshot()?.chats;
+    assert_eq!(chats.len(), 1);
+    Ok(chats[0].id.clone())
+}
+
+#[test]
+fn the_new_device_joins_a_group_and_sends() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut alice = fixture.client("a")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut bob, &mut alice, &mut carol])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    let p_group = only_chat(&phone)?;
+    assert!(alice.snapshot()?.transfers.is_empty());
+    assert_eq!(own_id(&phone, &p_group)?, own_id(&alice, &ids[1])?);
+    phone.send(p_group.clone(), "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    let sent = ("from the phone".to_owned(), true);
+    assert!(incoming(&bob, &ids[0])?.contains(&"from the phone".into()));
+    assert!(incoming(&carol, &ids[2])?.contains(&"from the phone".into()));
+    assert!(texts(&alice, &ids[1])?.contains(&sent));
+    assert!(texts(&phone, &p_group)?.contains(&sent));
+    bob.send(ids[0].clone(), "to all")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    assert!(incoming(&alice, &ids[1])?.contains(&"to all".into()));
+    assert!(incoming(&phone, &p_group)?.contains(&"to all".into()));
+    let new = "you have a new device".to_owned();
+    assert!(events(&alice, &ids[1])?.contains(&new));
+    assert_eq!(fixture.unauthorized_appends(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_reader_group_waits_and_joins_after_promotion() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut alice = fixture.client("a")?;
+    let ids = group_of(&mut [&mut bob, &mut alice])?;
+    let alice_id = own_id(&alice, &ids[1])?;
+    bob.set_role(ids[0].clone(), &alice_id, Role::Reader)?;
+    sync_all(&mut [&mut bob, &mut alice])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    // A reader gets no offer.
+    assert!(phone.snapshot()?.chats.is_empty());
+    assert_eq!(phone.arrivals()?, 0);
+    assert_eq!(
+        alice.snapshot()?.transfers,
+        vec![TransferView {
+            chat: ids[1].clone(),
+            state: TransferState::ReadOnly,
+        }]
+    );
+    bob.set_role(ids[0].clone(), &alice_id, Role::Member)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_group = only_chat(&phone)?;
+    assert!(alice.snapshot()?.transfers.is_empty());
+    phone.send(p_group, "promoted")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(incoming(&bob, &ids[0])?.contains(&"promoted".into()));
+    Ok(())
+}
+
+#[test]
+fn a_rotation_reaches_the_new_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let mut dave = fixture.client("d")?;
+    let ids =
+        group_of(&mut [&mut alice, &mut bob, &mut carol, &mut dave])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    let mut others = [&mut bob, &mut carol, &mut dave];
+    link(&mut alice, &mut phone, &mut others, "Phone")?;
+    let mut all =
+        [&mut alice, &mut phone, &mut bob, &mut carol, &mut dave];
+    settle(&mut all)?;
+    let p_group = only_chat(&phone)?;
+    // The root leaf of the owner rotates the tokens.
+    let carol_id = own_id(&carol, &ids[2])?;
+    alice.remove_member(ids[0].clone(), &carol_id)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    phone.send(p_group.clone(), "after the first rotation")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    let first = "after the first rotation".to_owned();
+    assert!(incoming(&bob, &ids[1])?.contains(&first));
+    // Another role holder rotates the tokens.
+    let bob_id = own_id(&bob, &ids[1])?;
+    alice.set_role(ids[0].clone(), &bob_id, Role::Admin)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    let dave_id = own_id(&dave, &ids[3])?;
+    bob.remove_member(ids[1].clone(), &dave_id)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    phone.send(p_group, "after the second rotation")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let second = "after the second rotation".to_owned();
+    assert!(incoming(&bob, &ids[1])?.contains(&second));
+    assert_eq!(fixture.unauthorized_appends(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_member_removal_removes_both_devices() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut alice = fixture.client("a")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut bob, &mut alice, &mut carol])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    let p_group = only_chat(&phone)?;
+    let alice_id = own_id(&alice, &ids[1])?;
+    bob.remove_member(ids[0].clone(), &alice_id)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    let gone = |client: &Client, id: &str| -> Result<bool> {
+        let snapshot = client.snapshot()?;
+        let chat = snapshot.chats.iter().find(|c| c.id == id).unwrap();
+        Ok(chat.setup == Setup::Expired)
+    };
+    assert!(gone(&alice, &ids[1])?);
+    assert!(gone(&phone, &p_group)?);
+    let members = |client: &Client, id: &str| -> Result<usize> {
+        let snapshot = client.snapshot()?;
+        let chat = snapshot.chats.iter().find(|c| c.id == id).unwrap();
+        Ok(chat.members.len())
+    };
+    assert_eq!(members(&bob, &ids[0])?, 2);
+    bob.send(ids[0].clone(), "after the removal")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    let text = "after the removal".to_owned();
+    assert!(incoming(&carol, &ids[2])?.contains(&text));
+    assert!(!incoming(&alice, &ids[1])?.contains(&text));
+    assert!(!incoming(&phone, &p_group)?.contains(&text));
     Ok(())
 }

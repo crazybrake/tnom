@@ -140,7 +140,6 @@ pub(super) enum WaitReason {
     /// A person of the chat has a client with no devices.
     OldPeer,
     /// This person only reads the group.
-    #[allow(dead_code)]
     Reader,
 }
 

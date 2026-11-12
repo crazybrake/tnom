@@ -168,6 +168,14 @@ commit as a feature change. the state is of 2026-11-09.
   welcome goes after the merge (`PendingCommit.device`, `receive` in
   `client/sync.rs`). `Snapshot.transfers` shows the waiting chats.
   tests: `im-evidence/tests/devices.rs`.
+- groups of a new device (stage 2): `client/transfer.rs`
+  (`commit_group_add` by `group::start_commit` and the group rules,
+  `join_group_chat`). a reader gets no offer
+  (`TransferState::ReadOnly`) until the role gives `send`. `merged` in
+  `client/group.rs` sends the welcome by the self group; the new device
+  starts its cursor and chain at the add and takes the tokens of the
+  offer. access records go to each leaf of a person.
+  tests: `im-evidence/tests/devices.rs`.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;

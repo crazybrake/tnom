@@ -9,8 +9,16 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
 };
 use im_wire::{Fixed, LogId, Token, MAX_JOIN_REQUEST};
+use openmls_rust_crypto::RustCrypto;
+use openmls_traits::{
+    crypto::OpenMlsCrypto,
+    types::{
+        HpkeAeadType, HpkeCiphertext, HpkeConfig, HpkeKdfType, HpkeKemType,
+    },
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tls_codec::{Deserialize as _, Serialize as _};
 use zeroize::Zeroizing;
 
 pub const LINK_LIFETIME: u64 = 10 * 60;
@@ -23,6 +31,33 @@ const KEY_LABEL: &[u8] = b"im-link-request-v1\0";
 const SAS_LABEL: &[u8] = b"im-link-sas-v1\0";
 const REPLY_LABEL: &[u8] = b"im-link-reply-v1\0";
 const CLOCK_SKEW: u64 = 300;
+const REPLY_INFO: &[u8] = b"im-link-reply-v2";
+const REPLY_HPKE: HpkeConfig = HpkeConfig(
+    HpkeKemType::DhKem25519,
+    HpkeKdfType::HkdfSha256,
+    HpkeAeadType::ChaCha20Poly1305,
+);
+
+/// A fresh HPKE key pair for one link: the private key stays on D2,
+/// the public key goes in the request and in the SAS.
+pub fn new_reply_key() -> Result<(Token, Token)> {
+    let ikm = Zeroizing::new(crate::vault::random_bytes::<32>()?);
+    let pair = RustCrypto::default()
+        .derive_hpke_keypair(REPLY_HPKE, ikm.as_slice())
+        .map_err(|_| anyhow!("link key generation failed"))?;
+    let private = Fixed(
+        (*pair.private)
+            .try_into()
+            .map_err(|_| anyhow!("invalid link key"))?,
+    );
+    let public = Fixed(
+        pair.public
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow!("invalid link key"))?,
+    );
+    Ok((private, public))
+}
 
 /// The code that D1 shows and D2 reads to start a link.
 pub struct LinkCode {
@@ -150,6 +185,9 @@ pub struct LinkRequest {
     /// The self group key package of D2.
     pub key_package: Vec<u8>,
     pub name: String,
+    /// The HPKE public key of D2 for this link; D1 seals the reply
+    /// to it, so the code alone cannot open the reply.
+    pub reply_key: Token,
 }
 
 fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
@@ -210,9 +248,13 @@ pub struct LinkReply {
     pub welcome: Vec<u8>,
 }
 
+/// Seals the reply to the HPKE key of D2 (bound to its leaf), then
+/// with the link secret.
 pub fn seal_link_reply(
     secret: &[u8; 32],
     reply: &LinkReply,
+    to: &Token,
+    device: &MemberId,
 ) -> Result<Vec<u8>> {
     let mut plaintext =
         Zeroizing::new(Vec::with_capacity(128 + reply.welcome.len()));
@@ -221,6 +263,17 @@ pub fn seal_link_reply(
     plaintext.extend_from_slice(&reply.log.write.0);
     plaintext.extend_from_slice(&reply.enrollment.0);
     plaintext.extend_from_slice(&reply.welcome);
+    let inner = RustCrypto::default()
+        .hpke_seal(
+            REPLY_HPKE,
+            &to.0,
+            REPLY_INFO,
+            &device.0 .0,
+            plaintext.as_slice(),
+        )
+        .map_err(|_| anyhow!("reply encryption failed"))?
+        .tls_serialize_detached()?;
+    let plaintext = Zeroizing::new(inner);
     let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
     let ciphertext = labeled_cipher(REPLY_LABEL, secret)
         .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
@@ -233,12 +286,28 @@ pub fn seal_link_reply(
 pub fn open_link_reply(
     secret: &[u8; 32],
     bytes: &[u8],
+    key: &Token,
+    device: &MemberId,
 ) -> Result<LinkReply> {
     ensure!(bytes.len() > NONCE, "invalid link reply");
     let (nonce, ciphertext) = bytes.split_at(NONCE);
     let plaintext = Zeroizing::new(
         labeled_cipher(REPLY_LABEL, secret)
             .decrypt(XNonce::from_slice(nonce), ciphertext)
+            .map_err(|_| anyhow!("invalid link reply"))?,
+    );
+    let inner =
+        HpkeCiphertext::tls_deserialize_exact(plaintext.as_slice())
+            .map_err(|_| anyhow!("invalid link reply"))?;
+    let plaintext = Zeroizing::new(
+        RustCrypto::default()
+            .hpke_open(
+                REPLY_HPKE,
+                &inner,
+                &key.0,
+                REPLY_INFO,
+                &device.0 .0,
+            )
             .map_err(|_| anyhow!("invalid link reply"))?,
     );
     ensure!(plaintext.len() > 128, "invalid link reply");
@@ -261,12 +330,14 @@ pub fn sas(
     secret: &[u8; 32],
     primary: &MemberId,
     device: &MemberId,
+    reply_key: &Token,
 ) -> String {
     let mut hash = Sha256::new();
     hash.update(SAS_LABEL);
     hash.update(secret);
     hash.update(primary.0 .0);
     hash.update(device.0 .0);
+    hash.update(reply_key.0);
     let digest = hash.finalize();
     let number =
         u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]])
@@ -294,7 +365,11 @@ mod tests {
     }
 
     fn request(name: &str) -> LinkRequest {
-        LinkRequest { key_package: vec![9; 40], name: name.into() }
+        LinkRequest {
+            key_package: vec![9; 40],
+            name: name.into(),
+            reply_key: Fixed([10; 32]),
+        }
     }
 
     #[test]
@@ -362,13 +437,27 @@ mod tests {
             enrollment: Fixed([9; 32]),
             welcome: vec![3; 50],
         };
-        let sealed = seal_link_reply(&[4; 32], &reply).unwrap();
-        let back = open_link_reply(&[4; 32], &sealed).unwrap();
+        let (private, public) = new_reply_key().unwrap();
+        let leaf = MemberId(Fixed([11; 32]));
+        let sealed =
+            seal_link_reply(&[4; 32], &reply, &public, &leaf).unwrap();
+        let back =
+            open_link_reply(&[4; 32], &sealed, &private, &leaf).unwrap();
         assert_eq!(back.log.read, Fixed([7; 32]));
         assert_eq!(back.log.write, Fixed([8; 32]));
         assert_eq!(back.enrollment, Fixed([9; 32]));
         assert_eq!(back.welcome, vec![3; 50]);
-        assert!(open_link_reply(&[5; 32], &sealed).is_err());
+        assert!(
+            open_link_reply(&[5; 32], &sealed, &private, &leaf).is_err()
+        );
+        // The code holder has the link secret but not the HPKE key,
+        // and the reply is bound to the leaf of D2.
+        let (other, _) = new_reply_key().unwrap();
+        assert!(open_link_reply(&[4; 32], &sealed, &other, &leaf).is_err());
+        let wrong = MemberId(Fixed([12; 32]));
+        assert!(
+            open_link_reply(&[4; 32], &sealed, &private, &wrong).is_err()
+        );
         // A request key does not open a reply.
         assert!(open_link_request(&[4; 32], &sealed).is_err());
     }
@@ -388,26 +477,30 @@ mod tests {
         hash.update([4u8; 32]);
         hash.update([1u8; 32]);
         hash.update([2u8; 32]);
+        hash.update([13u8; 32]);
         let d = hash.finalize();
         let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
-        let text = sas(&[4; 32], &a, &b);
+        let key = Fixed([13; 32]);
+        let text = sas(&[4; 32], &a, &b, &key);
         assert_eq!(text, format!("{:03} {:03}", n / 1000, n % 1000));
         assert_eq!(text.len(), 7);
-        assert_eq!(text, sas(&[4; 32], &a, &b));
+        assert_eq!(text, sas(&[4; 32], &a, &b, &key));
         assert_eq!(text, FIXED_SAS);
     }
 
-    const FIXED_SAS: &str = "646 677";
+    const FIXED_SAS: &str = "325 581";
 
     #[test]
     fn the_sas_changes_with_each_key() {
         let a = MemberId(Fixed([1; 32]));
         let b = MemberId(Fixed([2; 32]));
         let c = MemberId(Fixed([3; 32]));
-        let base = sas(&[4; 32], &a, &b);
-        assert_ne!(base, sas(&[5; 32], &a, &b));
-        assert_ne!(base, sas(&[4; 32], &c, &b));
-        assert_ne!(base, sas(&[4; 32], &a, &c));
+        let key = Fixed([13; 32]);
+        let base = sas(&[4; 32], &a, &b, &key);
+        assert_ne!(base, sas(&[5; 32], &a, &b, &key));
+        assert_ne!(base, sas(&[4; 32], &c, &b, &key));
+        assert_ne!(base, sas(&[4; 32], &a, &c, &key));
+        assert_ne!(base, sas(&[4; 32], &a, &b, &Fixed([14; 32])));
     }
 
     #[test]

@@ -45,9 +45,9 @@ controls.
 
 - m1: a stranger links a device with a seen or caught link code.  control:
   one use, 10 minutes, SAS on both screens, approval on D1. a seen code
-  also names a reply log; its read token alone gives only ciphertext
-  sealed with the link secret, and the enrollment secret travels only in
-  that seal.
+  also names a reply log and its read token, so it gives the ciphertext
+  of the reply only: the reply is also sealed (HPKE) to a one-time key of
+  D2, so the code gives no tokens and no enrollment secret.
 - m2: a member or the server shows a foreign leaf as a device of a person.
   control: the root signature in `im.device.v1`.
 - m3: the verification code ignores new devices. control: the code covers
@@ -99,9 +99,10 @@ devices. the person confirms the match on D1. if the person rejects it, a
 waiting D2 can try again with a new code.
 4. D1 commits D2 into the self group and sends the reply in the reply log.
 the reply holds the self log with its tokens, the enrollment secret of
-D1, and the welcome, sealed with the link secret. D2 keeps the enrollment
-secret as its own. a D2 that gets no reply stays a profile with no
-enrollment ("This device is not linked. Use a new link code.").
+D1, and the welcome, sealed with HPKE to a one-time key of D2 (in its
+request and in the SAS) and then with the link secret. D2 keeps the
+enrollment secret as its own. a D2 that gets no reply stays a profile
+with no enrollment ("This device is not linked. Use a new link code.").
 5. D2 makes a new signature key for each chat and sends the leaf key
 through the self group.
 6. D1 signs the binding of that leaf with the root and sends the link.
@@ -222,8 +223,9 @@ scenario C, the primary is stolen and maybe unlocked:
   `docs/protocol.md`. later stages add a root for the primary, its
   confirmation, a deleted chat, and a removed device.
 - the link reply carries the self log tokens, the enrollment secret of
-  D1, and the welcome, sealed with the link secret, so the server does
-  not see them.
+  D1, and the welcome, sealed with HPKE to the one-time key of the new
+  device and with the link secret, so neither the server nor a holder of
+  the code sees them.
 - synced data: own names for peers, chat names, read markers, `last_chat`.
 - the delete of a chat or a leave is an act of the person: one commit
   removes all own leaves and sends `left`. the other devices get the event

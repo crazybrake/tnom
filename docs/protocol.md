@@ -475,23 +475,30 @@ D2 posts one sealed request to the join box. the key is SHA-256 of the
 ASCII `im-link-request-v1`, one zero byte, and the link secret. the
 cipher is XChaCha20-Poly1305 with a random 24-byte nonce in front of
 the ciphertext. the plain text is JSON with `key_package` (the self
-group key package of D2) and `name` (a device name). D1 answers in the
+group key package of D2), `name` (a device name), and `reply_key` (a
+one-time HPKE public key of D2, X25519, 32 bytes). D1 answers in the
 reply log of the code. only a holder of the code can make a request.
 
 both devices show the same string of 6 digits ("123 456"): the first 4
 bytes of SHA-256 of `im-link-sas-v1`, one zero byte, the link secret,
-the leaf of D1, and the leaf of D2, as a number modulo 1000000. the
+the leaf of D1, the leaf of D2, and `reply_key`, as a number modulo
+1000000. the
 person compares the strings and confirms on D1. D1 rejects a request
 when the person says no, and a waiting D2 can then try again with a new
 code.
 
-after the confirm D1 commits D2 into the self group. the reply uses
-the same cipher, with the key from `im-link-reply-v1`, one zero byte,
-and the link secret. the plain text is the self log ID, its read token,
-its write token, the enrollment secret of D1 (128 bytes), and then the
-MLS welcome. the tokens and the enrollment secret are in the sealed
-reply, so the join box and the server do not see them. D2 keeps the
-enrollment secret as its own, if it has none, and then makes logs.
+after the confirm D1 commits D2 into the self group. the reply has two
+layers. the inner layer is HPKE single-shot (DHKEM X25519, HKDF-SHA256,
+ChaCha20-Poly1305) to `reply_key`, with info `im-link-reply-v2` and the
+leaf of D2 as aad. the outer layer is XChaCha20-Poly1305 with the key
+from `im-link-reply-v1`, one zero byte, and the link secret. so a holder
+of the code (secret and read token) cannot open the reply: it needs the
+private key that stays on D2. the inner plain text is the self log ID,
+its read token, its write token, the enrollment secret of D1 (128
+bytes), and then the MLS welcome. the tokens and the enrollment secret
+are in the sealed reply, so the join box and the server do not see
+them. D2 keeps the enrollment secret as its own, if it has none, and
+then makes logs.
 
 ### self group
 

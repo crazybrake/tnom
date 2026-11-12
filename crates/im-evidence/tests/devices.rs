@@ -6,11 +6,13 @@ use im_core::client::{
     Client, DeviceProblem, DeviceView, InviteOptions, Setup,
     TransferState, TransferView, Verification,
 };
-use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
+use im_core::group::link_code::{
+    new_reply_key, open_link_reply, LinkCode, LINK_LIFETIME,
+};
 use im_core::group::{InviteKind, MemberId, Role};
 use im_core::mailbox::ServiceError;
 use im_core::vault::Vault;
-use im_wire::{Blob, Code, Operation};
+use im_wire::{Blob, Code, Operation, Reply, MAX_FETCH};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn sync_all(clients: &mut [&mut Client]) -> Result<()> {
@@ -849,7 +851,7 @@ fn a_device_with_no_reply_stays_unlinked_and_can_retry() -> Result<()> {
 }
 
 #[test]
-fn an_old_link_code_is_refused() -> Result<()> {
+fn a_damaged_link_code_is_refused() -> Result<()> {
     let fixture = Fixture::new()?;
     let vault = Vault::create(&fixture.root.path().join("x"), PASSWORD)?;
     let result = Client::initialize_from_link(
@@ -859,5 +861,46 @@ fn an_old_link_code_is_refused() -> Result<()> {
         "Phone",
     );
     assert!(result.is_err());
+    Ok(())
+}
+
+#[test]
+fn a_code_holder_cannot_open_the_reply() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let mut phone = fixture.client("d2")?;
+    let code = first.link_device(PASSWORD)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let seen = LinkCode::decode(&code, now)?;
+    phone.join_device(&code, "Phone")?;
+    first.sync()?;
+    first.confirm_link(true)?;
+    sync_all(&mut [&mut first, &mut phone])?;
+    assert_eq!(phone.snapshot()?.devices.len(), 2);
+    // Anyone who saw the code reads the reply log and has the secret.
+    let Reply::Records { records, .. } =
+        fixture.mailbox().request(Operation::Fetch {
+            log: seen.reply_log.clone(),
+            read: seen.reply_read.clone(),
+            after: 0,
+            limit: MAX_FETCH,
+        })?
+    else {
+        panic!("expected records");
+    };
+    let payloads: Vec<_> =
+        records.iter().filter_map(|r| r.payload.as_ref()).collect();
+    assert!(!payloads.is_empty());
+    let (guess, _) = new_reply_key()?;
+    let leaf = MemberId(im_wire::Fixed([1; 32]));
+    for payload in payloads {
+        assert!(open_link_reply(
+            &seen.secret,
+            payload.data(),
+            &guess,
+            &leaf
+        )
+        .is_err());
+    }
     Ok(())
 }

@@ -57,8 +57,10 @@ pub(super) struct OwnDevices {
     pub cursor: u64,
     pub devices: Option<crate::group::SelfState>,
     /// The primary: a link code that is open.
+    #[serde(default)]
     pub offer: Option<LinkOffer>,
     /// A new device: the link that waits for a welcome.
+    #[serde(default)]
     pub joining: Option<LinkJoin>,
     pub pending: Option<PendingCommit>,
     /// The primary: the chats that new devices join.
@@ -96,6 +98,8 @@ pub(super) struct LinkWaiting {
     pub name: String,
     pub leaf: MemberId,
     pub sas: String,
+    /// The HPKE key of the new device; the reply is sealed to it.
+    pub reply_key: Token,
 }
 
 /// A new device that posted its request: where the welcome comes, and
@@ -110,6 +114,8 @@ pub(super) struct LinkJoin {
     pub sas: String,
     /// Opens the reply; it holds the self log tokens.
     pub secret: Token,
+    /// The HPKE private key of this link; never logged.
+    pub reply_private: Token,
     pub expires_at: u64,
     /// The box of the code; a repeat of the same code is refused.
     pub join_box: LogId,

@@ -15,9 +15,9 @@ use crate::{
         device::MAX_DEVICES,
         extension::valid_own_name,
         link_code::{
-            open_link_reply, open_link_request, sas, seal_link_reply,
-            seal_link_request, ExpiredLink, LinkCode, LinkReply,
-            LinkRequest, LINK_LIFETIME,
+            new_reply_key, open_link_reply, open_link_request, sas,
+            seal_link_reply, seal_link_request, ExpiredLink, LinkCode,
+            LinkReply, LinkRequest, LINK_LIFETIME,
         },
         load_signer, new_identity, DeviceEntry, SelfState,
     },
@@ -402,9 +402,14 @@ impl Client {
                     .tls_serialize_detached()?;
             Ok((leaf, package))
         })?;
+        let (reply_private, reply_key) = new_reply_key()?;
         let request = seal_link_request(
             &code.secret,
-            &LinkRequest { key_package: package, name: name.to_owned() },
+            &LinkRequest {
+                key_package: package,
+                name: name.to_owned(),
+                reply_key: reply_key.clone(),
+            },
         )?;
         let posted = self.mailbox.request(Operation::PostJoin {
             join_box: code.join_box.clone(),
@@ -423,7 +428,7 @@ impl Client {
                 });
             }
         }
-        let shown = sas(&code.secret, &code.primary, &leaf);
+        let shown = sas(&code.secret, &code.primary, &leaf, &reply_key);
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(may_join(&state), DeviceProblem::NotEmpty);
@@ -443,6 +448,7 @@ impl Client {
                     primary: code.primary.clone(),
                     sas: shown.clone(),
                     secret: Fixed(*code.secret),
+                    reply_private: reply_private.clone(),
                     expires_at: code.expires_at,
                     join_box: code.join_box.clone(),
                 }),
@@ -493,6 +499,8 @@ impl Client {
                         .ok_or(DeviceProblem::NotLinked)?,
                     welcome,
                 },
+                &waiting.reply_key,
+                &waiting.leaf,
             )?;
             own.offer = None;
             own.pending = Some(PendingCommit {
@@ -556,9 +564,12 @@ impl Client {
             let own = state.own.as_mut().ok_or_else(invalid)?;
             for record in &records {
                 let Some(payload) = &record.payload else { continue };
-                let Ok(reply) =
-                    open_link_reply(&joining.secret.0, payload.data())
-                else {
+                let Ok(reply) = open_link_reply(
+                    &joining.secret.0,
+                    payload.data(),
+                    &joining.reply_private,
+                    &own.leaf,
+                ) else {
                     continue;
                 };
                 let Ok((gid, devices)) = self_group::join_self(
@@ -657,7 +668,13 @@ impl Client {
                     offer.request = Some(LinkWaiting {
                         package: Blob::new(request.key_package)?,
                         name: request.name,
-                        sas: sas(&offer.secret.0, &primary, &leaf),
+                        sas: sas(
+                            &offer.secret.0,
+                            &primary,
+                            &leaf,
+                            &request.reply_key,
+                        ),
+                        reply_key: request.reply_key.clone(),
                         leaf,
                     });
                     found = true;

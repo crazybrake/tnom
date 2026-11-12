@@ -304,14 +304,15 @@ of ratatui are not zeroized. the code lives at most 10 minutes and
 works one time.
 
 a link code also names a reply log of the first device and holds its
-read token. a person who sees the code can read that log, but it holds
-only ciphertext sealed with the link secret, which is in the same code:
-so a seen code gives the same as before (the stranger can request a
-link, and the SAS and the approval on the first device stop it). the
-log gives the enrollment secret of the first device only inside that
-seal, and only after the person confirms the SAS. a code that is not
-seen gives nothing. the new device needs no enrollment secret of its
-own, so a person with only the first device can start a new profile.
+read token. a person who sees the code can read that log, and has the
+link secret too. the reply in the log is also sealed with HPKE to a
+one-time key that the new device makes and keeps, so a seen code gives
+only the ciphertext: no log tokens and no enrollment secret. a seen code
+gives the same as before (the stranger can request a link, and the SAS,
+which covers that key, and the approval on the first device stop it). a
+code that is not seen gives nothing. the new device needs no enrollment
+secret of its own, so a person with only the first device can start a
+new profile.
 
 the profile lock (`profile.lock`, an advisory `flock`) stops two honest
 clients from writing one profile. it does not stop a hostile program of

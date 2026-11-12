@@ -1,0 +1,741 @@
+//! The devices of one person. A new device joins the self group with
+//! a link code, a sealed request, the SAS on both screens, and a
+//! welcome from the primary.
+
+use super::join::WELCOME_WAIT;
+use super::state::*;
+use super::sync::{member, valid_package};
+use super::{create_log, Client};
+use crate::{
+    chat_crypto::{
+        self,
+        self_group::{self, SelfOpened},
+    },
+    group::{
+        device::MAX_DEVICES,
+        extension::valid_own_name,
+        link_code::{
+            open_link_reply, open_link_request, sas, seal_link_reply,
+            seal_link_request, ExpiredLink, LinkCode, LinkReply,
+            LinkRequest, LINK_LIFETIME,
+        },
+        load_signer, new_identity, DeviceEntry, SelfState,
+    },
+    mailbox::ServiceError,
+    vault::WrongPassword,
+};
+use anyhow::{anyhow, ensure, Result};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use tls_codec::Serialize as TlsSerialize;
+use zeroize::Zeroizing;
+
+/// The name of the first device in a new self group.
+const FIRST_NAME: &str = "device 1";
+
+/// Why a device link cannot go on. A person can act on each reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceProblem {
+    WrongPassword,
+    Limit,
+    /// Only a new profile can join as a device.
+    NotEmpty,
+    Used,
+    Expired,
+    OtherService,
+    Busy,
+}
+
+impl DeviceProblem {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::WrongPassword => "Wrong profile password",
+            Self::Limit => "You have the maximum number of devices",
+            Self::NotEmpty => {
+                "Only a new profile with no chats can join as a device"
+            }
+            Self::Used => "This link code was already used",
+            Self::Expired => "This link code is expired; make a new code",
+            Self::OtherService => {
+                "Link code is for another endpoint or pin; \
+                 both devices must use the same values"
+            }
+            Self::Busy => "A device link is in progress; try again later",
+        }
+    }
+}
+
+impl std::fmt::Display for DeviceProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for DeviceProblem {}
+
+/// One device of the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceView {
+    pub name: String,
+    /// This device.
+    pub this: bool,
+    pub primary: bool,
+}
+
+/// The open link of the primary.
+#[derive(Clone)]
+pub struct LinkView {
+    /// The code text, while the code waits for a request.
+    pub code: Option<Zeroizing<String>>,
+    /// The name and the SAS of a request that waits for a compare.
+    pub request: Option<(String, String)>,
+    pub expires_at: u64,
+}
+
+fn no_request() -> anyhow::Error {
+    anyhow!("no link request")
+}
+
+fn link_code(
+    state: &State,
+    own: &OwnDevices,
+    offer: &LinkOffer,
+) -> LinkCode {
+    LinkCode {
+        endpoint: state.connection.endpoint.clone(),
+        pin: state.connection.pin.clone(),
+        join_box: offer.join_box.clone(),
+        write: offer.write.clone(),
+        secret: Zeroizing::new(offer.secret.0),
+        expires_at: offer.expires_at,
+        primary: own.leaf.clone(),
+    }
+}
+
+/// The device views of a snapshot: the devices, the open link of the
+/// primary, and the SAS of a new device while it waits.
+pub(super) fn views(
+    state: &State,
+) -> Result<(Vec<DeviceView>, Option<LinkView>, Option<String>)> {
+    let Some(own) = &state.own else {
+        return Ok((Vec::new(), None, None));
+    };
+    let devices = own
+        .devices
+        .as_ref()
+        .map(|list| {
+            list.devices
+                .iter()
+                .map(|entry| DeviceView {
+                    name: entry.name.clone(),
+                    this: entry.leaf == own.leaf,
+                    primary: entry.leaf == list.primary,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let now = now()?;
+    let link = match &own.offer {
+        Some(offer) if offer.expires_at > now => Some(LinkView {
+            code: match &offer.request {
+                Some(_) => None,
+                None => Some(link_code(state, own, offer).encode()?),
+            },
+            request: offer.request.as_ref().map(|waiting| {
+                (waiting.name.clone(), waiting.sas.clone())
+            }),
+            expires_at: offer.expires_at,
+        }),
+        _ => None,
+    };
+    let link_sas = own.joining.as_ref().map(|join| join.sas.clone());
+    Ok((devices, link, link_sas))
+}
+
+impl Client {
+    /// Makes a link code for a new device. The first call makes the
+    /// self group with this device as its primary. A second call while
+    /// the code is open gives the same code.
+    pub fn link_device(&mut self, password: &[u8]) -> Result<String> {
+        if let Err(error) = self.vault.check_password(password) {
+            return Err(if error.is::<WrongPassword>() {
+                DeviceProblem::WrongPassword.into()
+            } else {
+                error
+            });
+        }
+        if let Some(own) = self.state()?.own {
+            ensure!(
+                own.gid.is_some() && own.pending.is_none(),
+                DeviceProblem::Busy
+            );
+            let devices = own.devices.as_ref().ok_or_else(invalid)?;
+            ensure!(
+                devices.primary == own.leaf,
+                "only the first device can link a device"
+            );
+            ensure!(
+                devices.devices.len() < MAX_DEVICES,
+                DeviceProblem::Limit
+            );
+            if let Some(offer) = &own.offer {
+                if offer.expires_at > now()? {
+                    ensure!(offer.request.is_none(), DeviceProblem::Busy);
+                    let state = self.state()?;
+                    let text = link_code(&state, &own, offer).encode()?;
+                    return Ok(text.to_string());
+                }
+                self.close_offer()?;
+            }
+        } else {
+            self.create_self()?;
+        }
+        let state = self.state()?;
+        let own = state.own.clone().ok_or_else(invalid)?;
+        let log = own.log.clone().ok_or_else(invalid)?;
+        let manage = own.manage.clone().ok_or_else(invalid)?;
+        let Reply::JoinBox { join_box, write } =
+            self.mailbox.request(Operation::CreateJoinBox {
+                enrollment: state.enrollment.clone(),
+                log: log.log.clone(),
+                manage,
+            })?
+        else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        let offer = LinkOffer {
+            join_box,
+            write,
+            secret: token()?,
+            expires_at: now()? + LINK_LIFETIME,
+            after: 0,
+            request: None,
+        };
+        let text = link_code(&state, &own, &offer).encode()?;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            own.offer = Some(offer.clone());
+            state.save(conn)
+        })?;
+        Ok(text.to_string())
+    }
+
+    /// Makes the self group and its log, with this device as the one
+    /// device and the primary.
+    fn create_self(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let (log, manage) =
+            create_log(self.mailbox.as_mut(), &state.enrollment)?;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            ensure!(state.own.is_none(), DeviceProblem::Busy);
+            let (signer, credential, leaf) = new_identity(conn)?;
+            let devices = SelfState {
+                devices: vec![DeviceEntry {
+                    leaf: leaf.clone(),
+                    name: FIRST_NAME.to_owned(),
+                    added_at: now()?,
+                }],
+                primary: leaf.clone(),
+            };
+            let gid = self_group::create_self(
+                conn, &signer, credential, &devices,
+            )?;
+            state.own = Some(OwnDevices {
+                gid: Some(gid),
+                leaf,
+                log: Some(log.clone()),
+                manage: Some(manage.clone()),
+                cursor: 0,
+                devices: Some(devices),
+                offer: None,
+                joining: None,
+                pending: None,
+                transfer: Vec::new(),
+            });
+            state.save(conn)
+        })
+    }
+
+    /// Closes the join box of the open code and forgets its secret. A
+    /// failed close only leaves a box that no device reads.
+    fn close_offer(&mut self) -> Result<()> {
+        let Some(own) = self.state()?.own else {
+            return Ok(());
+        };
+        if let (Some(offer), Some(log), Some(manage)) =
+            (&own.offer, &own.log, &own.manage)
+        {
+            let _ = self.mailbox.request(Operation::CloseJoinBox {
+                log: log.log.clone(),
+                manage: manage.clone(),
+                join_box: offer.join_box.clone(),
+            });
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.offer = None;
+            }
+            state.save(conn)
+        })
+    }
+
+    /// Posts a link request for a code of the first device, and gives
+    /// the SAS to compare. Only a new profile can do this.
+    pub fn join_device(
+        &mut self,
+        text: &str,
+        name: &str,
+    ) -> Result<String> {
+        let state = self.state()?;
+        ensure!(
+            state.chats.is_empty() && state.own.is_none(),
+            DeviceProblem::NotEmpty
+        );
+        let code =
+            LinkCode::decode(text.trim(), now()?).map_err(|error| {
+                if error.is::<ExpiredLink>() {
+                    DeviceProblem::Expired.into()
+                } else {
+                    error
+                }
+            })?;
+        ensure!(
+            code.endpoint == state.connection.endpoint
+                && code.pin == state.connection.pin,
+            DeviceProblem::OtherService
+        );
+        let name = name.trim();
+        ensure!(valid_own_name(name), "invalid device name");
+        let (leaf, package) = self.vault.transaction(|conn| {
+            let (signer, credential, leaf) = new_identity(conn)?;
+            let package =
+                self_group::self_key_package(conn, &signer, credential)?
+                    .tls_serialize_detached()?;
+            Ok((leaf, package))
+        })?;
+        let (reply, _) =
+            create_log(self.mailbox.as_mut(), &state.enrollment)?;
+        let request = seal_link_request(
+            &code.secret,
+            &LinkRequest {
+                key_package: package,
+                name: name.to_owned(),
+                reply: reply.clone(),
+            },
+        )?;
+        let posted = self.mailbox.request(Operation::PostJoin {
+            join_box: code.join_box.clone(),
+            write: code.write.clone(),
+            request: Blob::new(request)?,
+        });
+        match posted {
+            Ok(Reply::Posted { .. }) => {}
+            Ok(_) => return Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                return Err(match error.downcast_ref::<ServiceError>() {
+                    Some(ServiceError(Code::Closed)) => {
+                        DeviceProblem::Used.into()
+                    }
+                    _ => error,
+                });
+            }
+        }
+        let shown = sas(&code.secret, &code.primary, &leaf);
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            ensure!(
+                state.chats.is_empty() && state.own.is_none(),
+                DeviceProblem::NotEmpty
+            );
+            state.own = Some(OwnDevices {
+                gid: None,
+                leaf: leaf.clone(),
+                log: None,
+                manage: None,
+                cursor: 0,
+                devices: None,
+                offer: None,
+                joining: Some(LinkJoin {
+                    reply: reply.clone(),
+                    primary: code.primary.clone(),
+                    sas: shown.clone(),
+                    secret: Fixed(*code.secret),
+                    expires_at: code.expires_at,
+                }),
+                pending: None,
+                transfer: Vec::new(),
+            });
+            state.save(conn)
+        })?;
+        Ok(shown)
+    }
+
+    /// The person compared the SAS. On a match the primary commits the
+    /// new device; the welcome goes after the log accepts the commit.
+    pub fn confirm_link(&mut self, accept: bool) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_mut().ok_or_else(no_request)?;
+            let offer = own.offer.clone().ok_or_else(no_request)?;
+            let waiting = offer.request.clone().ok_or_else(no_request)?;
+            if !accept {
+                own.offer = None;
+                return state.save(conn);
+            }
+            ensure!(own.pending.is_none(), DeviceProblem::Busy);
+            ensure!(offer.expires_at > now()?, DeviceProblem::Expired);
+            let gid = own.gid.clone().ok_or_else(invalid)?;
+            let log = own.log.clone().ok_or_else(invalid)?;
+            let mut new = own.devices.clone().ok_or_else(invalid)?;
+            ensure!(new.devices.len() < MAX_DEVICES, DeviceProblem::Limit);
+            new.devices.push(DeviceEntry {
+                leaf: waiting.leaf.clone(),
+                name: waiting.name.clone(),
+                added_at: now()?,
+            });
+            let package = valid_package(waiting.package.data())?;
+            let signer = load_signer(conn, &own.leaf)?;
+            let (commit, welcome) = self_group::add_self_device(
+                conn, &gid, &signer, package, &new,
+            )?;
+            let reply = seal_link_reply(
+                &offer.secret.0,
+                &LinkReply { log, welcome },
+            )?;
+            own.offer = None;
+            own.pending = Some(PendingCommit {
+                commit: Blob::new(commit)?,
+                seq: None,
+                welcome: Some(Blob::new(reply)?),
+                replies: vec![waiting.reply],
+                access: Vec::new(),
+                close: Vec::new(),
+                user: true,
+                rotated: false,
+                exclude: Vec::new(),
+                leaving: None,
+            });
+            state.save(conn)
+        })
+    }
+
+    /// The self group part of sync. A new device waits for its
+    /// welcome; the primary reads its link box, appends its commit,
+    /// reads the self log, and sends the welcome.
+    pub(super) fn sync_self(&mut self) -> Result<()> {
+        if self.state()?.own.is_none() {
+            return Ok(());
+        }
+        self.await_link_welcome()?;
+        self.read_offer()?;
+        self.append_self_commit()?;
+        self.read_self_log()?;
+        self.send_link_welcome()
+    }
+
+    fn await_link_welcome(&mut self) -> Result<()> {
+        let Some(joining) = self.state()?.own.and_then(|own| own.joining)
+        else {
+            return Ok(());
+        };
+        let Reply::Records { records, .. } =
+            self.mailbox.request(Operation::Fetch {
+                log: joining.reply.log.clone(),
+                read: joining.reply.read.clone(),
+                after: 0,
+                limit: MAX_FETCH,
+            })?
+        else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            for record in &records {
+                let Some(payload) = &record.payload else { continue };
+                let Ok(reply) =
+                    open_link_reply(&joining.secret.0, payload.data())
+                else {
+                    continue;
+                };
+                let Ok((gid, devices)) = self_group::join_self(
+                    conn,
+                    &reply.welcome,
+                    &own.leaf,
+                    &joining.primary,
+                ) else {
+                    continue;
+                };
+                own.gid = Some(gid);
+                own.devices = Some(devices);
+                own.log = Some(reply.log);
+                own.cursor = 0;
+                own.joining = None;
+                return state.save(conn);
+            }
+            // The primary can answer until the code expires. After one
+            // more day, this profile is new again.
+            if joining.expires_at + WELCOME_WAIT <= now()? {
+                state.own = None;
+                return state.save(conn);
+            }
+            Ok(())
+        })
+    }
+
+    /// The primary takes the first request that opens with the secret
+    /// of the code, and closes the box. An expired code closes too.
+    fn read_offer(&mut self) -> Result<()> {
+        let Some(own) = self.state()?.own else {
+            return Ok(());
+        };
+        let (Some(offer), Some(log), Some(manage)) =
+            (own.offer.clone(), own.log.clone(), own.manage.clone())
+        else {
+            return Ok(());
+        };
+        if offer.expires_at <= now()? {
+            return self.close_offer();
+        }
+        if offer.request.is_some() {
+            return Ok(());
+        }
+        loop {
+            let after = self
+                .state()?
+                .own
+                .and_then(|own| own.offer)
+                .map_or(offer.after, |offer| offer.after);
+            let Reply::Joins { requests } =
+                self.mailbox.request(Operation::FetchJoins {
+                    log: log.log.clone(),
+                    manage: manage.clone(),
+                    join_box: offer.join_box.clone(),
+                    after,
+                })?
+            else {
+                return Err(anyhow!("unexpected service response"));
+            };
+            let found = self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                let own = state.own.as_mut().ok_or_else(invalid)?;
+                let primary = own.leaf.clone();
+                let known = own.devices.as_ref().map(SelfState::leaves);
+                let Some(offer) = own.offer.as_mut() else {
+                    return Ok(false);
+                };
+                let mut found = false;
+                for entry in &requests {
+                    offer.after = offer.after.max(entry.number);
+                    let Some((request, leaf)) = open_link_request(
+                        &offer.secret.0,
+                        entry.request.data(),
+                    )
+                    .ok()
+                    .and_then(|request| {
+                        let package = valid_package(&request.key_package)
+                            .ok()
+                            .filter(self_group::self_package)?;
+                        let leaf = member(
+                            package.leaf_node().signature_key().as_slice(),
+                        )
+                        .ok()?;
+                        Some((request, leaf))
+                    }) else {
+                        continue;
+                    };
+                    if known
+                        .as_ref()
+                        .is_some_and(|known| known.contains(&leaf))
+                    {
+                        continue;
+                    }
+                    offer.request = Some(LinkWaiting {
+                        package: Blob::new(request.key_package)?,
+                        name: request.name,
+                        reply: request.reply,
+                        sas: sas(&offer.secret.0, &primary, &leaf),
+                        leaf,
+                    });
+                    found = true;
+                    break;
+                }
+                state.save(conn)?;
+                Ok(found)
+            })?;
+            if found {
+                // A failed close only leaves requests that nobody reads.
+                let _ = self.mailbox.request(Operation::CloseJoinBox {
+                    log: log.log.clone(),
+                    manage: manage.clone(),
+                    join_box: offer.join_box.clone(),
+                });
+                return Ok(());
+            }
+            if requests.len() < MAX_FETCH as usize {
+                return Ok(());
+            }
+        }
+    }
+
+    fn append_self_commit(&mut self) -> Result<()> {
+        let Some(own) = self.state()?.own else {
+            return Ok(());
+        };
+        let Some(pending) = own.pending.clone() else {
+            return Ok(());
+        };
+        if pending.seq.is_some() {
+            return Ok(());
+        }
+        let log = own.log.clone().ok_or_else(invalid)?;
+        let gid = own.gid.clone().ok_or_else(invalid)?;
+        let appended = self.mailbox.request(Operation::Append {
+            log: log.log,
+            write: log.write,
+            record: pending.commit.clone(),
+            record_hash: None,
+        });
+        match appended {
+            Ok(Reply::Appended { seq }) => {
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    let own = state.own.as_mut().ok_or_else(invalid)?;
+                    if let Some(pending) = own.pending.as_mut() {
+                        pending.seq = Some(seq);
+                    }
+                    state.save(conn)
+                })
+            }
+            Ok(_) => Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                // A refusal that a retry cannot change drops the commit,
+                // so that the group stays in its epoch.
+                let refused = error
+                    .downcast_ref::<ServiceError>()
+                    .is_some_and(|ServiceError(code)| {
+                        !matches!(code, Code::Unavailable | Code::Quota)
+                    });
+                if refused {
+                    self.vault.transaction(|conn| {
+                        let mut state = State::load(conn)?;
+                        chat_crypto::clear_pending(conn, &gid)?;
+                        if let Some(own) = state.own.as_mut() {
+                            own.pending = None;
+                        }
+                        state.save(conn)
+                    })?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Reads the self log. The echo of the own commit merges it; the
+    /// echo never goes to MLS, because it is already the own epoch.
+    fn read_self_log(&mut self) -> Result<()> {
+        loop {
+            let Some(own) = self.state()?.own else {
+                return Ok(());
+            };
+            let (Some(gid), Some(log)) =
+                (own.gid.clone(), own.log.clone())
+            else {
+                return Ok(());
+            };
+            let Reply::Records { records, .. } =
+                self.mailbox.request(Operation::Fetch {
+                    log: log.log,
+                    read: log.read,
+                    after: own.cursor,
+                    limit: MAX_FETCH,
+                })?
+            else {
+                return Err(anyhow!("unexpected service response"));
+            };
+            let count = records.len();
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                let own = state.own.as_mut().ok_or_else(invalid)?;
+                for record in &records {
+                    own.cursor = own.cursor.max(record.seq);
+                    let echo = own
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.seq == Some(record.seq));
+                    if echo {
+                        if chat_crypto::pending_commit(conn, &gid)? {
+                            chat_crypto::merge_pending(conn, &gid)?;
+                            own.devices =
+                                Some(self_group::stored_self(conn, &gid)?);
+                        }
+                        continue;
+                    }
+                    let Some(payload) = &record.payload else { continue };
+                    // A record that does not open is skipped, so that it
+                    // cannot stop the records after it.
+                    if let Ok(SelfOpened::Commit(new)) =
+                        self_group::open_self(conn, &gid, payload.data())
+                    {
+                        own.devices = Some(new);
+                    }
+                }
+                state.save(conn)
+            })?;
+            if count < MAX_FETCH as usize {
+                return Ok(());
+            }
+        }
+    }
+
+    /// After the own commit merged, gives the welcome to the new
+    /// device. A stop repeats only this step.
+    fn send_link_welcome(&mut self) -> Result<()> {
+        let Some(own) = self.state()?.own else {
+            return Ok(());
+        };
+        let (Some(pending), Some(gid)) = (own.pending, own.gid) else {
+            return Ok(());
+        };
+        if pending.seq.is_none()
+            || self.vault.transaction(|conn| {
+                chat_crypto::pending_commit(conn, &gid)
+            })?
+        {
+            return Ok(());
+        }
+        if let Some(welcome) = &pending.welcome {
+            for reply in &pending.replies {
+                let sent = self.mailbox.request(Operation::Append {
+                    log: reply.log.clone(),
+                    write: reply.write.clone(),
+                    record: welcome.clone(),
+                    record_hash: None,
+                });
+                // A refused reply log is final: a retry would repeat
+                // for ever.
+                if let Err(error) = sent {
+                    let retry = match error.downcast_ref::<ServiceError>()
+                    {
+                        Some(ServiceError(code)) => {
+                            *code == Code::Unavailable
+                        }
+                        None => true,
+                    };
+                    if retry {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.pending = None;
+            }
+            state.save(conn)
+        })
+    }
+}

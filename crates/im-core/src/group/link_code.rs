@@ -21,6 +21,7 @@ const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-link-request-v1\0";
 const SAS_LABEL: &[u8] = b"im-link-sas-v1\0";
+const REPLY_LABEL: &[u8] = b"im-link-reply-v1\0";
 const CLOCK_SKEW: u64 = 300;
 
 /// The code that D1 shows and D2 reads to start a link.
@@ -38,6 +39,18 @@ pub struct LinkCode {
 fn invalid() -> anyhow::Error {
     anyhow!("invalid link code")
 }
+
+/// A link code that is valid but out of its lifetime.
+#[derive(Debug)]
+pub struct ExpiredLink;
+
+impl std::fmt::Display for ExpiredLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("expired link code")
+    }
+}
+
+impl std::error::Error for ExpiredLink {}
 
 /// True if the text starts like a link code. No expiry, no decode.
 pub fn is_link_code(text: &str) -> bool {
@@ -104,7 +117,7 @@ impl LinkCode {
         ensure!(
             expires_at > now
                 && expires_at <= now + LINK_LIFETIME + CLOCK_SKEW,
-            "expired link code"
+            ExpiredLink
         );
         Ok(Self {
             endpoint,
@@ -130,8 +143,12 @@ pub struct LinkRequest {
 }
 
 fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
+    labeled_cipher(KEY_LABEL, secret)
+}
+
+fn labeled_cipher(label: &[u8], secret: &[u8; 32]) -> XChaCha20Poly1305 {
     let mut hash = Sha256::new();
-    hash.update(KEY_LABEL);
+    hash.update(label);
     hash.update(secret);
     let key = Zeroizing::new(<[u8; 32]>::from(hash.finalize()));
     XChaCha20Poly1305::new(key.as_slice().into())
@@ -172,6 +189,57 @@ pub fn open_link_request(
         .map_err(|_| anyhow!("invalid link request"))?;
     ensure!(valid_own_name(&request.name), "invalid link request");
     Ok(request)
+}
+
+/// What D1 puts in the reply log of D2: the self log and the welcome.
+/// Only a holder of the code can read the log tokens.
+pub struct LinkReply {
+    pub log: LogRef,
+    pub welcome: Vec<u8>,
+}
+
+pub fn seal_link_reply(
+    secret: &[u8; 32],
+    reply: &LinkReply,
+) -> Result<Vec<u8>> {
+    let mut plaintext =
+        Zeroizing::new(Vec::with_capacity(96 + reply.welcome.len()));
+    plaintext.extend_from_slice(&reply.log.log.0);
+    plaintext.extend_from_slice(&reply.log.read.0);
+    plaintext.extend_from_slice(&reply.log.write.0);
+    plaintext.extend_from_slice(&reply.welcome);
+    let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
+    let ciphertext = labeled_cipher(REPLY_LABEL, secret)
+        .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
+        .map_err(|_| anyhow!("reply encryption failed"))?;
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(&ciphertext);
+    Ok(sealed)
+}
+
+pub fn open_link_reply(
+    secret: &[u8; 32],
+    bytes: &[u8],
+) -> Result<LinkReply> {
+    ensure!(bytes.len() > NONCE, "invalid link reply");
+    let (nonce, ciphertext) = bytes.split_at(NONCE);
+    let plaintext = Zeroizing::new(
+        labeled_cipher(REPLY_LABEL, secret)
+            .decrypt(XNonce::from_slice(nonce), ciphertext)
+            .map_err(|_| anyhow!("invalid link reply"))?,
+    );
+    ensure!(plaintext.len() > 96, "invalid link reply");
+    let fixed = |at: usize| -> Result<Fixed<32>> {
+        Ok(Fixed(plaintext[at..at + 32].try_into()?))
+    };
+    Ok(LinkReply {
+        log: LogRef {
+            log: fixed(0)?,
+            read: fixed(32)?,
+            write: fixed(64)?,
+        },
+        welcome: plaintext[96..].to_vec(),
+    })
 }
 
 /// 6 digits as "123 456". Both devices show it for a visual compare.
@@ -257,7 +325,8 @@ mod tests {
         let text = code().encode().unwrap();
         let at = code().expires_at;
         assert!(LinkCode::decode(&text, at - 1).is_ok());
-        assert!(LinkCode::decode(&text, at + 1).is_err());
+        let late = LinkCode::decode(&text, at + 1).err().unwrap();
+        assert!(late.is::<ExpiredLink>());
         // Too far in the future: not a code of this lifetime.
         assert!(LinkCode::decode(&text, 0).is_err());
     }
@@ -271,6 +340,22 @@ mod tests {
         assert_eq!(back.key_package, vec![9; 40]);
         assert_eq!(back.reply.log, Fixed([6; 32]));
         assert!(open_link_request(&[5; 32], &sealed).is_err());
+    }
+
+    #[test]
+    fn a_link_reply_opens_only_with_its_secret() {
+        let reply = LinkReply {
+            log: request("Phone").reply,
+            welcome: vec![3; 50],
+        };
+        let sealed = seal_link_reply(&[4; 32], &reply).unwrap();
+        let back = open_link_reply(&[4; 32], &sealed).unwrap();
+        assert_eq!(back.log.read, Fixed([7; 32]));
+        assert_eq!(back.log.write, Fixed([8; 32]));
+        assert_eq!(back.welcome, vec![3; 50]);
+        assert!(open_link_reply(&[5; 32], &sealed).is_err());
+        // A request key does not open a reply.
+        assert!(open_link_request(&[4; 32], &sealed).is_err());
     }
 
     #[test]

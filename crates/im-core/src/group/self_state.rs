@@ -23,7 +23,8 @@ pub struct DeviceEntry {
 }
 
 /// The device list of a person and the device that may commit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SelfState {
     pub devices: Vec<DeviceEntry>,
     pub primary: MemberId,

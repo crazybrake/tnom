@@ -66,6 +66,9 @@ pub fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),
         last_chat: None,
+        devices: Vec::new(),
+        link: None,
+        link_sas: None,
     }
 }
 

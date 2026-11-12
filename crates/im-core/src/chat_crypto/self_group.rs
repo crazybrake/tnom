@@ -55,6 +55,22 @@ fn self_state(group: &MlsGroup) -> Result<SelfState> {
     SelfState::from_extensions(group.extensions()).map_err(|_| invalid())
 }
 
+/// The device list of a stored self group.
+pub(crate) fn stored_self(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<SelfState> {
+    self_state(&load(conn, gid)?)
+}
+
+/// True if a key package can join a self group.
+pub(crate) fn self_package(package: &KeyPackage) -> bool {
+    package.ciphersuite() == SUITE
+        && package.leaf_node().capabilities().extensions().contains(
+            &ExtensionType::Unknown(crate::group::SELF_EXTENSION_TYPE),
+        )
+}
+
 /// Creates the self group with the own leaf as its one device and the
 /// primary.
 pub(crate) fn create_self(

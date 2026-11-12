@@ -35,7 +35,72 @@ pub(super) struct State {
     /// encrypted profile, because a chat ID is metadata.
     #[serde(default)]
     pub last_chat: Option<String>,
+    /// The self group: the other devices of this person.
+    #[serde(default)]
+    pub own: Option<OwnDevices>,
 }
+
+/// This device in the self group of the person.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OwnDevices {
+    /// None while a new device waits for its welcome.
+    pub gid: Option<Vec<u8>>,
+    pub leaf: MemberId,
+    pub log: Option<LogRef>,
+    pub manage: Option<Token>,
+    pub cursor: u64,
+    pub devices: Option<crate::group::SelfState>,
+    /// The primary: a link code that is open.
+    pub offer: Option<LinkOffer>,
+    /// A new device: the link that waits for a welcome.
+    pub joining: Option<LinkJoin>,
+    pub pending: Option<PendingCommit>,
+    /// The history for new devices; stage 2 task 8 fills it.
+    #[serde(default)]
+    pub transfer: Vec<Transfer>,
+}
+
+/// An open link code of the primary, and the request that came to it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LinkOffer {
+    pub join_box: LogId,
+    pub write: Token,
+    pub secret: Token,
+    pub expires_at: u64,
+    pub after: u64,
+    pub request: Option<LinkWaiting>,
+}
+
+/// A link request that waits for the person to compare the SAS.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LinkWaiting {
+    pub package: Blob,
+    pub name: String,
+    pub reply: LogRef,
+    pub leaf: MemberId,
+    pub sas: String,
+}
+
+/// A new device that posted its request: where the welcome comes, and
+/// what it must name.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LinkJoin {
+    pub reply: LogRef,
+    pub primary: MemberId,
+    pub sas: String,
+    /// Opens the reply; it holds the self log tokens.
+    pub secret: Token,
+    pub expires_at: u64,
+}
+
+/// One part of the history for a new device.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Transfer {}
 
 /// A commit that waits for the server log. It is saved with the pending
 /// MLS commit, so that a stop before the reply cannot lose it.
@@ -700,8 +765,22 @@ pub(super) fn token() -> Result<Token> {
     Ok(Fixed(random_bytes()?))
 }
 
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    static SHIFT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Moves the client clock of this thread forward.
+#[cfg(feature = "test-hooks")]
+pub(super) fn advance_clock(seconds: u64) {
+    SHIFT.with(|shift| shift.set(shift.get() + seconds));
+}
+
 pub(super) fn now() -> Result<u64> {
-    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    #[cfg(feature = "test-hooks")]
+    let now = now + SHIFT.with(std::cell::Cell::get);
+    Ok(now)
 }
 
 pub(super) fn code(own: &MemberId, peer: &MemberId) -> Result<String> {

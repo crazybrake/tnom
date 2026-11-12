@@ -105,6 +105,31 @@ fn configure_connection(conn: Connection) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Decrypts the database key of a profile with its password.
+fn unwrap_key(path: &Path, password: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    let mut wrapper = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path.join("key.bin"))?;
+    let meta = wrapper.metadata()?;
+    ensure!(meta.is_file() && meta.len() == 96, "invalid key wrapper");
+    ensure!(meta.permissions().mode() & 0o077 == 0, "unsafe key mode");
+    let mut header = [0u8; 96];
+    wrapper.read_exact(&mut header)?;
+    ensure!(&header[..8] == MAGIC, "invalid key wrapper");
+    let wrapping = derive(password, &header[8..24])?;
+    let cipher = XChaCha20Poly1305::new_from_slice(wrapping.as_ref())
+        .map_err(|_| anyhow!("unlock failed"))?;
+    Ok(Zeroizing::new(
+        cipher
+            .decrypt(
+                XNonce::from_slice(&header[24..48]),
+                Payload { msg: &header[48..], aad: &header[..24] },
+            )
+            .map_err(|_| WrongPassword)?,
+    ))
+}
+
 impl Vault {
     pub fn create(path: &Path, password: &[u8]) -> Result<Self> {
         ensure!((12..=1024).contains(&password.len()), "invalid password");
@@ -181,27 +206,7 @@ impl Vault {
         );
         let path = fs::canonicalize(path)?;
         let lock = ProfileLock::acquire(&path)?;
-        let mut wrapper = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path.join("key.bin"))?;
-        let meta = wrapper.metadata()?;
-        ensure!(meta.is_file() && meta.len() == 96, "invalid key wrapper");
-        ensure!(meta.permissions().mode() & 0o077 == 0, "unsafe key mode");
-        let mut header = [0u8; 96];
-        wrapper.read_exact(&mut header)?;
-        ensure!(&header[..8] == MAGIC, "invalid key wrapper");
-        let wrapping = derive(password, &header[8..24])?;
-        let cipher = XChaCha20Poly1305::new_from_slice(wrapping.as_ref())
-            .map_err(|_| anyhow!("unlock failed"))?;
-        let key = Zeroizing::new(
-            cipher
-                .decrypt(
-                    XNonce::from_slice(&header[24..48]),
-                    Payload { msg: &header[48..], aad: &header[..24] },
-                )
-                .map_err(|_| WrongPassword)?,
-        );
+        let key = unwrap_key(&path, password)?;
         let db = path.join("vault.db");
         let meta = fs::symlink_metadata(&db)?;
         ensure!(meta.is_file(), "unsafe database path");
@@ -209,6 +214,12 @@ impl Vault {
         let key: &[u8; 32] = key.as_slice().try_into()?;
         let connection = keyed_connection(&db, key)?;
         Ok(Self { connection, path: path.to_path_buf(), _lock: lock })
+    }
+
+    /// Checks the profile password again, for an act that needs it.
+    /// A bad one gives `WrongPassword`.
+    pub fn check_password(&self, password: &[u8]) -> Result<()> {
+        unwrap_key(&self.path, password).map(|_| ())
     }
 
     pub fn transaction<T>(

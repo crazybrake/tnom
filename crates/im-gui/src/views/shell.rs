@@ -736,6 +736,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         if select {
             bridge.session.perform(Action::SelectChat("a".into()));
@@ -1060,6 +1063,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1107,6 +1113,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1307,6 +1316,9 @@ mod tests {
                     own_label: String::new(),
                     server: String::new(),
                     last_chat: None,
+                    devices: Vec::new(),
+                    link: None,
+                    link_sas: None,
                 },
                 true,
             ));
@@ -1405,6 +1417,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         bridge.session.perform(Action::SelectChat("b".into()));
         let bridge = cx.new(|_| bridge);
@@ -1538,6 +1553,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: Some("b".into()),
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         let bridge = cx.new(|_| bridge);
         let (_screen, cx) = main_shell(bridge.clone(), cx);
@@ -1562,6 +1580,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         cx.new(|_| bridge)
@@ -1779,6 +1800,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         let bridge = cx.new(|_| bridge);

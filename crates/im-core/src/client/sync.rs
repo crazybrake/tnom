@@ -225,7 +225,11 @@ impl Client {
     /// Sends waiting records and reads each chat log. The first network
     /// error is the result; the other chats still get their turn.
     pub fn sync(&mut self) -> Result<()> {
-        let mut first = self.flush().err();
+        // A self group that fails stops no chat.
+        let mut first = self.sync_self().err();
+        if let Err(error) = self.flush() {
+            first.get_or_insert(error);
+        }
         let ids: Vec<String> =
             self.state()?.chats.iter().map(|c| c.id.clone()).collect();
         for id in ids {

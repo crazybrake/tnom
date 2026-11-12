@@ -153,6 +153,13 @@ commit as a feature change. the state is of 2026-11-09.
   `Chat::device_counts` (`note_devices` in `client/state.rs`); a direct
   chat gets the changes from `chat_crypto::open_devices`.
   `MemberView.devices` shows the count.
+- link (stage 2): `client/devices.rs` (`link_device`, `join_device`,
+  `confirm_link`, `sync_self`, `DeviceProblem`), `State.own` in
+  `client/state.rs`; code, request, reply, and SAS in
+  `group/link_code.rs`; MLS in `chat_crypto/self_group.rs`. the primary
+  merges its own commit at its echo in the self log; then the sealed
+  reply with the self log and the welcome goes to the new device.
+  tests: `im-evidence/tests/devices.rs`.
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`,
   `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;

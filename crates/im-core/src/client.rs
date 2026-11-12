@@ -1,11 +1,13 @@
 mod chain;
 mod delete;
+mod devices;
 mod group;
 mod join;
 mod names;
 mod state;
 mod sync;
 
+pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use group::{GroupProblem, InviteOptions};
 
 use crate::{
@@ -236,6 +238,12 @@ pub struct Snapshot {
     pub server: String,
     /// The chat of the main window at the last close, if it is there.
     pub last_chat: Option<ChatId>,
+    /// The devices of this person; empty with no self group.
+    pub devices: Vec<DeviceView>,
+    /// The open link code of the primary.
+    pub link: Option<LinkView>,
+    /// The SAS of a new device while it waits for the primary.
+    pub link_sas: Option<String>,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -369,6 +377,7 @@ impl Client {
                 chats: Vec::new(),
                 outbox: Vec::new(),
                 last_chat: None,
+                own: None,
             }
             .save(conn)
         })?;
@@ -608,6 +617,12 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn make_old_leaves(on: bool) {
         crate::chat_crypto::make_old_leaves(on);
+    }
+
+    /// Moves the client clock of this thread forward.
+    #[cfg(feature = "test-hooks")]
+    pub fn advance_clock(seconds: u64) {
+        state::advance_clock(seconds);
     }
 
     /// Sends with no check of own rights, as a modified client would.
@@ -951,8 +966,12 @@ impl Client {
                     .unwrap_or_default(),
             });
         }
+        let (devices, link, link_sas) = devices::views(&state)?;
         Ok(Snapshot {
             chats,
+            devices,
+            link,
+            link_sas,
             own_label: "no name".to_owned(),
             server: state.connection.endpoint.clone(),
             last_chat: state

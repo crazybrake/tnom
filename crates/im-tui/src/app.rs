@@ -756,6 +756,9 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
         }));
         let mut app = App {
             session,
@@ -904,6 +907,9 @@ mod tests {
                 own_label: String::new(),
                 server: String::new(),
                 last_chat: None,
+                devices: Vec::new(),
+                link: None,
+                link_sas: None,
             },
             true,
         ));

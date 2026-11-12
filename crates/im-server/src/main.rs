@@ -142,7 +142,7 @@ fn reserve_connection(
 /// operator can show it again and need not rotate it.
 const ENROLLMENT_SECRET: &str = "server-enrollment-secret";
 
-fn stored_enrollment(vault: &mut Vault) -> Result<Option<Token>> {
+fn stored_enrollment(vault: &Vault) -> Result<Option<Token>> {
     vault.get(ENROLLMENT_SECRET)
 }
 
@@ -525,7 +525,7 @@ fn run() -> Exit {
             Err(text) => return fail(Exit::Usage, text),
         };
         let pin: Token = Fixed(Sha256::digest(&tls.certificate).into());
-        return match stored_enrollment(&mut vault) {
+        return match stored_enrollment(&vault) {
             Ok(Some(token))
                 if show_secret(&token, endpoint, pin).is_ok() =>
             {

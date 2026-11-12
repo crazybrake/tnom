@@ -20,6 +20,9 @@ const SUITE: Ciphersuite =
 const MAX_PAST_EPOCHS: usize = 4;
 
 mod group;
+// The client link flow comes in a later task.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod self_group;
 
 #[cfg(test)]
 pub(crate) use group::seal_to_member;
@@ -217,16 +220,32 @@ pub(crate) fn create_group(
     credential: CredentialWithKey,
     state: &GroupState,
 ) -> Result<Vec<u8>> {
+    new_group(
+        conn,
+        signer,
+        credential,
+        leaf_capabilities(),
+        extension::context_extensions(state, false)?,
+    )
+}
+
+/// Creates a group with one leaf, a new random ID, and these context
+/// extensions.
+fn new_group(
+    conn: &Connection,
+    signer: &SignatureKeyPair,
+    credential: CredentialWithKey,
+    capabilities: Capabilities,
+    extensions: Extensions<GroupContext>,
+) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
     let gid = random_bytes::<32>()?.to_vec();
     let config =
         MlsGroupCreateConfig::builder()
             .ciphersuite(SUITE)
             .use_ratchet_tree_extension(true)
-            .capabilities(leaf_capabilities())
-            .with_group_context_extensions(extension::context_extensions(
-                state, false,
-            )?)
+            .capabilities(capabilities)
+            .with_group_context_extensions(extensions)
             .sender_ratchet_configuration(
                 SenderRatchetConfiguration::default(),
             )
@@ -297,6 +316,18 @@ pub(crate) fn clear_pending(conn: &Connection, gid: &[u8]) -> Result<()> {
 /// The group state of a stored group.
 pub(crate) fn state(conn: &Connection, gid: &[u8]) -> Result<GroupState> {
     GroupState::from_group(&load(conn, gid)?)
+}
+
+/// The join config of a group whose members add others: their
+/// welcomes must carry the tree.
+fn tree_join_config() -> MlsGroupJoinConfig {
+    MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(true)
+        .sender_ratchet_configuration(
+            SenderRatchetConfiguration::default(),
+        )
+        .max_past_epochs(MAX_PAST_EPOCHS)
+        .build()
 }
 
 #[cfg(test)]
@@ -837,17 +868,9 @@ pub(crate) fn join_device(
     peer: &Token,
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
-    let config =
-        MlsGroupJoinConfig::builder()
-            .use_ratchet_tree_extension(true)
-            .sender_ratchet_configuration(
-                SenderRatchetConfiguration::default(),
-            )
-            .max_past_epochs(MAX_PAST_EPOCHS)
-            .build();
     let processed = ProcessedWelcome::new_from_welcome(
         &provider,
-        &config,
+        &tree_join_config(),
         welcome(bytes)?,
     )
     .map_err(welcome_error)?;

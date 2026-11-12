@@ -78,11 +78,11 @@ pub(crate) enum Opened {
     Leaving(MemberId),
 }
 
-fn member_id(member: &Member) -> Result<MemberId> {
+pub(super) fn member_id(member: &Member) -> Result<MemberId> {
     Ok(MemberId(member_key(&member.credential, &member.signature_key)?))
 }
 
-fn package_id(package: &KeyPackage) -> Result<MemberId> {
+pub(super) fn package_id(package: &KeyPackage) -> Result<MemberId> {
     let leaf = package.leaf_node();
     Ok(MemberId(member_key(
         leaf.credential(),
@@ -390,7 +390,7 @@ pub(crate) fn leave(
     Ok(message)
 }
 
-fn process_error(
+pub(super) fn process_error(
     error: ProcessMessageError<rusqlite::Error>,
 ) -> anyhow::Error {
     match error {
@@ -572,19 +572,10 @@ pub(crate) fn join_group(
     active: &[Vec<u8>],
 ) -> Result<(Vec<u8>, GroupState)> {
     let provider = Provider::new(conn);
-    let config =
-        MlsGroupJoinConfig::builder()
-            // A member that joined adds others too, and its welcome must
-            // carry the tree.
-            .use_ratchet_tree_extension(true)
-            .sender_ratchet_configuration(
-                SenderRatchetConfiguration::default(),
-            )
-            .max_past_epochs(super::MAX_PAST_EPOCHS)
-            .build();
+    // A member that joined adds others too.
     let processed = ProcessedWelcome::new_from_welcome(
         &provider,
-        &config,
+        &super::tree_join_config(),
         group_welcome(bytes)?,
     )
     .map_err(welcome_error)?;

@@ -6,6 +6,7 @@ pub mod extension;
 pub mod identity;
 pub mod link_code;
 pub mod rules;
+pub mod self_state;
 
 pub use device::{DeviceChange, Roster};
 pub use extension::{
@@ -14,6 +15,7 @@ pub use extension::{
 };
 pub use identity::{load_signer, new_identity, MemberId};
 pub use rules::{check, may_approve, Change, RuleError};
+pub use self_state::{DeviceEntry, SelfState, SELF_EXTENSION_TYPE};
 
 use im_wire::{LogId, Token};
 use serde::{Deserialize, Serialize};

@@ -15,6 +15,7 @@ use crate::{
     mailbox::ServiceError,
 };
 use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use im_wire::{Blob, Code, Fixed, Operation, Reply, Token};
 use openmls::prelude::{BasicCredential, CredentialWithKey};
 use rusqlite::Connection;
@@ -54,6 +55,56 @@ pub(super) enum SelfApp {
         #[serde(default)]
         access: Option<WelcomeAccess>,
     },
+    /// A device that made a chat gives its root to the primary.
+    Root { version: u16, chat: Box<ChatOffer>, secret: Secret },
+    /// The primary gives the maker its key package for the chat.
+    Adopt { version: u16, to: MemberId, gid: Blob, package: Blob },
+    /// The primary joined the chat and holds the root.
+    Rooted { version: u16, to: MemberId, gid: Blob },
+    /// An own device left the chat as a person.
+    Left { version: u16, gid: Blob },
+}
+
+/// The raw private key of a root signer. It is erased on drop, it has
+/// no `Debug`, and it is on the wire in the form of a `Blob`.
+pub(super) struct Secret(Zeroizing<Vec<u8>>);
+
+impl Secret {
+    #[cfg(test)]
+    fn new(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+}
+
+impl Clone for Secret {
+    fn clone(&self) -> Self {
+        Self(Zeroizing::new(self.0.to_vec()))
+    }
+}
+
+impl Serialize for Secret {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let text = Zeroizing::new(URL_SAFE_NO_PAD.encode(&*self.0));
+        s.serialize_str(&text)
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Self, D::Error> {
+        let text = Zeroizing::new(String::deserialize(d)?);
+        if text.len() > 1024 {
+            return Err(serde::de::Error::custom("secret too long"));
+        }
+        let bytes = URL_SAFE_NO_PAD
+            .decode(text.as_bytes())
+            .map_err(|_| serde::de::Error::custom("invalid secret"))?;
+        Ok(Self(Zeroizing::new(bytes)))
+    }
 }
 
 /// The log tokens of the primary when it sends the welcome.
@@ -104,7 +155,11 @@ impl SelfApp {
             | Self::Leaf { version, .. }
             | Self::Link { version, .. }
             | Self::Package { version, .. }
-            | Self::Welcome { version, .. } => *version,
+            | Self::Welcome { version, .. }
+            | Self::Root { version, .. }
+            | Self::Adopt { version, .. }
+            | Self::Rooted { version, .. }
+            | Self::Left { version, .. } => *version,
         }
     }
 }
@@ -130,6 +185,11 @@ fn accepts(
         SelfApp::Leaf { .. } | SelfApp::Package { .. } => {
             own == primary && from != primary
         }
+        SelfApp::Root { .. } => own == primary && from != primary,
+        SelfApp::Adopt { to, .. } | SelfApp::Rooted { to, .. } => {
+            from == primary && to == own && own != primary
+        }
+        SelfApp::Left { .. } => from != own,
     }
 }
 
@@ -284,7 +344,39 @@ pub(super) fn receive(
         SelfApp::Welcome { gid, payload, access, .. } => {
             welcomed(conn, state, gid.data(), payload.data(), access)
         }
+        SelfApp::Root { chat, secret, .. } => {
+            rooted_offer(state, *chat, secret)
+        }
+        SelfApp::Adopt { gid, package, .. } => {
+            adopted(state, gid.data(), package)
+        }
+        SelfApp::Rooted { gid, .. } => confirmed(state, gid.data()),
+        SelfApp::Left { gid, .. } => left(state, gid.data(), from),
     })
+}
+
+/// The primary takes the root of a chat that a device made.
+fn rooted_offer(
+    _state: &mut State,
+    _chat: ChatOffer,
+    _secret: Secret,
+) -> Result<()> {
+    Ok(()) // Task 5 writes this.
+}
+
+/// The maker takes the key package of the primary for the chat.
+fn adopted(_state: &mut State, _gid: &[u8], _package: Blob) -> Result<()> {
+    Ok(()) // Task 5 writes this.
+}
+
+/// The maker learns that the primary joined and holds the root.
+fn confirmed(_state: &mut State, _gid: &[u8]) -> Result<()> {
+    Ok(()) // Task 5 writes this.
+}
+
+/// An own device left the chat as a person.
+fn left(_state: &mut State, _gid: &[u8], _from: &MemberId) -> Result<()> {
+    Ok(()) // Task 7 writes this.
 }
 
 /// A new device makes its leaf for an offered chat.
@@ -1015,6 +1107,97 @@ mod tests {
         assert!(!accepts(&leaf(1), &device, &device, &primary));
         assert!(!accepts(&leaf(1), &primary, &primary, &primary));
         assert!(!accepts(&leaf(2), &device, &primary, &primary));
+    }
+
+    fn gid() -> Blob {
+        Blob::new(vec![1; 32]).unwrap()
+    }
+
+    fn root_event() -> SelfApp {
+        SelfApp::Root {
+            version: EVENT_VERSION,
+            chat: Box::new(ChatOffer {
+                gid: gid(),
+                kind: GroupKind::Direct,
+                log: LogRef {
+                    log: Fixed([1; 32]),
+                    read: Fixed([2; 32]),
+                    write: Fixed([3; 32]),
+                },
+                manage: None,
+                root: id(9),
+                peer: None,
+                creator: None,
+                label: None,
+                own_name: None,
+            }),
+            secret: Secret::new(vec![7; 32]),
+        }
+    }
+
+    fn adopt(to: MemberId) -> SelfApp {
+        SelfApp::Adopt {
+            version: EVENT_VERSION,
+            to,
+            gid: gid(),
+            package: Blob::new(vec![3; 8]).unwrap(),
+        }
+    }
+
+    fn rooted(to: MemberId) -> SelfApp {
+        SelfApp::Rooted { version: EVENT_VERSION, to, gid: gid() }
+    }
+
+    fn left() -> SelfApp {
+        SelfApp::Left { version: EVENT_VERSION, gid: gid() }
+    }
+
+    #[test]
+    fn only_the_primary_takes_a_root() {
+        let (primary, device) = (id(1), id(2));
+        let root = root_event();
+        assert!(accepts(&root, &device, &primary, &primary));
+        assert!(!accepts(&root, &primary, &primary, &primary));
+        assert!(!accepts(&root, &device, &device, &primary));
+    }
+
+    #[test]
+    fn only_the_maker_takes_an_adopt_and_a_confirm() {
+        let (primary, own, other) = (id(1), id(2), id(3));
+        for app in [adopt(own.clone()), rooted(own.clone())] {
+            assert!(accepts(&app, &primary, &own, &primary));
+            assert!(!accepts(&app, &other, &own, &primary));
+            assert!(!accepts(&app, &primary, &primary, &primary));
+        }
+        for app in [adopt(other.clone()), rooted(other.clone())] {
+            assert!(!accepts(&app, &primary, &own, &primary));
+        }
+    }
+
+    #[test]
+    fn a_left_from_the_own_leaf_is_skipped() {
+        let (primary, own, other) = (id(1), id(2), id(3));
+        assert!(accepts(&left(), &other, &own, &primary));
+        assert!(accepts(&left(), &primary, &own, &primary));
+        assert!(!accepts(&left(), &own, &own, &primary));
+    }
+
+    #[test]
+    fn the_new_events_round_trip() {
+        let events = [
+            (root_event(), "root"),
+            (adopt(id(2)), "adopt"),
+            (rooted(id(2)), "rooted"),
+            (left(), "left"),
+        ];
+        for (app, kind) in events {
+            let bytes = serde_json::to_vec(&app).unwrap();
+            let value: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["kind"], kind);
+            let back: SelfApp = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(serde_json::to_vec(&back).unwrap(), bytes);
+        }
     }
 
     #[test]

@@ -513,32 +513,34 @@ impl Chat {
             .map_or(1, |(_, count)| *count)
     }
 
-    /// Counts the device changes of a merged commit and adds a system
-    /// line for each. `seq` and `at` are those of the commit record.
+    /// Adds a system line for each device change of a merged commit.
     pub fn note_devices(
         &mut self,
         changes: &[DeviceChange],
         commit: (u64, u64),
         first: usize,
     ) {
-        let events = changes.iter().map(|change| {
-            let known = self.devices_of(&change.root);
-            let count = if change.added {
-                known + 1
-            } else {
-                known.saturating_sub(1).max(1)
-            };
-            self.device_counts.retain(|(root, _)| *root != change.root);
-            if count > 1 {
-                self.device_counts.push((change.root.clone(), count));
-            }
-            GroupEvent::Device {
+        let events = changes
+            .iter()
+            .map(|change| GroupEvent::Device {
                 root: change.root.clone(),
                 added: change.added,
-            }
-        });
-        let events: Vec<_> = events.collect();
+            })
+            .collect();
         self.add_events(events, commit, first);
+    }
+
+    /// Takes the leaf count of each person from the MLS tree. Call it
+    /// after each merge and each join.
+    pub fn refresh_devices(&mut self, conn: &Connection) -> Result<()> {
+        let gid = self.group.as_ref().ok_or_else(invalid)?;
+        let mut counts = std::collections::BTreeMap::new();
+        for root in chat_crypto::leaf_map(conn, gid)?.into_values() {
+            *counts.entry(root).or_insert(0usize) += 1;
+        }
+        self.device_counts =
+            counts.into_iter().filter(|(_, n)| *n > 1).collect();
+        Ok(())
     }
 
     /// Adds system lines for the commit at `seq`. `first` is the number

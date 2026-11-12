@@ -19,10 +19,12 @@ const SUITE: Ciphersuite =
 /// A text sealed just before a commit still opens after it.
 const MAX_PAST_EPOCHS: usize = 4;
 
-pub(crate) mod group;
+mod group;
 
 #[cfg(test)]
 pub(crate) use group::seal_to_member;
+#[cfg(test)]
+pub(crate) use group::tests as group_tests;
 pub(crate) use group::{
     commit, commit_proposals, join_group, leaf_map, leave,
     open_from_group, open_group, own_names, seal_to_leaf,

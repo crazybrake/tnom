@@ -645,6 +645,7 @@ fn receive(
         if own && chat_crypto::pending_commit(conn, &gid)? {
             chat_crypto::merge_pending(conn, &gid)?;
             chat.pending_commit = None;
+            chat.refresh_devices(conn)?;
         }
         return Ok(());
     }
@@ -665,6 +666,7 @@ fn receive(
         Ok((None, devices)) => {
             chat.pending_commit = None;
             chat.note_devices(&devices, (record.seq, record.stored_at), 0);
+            chat.refresh_devices(conn)?;
             return Ok(());
         }
         Err(error) => {

@@ -1,7 +1,7 @@
 //! Records of an own device and device lines, on a hand-made chat.
 
 use super::receive;
-use crate::chat_crypto::group::tests::{self as trio, Trio};
+use crate::chat_crypto::group_tests::{self as trio, Trio};
 use crate::chat_crypto::tests::{self as direct, Pair};
 use crate::client::state::*;
 use crate::client::{names, ConnectionInfo, Delivery};
@@ -232,4 +232,102 @@ fn device_lines_name_the_person() {
     let name = names::shown(&chat, &other);
     assert_eq!(line(&other, true), format!("{name} has a new device"));
     assert_eq!(line(&other, false), format!("{name} removed a device"));
+}
+
+#[test]
+fn an_own_commit_that_adds_a_device_counts_it() -> Result<()> {
+    let mut p = direct::pair()?;
+    let (_a2, package) =
+        direct::device_package(
+            Some(&p.a.transaction(|conn| {
+                Ok(direct::signer_of(conn, &p.a_key))
+            })?),
+            &p.gid,
+        )?;
+    let (commit, _welcome) = p.a.transaction(|conn| {
+        let signer = direct::signer_of(conn, &p.a_key);
+        crate::chat_crypto::change_devices(
+            conn,
+            &p.gid,
+            &signer,
+            &p.a_key,
+            &p.b_key,
+            &[package],
+            &[],
+        )
+    })?;
+    let mut chat = direct_chat(&p);
+    chat.own_records.push(3);
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit)?,
+        seq: Some(3),
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+    });
+    let mut st = state(chat);
+    feed(&mut p.a, &mut st, 3, vec![1])?;
+    let chat = &st.chats[0];
+    assert_eq!(chat.devices_of(&chat.own), 2);
+    Ok(())
+}
+
+#[test]
+fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
+    use crate::chat_crypto::{commit, key_package, Plan};
+    use crate::group::new_identity;
+    let mut t = trio::trio()?;
+    let (_b2, bc) = trio::device_of(&mut t.b, &t.gid)?;
+    t.a.vault.transaction(|conn| {
+        crate::chat_crypto::open_group(conn, &t.gid, &bc)
+    })?;
+    let home = tempfile::tempdir()?;
+    let mut d = Vault::create(&home.path().join("d"), b"synthetic pw 4")?;
+    let (package, d_id) = d.transaction(|conn| {
+        let (signer, credential, id) = new_identity(conn)?;
+        let none = openmls::prelude::Extensions::empty();
+        Ok((key_package(conn, &signer, credential, none)?, id))
+    })?;
+    let gid = t.gid.clone();
+    let a_id = t.a.id.clone();
+    let welcome = t.a.vault.transaction(|conn| {
+        let signer = crate::group::load_signer(conn, &a_id)?;
+        let mut next = crate::chat_crypto::state(conn, &gid)?;
+        next.roles.insert(d_id.clone(), crate::group::Role::Member);
+        next.invites[0].uses_left -= 1;
+        let plan = Plan {
+            adds: vec![package],
+            removes: Vec::new(),
+            remove_leaves: Vec::new(),
+            state: Some(next),
+            own_name: None,
+        };
+        let made = commit(conn, &gid, &signer, plan)?;
+        crate::chat_crypto::merge_pending(conn, &gid)?;
+        Ok(made.welcome.expect("welcome"))
+    })?;
+    let mut data = b"IMW2".to_vec();
+    data.extend_from_slice(&3u64.to_be_bytes());
+    data.extend_from_slice(&[0; 32]);
+    data.extend_from_slice(&welcome);
+    let mut chat = Chat::new(d_id, Stage::Ready)?;
+    let expected: Token = Fixed(gid.as_slice().try_into()?);
+    let joined = d.transaction(|conn| {
+        crate::client::group::join_from_welcome(
+            conn,
+            &mut chat,
+            &data,
+            Some(&expected),
+            &[],
+        )
+    })?;
+    assert!(joined);
+    assert_eq!(chat.devices_of(&t.b.id), 2);
+    assert_eq!(chat.devices_of(&t.c.id), 1);
+    Ok(())
 }

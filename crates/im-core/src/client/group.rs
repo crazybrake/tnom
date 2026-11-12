@@ -946,7 +946,7 @@ fn merged(
         state.outbox.retain(|item| item.chat != chat_id);
         return Ok(());
     }
-    chat.device_counts.retain(|(root, _)| group.roles.contains_key(root));
+    chat.refresh_devices(conn)?;
     if let Some(old) = &old {
         let events = group_events(old, &group, by_leave);
         let first = events.len();
@@ -1142,6 +1142,7 @@ pub(super) fn join_from_welcome(
     super::chain::start(chat, super::chain::ChainPoint { seq, hash });
     chat.chain_broken = !known;
     chat.group_state = Some(group);
+    chat.refresh_devices(conn)?;
     chat.name_members()?;
     chat.stage = Stage::Ready;
     // The key package, the secret, and the request are not needed now.

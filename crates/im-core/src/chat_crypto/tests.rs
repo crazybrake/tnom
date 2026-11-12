@@ -29,7 +29,10 @@ fn tokens() -> GroupState {
     GroupState::direct(Fixed([4; 32]), Fixed([5; 32]), Fixed([6; 32]))
 }
 
-fn signer_of(conn: &Connection, key: &Token) -> SignatureKeyPair {
+pub(crate) fn signer_of(
+    conn: &Connection,
+    key: &Token,
+) -> SignatureKeyPair {
     crate::group::load_signer(conn, &MemberId(key.clone())).unwrap()
 }
 
@@ -616,7 +619,7 @@ pub(crate) struct Device {
 
 /// A key package of a new device. Its link names the key of `signer`
 /// as the root; with no `signer`, the package has no link.
-fn device_package(
+pub(crate) fn device_package(
     signer: Option<&SignatureKeyPair>,
     gid: &[u8],
 ) -> Result<(Device, KeyPackage)> {

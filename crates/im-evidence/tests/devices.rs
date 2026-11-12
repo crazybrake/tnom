@@ -9,6 +9,7 @@ use im_core::client::{
 use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
 use im_core::group::{InviteKind, MemberId, Role};
 use im_core::mailbox::ServiceError;
+use im_core::vault::Vault;
 use im_wire::{Blob, Code, Operation};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -774,5 +775,89 @@ fn a_waiting_device_with_a_chat_does_not_join() -> Result<()> {
     assert_eq!(snapshot.devices.len(), 0);
     assert_eq!(snapshot.chats.len(), 1);
     assert_eq!(snapshot.chats[0].id, chat);
+    Ok(())
+}
+
+/// A profile with no enrollment, made from a link code.
+fn from_link(
+    fixture: &Fixture,
+    name: &str,
+    code: &str,
+) -> Result<(Client, String)> {
+    let vault = Vault::create(&fixture.root.path().join(name), PASSWORD)?;
+    Client::initialize_from_link(vault, fixture.mailbox(), code, "Phone")
+}
+
+#[test]
+fn a_device_links_without_an_enrollment() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_chat, b_chat) = fixture.pair()?;
+    alice.set_link_pause(Duration::ZERO);
+    let code = alice.link_device(PASSWORD)?;
+    assert_eq!(
+        Client::link_connection(&code)?.endpoint,
+        fixture.connection().endpoint
+    );
+    let (mut phone, sas) = from_link(&fixture, "a2", &code)?;
+    assert_eq!(phone.snapshot()?.link_sas.as_deref(), Some(&*sas));
+    // Before the reply, no action that makes a log can run.
+    let error = phone.create_contact().unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::NotLinked));
+    let error = phone.create_group("Club").unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::NotLinked));
+    alice.sync()?;
+    assert_eq!(request_of(&alice), Some(("Phone".to_owned(), sas)));
+    alice.confirm_link(true)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let chats = phone.snapshot()?.chats;
+    assert_eq!(chats.len(), 1);
+    let p_chat = chats[0].id.clone();
+    // The enrollment of the reply makes new logs work.
+    phone.create_contact()?;
+    phone.create_group("Club")?;
+    phone.send(p_chat.clone(), "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let got = ("from the phone".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&got));
+    let sent = ("from the phone".to_owned(), true);
+    assert!(texts(&alice, &a_chat)?.contains(&sent));
+    Ok(())
+}
+
+#[test]
+fn a_device_with_no_reply_stays_unlinked_and_can_retry() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let code = first.link_device(PASSWORD)?;
+    let (mut phone, _) = from_link(&fixture, "d2", &code)?;
+    advance_server_clock(LINK_LIFETIME + 25 * 60 * 60);
+    Client::advance_clock(LINK_LIFETIME + 25 * 60 * 60);
+    phone.sync()?;
+    let snapshot = phone.snapshot()?;
+    assert!(snapshot.link_sas.is_none());
+    let error = phone.create_contact().unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::NotLinked));
+    // A new code works on the same profile.
+    let code = first.link_device(PASSWORD)?;
+    let sas = phone.join_device(&code, "Phone")?;
+    first.sync()?;
+    assert_eq!(request_of(&first), Some(("Phone".to_owned(), sas)));
+    first.confirm_link(true)?;
+    sync_all(&mut [&mut first, &mut phone])?;
+    phone.create_contact()?;
+    Ok(())
+}
+
+#[test]
+fn an_old_link_code_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let vault = Vault::create(&fixture.root.path().join("x"), PASSWORD)?;
+    let result = Client::initialize_from_link(
+        vault,
+        fixture.mailbox(),
+        "im:SU1MTkswMDIA",
+        "Phone",
+    );
+    assert!(result.is_err());
     Ok(())
 }

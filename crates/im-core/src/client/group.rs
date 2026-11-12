@@ -208,7 +208,7 @@ impl Client {
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
         let (log, manage) =
-            create_log(self.mailbox.as_mut(), &state.enrollment)?;
+            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let (signer, credential, own) = new_identity(conn)?;
@@ -278,7 +278,7 @@ impl Client {
             Fixed(chat.group.as_deref().ok_or_else(invalid)?.try_into()?);
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: state.enrollment.clone(),
+                enrollment: state.enrollment()?.clone(),
                 log: log.log.clone(),
                 manage,
             })?
@@ -1629,7 +1629,7 @@ mod tests {
                         endpoint: String::new(),
                         pin: Fixed([0; 32]),
                     },
-                    enrollment: Fixed([0; 32]),
+                    enrollment: Some(Fixed([0; 32])),
                     chats: vec![chat],
                     outbox: Vec::new(),
                     last_chat: None,

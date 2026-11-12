@@ -381,7 +381,7 @@ impl Client {
         vault.transaction(|conn| {
             State {
                 connection,
-                enrollment,
+                enrollment: Some(enrollment),
                 chats: Vec::new(),
                 outbox: Vec::new(),
                 last_chat: None,
@@ -425,7 +425,7 @@ impl Client {
         );
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            state.enrollment = enrollment.clone();
+            state.enrollment = Some(enrollment.clone());
             state.save(conn)
         })
     }
@@ -445,10 +445,10 @@ impl Client {
             ClientProblem(Problem::ProfileFull)
         );
         let (log, manage) =
-            create_log(self.mailbox.as_mut(), &state.enrollment)?;
+            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: state.enrollment.clone(),
+                enrollment: state.enrollment()?.clone(),
                 log: log.log.clone(),
                 manage: manage.clone(),
             })?
@@ -546,7 +546,7 @@ impl Client {
             Ok((own, package))
         })?;
         let (reply, _) =
-            create_log(self.mailbox.as_mut(), &state.enrollment)?;
+            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
         let request = seal_request(
             &code.secret,
             &JoinRequest { key_package: package, reply: reply.clone() },

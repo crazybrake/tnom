@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 pub const LINK_LIFETIME: u64 = 10 * 60;
 const PREFIX: &str = "im:";
-const MAGIC: &[u8; 8] = b"IMLNK001";
+const MAGIC: &[u8; 8] = b"IMLNK002";
 const MAX_ENDPOINT: usize = 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
@@ -34,6 +34,9 @@ pub struct LinkCode {
     pub expires_at: u64,
     /// The self group leaf of D1; the SAS and the welcome check use it.
     pub primary: MemberId,
+    /// The reply log that D1 made for D2, and its read token.
+    pub reply_log: LogId,
+    pub reply_read: Token,
 }
 
 fn invalid() -> anyhow::Error {
@@ -54,9 +57,11 @@ impl std::error::Error for ExpiredLink {}
 
 /// True if the text starts like a link code. No expiry, no decode.
 pub fn is_link_code(text: &str) -> bool {
-    // 8 characters hold exactly the first 6 bytes of the magic.
-    let head = URL_SAFE_NO_PAD.encode(&MAGIC[..6]);
-    text.strip_prefix(PREFIX).is_some_and(|body| body.starts_with(&head))
+    // 12 characters hold exactly 9 bytes: the whole magic and 1 more.
+    text.strip_prefix(PREFIX)
+        .and_then(|body| body.get(..12))
+        .and_then(|head| URL_SAFE_NO_PAD.decode(head).ok())
+        .is_some_and(|head| head.starts_with(MAGIC))
 }
 
 impl LinkCode {
@@ -74,6 +79,8 @@ impl LinkCode {
         bytes.extend_from_slice(&self.write.0);
         bytes.extend_from_slice(&*self.secret);
         bytes.extend_from_slice(&self.primary.0 .0);
+        bytes.extend_from_slice(&self.reply_log.0);
+        bytes.extend_from_slice(&self.reply_read.0);
         bytes.extend_from_slice(
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
@@ -108,6 +115,8 @@ impl LinkCode {
         let write = Fixed(take(32)?.try_into()?);
         let secret = Zeroizing::new(take(32)?.try_into()?);
         let primary = MemberId(Fixed(take(32)?.try_into()?));
+        let reply_log = Fixed(take(32)?.try_into()?);
+        let reply_read = Fixed(take(32)?.try_into()?);
         let length = u16::from_be_bytes(take(2)?.try_into()?) as usize;
         ensure!((1..=MAX_ENDPOINT).contains(&length), "invalid link code");
         let endpoint = std::str::from_utf8(take(length)?)
@@ -127,19 +136,20 @@ impl LinkCode {
             secret,
             expires_at,
             primary,
+            reply_log,
+            reply_read,
         })
     }
 }
 
-/// What D2 posts to the join box: its self group key package, its
-/// name, and where D1 answers.
+/// What D2 posts to the join box: its self group key package and its
+/// name. D1 answers in the reply log of the code.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkRequest {
     /// The self group key package of D2.
     pub key_package: Vec<u8>,
     pub name: String,
-    pub reply: LogRef,
 }
 
 fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
@@ -191,10 +201,12 @@ pub fn open_link_request(
     Ok(request)
 }
 
-/// What D1 puts in the reply log of D2: the self log and the welcome.
-/// Only a holder of the code can read the log tokens.
+/// What D1 puts in the reply log of D2: the self log, the enrollment
+/// secret of D1, and the welcome. Only a holder of the code can read
+/// the tokens.
 pub struct LinkReply {
     pub log: LogRef,
+    pub enrollment: Token,
     pub welcome: Vec<u8>,
 }
 
@@ -203,10 +215,11 @@ pub fn seal_link_reply(
     reply: &LinkReply,
 ) -> Result<Vec<u8>> {
     let mut plaintext =
-        Zeroizing::new(Vec::with_capacity(96 + reply.welcome.len()));
+        Zeroizing::new(Vec::with_capacity(128 + reply.welcome.len()));
     plaintext.extend_from_slice(&reply.log.log.0);
     plaintext.extend_from_slice(&reply.log.read.0);
     plaintext.extend_from_slice(&reply.log.write.0);
+    plaintext.extend_from_slice(&reply.enrollment.0);
     plaintext.extend_from_slice(&reply.welcome);
     let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
     let ciphertext = labeled_cipher(REPLY_LABEL, secret)
@@ -228,7 +241,7 @@ pub fn open_link_reply(
             .decrypt(XNonce::from_slice(nonce), ciphertext)
             .map_err(|_| anyhow!("invalid link reply"))?,
     );
-    ensure!(plaintext.len() > 96, "invalid link reply");
+    ensure!(plaintext.len() > 128, "invalid link reply");
     let fixed = |at: usize| -> Result<Fixed<32>> {
         Ok(Fixed(plaintext[at..at + 32].try_into()?))
     };
@@ -238,7 +251,8 @@ pub fn open_link_reply(
             read: fixed(32)?,
             write: fixed(64)?,
         },
-        welcome: plaintext[96..].to_vec(),
+        enrollment: fixed(96)?,
+        welcome: plaintext[128..].to_vec(),
     })
 }
 
@@ -274,19 +288,13 @@ mod tests {
             secret: Zeroizing::new([4; 32]),
             expires_at: 1_000 + LINK_LIFETIME,
             primary: MemberId(Fixed([5; 32])),
+            reply_log: Fixed([6; 32]),
+            reply_read: Fixed([7; 32]),
         }
     }
 
     fn request(name: &str) -> LinkRequest {
-        LinkRequest {
-            key_package: vec![9; 40],
-            name: name.into(),
-            reply: LogRef {
-                log: Fixed([6; 32]),
-                read: Fixed([7; 32]),
-                write: Fixed([8; 32]),
-            },
-        }
+        LinkRequest { key_package: vec![9; 40], name: name.into() }
     }
 
     #[test]
@@ -301,6 +309,8 @@ mod tests {
         assert_eq!(*back.secret, [4; 32]);
         assert_eq!(back.expires_at, 1_000 + LINK_LIFETIME);
         assert_eq!(back.primary, MemberId(Fixed([5; 32])));
+        assert_eq!(back.reply_log, Fixed([6; 32]));
+        assert_eq!(back.reply_read, Fixed([7; 32]));
         assert!(!is_link_code("im:abc"));
         assert!(!is_link_code("hello"));
     }
@@ -308,7 +318,7 @@ mod tests {
     #[test]
     fn a_link_code_has_one_text() {
         let mut one = code();
-        one.endpoint = "127.0.0.1:700".into(); // 191 bytes: spare bits
+        one.endpoint = "127.0.0.1:70".into(); // 254 bytes: spare bits
         let text = one.encode().unwrap();
         // The last character carries unused bits: change them.
         let mut other = text.to_string();
@@ -338,20 +348,25 @@ mod tests {
         let back = open_link_request(&[4; 32], &sealed).unwrap();
         assert_eq!(back.name, "Phone");
         assert_eq!(back.key_package, vec![9; 40]);
-        assert_eq!(back.reply.log, Fixed([6; 32]));
         assert!(open_link_request(&[5; 32], &sealed).is_err());
     }
 
     #[test]
     fn a_link_reply_opens_only_with_its_secret() {
         let reply = LinkReply {
-            log: request("Phone").reply,
+            log: LogRef {
+                log: Fixed([6; 32]),
+                read: Fixed([7; 32]),
+                write: Fixed([8; 32]),
+            },
+            enrollment: Fixed([9; 32]),
             welcome: vec![3; 50],
         };
         let sealed = seal_link_reply(&[4; 32], &reply).unwrap();
         let back = open_link_reply(&[4; 32], &sealed).unwrap();
         assert_eq!(back.log.read, Fixed([7; 32]));
         assert_eq!(back.log.write, Fixed([8; 32]));
+        assert_eq!(back.enrollment, Fixed([9; 32]));
         assert_eq!(back.welcome, vec![3; 50]);
         assert!(open_link_reply(&[5; 32], &sealed).is_err());
         // A request key does not open a reply.
@@ -393,6 +408,22 @@ mod tests {
         assert_ne!(base, sas(&[5; 32], &a, &b));
         assert_ne!(base, sas(&[4; 32], &c, &b));
         assert_ne!(base, sas(&[4; 32], &a, &c));
+    }
+
+    #[test]
+    fn an_old_link_code_is_invalid() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(b"IMLNK001");
+        bytes.extend_from_slice(&(1_000 + LINK_LIFETIME).to_be_bytes());
+        bytes.extend_from_slice(&[7; 32 * 5]);
+        bytes.extend_from_slice(&5u16.to_be_bytes());
+        bytes.extend_from_slice(b"a:700");
+        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        assert!(!is_link_code(&text));
+        let error = LinkCode::decode(&text, 1_000).err().unwrap();
+        assert_eq!(error.to_string(), "invalid link code");
+        let error = ContactCode::read(&text).err().unwrap();
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
     }
 
     #[test]

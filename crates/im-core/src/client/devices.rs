@@ -5,7 +5,7 @@
 use super::join::WELCOME_WAIT;
 use super::state::*;
 use super::sync::{member, valid_package};
-use super::{create_log, transfer, Client};
+use super::{create_log, state, transfer, Client, ConnectionInfo};
 use crate::{
     chat_crypto::{
         self,
@@ -21,8 +21,8 @@ use crate::{
         },
         load_signer, new_identity, DeviceEntry, SelfState,
     },
-    mailbox::ServiceError,
-    vault::WrongPassword,
+    mailbox::{Mailbox, ServiceError},
+    vault::{Vault, WrongPassword},
 };
 use anyhow::{anyhow, ensure, Result};
 use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
@@ -43,6 +43,8 @@ pub enum DeviceProblem {
     Expired,
     OtherService,
     Busy,
+    /// This device has no enrollment secret: it waits for a link.
+    NotLinked,
 }
 
 impl DeviceProblem {
@@ -60,6 +62,9 @@ impl DeviceProblem {
                  both devices must use the same values"
             }
             Self::Busy => "A device link is in progress; try again later",
+            Self::NotLinked => {
+                "This device is not linked. Use a new link code."
+            }
         }
     }
 }
@@ -91,6 +96,17 @@ pub struct LinkView {
     pub expires_at: u64,
 }
 
+/// Reads a link code with the client clock. An old code is typed.
+fn decode_link(text: &str) -> Result<LinkCode> {
+    LinkCode::decode(text.trim(), now()?).map_err(|error| {
+        if error.is::<ExpiredLink>() {
+            DeviceProblem::Expired.into()
+        } else {
+            error
+        }
+    })
+}
+
 fn no_request() -> anyhow::Error {
     anyhow!("no link request")
 }
@@ -108,6 +124,8 @@ fn link_code(
         secret: Zeroizing::new(offer.secret.0),
         expires_at: offer.expires_at,
         primary: own.leaf.clone(),
+        reply_log: offer.reply.log.clone(),
+        reply_read: offer.reply.read.clone(),
     }
 }
 
@@ -211,19 +229,25 @@ impl Client {
         let manage = own.manage.clone().ok_or_else(invalid)?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: state.enrollment.clone(),
+                enrollment: state.enrollment()?.clone(),
                 log: log.log.clone(),
                 manage,
             })?
         else {
             return Err(anyhow!("unexpected service response"));
         };
+        // The new device has no enrollment: this device makes the
+        // reply log, and the code holds its read token.
+        let (reply, reply_manage) =
+            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
         let offer = LinkOffer {
             join_box,
             write,
             secret: token()?,
             expires_at: now()? + LINK_LIFETIME,
             after: 0,
+            reply,
+            reply_manage,
             request: None,
         };
         let text = link_code(&state, &own, &offer).encode()?;
@@ -241,7 +265,7 @@ impl Client {
     fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
         let (log, manage) =
-            create_log(self.mailbox.as_mut(), &state.enrollment)?;
+            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(state.own.is_none(), DeviceProblem::Busy);
@@ -308,19 +332,63 @@ impl Client {
     ) -> Result<String> {
         let state = self.state()?;
         ensure!(may_join(&state), DeviceProblem::NotEmpty);
-        let code =
-            LinkCode::decode(text.trim(), now()?).map_err(|error| {
-                if error.is::<ExpiredLink>() {
-                    DeviceProblem::Expired.into()
-                } else {
-                    error
-                }
-            })?;
+        let code = decode_link(text)?;
         ensure!(
             code.endpoint == state.connection.endpoint
                 && code.pin == state.connection.pin,
             DeviceProblem::OtherService
         );
+        self.post_link_request(&code, name)
+    }
+
+    /// The service of a link code, for the mailbox of a profile that
+    /// starts from this code.
+    pub fn link_connection(text: &str) -> Result<ConnectionInfo> {
+        let code = decode_link(text)?;
+        Ok(ConnectionInfo { endpoint: code.endpoint, pin: code.pin })
+    }
+
+    /// Starts a new profile from a link code of the first device. The
+    /// profile has no enrollment secret until the reply brings one.
+    /// The mailbox must be for `link_connection(text)`.
+    pub fn initialize_from_link(
+        mut vault: Vault,
+        mailbox: Box<dyn Mailbox>,
+        text: &str,
+        name: &str,
+    ) -> Result<(Self, String)> {
+        let code = decode_link(text)?;
+        ensure!(
+            !vault.transaction(state::has_foreign_records)?,
+            "profile could not open"
+        );
+        vault.transaction(|conn| {
+            State {
+                connection: ConnectionInfo {
+                    endpoint: code.endpoint.clone(),
+                    pin: code.pin.clone(),
+                },
+                enrollment: None,
+                chats: Vec::new(),
+                outbox: Vec::new(),
+                last_chat: None,
+                own: None,
+            }
+            .save(conn)
+        })?;
+        let mut client = Self::open(vault, mailbox)?;
+        let shown = client.post_link_request(&code, name)?;
+        Ok((client, shown))
+    }
+
+    /// The part of a join that both entries share: a self identity,
+    /// the sealed request in the join box, and the waiting state.
+    fn post_link_request(
+        &mut self,
+        code: &LinkCode,
+        name: &str,
+    ) -> Result<String> {
+        let state = self.state()?;
         ensure!(
             waiting_box(&state) != Some(&code.join_box),
             DeviceProblem::Busy
@@ -334,15 +402,9 @@ impl Client {
                     .tls_serialize_detached()?;
             Ok((leaf, package))
         })?;
-        let (reply, _) =
-            create_log(self.mailbox.as_mut(), &state.enrollment)?;
         let request = seal_link_request(
             &code.secret,
-            &LinkRequest {
-                key_package: package,
-                name: name.to_owned(),
-                reply: reply.clone(),
-            },
+            &LinkRequest { key_package: package, name: name.to_owned() },
         )?;
         let posted = self.mailbox.request(Operation::PostJoin {
             join_box: code.join_box.clone(),
@@ -376,7 +438,8 @@ impl Client {
                 devices: None,
                 offer: None,
                 joining: Some(LinkJoin {
-                    reply: reply.clone(),
+                    reply_log: code.reply_log.clone(),
+                    reply_read: code.reply_read.clone(),
                     primary: code.primary.clone(),
                     sas: shown.clone(),
                     secret: Fixed(*code.secret),
@@ -398,6 +461,7 @@ impl Client {
     pub fn confirm_link(&mut self, accept: bool) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
+            let enrollment = state.enrollment.clone();
             let own = state.own.as_mut().ok_or_else(no_request)?;
             let offer = own.offer.clone().ok_or_else(no_request)?;
             let waiting = offer.request.clone().ok_or_else(no_request)?;
@@ -423,14 +487,19 @@ impl Client {
             )?;
             let reply = seal_link_reply(
                 &offer.secret.0,
-                &LinkReply { log, welcome },
+                &LinkReply {
+                    log,
+                    enrollment: enrollment
+                        .ok_or(DeviceProblem::NotLinked)?,
+                    welcome,
+                },
             )?;
             own.offer = None;
             own.pending = Some(PendingCommit {
                 commit: Blob::new(commit)?,
                 seq: None,
                 welcome: Some(Blob::new(reply)?),
-                replies: vec![waiting.reply],
+                replies: vec![offer.reply],
                 access: Vec::new(),
                 close: Vec::new(),
                 user: true,
@@ -466,8 +535,8 @@ impl Client {
         };
         let Reply::Records { records, .. } =
             self.mailbox.request(Operation::Fetch {
-                log: joining.reply.log.clone(),
-                read: joining.reply.read.clone(),
+                log: joining.reply_log.clone(),
+                read: joining.reply_read.clone(),
                 after: 0,
                 limit: MAX_FETCH,
             })?
@@ -505,6 +574,7 @@ impl Client {
                 own.log = Some(reply.log);
                 own.cursor = 0;
                 own.joining = None;
+                state.enrollment.get_or_insert(reply.enrollment);
                 return state.save(conn);
             }
             // The primary can answer until the code expires. After one
@@ -587,7 +657,6 @@ impl Client {
                     offer.request = Some(LinkWaiting {
                         package: Blob::new(request.key_package)?,
                         name: request.name,
-                        reply: request.reply,
                         sas: sas(&offer.secret.0, &primary, &leaf),
                         leaf,
                     });

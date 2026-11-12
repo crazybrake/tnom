@@ -1,4 +1,4 @@
-use crate::worker::SetupInput;
+use crate::worker::Start;
 use im_core::client::ChatId;
 use im_core::group::{MemberId, Role};
 use im_core::server_code::ServerCode;
@@ -34,9 +34,9 @@ pub enum Action {
     MarkRead,
     Unlock {
         password: Zeroizing<String>,
-        setup: Option<SetupInput>,
+        setup: Option<Start>,
     },
-    Setup(SetupInput),
+    Setup(Start),
     CreateGroup(String),
     Invite,
     /// A reusable link; each join through it waits for approval.

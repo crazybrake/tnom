@@ -111,7 +111,7 @@ impl Client {
         }
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
             let (reply, _) =
-                create_log(self.mailbox.as_mut(), &state.enrollment)?;
+                create_log(self.mailbox.as_mut(), state.enrollment()?)?;
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let index = state.chat_index(id)?;

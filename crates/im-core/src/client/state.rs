@@ -30,7 +30,10 @@ const MAX_STATE: usize = 16 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
     pub connection: ConnectionInfo,
-    pub enrollment: Token,
+    /// None for a device that waits for a link: it gets the secret
+    /// in the sealed reply of the first device.
+    #[serde(default)]
+    pub enrollment: Option<Token>,
     pub chats: Vec<Chat>,
     pub outbox: Vec<Outgoing>,
     /// The chat of the main window at the last close. It stays in the
@@ -79,6 +82,9 @@ pub(super) struct LinkOffer {
     pub secret: Token,
     pub expires_at: u64,
     pub after: u64,
+    /// The reply log that this offer made for the new device.
+    pub reply: LogRef,
+    pub reply_manage: Token,
     pub request: Option<LinkWaiting>,
 }
 
@@ -88,7 +94,6 @@ pub(super) struct LinkOffer {
 pub(super) struct LinkWaiting {
     pub package: Blob,
     pub name: String,
-    pub reply: LogRef,
     pub leaf: MemberId,
     pub sas: String,
 }
@@ -98,7 +103,9 @@ pub(super) struct LinkWaiting {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LinkJoin {
-    pub reply: LogRef,
+    /// The reply log of the code and its read token.
+    pub reply_log: LogId,
+    pub reply_read: Token,
     pub primary: MemberId,
     pub sas: String,
     /// Opens the reply; it holds the self log tokens.
@@ -621,6 +628,14 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
 }
 
 impl State {
+    /// The enrollment secret, or a typed error for a device that
+    /// has no link yet.
+    pub fn enrollment(&self) -> Result<&Token> {
+        self.enrollment
+            .as_ref()
+            .ok_or_else(|| super::DeviceProblem::NotLinked.into())
+    }
+
     pub fn load(conn: &Connection) -> Result<Self> {
         record_get(conn, STATE)?
             .ok_or_else(|| anyhow!("stored client missing"))

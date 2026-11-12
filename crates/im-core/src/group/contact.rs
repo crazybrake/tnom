@@ -22,7 +22,7 @@ const MAGIC: &[u8; 8] = b"IMINV003";
 /// A group code with the sealed group ID and invitation kind.
 const GROUP_MAGIC: &[u8; 8] = b"IMINV004";
 /// A device link code: not a contact code.
-const LINK_MAGIC: &[u8; 8] = b"IMLNK001";
+const LINK_MAGICS: [&[u8; 8]; 2] = [b"IMLNK001", b"IMLNK002"];
 const MAX_ENDPOINT: usize = 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
@@ -155,7 +155,7 @@ impl ContactCode {
             Ok(head)
         };
         let magic = take(8)?;
-        if magic == LINK_MAGIC {
+        if LINK_MAGICS.iter().any(|link| *link == magic) {
             return Err(UnsupportedCode.into());
         }
         let current = magic == GROUP_MAGIC;

@@ -138,7 +138,7 @@ fn first_session(server: &Server) -> Result<Session> {
     let mut session = Session::new(server.profile(), false)?;
     session.perform(Action::Unlock {
         password: password(),
-        setup: Some(server.setup()),
+        setup: Some(server.setup().into()),
     });
     assert!(wait(&mut session, |s| matches!(s.state.phase, Phase::Open)));
     session.perform(Action::Contact);

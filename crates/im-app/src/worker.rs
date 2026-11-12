@@ -19,18 +19,66 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[derive(Clone)]
 pub struct SetupInput {
     pub connection: ConnectionInfo,
     pub enrollment: Token,
+}
+
+/// A link code and the name of this device. The code holds a secret.
+#[derive(Clone)]
+pub struct LinkInput {
+    pub code: Zeroizing<String>,
+    pub name: String,
+}
+
+/// How a new profile gets its service: a server code with the
+/// enrollment secret, or a link code of the first device.
+#[derive(Clone)]
+pub enum Start {
+    Server(SetupInput),
+    Link(LinkInput),
+}
+
+impl From<SetupInput> for Start {
+    fn from(setup: SetupInput) -> Self {
+        Self::Server(setup)
+    }
+}
+
+impl Start {
+    /// Makes the client of a new profile.
+    fn begin(self, vault: Vault) -> Result<Client> {
+        match self {
+            Self::Server(setup) => {
+                let mailbox =
+                    Box::new(LazyMailbox::new(setup.connection.clone()));
+                Client::initialize(
+                    vault,
+                    mailbox,
+                    setup.connection,
+                    setup.enrollment,
+                )
+            }
+            Self::Link(link) => {
+                let connection = Client::link_connection(&link.code)?;
+                let mailbox = Box::new(LazyMailbox::new(connection));
+                Client::initialize_from_link(
+                    vault, mailbox, &link.code, &link.name,
+                )
+                .map(|(client, _)| client)
+            }
+        }
+    }
 }
 
 pub enum Command {
     Unlock {
         path: PathBuf,
         password: Zeroizing<String>,
-        setup: Option<SetupInput>,
+        setup: Option<Start>,
     },
-    Setup(SetupInput),
+    Setup(Start),
     CreateContact,
     Import(Zeroizing<String>),
     Send(ChatId, Zeroizing<String>),
@@ -199,7 +247,7 @@ pub fn spawn() -> Result<(SyncSender<Command>, Receiver<Event>)> {
 fn unlock(
     path: PathBuf,
     password: Zeroizing<String>,
-    setup: Option<SetupInput>,
+    setup: Option<Start>,
 ) -> Result<Unlocked> {
     let vault = if path.try_exists()? {
         Vault::open(&path, password.as_bytes())?
@@ -208,17 +256,7 @@ fn unlock(
     };
     drop(password);
     match setup {
-        Some(setup) => {
-            let mailbox =
-                Box::new(LazyMailbox::new(setup.connection.clone()));
-            Client::initialize(
-                vault,
-                mailbox,
-                setup.connection,
-                setup.enrollment,
-            )
-            .map(Unlocked::Client)
-        }
+        Some(start) => start.begin(vault).map(Unlocked::Client),
         None => {
             let Some(connection) = Client::connection(&vault)? else {
                 return Ok(Unlocked::NeedsSetup(vault));
@@ -373,6 +411,7 @@ fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
         DeviceProblem::Expired => "This code expired",
         DeviceProblem::OtherService => "This code is for another server",
         DeviceProblem::Busy => DeviceProblem::Busy.description(),
+        DeviceProblem::NotLinked => DeviceProblem::NotLinked.description(),
     })
 }
 
@@ -461,15 +500,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             }
             Ok(Command::Setup(setup)) if client.is_none() => {
                 if let Some(vault) = pending_vault.take() {
-                    let mailbox = Box::new(LazyMailbox::new(
-                        setup.connection.clone(),
-                    ));
-                    let initialized = Client::initialize(
-                        vault,
-                        mailbox,
-                        setup.connection,
-                        setup.enrollment,
-                    );
+                    let initialized = setup.begin(vault);
                     match initialized {
                         Ok(opened) => match opened.snapshot() {
                             Ok(snapshot) => {

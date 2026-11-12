@@ -16,7 +16,7 @@ fn state(chat: Chat) -> State {
             endpoint: "test".into(),
             pin: Fixed([0; 32]),
         },
-        enrollment: Fixed([0; 32]),
+        enrollment: Some(Fixed([0; 32])),
         chats: vec![chat],
         outbox: Vec::new(),
         last_chat: None,

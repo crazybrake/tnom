@@ -478,6 +478,10 @@ pub(super) struct Chat {
     /// device changes of the commits that this device merged.
     #[serde(default)]
     pub device_counts: Vec<(MemberId, usize)>,
+    /// The self leaf of the own device that made this chat. It is set
+    /// on the primary only.
+    #[serde(default)]
+    pub maker: Option<MemberId>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -785,6 +789,7 @@ impl Chat {
             caps_sent: false,
             peer_caps: BTreeSet::new(),
             device_counts: Vec::new(),
+            maker: None,
         })
     }
 

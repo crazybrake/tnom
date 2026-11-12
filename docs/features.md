@@ -173,6 +173,9 @@ commit as a feature change. the state is of 2026-11-09.
   `client/sync.rs`). `Snapshot.transfers` shows the waiting chats.
   a final refusal of the add ends the transfer (`drop_refused_add` in
   `client/group.rs`); a closed chat ends its transfers (`advance`).
+- new chats after a link (stage 3a): `advance_transfers` calls `start`
+  for each other device at each sync; `Chat::maker` is skipped.
+  tests: `im-evidence/tests/devices_sync.rs`.
   tests: `im-evidence/tests/devices.rs`.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,

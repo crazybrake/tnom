@@ -208,17 +208,32 @@ fn pause(min: u64, max: Duration) -> Result<u64> {
     Ok(min + random % (max - min + 1))
 }
 
+/// The self leaves of the other devices, on the primary only.
+fn other_devices(own: &OwnDevices) -> Vec<MemberId> {
+    let list = own.devices.as_ref().filter(|d| d.primary == own.leaf);
+    list.map_or_else(Vec::new, |list| {
+        list.devices
+            .iter()
+            .map(|d| d.leaf.clone())
+            .filter(|leaf| *leaf != own.leaf)
+            .collect()
+    })
+}
+
 /// The primary starts a transfer of each chat for each new device.
 pub(super) fn start(state: &mut State, devices: &[MemberId]) {
-    let gids: Vec<Vec<u8>> = state
+    let chats: Vec<(Vec<u8>, Option<MemberId>)> = state
         .chats
         .iter()
         .filter(|chat| transferable(chat))
-        .filter_map(|chat| chat.group.clone())
+        .filter_map(|chat| Some((chat.group.clone()?, chat.maker.clone())))
         .collect();
     let Some(own) = state.own.as_mut() else { return };
     for device in devices {
-        for gid in &gids {
+        for (gid, maker) in &chats {
+            if maker.as_ref() == Some(device) {
+                continue;
+            }
             let known = own
                 .transfer
                 .iter()
@@ -819,15 +834,17 @@ enum Sealed {
 impl Client {
     /// The transfer part of sync on the primary.
     pub(super) fn advance_transfers(&mut self) -> Result<()> {
-        let open = self.state()?.own.is_some_and(|own| {
-            own.transfer.iter().any(|t| t.step != Step::Done)
-        });
-        if !open {
+        let state = self.state()?;
+        let Some(own) = &state.own else { return Ok(()) };
+        let others = other_devices(own);
+        let open = own.transfer.iter().any(|t| t.step != Step::Done);
+        if !open && others.is_empty() {
             return Ok(());
         }
         let (min, max) = (self.link_pause_min, self.link_pause);
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
+            start(&mut state, &others);
             advance(conn, &mut state, min, max)?;
             state.save(conn)
         })

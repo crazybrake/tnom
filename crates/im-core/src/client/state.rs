@@ -57,10 +57,10 @@ pub(super) struct OwnDevices {
     pub cursor: u64,
     pub devices: Option<crate::group::SelfState>,
     /// The primary: a link code that is open.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "current_or_none")]
     pub offer: Option<LinkOffer>,
     /// A new device: the link that waits for a welcome.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "current_or_none")]
     pub joining: Option<LinkJoin>,
     pub pending: Option<PendingCommit>,
     /// The primary: the chats that new devices join.
@@ -88,6 +88,17 @@ pub(super) struct LinkOffer {
     pub reply: LogRef,
     pub reply_manage: Token,
     pub request: Option<LinkWaiting>,
+}
+
+/// An offer or a join of an older build has other fields. It is
+/// dropped at load, like an expired one: a new code replaces it.
+fn current_or_none<'de, D, T>(de: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Option::<serde_json::Value>::deserialize(de)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// A link request that waits for the person to compare the SAS.
@@ -937,5 +948,101 @@ mod tests {
         let entry: History = serde_json::from_str(old).unwrap();
         assert!(entry.event.is_none());
         assert_eq!(entry.text, "hi");
+    }
+    fn tok(byte: u8) -> serde_json::Value {
+        serde_json::to_value(Fixed([byte; 32])).unwrap()
+    }
+
+    fn own_value() -> serde_json::Value {
+        let own = OwnDevices {
+            gid: Some(vec![1; 16]),
+            leaf: MemberId(Fixed([2; 32])),
+            log: None,
+            manage: None,
+            cursor: 3,
+            devices: None,
+            offer: None,
+            joining: None,
+            pending: None,
+            transfer: Vec::new(),
+            arrivals: Vec::new(),
+            outbox: Vec::new(),
+        };
+        serde_json::to_value(own).unwrap()
+    }
+
+    fn old_log() -> serde_json::Value {
+        serde_json::json!({"log": tok(5), "read": tok(6), "write": tok(7)})
+    }
+
+    fn old_offer(request: bool) -> serde_json::Value {
+        let waiting = serde_json::json!({
+            "package": serde_json::to_value(Blob::new(vec![1; 9]).unwrap())
+                .unwrap(),
+            "name": "Phone",
+            "reply": old_log(),
+            "leaf": tok(8),
+            "sas": "123 456",
+        });
+        serde_json::json!({
+            "join_box": tok(1), "write": tok(2), "secret": tok(3),
+            "expires_at": 99, "after": 0,
+            "request": if request { waiting } else { serde_json::Value::Null },
+        })
+    }
+
+    #[test]
+    fn an_old_offer_is_dropped_at_load() {
+        for request in [false, true] {
+            let mut value = own_value();
+            value["offer"] = old_offer(request);
+            let own: OwnDevices = serde_json::from_value(value).unwrap();
+            assert!(own.offer.is_none());
+            assert_eq!(own.cursor, 3);
+            assert!(own.gid.is_some());
+        }
+    }
+
+    #[test]
+    fn an_old_join_is_dropped_at_load() {
+        let mut value = own_value();
+        value["gid"] = serde_json::Value::Null;
+        value["joining"] = serde_json::json!({
+            "reply": old_log(), "primary": tok(4), "sas": "123 456",
+            "secret": tok(3), "expires_at": 99, "join_box": tok(1),
+        });
+        let own: OwnDevices = serde_json::from_value(value).unwrap();
+        assert!(own.joining.is_none());
+        assert!(own.gid.is_none() && own.devices.is_none());
+    }
+
+    #[test]
+    fn a_linked_profile_without_a_link_loads_unchanged() {
+        let mut value = own_value();
+        let object = value.as_object_mut().unwrap();
+        object.remove("offer");
+        object.remove("joining");
+        let own: OwnDevices = serde_json::from_value(value).unwrap();
+        assert!(own.offer.is_none() && own.joining.is_none());
+        assert_eq!(own.gid, Some(vec![1; 16]));
+        // A current offer survives a save and a load.
+        let mut value = own_value();
+        let offer = LinkOffer {
+            join_box: Fixed([1; 32]),
+            write: Fixed([2; 32]),
+            secret: Fixed([3; 32]),
+            expires_at: 99,
+            after: 0,
+            reply: LogRef {
+                log: Fixed([5; 32]),
+                read: Fixed([6; 32]),
+                write: Fixed([7; 32]),
+            },
+            reply_manage: Fixed([9; 32]),
+            request: None,
+        };
+        value["offer"] = serde_json::to_value(offer).unwrap();
+        let own: OwnDevices = serde_json::from_value(value).unwrap();
+        assert_eq!(own.offer.unwrap().expires_at, 99);
     }
 }

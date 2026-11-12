@@ -314,6 +314,8 @@ pub struct Client {
     mailbox: Box<dyn Mailbox>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
+    /// The shortest pause, in seconds.
+    link_pause_min: u64,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -387,7 +389,12 @@ impl Client {
             }
             .save(conn)
         })?;
-        Ok(Self { vault, mailbox, link_pause: transfer::MAX_PAUSE })
+        Ok(Self {
+            vault,
+            mailbox,
+            link_pause: transfer::MAX_PAUSE,
+            link_pause_min: transfer::MIN_PAUSE,
+        })
     }
 
     pub fn open(
@@ -395,7 +402,12 @@ impl Client {
         mailbox: Box<dyn Mailbox>,
     ) -> Result<Self> {
         vault.transaction(|conn| State::load(conn).map(|_| ()))?;
-        Ok(Self { vault, mailbox, link_pause: transfer::MAX_PAUSE })
+        Ok(Self {
+            vault,
+            mailbox,
+            link_pause: transfer::MAX_PAUSE,
+            link_pause_min: transfer::MIN_PAUSE,
+        })
     }
 
     /// Replaces the enrollment secret after the service got a new one.
@@ -635,6 +647,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn set_link_pause(&mut self, max: std::time::Duration) {
         self.link_pause = max;
+    }
+
+    /// Fixes the pause after the add of a device to a chat.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_link_pause_fixed(&mut self, pause: std::time::Duration) {
+        self.link_pause = pause;
+        self.link_pause_min = pause.as_secs();
     }
 
     /// Sends with no check of own rights, as a modified client would.

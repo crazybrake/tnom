@@ -79,7 +79,8 @@ fn composer(edit: ComposerEdit) -> UiEvent {
 }
 
 fn map_form(key: KeyEvent, control: bool, enroll: bool) -> UiEvent {
-    // The enrollment and link forms open in a running client, so it only closes.
+    // The enrollment and link forms open in a running client, so
+    // they only close.
     if enroll
         && (key.code == KeyCode::Esc
             || (control && matches!(key.code, KeyCode::Char('c' | 'd'))))

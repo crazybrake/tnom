@@ -476,6 +476,14 @@ impl Client {
         };
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
+            // A profile with chats is not new any more: it must not
+            // join, or its chats would keep a root of their own.
+            if !state.chats.is_empty() {
+                if let Some(own) = state.own.as_mut() {
+                    own.joining = None;
+                }
+                return state.save(conn);
+            }
             let own = state.own.as_mut().ok_or_else(invalid)?;
             for record in &records {
                 let Some(payload) = &record.payload else { continue };
@@ -763,7 +771,7 @@ impl Client {
                     let retry = match error.downcast_ref::<ServiceError>()
                     {
                         Some(ServiceError(code)) => {
-                            *code == Code::Unavailable
+                            matches!(code, Code::Unavailable | Code::Quota)
                         }
                         None => true,
                     };

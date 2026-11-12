@@ -28,7 +28,7 @@ const EVENT_VERSION: u16 = 1;
 /// hash of the add commit follow, then the MLS welcome.
 const WELCOME_MAGIC: &[u8; 4] = b"IMW2";
 /// The shortest pause after an add.
-const MIN_PAUSE: u64 = 5;
+pub(super) const MIN_PAUSE: u64 = 5;
 /// The longest pause after an add, if no test changes it.
 pub(super) const MAX_PAUSE: Duration = Duration::from_secs(60);
 
@@ -183,14 +183,14 @@ fn skip_bad(result: Result<()>) -> Result<()> {
     }
 }
 
-/// The pause after an add: random in 5 s ..= `max`.
-fn pause(max: Duration) -> Result<u64> {
+/// The pause after an add: random in `min` ..= `max`.
+fn pause(min: u64, max: Duration) -> Result<u64> {
     let max = max.as_secs();
-    if max <= MIN_PAUSE {
+    if max <= min {
         return Ok(max);
     }
     let random = u64::from_be_bytes(crate::vault::random_bytes()?);
-    Ok(MIN_PAUSE + random % (max - MIN_PAUSE + 1))
+    Ok(min + random % (max - min + 1))
 }
 
 /// The primary starts a transfer of each chat for each new device.
@@ -689,6 +689,7 @@ fn commit_group_add(
 fn advance(
     conn: &Connection,
     state: &mut State,
+    min_pause: u64,
     max_pause: Duration,
 ) -> Result<()> {
     let Some(own) = state.own.clone() else { return Ok(()) };
@@ -755,7 +756,7 @@ fn advance(
                 )? {
                     transfer.step = Step::Committing;
                     busy = true;
-                    paused = Some(now + pause(max_pause)?);
+                    paused = Some(now + pause(min_pause, max_pause)?);
                 } else {
                     // This device cannot join this chat.
                     transfer.step = Step::Done;
@@ -799,10 +800,10 @@ impl Client {
         if !open {
             return Ok(());
         }
-        let max = self.link_pause;
+        let (min, max) = (self.link_pause_min, self.link_pause);
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            advance(conn, &mut state, max)?;
+            advance(conn, &mut state, min, max)?;
             state.save(conn)
         })
     }
@@ -977,9 +978,9 @@ mod tests {
     #[test]
     fn the_pause_is_in_its_bounds() {
         for _ in 0..100 {
-            let value = pause(MAX_PAUSE).unwrap();
+            let value = pause(MIN_PAUSE, MAX_PAUSE).unwrap();
             assert!((MIN_PAUSE..=60).contains(&value));
         }
-        assert_eq!(pause(Duration::ZERO).unwrap(), 0);
+        assert_eq!(pause(MIN_PAUSE, Duration::ZERO).unwrap(), 0);
     }
 }

@@ -332,7 +332,7 @@ fn the_adds_wait_for_the_pause() -> Result<()> {
     let (mut alice, mut bob, _, _) = fixture.pair()?;
     let (mut carol, _) = contact(&fixture, &mut alice, "c")?;
     let mut phone = fixture.client("a2")?;
-    alice.set_link_pause(Duration::from_secs(60));
+    alice.set_link_pause_fixed(Duration::from_secs(60));
     link(&mut alice, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
     let mut all = [&mut alice, &mut phone, &mut bob, &mut carol];
     settle(&mut all)?;
@@ -710,5 +710,27 @@ fn the_new_device_gets_the_tokens_of_the_add() -> Result<()> {
     settle(&mut [&mut bob, &mut alice, &mut phone])?;
     let text = "with the new token".to_owned();
     assert!(incoming(&bob, &ids[0])?.contains(&text));
+    Ok(())
+}
+
+#[test]
+fn a_waiting_device_with_a_chat_does_not_join() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let mut phone = fixture.client("d2")?;
+    let code = first.link_device(PASSWORD)?;
+    phone.join_device(&code, "Phone")?;
+    // While it waits, the new device makes a chat of its own.
+    let (mut bob, _) = contact(&fixture, &mut phone, "b")?;
+    let chat = only_chat(&phone)?;
+    first.sync()?;
+    first.confirm_link(true)?;
+    settle(&mut [&mut first, &mut phone, &mut bob])?;
+    // It stays a profile with its own chats: no self group.
+    let snapshot = phone.snapshot()?;
+    assert!(snapshot.link_sas.is_none());
+    assert_eq!(snapshot.devices.len(), 0);
+    assert_eq!(snapshot.chats.len(), 1);
+    assert_eq!(snapshot.chats[0].id, chat);
     Ok(())
 }

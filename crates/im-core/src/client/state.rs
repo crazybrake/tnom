@@ -243,6 +243,9 @@ pub(super) struct Chat {
     pub id: String,
     pub group: Option<Vec<u8>>,
     pub own: MemberId,
+    /// The leaf key of this device. None means that `own` is the leaf.
+    #[serde(default)]
+    pub leaf: Option<MemberId>,
     pub creator: Option<MemberId>,
     pub peer: Option<MemberId>,
     pub log: Option<LogRef>,
@@ -488,11 +491,17 @@ impl State {
 }
 
 impl Chat {
+    /// The leaf key that signs for this device, `own` unless linked.
+    pub fn own_leaf(&self) -> &MemberId {
+        self.leaf.as_ref().unwrap_or(&self.own)
+    }
+
     pub fn new(own: MemberId, stage: Stage) -> Result<Self> {
         Ok(Self {
             id: hex::encode(random_bytes::<16>()?),
             group: None,
             own,
+            leaf: None,
             creator: None,
             peer: None,
             log: None,
@@ -633,7 +642,7 @@ pub(super) fn seal(
     app: &App,
 ) -> Result<Blob> {
     let gid = chat.group.as_ref().ok_or_else(invalid)?;
-    let signer = load_signer(conn, &chat.own)?;
+    let signer = load_signer(conn, chat.own_leaf())?;
     let plaintext = Zeroizing::new(serde_json::to_vec(app)?);
     Blob::new(chat_crypto::seal(conn, gid, &signer, &plaintext)?)
 }
@@ -649,6 +658,27 @@ pub(super) fn decode(bytes: &[u8]) -> Result<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bare_chat() -> Chat {
+        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap()
+    }
+
+    #[test]
+    fn an_old_chat_loads_with_no_leaf() {
+        let mut value = serde_json::to_value(bare_chat()).unwrap();
+        value.as_object_mut().unwrap().remove("leaf");
+        let chat: Chat = serde_json::from_value(value).unwrap();
+        assert!(chat.leaf.is_none());
+        assert_eq!(chat.own_leaf(), &chat.own);
+    }
+
+    #[test]
+    fn a_linked_chat_signs_with_its_leaf() {
+        let mut chat = bare_chat();
+        chat.leaf = Some(MemberId(Fixed([2; 32])));
+        assert_eq!(chat.own_leaf(), &MemberId(Fixed([2; 32])));
+        assert_eq!(chat.own, MemberId(Fixed([1; 32])));
+    }
 
     #[test]
     fn an_old_history_entry_reads() {

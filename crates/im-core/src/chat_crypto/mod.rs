@@ -22,9 +22,9 @@ const MAX_PAST_EPOCHS: usize = 4;
 mod group;
 
 pub(crate) use group::{
-    commit, commit_proposals, join_group, leave, open_from_group,
-    open_group, own_names, seal_to_member, update_group_capabilities,
-    Opened, Plan, RuleBroken,
+    commit, commit_proposals, join_group, leave, leaves_of,
+    open_from_group, open_group, own_names, root_of_leaf, seal_to_member,
+    update_group_capabilities, Opened, Plan, RuleBroken,
 };
 
 pub(crate) struct KeyChange {

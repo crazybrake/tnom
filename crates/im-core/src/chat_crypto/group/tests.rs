@@ -832,15 +832,66 @@ fn a_device_stays_when_its_root_leaf_goes() -> Result<()> {
 }
 
 #[test]
-fn a_record_seals_to_a_root_whose_leaf_went() -> Result<()> {
+fn a_record_does_not_seal_to_a_root_whose_leaf_went() -> Result<()> {
     let mut t = trio()?;
     let gid = t.gid.clone();
-    root_leaf_gone(&mut t)?;
+    let a2 = root_leaf_gone(&mut t)?;
     let to = t.a.id.clone();
     let sealed =
         t.b.vault
             .transaction(|conn| seal_to_member(conn, &gid, &to, b"token"));
+    assert!(sealed.is_err());
+    let to = a2.id.clone();
+    let sealed =
+        t.b.vault
+            .transaction(|conn| seal_to_member(conn, &gid, &to, b"token"));
     assert!(sealed.is_ok());
+    Ok(())
+}
+
+#[test]
+fn leaves_of_a_root_are_its_leaf_keys() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (a2, added) = device_of(&mut t.a, &gid)?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+    let root = t.a.id.clone();
+    let mut found =
+        t.b.vault.transaction(|conn| leaves_of(conn, &gid, &root))?;
+    found.sort();
+    let mut expected = vec![t.a.id.clone(), a2.id.clone()];
+    expected.sort();
+    assert_eq!(found, expected);
+    let root = t.b.id.clone();
+    let found =
+        t.b.vault.transaction(|conn| leaves_of(conn, &gid, &root))?;
+    assert_eq!(found, vec![t.b.id.clone()]);
+    Ok(())
+}
+
+#[test]
+fn access_goes_to_each_leaf_of_a_person() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (mut a2, added) = device_of(&mut t.a, &gid)?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+    let root = t.a.id.clone();
+    let leaves =
+        t.b.vault.transaction(|conn| leaves_of(conn, &gid, &root))?;
+    assert_eq!(leaves.len(), 2);
+    for leaf in &leaves {
+        let sealed = t.b.vault.transaction(|conn| {
+            seal_to_member(conn, &gid, leaf, b"token")
+        })?;
+        for member in [&mut t.a, &mut a2] {
+            let id = member.id.clone();
+            let opened = member.vault.transaction(|conn| {
+                let signer = load_signer(conn, &id)?;
+                Ok(open_from_group(conn, &gid, &signer, &sealed).ok())
+            })?;
+            assert_eq!(opened.is_some(), id == *leaf);
+        }
+    }
     Ok(())
 }
 

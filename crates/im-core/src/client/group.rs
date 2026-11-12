@@ -134,7 +134,7 @@ pub(super) fn start_commit(
     user: bool,
 ) -> Result<()> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
-    let signer = load_signer(conn, &chat.own)?;
+    let signer = load_signer(conn, chat.own_leaf())?;
     let access = plan
         .adds
         .iter()
@@ -768,7 +768,9 @@ pub(super) fn receive_group(
                 );
                 Ok(())
             }
-            Ok(App::Access { to, sealed, .. }) if to == chat.own => {
+            Ok(App::Access { to, sealed, .. })
+                if to == *chat.own_leaf() =>
+            {
                 receive_access(conn, chat, &gid, &from, sealed.data())
             }
             Ok(App::Caps { version, caps }) => {
@@ -828,7 +830,7 @@ fn receive_access(
     if !group.holds_manage(from) {
         return Ok(());
     }
-    let signer = load_signer(conn, &chat.own)?;
+    let signer = load_signer(conn, chat.own_leaf())?;
     let Ok(plaintext) =
         chat_crypto::open_from_group(conn, gid, &signer, sealed)
     else {
@@ -1017,56 +1019,61 @@ pub(super) fn tokens(
     (manage || group.rights_of(member).has(Rights::SEND), manage)
 }
 
-/// Queues an access record for each named member, or for each other
-/// member that needs a token.
+/// Queues an access record for each leaf of each named member, or of
+/// each member that needs a token. The own leaf needs none.
 fn queue_access(
-    _conn: &Connection,
+    conn: &Connection,
     state: &mut State,
     index: usize,
     members: Option<&[MemberId]>,
     exclude: &[MemberId],
 ) -> Result<()> {
     let chat = &state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat.group_state.clone().ok_or_else(invalid)?;
-    let all: Vec<MemberId> = group
-        .roles
-        .keys()
-        .filter(|member| **member != chat.own)
-        .cloned()
-        .collect();
+    let all: Vec<MemberId> = group.roles.keys().cloned().collect();
+    let own_leaf = chat.own_leaf().clone();
     let chat_id = chat.id.clone();
     for member in members.unwrap_or(&all) {
-        if exclude.contains(member) || state.outbox.len() >= MAX_OUTBOX {
+        if exclude.contains(member) {
             continue;
         }
-        // The record is sealed when it is sent, so it carries the tokens
-        // of that moment, not of this one.
-        state.outbox.push(Outgoing {
-            chat: chat_id.clone(),
-            payload: Blob::new(vec![0])?,
-            purpose: Purpose::Access { to: member.clone() },
-            log: None,
-            record_hash: None,
-            attempted: false,
-        });
+        for leaf in chat_crypto::leaves_of(conn, &gid, member)? {
+            if leaf == own_leaf || state.outbox.len() >= MAX_OUTBOX {
+                continue;
+            }
+            // The record is sealed when it is sent, so it carries the
+            // tokens of that moment, not of this one.
+            state.outbox.push(Outgoing {
+                chat: chat_id.clone(),
+                payload: Blob::new(vec![0])?,
+                purpose: Purpose::Access { to: leaf },
+                log: None,
+                record_hash: None,
+                attempted: false,
+            });
+        }
     }
     Ok(())
 }
 
-/// Seals an access record with the current tokens, or gives `None` when
-/// the member is gone or needs no token now.
+/// Seals an access record for one leaf with the current tokens, or
+/// gives `None` when the leaf is gone or its person needs no token now.
 pub(super) fn seal_access(
     conn: &Connection,
     chat: &Chat,
-    member: &MemberId,
+    leaf: &MemberId,
 ) -> Result<Option<Blob>> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat.group_state.clone().ok_or_else(invalid)?;
     let log = chat.log.clone().ok_or_else(invalid)?;
-    if !group.roles.contains_key(member) {
+    let Some(member) = chat_crypto::root_of_leaf(conn, &gid, leaf)? else {
+        return Ok(None);
+    };
+    if !group.roles.contains_key(&member) {
         return Ok(None);
     }
-    let (write, manage) = tokens(&group, member);
+    let (write, manage) = tokens(&group, &member);
     if !write && !manage {
         return Ok(None);
     }
@@ -1077,14 +1084,14 @@ pub(super) fn seal_access(
     };
     let plaintext = Zeroizing::new(serde_json::to_vec(&access)?);
     let sealed =
-        chat_crypto::seal_to_member(conn, &gid, member, &plaintext)?;
+        chat_crypto::seal_to_member(conn, &gid, leaf, &plaintext)?;
     // MLS carries the record, so the receiver knows its sender.
     let payload = seal(
         conn,
         chat,
         &App::Access {
             version: 1,
-            to: member.clone(),
+            to: leaf.clone(),
             sealed: Blob::new(sealed)?,
         },
     )?;
@@ -1220,7 +1227,7 @@ impl Client {
             // manager removes it.
             if others && chat.writable && chat.ready() {
                 let proposal = self.vault.transaction(|conn| {
-                    let signer = load_signer(conn, &chat.own)?;
+                    let signer = load_signer(conn, chat.own_leaf())?;
                     chat_crypto::leave(conn, gid, &signer)
                 })?;
                 self.mailbox.request(Operation::Append {
@@ -1461,7 +1468,7 @@ impl Client {
             }
             chat.leaving = false;
             let gid = chat.group.clone().ok_or_else(invalid)?;
-            let signer = load_signer(conn, &chat.own)?;
+            let signer = load_signer(conn, chat.own_leaf())?;
             if let Some(committed) =
                 chat_crypto::commit_proposals(conn, &gid, &signer)?
             {
@@ -1486,6 +1493,89 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{chat_crypto::create_group, vault::Vault};
+
+    /// A chat of root `own` on a device with another leaf key, and
+    /// a record that the owner sealed to that leaf.
+    fn device_chat() -> (Vault, tempfile::TempDir, Chat, Vec<u8>, Vec<u8>)
+    {
+        let home = tempfile::tempdir().unwrap();
+        let mut vault = Vault::create(
+            &home.path().join("d"),
+            b"synthetic group password",
+        )
+        .unwrap();
+        let owner = MemberId(Fixed([9; 32]));
+        let (own, leaf, gid, sealed) = vault
+            .transaction(|conn| {
+                let (_, _, own) = new_identity(conn)?;
+                let (signer, credential, leaf) = new_identity(conn)?;
+                let mut group = GroupState::group(
+                    Fixed([4; 32]),
+                    Fixed([5; 32]),
+                    "team",
+                    owner.clone(),
+                )?;
+                group.roles.insert(own.clone(), Role::Member);
+                let gid = create_group(conn, &signer, credential, &group)?;
+                let access = Access {
+                    read: Fixed([5; 32]),
+                    write: Some(Fixed([6; 32])),
+                    manage: None,
+                };
+                let plaintext = serde_json::to_vec(&access)?;
+                let sealed = chat_crypto::seal_to_member(
+                    conn, &gid, &leaf, &plaintext,
+                )?;
+                Ok((own, leaf, gid, sealed))
+            })
+            .unwrap();
+        let mut chat =
+            Chat::new(own, super::super::state::Stage::Ready).unwrap();
+        chat.leaf = Some(leaf);
+        chat.writable = false;
+        chat.log = Some(LogRef {
+            log: Fixed([4; 32]),
+            read: Fixed([5; 32]),
+            write: Fixed([1; 32]),
+        });
+        let mut group = GroupState::group(
+            Fixed([4; 32]),
+            Fixed([5; 32]),
+            "team",
+            owner,
+        )
+        .unwrap();
+        group.roles.insert(chat.own.clone(), Role::Member);
+        chat.group_state = Some(group);
+        (vault, home, chat, gid, sealed)
+    }
+
+    #[test]
+    fn a_device_opens_its_access_record() {
+        let (mut vault, _home, mut chat, gid, sealed) = device_chat();
+        let from = MemberId(Fixed([9; 32]));
+        vault
+            .transaction(|conn| {
+                receive_access(conn, &mut chat, &gid, &from, &sealed)
+            })
+            .unwrap();
+        assert!(chat.writable);
+        assert_eq!(chat.log.unwrap().write, Fixed([6; 32]));
+    }
+
+    #[test]
+    fn a_device_without_the_leaf_key_cannot_open_it() {
+        let (mut vault, _home, mut chat, gid, sealed) = device_chat();
+        chat.leaf = None;
+        let from = MemberId(Fixed([9; 32]));
+        vault
+            .transaction(|conn| {
+                receive_access(conn, &mut chat, &gid, &from, &sealed)
+            })
+            .unwrap();
+        assert!(!chat.writable);
+    }
 
     fn record(kind: InviteKind, approval: bool) -> InviteRecord {
         InviteRecord {

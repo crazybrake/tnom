@@ -653,8 +653,32 @@ fn access_key(member: &MemberId) -> Result<[u8; 32]> {
     Ok(key.to_montgomery().to_bytes())
 }
 
-/// Seals a record that only one member can open, such as the tokens of
-/// its rights.
+/// The leaf keys of one root in the tree.
+pub(crate) fn leaves_of(
+    conn: &Connection,
+    gid: &[u8],
+    root: &MemberId,
+) -> Result<Vec<MemberId>> {
+    let group = load(conn, gid)?;
+    Ok(leaf_roots(&group)?
+        .into_iter()
+        .filter(|(_, found)| found == root)
+        .map(|(leaf, _)| leaf)
+        .collect())
+}
+
+/// The root of one leaf key, or `None` when the tree has no such leaf.
+pub(crate) fn root_of_leaf(
+    conn: &Connection,
+    gid: &[u8],
+    leaf: &MemberId,
+) -> Result<Option<MemberId>> {
+    let group = load(conn, gid)?;
+    Ok(leaf_roots(&group)?.remove(leaf))
+}
+
+/// Seals a record that only one leaf can open, such as the tokens of
+/// the rights of its person.
 pub(crate) fn seal_to_member(
     conn: &Connection,
     gid: &[u8],
@@ -663,9 +687,8 @@ pub(crate) fn seal_to_member(
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
     let group = load(conn, gid)?;
-    // The root leaf can go while a device stays, so look for the root.
-    let present = leaf_roots(&group)?.values().any(|root| root == to);
-    ensure!(present, "member missing");
+    // The root leaf can go while a device stays, so `to` is a leaf.
+    ensure!(leaf_roots(&group)?.contains_key(to), "leaf missing");
     let sealed = provider
         .crypto()
         .hpke_seal(

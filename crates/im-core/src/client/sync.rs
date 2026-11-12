@@ -308,6 +308,7 @@ impl Client {
             let added = self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let chat = &mut state.chats[index];
+                let leaf = chat.own_leaf().clone();
                 let Stage::Creating { after, pending, .. } =
                     &mut chat.stage
                 else {
@@ -326,7 +327,7 @@ impl Client {
                     return Ok(None);
                 };
                 let gid = chat.group.clone().ok_or_else(invalid)?;
-                let signer = load_signer(conn, &chat.own)?;
+                let signer = load_signer(conn, &leaf)?;
                 let peer = member(
                     package.leaf_node().signature_key().as_slice(),
                 )?;
@@ -587,7 +588,7 @@ fn start_update(
     if chat_crypto::own_leaf_ready(conn, &gid)? {
         return Ok(false);
     }
-    let signer = load_signer(conn, &chat.own)?;
+    let signer = load_signer(conn, chat.own_leaf())?;
     let made = if chat.kind == crate::group::GroupKind::Group {
         chat_crypto::update_group_capabilities(conn, &gid, &signer)
     } else {

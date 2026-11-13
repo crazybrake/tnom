@@ -84,11 +84,11 @@ has compared the code with the standard.
 - place: `crates/im-net/src/tls.rs`. `PinnedCertificate` compares the
   hash of the end certificate with the pin and checks the handshake
   signatures with rustls. the provider is `ring`.
-- departure: the code uses `with_safe_default_protocol_versions`, and
-  the crates enable the `tls12` feature of rustls, so TLS 1.2 and TLS
-  1.3 are both allowed. TLS 1.3 is not required. the client never
-  checks the name or the chain of the certificate; the pin replaces
-  them.
+- version: TLS 1.3 only (RFC 8446). both configs use
+  `with_protocol_versions` with `TLS13`, and the crates do not enable
+  the `tls12` feature of rustls. there is no departure.
+- note: the client never checks the name or the chain of the
+  certificate; the pin replaces them.
 
 ## base64url, RFC 4648
 

@@ -24,7 +24,7 @@ serde_json.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 rcgen.workspace = true
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls = { workspace = true, features = ["ring", "std"] }
 rpassword.workspace = true
 qrcode.workspace = true
 

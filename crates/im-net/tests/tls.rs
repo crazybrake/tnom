@@ -352,3 +352,112 @@ fn fetched_oversized_envelope_is_rejected() -> Result<()> {
     worker.join().unwrap();
     Ok(())
 }
+
+#[derive(Debug)]
+struct AnyServer;
+
+impl rustls::client::danger::ServerCertVerifier for AnyServer {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error>
+    {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<
+        rustls::client::danger::HandshakeSignatureValid,
+        rustls::Error,
+    > {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<
+        rustls::client::danger::HandshakeSignatureValid,
+        rustls::Error,
+    > {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+#[test]
+fn a_tls_1_2_client_is_refused() -> Result<()> {
+    let key =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let cert = key.cert.der().to_vec();
+    let config =
+        im_net::server_config(cert, key.signing_key.serialize_der())?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let worker = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        im_net::accept(socket, config).is_err()
+    });
+    let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS12])?
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(AnyServer))
+    .with_no_client_auth();
+    let name = "localhost".try_into()?;
+    let mut connection =
+        rustls::ClientConnection::new(Arc::new(client), name)?;
+    let mut socket = std::net::TcpStream::connect(address)?;
+    let mut failed = false;
+    while connection.is_handshaking() {
+        if connection.complete_io(&mut socket).is_err() {
+            failed = true;
+            break;
+        }
+    }
+    assert!(failed);
+    assert!(worker.join().unwrap());
+    Ok(())
+}
+
+#[test]
+fn a_tls_1_2_server_is_refused() -> Result<()> {
+    let key =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let cert = key.cert.der().clone();
+    let pin = Fixed(Sha256::digest(cert.as_ref()).into());
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS12])?
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![cert],
+        PrivatePkcs8KeyDer::from(key.signing_key.serialize_der()).into(),
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = listener.local_addr()?.to_string();
+    let worker = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        im_net::accept(socket, Arc::new(config)).is_err()
+    });
+    assert!(RemoteMailbox::connect(&endpoint, pin).is_err());
+    assert!(worker.join().unwrap());
+    Ok(())
+}

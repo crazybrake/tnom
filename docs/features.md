@@ -129,9 +129,10 @@ commit as a feature change. the state is of 2026-11-09.
 
 ## devices
 
-- stages 1 and 2 of more devices for one person: the leaf binding, the
-  link flow, the self group, and the transfer of chats. the recovery
-  key, saved messages, and removal come later.
+- stages 1 to 3a of more devices for one person: the leaf binding, the
+  link flow, the self group, the transfer of chats, chats made after a
+  link, and the leave as a person. names, saved messages, the recovery
+  key, and removal come later.
 - leaf binding: `group/device.rs` (`im.device.v1`, `0xF0A4`, digest,
   `root_of`, `classify`, limits 5 leaves per root and 5000 per group).
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device
@@ -173,10 +174,10 @@ commit as a feature change. the state is of 2026-11-09.
   `client/sync.rs`). `Snapshot.transfers` shows the waiting chats.
   a final refusal of the add ends the transfer (`drop_refused_add` in
   `client/group.rs`); a closed chat ends its transfers (`advance`).
+  tests: `im-evidence/tests/devices.rs`.
 - new chats after a link (stage 3a): `advance_transfers` calls `start`
   for each other device at each sync; `Chat::maker` is skipped.
   tests: `im-evidence/tests/devices_sync.rs`.
-  tests: `im-evidence/tests/devices.rs`.
 - adopt (stage 3a): a device that made a chat gives the root key to
   the primary and adds it. `client/adopt.rs` (`queue_roots`, `advance`;
   `Adopt`, `AdoptStep` in `OwnDevices`) and `rooted_offer`, `adopted`,
@@ -212,6 +213,17 @@ commit as a feature change. the state is of 2026-11-09.
   leaf stays), and an arrival, adopt, transfer, and adopted root of
   that chat go. tests: `im-evidence/tests/devices_sync.rs`, unit tests
   in `chat_crypto/group/tests.rs`.
+- leave text (stage 3a): `all_devices_note` in `im-app/src/onboard.rs`
+  adds "This happens on all your devices." to the leave and delete
+  confirmation when the self group has more than one device: the GUI
+  (`leave_text` in `im-gui/src/views/group_info.rs`) and the terminal
+  (`/leave` in `im-app/src/state.rs`). tests: `im-app/tests/state.rs`,
+  `views/group_info.rs`.
+- owner fixes (stage 3a): Verify only when the other person is in a
+  direct chat; `y` copies the link code in the terminal devices panel;
+  a new link request opens the devices panel with its code, and
+  `ConfirmLink` needs a waiting request; device lines of a direct chat
+  name the peer by the chat label.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,
   `join_group_chat`). a reader gets no offer

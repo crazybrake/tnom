@@ -22,13 +22,16 @@ one-time code admits once, each link request waits for an owner or an
 admin with `invite`, and a profile has at most one chat or join attempt
 for a group. retries and restarts reuse that attempt.
 
-stages 1 and 2 of more devices for one person are in: a leaf binds to
+stages 1 to 3a of more devices for one person are in: a leaf binds to
 a person with `im.device.v1`, and `/device link` (or "Devices..." in the
 GUI) links a new device with a link code and a 6-digit compare. a new
 profile can start from the link code alone, with no server code. the new
 device then joins each direct chat and group one by one after a random
-pause. removal, recovery, saved messages, and history come in later
-stages.
+pause. a chat that a device makes after the link reaches the other
+devices; the device that made it gives the person key to the primary
+and then changes its leaf key. a leave or a delete of a chat goes to all
+own devices, and the confirmation says so. names, saved messages,
+history, removal, and recovery come in later stages.
 
 this project is under development. the design has owner approval.
 encrypted storage, real MLS persistence, the log service, and pinned
@@ -61,7 +64,7 @@ then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 971 Rust tests (Linux skips the `im-gui`
+input. macOS passes 1046 Rust tests (Linux skips the `im-gui`
 tests) and 162 real terminal-process checks with `--probe-burst`. the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,

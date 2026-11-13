@@ -394,10 +394,12 @@ after the alias or the local name.
 
 ## devices
 
-stages 1 and 2 of more devices for one person; see the
+stages 1 to 3a of more devices for one person; see the
 [design][devices]. stage 2 adds the link flow, the self group, and the
-transfer of direct chats and groups to a new device. the recovery key,
-saved messages, and removal come in later stages.
+transfer of direct chats and groups to a new device. stage 3a adds the
+chats that a device makes after the link, and the leave of a chat as a
+person. names, saved messages, the recovery key, and removal come in
+later stages.
 
 ### device leaf
 
@@ -428,6 +430,11 @@ welcome. a link is bad when it does not parse, has a version other than
    5000 leaves in a group. `MAX_MEMBERS` stays 1000 and counts persons.
 1. a device commit changes something, and it changes no group state
    other than `RequiredCapabilities`.
+1. a Remove proposal from a sibling leaf of the same verified root
+   counts as an own proposal, but only by reference. one commit of
+   such proposals does not need the right to remove. a commit that
+   changes the own leaf key to a new key of the same root is the rekey
+   and is one add and one remove of that root (see "rekey of a leaf").
 
 in a direct chat the old check "leaf 0 is the creator" is replaced. the
 creator is one of the two persons, and the roots of the chat are exactly
@@ -523,6 +530,15 @@ each event is JSON with `kind` and `version: 1`. these kinds exist:
    leaf.
 1. `welcome`, from D1: `to`, `gid`, `payload` (the welcome as a reply
    log record), and `access` (the current write and manage tokens).
+1. `root`, from a device that made a chat and is not the primary:
+   `chat` (the same fields as in `offer`) and `secret` (the private
+   key of the root signer of the chat). it goes to the primary.
+1. `adopt`, from the primary: `to` (leaf of the maker), `gid`, and
+   `package` (the key package of the primary for the chat). the
+   primary also sends its own link in the chat, as in `link`.
+1. `rooted`, from the primary: `to` (leaf of the maker) and `gid`. the
+   primary joined the chat and holds the root.
+1. `left`, from a device that left the chat as a person: `gid`.
 
 the order for one chat is `offer`, `leaf`, `link`, `package`, then the
 Add commit, then `welcome`. the link of a leaf needs the leaf key
@@ -533,8 +549,56 @@ later rotations reach D2 by access records sealed to its leaf.
 
 D1 commits one add at a time and waits a random time of 5 to 60
 seconds between two adds. it makes an add only when the chat is ready
-for devices. a chat made after the link gets no transfer until stage
-3. a group reader gets no offer until its role gives `send`.
+for devices. a group reader gets no offer until its role gives `send`.
+a chat that the primary makes after the link starts a transfer for each
+other device at the next sync, when the chat is ready. a transfer ends
+when the service refuses the add for good, or when the chat is closed.
+
+a chat that a device M makes, and M is not the primary, goes by the
+adopt order. M is the maker.
+
+1. M sends `root` to the primary. the root signs the links of all
+   leaves of the person in the chat. while the primary is offline the
+   event waits in the self outbox, and M keeps the root and sends in
+   the chat.
+1. the primary sends `adopt` with its key package. it signs its own
+   link with the root that it got.
+1. M adds the primary into the chat at once. this add has no pause: it
+   is one add, not a series.
+1. the primary joins and sends `rooted`. then the primary brings the
+   other devices by the stage 2 flow and skips M.
+1. M changes the signature key of its own leaf (see below) and erases
+   the root after the merge of that commit. a person stays in the chat
+   while any leaf of its root is there.
+
+if M deletes or leaves the chat before the primary joined, the primary
+drops the arrival and the root and makes no leaf.
+
+### rekey of a leaf
+
+the commit `rekey_leaf` is an update commit that changes the signature
+key of the own leaf to a new key that is bound to the same root by a new
+`im.device.v1` link. it has no proposals. a receiver accepts it only as
+one device add and one remove of the same root, with the same
+capabilities and extensions, apart from the link. it shows no device
+line in the chat. a peer that commits in the same epoch wins; M keeps
+the root and makes the rekey again. M erases the root at the merge, so
+a restart before the merge still has the root. a rekey is refused while
+proposals wait.
+
+### leave as a person
+
+a device that leaves a chat as a person uses `leave_all`: it appends one
+Remove proposal for each own leaf, its own leaf first, then sends the
+self event `left`, then deletes the chat. in a direct chat it sends
+`App::Left` as before, and the other devices delete the chat at `left`
+with no record.
+
+each other own device hides the group chat at `left` (`departing`). a
+departing chat sends nothing. in each new epoch the device proposes a
+Remove for each own leaf that has no waiting Remove. it deletes the chat
+when its leaf is gone. so the person is gone at the end, also when a
+manager commits only a part of the proposals.
 
 ### capabilities of the group
 

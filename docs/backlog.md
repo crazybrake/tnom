@@ -16,6 +16,8 @@ and unresolved access and quota mechanisms are marked separately.
 this is future work, not implemented behavior or an execution plan.
 the full-access decision supersedes the earlier join-only proposal.
 a later server code must not be required to create chats.
+a profile that starts from an invitation alone is part of this work:
+the inviter makes the logs of the joiner, as the device link does.
 the anonymous-token idea below remains a candidate;
 its registration and quota policy must follow the new design.
 
@@ -177,7 +179,7 @@ for the stage of device removal.
   primary check. the welcome payload chain hash is unused and the
   comment disagrees (`transfer.rs:377,428`). the test helper `offer()`
   builds a Link (`transfer.rs:742`). the D2 chat is Unverified (stage
-  3).
+  3b).
 - a direct append failure skips `read_log` in that sync (`sync.rs:850`).
   `start_update` hides non-SQLite errors with no log line
   (`sync.rs:917`). `own_leaf_ready` loads the MLS group at each sync
@@ -218,6 +220,15 @@ for the stage of device removal.
   crash fails with the general text; start the server once to recover.
 - the first device is named "device 1"; there is no rename of a device.
 - the GUI `build.rs` repeats the commit logic of `im-cli`.
+
+## slow tests
+
+the `im-core` lib tests take about 3 minutes of awake time. Argon2id
+(64 MiB, 3 passes) runs unoptimized in debug builds, and SQLCipher with
+`cipher_memory_security=ON` calls mlock for each allocation. idea:
+`[profile.dev.package.*] opt-level = 3` for argon2, libsqlite3-sys, and
+the crypto crates. the macOS machine sleeps in long runs: use
+`caffeinate -i`.
 
 ## remove this device and sign out
 

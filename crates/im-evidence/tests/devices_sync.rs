@@ -223,7 +223,8 @@ fn the_maker_erases_the_root_after_the_confirm() -> Result<()> {
     assert!(texts(&bob, &b_chat)?.contains(&seen));
     // The rekey is no device change: one add line on bob, no more.
     assert_eq!(device_lines(&bob, &b_chat)?, 1);
-    assert!(device_lines(&phone, &p_chat)? <= 1);
+    assert_eq!(device_lines(&phone, &p_chat)?, 1);
+    assert_eq!(device_lines(&alice, &a_chat)?, 0);
     Ok(())
 }
 
@@ -244,6 +245,9 @@ fn a_lost_rekey_is_made_again() -> Result<()> {
     bob.set_title(ids[0].clone(), "Renamed")?;
     bob.sync()?;
     phone.hold_rekey(false);
+    // The rekey of this sync meets the commit of bob: it is lost.
+    phone.sync()?;
+    assert!(phone.holds_root(&p_group)?);
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     assert!(!phone.holds_root(&p_group)?);
     let title = phone.snapshot()?.chats[0].label.clone();

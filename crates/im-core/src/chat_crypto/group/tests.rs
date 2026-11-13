@@ -1072,3 +1072,108 @@ fn a_capabilities_update_of_the_own_leaf_is_accepted() -> Result<()> {
     assert!(matches!(open(&mut t.a, &gid, &packet)?, Opened::Text(..)));
     Ok(())
 }
+
+fn leave_all_of(member: &mut Member, gid: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let id = member.id.clone();
+    member.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        leave_all(conn, gid, &signer)
+    })
+}
+
+fn commit_waiting(member: &mut Member, gid: &[u8]) -> Result<Committed> {
+    let id = member.id.clone();
+    member.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        let found = commit_proposals(conn, gid, &signer)?;
+        crate::chat_crypto::merge_pending(conn, gid)?;
+        Ok(found.expect("a commit"))
+    })
+}
+
+#[test]
+fn a_remove_from_a_sibling_leaf_counts_as_own() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (mut c2, added) = device_of(&mut t.c, &gid)?;
+    merge_all(vec![&mut t.a, &mut t.b], &gid, &added)?;
+    // The leaf c2 proposes the removal of both leaves of carol.
+    let proposals = leave_all_of(&mut c2, &gid)?;
+    let carol = t.c.id.clone();
+    assert_eq!(proposals.len(), 2);
+    for proposal in &proposals {
+        for member in [&mut t.a, &mut t.b, &mut t.c] {
+            let Opened::Leaving(who) = open(member, &gid, proposal)?
+            else {
+                panic!("expected leaving");
+            };
+            assert!(who == carol);
+        }
+    }
+    let committed = commit_waiting(&mut t.b, &gid)?;
+    assert_eq!(committed.leaving, vec![t.c.id.clone()]);
+    let Opened::Commit(info) = open(&mut t.a, &gid, &committed.commit)?
+    else {
+        panic!("expected commit");
+    };
+    assert_eq!(info.leaving, vec![t.c.id.clone()]);
+    assert!(info.removed.is_empty() && info.devices.is_empty());
+    assert!(!info.new_state.roles.contains_key(&t.c.id));
+    assert_eq!(leaves(&mut t.a, &gid)?, 2);
+    Ok(())
+}
+
+#[test]
+fn a_duplicate_remove_of_one_leaf_is_committed_once() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (mut c2, added) = device_of(&mut t.c, &gid)?;
+    merge_all(vec![&mut t.a, &mut t.b], &gid, &added)?;
+    let mut proposals = leave_all_of(&mut c2, &gid)?;
+    // The second device also proposes its own leave.
+    let id = c2.id.clone();
+    proposals.push(c2.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        leave(conn, &gid, &signer)
+    })?);
+    for proposal in &proposals {
+        for member in [&mut t.a, &mut t.b] {
+            open(member, &gid, proposal)?;
+        }
+    }
+    let committed = commit_waiting(&mut t.b, &gid)?;
+    let Opened::Commit(info) = open(&mut t.a, &gid, &committed.commit)?
+    else {
+        panic!("expected commit");
+    };
+    assert_eq!(info.leaving, vec![t.c.id.clone()]);
+    assert_eq!(leaves(&mut t.a, &gid)?, 2);
+    Ok(())
+}
+
+#[test]
+fn a_remove_from_a_foreign_leaf_needs_rights() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let target = t.c.id.clone();
+    let id = t.b.id.clone();
+    // Bob proposes the removal of the leaf of carol.
+    let proposal = t.b.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        let provider = Provider::new(conn);
+        let mut group = load(conn, &gid)?;
+        let index = group
+            .members()
+            .find(|member| {
+                member_id(member).is_ok_and(|found| found == target)
+            })
+            .expect("carol")
+            .index;
+        let (message, _) =
+            group.propose_remove_member(&provider, &signer, index)?;
+        Ok(message.to_bytes()?)
+    })?;
+    assert!(open(&mut t.a, &gid, &proposal).is_err());
+    assert!(open(&mut t.c, &gid, &proposal).is_err());
+    Ok(())
+}

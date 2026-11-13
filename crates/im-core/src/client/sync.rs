@@ -262,6 +262,9 @@ impl Client {
             if let Err(error) = self.queue_caps(&id) {
                 first.get_or_insert(error);
             }
+            if let Err(error) = self.depart(&id) {
+                first.get_or_insert(error);
+            }
         }
         // The welcomes of the adds in this sync.
         if let Err(error) = self.flush_self() {

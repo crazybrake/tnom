@@ -470,6 +470,10 @@ pub(super) struct Chat {
     /// A leave proposal waits for a commit.
     #[serde(default)]
     pub leaving: bool,
+    /// An own device left the chat as a person: this device hides it
+    /// and leaves too, in each epoch where its leaf stays.
+    #[serde(default)]
+    pub departing: bool,
     #[serde(default)]
     pub rotation: Option<Rotation>,
     /// Local names of group members. They never leave this device.
@@ -812,6 +816,7 @@ impl Chat {
             pending_commit: None,
             closing: Vec::new(),
             leaving: false,
+            departing: false,
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),

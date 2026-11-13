@@ -308,3 +308,115 @@ fn the_verification_code_stays_after_the_rekey() -> Result<()> {
     assert_eq!(after.verification_code, code);
     Ok(())
 }
+
+/// Alice with a phone, in the group of bob; all have settled.
+fn shared_group(
+    fixture: &Fixture,
+) -> Result<(Client, Client, Client, String, String, String)> {
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    let group = bob.create_group("Team")?;
+    let code = bob.create_invite(group.clone(), once())?;
+    let a_group = alice.join(&code)?;
+    sync_all(&mut [&mut bob, &mut alice])?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_group = only_chat(&phone)?;
+    Ok((alice, bob, phone, group, a_group, p_group))
+}
+
+fn lines_with(client: &Client, id: &str, word: &str) -> Result<usize> {
+    Ok(events(client, id)?.iter().filter(|l| l.contains(word)).count())
+}
+
+#[test]
+fn a_group_leave_on_one_device_leaves_on_all() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, group, _, p_group) =
+        shared_group(&fixture)?;
+    phone.leave(p_group)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(lines_with(&bob, &group, "left")?, 1);
+    assert_eq!(lines_with(&bob, &group, "removed a device")?, 0);
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(phone.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_departing_chat_is_hidden_and_sends_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, group, a_group, p_group) =
+        shared_group(&fixture)?;
+    // Bob does not commit, so the chat of alice stays departing.
+    phone.leave(p_group)?;
+    alice.sync()?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(alice.send(a_group, "late").is_err());
+    bob.sync()?;
+    assert_eq!(texts(&bob, &group)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_direct_delete_on_one_device_deletes_on_all() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut alice, "b")?;
+    let a_chat = only_chat(&alice)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(phone.snapshot()?.chats.len(), 1);
+    alice.leave(a_chat)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(lines_with(&bob, &b_chat, "left")?, 1);
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(phone.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_partial_leave_commit_ends_with_the_person_gone() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, group, _, p_group) =
+        shared_group(&fixture)?;
+    Client::commit_only_first_leave(true);
+    phone.leave(p_group)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    Client::commit_only_first_leave(false);
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    assert!(lines_with(&bob, &group, "left")? <= 1);
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(phone.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_chat_left_before_the_adopt_ends_the_adopt() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, _) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    let root = phone.root_of_chat(&p_chat)?;
+    // Alice takes the root and waits for the add of the phone.
+    alice.sync()?;
+    assert!(alice.holds_root_key(&root)?);
+    assert_eq!(alice.arrivals()?, 1);
+    phone.leave(p_chat)?;
+    // The maker needs no root for a chat that it deleted.
+    assert!(!phone.holds_root_key(&root)?);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(alice.arrivals()?, 0);
+    assert_eq!(phone.adopts()?, 0);
+    assert!(!alice.holds_root_key(&root)?);
+    Ok(())
+}

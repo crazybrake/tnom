@@ -455,7 +455,10 @@ impl Client {
         self.rotate(id)?;
         self.append_commit(id)?;
         self.read_log(id)?;
-        if !self.state()?.chats[self.state()?.chat_index(id)?].ready() {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        // A device that left commits nothing.
+        if !chat.ready() || chat.departing {
             return Ok(());
         }
         self.commit_leaving(id)?;
@@ -728,6 +731,33 @@ impl Client {
         }
         Ok(())
     }
+}
+
+/// Deletes a chat on this device: the keys, the log tokens, and the
+/// waiting records go with it. A device that made the chat and did not
+/// change its leaf key yet also erases the root key.
+pub(super) fn delete_chat(
+    conn: &Connection,
+    state: &mut State,
+    id: &str,
+) -> Result<()> {
+    let index = state.chat_index(id)?;
+    let chat = state.chats.remove(index);
+    state.outbox.retain(|item| item.chat != id);
+    // A closed chat of a removal and the chat of a new join share the
+    // group ID; the group stays for the open one.
+    let shared = state.chats.iter().any(|c| c.group == chat.group);
+    if let (Some(gid), false) = (&chat.group, shared) {
+        chat_crypto::forget(conn, gid)?;
+        let making = chat.leaf.is_none()
+            && state.own.as_ref().is_some_and(|own| {
+                own.adopts.iter().any(|adopt| adopt.gid == *gid)
+            });
+        if making {
+            crate::group::forget_signer(conn, &chat.own)?;
+        }
+    }
+    Ok(())
 }
 
 /// Handles one record of a group log. A record that cannot be read is
@@ -1277,9 +1307,10 @@ impl Client {
         })
     }
 
-    /// Leaves a group: appends the own remove proposal, which another
-    /// member commits, and deletes the group on this device. For a
-    /// direct chat, see `leave_direct`.
+    /// Leaves a group as a person: appends one remove proposal for each
+    /// own leaf, which another member commits, tells the own devices,
+    /// and deletes the group on this device. For a direct chat, see
+    /// `leave_direct`.
     pub fn leave(&mut self, id: ChatId) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(&id)?;
@@ -1300,32 +1331,21 @@ impl Client {
             // A reader has no write token; its entry stays until a
             // manager removes it.
             if others && chat.writable && chat.ready() {
-                let proposal = self.vault.transaction(|conn| {
+                let proposals = self.vault.transaction(|conn| {
                     let signer = load_signer(conn, chat.own_leaf())?;
-                    chat_crypto::leave(conn, gid, &signer)
+                    chat_crypto::leave_all(conn, gid, &signer)
                 })?;
-                self.mailbox.request(Operation::Append {
-                    log: log.log.clone(),
-                    write: log.write.clone(),
-                    record: Blob::new(proposal)?,
-                    record_hash: None,
-                })?;
+                for proposal in proposals {
+                    self.mailbox.request(Operation::Append {
+                        log: log.log.clone(),
+                        write: log.write.clone(),
+                        record: Blob::new(proposal)?,
+                        record_hash: None,
+                    })?;
+                }
             }
         }
-        // The keys and the log tokens go with the chat.
-        self.vault.transaction(|conn| {
-            let mut state = State::load(conn)?;
-            let index = state.chat_index(&id)?;
-            state.chats.remove(index);
-            state.outbox.retain(|item| item.chat != id);
-            // A closed chat of a removal and the chat of a new join
-            // share the group ID; the group stays for the open one.
-            let shared = state.chats.iter().any(|c| c.group == chat.group);
-            if let (Some(gid), false) = (&chat.group, shared) {
-                chat_crypto::forget(conn, gid)?;
-            }
-            state.save(conn)
-        })
+        self.delete_and_tell(&chat)
     }
 
     /// Deletes a direct chat on this device. A ready chat first tells
@@ -1343,19 +1363,65 @@ impl Client {
                 record_hash: None,
             })?;
         }
+        self.delete_and_tell(chat)
+    }
+
+    /// Deletes the chat and queues the `left` event for the other own
+    /// devices. A failed send of the event stays in the outbox.
+    fn delete_and_tell(&mut self, chat: &Chat) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let index = state.chat_index(&chat.id)?;
-            state.chats.remove(index);
-            state.outbox.retain(|item| item.chat != chat.id);
-            // A closed chat of a removal and the chat of a new join
-            // share the group ID; the group stays for the open one.
-            let shared = state.chats.iter().any(|c| c.group == chat.group);
-            if let (Some(gid), false) = (&chat.group, shared) {
-                chat_crypto::forget(conn, gid)?;
+            if let Some(gid) = &chat.group {
+                super::transfer::queue_left(&mut state, gid)?;
             }
+            delete_chat(conn, &mut state, &chat.id)?;
             state.save(conn)
-        })
+        })?;
+        let _ = self.flush_self();
+        Ok(())
+    }
+
+    /// The part of sync for chats that an own device left: delete the
+    /// chat when this leaf is gone, else propose the own leave in the
+    /// epoch if no proposal waits.
+    pub(super) fn depart(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let Ok(index) = state.chat_index(id) else { return Ok(()) };
+        let chat = state.chats[index].clone();
+        let (true, Some(gid), Some(log)) =
+            (chat.departing, &chat.group, &chat.log)
+        else {
+            return Ok(());
+        };
+        let step = if matches!(chat.stage, Stage::Closed) {
+            chat_crypto::Departure::Gone
+        } else if chat.ready() && chat.writable {
+            self.vault.transaction(|conn| {
+                let signer = load_signer(conn, chat.own_leaf())?;
+                chat_crypto::departure(conn, gid, &signer)
+            })?
+        } else {
+            chat_crypto::Departure::Waiting
+        };
+        match step {
+            chat_crypto::Departure::Gone => {
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    delete_chat(conn, &mut state, id)?;
+                    state.save(conn)
+                })
+            }
+            chat_crypto::Departure::Waiting => Ok(()),
+            chat_crypto::Departure::Propose(proposal) => {
+                self.mailbox.request(Operation::Append {
+                    log: log.log.clone(),
+                    write: log.write.clone(),
+                    record: Blob::new(proposal)?,
+                    record_hash: None,
+                })?;
+                Ok(())
+            }
+        }
     }
 
     /// Changes the group state. When a member loses a token, the write

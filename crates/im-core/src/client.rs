@@ -688,6 +688,28 @@ impl Client {
         })
     }
 
+    /// Makes commits of this thread take only the first waiting leave
+    /// proposal, as a manager that read the log in the middle would.
+    #[cfg(feature = "test-hooks")]
+    pub fn commit_only_first_leave(on: bool) {
+        crate::chat_crypto::only_first_leave(on);
+    }
+
+    /// Whether the vault holds the key of a root.
+    #[cfg(feature = "test-hooks")]
+    pub fn holds_root_key(&mut self, root: &MemberId) -> Result<bool> {
+        self.vault.transaction(|conn| {
+            Ok(crate::group::load_signer(conn, root).is_ok())
+        })
+    }
+
+    /// The root of a chat on this device.
+    #[cfg(feature = "test-hooks")]
+    pub fn root_of_chat(&self, id: &str) -> Result<MemberId> {
+        let state = self.state()?;
+        Ok(state.chats[state.chat_index(id)?].own.clone())
+    }
+
     /// Stops the rekey of the own leaf, or lets it go on.
     #[cfg(feature = "test-hooks")]
     pub fn hold_rekey(&mut self, on: bool) {
@@ -733,7 +755,9 @@ impl Client {
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
             ensure!(
-                chat.ready() && chat.candidate.is_none(),
+                chat.ready()
+                    && chat.candidate.is_none()
+                    && !chat.departing,
                 "chat is not ready"
             );
             if chat.kind == GroupKind::Group {
@@ -898,7 +922,7 @@ impl Client {
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
         let mut chats = Vec::new();
-        for chat in &state.chats {
+        for chat in state.chats.iter().filter(|chat| !chat.departing) {
             let verification = if chat.candidate.is_some() {
                 Verification::KeyChanged
             } else if chat.verified.as_ref().is_some_and(|record| {

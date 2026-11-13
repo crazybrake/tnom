@@ -200,6 +200,18 @@ commit as a feature change. the state is of 2026-11-09.
   erases the root (`forget_signer`) in one transaction. a lost
   commit goes back to `Confirmed`. a rekey shows no device line.
   tests: `im-evidence/tests/devices_sync.rs`.
+- leave as a person (stage 3a): `Client::leave` appends one remove
+  proposal for each own leaf (`chat_crypto::leave_all`, the own leaf
+  first), queues the self event `left` (`queue_left`), and deletes the
+  chat (`delete_chat` in `client/group.rs`). a remove from a leaf of
+  the same root counts as an own proposal (`own_remove` in
+  `chat_crypto/group.rs`); the committer takes each leaf once. at
+  `left` (`left` in `client/transfer.rs`) a direct chat goes with no
+  record, a group chat gets `Chat::departing` (hidden, no texts, no
+  commits; `depart` proposes the own leave in each epoch while the
+  leaf stays), and an arrival, adopt, transfer, and adopted root of
+  that chat go. tests: `im-evidence/tests/devices_sync.rs`, unit tests
+  in `chat_crypto/group/tests.rs`.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,
   `join_group_chat`). a reader gets no offer

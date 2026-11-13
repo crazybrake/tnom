@@ -10,7 +10,8 @@ use crate::{
     group::{
         device::{sign_link, verify_link, DeviceChange, DeviceLink},
         extension::member_extensions,
-        load_signer, new_identity, GroupKind, LogRef, MemberId,
+        forget_signer, load_signer, new_identity, GroupKind, LogRef,
+        MemberId,
     },
     mailbox::ServiceError,
 };
@@ -360,7 +361,7 @@ pub(super) fn receive(
             adopted(state, gid.data(), package)
         }
         SelfApp::Rooted { gid, .. } => confirmed(state, gid.data()),
-        SelfApp::Left { gid, .. } => left(state, gid.data(), from),
+        SelfApp::Left { gid, .. } => left(conn, state, gid.data()),
     })
 }
 
@@ -443,9 +444,48 @@ fn confirmed(state: &mut State, gid: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// An own device left the chat as a person.
-fn left(_state: &mut State, _gid: &[u8], _from: &MemberId) -> Result<()> {
-    Ok(()) // Task 7 writes this.
+/// An own device left the chat as a person. A direct chat goes with
+/// no record; a group chat is hidden, and this device leaves it too.
+/// A chat that this device did not join yet ends: its arrival, its
+/// adopt, and its transfer go, and an adopted root key is erased.
+fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
+    if let Some(index) = chat_of(state, gid) {
+        let chat = &mut state.chats[index];
+        let id = chat.id.clone();
+        if chat.kind == GroupKind::Direct {
+            super::group::delete_chat(conn, state, &id)?;
+        } else {
+            chat.departing = true;
+            state.outbox.retain(|item| item.chat != id);
+        }
+    }
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    for arrival in &own.arrivals {
+        if arrival.offer.gid.data() == gid {
+            forget_signer(conn, &arrival.leaf)?;
+            if arrival.maker.is_some() {
+                forget_signer(conn, &arrival.offer.root)?;
+            }
+        }
+    }
+    own.arrivals.retain(|a| a.offer.gid.data() != gid);
+    own.adopts.retain(|a| a.gid != gid);
+    own.transfer.retain(|t| t.gid != gid);
+    Ok(())
+}
+
+/// Queues the `left` event for the other own devices of a chat that
+/// this device deletes.
+pub(super) fn queue_left(state: &mut State, gid: &[u8]) -> Result<()> {
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    if own.devices.as_ref().is_none_or(|list| list.leaves().len() < 2) {
+        return Ok(());
+    }
+    own.outbox.push(SelfApp::Left {
+        version: EVENT_VERSION,
+        gid: Blob::new(gid.to_vec())?,
+    });
+    Ok(())
 }
 
 /// A new device makes its leaf for an offered chat.

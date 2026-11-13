@@ -126,9 +126,44 @@ fn own_extensions(
     Ok(extensions)
 }
 
+/// Whether `sender` proposes the removal of a leaf of its own root.
+/// The roots come from the verified links of the leaves, so a person
+/// cannot name a leaf of another person.
+fn own_remove(
+    roots: &BTreeMap<MemberId, MemberId>,
+    members: &[Member],
+    sender: &Sender,
+    removed: LeafNodeIndex,
+) -> Result<bool> {
+    let author = member_id(pinned(members, sender)?)?;
+    let target = members
+        .iter()
+        .find(|member| member.index == removed)
+        .ok_or_else(invalid)?;
+    let target = member_id(target)?;
+    Ok(roots
+        .get(&author)
+        .is_some_and(|root| roots.get(&target) == Some(root)))
+}
+
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    static ONLY_FIRST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Makes the commits of this thread take only the first waiting leave
+/// proposal, as a manager that read the log in the middle would.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn only_first_leave(on: bool) {
+    ONLY_FIRST.with(|flag| flag.set(on));
+}
+
 /// Leaves whose own remove proposal waits in the proposal store and can
-/// go into a commit. The owner cannot leave while others stay, so the
-/// proposals of the last leaves of the owner are never committed.
+/// go into a commit. A leaf of a person may propose the removal of any
+/// leaf of the same person. The owner cannot leave while others stay,
+/// so the proposals of the last leaves of the owner are never
+/// committed.
 fn leaving_members(
     group: &MlsGroup,
     roots: &BTreeMap<MemberId, MemberId>,
@@ -136,21 +171,45 @@ fn leaving_members(
     removing: &BTreeSet<MemberId>,
 ) -> Result<BTreeSet<MemberId>> {
     let members: Vec<_> = group.members().collect();
-    let mut found = BTreeSet::new();
+    let mut order = Vec::new();
+    #[cfg(feature = "test-hooks")]
+    let mut own_author = BTreeSet::new();
     for queued in group.pending_proposals() {
         let Proposal::Remove(remove) = queued.proposal() else {
             continue;
         };
-        // The author cannot commit its own removal; another member does.
-        if queued.sender() == &Sender::Member(remove.removed())
-            && remove.removed() != group.own_leaf_index()
+        // The author cannot commit the removal of its own leaf.
+        if remove.removed() == group.own_leaf_index()
+            || !own_remove(
+                roots,
+                &members,
+                queued.sender(),
+                remove.removed(),
+            )?
         {
-            let leaf = member_id(pinned(&members, queued.sender())?)?;
-            if !removing.contains(&leaf) {
-                found.insert(leaf);
-            }
+            continue;
+        }
+        let target = members
+            .iter()
+            .find(|member| member.index == remove.removed())
+            .ok_or_else(invalid)?;
+        let leaf = member_id(target)?;
+        #[cfg(feature = "test-hooks")]
+        if queued.sender() == &Sender::Member(remove.removed()) {
+            own_author.insert(leaf.clone());
+        }
+        if !removing.contains(&leaf) && !order.contains(&leaf) {
+            order.push(leaf);
         }
     }
+    // The store has no fixed order. The log has the leave of the
+    // leaf itself first, so the hook takes that one.
+    #[cfg(feature = "test-hooks")]
+    if ONLY_FIRST.with(std::cell::Cell::get) {
+        order.sort_by_key(|leaf| !own_author.contains(leaf));
+        order.truncate(1);
+    }
+    let mut found: BTreeSet<MemberId> = order.into_iter().collect();
     if let Some(owner) = old.owner() {
         let stays = roots.iter().any(|(leaf, root)| {
             root == owner
@@ -276,6 +335,8 @@ pub(crate) fn commit(
             )
             .map_err(|_| invalid())?;
     }
+    // Each leaf goes once, also when two leaves proposed its removal.
+    let mut taken: Vec<LeafNodeIndex> = Vec::new();
     let bundle = builder
         .load_psks(provider.storage())
         .map_err(|_| invalid())?
@@ -286,8 +347,21 @@ pub(crate) fn commit(
             }
             match queued.proposal() {
                 Proposal::Remove(remove) => {
-                    queued.sender() == &Sender::Member(remove.removed())
-                        && leaving_leaves.contains(&remove.removed())
+                    let index = remove.removed();
+                    let own = own_remove(
+                        &before,
+                        &members,
+                        queued.sender(),
+                        index,
+                    );
+                    if own.unwrap_or(false)
+                        && leaving_leaves.contains(&index)
+                        && !taken.contains(&index)
+                    {
+                        taken.push(index);
+                        return true;
+                    }
+                    false
                 }
                 _ => false,
             }
@@ -390,6 +464,83 @@ pub(crate) fn leave(
     Ok(message)
 }
 
+/// The proposals that remove the whole person of the signer: one for
+/// each leaf of its root. The own leaf goes first, so that a commit of
+/// only a part still leaves the other, living leaves to try again.
+pub(crate) fn leave_all(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+) -> Result<Vec<Vec<u8>>> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    group_state(&group)?;
+    let roots = leaf_roots(&group)?;
+    let members: Vec<_> = group.members().collect();
+    let own = group.own_leaf_index();
+    let own_root = roots
+        .get(&member_id(pinned(&members, &Sender::Member(own))?)?)
+        .ok_or_else(invalid)?;
+    let mut mine = Vec::new();
+    for member in &members {
+        if member.index != own
+            && roots.get(&member_id(member)?) == Some(own_root)
+        {
+            mine.push(member.index);
+        }
+    }
+    let first = group
+        .leave_group(&provider, signer)
+        .map_err(|_| anyhow!("leave failed"))?;
+    let mut messages = vec![first.to_bytes()?];
+    for index in mine {
+        let (message, _) = group
+            .propose_remove_member(&provider, signer, index)
+            .map_err(|_| anyhow!("leave failed"))?;
+        messages.push(message.to_bytes()?);
+    }
+    ensure!(
+        messages.iter().all(|m| m.len() <= MAX_ENVELOPE),
+        "proposal exceeds limit"
+    );
+    Ok(messages)
+}
+
+/// What a leaf that must leave does next.
+pub(crate) enum Departure {
+    /// The leaf is not in the group any more.
+    Gone,
+    /// A proposal for its removal waits in this epoch.
+    Waiting,
+    /// The proposal to send.
+    Propose(Vec<u8>),
+}
+
+/// The step of a device that left as a person: it proposes its own
+/// removal in each epoch where its leaf stays.
+pub(crate) fn departure(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+) -> Result<Departure> {
+    let group = load(conn, gid)?;
+    group_state(&group)?;
+    let own = group.own_leaf_index();
+    if !group.members().any(|member| member.index == own) {
+        return Ok(Departure::Gone);
+    }
+    let waits = group.pending_proposals().any(|queued| {
+        matches!(
+            queued.proposal(),
+            Proposal::Remove(remove) if remove.removed() == own
+        )
+    });
+    if waits {
+        return Ok(Departure::Waiting);
+    }
+    Ok(Departure::Propose(leave(conn, gid, signer)?))
+}
+
 pub(super) fn process_error(
     error: ProcessMessageError<rusqlite::Error>,
 ) -> anyhow::Error {
@@ -440,7 +591,13 @@ pub(crate) fn open_group(
             let Proposal::Remove(remove) = proposal.proposal() else {
                 return Err(invalid());
             };
-            if Sender::Member(remove.removed()) != *proposal.sender() {
+            let roots = leaf_roots(&group)?;
+            if !own_remove(
+                &roots,
+                &members,
+                proposal.sender(),
+                remove.removed(),
+            )? {
                 return Err(invalid());
             }
             group
@@ -469,8 +626,15 @@ pub(crate) fn open_group(
                             })
                             .ok_or_else(invalid)?;
                         let leaf = member_id(target)?;
-                        if queued.sender()
-                            == &Sender::Member(remove.removed())
+                        let by_ref = queued.proposal_or_ref_type()
+                            == ProposalOrRefType::Reference;
+                        if by_ref
+                            && own_remove(
+                                &before,
+                                &members,
+                                queued.sender(),
+                                remove.removed(),
+                            )?
                         {
                             proposed.insert(leaf.clone());
                         } else if queued.sender()

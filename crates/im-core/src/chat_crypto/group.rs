@@ -564,28 +564,6 @@ pub(crate) fn departure(
     Ok(Departure::Propose(messages))
 }
 
-/// Drops the stored proposals of this leaf, after an append of them
-/// failed. The next step of `departure` makes them again.
-pub(crate) fn drop_own_proposals(
-    conn: &Connection,
-    gid: &[u8],
-) -> Result<()> {
-    let provider = Provider::new(conn);
-    let mut group = load(conn, gid)?;
-    let own = Sender::Member(group.own_leaf_index());
-    let mine: Vec<_> = group
-        .pending_proposals()
-        .filter(|queued| *queued.sender() == own)
-        .map(|queued| queued.proposal_reference_ref().clone())
-        .collect();
-    for reference in mine {
-        group
-            .remove_pending_proposal(provider.storage(), &reference)
-            .map_err(|_| anyhow!("proposal not dropped"))?;
-    }
-    Ok(())
-}
-
 pub(super) fn process_error(
     error: ProcessMessageError<rusqlite::Error>,
 ) -> anyhow::Error {

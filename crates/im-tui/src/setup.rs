@@ -39,6 +39,8 @@ pub struct Wizard {
     pin: Option<Token>,
     /// A link code that waits for the name of this device.
     link_code: Option<Zeroizing<String>>,
+    /// The form sent its action and waits: it takes no input.
+    working: bool,
 }
 
 impl Wizard {
@@ -54,6 +56,7 @@ impl Wizard {
             endpoint: String::new(),
             pin: None,
             link_code: None,
+            working: false,
         }
     }
 
@@ -159,6 +162,9 @@ impl Wizard {
     }
 
     pub fn label(&self) -> &'static str {
+        if self.working {
+            return "Working...";
+        }
         match self.stage {
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
@@ -185,7 +191,48 @@ impl Wizard {
                 || is_link_code(self.input.trim())))
     }
 
+    /// Sends the current step. After an action the form waits and
+    /// takes no input, so typed text cannot go anywhere.
     pub fn submit(&mut self) -> Result<Option<Action>, &'static str> {
+        if self.working {
+            return Ok(None);
+        }
+        let result = self.submit_stage();
+        if matches!(result, Ok(Some(_))) {
+            self.working = true;
+        }
+        result
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.working
+    }
+
+    /// The action failed: the form takes input again.
+    pub fn resume(&mut self) {
+        self.working = false;
+        self.input.clear();
+    }
+
+    pub fn insert(&mut self, character: char) {
+        if !self.working {
+            self.input.push(character);
+        }
+    }
+
+    pub fn erase(&mut self) {
+        if !self.working {
+            self.input.pop();
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if !self.working {
+            self.input.push_str(text);
+        }
+    }
+
+    fn submit_stage(&mut self) -> Result<Option<Action>, &'static str> {
         match self.stage {
             Stage::Password => {
                 if self.input.is_empty()
@@ -335,6 +382,25 @@ mod tests {
             pin: Some(Zeroizing::new("A".repeat(43))),
             enrollment: Some(Zeroizing::new("Q".repeat(43))),
         }
+    }
+
+    #[test]
+    fn a_sent_form_takes_no_more_input() {
+        let mut wizard = Wizard::new(false);
+        wizard.paste("a long password");
+        assert!(matches!(
+            wizard.submit(),
+            Ok(Some(Action::Unlock { .. }))
+        ));
+        assert!(wizard.is_working());
+        wizard.insert('x');
+        wizard.paste("more");
+        assert!(wizard.input.is_empty());
+        assert!(matches!(wizard.submit(), Ok(None)));
+        assert_eq!(wizard.label(), "Working...");
+        wizard.resume();
+        wizard.insert('x');
+        assert_eq!(wizard.input.as_str(), "x");
     }
 
     #[test]

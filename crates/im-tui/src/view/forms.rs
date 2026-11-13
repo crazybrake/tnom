@@ -49,10 +49,12 @@ pub(super) fn draw(
         shown.chars().skip(count.saturating_sub(keep)).collect()
     };
     let column = crate::cell_width(&tail) as u16;
+    // a sent form shows no input line and no cursor.
+    let input = if form.is_working() { String::new() } else { tail };
     let mut lines = vec![
         Line::raw(""),
         Line::raw(format!(" {}", fit(label, room))),
-        Line::raw(format!(" {tail}")),
+        Line::raw(format!(" {input}")),
         Line::raw(""),
     ];
     if let Some(notice) = &state.notice {
@@ -66,8 +68,10 @@ pub(super) fn draw(
         lines.push(Line::styled(form.hint(), style.dim()));
     }
     frame.render_widget(Paragraph::new(lines), inner);
-    frame.set_cursor_position(Position::new(
-        inner.x + 1 + column,
-        inner.y + 2,
-    ));
+    if !form.is_working() {
+        frame.set_cursor_position(Position::new(
+            inner.x + 1 + column,
+            inner.y + 2,
+        ));
+    }
 }

@@ -371,6 +371,25 @@ fn form_masks_secret_fields() {
 }
 
 #[test]
+fn a_sent_password_form_shows_no_input() {
+    let state = im_app::state::AppState::new(
+        false,
+        std::path::PathBuf::from("/p"),
+        false,
+    );
+    let mut ui = im_tui::view::UiState::new(true);
+    let mut wizard = im_tui::setup::Wizard::new(false);
+    wizard.paste("a long password");
+    assert!(wizard.submit().unwrap().is_some());
+    wizard.insert('x');
+    ui.form = Some(wizard);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("Working..."), "{text}");
+    assert!(!text.contains("Password:"), "{text}");
+    assert!(!text.contains('•'), "{text}");
+}
+
+#[test]
 fn form_shows_a_failure_notice() {
     let mut state = im_app::state::AppState::new(
         false,

@@ -311,6 +311,12 @@ impl App {
                 | Action::Setup(Start::Link(_))
         );
         self.perform(action);
+        // A refusal at once leaves the form open: it takes input again.
+        let refused =
+            self.session.state.notice.as_ref().is_some_and(|n| n.error);
+        if let (true, Some(form)) = (refused, self.ui.form.as_mut()) {
+            form.resume();
+        }
     }
 
     // Fills the service steps of the form from the debug presets.
@@ -467,12 +473,12 @@ impl App {
             }
             LocalEdit::FormInsert(character) => {
                 if let Some(form) = self.ui.form.as_mut() {
-                    form.input.push(character);
+                    form.insert(character);
                 }
             }
             LocalEdit::FormErase => {
                 if let Some(form) = self.ui.form.as_mut() {
-                    form.input.pop();
+                    form.erase();
                 }
             }
             LocalEdit::SubmitForm => self.submit_form(),
@@ -520,7 +526,7 @@ impl App {
         // client; the composer must not get a secret.
         if let Some(form) = self.ui.form.as_mut() {
             let clean = text.trim_end_matches(['\r', '\n']);
-            form.input.push_str(&im_app::text::clean_text(clean));
+            form.paste(&im_app::text::clean_text(clean));
             return;
         }
         let state = &self.session.state;
@@ -603,6 +609,11 @@ impl App {
         if self.show_link_sas && matches!(state.phase, Phase::Open) {
             self.show_link_sas = false;
             self.session.perform(Action::ShowDevices);
+        }
+        if failed {
+            if let Some(form) = self.ui.form.as_mut() {
+                form.resume();
+            }
         }
         let state = &self.session.state;
         match state.phase {

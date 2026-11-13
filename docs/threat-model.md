@@ -257,6 +257,65 @@ and sender authenticity in that case.
 - evidence: `a_reader_has_no_write_token` and
   `a_removed_member_is_locked_out`.
 
+## access threats
+
+these threats come with the access control of gateways (stage A of
+the gateways design). the gateway is a server that issues one-use
+tokens to registered people.
+
+### a1: a leaked invitation or voucher
+
+- attack: an access invitation or an operator voucher is copied, posted
+  in public, or sold. whoever redeems it first gets a registration.
+- control: the right is one use, and the gateway refuses a second
+  redeem with `Code::Conflict`. an invited registration waits 7 days
+  before it can invite, and the invitation budget refills slowly.
+- limit: a leak before the first redeem gives the registration to the
+  wrong person. the inviter cannot take it back after the redeem.
+
+### a2: a hostile registrant
+
+- attack: a person with a registration spends chat tokens for junk
+  logs, or invites many accomplices.
+- control: the budgets bound the live logs (1000) and the invitations
+  (start 3, refill 1 each 7 days, maximum 20). the ceiling of new
+  registrations for each day (200) bounds the growth. a refusal gives
+  `Code::Quota` and a counter in the statistics, with no data about a
+  person.
+- limit: a determined person with a few registrations can still use
+  their budgets. the operator can turn the token key at once.
+
+### a3: a hostile operator splits the token key
+
+- attack: the operator gives one person a token key of its own, so the
+  tokens of that person are the only ones that use this key. the use
+  of a token then links to its person.
+- control: the key consistency check of stage B. an invitation and the
+  encrypted chats carry the key ID of each gateway, and a client that
+  sees another ID stops spending tokens and shows a warning.
+- limit: stage A has no check, so the split is not found yet. a person
+  with no peer on the gateway cannot compare.
+
+### a4: links by one TLS connection
+
+- attack: the operator sees that the requests of different chats of a
+  person come on one TLS connection or from one address, and so links
+  the chats. the blind tokens do not hide the network path.
+- control: none in stage A.
+- limit: open until the traffic goes through Tor.
+
+### a5: the turnover of the token key
+
+- attack: a token of an old key is used after the key has gone, or a
+  turnover makes valid tokens fail, or a turnover is used to find who
+  holds tokens of a given period.
+- control: the key turns each period (30 days). old tokens stay valid
+  for one more period, then the gateway refuses them with
+  `Code::Expired`. a spent token is kept in a spent set for each key.
+- limit: the turnover time can link a token to a period of its issue.
+  an emergency turn makes unspent tokens invalid, and the people have
+  to ask for new ones.
+
 ## explicit limits and review points
 
 the first-chat design still needs owner approval for sending before manual

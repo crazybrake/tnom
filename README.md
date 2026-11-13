@@ -557,6 +557,7 @@ repository instructions for checks and commit messages.
 - [protocol](docs/protocol.md)
 - [storage](docs/storage.md)
 - [threat model](docs/threat-model.md)
+- [standards](docs/standards.md)
 - [design evidence](docs/evidence/01-design.md)
 - [storage evidence](docs/evidence/02-storage.md)
 - [service evidence](docs/evidence/service.md)

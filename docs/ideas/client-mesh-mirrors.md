@@ -21,6 +21,19 @@ more than one gateway.
 - when the main gateway dies, the members make the next mirror of the
   list the main log, by a rule that each member applies the same way.
 
+## the variant of the owner
+
+the owner thinks of a simpler model (2026-11-13):
+
+- a client works with the gateway of its invitation, as today.
+- the sync to other gateways comes later, not in real time.
+- when a gateway dies, its clients move to a new gateway, by an
+  automatic step or by hand (open).
+- some data can be lost: the records that reached only the dead
+  gateway before a sync. the owner accepts this risk for the idea.
+
+this is an idea to think about, not a decision.
+
 ## what it gives
 
 - no single point of failure or of pressure: a chat with mirrors at

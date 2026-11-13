@@ -48,6 +48,10 @@ rusqlite/SQLCipher, serde, `im-wire`.
 - no per-person data in statistics; `stats.json` mode 0600.
 - a registration secret is a random 32-byte token; the server keeps its
   SHA-256 only, as it does for log tokens.
+- each program parameter (a flag of `imd`, `im`, `im-gui`, a server
+  setting) is documented with an example in the `README.md` of the
+  project and the matching document under `docs/` (owner rule
+  2026-11-13), in the task that adds it.
 - lines at most 75 characters, Simplified Technical English, the rules
   of `AGENTS.md`; each task ends with the tests of the crates it
   touches, and the last task with the full run under `caffeinate -i`.
@@ -268,6 +272,8 @@ rusqlite/SQLCipher, serde, `im-wire`.
 - [ ] **Step 2:** run; they fail. **Step 3:** implement. **Step 4:**
   they pass.
 - [ ] **Step 5:** update `docs/protocol.md` (the new operations),
-  `docs/storage.md` (server tables), `docs/features.md`, `README.md`.
+  `docs/storage.md` (server tables), `docs/features.md`, and
+  `README.md`: each new flag (`--voucher`, `--stats`) and each access
+  setting with its default and an example command or config line.
 - [ ] **Step 6:** the full run under `caffeinate -i`: 0 failed. commit
   `feat: vouchers and statistics of the gateway`.

@@ -237,6 +237,15 @@ pub(super) struct StoredRequest {
     pub auto: bool,
 }
 
+/// Leave proposals of a departing chat. They are void when the epoch
+/// changes.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DepartureOut {
+    pub epoch: u64,
+    pub unsent: Vec<Blob>,
+}
+
 /// A group commit that waits for the server log. It merges only when the
 /// client reads it as the first valid commit of its epoch.
 #[derive(Clone, Serialize, Deserialize)]
@@ -474,6 +483,10 @@ pub(super) struct Chat {
     /// and leaves too, in each epoch where its leaf stays.
     #[serde(default)]
     pub departing: bool,
+    /// The leave proposals that `departure` made in an epoch and that
+    /// are not appended yet. A failed append sends the same bytes again.
+    #[serde(default)]
+    pub departure_out: Option<DepartureOut>,
     #[serde(default)]
     pub rotation: Option<Rotation>,
     /// Local names of group members. They never leave this device.
@@ -817,6 +830,7 @@ impl Chat {
             closing: Vec::new(),
             leaving: false,
             departing: false,
+            departure_out: None,
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),

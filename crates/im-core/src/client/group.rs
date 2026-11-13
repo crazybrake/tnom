@@ -1388,7 +1388,9 @@ impl Client {
 
     /// The part of sync for chats that an own device left: delete the
     /// chat when this leaf is gone, else propose the own leave in the
-    /// epoch if no proposal waits.
+    /// epoch if no proposal waits. Proposals that were not appended
+    /// are sent again with the same bytes, so that the reference of a
+    /// lost reply stays the one in the MLS store.
     pub(super) fn depart(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let Ok(index) = state.chat_index(id) else { return Ok(()) };
@@ -1402,8 +1404,33 @@ impl Client {
             chat_crypto::Departure::Gone
         } else if chat.ready() && chat.writable {
             self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                let index = state.chat_index(id)?;
+                let chat = &mut state.chats[index];
+                let epoch = chat_crypto::epoch(conn, gid)?;
+                if let Some(out) = chat
+                    .departure_out
+                    .as_ref()
+                    .filter(|out| out.epoch == epoch)
+                {
+                    let unsent = out.unsent.iter();
+                    let unsent = unsent.map(|b| b.data().to_vec());
+                    return Ok(chat_crypto::Departure::Propose(
+                        unsent.collect(),
+                    ));
+                }
                 let signer = load_signer(conn, chat.own_leaf())?;
-                chat_crypto::departure(conn, gid, &signer)
+                let step = chat_crypto::departure(conn, gid, &signer)?;
+                chat.departure_out = match &step {
+                    chat_crypto::Departure::Propose(unsent) => {
+                        let unsent = unsent.iter().cloned().map(Blob::new);
+                        let unsent = unsent.collect::<Result<_>>()?;
+                        Some(DepartureOut { epoch, unsent })
+                    }
+                    _ => None,
+                };
+                state.save(conn)?;
+                Ok(step)
             })?
         } else {
             chat_crypto::Departure::Waiting
@@ -1419,16 +1446,51 @@ impl Client {
             chat_crypto::Departure::Waiting => Ok(()),
             chat_crypto::Departure::Propose(proposals) => {
                 for proposal in proposals {
-                    self.mailbox.request(Operation::Append {
-                        log: log.log.clone(),
-                        write: log.write.clone(),
-                        record: Blob::new(proposal)?,
-                        record_hash: None,
-                    })?;
+                    self.append_departure(id, log, proposal)?;
                 }
                 Ok(())
             }
         }
+    }
+
+    /// Appends one leave proposal of a departing chat. Only a confirmed
+    /// append takes it out of the unsent proposals.
+    fn append_departure(
+        &mut self,
+        id: &str,
+        log: &LogRef,
+        proposal: Vec<u8>,
+    ) -> Result<()> {
+        let record = Blob::new(proposal)?;
+        #[cfg(feature = "test-hooks")]
+        let hook = self.fail_departure.take();
+        #[cfg(not(feature = "test-hooks"))]
+        let hook: Option<bool> = None;
+        if hook == Some(false) {
+            return Err(ServiceError(Code::Unavailable).into());
+        }
+        let reply = self.mailbox.request(Operation::Append {
+            log: log.log.clone(),
+            write: log.write.clone(),
+            record: record.clone(),
+            record_hash: None,
+        })?;
+        if hook == Some(true) {
+            return Err(ServiceError(Code::Unavailable).into());
+        }
+        let Reply::Appended { seq } = reply else {
+            return Err(anyhow!("unexpected service response"));
+        };
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let Ok(index) = state.chat_index(id) else { return Ok(()) };
+            let chat = &mut state.chats[index];
+            if let Some(out) = chat.departure_out.as_mut() {
+                out.unsent.retain(|unsent| unsent.data() != record.data());
+            }
+            chat.note_own_record(seq);
+            state.save(conn)
+        })
     }
 
     /// Changes the group state. When a member loses a token, the write

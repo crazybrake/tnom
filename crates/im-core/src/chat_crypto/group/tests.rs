@@ -324,6 +324,51 @@ fn a_leave_proposal_is_committed_by_another_member() -> Result<()> {
 }
 
 #[test]
+fn a_leave_proposal_read_twice_is_committed_once() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let id = t.c.id.clone();
+    let proposal = t.c.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        leave(conn, &gid, &signer)
+    })?;
+    // The same bytes are in the log two times; the second copy is
+    // refused or ignored, and the store keeps one proposal.
+    for member in [&mut t.a, &mut t.b] {
+        assert!(matches!(
+            open(member, &gid, &proposal)?,
+            Opened::Leaving(_)
+        ));
+        let _ = open(member, &gid, &proposal);
+        let count = member.vault.transaction(|conn| {
+            let group = crate::chat_crypto::load(conn, &gid)?;
+            Ok(group.pending_proposals().count())
+        })?;
+        assert_eq!(count, 1);
+    }
+    let id = t.b.id.clone();
+    let committed = t.b.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        let found = commit_proposals(conn, &gid, &signer)?;
+        crate::chat_crypto::merge_pending(conn, &gid)?;
+        Ok(found.expect("a commit"))
+    })?;
+    let Opened::Commit(info) = open(&mut t.a, &gid, &committed.commit)?
+    else {
+        panic!("expected commit");
+    };
+    assert_eq!(info.leaving, vec![t.c.id.clone()]);
+    // The leaver holds the same reference, so it reads the commit.
+    assert!(matches!(
+        open(&mut t.c, &gid, &committed.commit)?,
+        Opened::Commit(_)
+    ));
+    let after = text(&mut t.a, &gid, b"after")?;
+    assert!(matches!(open(&mut t.b, &gid, &after)?, Opened::Text(..)));
+    Ok(())
+}
+
+#[test]
 fn a_removed_member_cannot_read_the_next_text() -> Result<()> {
     let mut t = trio()?;
     let gid = t.gid.clone();

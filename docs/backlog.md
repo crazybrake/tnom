@@ -247,14 +247,6 @@ release beyond the devices of the owner.
   person gets no proposals; `delete_and_tell` drops the `flush_self`
   error (log it); `unwrap_or(false)` in the filter; a partial append in
   leave is untested.
-- `depart` can leave proposals unsent: they go into the MLS store and
-  the transaction commits before the append; after a failed append the
-  next sync sees them as waiting and sends nothing in that epoch. a
-  drop of the stored proposals (633ea87) was reverted: after a lost
-  reply of an append that worked, the committer uses the sent proposal
-  that the device dropped, the device cannot read that commit and stays
-  departing for good. fix: keep the proposals and send the same bytes
-  again, or drop only those after the first failed append.
 - a failed user action resumes any open terminal form: it must resume
   only a working form when no action is pending, else it clears typed
   text or allows a second submit (`app.rs` `sync`).

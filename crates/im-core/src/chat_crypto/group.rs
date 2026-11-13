@@ -564,6 +564,11 @@ pub(crate) fn departure(
     Ok(Departure::Propose(messages))
 }
 
+/// The epoch of the stored group.
+pub(crate) fn epoch(conn: &Connection, gid: &[u8]) -> Result<u64> {
+    Ok(load(conn, gid)?.epoch().as_u64())
+}
+
 pub(super) fn process_error(
     error: ProcessMessageError<rusqlite::Error>,
 ) -> anyhow::Error {

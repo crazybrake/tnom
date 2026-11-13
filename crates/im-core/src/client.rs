@@ -326,6 +326,10 @@ pub struct Client {
     /// A test switch: stop after the append of the rekey commit.
     #[cfg(feature = "test-hooks")]
     stop_after_rekey: bool,
+    /// A test switch: the next leave proposal append of a departing
+    /// chat fails. With true, the server keeps the record.
+    #[cfg(feature = "test-hooks")]
+    fail_departure: Option<bool>,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -410,6 +414,8 @@ impl Client {
             hold_rekey: false,
             #[cfg(feature = "test-hooks")]
             stop_after_rekey: false,
+            #[cfg(feature = "test-hooks")]
+            fail_departure: None,
         })
     }
 
@@ -429,6 +435,8 @@ impl Client {
             hold_rekey: false,
             #[cfg(feature = "test-hooks")]
             stop_after_rekey: false,
+            #[cfg(feature = "test-hooks")]
+            fail_departure: None,
         })
     }
 
@@ -676,6 +684,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn refuse_next_append(&mut self, code: im_wire::Code) {
         self.refuse_append = Some(code);
+    }
+
+    /// Makes the next leave proposal append of a departing chat fail.
+    /// With `lost`, the append is done and only the reply is lost.
+    #[cfg(feature = "test-hooks")]
+    pub fn fail_next_departure(&mut self, lost: bool) {
+        self.fail_departure = Some(lost);
     }
 
     /// Whether the vault holds the root key of a chat.

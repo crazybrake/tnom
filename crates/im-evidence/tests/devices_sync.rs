@@ -428,6 +428,36 @@ fn a_lost_epoch_does_not_keep_a_leaf_of_the_person() -> Result<()> {
     Ok(())
 }
 
+/// The phone leaves, and bob makes the proposals of the phone void, so
+/// alice must propose the leave. Her first append fails; with `lost`
+/// the server keeps it and only the reply is lost.
+fn a_failed_departure_append(lost: bool) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, group, _, p_group) =
+        shared_group(&fixture)?;
+    phone.leave(p_group)?;
+    bob.set_title(group.clone(), "Renamed")?;
+    bob.sync()?;
+    alice.fail_next_departure(lost);
+    let _ = alice.sync();
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    assert_eq!(lines_with(&bob, &group, "left")?, 1);
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(phone.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_failed_departure_append_is_sent_again() -> Result<()> {
+    a_failed_departure_append(false)
+}
+
+#[test]
+fn a_departure_append_with_a_lost_reply_ends() -> Result<()> {
+    a_failed_departure_append(true)
+}
+
 #[test]
 fn a_direct_delete_on_one_device_deletes_on_all() -> Result<()> {
     let fixture = Fixture::new()?;

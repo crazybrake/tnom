@@ -50,6 +50,15 @@ option, not a selected enrollment protocol.
 - a gateway failure affects its chats, not chats on other gateways.
 - the first gateway is the default for new chats. the user can change
   the default or select another gateway for a new chat.
+- the profile keeps a list of gateways (local ID, endpoint, pin, access,
+  shown name), and each chat refers to one entry. the pin, not the
+  endpoint, tells two gateways apart. a join by invitation finds the
+  gateway by the pin of the code or adds it. a gateway belongs to the
+  chat, not to a person: all members of a group use the gateway of the
+  group (owner discussion 2026-11-13).
+- the chat list shows no gateway mark. the Info of a chat names its
+  gateway, and the connection state shows per gateway (owner decision
+  2026-11-13).
 
 ### server-enforced limits
 

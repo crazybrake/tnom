@@ -20,6 +20,8 @@ enum Who {
 }
 
 const SELECT_FIRST: &str = "Open a chat first";
+/// A code needs both persons in the chat.
+pub const VERIFY_WAITS: &str = "Verify needs the other person in the chat";
 const MAX_DEBUG_ERRORS: usize = 8;
 const BUSY_TEXT: &str =
     "The profile is open in another im client; close it first";
@@ -901,6 +903,12 @@ impl AppState {
                 return vec![Command::Import(code)];
             }
             Action::ShowVerify(None) => match self.active_chat() {
+                Some(chat)
+                    if chat.kind == GroupKind::Direct
+                        && chat.setup != Setup::Ready =>
+                {
+                    self.fail(VERIFY_WAITS)
+                }
                 Some(chat) => {
                     self.cur_mut().panel = Panel::Verify {
                         chat: chat.id.clone(),

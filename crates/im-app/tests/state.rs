@@ -190,6 +190,19 @@ fn a_confirmed_leave_deletes_a_direct_chat_at_once() {
 }
 
 #[test]
+fn verify_waits_for_the_other_person() {
+    for setup in [Setup::Pending, Setup::Expired] {
+        let mut waiting = chat("a", "ann");
+        waiting.setup = setup;
+        let mut state = open(vec![waiting]);
+        assert!(state.dispatch(Action::ShowVerify(None)).is_empty());
+        assert!(!matches!(state.view().panel, Panel::Verify { .. }));
+        assert!(errored(&state));
+        assert!(notice(&state).contains("other person"));
+    }
+}
+
+#[test]
 fn verify_uses_the_code_that_was_displayed() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::ShowVerify(None));

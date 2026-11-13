@@ -5,8 +5,8 @@ use super::{buttons, field_row, layer, perform_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::members::sections;
 use gpui::{
-    div, px, AnyElement, App, AppContext, Context, Entity,
-    InteractiveElement, IntoElement, ParentElement, Render,
+    div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context,
+    Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
@@ -16,7 +16,7 @@ use im_app::action::Action;
 use im_app::state::{AppState, Panel};
 use im_app::text::clean_text;
 use im_app::view::ViewId;
-use im_core::client::{ChatId, Verification};
+use im_core::client::{ChatId, Setup, Verification};
 use im_core::group::GroupKind;
 
 pub struct InfoPanel {
@@ -292,6 +292,7 @@ impl Render for InfoPanel {
             return div().into_any_element();
         };
         let direct = chat.kind == GroupKind::Direct;
+        let ready = chat.setup == Setup::Ready;
         let shown = verification(chat.verification);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
@@ -377,18 +378,21 @@ impl Render for InfoPanel {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().child(shown))
-                    .child(
-                        Button::new("verify").label("Verify").on_click(
-                            move |_, _, cx| {
-                                perform_in(
-                                    &bridge,
-                                    view,
-                                    Action::ShowVerify(None),
-                                    cx,
-                                )
-                            },
-                        ),
-                    ),
+                    .when(ready, |row| {
+                        row.child(
+                            Button::new("verify")
+                                .debug_selector(|| "verify".into())
+                                .label("Verify")
+                                .on_click(move |_, _, cx| {
+                                    perform_in(
+                                        &bridge,
+                                        view,
+                                        Action::ShowVerify(None),
+                                        cx,
+                                    )
+                                }),
+                        )
+                    }),
             );
             panel = panel.child(
                 div().pt(super::theme::tokens().space[2]).child(
@@ -535,6 +539,52 @@ mod tests {
         info.update(cx, |info, cx| info.confirm_leave(true, cx));
         let done = bridge.read_with(cx, |b, _| b.performed.clone());
         assert_eq!(done, ["Leave"]);
+    }
+
+    #[gpui::test]
+    fn verify_shows_only_with_the_other_person(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::chat;
+        use gpui::AppContext;
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::{Setup, Snapshot};
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut waiting = chat("w", "Wes");
+        waiting.setup = Setup::Pending;
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            chats: vec![chat("a", "Ann"), waiting],
+            own_label: String::new(),
+            server: String::new(),
+            last_chat: None,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
+            transfers: Vec::new(),
+        }));
+        bridge.session.perform(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("verify").is_some());
+        bridge.update(cx, |b, cx| {
+            b.session.perform(Action::SelectChat("w".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("delete-chat").is_some());
+        assert!(cx.debug_bounds("verify").is_none());
     }
 
     #[gpui::test]

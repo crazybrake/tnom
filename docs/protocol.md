@@ -50,15 +50,20 @@ box IDs and all tokens are random 32-byte values.
 | operation | access | reply |
 | --- | --- | --- |
 | `check_enrollment` | enrollment token | `done` |
-| `create_log` | enrollment token | `log` with the log ID |
+| `create_log` | enrollment token or chat token | `log` with the log ID |
 | `append` | write token | `appended` with the sequence number |
 | `fetch` | read token | `records` and the oldest number |
-| `create_join_box` | enrollment, manage token | box ID, write token |
+| `create_join_box` | see below, and manage token | box ID, write token |
 | `post_join` | box write token | `posted` with the request number |
 | `fetch_joins` | manage token of the box log | open requests |
 | `close_join_box` | manage token of the box log | `done` |
 | `rotate_tokens` | manage token | `done` |
 | `delete_record` | manage token or record token | `done` |
+| `token_keys` | none | `token_keys` |
+| `redeem` | registration right | `registered` |
+| `issue` | registration secret | `issued` |
+| `exchange` | tokens of a valid key | `issued` |
+| `delete_log` | manage token of a paid log | `refunded` |
 
 - `create_log` takes the three token hashes.
 - `append` can carry `record_hash`, the hash of a random record token.
@@ -78,6 +83,71 @@ box IDs and all tokens are random 32-byte values.
 - `post_join` to a closed box gets `closed`. a request above the limit
   gets `invalid`, and a full box gets `quota`.
 - the server knows no members, names, or links between logs.
+
+### access tokens
+
+a chat token pays for a new log. the tokens are VOPRF tokens (RFC 9497,
+VOPRF mode, `ristretto255-SHA512`); see [standards](standards.md). the
+server evaluates blinded elements, so it cannot link an issue to a
+spend. each token kind, `chat` and `invite`, has its own key, so a
+token of one kind does not pay for the other.
+
+wire forms:
+
+- a blinded element and an evaluated element are 32 bytes; a batch
+  proof is 64 bytes; a public key is 32 bytes. all are base64url
+  strings.
+- a key ID is the full SHA-256 of the public key, 32 bytes.
+- a token is `{"key": KEY_ID, "token": {"input": 32 bytes, "output":
+  64 bytes}}`.
+- a token key is `{"kind", "id", "public", "starts_at", "ends_at"}`.
+
+operations:
+
+- `token_keys {}` gives each key that still verifies, with a current
+  key of each kind. the client checks that `public` hashes to `id`.
+- `redeem {right, secret, blinded}` uses a registration right once. a
+  used right gets `conflict`, an unknown right `unauthorized`.
+  `secret` is a random 32-byte value of the client; the server keeps
+  its SHA-256 only, and a known secret gets `conflict`. `blinded` has
+  1 to the batch size (default 50) plus one elements: the first batch
+  of chat tokens and one token for the self group. the reply is
+  `registered {evaluated, proof, key}`, with one proof for the batch.
+- `issue {secret, kind, blinded}` gives a batch of `kind` (`chat` or
+  `invite`) tokens to the registration of `secret`. an unknown secret
+  gets `unauthorized`. `blinded` has 1 to the batch size elements. the
+  reply is `issued {evaluated, proof, key}`.
+- `create_log` takes `enrollment` or `token` (a chat token), not both
+  and not none, else `invalid`. a log made with a token is paid.
+- `create_join_box` takes `enrollment`, `token`, or none of them. with
+  none, the log must be paid: one chat token pays for a log and its
+  boxes. a log of the enrollment with no token gets `unauthorized`.
+- `delete_log {log, manage, blinded}` removes a paid log with its
+  records, join boxes, and join requests, and gives back one chat
+  token: `refunded {evaluated, proof, key}`. a wrong manage token or a
+  log that is gone gets `unauthorized`, so a log refunds once. a log of
+  the enrollment gets `invalid`.
+- `exchange {kind, tokens, blinded}` spends tokens of a key that still
+  verifies and gives the same count of tokens with the current key.
+  the counts must match and be 1 to the batch size, else `invalid`.
+
+the server checks a token in this order, all in the transaction of the
+operation:
+
+1. parse the request; a wrong batch size gets `invalid`.
+2. find the key of the token by its ID. a key that is out of its
+   validity or unknown gets `expired`; a key of the other kind gets
+   `unauthorized`.
+3. verify the token under that key in constant time. a bad token gets
+   `unauthorized`.
+4. spend it: add the SHA-256 of its input to the spent set of that key.
+   a token that was spent before gets `conflict`.
+5. do the operation. if the operation fails, the transaction rolls
+   back and the token is not spent.
+
+a key issues for one period (default 30 days) and verifies for one more
+period. two periods after its end, it leaves with its spent set. an
+error reply never holds token bytes.
 
 ## contact code
 

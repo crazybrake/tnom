@@ -232,7 +232,8 @@ impl Client {
         let manage = own.manage.clone().ok_or_else(invalid)?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: state.enrollment()?.clone(),
+                enrollment: Some(state.enrollment()?.clone()),
+                token: None,
                 log: log.log.clone(),
                 manage,
             })?

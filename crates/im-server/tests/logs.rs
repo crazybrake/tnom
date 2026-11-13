@@ -73,7 +73,8 @@ fn log(service: &mut QueueService) -> Log {
     let reply = ok(
         service,
         Operation::CreateLog {
-            enrollment: ENROLLMENT,
+            enrollment: Some(ENROLLMENT),
+            token: None,
             read_hash: hash(&read),
             write_hash: hash(&write),
             manage_hash: hash(&manage),
@@ -133,7 +134,8 @@ fn create_log_needs_enrollment() {
     denied(
         &mut service,
         Operation::CreateLog {
-            enrollment: Fixed([9; 32]),
+            enrollment: Some(Fixed([9; 32])),
+            token: None,
             read_hash: Fixed([0; 32]),
             write_hash: Fixed([0; 32]),
             manage_hash: Fixed([0; 32]),
@@ -190,7 +192,8 @@ fn wrong_tokens_are_unauthorized() {
     denied(
         &mut service,
         Operation::CreateJoinBox {
-            enrollment: ENROLLMENT,
+            enrollment: Some(ENROLLMENT),
+            token: None,
             log: bad_write.id.clone(),
             manage: wrong,
         },
@@ -317,7 +320,8 @@ fn join_box(service: &mut QueueService, log: &Log) -> (LogId, Token) {
     let reply = ok(
         service,
         Operation::CreateJoinBox {
-            enrollment: ENROLLMENT,
+            enrollment: Some(ENROLLMENT),
+            token: None,
             log: log.id.clone(),
             manage: log.manage.clone(),
         },
@@ -573,7 +577,8 @@ fn join_boxes_for_one_log_are_limited() {
     denied(
         &mut service,
         Operation::CreateJoinBox {
-            enrollment: ENROLLMENT,
+            enrollment: Some(ENROLLMENT),
+            token: None,
             log: log.id.clone(),
             manage: log.manage.clone(),
         },

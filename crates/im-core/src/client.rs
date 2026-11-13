@@ -358,7 +358,8 @@ fn create_log(
     let manage = token()?;
     let reply = mailbox
         .request(Operation::CreateLog {
-            enrollment: enrollment.clone(),
+            enrollment: Some(enrollment.clone()),
+            token: None,
             read_hash: hash(&read),
             write_hash: hash(&write),
             manage_hash: hash(&manage),
@@ -478,7 +479,8 @@ impl Client {
             create_log(self.mailbox.as_mut(), state.enrollment()?)?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: state.enrollment()?.clone(),
+                enrollment: Some(state.enrollment()?.clone()),
+                token: None,
                 log: log.log.clone(),
                 manage: manage.clone(),
             })?

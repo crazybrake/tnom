@@ -1,11 +1,11 @@
 pub mod access;
 
-use access::AccessSettings;
+use access::{AccessSettings, RightKind};
 use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
     Blob, Code, Fixed, Hash, JoinEntry, LogId, Operation, Outcome, Record,
-    Reply, Request, Response, Token, MAX_FETCH, MAX_FRAME,
+    Reply, Request, Response, Token, TokenKind, MAX_FETCH, MAX_FRAME,
     MAX_JOIN_REQUEST, PROTOCOL_VERSION,
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -50,11 +50,11 @@ impl fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
-fn reject<T>(code: Code) -> Result<T> {
+pub(crate) fn reject<T>(code: Code) -> Result<T> {
     Err(anyhow::Error::new(Rejected(code)))
 }
 
-fn hash(bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn hash(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
@@ -89,7 +89,8 @@ impl QueueService {
                         write_hash BLOB NOT NULL,
                         manage_hash BLOB NOT NULL,
                         next_seq INTEGER NOT NULL DEFAULT 1,
-                        touched INTEGER NOT NULL DEFAULT 0
+                        touched INTEGER NOT NULL DEFAULT 0,
+                        paid INTEGER NOT NULL DEFAULT 0
                     );
                     CREATE TABLE IF NOT EXISTS records (
                         log_id BLOB NOT NULL,
@@ -143,6 +144,19 @@ impl QueueService {
                          ALTER TABLE records ADD COLUMN digest BLOB;",
                     )?;
                 }
+                // A log from before tokens was made with the enrollment.
+                let paid: i64 = conn.query_row(
+                    "SELECT count(*) FROM pragma_table_info('logs')
+                     WHERE name = 'paid'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if paid == 0 {
+                    conn.execute_batch(
+                        "ALTER TABLE logs ADD COLUMN paid INTEGER
+                         NOT NULL DEFAULT 0;",
+                    )?;
+                }
                 access::create_tables(conn)?;
                 match enrollment {
                     Some(token) => {
@@ -183,6 +197,17 @@ impl QueueService {
         self.access = settings;
     }
 
+    /// Makes one voucher right. The server keeps its hash; only the
+    /// caller gets the right.
+    pub fn add_voucher(&mut self) -> Result<Token> {
+        let right: Token = Fixed(random_bytes()?);
+        let digest = hash(&right.0);
+        self.vault.transaction(|conn| {
+            access::add_right(conn, &digest, RightKind::Voucher)
+        })?;
+        Ok(right)
+    }
+
     /// Replaces the enrollment secret, as `imd --setup` does on a new
     /// start. Only tests call this.
     pub fn set_enrollment(&mut self, token: &Token) -> Result<()> {
@@ -203,9 +228,10 @@ impl QueueService {
         let outcome = if version != PROTOCOL_VERSION {
             Outcome::Error(Code::Invalid)
         } else {
-            let result = self
-                .vault
-                .transaction(|conn| dispatch(conn, operation, &limits));
+            let settings = &self.access;
+            let result = self.vault.transaction(|conn| {
+                dispatch(conn, operation, &limits, settings)
+            });
             match result {
                 Ok(reply) => Outcome::Ok(reply),
                 Err(error) => {
@@ -506,11 +532,42 @@ fn join_box(
     found.map_or_else(|| reject(Code::Unauthorized), Ok)
 }
 
+// Whether a token paid for a log. A box of such a log needs no token.
+fn paid(conn: &Connection, log: &LogId) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT paid FROM logs WHERE id=?1",
+            [log.0.as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+// Removes a log with its records, join boxes, and join requests.
+fn delete_log(conn: &Connection, log: &LogId) -> Result<()> {
+    let id = log.0.as_slice();
+    conn.execute(
+        "DELETE FROM join_requests WHERE box_id IN
+         (SELECT id FROM join_boxes WHERE log_id=?1)",
+        [id],
+    )?;
+    conn.execute("DELETE FROM join_boxes WHERE log_id=?1", [id])?;
+    conn.execute("DELETE FROM records WHERE log_id=?1", [id])?;
+    conn.execute("DELETE FROM logs WHERE id=?1", [id])?;
+    Ok(())
+}
+
+// Each check that spends a token runs in the transaction of the
+// operation: the order is verify, spend, then the operation. A failed
+// operation rolls the spend back.
 fn dispatch(
     conn: &Connection,
     operation: Operation,
     limits: &Limits,
+    settings: &AccessSettings,
 ) -> Result<Reply> {
+    let now = limits.now;
     match operation {
         Operation::CheckEnrollment { enrollment } => {
             enrolled(conn, &enrollment)?;
@@ -518,11 +575,28 @@ fn dispatch(
         }
         Operation::CreateLog {
             enrollment,
+            token,
             read_hash,
             write_hash,
             manage_hash,
         } => {
-            enrolled(conn, &enrollment)?;
+            let paid = match (enrollment, token) {
+                (Some(enrollment), None) => {
+                    enrolled(conn, &enrollment)?;
+                    false
+                }
+                (None, Some(token)) => {
+                    access::pay(
+                        conn,
+                        settings,
+                        TokenKind::Chat,
+                        &token,
+                        now,
+                    )?;
+                    true
+                }
+                _ => return reject(Code::Invalid),
+            };
             remove_idle_logs(conn, limits)?;
             let count: i64 =
                 conn.query_row("SELECT count(*) FROM logs", [], |row| {
@@ -536,13 +610,14 @@ fn dispatch(
                 [&read_hash, &write_hash, &manage_hash];
             conn.execute(
                 "INSERT INTO logs(id,read_hash,write_hash,manage_hash,
-                 touched) VALUES (?1,?2,?3,?4,?5)",
+                 touched,paid) VALUES (?1,?2,?3,?4,?5,?6)",
                 params![
                     log.0.as_slice(),
                     hashes[0].0.as_slice(),
                     hashes[1].0.as_slice(),
                     hashes[2].0.as_slice(),
-                    limits.now as i64
+                    limits.now as i64,
+                    paid
                 ],
             )?;
             Ok(Reply::Log { log })
@@ -560,9 +635,30 @@ fn dispatch(
             touch(conn, &log, limits)?;
             fetch(conn, &log, after, limit, limits)
         }
-        Operation::CreateJoinBox { enrollment, log, manage } => {
-            enrolled(conn, &enrollment)?;
+        Operation::CreateJoinBox { enrollment, token, log, manage } => {
+            let free = match (enrollment, token) {
+                (Some(enrollment), None) => {
+                    enrolled(conn, &enrollment)?;
+                    false
+                }
+                (None, Some(token)) => {
+                    access::pay(
+                        conn,
+                        settings,
+                        TokenKind::Chat,
+                        &token,
+                        now,
+                    )?;
+                    false
+                }
+                (None, None) => true,
+                (Some(_), Some(_)) => return reject(Code::Invalid),
+            };
             authorize(conn, &log, &manage, Access::Manage)?;
+            // the token of the log paid for its boxes
+            if free && !paid(conn, &log)? {
+                return reject(Code::Unauthorized);
+            }
             let boxes: i64 = conn.query_row(
                 // a closed box takes no more requests, so only the
                 // open ones count to the limit.
@@ -707,6 +803,25 @@ fn dispatch(
                 ],
             )?;
             Ok(Reply::Done)
+        }
+        Operation::TokenKeys {} => access::token_keys(conn, settings, now),
+        Operation::Redeem { right, secret, blinded } => {
+            access::redeem(conn, settings, now, &right, &secret, &blinded)
+        }
+        Operation::Issue { secret, kind, blinded } => {
+            access::issue(conn, settings, now, &secret, kind, &blinded)
+        }
+        Operation::Exchange { kind, tokens, blinded } => {
+            access::exchange(conn, settings, now, kind, &tokens, &blinded)
+        }
+        Operation::DeleteLog { log, manage, blinded } => {
+            authorize(conn, &log, &manage, Access::Manage)?;
+            // a log of the enrollment was not paid for
+            if !paid(conn, &log)? {
+                return reject(Code::Invalid);
+            }
+            delete_log(conn, &log)?;
+            access::refund(conn, settings, now, &blinded)
         }
         Operation::CloseJoinBox { log, manage, join_box: id } => {
             authorize(conn, &log, &manage, Access::Manage)?;

@@ -95,7 +95,8 @@ fn operations() -> Vec<Operation> {
     vec![
         Operation::CheckEnrollment { enrollment: token(1) },
         Operation::CreateLog {
-            enrollment: token(1),
+            enrollment: Some(token(1)),
+            token: None,
             read_hash: token(2),
             write_hash: token(3),
             manage_hash: token(4),
@@ -121,7 +122,8 @@ fn operations() -> Vec<Operation> {
             limit: 2,
         },
         Operation::CreateJoinBox {
-            enrollment: token(1),
+            enrollment: Some(token(1)),
+            token: None,
             log: token(5),
             manage: token(8),
         },
@@ -141,7 +143,46 @@ fn operations() -> Vec<Operation> {
             manage: token(8),
             join_box: token(9),
         },
+        Operation::CreateLog {
+            enrollment: None,
+            token: Some(paid()),
+            read_hash: token(2),
+            write_hash: token(3),
+            manage_hash: token(4),
+        },
+        Operation::TokenKeys {},
+        Operation::Redeem {
+            right: token(1),
+            secret: token(2),
+            blinded: vec![blinded()],
+        },
+        Operation::Issue {
+            secret: token(2),
+            kind: TokenKind::Invite,
+            blinded: vec![blinded(), blinded()],
+        },
+        Operation::Exchange {
+            kind: TokenKind::Chat,
+            tokens: vec![paid()],
+            blinded: vec![blinded()],
+        },
+        Operation::DeleteLog {
+            log: token(5),
+            manage: token(8),
+            blinded: blinded(),
+        },
     ]
+}
+
+fn blinded() -> Blinded {
+    Blinded::from_bytes(&[3; 32]).unwrap()
+}
+
+fn paid() -> AccessToken {
+    AccessToken {
+        key: KeyId([6; 32]),
+        token: im_token::Token { input: [1; 32], output: [2; 64] },
+    }
 }
 
 #[test]
@@ -182,6 +223,10 @@ fn unknown_fields_and_old_operations_are_rejected() -> Result<()> {
 
 #[test]
 fn each_reply_round_trips() -> Result<()> {
+    let public =
+        im_token::IssuerKey::generate(&mut rand::rngs::OsRng).public();
+    let evaluated = Evaluated::from_bytes(&[4; 32])?;
+    let proof = Proof::from_bytes(&[5; 64])?;
     let replies = vec![
         Reply::Done,
         Reply::Log { log: token(1) },
@@ -203,6 +248,26 @@ fn each_reply_round_trips() -> Result<()> {
                 request: Blob::new(vec![3])?,
             }],
         },
+        Reply::TokenKeys {
+            keys: vec![TokenKey {
+                kind: TokenKind::Chat,
+                id: public.id(),
+                public: public.clone(),
+                starts_at: 1,
+                ends_at: 2,
+            }],
+        },
+        Reply::Registered {
+            evaluated: vec![evaluated.clone()],
+            proof: proof.clone(),
+            key: public.id(),
+        },
+        Reply::Issued {
+            evaluated: vec![evaluated.clone()],
+            proof: proof.clone(),
+            key: public.id(),
+        },
+        Reply::Refunded { evaluated, proof, key: public.id() },
     ];
     for reply in replies {
         let response = Response {

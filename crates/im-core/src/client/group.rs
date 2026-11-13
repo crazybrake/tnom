@@ -281,7 +281,8 @@ impl Client {
             Fixed(chat.group.as_deref().ok_or_else(invalid)?.try_into()?);
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: state.enrollment()?.clone(),
+                enrollment: Some(state.enrollment()?.clone()),
+                token: None,
                 log: log.log.clone(),
                 manage,
             })?

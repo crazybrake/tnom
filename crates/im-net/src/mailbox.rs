@@ -116,6 +116,23 @@ impl Mailbox for RemoteMailbox {
                         | (Operation::CloseJoinBox { .. }, Reply::Done)
                         | (Operation::RotateTokens { .. }, Reply::Done)
                         | (Operation::DeleteRecord { .. }, Reply::Done)
+                        | (
+                            Operation::TokenKeys { .. },
+                            Reply::TokenKeys { .. }
+                        )
+                        | (
+                            Operation::Redeem { .. },
+                            Reply::Registered { .. }
+                        )
+                        | (Operation::Issue { .. }, Reply::Issued { .. })
+                        | (
+                            Operation::Exchange { .. },
+                            Reply::Issued { .. }
+                        )
+                        | (
+                            Operation::DeleteLog { .. },
+                            Reply::Refunded { .. }
+                        )
                 ),
                 "response kind mismatch"
             );

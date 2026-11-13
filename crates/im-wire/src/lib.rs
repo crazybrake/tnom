@@ -1,5 +1,6 @@
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+pub use im_token::{Blinded, Evaluated, KeyId, Proof, PublicKey};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
@@ -115,6 +116,34 @@ pub type Token = Fixed<32>;
 pub type LogId = Fixed<32>;
 pub type Hash = Fixed<32>;
 
+/// A VOPRF token with the ID of the key that issued it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessToken {
+    pub key: KeyId,
+    pub token: im_token::Token,
+}
+
+/// The kind of a token. Each kind has its own key, so that a token of
+/// one kind cannot pay for the other.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenKind {
+    Chat,
+    Invite,
+}
+
+/// A token key of the server and the time in which it issues.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenKey {
+    pub kind: TokenKind,
+    pub id: KeyId,
+    pub public: PublicKey,
+    pub starts_at: u64,
+    pub ends_at: u64,
+}
+
 pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_JOIN_REQUEST: usize = 8192;
 pub const MAX_FETCH: u32 = 32;
@@ -135,8 +164,12 @@ pub enum Operation {
     CheckEnrollment {
         enrollment: Token,
     },
+    /// Takes the enrollment secret or one chat token.
     CreateLog {
-        enrollment: Token,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enrollment: Option<Token>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<AccessToken>,
         read_hash: Hash,
         write_hash: Hash,
         manage_hash: Hash,
@@ -155,8 +188,13 @@ pub enum Operation {
         after: u64,
         limit: u32,
     },
+    /// A log made with a token needs neither the enrollment nor a
+    /// token.
     CreateJoinBox {
-        enrollment: Token,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enrollment: Option<Token>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<AccessToken>,
         log: LogId,
         manage: Token,
     },
@@ -190,6 +228,31 @@ pub enum Operation {
         seq: u64,
         token: Token,
     },
+    TokenKeys {},
+    /// Uses a registration right once. The server keeps the hash of
+    /// `secret` and evaluates the first batch of chat tokens.
+    Redeem {
+        right: Token,
+        secret: Token,
+        blinded: Vec<Blinded>,
+    },
+    Issue {
+        secret: Token,
+        kind: TokenKind,
+        blinded: Vec<Blinded>,
+    },
+    /// Spends tokens of an old key for the same count of new ones.
+    Exchange {
+        kind: TokenKind,
+        tokens: Vec<AccessToken>,
+        blinded: Vec<Blinded>,
+    },
+    /// Removes a log made with a token and gives one chat token back.
+    DeleteLog {
+        log: LogId,
+        manage: Token,
+        blinded: Blinded,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -221,6 +284,10 @@ pub enum Reply {
     JoinBox { join_box: LogId, write: Token },
     Posted { number: u64 },
     Joins { requests: Vec<JoinEntry> },
+    TokenKeys { keys: Vec<TokenKey> },
+    Registered { evaluated: Vec<Evaluated>, proof: Proof, key: KeyId },
+    Issued { evaluated: Vec<Evaluated>, proof: Proof, key: KeyId },
+    Refunded { evaluated: Evaluated, proof: Proof, key: KeyId },
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -300,6 +367,11 @@ impl Operation {
             Self::CloseJoinBox { .. } => "close_join_box",
             Self::RotateTokens { .. } => "rotate_tokens",
             Self::DeleteRecord { .. } => "delete_record",
+            Self::TokenKeys { .. } => "token_keys",
+            Self::Redeem { .. } => "redeem",
+            Self::Issue { .. } => "issue",
+            Self::Exchange { .. } => "exchange",
+            Self::DeleteLog { .. } => "delete_log",
         }
     }
 }

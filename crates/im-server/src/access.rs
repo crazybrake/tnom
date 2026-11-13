@@ -1,11 +1,13 @@
-//! Storage for access: registrations, rights, token keys, spent sets,
-//! and daily counters. The wire operations come later.
+//! Access: registrations, rights, token keys, spent sets, daily
+//! counters, and the operations of access.
 
-// Task 4 adds the callers of these helpers.
-#![allow(dead_code)]
-
+use crate::{hash, reject};
 use anyhow::{anyhow, Result};
 use im_token::{IssuerKey, KeyId};
+use im_wire::{
+    AccessToken, Blinded, Code, Evaluated, Proof, Reply, Token, TokenKey,
+    TokenKind,
+};
 use rand::rngs::OsRng;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -48,9 +50,24 @@ impl Default for AccessSettings {
 }
 
 pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
+    // Keys from before the kinds never issued a token: no operation
+    // used them. Such a table goes, and new keys start.
+    let old: i64 = conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('token_keys')
+         WHERE name = 'id' AND NOT EXISTS (SELECT 1 FROM
+         pragma_table_info('token_keys') WHERE name = 'kind')",
+        [],
+        |row| row.get(0),
+    )?;
+    if old > 0 {
+        conn.execute_batch(
+            "DROP TABLE token_keys; DROP TABLE IF EXISTS spent;",
+        )?;
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS token_keys (
             id BLOB PRIMARY KEY NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('chat', 'invite')),
             secret BLOB NOT NULL,
             starts_at INTEGER NOT NULL,
             ends_at INTEGER NOT NULL
@@ -96,6 +113,15 @@ pub enum KeyState {
     Expired,
     /// The server has no such key.
     Unknown,
+    /// The key is of the other kind.
+    OtherKind,
+}
+
+fn kind_name(kind: TokenKind) -> &'static str {
+    match kind {
+        TokenKind::Chat => "chat",
+        TokenKind::Invite => "invite",
+    }
 }
 
 fn load(secret: &[u8]) -> Result<IssuerKey> {
@@ -103,19 +129,21 @@ fn load(secret: &[u8]) -> Result<IssuerKey> {
         .map_err(|_| anyhow!("stored token key is invalid"))
 }
 
-/// Returns the current key. A key turns over at its `ends_at`: then
-/// a new key starts. A key that is two periods past its end leaves,
-/// with its spent set.
+/// Returns the current key of a kind. A key turns over at its
+/// `ends_at`: then a new key starts. A key that is two periods past
+/// its end leaves, with its spent set. A turnover writes, so the
+/// caller must run this inside its transaction.
 pub(crate) fn current_key(
     conn: &Connection,
     settings: &AccessSettings,
+    kind: TokenKind,
     now: u64,
 ) -> Result<IssuerKey> {
     let stored: Option<Vec<u8>> = conn
         .query_row(
             "SELECT secret FROM token_keys
-             WHERE starts_at <= ?1 AND ?1 < ends_at",
-            [now as i64],
+             WHERE kind = ?2 AND starts_at <= ?1 AND ?1 < ends_at",
+            params![now as i64, kind_name(kind)],
             |row| row.get(0),
         )
         .optional()?;
@@ -131,10 +159,11 @@ pub(crate) fn current_key(
     conn.execute("DELETE FROM token_keys WHERE ends_at <= ?1", [cutoff])?;
     let key = IssuerKey::generate(&mut OsRng);
     conn.execute(
-        "INSERT INTO token_keys (id, secret, starts_at, ends_at)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO token_keys (id, kind, secret, starts_at, ends_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             key.id().0.as_slice(),
+            kind_name(kind),
             key.to_bytes().as_slice(),
             now as i64,
             (now + settings.key_period) as i64
@@ -147,22 +176,25 @@ pub(crate) fn current_key(
 pub(crate) fn key_state(
     conn: &Connection,
     settings: &AccessSettings,
+    kind: TokenKind,
     id: &KeyId,
     now: u64,
 ) -> Result<KeyState> {
-    let row: Option<(Vec<u8>, i64, i64)> = conn
+    let row: Option<(String, Vec<u8>, i64, i64)> = conn
         .query_row(
-            "SELECT secret, starts_at, ends_at FROM token_keys
+            "SELECT kind, secret, starts_at, ends_at FROM token_keys
              WHERE id = ?1",
             [id.0.as_slice()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((secret, starts, ends)) = row else {
+    let Some((stored, secret, starts, ends)) = row else {
         return Ok(KeyState::Unknown);
     };
     let (starts, ends) = (starts as u64, ends as u64);
-    Ok(if now < starts {
+    Ok(if stored != kind_name(kind) {
+        KeyState::OtherKind
+    } else if now < starts {
         KeyState::Unknown
     } else if now < ends {
         KeyState::Current(load(&secret)?)
@@ -235,8 +267,9 @@ pub(crate) fn use_right(
     }))
 }
 
-/// A stored registration.
+/// A stored registration. The checks of the budgets read its fields.
 #[derive(Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(crate) struct Registration {
     pub created_at: u64,
     pub chat_issued: u32,
@@ -298,6 +331,8 @@ pub(crate) enum Counter {
     SpentChat,
     SpentInvite,
     Refunds,
+    // Counted when the daily ceiling refuses a registration.
+    #[allow(dead_code)]
     QuotaRefusals,
 }
 
@@ -337,7 +372,9 @@ pub(crate) fn count(
     Ok(())
 }
 
-/// A counter of the day of `now`; zero on a new day.
+/// A counter of the day of `now`; zero on a new day. The statistics
+/// file reads it.
+#[allow(dead_code)]
 pub(crate) fn counted(
     conn: &Connection,
     now: u64,
@@ -354,6 +391,200 @@ pub(crate) fn counted(
         .unwrap_or(0))
 }
 
+fn batch(blinded: &[Blinded], most: u32) -> Result<()> {
+    if blinded.is_empty() || blinded.len() > most as usize {
+        return reject(Code::Invalid);
+    }
+    Ok(())
+}
+
+fn evaluate(
+    key: &IssuerKey,
+    blinded: &[Blinded],
+) -> Result<(Vec<Evaluated>, Proof)> {
+    key.evaluate(blinded, &mut OsRng).or_else(|_| reject(Code::Invalid))
+}
+
+fn issued(kind: TokenKind) -> Counter {
+    match kind {
+        TokenKind::Chat => Counter::IssuedChat,
+        TokenKind::Invite => Counter::IssuedInvite,
+    }
+}
+
+/// Verifies a token under its key and spends it. The caller runs this
+/// in the transaction of the operation, so a failed operation does
+/// not spend the token.
+pub(crate) fn pay(
+    conn: &Connection,
+    settings: &AccessSettings,
+    kind: TokenKind,
+    paid: &AccessToken,
+    now: u64,
+) -> Result<()> {
+    let key = match key_state(conn, settings, kind, &paid.key, now)? {
+        KeyState::Current(key) | KeyState::Old(key) => key,
+        KeyState::Expired | KeyState::Unknown => {
+            return reject(Code::Expired)
+        }
+        KeyState::OtherKind => return reject(Code::Unauthorized),
+    };
+    if !key.verify(&paid.token) {
+        return reject(Code::Unauthorized);
+    }
+    if !spend(conn, &paid.key, &paid.token.spent_id())? {
+        return reject(Code::Conflict);
+    }
+    let counter = match kind {
+        TokenKind::Chat => Counter::SpentChat,
+        TokenKind::Invite => Counter::SpentInvite,
+    };
+    count(conn, now, counter, 1)
+}
+
+/// The keys that still verify, with a current key of each kind.
+pub(crate) fn token_keys(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+) -> Result<Reply> {
+    for kind in [TokenKind::Chat, TokenKind::Invite] {
+        current_key(conn, settings, kind, now)?;
+    }
+    let mut rows = conn.prepare(
+        "SELECT kind, secret, starts_at, ends_at FROM token_keys
+         WHERE starts_at <= ?1 AND ?1 < ends_at + ?2
+         ORDER BY kind, starts_at",
+    )?;
+    let period = settings.key_period as i64;
+    let found = rows
+        .query_map(params![now as i64, period], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut keys = Vec::with_capacity(found.len());
+    for (kind, secret, starts, ends) in found {
+        let public = load(&secret)?.public();
+        keys.push(TokenKey {
+            kind: match kind.as_str() {
+                "chat" => TokenKind::Chat,
+                _ => TokenKind::Invite,
+            },
+            id: public.id(),
+            public,
+            starts_at: starts as u64,
+            ends_at: ends as u64,
+        });
+    }
+    Ok(Reply::TokenKeys { keys })
+}
+
+/// Uses a right once and makes a registration under the hash of the
+/// secret. The reply has the first batch of chat tokens and one more
+/// for the self group.
+pub(crate) fn redeem(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    right: &Token,
+    secret: &Token,
+    blinded: &[Blinded],
+) -> Result<Reply> {
+    batch(blinded, settings.batch_size.saturating_add(1))?;
+    let right = hash(&right.0);
+    let Some(kind) = use_right(conn, &right)? else {
+        let known: i64 = conn.query_row(
+            "SELECT count(*) FROM rights WHERE hash = ?1",
+            [right.as_slice()],
+            |row| row.get(0),
+        )?;
+        return reject(if known > 0 {
+            Code::Conflict
+        } else {
+            Code::Unauthorized
+        });
+    };
+    let secret = hash(&secret.0);
+    if registration(conn, &secret)?.is_some() {
+        return reject(Code::Conflict);
+    }
+    let first_refill = match kind {
+        RightKind::Voucher => now,
+        RightKind::Invite => now.saturating_add(settings.invite_delay),
+    };
+    add_registration(conn, &secret, now, settings, first_refill)?;
+    count(conn, now, Counter::Registrations, 1)?;
+    let key = current_key(conn, settings, TokenKind::Chat, now)?;
+    let (evaluated, proof) = evaluate(&key, blinded)?;
+    count(conn, now, Counter::IssuedChat, blinded.len() as u32)?;
+    Ok(Reply::Registered { evaluated, proof, key: key.id() })
+}
+
+/// Issues one batch to a registration, found by the hash of its
+/// secret.
+pub(crate) fn issue(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    secret: &Token,
+    kind: TokenKind,
+    blinded: &[Blinded],
+) -> Result<Reply> {
+    batch(blinded, settings.batch_size)?;
+    if registration(conn, &hash(&secret.0))?.is_none() {
+        return reject(Code::Unauthorized);
+    }
+    let key = current_key(conn, settings, kind, now)?;
+    let (evaluated, proof) = evaluate(&key, blinded)?;
+    count(conn, now, issued(kind), blinded.len() as u32)?;
+    Ok(Reply::Issued { evaluated, proof, key: key.id() })
+}
+
+/// Spends valid tokens and issues the same count with the current key
+/// of their kind.
+pub(crate) fn exchange(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    kind: TokenKind,
+    tokens: &[AccessToken],
+    blinded: &[Blinded],
+) -> Result<Reply> {
+    batch(blinded, settings.batch_size)?;
+    if tokens.len() != blinded.len() {
+        return reject(Code::Invalid);
+    }
+    for token in tokens {
+        pay(conn, settings, kind, token, now)?;
+    }
+    let key = current_key(conn, settings, kind, now)?;
+    let (evaluated, proof) = evaluate(&key, blinded)?;
+    Ok(Reply::Issued { evaluated, proof, key: key.id() })
+}
+
+/// One chat token for a deleted log.
+pub(crate) fn refund(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    blinded: &Blinded,
+) -> Result<Reply> {
+    let key = current_key(conn, settings, TokenKind::Chat, now)?;
+    let (mut evaluated, proof) =
+        evaluate(&key, std::slice::from_ref(blinded))?;
+    count(conn, now, Counter::Refunds, 1)?;
+    Ok(Reply::Refunded {
+        evaluated: evaluated.remove(0),
+        proof,
+        key: key.id(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +595,8 @@ mod tests {
         conn
     }
 
+    const CHAT: TokenKind = TokenKind::Chat;
+
     fn short() -> AccessSettings {
         AccessSettings { key_period: 100, ..Default::default() }
     }
@@ -373,12 +606,34 @@ mod tests {
     }
 
     #[test]
+    fn keys_from_before_the_kinds_go() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE token_keys (id BLOB PRIMARY KEY NOT NULL,
+             secret BLOB NOT NULL, starts_at INTEGER NOT NULL,
+             ends_at INTEGER NOT NULL);",
+        )
+        .unwrap();
+        create_tables(&conn).unwrap();
+        create_tables(&conn).unwrap();
+        let s = short();
+        let chat = current_key(&conn, &s, CHAT, 0).unwrap().id();
+        let invite =
+            current_key(&conn, &s, TokenKind::Invite, 0).unwrap().id();
+        assert_ne!(chat, invite);
+        assert!(matches!(
+            key_state(&conn, &s, TokenKind::Invite, &chat, 1).unwrap(),
+            KeyState::OtherKind
+        ));
+    }
+
+    #[test]
     fn a_key_turns_over_at_its_end() {
         let (conn, s) = (db(), short());
-        let a = id_of(&current_key(&conn, &s, 0).unwrap());
-        let same = id_of(&current_key(&conn, &s, 99).unwrap());
+        let a = id_of(&current_key(&conn, &s, CHAT, 0).unwrap());
+        let same = id_of(&current_key(&conn, &s, CHAT, 99).unwrap());
         assert_eq!(a, same);
-        let b = id_of(&current_key(&conn, &s, 100).unwrap());
+        let b = id_of(&current_key(&conn, &s, CHAT, 100).unwrap());
         assert_ne!(a, b);
         let ends: i64 = conn
             .query_row(
@@ -393,16 +648,16 @@ mod tests {
     #[test]
     fn an_old_key_verifies_one_more_period() {
         let (conn, s) = (db(), short());
-        let a = id_of(&current_key(&conn, &s, 0).unwrap());
-        let _ = current_key(&conn, &s, 100).unwrap();
-        let at = |now| key_state(&conn, &s, &a, now).unwrap();
+        let a = id_of(&current_key(&conn, &s, CHAT, 0).unwrap());
+        let _ = current_key(&conn, &s, CHAT, 100).unwrap();
+        let at = |now| key_state(&conn, &s, CHAT, &a, now).unwrap();
         assert!(matches!(at(50), KeyState::Current(_)));
         assert!(matches!(at(100), KeyState::Old(_)));
         assert!(matches!(at(199), KeyState::Old(_)));
         assert!(matches!(at(200), KeyState::Expired));
         let other = IssuerKey::generate(&mut OsRng).id();
         assert!(matches!(
-            key_state(&conn, &s, &other, 50).unwrap(),
+            key_state(&conn, &s, CHAT, &other, 50).unwrap(),
             KeyState::Unknown
         ));
     }
@@ -410,9 +665,9 @@ mod tests {
     #[test]
     fn the_stored_secret_is_the_issuer_key() {
         let (conn, s) = (db(), short());
-        let key = current_key(&conn, &s, 0).unwrap();
+        let key = current_key(&conn, &s, CHAT, 0).unwrap();
         let KeyState::Current(back) =
-            key_state(&conn, &s, &key.id(), 1).unwrap()
+            key_state(&conn, &s, CHAT, &key.id(), 1).unwrap()
         else {
             panic!("current key expected");
         };
@@ -422,15 +677,15 @@ mod tests {
     #[test]
     fn a_key_leaves_with_its_spent_set() {
         let (conn, s) = (db(), short());
-        let a = id_of(&current_key(&conn, &s, 0).unwrap());
+        let a = id_of(&current_key(&conn, &s, CHAT, 0).unwrap());
         assert!(spend(&conn, &a, &[1; 32]).unwrap());
-        let _ = current_key(&conn, &s, 100).unwrap();
-        let _ = current_key(&conn, &s, 200).unwrap();
+        let _ = current_key(&conn, &s, CHAT, 100).unwrap();
+        let _ = current_key(&conn, &s, CHAT, 200).unwrap();
         let rows: i64 = conn
             .query_row("SELECT count(*) FROM spent", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 1, "second key is still valid at 200");
-        let _ = current_key(&conn, &s, 300).unwrap();
+        assert_eq!(rows, 1, "key a is expired at 200 and keeps its set");
+        let _ = current_key(&conn, &s, CHAT, 300).unwrap();
         let rows: i64 = conn
             .query_row("SELECT count(*) FROM spent", [], |r| r.get(0))
             .unwrap();

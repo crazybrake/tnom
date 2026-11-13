@@ -1136,6 +1136,47 @@ fn forged_rekey(
     })
 }
 
+/// A rekey of the bound leaf `leaf` back to the key of its root, with
+/// no link, as a modified client could make it.
+fn rekey_to_root(
+    vault: &mut Vault,
+    gid: &[u8],
+    leaf: &Token,
+    root: &Token,
+) -> Result<Vec<u8>> {
+    vault.transaction(|conn| {
+        let provider = Provider::new(conn);
+        let signer = signer_of(conn, leaf);
+        let new = signer_of(conn, root);
+        let credential = credential(&new);
+        let mut group = load(conn, gid)?;
+        let extensions = extension::member_extensions(None, None)?;
+        let parameters = LeafNodeParameters::builder()
+            .with_extensions(extensions)
+            .with_capabilities(extension::capabilities())
+            .build();
+        let bundle = group
+            .commit_builder()
+            .leaf_node_parameters(parameters)
+            .load_psks(provider.storage())
+            .map_err(|_| invalid())?
+            .build_with_new_signer(
+                provider.rand(),
+                provider.crypto(),
+                &signer,
+                NewSignerBundle {
+                    signer: &new,
+                    credential_with_key: credential,
+                },
+                |_| true,
+            )
+            .map_err(|_| invalid())?
+            .stage_commit(&provider)
+            .map_err(|_| invalid())?;
+        Ok(bundle.into_messages().0.to_bytes()?)
+    })
+}
+
 fn roots(
     vault: &mut Vault,
     gid: &[u8],
@@ -1332,6 +1373,27 @@ fn a_bound_leaf_can_rekey_again() -> Result<()> {
         })?
         .expect("text");
     assert_eq!(from, MemberId(b_key));
+    Ok(())
+}
+
+#[test]
+fn a_rekey_back_to_the_root_key_is_refused() -> Result<()> {
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
+    let (_b2, commit) = device_of(&mut b, &b_key, &b_key, &a_key, &gid)?;
+    a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    let (commit, first) = rekey(&mut b, &gid, &b_key, &b_key)?;
+    a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &commit)
+    })?;
+    let back = rekey_to_root(&mut b, &gid, &first, &b_key)?;
+    let before = epoch(&mut a, &gid)?;
+    let opened = a.transaction(|conn| {
+        open(conn, &gid, &a_key, &b_key, &a_key, &back)
+    });
+    assert!(opened.is_err());
+    assert_eq!(epoch(&mut a, &gid)?, before);
     Ok(())
 }
 

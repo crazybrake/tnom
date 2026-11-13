@@ -221,6 +221,35 @@ for the stage of device removal.
 - the first device is named "device 1"; there is no rename of a device.
 - the GUI `build.rs` repeats the commit logic of `im-cli`.
 
+## devices stage 3a follow-ups
+
+from the final review of stage 3a. the first item must be done before a
+release beyond the devices of the owner.
+
+- version skew: a client of stage 1 or 2 of another person that sent
+  `devices-v1` refuses a sibling Remove and a rekey, and this splits the
+  group. gate both on a new caps marker (for example `devices-v2`).
+- task 1: `drop_refused_add` has no `tracing::warn`; test clutter.
+- task 2: `advance_transfers` loads and saves `State` on each sync of a
+  primary that has other devices.
+- task 4: no test of the `open_devices` output; no test of the refusal
+  with devices off; a KeyChange of a bound leaf maps to `invalid()`;
+  the doc of `rekey_leaf` omits `devices_on`; a plain string error.
+- task 5: `known_caps` counts readers; the Committing step loop is
+  copied 3 times; no test of the welcomed-maker arrival match; an
+  orphan signer stays when `key_package` fails in `rooted_offer`;
+  RootSent stays forever when the primary skips a root (`MAX_CHATS`,
+  peerless chat, reader). it needs a visible state.
+- task 6: `commit_rekey` maps non-rusqlite errors to wait with no log;
+  an unused signer stays after a lost rekey; the root stays when the
+  maker became a reader or the chat closed.
+- task 7: a reader's departing chat waits forever; a group with one
+  person gets no proposals; `delete_and_tell` drops the `flush_self`
+  error (log it); `unwrap_or(false)` in the filter; a partial append in
+  leave is untested; the drop of own proposals after a failed append
+  has only a unit test, no test of the failed append in a client (the
+  proposals of the other own devices usually cover the leave).
+
 ## slow tests
 
 the `im-core` lib tests take about 3 minutes of awake time. Argon2id

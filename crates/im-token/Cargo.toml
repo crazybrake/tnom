@@ -1,0 +1,16 @@
+[package]
+name = "im-token"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rand.workspace = true
+serde.workspace = true
+sha2.workspace = true
+voprf.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hex.workspace = true

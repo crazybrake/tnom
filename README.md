@@ -80,6 +80,7 @@ the server. this PoC is not ready for production use.
 | `im-gui` | macOS GPUI client; builds only on macOS |
 | `im-cli` | common options, logs, exit codes, and password input |
 | `im-wire` | bounded frames, requests, replies, and capability types |
+| `im-token` | one-use access tokens: VOPRF of RFC 9497, ristretto255 |
 | `im-net` | TCP and pinned TLS mailbox adapter |
 | `im-server` | encrypted log service and the `imd` executable |
 | `im-tui` | terminal view and the `im` executable |

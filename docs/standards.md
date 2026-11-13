@@ -101,8 +101,10 @@ has compared the code with the standard.
 
 ## OPRF and VOPRF, RFC 9497
 
-- status: planned. this is the basis of the access tokens of the
-  gateways, stage A. no code uses it yet.
+- status: the crate `crates/im-token` uses it, with the `voprf` crate
+  `=0.5.0` (in sync with RFC 9497). the server does not use the tokens
+  yet (gateways stage A, task 4: planned). this is the basis of the
+  access tokens of the gateways.
 - used: the VOPRF mode (a proof that the server used one key) with the
   suite `ristretto255-SHA512`. the crate is pinned with `=`.
 - the issuer of a token is also its verifier. the server keeps a spent

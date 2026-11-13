@@ -8,8 +8,12 @@ use super::transfer::{
     SelfApp, EVENT_VERSION,
 };
 use super::Client;
-use crate::{chat_crypto, group::load_signer};
+use crate::{
+    chat_crypto,
+    group::{forget_signer, load_signer, MemberId},
+};
 use anyhow::Result;
+use im_wire::Blob;
 use rusqlite::Connection;
 
 /// The event that gives the root key of a chat to the primary.
@@ -59,8 +63,62 @@ pub(super) fn queue_roots(
     Ok(())
 }
 
-/// Adds the primary to each chat whose package is here.
-fn advance(conn: &Connection, state: &mut State) -> Result<()> {
+/// Commits the change of the own leaf key to a new key with a link to
+/// the root, as the pending commit of the chat. False when it must
+/// wait, for example while proposals wait in the group.
+fn commit_rekey(conn: &Connection, chat: &mut Chat) -> Result<bool> {
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    let root = load_signer(conn, &chat.own)?;
+    let made = chat_crypto::rekey_leaf(conn, &gid, &root, &root);
+    let (commit, leaf) = match made {
+        Ok(made) => made,
+        Err(error) if error.is::<rusqlite::Error>() => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit)?,
+        seq: None,
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+        device: None,
+        rekey: Some(leaf),
+    });
+    Ok(true)
+}
+
+/// After the merge of the own rekey commit: this device signs with
+/// the new leaf key, and the root key is erased in the same step.
+pub(super) fn rekeyed(
+    conn: &Connection,
+    state: &mut State,
+    index: usize,
+    leaf: MemberId,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    chat.leaf = Some(leaf);
+    forget_signer(conn, &chat.own)?;
+    if let Some(own) = state.own.as_mut() {
+        for adopt in own.adopts.iter_mut().filter(|a| a.gid == gid) {
+            adopt.step = AdoptStep::Done;
+        }
+    }
+    Ok(())
+}
+
+/// Adds the primary to each chat whose package is here, and changes
+/// the leaf key after the primary joined. A held rekey does not start.
+fn advance(
+    conn: &Connection,
+    state: &mut State,
+    hold: bool,
+) -> Result<()> {
     let Some(own) = &state.own else { return Ok(()) };
     let Some(primary) = own.devices.as_ref().map(|d| d.primary.clone())
     else {
@@ -79,6 +137,10 @@ fn advance(conn: &Connection, state: &mut State) -> Result<()> {
             .pending_commit
             .as_ref()
             .and_then(|pending| pending.device.as_ref());
+        let pending_rekey = chat
+            .pending_commit
+            .as_ref()
+            .and_then(|pending| pending.rekey.as_ref());
         match (adopt.step, adopt.package.clone()) {
             // Another commit took the epoch, so the add goes again.
             (AdoptStep::Committing, Some(_))
@@ -107,6 +169,23 @@ fn advance(conn: &Connection, state: &mut State) -> Result<()> {
                     adopt.package = None;
                 }
             }
+            // The commit is gone, so the rekey goes again.
+            (AdoptStep::Rekeying, _) if pending_rekey.is_none() => {
+                adopt.step = AdoptStep::Confirmed;
+            }
+            // The primary holds the root, so the maker may rekey.
+            (AdoptStep::Confirmed, _)
+                if !hold
+                    && chat.pending_commit.is_none()
+                    && chat.candidate.is_none()
+                    && chat.rotation.is_none()
+                    && chat.ready()
+                    && !reads_only(chat) =>
+            {
+                if commit_rekey(conn, &mut state.chats[index])? {
+                    adopt.step = AdoptStep::Rekeying;
+                }
+            }
             _ => {}
         }
     }
@@ -125,10 +204,14 @@ impl Client {
         if is_primary {
             return Ok(());
         }
+        #[cfg(feature = "test-hooks")]
+        let hold = self.hold_rekey;
+        #[cfg(not(feature = "test-hooks"))]
+        let hold = false;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             queue_roots(conn, &mut state)?;
-            advance(conn, &mut state)?;
+            advance(conn, &mut state, hold)?;
             state.save(conn)
         })
     }

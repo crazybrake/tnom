@@ -320,6 +320,12 @@ pub struct Client {
     /// A test code that the next device add append fails with.
     #[cfg(feature = "test-hooks")]
     refuse_append: Option<im_wire::Code>,
+    /// A test switch: the rekey of the own leaf does not start.
+    #[cfg(feature = "test-hooks")]
+    hold_rekey: bool,
+    /// A test switch: stop after the append of the rekey commit.
+    #[cfg(feature = "test-hooks")]
+    stop_after_rekey: bool,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -400,6 +406,10 @@ impl Client {
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
             refuse_append: None,
+            #[cfg(feature = "test-hooks")]
+            hold_rekey: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_rekey: false,
         })
     }
 
@@ -415,6 +425,10 @@ impl Client {
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
             refuse_append: None,
+            #[cfg(feature = "test-hooks")]
+            hold_rekey: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_rekey: false,
         })
     }
 
@@ -662,6 +676,28 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn refuse_next_append(&mut self, code: im_wire::Code) {
         self.refuse_append = Some(code);
+    }
+
+    /// Whether the vault holds the root key of a chat.
+    #[cfg(feature = "test-hooks")]
+    pub fn holds_root(&mut self, id: &str) -> Result<bool> {
+        let state = self.state()?;
+        let own = state.chats[state.chat_index(id)?].own.clone();
+        self.vault.transaction(|conn| {
+            Ok(crate::group::load_signer(conn, &own).is_ok())
+        })
+    }
+
+    /// Stops the rekey of the own leaf, or lets it go on.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_rekey(&mut self, on: bool) {
+        self.hold_rekey = on;
+    }
+
+    /// Makes sync fail after the append of a rekey commit.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_rekey_append(&mut self, on: bool) {
+        self.stop_after_rekey = on;
     }
 
     /// Fixes the pause after the add of a device to a chat.

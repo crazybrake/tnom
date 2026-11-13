@@ -193,6 +193,13 @@ commit as a feature change. the state is of 2026-11-09.
   others accept it as a device change of that root in a direct chat
   and in a group (`open_devices`, `open_group`); each other new leaf
   key stays refused. tests: `rekey` tests in `chat_crypto/tests.rs`.
+- the maker erases the root (stage 3a): at the `rooted` event the
+  adopt goes to `Confirmed`; `advance` in `client/adopt.rs` then
+  makes the rekey (`commit_rekey`, `PendingCommit::rekey`). at the
+  merge of the own rekey commit, `rekeyed` sets `Chat::leaf` and
+  erases the root (`forget_signer`) in one transaction. a lost
+  commit goes back to `Confirmed`. a rekey shows no device line.
+  tests: `im-evidence/tests/devices_sync.rs`.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,
   `join_group_chat`). a reader gets no offer

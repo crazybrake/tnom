@@ -98,8 +98,9 @@ pub(super) enum AdoptStep {
     Committing,
     /// The add merged and the welcome went to the primary.
     Welcomed,
-    /// Task 6: the maker changes its leaf key.
-    #[allow(dead_code)]
+    /// The primary joined and holds the root; the rekey is due.
+    Confirmed,
+    /// The rekey commit of the own leaf waits for the log.
     Rekeying,
     Done,
 }
@@ -264,6 +265,10 @@ pub(super) struct PendingCommit {
     /// welcome goes to it after the merge.
     #[serde(default)]
     pub device: Option<MemberId>,
+    /// The new leaf key of a rekey of the own leaf. After the merge,
+    /// this device signs with it.
+    #[serde(default)]
+    pub rekey: Option<MemberId>,
 }
 
 /// New write and manage tokens, saved before the service changes them,

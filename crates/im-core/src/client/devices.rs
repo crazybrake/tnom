@@ -520,6 +520,7 @@ impl Client {
                 exclude: Vec::new(),
                 leaving: None,
                 device: None,
+                rekey: None,
             });
             state.save(conn)
         })

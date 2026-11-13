@@ -686,7 +686,8 @@ fn device_commit(
         leaves: roster.leaves,
     })
     .map_err(|_| invalid())?;
-    Ok(roster.devices)
+    // A rekey keeps the devices of the person: it shows no change.
+    Ok(if rekey { Vec::new() } else { roster.devices })
 }
 
 /// Adds and removes leaves of `own` in a direct chat. The commit stays
@@ -871,7 +872,6 @@ pub(super) fn capabilities_only(
 /// Gives the own leaf a new key with a link to `root`, in one pending
 /// commit with no proposals. Other leaf fields stay. Returns the commit
 /// and the new leaf.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn rekey_leaf(
     conn: &Connection,
     gid: &[u8],

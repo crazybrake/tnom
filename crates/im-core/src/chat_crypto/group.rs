@@ -546,7 +546,8 @@ pub(crate) fn open_group(
                 added: roster.added,
                 removed: roster.removed,
                 leaving: roster.leaving,
-                devices: roster.devices,
+                // A rekey keeps the devices of the person.
+                devices: if rekey { Vec::new() } else { roster.devices },
                 new_state,
             })))
         }

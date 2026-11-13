@@ -166,6 +166,7 @@ pub(super) fn start_commit(
         exclude: Vec::new(),
         leaving: Some(committed.leaving),
         device: None,
+        rekey: None,
     });
     Ok(())
 }
@@ -514,7 +515,12 @@ impl Client {
             }
             chat.note_own_record(seq);
             state.save(conn)
-        })
+        })?;
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_rekey && pending.rekey.is_some() {
+            return Err(anyhow!("stopped after the rekey append"));
+        }
+        Ok(())
     }
 
     /// The service refused a device add for good. The commit goes,
@@ -746,6 +752,7 @@ pub(super) fn receive_group(
             chat_crypto::merge_pending(conn, &gid)?;
             let pending =
                 chat.pending_commit.take().ok_or_else(invalid)?;
+            let rekey = pending.rekey.clone();
             merged(
                 conn,
                 state,
@@ -754,6 +761,9 @@ pub(super) fn receive_group(
                 (&[], &[]),
                 (record.seq, record.stored_at),
             )?;
+            if let Some(leaf) = rekey {
+                super::adopt::rekeyed(conn, state, index, leaf)?;
+            }
         }
         return Ok(());
     }
@@ -1548,6 +1558,7 @@ impl Client {
                     exclude: Vec::new(),
                     leaving: Some(committed.leaving),
                     device: None,
+                    rekey: None,
                 });
             }
             state.save(conn)

@@ -2,9 +2,11 @@ mod common;
 
 use anyhow::Result;
 use common::devices::{
-    contact, group_of, link, once, only_chat, settle, sync_all, texts,
+    contact, events, group_of, link, once, only_chat, settle, sync_all,
+    texts,
 };
 use common::Fixture;
+use im_core::client::{Client, Verification};
 use std::time::Duration;
 
 #[test]
@@ -179,5 +181,130 @@ fn a_root_from_the_primary_is_ignored() -> Result<()> {
     assert_eq!(phone.snapshot()?.chats.len(), before);
     assert_eq!(phone.adopts()?, 0);
     assert_eq!(phone.arrivals()?, 0);
+    Ok(())
+}
+
+fn device_lines(client: &Client, id: &str) -> Result<usize> {
+    Ok(events(client, id)?.iter().filter(|l| l.contains("device")).count())
+}
+
+#[test]
+fn the_maker_erases_the_root_after_the_confirm() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    assert!(phone.holds_root(&p_chat)?);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let a_chat = only_chat(&alice)?;
+    assert!(!phone.holds_root(&p_chat)?);
+    assert!(alice.holds_root(&a_chat)?);
+    bob.send(b_chat.clone(), "from bob")?;
+    phone.send(p_chat.clone(), "from phone")?;
+    alice.send(a_chat.clone(), "from alice")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let by_bob = ("from bob".to_owned(), false);
+    let by_phone = ("from phone".to_owned(), true);
+    let by_alice = ("from alice".to_owned(), true);
+    for (client, id) in [(&alice, &a_chat), (&phone, &p_chat)] {
+        assert!(texts(client, id)?.contains(&by_bob));
+    }
+    assert!(texts(&alice, &a_chat)?.contains(&by_phone));
+    assert!(texts(&alice, &a_chat)?.contains(&by_alice));
+    assert!(texts(&phone, &p_chat)?.contains(&by_phone));
+    assert!(texts(&phone, &p_chat)?.contains(&by_alice));
+    let seen = ("from phone".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&seen));
+    let seen = ("from alice".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&seen));
+    // The rekey is no device change: one add line on bob, no more.
+    assert_eq!(device_lines(&bob, &b_chat)?, 1);
+    assert!(device_lines(&phone, &p_chat)? <= 1);
+    Ok(())
+}
+
+#[test]
+fn a_lost_rekey_is_made_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    let ids = group_of(&mut [&mut bob, &mut phone])?;
+    phone.hold_rekey(true);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_group = only_chat(&phone)?;
+    assert!(phone.holds_root(&p_group)?);
+    // Bob commits in the epoch of the rekey before phone makes it.
+    bob.set_title(ids[0].clone(), "Renamed")?;
+    bob.sync()?;
+    phone.hold_rekey(false);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(!phone.holds_root(&p_group)?);
+    let title = phone.snapshot()?.chats[0].label.clone();
+    assert_eq!(title, "Renamed");
+    phone.send(p_group.clone(), "after the race")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let seen = ("after the race".to_owned(), false);
+    assert!(texts(&bob, &ids[0])?.contains(&seen));
+    Ok(())
+}
+
+#[test]
+fn a_restart_before_the_rekey_merge_keeps_the_root() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    phone.stop_after_rekey_append(true);
+    let mut stopped = false;
+    for _ in 0..8 {
+        alice.sync()?;
+        bob.sync()?;
+        if phone.sync().is_err() {
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped);
+    assert!(phone.holds_root(&p_chat)?);
+    drop(phone);
+    let mut phone = fixture.reopen("a2")?;
+    assert!(phone.holds_root(&p_chat)?);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(!phone.holds_root(&p_chat)?);
+    bob.send(b_chat.clone(), "after the restart")?;
+    phone.send(p_chat.clone(), "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let got = ("after the restart".to_owned(), false);
+    assert!(texts(&phone, &p_chat)?.contains(&got));
+    let seen = ("from the phone".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&seen));
+    Ok(())
+}
+
+#[test]
+fn the_verification_code_stays_after_the_rekey() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    let code = bob.snapshot()?.chats[0].verification_code.clone();
+    bob.verify(b_chat.clone(), &code)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(!phone.holds_root(&p_chat)?);
+    let after = bob.snapshot()?.chats[0].clone();
+    assert_eq!(after.verification, Verification::Verified);
+    assert_eq!(after.verification_code, code);
     Ok(())
 }

@@ -621,6 +621,7 @@ fn start_update(
         exclude: Vec::new(),
         leaving: Some(Vec::new()),
         device: None,
+        rekey: None,
     });
     Ok(true)
 }
@@ -665,6 +666,9 @@ fn receive(
                     &pending,
                     (record.seq, record.stored_at),
                 )?;
+                if let Some(leaf) = pending.rekey {
+                    super::adopt::rekeyed(conn, state, index, leaf)?;
+                }
             }
         }
         return Ok(());

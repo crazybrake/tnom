@@ -435,9 +435,9 @@ fn confirmed(state: &mut State, gid: &[u8]) -> Result<()> {
     if let Some(adopt) = own
         .adopts
         .iter_mut()
-        .find(|a| a.gid == gid && a.step == AdoptStep::Committing)
+        .find(|a| a.gid == gid && a.step == AdoptStep::Welcomed)
     {
-        adopt.step = AdoptStep::Welcomed;
+        adopt.step = AdoptStep::Confirmed;
         adopt.package = None;
     }
     Ok(())
@@ -873,6 +873,7 @@ pub(super) fn commit_add(
         exclude: Vec::new(),
         leaving: Some(Vec::new()),
         device: Some(device.clone()),
+        rekey: None,
     });
     Ok(true)
 }

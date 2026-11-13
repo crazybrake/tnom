@@ -54,3 +54,14 @@ pub fn load_signer(
     )
     .ok_or_else(|| anyhow!("stored signer missing"))
 }
+
+/// Erases the signer of a member from the vault, for good.
+pub fn forget_signer(conn: &Connection, member: &MemberId) -> Result<()> {
+    let provider = Provider::new(conn);
+    SignatureKeyPair::delete(
+        provider.storage(),
+        &member.0 .0,
+        SignatureScheme::ED25519,
+    )?;
+    Ok(())
+}

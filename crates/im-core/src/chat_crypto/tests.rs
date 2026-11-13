@@ -1398,6 +1398,30 @@ fn a_rekey_back_to_the_root_key_is_refused() -> Result<()> {
 }
 
 #[test]
+fn a_dropped_own_proposal_is_made_again() -> Result<()> {
+    let mut t = group_tests::trio()?;
+    let gid = t.gid.clone();
+    let c_key = t.c.id.0.clone();
+    t.c.vault.transaction(|conn| {
+        group::leave(conn, &gid, &signer_of(conn, &c_key))
+    })?;
+    let count = |vault: &mut Vault| {
+        vault.transaction(|conn| {
+            Ok(load(conn, &gid)?.pending_proposals().count())
+        })
+    };
+    assert_eq!(count(&mut t.c.vault)?, 1);
+    // A proposal of another leaf stays; here there is none.
+    t.c.vault.transaction(|conn| group::drop_own_proposals(conn, &gid))?;
+    assert_eq!(count(&mut t.c.vault)?, 0);
+    let again = t.c.vault.transaction(|conn| {
+        group::leave(conn, &gid, &signer_of(conn, &c_key))
+    })?;
+    assert!(!again.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_rekey_waits_for_a_pending_leave() -> Result<()> {
     let mut t = group_tests::trio()?;
     let gid = t.gid.clone();

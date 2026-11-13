@@ -32,10 +32,10 @@ pub(crate) use group::seal_to_member;
 #[cfg(test)]
 pub(crate) use group::tests as group_tests;
 pub(crate) use group::{
-    commit, commit_proposals, departure, join_group, keep_signer,
-    leaf_map, leave_all, open_from_group, open_group, own_names,
-    raw_private, root_signer, seal_to_leaf, update_group_capabilities,
-    Departure, Opened, Plan, RuleBroken,
+    commit, commit_proposals, departure, drop_own_proposals, join_group,
+    keep_signer, leaf_map, leave_all, open_from_group, open_group,
+    own_names, raw_private, root_signer, seal_to_leaf,
+    update_group_capabilities, Departure, Opened, Plan, RuleBroken,
 };
 
 pub(crate) struct KeyChange {

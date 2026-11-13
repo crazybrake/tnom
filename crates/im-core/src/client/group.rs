@@ -1418,15 +1418,25 @@ impl Client {
             }
             chat_crypto::Departure::Waiting => Ok(()),
             chat_crypto::Departure::Propose(proposals) => {
-                for proposal in proposals {
-                    self.mailbox.request(Operation::Append {
-                        log: log.log.clone(),
-                        write: log.write.clone(),
-                        record: Blob::new(proposal)?,
-                        record_hash: None,
+                let sent =
+                    proposals.into_iter().try_for_each(|proposal| {
+                        self.mailbox
+                            .request(Operation::Append {
+                                log: log.log.clone(),
+                                write: log.write.clone(),
+                                record: Blob::new(proposal)?,
+                                record_hash: None,
+                            })
+                            .map(drop)
+                    });
+                if sent.is_err() {
+                    // Stored proposals that were not sent would make
+                    // the next step wait for ever.
+                    self.vault.transaction(|conn| {
+                        chat_crypto::drop_own_proposals(conn, gid)
                     })?;
                 }
-                Ok(())
+                sent
             }
         }
     }

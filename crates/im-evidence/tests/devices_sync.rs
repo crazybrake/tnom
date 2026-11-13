@@ -356,8 +356,56 @@ fn a_departing_chat_is_hidden_and_sends_nothing() -> Result<()> {
     alice.sync()?;
     assert!(alice.snapshot()?.chats.is_empty());
     assert!(alice.send(a_group, "late").is_err());
+    // The departing chat appends no commit and no caps record, so bob
+    // sees only the proposals and no device line.
+    alice.sync()?;
+    alice.sync()?;
     bob.sync()?;
     assert_eq!(texts(&bob, &group)?.len(), 0);
+    // One device line comes from the setup.
+    assert_eq!(lines_with(&bob, &group, "device")?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_maker_root_goes_when_the_primary_leaves_the_group() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    let ids = group_of(&mut [&mut bob, &mut phone])?;
+    // The phone keeps the root: it did not rekey.
+    phone.hold_rekey(true);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_group = only_chat(&phone)?;
+    let root = phone.root_of_chat(&p_group)?;
+    assert!(phone.holds_root_key(&root)?);
+    let a_group = only_chat(&alice)?;
+    alice.leave(a_group)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(phone.snapshot()?.chats.is_empty());
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(!phone.holds_root_key(&root)?);
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    assert_eq!(lines_with(&bob, &ids[0], "left")?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_lost_epoch_does_not_keep_a_leaf_of_the_person() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, group, _, p_group) =
+        shared_group(&fixture)?;
+    phone.leave(p_group)?;
+    // Bob commits in the epoch of the proposals, so they are lost.
+    bob.set_title(group.clone(), "Renamed")?;
+    bob.sync()?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(phone.snapshot()?.chats.is_empty());
     Ok(())
 }
 
@@ -390,7 +438,7 @@ fn a_partial_leave_commit_ends_with_the_person_gone() -> Result<()> {
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     Client::commit_only_first_leave(false);
     assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
-    assert!(lines_with(&bob, &group, "left")? <= 1);
+    assert_eq!(lines_with(&bob, &group, "left")?, 1);
     assert!(alice.snapshot()?.chats.is_empty());
     assert!(phone.snapshot()?.chats.is_empty());
     Ok(())

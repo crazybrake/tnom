@@ -574,6 +574,7 @@ use super::join::WELCOME_WAIT;
 fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
     chat.ready()
+        && !chat.departing
         && chat.candidate.is_none()
         && chat.log.is_some()
         && (!group || (chat.writable && chat.group_state.is_some()))

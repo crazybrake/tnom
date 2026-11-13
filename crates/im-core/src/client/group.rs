@@ -452,6 +452,11 @@ impl Client {
     /// The group part of sync: append a waiting commit, read the log,
     /// and read the join boxes.
     pub(super) fn sync_group(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        if state.chats[state.chat_index(id)?].departing {
+            // A device that left only reads; `depart` proposes.
+            return self.read_log(id);
+        }
         self.rotate(id)?;
         self.append_commit(id)?;
         self.read_log(id)?;
@@ -1412,13 +1417,15 @@ impl Client {
                 })
             }
             chat_crypto::Departure::Waiting => Ok(()),
-            chat_crypto::Departure::Propose(proposal) => {
-                self.mailbox.request(Operation::Append {
-                    log: log.log.clone(),
-                    write: log.write.clone(),
-                    record: Blob::new(proposal)?,
-                    record_hash: None,
-                })?;
+            chat_crypto::Departure::Propose(proposals) => {
+                for proposal in proposals {
+                    self.mailbox.request(Operation::Append {
+                        log: log.log.clone(),
+                        write: log.write.clone(),
+                        record: Blob::new(proposal)?,
+                        record_hash: None,
+                    })?;
+                }
                 Ok(())
             }
         }

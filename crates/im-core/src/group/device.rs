@@ -153,7 +153,8 @@ pub struct Roster {
 
 /// Sorts the leaf changes of a commit into person changes and device
 /// changes. The maps go from leaf to root. `proposed` holds the leaves
-/// that proposed their own removal.
+/// that a leaf of the same root proposed to remove (the leaf itself or
+/// a sibling).
 pub fn classify(
     before: &BTreeMap<MemberId, MemberId>,
     after: &BTreeMap<MemberId, MemberId>,

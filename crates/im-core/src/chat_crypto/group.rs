@@ -448,6 +448,7 @@ pub(crate) fn update_group_capabilities(
 }
 
 /// A proposal that removes the sender from the group.
+#[cfg(test)]
 pub(crate) fn leave(
     conn: &Connection,
     gid: &[u8],
@@ -472,6 +473,18 @@ pub(crate) fn leave_all(
     gid: &[u8],
     signer: &SignatureKeyPair,
 ) -> Result<Vec<Vec<u8>>> {
+    leave_missing(conn, gid, signer, false)
+}
+
+/// The proposals for each leaf of the own root that has none waiting
+/// in this epoch. With `skip_waiting`, a leaf that already has one
+/// is not proposed again.
+fn leave_missing(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    skip_waiting: bool,
+) -> Result<Vec<Vec<u8>>> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     group_state(&group)?;
@@ -481,18 +494,31 @@ pub(crate) fn leave_all(
     let own_root = roots
         .get(&member_id(pinned(&members, &Sender::Member(own))?)?)
         .ok_or_else(invalid)?;
+    let waiting: Vec<LeafNodeIndex> = group
+        .pending_proposals()
+        .filter_map(|queued| match queued.proposal() {
+            Proposal::Remove(remove) if skip_waiting => {
+                Some(remove.removed())
+            }
+            _ => None,
+        })
+        .collect();
     let mut mine = Vec::new();
     for member in &members {
         if member.index != own
+            && !waiting.contains(&member.index)
             && roots.get(&member_id(member)?) == Some(own_root)
         {
             mine.push(member.index);
         }
     }
-    let first = group
-        .leave_group(&provider, signer)
-        .map_err(|_| anyhow!("leave failed"))?;
-    let mut messages = vec![first.to_bytes()?];
+    let mut messages = Vec::new();
+    if !waiting.contains(&own) {
+        let first = group
+            .leave_group(&provider, signer)
+            .map_err(|_| anyhow!("leave failed"))?;
+        messages.push(first.to_bytes()?);
+    }
     for index in mine {
         let (message, _) = group
             .propose_remove_member(&provider, signer, index)
@@ -510,14 +536,15 @@ pub(crate) fn leave_all(
 pub(crate) enum Departure {
     /// The leaf is not in the group any more.
     Gone,
-    /// A proposal for its removal waits in this epoch.
+    /// Every leaf of the person has a proposal in this epoch.
     Waiting,
-    /// The proposal to send.
-    Propose(Vec<u8>),
+    /// The proposals to send.
+    Propose(Vec<Vec<u8>>),
 }
 
-/// The step of a device that left as a person: it proposes its own
-/// removal in each epoch where its leaf stays.
+/// The step of a device that left as a person: it proposes the removal
+/// of each own leaf that has no proposal in the epoch. A lost epoch
+/// then cannot keep a leaf of the person in the group.
 pub(crate) fn departure(
     conn: &Connection,
     gid: &[u8],
@@ -529,16 +556,12 @@ pub(crate) fn departure(
     if !group.members().any(|member| member.index == own) {
         return Ok(Departure::Gone);
     }
-    let waits = group.pending_proposals().any(|queued| {
-        matches!(
-            queued.proposal(),
-            Proposal::Remove(remove) if remove.removed() == own
-        )
-    });
-    if waits {
+    drop(group);
+    let messages = leave_missing(conn, gid, signer, true)?;
+    if messages.is_empty() {
         return Ok(Departure::Waiting);
     }
-    Ok(Departure::Propose(leave(conn, gid, signer)?))
+    Ok(Departure::Propose(messages))
 }
 
 pub(super) fn process_error(

@@ -133,6 +133,10 @@ fn advance(
     for adopt in &mut adopts {
         let index = chat_of(state, &adopt.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
+        // A departing chat sends nothing; its adopt waits for the delete.
+        if chat.departing {
+            continue;
+        }
         let pending = chat
             .pending_commit
             .as_ref()

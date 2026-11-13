@@ -449,6 +449,9 @@ fn confirmed(state: &mut State, gid: &[u8]) -> Result<()> {
 /// A chat that this device did not join yet ends: its arrival, its
 /// adopt, and its transfer go, and an adopted root key is erased.
 fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
+    // The adopt of a departing group stays until the chat is deleted:
+    // `delete_chat` needs it to erase the root of a maker.
+    let mut keep_adopt = false;
     if let Some(index) = chat_of(state, gid) {
         let chat = &mut state.chats[index];
         let id = chat.id.clone();
@@ -456,6 +459,9 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
             super::group::delete_chat(conn, state, &id)?;
         } else {
             chat.departing = true;
+            // A waiting own commit is never sent.
+            chat.pending_commit = None;
+            keep_adopt = true;
             state.outbox.retain(|item| item.chat != id);
         }
     }
@@ -469,7 +475,7 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
         }
     }
     own.arrivals.retain(|a| a.offer.gid.data() != gid);
-    own.adopts.retain(|a| a.gid != gid);
+    own.adopts.retain(|a| keep_adopt || a.gid != gid);
     own.transfer.retain(|t| t.gid != gid);
     Ok(())
 }
@@ -1018,6 +1024,7 @@ fn advance(
                     && chat.pending_commit.is_none()
                     && chat.candidate.is_none()
                     && chat.rotation.is_none()
+                    && !chat.departing
                     && chat.ready() =>
             {
                 let Some(package) = transfer.package.clone() else {

@@ -200,7 +200,7 @@ rusqlite/SQLCipher, serde, `im-wire`.
 #[test] fn a_token_is_spent_once()            // Conflict the 2nd time
 #[test] fn an_old_key_token_is_refused()      // Expired after 2 periods
 #[test] fn a_log_paid_by_a_token_takes_join_boxes()
-#[test] fn a_delete_refunds_once()            // 2nd DeleteLog: Unauthorized
+#[test] fn a_delete_refunds_once()  // a 2nd DeleteLog: Unauthorized
 #[test] fn an_exchange_keeps_the_count()
 #[test] fn the_enrollment_path_still_works()
 ```

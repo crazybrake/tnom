@@ -1,3 +1,6 @@
+pub mod access;
+
+use access::AccessSettings;
 use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
@@ -33,6 +36,7 @@ pub struct QueueService {
     clock: fn() -> u64,
     log_limit: u64,
     total_limit: u64,
+    access: AccessSettings,
 }
 
 #[derive(Debug)]
@@ -139,6 +143,7 @@ impl QueueService {
                          ALTER TABLE records ADD COLUMN digest BLOB;",
                     )?;
                 }
+                access::create_tables(conn)?;
                 match enrollment {
                     Some(token) => {
                         record_put(conn, ENROLLMENT, &hash(&token.0))
@@ -154,6 +159,7 @@ impl QueueService {
             clock: system_time,
             log_limit: LOG_BYTES,
             total_limit: TOTAL_BYTES,
+            access: AccessSettings::default(),
         })
     }
 
@@ -170,6 +176,11 @@ impl QueueService {
     /// Replaces the size limit of all records. Only tests call this.
     pub fn set_total_limit(&mut self, bytes: u64) {
         self.total_limit = bytes;
+    }
+
+    /// Replaces the settings of access. Only tests call this.
+    pub fn set_access_settings(&mut self, settings: AccessSettings) {
+        self.access = settings;
     }
 
     /// Replaces the enrollment secret, as `imd --setup` does on a new

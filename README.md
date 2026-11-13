@@ -494,6 +494,28 @@ characters, names, client server addresses, passwords, codes, tokens, or
 keys. `IM_LOG` and `IMD_LOG` can enable only modules of this project,
 because dependency logs at trace level can contain key material.
 
+### access settings of the server
+
+the server keeps the settings of access in `AccessSettings`
+(`crates/im-server/src/access.rs`). `imd` has no flag for them yet; the
+defaults apply, and a test sets them with
+`QueueService::set_access_settings`. the settings are the same for each
+person.
+
+| setting | default | meaning |
+| --- | --- | --- |
+| `chat_budget` | 1000 | live chat budget of a registration |
+| `invite_start` | 3 | invitations at the start |
+| `invite_refill` | 7 days | time to refill one invitation |
+| `invite_max` | 20 | most invitations a registration holds |
+| `invite_delay` | 7 days | delay of the first invitation (invited) |
+| `daily_registrations` | 200 | new registrations for each day |
+| `batch_size` | 50 | tokens in one batch |
+| `key_period` | 30 days | token key period; old key: one more |
+
+example, in a test: `service.set_access_settings(AccessSettings {
+daily_registrations: 50, ..Default::default() })`.
+
 ## storage and security scope
 
 client and server profiles use a password-wrapped random database key.

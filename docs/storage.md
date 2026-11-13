@@ -137,6 +137,19 @@ and join requests. a post of the same bytes into the same open box
 gives the first number and stores no second row. the server keeps no
 epochs.
 
+the server store also holds the data of access. `token_keys` keeps
+the secret of each token key with its start and end. the key in force
+turns over at its end, and an old key verifies tokens for one more
+period; two periods after its end a key leaves, with its spent set.
+`spent` keeps the spent ID of each used token under the ID of the key
+that verified it, so one token spends once. `rights` keeps the hash of
+each voucher or invitation right and whether it is used.
+`registrations` keeps the hash of the registration secret, its time,
+the count of chat tokens issued, and the invitation balance and refill
+time. `daily` keeps counters for each day, with no per-person data.
+the settings and their defaults are in the README, section "access
+settings of the server".
+
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest
 records leave when a log is above 64 MiB. closing a box removes its open

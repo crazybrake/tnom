@@ -64,7 +64,7 @@ then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 1046 Rust tests (Linux skips the `im-gui`
+input. macOS passes 1055 Rust tests (Linux skips the `im-gui`
 tests) and 162 real terminal-process checks with `--probe-burst`. the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,

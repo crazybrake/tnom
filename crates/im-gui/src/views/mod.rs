@@ -23,7 +23,7 @@ pub use about::{title as about_title, version_text};
 pub use chat_menu::OpenWindow;
 pub use root::Root;
 pub use shell::bind_keys;
-pub use shell_keys::{ShowAbout, ShowDevices};
+pub use shell_keys::{ShowAbout, ShowDevices, ShowEmoji};
 
 use crate::bridge::Bridge;
 use gpui::{

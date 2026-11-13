@@ -23,9 +23,8 @@ const SYSTEM_CANCEL: isize = -4;
 pub struct MacPlatform;
 
 fn account(profile: &Path) -> String {
-    let path = profile
-        .canonicalize()
-        .unwrap_or_else(|_| profile.to_path_buf());
+    let path =
+        profile.canonicalize().unwrap_or_else(|_| profile.to_path_buf());
     path.to_string_lossy().into_owned()
 }
 
@@ -39,7 +38,9 @@ fn map_status(code: i32) -> KeychainError {
 
 fn map_la_code(code: isize) -> KeychainError {
     match code {
-        USER_CANCEL | APP_CANCEL | SYSTEM_CANCEL => KeychainError::Cancelled,
+        USER_CANCEL | APP_CANCEL | SYSTEM_CANCEL => {
+            KeychainError::Cancelled
+        }
         _ => KeychainError::Failed,
     }
 }
@@ -64,7 +65,8 @@ fn check_biometry() -> Result<(), KeychainError> {
     });
     let reason = NSString::from_str("unlock your im profile");
     unsafe {
-        context.evaluatePolicy_localizedReason_reply(policy, &reason, &reply)
+        context
+            .evaluatePolicy_localizedReason_reply(policy, &reason, &reply)
     };
     receiver.recv().unwrap_or(Err(KeychainError::Failed))
 }
@@ -120,20 +122,41 @@ pub fn set_identity(name: &str) {
 }
 
 /// The app menu: "About" shows the build, "Devices…" opens the
-/// Devices window of the active window, and Quit ends the app.
+/// Devices window of the active window, and Quit ends the app. The Edit
+/// menu gives the text keys and the emoji palette, as in each Mac app.
 pub fn set_menus(
     cx: &mut gpui::App,
     name: &str,
     about_title: &str,
     about: impl gpui::Action,
     devices: impl gpui::Action,
+    emoji: impl gpui::Action,
     quit: impl gpui::Action,
 ) {
-    cx.set_menus([gpui::Menu::new(name.to_owned()).items([
-        gpui::MenuItem::action(about_title, about),
-        gpui::MenuItem::separator(),
-        gpui::MenuItem::action("Devices…", devices),
-        gpui::MenuItem::separator(),
-        gpui::MenuItem::action("Quit", quit),
-    ])]);
+    use gpui::{MenuItem, OsAction};
+    use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+    cx.set_menus([
+        gpui::Menu::new(name.to_owned()).items([
+            MenuItem::action(about_title, about),
+            MenuItem::separator(),
+            MenuItem::action("Devices…", devices),
+            MenuItem::separator(),
+            MenuItem::action("Quit", quit),
+        ]),
+        gpui::Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action(
+                "Select All",
+                SelectAll,
+                OsAction::SelectAll,
+            ),
+            MenuItem::separator(),
+            MenuItem::action("Emoji & Symbols", emoji),
+        ]),
+    ]);
 }

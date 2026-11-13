@@ -26,6 +26,7 @@ actions!(
         ShowSettings,
         ShowDevices,
         ShowAbout,
+        ShowEmoji,
         CloseWindow,
         Chat1,
         Chat2,
@@ -58,6 +59,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-7", Chat7, None),
         KeyBinding::new("cmd-8", Chat8, None),
         KeyBinding::new("cmd-9", Chat9, None),
+        // the macOS keys of the emoji and symbols palette.
+        KeyBinding::new("fn-e", ShowEmoji, None),
+        KeyBinding::new("ctrl-cmd-space", ShowEmoji, None),
     ]);
 }
 
@@ -446,6 +450,9 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
                 this.show_status(cx)
             }))
+            .on_action(|_: &ShowEmoji, window, _| {
+                window.show_character_palette()
+            })
             .on_action(cx.listener(|this, _: &ShowAbout, _, cx| {
                 this.about.update(cx, |a, cx| a.show(cx))
             }))
@@ -459,5 +466,28 @@ impl Shell {
             ));
         numbered!(root, Chat1 => 1, Chat2 => 2, Chat3 => 3, Chat4 => 4,
             Chat5 => 5, Chat6 => 6, Chat7 => 7, Chat8 => 8, Chat9 => 9)
+    }
+}
+
+#[cfg(test)]
+mod emoji_tests {
+    use super::{bind_keys, ShowEmoji};
+    use gpui::{Keystroke, TestAppContext};
+
+    #[gpui::test]
+    fn the_emoji_keys_open_the_palette(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            bind_keys(cx);
+            for key in ["fn-e", "ctrl-cmd-space"] {
+                let input = [Keystroke::parse(key).unwrap()];
+                let found = cx.all_bindings_for_input(&input);
+                assert!(
+                    found
+                        .iter()
+                        .any(|b| b.action().partial_eq(&ShowEmoji)),
+                    "{key}"
+                );
+            }
+        });
     }
 }

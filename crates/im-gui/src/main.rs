@@ -223,6 +223,7 @@ mod mac {
                 &im_gui::views::about_title(),
                 im_gui::views::ShowAbout,
                 im_gui::views::ShowDevices,
+                im_gui::views::ShowEmoji,
                 Quit,
             );
             cx.on_action(|_: &Quit, cx| cx.quit());

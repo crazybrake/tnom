@@ -134,6 +134,40 @@ client.
   over it with a clear code; the client shows "this server takes no new
   people today; try again tomorrow".
 
+### how a person gets onto a gateway
+
+- the operator runs `imd --setup` once: the TLS key (its fingerprint is
+  the pin), the VOPRF key, and the encrypted database. it can print a
+  first voucher for the operator.
+- `imd --voucher N` prints N codes (text and QR). a code holds the
+  endpoint, the pin, and a one-time registration right that the gateway
+  signed and keeps as not spent. it replaces the shared server code
+  `ims1:`.
+- the operator gives a code by any channel. a code is a one-time
+  secret: if somebody takes it first, the real person sees "this code
+  was used" and asks for another.
+- the client opens the code at first start (as a server code today) or
+  later from the + menu: it connects, checks the pin, makes a
+  registration key, and presents the right with the public key. the
+  gateway checks that the right is real and not spent, marks it spent,
+  makes the registration with its budgets, and gives the first batch of
+  blind tokens.
+- a personal access invitation holds the same kind of right, got as an
+  invitation token instead of from the operator; the redeem is the same.
+
+### access to another gateway through a chat
+
+- in a chat on any gateway, a person can ask a peer to "invite me to
+  your server", and the peer can send "invite to my server". the
+  client of the peer makes a personal access invitation of its gateway
+  (one invitation token) and sends it in the chat as an app record; the
+  receiver accepts it with one action. the chat is end-to-end
+  encrypted, so it is a right channel for a one-time secret.
+- a person can hold a spare registration on a second gateway before any
+  trouble, so the loss of one gateway needs a move of chats, not a new
+  way in.
+- moving the chats themselves is later work (gateways step 4).
+
 ### key consistency
 
 controller call for decision 14: an invitation holds the ID of the

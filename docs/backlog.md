@@ -265,10 +265,10 @@ owner decision 2026-11-13. a join request must let the approver decide:
   on another channel. the approver sees "says: NAME" and the same code
   next to the request. the 4-byte short ID is not enough: a 32-bit
   prefix can be ground.
-- part of the design of gateways step 1 (the invitation flow), after
-  the simplification pass. owner order of 2026-11-13: simplification,
-  gateways design, gateways code, devices stages 3b and 3c; the iOS
-  client later.
+- part of the design of gateways step 1 (the invitation flow). owner
+  order of 2026-11-13: gateways design, gateways code, devices stages
+  3b and 3c; the iOS client later. a simplification pass was tried and
+  stopped the same day: the core had little duplication.
 
 ## slow tests
 

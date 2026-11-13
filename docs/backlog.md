@@ -246,9 +246,34 @@ release beyond the devices of the owner.
 - task 7: a reader's departing chat waits forever; a group with one
   person gets no proposals; `delete_and_tell` drops the `flush_self`
   error (log it); `unwrap_or(false)` in the filter; a partial append in
-  leave is untested; the drop of own proposals after a failed append
-  has only a unit test, no test of the failed append in a client (the
-  proposals of the other own devices usually cover the leave).
+  leave is untested.
+- `depart` can leave proposals unsent: they go into the MLS store and
+  the transaction commits before the append; after a failed append the
+  next sync sees them as waiting and sends nothing in that epoch. a
+  drop of the stored proposals (633ea87) was reverted: after a lost
+  reply of an append that worked, the committer uses the sent proposal
+  that the device dropped, the device cannot read that commit and stays
+  departing for good. fix: keep the proposals and send the same bytes
+  again, or drop only those after the first failed append.
+- a failed user action resumes any open terminal form: it must resume
+  only a working form when no action is pending, else it clears typed
+  text or allows a second submit (`app.rs` `sync`).
+- a rotated waiting commit with no `seq` is dropped at `left`, and the
+  new write token never reaches the others (as before stage 3a).
+
+## group join name and request code
+
+owner decision 2026-11-13. a join request must let the approver decide:
+
+- the joiner types an own name for this group, kept in `im.member.v1`
+  of the key package leaf. the field is empty each time: no default
+  name and no prefill of the last name, because one name links chats.
+- the joiner sees a request code: a hash of the request key and the
+  group ID (64 to 80 bits) in the symbols of `identity/`, and tells it
+  on another channel. the approver sees "says: NAME" and the same code
+  next to the request. the 4-byte short ID is not enough: a 32-bit
+  prefix can be ground.
+- next after stage 3a, before the plan of the iOS client.
 
 ## slow tests
 

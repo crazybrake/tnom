@@ -107,8 +107,9 @@ rusqlite/SQLCipher, serde, `im-wire`.
 **Interfaces:**
 - Produces: `pub struct IssuerKey` (secret, made with
   `IssuerKey::generate()`, stored as bytes with `to_bytes`/
-  `from_bytes`), `pub struct KeyId([u8; 8])` (the first 8 bytes of
-  SHA-256 of the public key), `IssuerKey::id(&self) -> KeyId`,
+  `from_bytes`), `pub struct KeyId([u8; 32])` (the full SHA-256 of the
+  public key; a client checks that a key it gets hashes to the ID it
+  expects), `IssuerKey::id(&self) -> KeyId`,
   `IssuerKey::public(&self) -> PublicKey`.
 - client side: `pub fn blind(rng) -> (Blinded, BlindState)`,
   `pub fn finalize(state, evaluated: &Evaluated, proof: &Proof,
@@ -133,7 +134,7 @@ rusqlite/SQLCipher, serde, `im-wire`.
 
 - [ ] **Step 2:** run `cargo test -q -p im-token`; they fail.
 - [ ] **Step 3:** implement over `voprf` with the suite above; pin the
-  crate with `=`; the key ID rule above.
+  crate with `=`; the key ID rule above (the full hash).
 - [ ] **Step 4:** run the tests; they pass. commit `feat: add the
   im-token crate for VOPRF tokens`.
 

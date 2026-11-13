@@ -4034,9 +4034,11 @@ name = "im-token"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "hex",
  "rand 0.8.8",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "voprf",
  "zeroize",

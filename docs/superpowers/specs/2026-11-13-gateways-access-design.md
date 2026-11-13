@@ -171,8 +171,10 @@ client.
 ### key consistency
 
 controller call for decision 14: an invitation holds the ID of the
-current token key that the inviter sees. the joiner compares it with
-the key that the gateway gives. clients also tell the key ID of each
+current token key that the inviter sees. the key ID is the full 32-byte
+SHA-256 of the public key (a short ID could be forged by a birthday
+search). the joiner checks that the public key the gateway gives
+hashes to the ID it expects. clients also tell the key ID of each
 gateway to their peers inside the encrypted chats, as the caps record
 does. a client that sees another key ID for the same gateway and period
 stops spending tokens of that gateway and shows a warning.

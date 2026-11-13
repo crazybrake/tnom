@@ -5,39 +5,49 @@
 //! issuer is also the verifier: it computes the output again.
 
 use anyhow::{anyhow, bail, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fmt;
 use voprf::{
     BlindedElement, EvaluationElement, Group, Proof as VProof,
     Ristretto255, VoprfClient, VoprfServer,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 type Cs = Ristretto255;
 
-/// The first 8 bytes of SHA-256 of a serialized public key.
+/// SHA-256 of a serialized public key. All 32 bytes are kept: a short
+/// ID would let a hostile gateway find two keys with one ID.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize,
 )]
-pub struct KeyId(pub [u8; 8]);
+pub struct KeyId(#[serde(with = "enc")] pub [u8; 32]);
 
-mod bytes64 {
+/// One byte encoding for serde: base64url without padding, as strings.
+mod enc {
+    use super::{Engine, URL_SAFE_NO_PAD};
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(
-        v: &[u8; 64],
+    pub fn serialize<S: Serializer, const N: usize>(
+        v: &[u8; N],
         s: S,
     ) -> Result<S::Ok, S::Error> {
-        s.serialize_bytes(v)
+        s.serialize_str(&URL_SAFE_NO_PAD.encode(v))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
+    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(
         d: D,
-    ) -> Result<[u8; 64], D::Error> {
-        let v = Vec::<u8>::deserialize(d)?;
-        v.try_into()
-            .map_err(|_| serde::de::Error::custom("expected 64 bytes"))
+    ) -> Result<[u8; N], D::Error> {
+        let text = String::deserialize(d)?;
+        let bad = || serde::de::Error::custom("invalid byte field");
+        if text.len() != (N * 4).div_ceil(3) {
+            return Err(bad());
+        }
+        let v =
+            URL_SAFE_NO_PAD.decode(text.as_bytes()).map_err(|_| bad())?;
+        v.try_into().map_err(|_| bad())
     }
 }
 
@@ -51,19 +61,28 @@ fn err(e: voprf::Error) -> anyhow::Error {
 
 /// A blinded element, sent by the client (32 bytes).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Blinded([u8; 32]);
+pub struct Blinded(#[serde(with = "enc")] [u8; 32]);
 
 /// An evaluated element, sent by the issuer (32 bytes).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Evaluated([u8; 32]);
+pub struct Evaluated(#[serde(with = "enc")] [u8; 32]);
 
 /// The DLEQ proof of a batch (64 bytes).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Proof(#[serde(with = "bytes64")] [u8; 64]);
+pub struct Proof(#[serde(with = "enc")] [u8; 64]);
 
-/// The public key of an issuer (32 bytes).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PublicKey([u8; 32]);
+/// The public key of an issuer (32 bytes, a valid group element).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PublicKey(#[serde(with = "enc")] [u8; 32]);
+
+impl<'de> Deserialize<'de> for PublicKey {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Self, D::Error> {
+        let raw: [u8; 32] = enc::deserialize(d)?;
+        Self::from_bytes(&raw).map_err(serde::de::Error::custom)
+    }
+}
 
 macro_rules! bytes_api {
     ($t:ident, $n:literal) => {
@@ -81,12 +100,22 @@ macro_rules! bytes_api {
 bytes_api!(Blinded, 32);
 bytes_api!(Evaluated, 32);
 bytes_api!(Proof, 64);
-bytes_api!(PublicKey, 32);
 
 impl PublicKey {
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.0
+    }
+
+    /// Refuses bytes that are not a valid group element.
+    pub fn from_bytes(b: &[u8]) -> Result<Self> {
+        Cs::deserialize_elem(b).map_err(err)?;
+        Ok(Self(arr(b)?))
+    }
+
+    /// The ID is the full SHA-256 of the public key. A client checks
+    /// that a key it gets hashes to the ID it expects.
     pub fn id(&self) -> KeyId {
-        let d = Sha256::digest(self.0);
-        KeyId(d[..8].try_into().unwrap())
+        KeyId(Sha256::digest(self.0).into())
     }
 
     fn elem(&self) -> Result<<Cs as Group>::Elem> {
@@ -105,8 +134,10 @@ impl IssuerKey {
     /// The 32 bytes of the secret scalar.
     pub fn to_bytes(&self) -> Zeroizing<[u8; 32]> {
         // the serialized server is the scalar and then the public key
-        let s = self.0.serialize();
-        Zeroizing::new(s.as_slice()[..32].try_into().expect("32 bytes"))
+        let mut s = self.0.serialize();
+        let out = Zeroizing::new(arr(&s.as_slice()[..32]).unwrap());
+        s.as_mut_slice().zeroize();
+        out
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Self> {
@@ -164,12 +195,27 @@ pub struct BlindState {
     input: Zeroizing<[u8; 32]>,
 }
 
-/// A token of one use: a random input and the VOPRF output for it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A token of one use: a random input and the VOPRF output for it. An
+/// unspent token is a bearer secret: Debug hides it, drop zeroizes it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
+    #[serde(with = "enc")]
     pub input: [u8; 32],
-    #[serde(with = "bytes64")]
+    #[serde(with = "enc")]
     pub output: [u8; 64],
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(<redacted>)")
+    }
+}
+
+impl Drop for Token {
+    fn drop(&mut self) {
+        self.input.zeroize();
+        self.output.zeroize();
+    }
 }
 
 impl Token {
@@ -218,7 +264,8 @@ pub fn finalize_batch(
     }
     let clients: Vec<_> =
         states.iter().map(|s| s.client.clone()).collect();
-    let inputs: Vec<[u8; 32]> = states.iter().map(|s| *s.input).collect();
+    let inputs: Zeroizing<Vec<[u8; 32]>> =
+        Zeroizing::new(states.iter().map(|s| *s.input).collect());
     let mut msgs = Vec::with_capacity(evaluated.len());
     for e in evaluated {
         msgs.push(
@@ -227,7 +274,7 @@ pub fn finalize_batch(
     }
     let p = VProof::<Cs>::deserialize(&proof.0).map_err(err)?;
     let outs = VoprfClient::<Cs>::batch_finalize(
-        &inputs,
+        &*inputs,
         &clients,
         &msgs,
         &p,
@@ -236,8 +283,10 @@ pub fn finalize_batch(
     .map_err(err)?;
     let mut tokens = Vec::with_capacity(inputs.len());
     for (input, out) in inputs.iter().zip(outs) {
-        let out = out.map_err(err)?;
-        tokens.push(Token { input: *input, output: arr(out.as_slice())? });
+        let mut out = out.map_err(err)?;
+        let output = arr(out.as_slice());
+        out.as_mut_slice().zeroize();
+        tokens.push(Token { input: *input, output: output? });
     }
     Ok(tokens)
 }
@@ -295,6 +344,31 @@ mod tests {
         assert_eq!(pr.to_bytes().to_vec(), h(proof));
     }
 
+    // finalized Output of the vectors with their fixed blind (A.1.2.1/2)
+    fn check_output(
+        input: &str,
+        blinded: &str,
+        ev: &str,
+        proof: &str,
+        out: &str,
+    ) {
+        let blind =
+            Cs::deserialize_scalar(&h("64d37aed22a27f5191de1c1d69fadb89\
+             9d8862b58eb4220029e036ec4c1f6706"))
+            .unwrap();
+        let input = h(input);
+        let r = VoprfClient::<Cs>::deterministic_blind_unchecked(
+            &input, blind,
+        )
+        .unwrap();
+        assert_eq!(r.message.serialize().to_vec(), h(blinded));
+        let ev = EvaluationElement::<Cs>::deserialize(&h(ev)).unwrap();
+        let proof = VProof::<Cs>::deserialize(&h(proof)).unwrap();
+        let pk = PublicKey::from_bytes(&h(PK)).unwrap().elem().unwrap();
+        let got = r.state.finalize(&input, &ev, &proof, pk).unwrap();
+        assert_eq!(got.to_vec(), h(out));
+    }
+
     #[test]
     fn the_rfc_9497_vectors_hold() {
         // A.1.2.1, test vector 1, batch size 1
@@ -322,6 +396,32 @@ mod tests {
              6ae29c9503493dde7393b722eafdf5a50b02",
             "222a5e897cf59db8145db8d16e597e8f\
              acb80ae7d4e26d9881aa6f61d645fc0e",
+        );
+        check_output(
+            "00",
+            "863f330cc1a1259ed5a5998a23acfd37\
+             fb4351a793a5b3c090b642ddc439b945",
+            "aa8fa048764d5623868679402ff6108d\
+             2521884fa138cd7f9c7669a9a014267e",
+            "ddef93772692e535d1a53903db24367355cc2cc78de93b3be5a8ffcc6985\
+             dd066d4346421d17bf5117a2a1ff0fcb2a\
+             759f58a539dfbe857a40bce4cf49ec600d",
+            "b58cfbe118e0cb94d79b5fd6a6dafb98764dff49c14e1770b566e42402da\
+             1a7da4d8527693914139caee5bd03903af\
+             43a491351d23b430948dd50cde10d32b3c",
+        );
+        check_output(
+            "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+            "cc0b2a350101881d8a4cba4c80241d74\
+             fb7dcbfde4a61fde2f91443c2bf9ef0c",
+            "60a59a57208d48aca71e9e850d22674b\
+             611f752bed48b36f7a91b372bd7ad468",
+            "401a0da6264f8cf45bb2f5264bc31e109155600babb3cd4e5af7d181a2c9\
+             dc0a67154fabf031fd936051dec80b0b6a\
+             e29c9503493dde7393b722eafdf5a50b02",
+            "8a9a2f3c7f085b65933594309041fc1898d42d0858e59f90814ae90571a6\
+             df60356f4610bf816f27afdd84f47719e4\
+             80906d27ecd994985890e5f539e7ea74b6",
         );
         // A.1.2.3, test vector 3, batch size 2 (one proof)
         check(
@@ -404,6 +504,67 @@ mod tests {
     }
 
     #[test]
+    fn a_key_id_is_the_full_hash() {
+        let key = IssuerKey::generate(&mut OsRng);
+        let d = Sha256::digest(key.public().to_bytes());
+        assert_eq!(key.id().0.len(), 32);
+        assert_eq!(key.id().0.as_slice(), d.as_slice());
+        // a client checks that a key it gets hashes to the expected ID
+        let got = PublicKey::from_bytes(&key.public().to_bytes()).unwrap();
+        assert_eq!(got.id(), key.id());
+        let other = IssuerKey::generate(&mut OsRng).public();
+        assert_ne!(other.id(), key.id());
+    }
+
+    #[test]
+    fn an_invalid_public_key_is_refused() {
+        assert!(PublicKey::from_bytes(&[0xff; 32]).is_err());
+        assert!(PublicKey::from_bytes(&[1u8; 31]).is_err());
+        let bad = format!("\"{}\"", URL_SAFE_NO_PAD.encode([0xffu8; 32]));
+        assert!(serde_json::from_str::<PublicKey>(&bad).is_err());
+    }
+
+    #[test]
+    fn a_token_hides_its_bytes_in_debug() {
+        let t = Token { input: [7; 32], output: [9; 64] };
+        let text = format!("{t:?}");
+        assert!(text.contains("redacted"));
+        assert!(!text.contains('7') && !text.contains('9'));
+    }
+
+    #[test]
+    fn bytes_travel_as_base64url_strings() {
+        let key = IssuerKey::generate(&mut OsRng);
+        let (b, s) = blind(&mut OsRng).unwrap();
+        let (ev, proof) =
+            key.evaluate(std::slice::from_ref(&b), &mut OsRng).unwrap();
+        let t = finalize(s, &ev[0], &proof, &key.public()).unwrap();
+        fn rt<T>(v: &T) -> String
+        where
+            T: Serialize + PartialEq + fmt::Debug,
+            T: for<'a> Deserialize<'a>,
+        {
+            let j = serde_json::to_string(v).unwrap();
+            assert_eq!(&serde_json::from_str::<T>(&j).unwrap(), v);
+            j
+        }
+        let j = rt(&b);
+        assert_eq!(
+            j,
+            format!("\"{}\"", URL_SAFE_NO_PAD.encode(b.to_bytes()))
+        );
+        rt(&ev[0]);
+        rt(&proof);
+        rt(&key.public());
+        rt(&key.id());
+        let j = rt(&t);
+        assert!(j.contains(&URL_SAFE_NO_PAD.encode(t.input)));
+        assert!(
+            serde_json::from_str::<Token>("{\"input\":\"AA\"}").is_err()
+        );
+    }
+
+    #[test]
     fn the_key_round_trips_and_has_an_id() {
         let key = IssuerKey::generate(&mut OsRng);
         let back = IssuerKey::from_bytes(&key.to_bytes()[..]).unwrap();
@@ -411,6 +572,6 @@ mod tests {
         assert_eq!(key.public().to_bytes(), back.public().to_bytes());
         use sha2::{Digest, Sha256};
         let d = Sha256::digest(key.public().to_bytes());
-        assert_eq!(key.id().0, d[..8]);
+        assert_eq!(key.id().0, d.as_slice());
     }
 }

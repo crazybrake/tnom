@@ -47,7 +47,8 @@ more than one gateway.
 ## links and references
 
 - [gateways design][gateways]
-- [access design](../superpowers/specs/2026-11-13-gateways-access-design.md)
+- [access design][access]
 - [Meshtastic bridge note](meshtastic-bridge.md)
 
 [gateways]: ../superpowers/specs/2026-11-13-gateways-design.md
+[access]: ../superpowers/specs/2026-11-13-gateways-access-design.md

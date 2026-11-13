@@ -700,13 +700,21 @@ pub(crate) fn seal_to_leaf(
     Ok(bytes)
 }
 
-/// The Ed25519 key of a signer. The key pair type has no public getter
-/// for it, so it comes from the TLS form, which starts with it.
-fn signing_key(signer: &SignatureKeyPair) -> Result<SigningKey> {
+/// The raw private key of a signer. The key pair type has no public
+/// getter for it, so it comes from the TLS form, which starts with it.
+pub(crate) fn raw_private(
+    signer: &SignatureKeyPair,
+) -> Result<Zeroizing<Vec<u8>>> {
     let encoded = Zeroizing::new(signer.tls_serialize_detached()?);
     let private =
         tls_codec::SecretVLBytes::tls_deserialize(&mut encoded.as_slice())
             .map_err(|_| invalid())?;
+    Ok(Zeroizing::new(private.as_slice().to_vec()))
+}
+
+/// The Ed25519 key of a signer.
+fn signing_key(signer: &SignatureKeyPair) -> Result<SigningKey> {
+    let private = raw_private(signer)?;
     let seed: &[u8; 32] =
         private.as_slice().try_into().map_err(|_| invalid())?;
     let key = SigningKey::from_bytes(seed);
@@ -715,6 +723,34 @@ fn signing_key(signer: &SignatureKeyPair) -> Result<SigningKey> {
         "signer key mismatch"
     );
     Ok(key)
+}
+
+/// The signer of a root from its raw private key. The key must fit
+/// the public key of the root.
+pub(crate) fn root_signer(
+    secret: &[u8],
+    root: &MemberId,
+) -> Result<SignatureKeyPair> {
+    let seed: &[u8; 32] = secret.try_into().map_err(|_| invalid())?;
+    let key = SigningKey::from_bytes(seed);
+    ensure!(
+        key.verifying_key().as_bytes() == &root.0 .0,
+        "root key mismatch"
+    );
+    Ok(SignatureKeyPair::from_raw(
+        openmls_traits::types::SignatureScheme::ED25519,
+        secret.to_vec(),
+        root.0 .0.to_vec(),
+    ))
+}
+
+/// Stores a signer in the vault.
+pub(crate) fn keep_signer(
+    conn: &Connection,
+    signer: &SignatureKeyPair,
+) -> Result<()> {
+    signer.store(Provider::new(conn).storage())?;
+    Ok(())
 }
 
 pub(crate) fn open_from_group(

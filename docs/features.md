@@ -177,6 +177,16 @@ commit as a feature change. the state is of 2026-11-09.
   for each other device at each sync; `Chat::maker` is skipped.
   tests: `im-evidence/tests/devices_sync.rs`.
   tests: `im-evidence/tests/devices.rs`.
+- adopt (stage 3a): a device that made a chat gives the root key to
+  the primary and adds it. `client/adopt.rs` (`queue_roots`, `advance`;
+  `Adopt`, `AdoptStep` in `OwnDevices`) and `rooted_offer`, `adopted`,
+  `confirmed` in `client/transfer.rs`. the root key goes only in the
+  sealed self event `root` and is erased on drop (`Secret`). the
+  primary checks the key against the root of the chat
+  (`chat_crypto::root_signer`), makes a leaf and a package, and joins
+  at the welcome of the maker (`Arrival.maker`, `Chat::maker`).
+  tests: `im-evidence/tests/devices_sync.rs`, unit tests in
+  `client/transfer.rs`.
 - rekey of the own leaf (stage 3a): `rekey_leaf`, `is_rekey`, and
   `apply_rekey` in `chat_crypto/mod.rs`; one commit with no proposals
   gives the own leaf a new key with a link to the same root. the

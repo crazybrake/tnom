@@ -297,6 +297,7 @@ impl Client {
                 transfer: Vec::new(),
                 arrivals: Vec::new(),
                 outbox: Vec::new(),
+                adopts: Vec::new(),
             });
             state.save(conn)
         })
@@ -459,6 +460,7 @@ impl Client {
                 transfer: Vec::new(),
                 arrivals: Vec::new(),
                 outbox: Vec::new(),
+                adopts: Vec::new(),
             });
             state.save(conn)
         })?;
@@ -536,6 +538,7 @@ impl Client {
         self.read_self_log()?;
         self.send_link_welcome()?;
         self.advance_transfers()?;
+        self.advance_adopts()?;
         self.flush_self()
     }
 

@@ -1,3 +1,4 @@
+mod adopt;
 mod chain;
 mod delete;
 mod devices;

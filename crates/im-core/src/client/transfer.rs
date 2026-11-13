@@ -24,7 +24,7 @@ use std::time::Duration;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
-const EVENT_VERSION: u16 = 1;
+pub(super) const EVENT_VERSION: u16 = 1;
 /// The start of the welcome payload: the log number and the chain
 /// hash of the add commit follow, then the MLS welcome.
 const WELCOME_MAGIC: &[u8; 4] = b"IMW2";
@@ -70,9 +70,8 @@ pub(super) enum SelfApp {
 pub(super) struct Secret(Zeroizing<Vec<u8>>);
 
 impl Secret {
-    #[cfg(test)]
-    fn new(bytes: Vec<u8>) -> Self {
-        Self(Zeroizing::new(bytes))
+    pub(super) fn new(bytes: Zeroizing<Vec<u8>>) -> Self {
+        Self(bytes)
     }
 }
 
@@ -177,10 +176,12 @@ fn accepts(
         return false;
     }
     match app {
-        SelfApp::Offer { to, .. }
-        | SelfApp::Link { to, .. }
-        | SelfApp::Welcome { to, .. } => {
+        SelfApp::Offer { to, .. } | SelfApp::Link { to, .. } => {
             from == primary && to == own && own != primary
+        }
+        // The primary also takes the welcome of a maker that added it.
+        SelfApp::Welcome { to, .. } => {
+            to == own && ((from == primary) != (own == primary))
         }
         SelfApp::Leaf { .. } | SelfApp::Package { .. } => {
             own == primary && from != primary
@@ -195,7 +196,7 @@ fn accepts(
 
 /// The chats that a new device can join: ready direct chats and
 /// groups.
-fn transferable(chat: &Chat) -> bool {
+pub(super) fn transferable(chat: &Chat) -> bool {
     let joinable = match chat.kind {
         GroupKind::Direct => chat.peer.is_some(),
         GroupKind::Group => chat.group_state.is_some(),
@@ -205,13 +206,13 @@ fn transferable(chat: &Chat) -> bool {
 
 /// A reader of a group cannot append the add, and its other devices
 /// do not join until the role gives `send`.
-fn reads_only(chat: &Chat) -> bool {
+pub(super) fn reads_only(chat: &Chat) -> bool {
     let Some(group) = &chat.group_state else { return false };
     chat.kind == GroupKind::Group
         && !(chat.writable && super::group::tokens(group, &chat.own).0)
 }
 
-fn chat_of(state: &State, gid: &[u8]) -> Option<usize> {
+pub(super) fn chat_of(state: &State, gid: &[u8]) -> Option<usize> {
     state.chats.iter().position(|chat| chat.group.as_deref() == Some(gid))
 }
 
@@ -330,6 +331,7 @@ pub(super) fn receive(
     if !accepts(&app, from, &own.leaf, &primary) {
         return Ok(());
     }
+    let is_primary = own.leaf == primary;
     skip_bad(match app {
         SelfApp::Offer { chat, .. } => offered(conn, state, *chat),
         SelfApp::Leaf { gid, leaf, .. } => {
@@ -342,10 +344,17 @@ pub(super) fn receive(
             packaged(state, gid.data(), from, package)
         }
         SelfApp::Welcome { gid, payload, access, .. } => {
-            welcomed(conn, state, gid.data(), payload.data(), access)
+            let maker = is_primary.then_some(from);
+            welcomed(
+                conn,
+                state,
+                (gid.data(), maker),
+                payload.data(),
+                access,
+            )
         }
         SelfApp::Root { chat, secret, .. } => {
-            rooted_offer(state, *chat, secret)
+            rooted_offer(conn, state, from, *chat, secret)
         }
         SelfApp::Adopt { gid, package, .. } => {
             adopted(state, gid.data(), package)
@@ -355,23 +364,83 @@ pub(super) fn receive(
     })
 }
 
-/// The primary takes the root of a chat that a device made.
+/// The primary takes the root of a chat that a device made. It joins
+/// the chat by an add of that device. A root that is not the root of
+/// the chat, or of a chat that the primary has, is skipped.
 fn rooted_offer(
-    _state: &mut State,
-    _chat: ChatOffer,
-    _secret: Secret,
+    conn: &Connection,
+    state: &mut State,
+    from: &MemberId,
+    offer: ChatOffer,
+    secret: Secret,
 ) -> Result<()> {
-    Ok(()) // Task 5 writes this.
+    let gid = offer.gid.data().to_vec();
+    let peerless = offer.kind == GroupKind::Direct && offer.peer.is_none();
+    let own = state.own.as_ref().ok_or_else(invalid)?;
+    let known = own.arrivals.iter().any(|a| a.offer.gid.data() == gid);
+    if peerless
+        || known
+        || state.chats.len() >= MAX_CHATS
+        || chat_of(state, &gid).is_some()
+    {
+        return Ok(());
+    }
+    let root = chat_crypto::root_signer(&secret.0, &offer.root)?;
+    let (signer, _, leaf) = new_identity(conn)?;
+    let link = sign_link(&root, &gid, &leaf)?;
+    let extensions =
+        member_extensions(offer.own_name.as_deref(), Some(&link))?;
+    let package = chat_crypto::key_package(
+        conn,
+        &signer,
+        credential(&leaf),
+        extensions,
+    )?
+    .tls_serialize_detached()?;
+    let package = Blob::new(package)?;
+    chat_crypto::keep_signer(conn, &root)?;
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    own.outbox.push(SelfApp::Adopt {
+        version: EVENT_VERSION,
+        to: from.clone(),
+        gid: offer.gid.clone(),
+        package,
+    });
+    own.arrivals.push(Arrival {
+        offer,
+        leaf,
+        step: Step::Linked,
+        maker: Some(from.clone()),
+    });
+    Ok(())
 }
 
 /// The maker takes the key package of the primary for the chat.
-fn adopted(_state: &mut State, _gid: &[u8], _package: Blob) -> Result<()> {
-    Ok(()) // Task 5 writes this.
+fn adopted(state: &mut State, gid: &[u8], package: Blob) -> Result<()> {
+    valid_package(package.data())?;
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    if let Some(adopt) = own.adopts.iter_mut().find(|a| {
+        a.gid == gid
+            && a.step == AdoptStep::RootSent
+            && a.package.is_none()
+    }) {
+        adopt.package = Some(package);
+    }
+    Ok(())
 }
 
 /// The maker learns that the primary joined and holds the root.
-fn confirmed(_state: &mut State, _gid: &[u8]) -> Result<()> {
-    Ok(()) // Task 5 writes this.
+fn confirmed(state: &mut State, gid: &[u8]) -> Result<()> {
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    if let Some(adopt) = own
+        .adopts
+        .iter_mut()
+        .find(|a| a.gid == gid && a.step == AdoptStep::Committing)
+    {
+        adopt.step = AdoptStep::Welcomed;
+        adopt.package = None;
+    }
+    Ok(())
 }
 
 /// An own device left the chat as a person.
@@ -400,7 +469,12 @@ fn offered(
         gid: offer.gid.clone(),
         leaf: leaf.clone(),
     });
-    own.arrivals.push(Arrival { offer, leaf, step: Step::Offered });
+    own.arrivals.push(Arrival {
+        offer,
+        leaf,
+        step: Step::Offered,
+        maker: None,
+    });
     Ok(())
 }
 
@@ -414,10 +488,7 @@ fn leaf_made(
 ) -> Result<()> {
     let Some(index) = chat_of(state, gid) else { return Ok(()) };
     let chat = &state.chats[index];
-    // Only the device that holds the root can sign.
-    if chat.leaf.is_some() {
-        return Ok(());
-    }
+    // The primary holds the root, also of a chat that it adopted.
     let signer = load_signer(conn, &chat.own)?;
     let own = state.own.as_mut().ok_or_else(invalid)?;
     let Some(transfer) = own.transfer.iter_mut().find(|t| {
@@ -499,16 +570,17 @@ fn packaged(
 fn welcomed(
     conn: &Connection,
     state: &mut State,
-    gid: &[u8],
+    (gid, maker): (&[u8], Option<&MemberId>),
     payload: &[u8],
     access: Option<WelcomeAccess>,
 ) -> Result<()> {
     let own = state.own.as_ref().ok_or_else(invalid)?;
-    let Some(position) = own
-        .arrivals
-        .iter()
-        .position(|a| a.offer.gid.data() == gid && a.step == Step::Linked)
-    else {
+    // The welcome of a maker fits only the arrival that it made.
+    let Some(position) = own.arrivals.iter().position(|a| {
+        a.offer.gid.data() == gid
+            && a.step == Step::Linked
+            && a.maker.as_ref() == maker
+    }) else {
         return Ok(());
     };
     if state.chats.len() >= MAX_CHATS || chat_of(state, gid).is_some() {
@@ -520,17 +592,39 @@ fn welcomed(
         arrival.offer.log.write = access.write;
         arrival.offer.manage = access.manage;
     }
-    let chat = match arrival.offer.kind {
+    let mut chat = match arrival.offer.kind {
         GroupKind::Direct => join_direct(conn, arrival, gid, payload)?,
         GroupKind::Group => {
             join_group_chat(conn, state, arrival, gid, payload)?
         }
     };
+    if maker.is_some() {
+        known_caps(&mut chat);
+    }
     state.chats.push(chat);
     if let Some(own) = state.own.as_mut() {
         own.arrivals.remove(position);
+        if let Some(maker) = maker {
+            own.outbox.push(SelfApp::Rooted {
+                version: EVENT_VERSION,
+                to: maker.clone(),
+                gid: Blob::new(gid.to_vec())?,
+            });
+        }
     }
     Ok(())
+}
+
+/// The maker added the primary only when each person of the chat had
+/// sent caps, and the primary cannot read those old records.
+fn known_caps(chat: &mut Chat) {
+    let group = chat.group_state.as_ref();
+    let people = group.map_or_else(
+        || chat.peer.iter().cloned().collect(),
+        |group| group.roles.keys().cloned().collect::<Vec<_>>(),
+    );
+    chat.peer_caps =
+        people.into_iter().filter(|p| *p != chat.own).collect();
 }
 
 /// The direct chat of a new device; it starts at the add.
@@ -562,6 +656,7 @@ fn join_direct(
     }
     let mut chat = Chat::new(offer.root, Stage::Ready)?;
     chat.group = Some(joined);
+    chat.maker = arrival.maker;
     chat.leaf = Some(arrival.leaf);
     chat.peer = Some(peer);
     chat.creator = offer.creator;
@@ -592,6 +687,7 @@ fn join_group_chat(
         .collect();
     let expected: Token = Fixed(gid.try_into()?);
     let mut chat = Chat::new(offer.root.clone(), Stage::Ready)?;
+    chat.maker = arrival.maker.clone();
     chat.leaf = Some(arrival.leaf.clone());
     let joined = super::group::join_from_welcome(
         conn,
@@ -664,6 +760,12 @@ pub(super) fn added(
         transfer.step = Step::Done;
         transfer.package = None;
     }
+    for adopt in own.adopts.iter_mut() {
+        if adopt.gid == gid && adopt.step == AdoptStep::Committing {
+            adopt.step = AdoptStep::Welcomed;
+            adopt.package = None;
+        }
+    }
     own.outbox.push(SelfApp::Welcome {
         version: EVENT_VERSION,
         to: device,
@@ -696,30 +798,35 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
         .collect()
 }
 
+/// What a new device needs to use one chat.
+pub(super) fn chat_offer(chat: &Chat) -> Result<ChatOffer> {
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    Ok(ChatOffer {
+        gid: Blob::new(gid)?,
+        kind: chat.kind,
+        log: chat.log.clone().ok_or_else(invalid)?,
+        manage: chat.manage.clone(),
+        root: chat.own.clone(),
+        peer: chat.peer.clone(),
+        creator: chat.creator.clone(),
+        label: chat.label.clone(),
+        own_name: super::names::own_name(chat, &chat.own)
+            .map(str::to_owned),
+    })
+}
+
 /// The offer of one chat for a new device.
 fn offer_of(chat: &Chat, to: &MemberId) -> Result<SelfApp> {
-    let gid = chat.group.clone().ok_or_else(invalid)?;
     Ok(SelfApp::Offer {
         version: EVENT_VERSION,
         to: to.clone(),
-        chat: Box::new(ChatOffer {
-            gid: Blob::new(gid)?,
-            kind: chat.kind,
-            log: chat.log.clone().ok_or_else(invalid)?,
-            manage: chat.manage.clone(),
-            root: chat.own.clone(),
-            peer: chat.peer.clone(),
-            creator: chat.creator.clone(),
-            label: chat.label.clone(),
-            own_name: super::names::own_name(chat, &chat.own)
-                .map(str::to_owned),
-        }),
+        chat: Box::new(chat_offer(chat)?),
     })
 }
 
 /// Commits the add of one device, as the pending commit of the chat.
 /// False when the package does not fit the chat.
-fn commit_add(
+pub(super) fn commit_add(
     conn: &Connection,
     chat: &mut Chat,
     device: &MemberId,
@@ -735,7 +842,7 @@ fn commit_add(
     let Ok(package) = valid_package(package.data()) else {
         return Ok(false);
     };
-    let signer = load_signer(conn, &chat.own)?;
+    let signer = load_signer(conn, chat.own_leaf())?;
     let made = chat_crypto::change_devices(
         conn,
         &gid,
@@ -1056,6 +1163,31 @@ impl Client {
         self.flush_self()
     }
 
+    /// Sends a root event of each own chat, as a primary would not.
+    pub fn forge_root_events(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let mut forged = Vec::new();
+            for chat in state.chats.iter().filter(|c| transferable(c)) {
+                forged.push(super::adopt::root_event(conn, chat)?);
+            }
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            own.outbox.extend(forged);
+            state.save(conn)
+        })?;
+        self.flush_self()
+    }
+
+    /// The number of transfers of chats to other devices.
+    pub fn transfer_count(&self) -> Result<usize> {
+        Ok(self.state()?.own.map_or(0, |own| own.transfer.len()))
+    }
+
+    /// The number of chats that this device brings to the primary.
+    pub fn adopts(&self) -> Result<usize> {
+        Ok(self.state()?.own.map_or(0, |own| own.adopts.len()))
+    }
+
     /// The number of offered chats that this device did not join yet.
     pub fn arrivals(&self) -> Result<usize> {
         Ok(self.state()?.own.map_or(0, |own| own.arrivals.len()))
@@ -1131,7 +1263,7 @@ mod tests {
                 label: None,
                 own_name: None,
             }),
-            secret: Secret::new(vec![7; 32]),
+            secret: Secret::new(Zeroizing::new(vec![7; 32])),
         }
     }
 
@@ -1198,6 +1330,139 @@ mod tests {
             let back: SelfApp = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(serde_json::to_vec(&back).unwrap(), bytes);
         }
+    }
+
+    fn welcome_for(to: MemberId) -> SelfApp {
+        SelfApp::Welcome {
+            version: EVENT_VERSION,
+            to,
+            gid: gid(),
+            payload: Blob::new(vec![4; 8]).unwrap(),
+            access: None,
+        }
+    }
+
+    #[test]
+    fn the_primary_takes_a_welcome_from_a_maker_only() {
+        let (primary, own, other) = (id(1), id(2), id(3));
+        let to_primary = welcome_for(primary.clone());
+        assert!(accepts(&to_primary, &other, &primary, &primary));
+        assert!(!accepts(&to_primary, &primary, &primary, &primary));
+        let to_own = welcome_for(own.clone());
+        assert!(accepts(&to_own, &primary, &own, &primary));
+        // A device takes no welcome from another device.
+        assert!(!accepts(&to_own, &other, &own, &primary));
+        assert!(!accepts(&welcome_for(other), &primary, &own, &primary));
+    }
+
+    fn primary_state(primary: &MemberId) -> State {
+        let own = OwnDevices {
+            gid: Some(vec![1; 16]),
+            leaf: primary.clone(),
+            log: None,
+            manage: None,
+            cursor: 0,
+            devices: None,
+            offer: None,
+            joining: None,
+            pending: None,
+            transfer: Vec::new(),
+            arrivals: Vec::new(),
+            outbox: Vec::new(),
+            adopts: Vec::new(),
+        };
+        State {
+            connection: crate::client::ConnectionInfo {
+                endpoint: "127.0.0.1:1".to_owned(),
+                pin: Fixed([0; 32]),
+            },
+            enrollment: None,
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: Some(own),
+        }
+    }
+
+    /// A state of a primary and the root event of a direct chat. With
+    /// `mismatch`, the secret is the key of another signer.
+    fn root_case(
+        vault: &mut crate::vault::Vault,
+        mismatch: bool,
+    ) -> Result<(State, ChatOffer, Secret)> {
+        vault.transaction(|conn| {
+            let (root, _, root_id) = new_identity(conn)?;
+            let (other, _, _) = new_identity(conn)?;
+            let signer = if mismatch { &other } else { &root };
+            let secret = Secret::new(chat_crypto::raw_private(signer)?);
+            let offer = ChatOffer {
+                gid: gid(),
+                kind: GroupKind::Direct,
+                log: LogRef {
+                    log: Fixed([1; 32]),
+                    read: Fixed([2; 32]),
+                    write: Fixed([3; 32]),
+                },
+                manage: None,
+                root: root_id,
+                peer: Some(id(6)),
+                creator: None,
+                label: None,
+                own_name: None,
+            };
+            Ok((primary_state(&id(1)), offer, secret))
+        })
+    }
+
+    fn vault() -> (tempfile::TempDir, crate::vault::Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        let vault =
+            crate::vault::Vault::create(&path, b"test password").unwrap();
+        (dir, vault)
+    }
+
+    #[test]
+    fn a_root_for_the_chat_gives_an_adopt() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, secret) = root_case(&mut vault, false)?;
+        let maker = id(2);
+        vault.transaction(|conn| {
+            rooted_offer(conn, &mut state, &maker, offer, secret)
+        })?;
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.arrivals.len(), 1);
+        assert_eq!(own.arrivals[0].maker.as_ref(), Some(&maker));
+        assert!(matches!(own.outbox[..], [SelfApp::Adopt { .. }]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_root_of_another_key_is_refused() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, secret) = root_case(&mut vault, true)?;
+        let result = vault.transaction(|conn| {
+            rooted_offer(conn, &mut state, &id(2), offer, secret)
+        });
+        assert!(result.is_err());
+        let own = state.own.as_ref().unwrap();
+        assert!(own.arrivals.is_empty() && own.outbox.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_root_of_a_chat_that_the_primary_has_is_skipped() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, secret) = root_case(&mut vault, false)?;
+        let mut chat = Chat::new(id(9), Stage::Ready)?;
+        chat.group = Some(offer.gid.data().to_vec());
+        state.chats.push(chat);
+        vault.transaction(|conn| {
+            rooted_offer(conn, &mut state, &id(2), offer, secret)
+        })?;
+        let own = state.own.as_ref().unwrap();
+        assert!(own.arrivals.is_empty() && own.outbox.is_empty());
+        Ok(())
     }
 
     #[test]

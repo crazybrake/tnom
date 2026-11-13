@@ -73,6 +73,35 @@ pub(super) struct OwnDevices {
     /// it is sent, in the epoch of that time.
     #[serde(default)]
     pub outbox: Vec<SelfApp>,
+    /// A device that made chats: the adds of the primary to them.
+    #[serde(default)]
+    pub adopts: Vec<Adopt>,
+}
+
+/// The maker brings the primary into one chat that it made.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Adopt {
+    pub gid: Vec<u8>,
+    pub step: AdoptStep,
+    /// The key package of the primary for this chat.
+    #[serde(default)]
+    pub package: Option<Blob>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AdoptStep {
+    /// The root went to the primary; its package is not here yet.
+    RootSent,
+    /// The add commit of the primary waits for the log.
+    Committing,
+    /// The add merged and the welcome went to the primary.
+    Welcomed,
+    /// Task 6: the maker changes its leaf key.
+    #[allow(dead_code)]
+    Rekeying,
+    Done,
 }
 
 /// An open link code of the primary, and the request that came to it.
@@ -178,6 +207,10 @@ pub(super) struct Arrival {
     pub offer: ChatOffer,
     pub leaf: MemberId,
     pub step: Step,
+    /// The primary only: the self leaf that made the chat and sent
+    /// the root. Its add commit carries the welcome.
+    #[serde(default)]
+    pub maker: Option<MemberId>,
 }
 
 /// A commit that waits for the server log. It is saved with the pending
@@ -972,6 +1005,7 @@ mod tests {
             transfer: Vec::new(),
             arrivals: Vec::new(),
             outbox: Vec::new(),
+            adopts: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

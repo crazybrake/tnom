@@ -537,6 +537,13 @@ impl Client {
                         t.package = None;
                     }
                 }
+                // The maker keeps the root; the primary stays out.
+                for a in own.adopts.iter_mut() {
+                    if a.gid == gid && a.step == AdoptStep::Committing {
+                        a.step = AdoptStep::Done;
+                        a.package = None;
+                    }
+                }
             }
             state.save(conn)
         })

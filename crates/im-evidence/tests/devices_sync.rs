@@ -1,7 +1,9 @@
 mod common;
 
 use anyhow::Result;
-use common::devices::{contact, group_of, link, only_chat, settle, texts};
+use common::devices::{
+    contact, group_of, link, once, only_chat, settle, sync_all, texts,
+};
 use common::Fixture;
 use std::time::Duration;
 
@@ -54,5 +56,128 @@ fn a_group_made_after_the_link_reaches_the_device() -> Result<()> {
     assert!(texts(&phone, &p_group)?.contains(&got));
     assert!(texts(&alice, &ids[0])?.contains(&sent));
     assert!(texts(&bob, &ids[1])?.contains(&seen));
+    Ok(())
+}
+
+#[test]
+fn a_chat_made_on_the_second_device_reaches_the_primary() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let a_chat = only_chat(&alice)?;
+    bob.send(b_chat.clone(), "from bob")?;
+    phone.send(p_chat.clone(), "from phone")?;
+    alice.send(a_chat.clone(), "from alice")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let by_bob = ("from bob".to_owned(), false);
+    let by_phone = ("from phone".to_owned(), true);
+    let by_alice = ("from alice".to_owned(), true);
+    for (client, id) in [(&alice, &a_chat), (&phone, &p_chat)] {
+        assert!(texts(client, id)?.contains(&by_bob));
+    }
+    assert!(texts(&alice, &a_chat)?.contains(&by_phone));
+    assert!(texts(&alice, &a_chat)?.contains(&by_alice));
+    assert!(texts(&phone, &p_chat)?.contains(&by_phone));
+    assert!(texts(&phone, &p_chat)?.contains(&by_alice));
+    let seen = ("from phone".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&seen));
+    assert_eq!(alice.arrivals()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_group_joined_on_the_second_device_reaches_the_primary() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    let group = bob.create_group("Team")?;
+    let code = bob.create_invite(group.clone(), once())?;
+    let p_group = phone.join(&code)?;
+    sync_all(&mut [&mut bob, &mut phone])?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let a_group = only_chat(&alice)?;
+    let chat = &bob.snapshot()?.chats[0];
+    let person = chat.members.iter().find(|m| !m.own).unwrap();
+    assert_eq!(chat.members.len(), 2);
+    assert_eq!(person.devices, 2);
+    phone.send(p_group.clone(), "from the phone")?;
+    bob.send(group.clone(), "from bob")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let by_bob = ("from bob".to_owned(), false);
+    assert!(texts(&alice, &a_group)?.contains(&by_bob));
+    let sent = ("from the phone".to_owned(), true);
+    assert!(texts(&alice, &a_group)?.contains(&sent));
+    Ok(())
+}
+
+#[test]
+fn a_third_device_gets_a_chat_of_the_second() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    let mut tablet = fixture.client("a3")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    link(&mut alice, &mut tablet, &mut [&mut phone], "Tablet")?;
+    let (mut bob, _) = contact(&fixture, &mut phone, "b")?;
+    let mut all = [&mut alice, &mut phone, &mut tablet, &mut bob];
+    settle(&mut all)?;
+    only_chat(&tablet)?;
+    only_chat(&alice)?;
+    // The primary offered the chat to the tablet only: the phone
+    // made it.
+    assert_eq!(alice.transfer_count()?, 1);
+    assert_eq!(phone.arrivals()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_root_waits_for_an_offline_primary() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    phone.send(p_chat.clone(), "while alone")?;
+    sync_all(&mut [&mut phone, &mut bob])?;
+    bob.send(b_chat.clone(), "bob alone")?;
+    sync_all(&mut [&mut phone, &mut bob])?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let a_chat = only_chat(&alice)?;
+    bob.send(b_chat.clone(), "after the join")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let got = ("after the join".to_owned(), false);
+    assert!(texts(&alice, &a_chat)?.contains(&got));
+    assert!(texts(&phone, &p_chat)?.contains(&got));
+    Ok(())
+}
+
+#[test]
+fn a_root_from_the_primary_is_ignored() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let before = phone.snapshot()?.chats.len();
+    alice.forge_root_events()?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(phone.snapshot()?.chats.len(), before);
+    assert_eq!(phone.adopts()?, 0);
+    assert_eq!(phone.arrivals()?, 0);
     Ok(())
 }

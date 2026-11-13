@@ -398,6 +398,22 @@ fn draw_status(
     text_panel(frame, area, "Status", lines, "Esc close", style);
 }
 
+/// The code that `y` copies: an invitation, or an open link code that
+/// no request took yet.
+pub fn copyable_code(state: &AppState) -> Option<&str> {
+    match &state.view().panel {
+        Panel::Invitation(code) => Some(code.as_str()),
+        Panel::Devices => {
+            let link = state.snapshot.link.as_ref()?;
+            let code = link.code.as_ref()?;
+            let open = link.request.is_none()
+                && link.expires_at > super::feed::now();
+            open.then_some(code.as_str())
+        }
+        _ => None,
+    }
+}
+
 fn draw_devices(
     frame: &mut Frame,
     area: Rect,
@@ -486,7 +502,12 @@ fn draw_devices(
         lines.push(plain(""));
         lines.push(plain("/device link  adds a device"));
     }
-    text_panel(frame, area, "Devices", lines, "Esc close", style);
+    let keys = if copyable_code(state).is_some() {
+        "y copy · Esc close"
+    } else {
+        "Esc close"
+    };
+    text_panel(frame, area, "Devices", lines, keys, style);
 }
 
 fn draw_debug(

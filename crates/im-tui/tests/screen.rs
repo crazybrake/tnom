@@ -8,7 +8,7 @@ use im_core::client::{
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_core::identity::SYMBOLS;
 use im_tui::composer::Composer;
-use im_tui::view::{start_view, UiState, VerifyView};
+use im_tui::view::{copyable_code, start_view, UiState, VerifyView};
 use im_wire::Fixed;
 
 #[test]
@@ -1021,6 +1021,9 @@ fn the_devices_panel_shows_the_code_and_the_new_device_sas() {
     let text = screen(80, 24, &state, &mut ui).join("\n");
     assert!(text.contains("im:linkcode"), "{text}");
     assert!(text.contains("/device join"), "{text}");
+    // a code in a framed panel cannot be selected with the mouse.
+    assert!(text.contains("y copy"), "{text}");
+    assert_eq!(copyable_code(&state), Some("im:linkcode"));
     state.snapshot.link = None;
     state.snapshot.link_sas = Some("654 321".into());
     let text = screen(80, 24, &state, &mut ui).join("\n");

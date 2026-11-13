@@ -89,7 +89,7 @@ impl App {
             ),
             panel: !matches!(state.view().panel, Panel::None),
             picker: matches!(state.view().panel, Panel::Chats { .. }),
-            invitation: matches!(state.view().panel, Panel::Invitation(_)),
+            invitation: crate::view::copyable_code(state).is_some(),
             verify: matches!(state.view().panel, Panel::Verify { .. }),
             search: state.view().search.is_some(),
             search_prompt: self.saved_draft.is_some(),
@@ -490,16 +490,17 @@ impl App {
     }
 
     fn copy_invitation(&mut self) {
-        let Panel::Invitation(code) = &self.session.state.view().panel
+        let Some(code) = crate::view::copyable_code(&self.session.state)
         else {
             return;
         };
-        if copy_with_system_tool(code) {
+        let code = Zeroizing::new(code.to_owned());
+        if copy_with_system_tool(&code) {
             self.notice("Copied to the clipboard".to_owned(), false);
             return;
         }
         // No program can report if a terminal accepted this request.
-        let sequence = Zeroizing::new(osc52(code));
+        let sequence = Zeroizing::new(osc52(&code));
         let mut out = stdout();
         let written =
             out.write_all(sequence.as_bytes()).and_then(|()| out.flush());

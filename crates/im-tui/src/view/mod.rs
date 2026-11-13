@@ -6,7 +6,9 @@ mod frame;
 mod panels;
 
 pub use feed::Feed;
-pub use panels::{osc52, picker_chats, verify_ready, ChatPicker};
+pub use panels::{
+    copyable_code, osc52, picker_chats, verify_ready, ChatPicker,
+};
 
 use crate::composer::Composer;
 use crate::setup::Wizard;

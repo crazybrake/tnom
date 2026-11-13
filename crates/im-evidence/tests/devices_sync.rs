@@ -343,6 +343,9 @@ fn a_group_leave_on_one_device_leaves_on_all() -> Result<()> {
     assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
     assert!(alice.snapshot()?.chats.is_empty());
     assert!(phone.snapshot()?.chats.is_empty());
+    // The left chat is not offered to the devices again.
+    assert_eq!(phone.arrivals()?, 0);
+    assert_eq!(alice.transfer_count()?, 0);
     Ok(())
 }
 

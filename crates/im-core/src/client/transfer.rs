@@ -196,8 +196,11 @@ fn accepts(
 }
 
 /// The chats that a new device can join: ready direct chats and
-/// groups.
+/// groups. A departing chat is hidden and goes to no device.
 pub(super) fn transferable(chat: &Chat) -> bool {
+    if chat.departing {
+        return false;
+    }
     let joinable = match chat.kind {
         GroupKind::Direct => chat.peer.is_some(),
         GroupKind::Group => chat.group_state.is_some(),

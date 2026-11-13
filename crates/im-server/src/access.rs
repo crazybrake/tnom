@@ -1,7 +1,7 @@
 //! Access: registrations, rights, token keys, spent sets, daily
 //! counters, and the operations of access.
 
-use crate::{hash, reject};
+use crate::{hash, refuse, reject};
 use anyhow::{anyhow, Result};
 use im_token::{IssuerKey, KeyId};
 use im_wire::{
@@ -142,7 +142,8 @@ pub(crate) fn current_key(
     let stored: Option<Vec<u8>> = conn
         .query_row(
             "SELECT secret FROM token_keys
-             WHERE kind = ?2 AND starts_at <= ?1 AND ?1 < ends_at",
+             WHERE kind = ?2 AND starts_at <= ?1 AND ?1 < ends_at
+             ORDER BY starts_at DESC",
             params![now as i64, kind_name(kind)],
             |row| row.get(0),
         )
@@ -268,8 +269,9 @@ pub(crate) fn use_right(
 }
 
 /// A stored registration. The checks of the budgets read its fields.
+/// `invite_refill_at` is the time from which the balance refills; a
+/// time in the future is the delay of an invited person.
 #[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) struct Registration {
     pub created_at: u64,
     pub chat_issued: u32,
@@ -331,8 +333,7 @@ pub(crate) enum Counter {
     SpentChat,
     SpentInvite,
     Refunds,
-    // Counted when the daily ceiling refuses a registration.
-    #[allow(dead_code)]
+    // Counted when a budget or the daily ceiling refuses.
     QuotaRefusals,
 }
 
@@ -372,9 +373,7 @@ pub(crate) fn count(
     Ok(())
 }
 
-/// A counter of the day of `now`; zero on a new day. The statistics
-/// file reads it.
-#[allow(dead_code)]
+/// A counter of the day of `now`; zero on a new day.
 pub(crate) fn counted(
     conn: &Connection,
     now: u64,
@@ -497,6 +496,8 @@ pub(crate) fn redeem(
 ) -> Result<Reply> {
     batch(blinded, settings.batch_size.saturating_add(1))?;
     let right = hash(&right.0);
+    let day = counted(conn, now, Counter::Registrations)?;
+    let full = day >= settings.daily_registrations;
     let Some(kind) = use_right(conn, &right)? else {
         let known: i64 = conn.query_row(
             "SELECT count(*) FROM rights WHERE hash = ?1",
@@ -509,6 +510,10 @@ pub(crate) fn redeem(
             Code::Unauthorized
         });
     };
+    if full {
+        // the error rolls back the use of the right
+        return refuse();
+    }
     let secret = hash(&secret.0);
     if registration(conn, &secret)?.is_some() {
         return reject(Code::Conflict);
@@ -521,12 +526,42 @@ pub(crate) fn redeem(
     count(conn, now, Counter::Registrations, 1)?;
     let key = current_key(conn, settings, TokenKind::Chat, now)?;
     let (evaluated, proof) = evaluate(&key, blinded)?;
+    // the extra token of the self group is outside the budget
+    let chat = blinded.len().min(settings.batch_size as usize) as u32;
+    conn.execute(
+        "UPDATE registrations SET chat_issued = ?2 WHERE hash = ?1",
+        params![secret.as_slice(), chat],
+    )?;
     count(conn, now, Counter::IssuedChat, blinded.len() as u32)?;
     Ok(Reply::Registered { evaluated, proof, key: key.id() })
 }
 
+/// Refills the invitation balance from the time that passed. Returns
+/// the balance and the time of the next refill, or none during the
+/// delay of an invited person.
+fn refilled(
+    settings: &AccessSettings,
+    reg: &Registration,
+    now: u64,
+) -> Option<(u32, u64)> {
+    if now < reg.invite_refill_at {
+        return None;
+    }
+    let period = settings.invite_refill.max(1);
+    let steps = (now - reg.invite_refill_at) / period;
+    let balance = (u64::from(reg.invite_balance) + steps)
+        .min(u64::from(settings.invite_max)) as u32;
+    // a full balance does not run a clock
+    let from = if balance >= settings.invite_max {
+        now
+    } else {
+        reg.invite_refill_at + steps * period
+    };
+    Some((balance, from))
+}
+
 /// Issues one batch to a registration, found by the hash of its
-/// secret.
+/// secret. A batch over a budget gets `quota`.
 pub(crate) fn issue(
     conn: &Connection,
     settings: &AccessSettings,
@@ -536,8 +571,41 @@ pub(crate) fn issue(
     blinded: &[Blinded],
 ) -> Result<Reply> {
     batch(blinded, settings.batch_size)?;
-    if registration(conn, &hash(&secret.0))?.is_none() {
+    let secret = hash(&secret.0);
+    let Some(reg) = registration(conn, &secret)? else {
         return reject(Code::Unauthorized);
+    };
+    let count_in = blinded.len() as u32;
+    match kind {
+        TokenKind::Chat => {
+            let total = reg.chat_issued.saturating_add(count_in);
+            if total > settings.chat_budget {
+                return refuse();
+            }
+            conn.execute(
+                "UPDATE registrations SET chat_issued = ?2
+                 WHERE hash = ?1",
+                params![secret.as_slice(), total],
+            )?;
+        }
+        TokenKind::Invite => {
+            let Some((balance, from)) = refilled(settings, &reg, now)
+            else {
+                return refuse();
+            };
+            if count_in > balance {
+                return refuse();
+            }
+            conn.execute(
+                "UPDATE registrations SET invite_balance = ?2,
+                 invite_refill_at = ?3 WHERE hash = ?1",
+                params![
+                    secret.as_slice(),
+                    balance - count_in,
+                    from as i64
+                ],
+            )?;
+        }
     }
     let key = current_key(conn, settings, kind, now)?;
     let (evaluated, proof) = evaluate(&key, blinded)?;

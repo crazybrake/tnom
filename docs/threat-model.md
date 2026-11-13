@@ -291,8 +291,10 @@ tokens to registered people.
   tokens of that person are the only ones that use this key. the use
   of a token then links to its person.
 - control: the key consistency check of stage B. an invitation and the
-  encrypted chats carry the key ID of each gateway, and a client that
-  sees another ID stops spending tokens and shows a warning.
+  encrypted chats carry both key IDs of each gateway (chat and
+  invite), and a client compares them per kind and per period
+  (`starts_at`). a client that sees another ID of a kind stops
+  spending tokens and shows a warning.
 - limit: stage A has no check, so the split is not found yet. a person
   with no peer on the gateway cannot compare.
 

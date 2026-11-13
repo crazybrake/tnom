@@ -54,6 +54,23 @@ pub(crate) fn reject<T>(code: Code) -> Result<T> {
     Err(anyhow::Error::new(Rejected(code)))
 }
 
+// A budget or the daily ceiling refused the request. The request
+// rolls back; `handle` counts the refusal in a transaction of its own.
+#[derive(Debug)]
+struct Refused;
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("budget exceeded")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+pub(crate) fn refuse<T>() -> Result<T> {
+    Err(anyhow::Error::new(Refused))
+}
+
 pub(crate) fn hash(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
@@ -208,6 +225,17 @@ impl QueueService {
         Ok(right)
     }
 
+    /// Makes one invite right: a registration from it invites only
+    /// after the delay. Only tests call this.
+    pub fn add_invite(&mut self) -> Result<Token> {
+        let right: Token = Fixed(random_bytes()?);
+        let digest = hash(&right.0);
+        self.vault.transaction(|conn| {
+            access::add_right(conn, &digest, RightKind::Invite)
+        })?;
+        Ok(right)
+    }
+
     /// Replaces the enrollment secret, as `imd --setup` does on a new
     /// start. Only tests call this.
     pub fn set_enrollment(&mut self, token: &Token) -> Result<()> {
@@ -234,6 +262,17 @@ impl QueueService {
             });
             match result {
                 Ok(reply) => Outcome::Ok(reply),
+                Err(error) if error.is::<Refused>() => {
+                    let _ = self.vault.transaction(|conn| {
+                        access::count(
+                            conn,
+                            limits.now,
+                            access::Counter::QuotaRefusals,
+                            1,
+                        )
+                    });
+                    Outcome::Error(Code::Quota)
+                }
                 Err(error) => {
                     let code = error
                         .downcast_ref::<Rejected>()
@@ -642,6 +681,12 @@ fn dispatch(
                     false
                 }
                 (None, Some(token)) => {
+                    // a paid log takes boxes with no token; refuse
+                    // before the token burns
+                    authorize(conn, &log, &manage, Access::Manage)?;
+                    if paid(conn, &log)? {
+                        return reject(Code::Invalid);
+                    }
                     access::pay(
                         conn,
                         settings,

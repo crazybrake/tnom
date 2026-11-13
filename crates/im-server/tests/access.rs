@@ -30,15 +30,19 @@ fn at(now: u64) {
 }
 
 fn service() -> (TempDir, QueueService) {
+    service_with(AccessSettings {
+        key_period: PERIOD,
+        ..Default::default()
+    })
+}
+
+fn service_with(settings: AccessSettings) -> (TempDir, QueueService) {
     let dir = tempfile::tempdir().unwrap();
     let vault =
         Vault::create(&dir.path().join("profile"), PASSWORD).unwrap();
     let mut service = QueueService::new(vault, Some(ENROLLMENT)).unwrap();
     service.set_clock(clock);
-    service.set_access_settings(AccessSettings {
-        key_period: PERIOD,
-        ..Default::default()
-    });
+    service.set_access_settings(settings);
     (dir, service)
 }
 
@@ -502,4 +506,241 @@ fn the_enrollment_path_still_works() {
         back,
         Operation::CreateLog { enrollment: Some(_), token: None, .. }
     ));
+}
+
+// 32 bytes of 0xff are not the encoding of a group element.
+fn off_curve() -> Blinded {
+    let text = format!("{}w", "_".repeat(42));
+    serde_json::from_value(serde_json::Value::String(text)).unwrap()
+}
+
+const DAY: u64 = 24 * 60 * 60;
+
+fn issue_op(secret: &Token, kind: TokenKind, count: usize) -> Operation {
+    Operation::Issue {
+        secret: secret.clone(),
+        kind,
+        blinded: blinds(count).0,
+    }
+}
+
+// A registration from `right` with one chat token.
+fn redeem_with(
+    service: &mut QueueService,
+    right: &Token,
+) -> (Token, Outcome) {
+    let secret = Fixed(rand::random());
+    let outcome = call(
+        service,
+        Operation::Redeem {
+            right: right.clone(),
+            secret: secret.clone(),
+            blinded: blinds(1).0,
+        },
+    );
+    (secret, outcome)
+}
+
+// The refusals of budgets, counted in all days.
+fn refusals(dir: &TempDir, service: QueueService) -> i64 {
+    drop(service);
+    let mut vault =
+        Vault::open(&dir.path().join("profile"), PASSWORD).unwrap();
+    vault
+        .transaction(|conn| {
+            Ok(conn.query_row(
+                "SELECT COALESCE(SUM(quota_refusals), 0) FROM daily",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_budget_bounds_the_issue() {
+    let (dir, mut service) = service_with(AccessSettings {
+        chat_budget: 60,
+        ..Default::default()
+    });
+    // the batch of the redeem counts; a token over the batch size,
+    // the self group token, does not
+    let right = service.add_voucher().unwrap();
+    let secret: Token = Fixed([7; 32]);
+    let redeem = Operation::Redeem {
+        right,
+        secret: secret.clone(),
+        blinded: blinds(51).0,
+    };
+    let _ = ok(&mut service, redeem);
+    // 50 + 10 reach the budget; one more passes it
+    let _ = ok(&mut service, issue_op(&secret, TokenKind::Chat, 10));
+    denied(
+        &mut service,
+        issue_op(&secret, TokenKind::Chat, 1),
+        Code::Quota,
+    );
+    // invitations have their own budget
+    let _ = ok(&mut service, issue_op(&secret, TokenKind::Invite, 1));
+
+    // a refund and an exchange are outside the count
+    let (_, tokens) = register(&mut service, 3);
+    let log = paid_log(&mut service, tokens[0].clone());
+    let (blinded, states) = blinds(1);
+    let reply = ok(
+        &mut service,
+        delete_log(&log, log.manage.clone(), blinded[0].clone()),
+    );
+    let Reply::Refunded { evaluated, proof, key } = reply else {
+        panic!("expected a refund")
+    };
+    let _ = unblind(&mut service, states, &[evaluated], &proof, key);
+    denied(
+        &mut service,
+        issue_op(&secret, TokenKind::Chat, 1),
+        Code::Quota,
+    );
+    let exchange = Operation::Exchange {
+        kind: TokenKind::Chat,
+        tokens: tokens[1..].to_vec(),
+        blinded: blinds(2).0,
+    };
+    let _ = ok(&mut service, exchange);
+
+    // the invitation budget: 3 at the start
+    let _ = ok(&mut service, issue_op(&secret, TokenKind::Invite, 1));
+    denied(
+        &mut service,
+        issue_op(&secret, TokenKind::Invite, 2),
+        Code::Quota,
+    );
+    let _ = ok(&mut service, issue_op(&secret, TokenKind::Invite, 1));
+    denied(
+        &mut service,
+        issue_op(&secret, TokenKind::Invite, 1),
+        Code::Quota,
+    );
+    assert_eq!(refusals(&dir, service), 4);
+}
+
+#[test]
+fn an_invited_registration_waits_before_inviting() {
+    let (_dir, mut service) = service_with(AccessSettings::default());
+    let right = service.add_invite().unwrap();
+    let (secret, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    let invite = |count| issue_op(&secret, TokenKind::Invite, count);
+    denied(&mut service, invite(1), Code::Quota);
+    // chat tokens come at once
+    let _ = ok(&mut service, issue_op(&secret, TokenKind::Chat, 1));
+    at(START + 7 * DAY - 1);
+    denied(&mut service, invite(1), Code::Quota);
+    at(START + 7 * DAY);
+    let _ = ok(&mut service, invite(3));
+    denied(&mut service, invite(1), Code::Quota);
+}
+
+#[test]
+fn a_voucher_registration_invites_at_once() {
+    let (_dir, mut service) = service_with(AccessSettings::default());
+    let right = service.add_voucher().unwrap();
+    let (secret, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    let _ = ok(&mut service, issue_op(&secret, TokenKind::Invite, 3));
+    denied(
+        &mut service,
+        issue_op(&secret, TokenKind::Invite, 1),
+        Code::Quota,
+    );
+}
+
+#[test]
+fn the_invite_balance_refills_to_its_maximum() {
+    let (_dir, mut service) = service_with(AccessSettings::default());
+    let right = service.add_voucher().unwrap();
+    let (secret, _) = redeem_with(&mut service, &right);
+    let invite = |count| issue_op(&secret, TokenKind::Invite, count);
+    let _ = ok(&mut service, invite(3));
+    at(START + 7 * DAY - 1);
+    denied(&mut service, invite(1), Code::Quota);
+    at(START + 7 * DAY);
+    let _ = ok(&mut service, invite(1));
+    denied(&mut service, invite(1), Code::Quota);
+    // two periods and a half give two
+    at(START + 7 * DAY + 17 * DAY);
+    denied(&mut service, invite(3), Code::Quota);
+    let _ = ok(&mut service, invite(2));
+    denied(&mut service, invite(1), Code::Quota);
+    // a long time gives the maximum and no more
+    at(START + 400 * DAY);
+    denied(&mut service, invite(21), Code::Quota);
+    let _ = ok(&mut service, invite(20));
+    denied(&mut service, invite(1), Code::Quota);
+}
+
+#[test]
+fn the_daily_ceiling_refuses_and_resets() {
+    let (dir, mut service) = service_with(AccessSettings {
+        daily_registrations: 2,
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        let right = service.add_voucher().unwrap();
+        let (_, outcome) = redeem_with(&mut service, &right);
+        assert!(matches!(outcome, Outcome::Ok(_)));
+    }
+    let right = service.add_voucher().unwrap();
+    let (_, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Error(Code::Quota)));
+    // the refusal did not spend the right
+    at(START + DAY);
+    let (_, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    let right = service.add_voucher().unwrap();
+    let (_, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    let right = service.add_voucher().unwrap();
+    let (_, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Error(Code::Quota)));
+    assert_eq!(refusals(&dir, service), 2);
+}
+
+#[test]
+fn a_join_box_with_a_token_needs_a_free_log() {
+    let (_dir, mut service) = service();
+    let (_, tokens) = register(&mut service, 2);
+    let log = paid_log(&mut service, tokens[0].clone());
+    // the log is paid already: refused before the token is spent
+    denied(
+        &mut service,
+        join_box(None, Some(tokens[1].clone()), &log),
+        Code::Invalid,
+    );
+    let _ = paid_log(&mut service, tokens[1].clone());
+}
+
+#[test]
+fn an_invalid_element_rolls_back_a_redeem() {
+    let (_dir, mut service) = service();
+    let right = service.add_voucher().unwrap();
+    let secret: Token = Fixed([7; 32]);
+    let bad = Operation::Redeem {
+        right: right.clone(),
+        secret: secret.clone(),
+        blinded: vec![off_curve()],
+    };
+    denied(&mut service, bad, Code::Invalid);
+    let (blinded, _) = blinds(1);
+    let again = Operation::Redeem { right, secret, blinded };
+    let _ = ok(&mut service, again);
+}
+
+#[test]
+fn an_invalid_element_rolls_back_a_delete() {
+    let (_dir, mut service) = service();
+    let (_, tokens) = register(&mut service, 1);
+    let log = paid_log(&mut service, tokens[0].clone());
+    let bad = delete_log(&log, log.manage.clone(), off_curve());
+    denied(&mut service, bad, Code::Invalid);
+    let _ = ok(&mut service, fetch(&log));
 }

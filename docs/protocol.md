@@ -116,7 +116,8 @@ operations:
 - `issue {secret, kind, blinded}` gives a batch of `kind` (`chat` or
   `invite`) tokens to the registration of `secret`. an unknown secret
   gets `unauthorized`. `blinded` has 1 to the batch size elements. the
-  reply is `issued {evaluated, proof, key}`.
+  reply is `issued {evaluated, proof, key}`. the budgets below bound
+  a batch; a batch over a budget gets `quota` and changes nothing.
 - `create_log` takes `enrollment` or `token` (a chat token), not both
   and not none, else `invalid`. a log made with a token is paid.
 - `create_join_box` takes `enrollment`, `token`, or none of them. with
@@ -130,6 +131,22 @@ operations:
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
   verifies and gives the same count of tokens with the current key.
   the counts must match and be 1 to the batch size, else `invalid`.
+
+budgets (settings in `README.md`, "access settings of the server"):
+
+- chat: a registration may hold at most `chat_budget` (default 1000)
+  issued chat tokens. `issue` and the chat tokens of the first
+  `redeem` batch count; the extra self group token, `exchange`, and a
+  refund of `delete_log` do not. a deleted log gives a token back, but
+  not budget.
+- invite: the balance starts at `invite_start` (3), refills by 1 each
+  `invite_refill` (7 days), and stops at `invite_max` (20). `issue`
+  refills the balance from the server clock, then spends one for each
+  token. a registration from an invite right gets no invitation token
+  for `invite_delay` (7 days); a voucher registration has no delay.
+- daily ceiling: `redeem` over `daily_registrations` (200) new
+  registrations in a UTC day gets `quota`, and the right is not spent.
+- each refusal by a budget counts in `quota_refusals` of the day.
 
 the server checks a token in this order, all in the transaction of the
 operation:

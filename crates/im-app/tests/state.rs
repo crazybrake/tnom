@@ -3,8 +3,8 @@ use im_app::state::{find, AppState, Panel, Phase, Unread};
 use im_app::worker::{Command, Event, UnlockFailure};
 use im_core::client::ConnectionInfo;
 use im_core::client::{
-    ChatView, Delivery, MemberView, MessageView, Setup, Snapshot,
-    Verification,
+    ChatView, Delivery, LinkView, MemberView, MessageView, Setup,
+    Snapshot, Verification,
 };
 use im_core::group::{GroupKind, MemberId, Rights, Role};
 use im_core::server_code::ServerCode;
@@ -1054,13 +1054,6 @@ fn device_link_asks_for_the_password() {
 }
 
 #[test]
-fn device_confirm_sends_confirm_link() {
-    let mut state = open(vec![chat("a", "ann")]);
-    let commands = state.dispatch(Action::ConfirmLink(true));
-    assert!(matches!(commands.as_slice(), [Command::ConfirmLink(true)]));
-}
-
-#[test]
 fn device_join_and_link_events_open_the_devices_panel() {
     let mut state = open(vec![chat("a", "ann")]);
     let commands = state.dispatch(Action::JoinDevice {
@@ -1077,4 +1070,46 @@ fn device_join_and_link_events_open_the_devices_panel() {
     assert!(matches!(state.view().panel, Panel::Devices));
     state.apply(Event::LinkCode(Zeroizing::new("c".into()), snapshot));
     assert!(matches!(state.view().panel, Panel::Devices));
+}
+
+fn requested(name: &str, sas: &str) -> Snapshot {
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.link = Some(LinkView {
+        code: None,
+        request: Some((name.into(), sas.into())),
+        expires_at: u64::MAX,
+    });
+    shot
+}
+
+#[test]
+fn a_link_request_opens_devices_with_its_code() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Update(requested("Phone", "123 456"), true));
+    assert!(matches!(state.view().panel, Panel::Devices));
+    let text = notice(&state);
+    assert!(text.contains("Phone") && text.contains("123 456"), "{text}");
+    // the same request at the next sync does not open it again.
+    state.dispatch(Action::ClosePanel);
+    state.apply(Event::Update(requested("Phone", "123 456"), true));
+    assert!(matches!(state.view().panel, Panel::None));
+}
+
+#[test]
+fn confirm_needs_a_waiting_request() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(state.dispatch(Action::ConfirmLink(true)).is_empty());
+    assert!(errored(&state));
+    state.apply(Event::Update(requested("Phone", "123 456"), true));
+    let commands = state.dispatch(Action::ConfirmLink(true));
+    assert!(matches!(commands.as_slice(), [Command::ConfirmLink(true)]));
+}
+
+#[test]
+fn a_confirmed_link_names_the_device() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::LinkDone(true, "Phone".into(), snapshot(vec![])));
+    assert!(notice(&state).contains("Phone is linked"));
+    state.apply(Event::LinkDone(false, "Phone".into(), snapshot(vec![])));
+    assert!(notice(&state).contains("Phone was not linked"));
 }

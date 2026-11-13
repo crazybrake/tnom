@@ -118,6 +118,8 @@ pub enum Event {
     LinkCode(Zeroizing<String>, Snapshot),
     /// The check words of a device link.
     LinkSas(String, Snapshot),
+    /// The primary accepted (true) or rejected the device by this name.
+    LinkDone(bool, String, Snapshot),
     Imported(ChatId, Snapshot),
     Sent(ChatId, Zeroizing<String>, Snapshot),
     Verified(Snapshot),
@@ -385,13 +387,14 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             Event::LinkSas(sas, client.snapshot()?)
         }
         Command::ConfirmLink(accept) => {
+            let name = client
+                .snapshot()?
+                .link
+                .and_then(|link| link.request)
+                .map(|(name, _)| name)
+                .unwrap_or_default();
             client.confirm_link(accept)?;
-            let text = if accept {
-                "Device link confirmed"
-            } else {
-                "Device link rejected"
-            };
-            Event::Changed(text, client.snapshot()?)
+            Event::LinkDone(accept, name, client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
         Command::Unlock { .. } | Command::Setup(_) => {

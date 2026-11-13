@@ -22,6 +22,7 @@ enum Who {
 const SELECT_FIRST: &str = "Open a chat first";
 /// A code needs both persons in the chat.
 pub const VERIFY_WAITS: &str = "Verify needs the other person in the chat";
+const NO_LINK_REQUEST: &str = "No device waits to link";
 const MAX_DEBUG_ERRORS: usize = 8;
 const BUSY_TEXT: &str =
     "The profile is open in another im client; close it first";
@@ -510,6 +511,26 @@ impl AppState {
         Unread::Many { count }
     }
 
+    /// A new link request opens the devices panel with its code: the
+    /// person must compare the code before a confirm.
+    fn note_link_request(&mut self, snapshot: &Snapshot) {
+        let request = |shot: &Snapshot| {
+            shot.link.as_ref().and_then(|link| link.request.clone())
+        };
+        let Some((name, sas)) = request(snapshot) else { return };
+        if request(&self.snapshot).as_ref()
+            == Some(&(name.clone(), sas.clone()))
+        {
+            return;
+        }
+        self.cur_mut().panel = Panel::Devices;
+        self.say(format!(
+            "{} wants to link. Compare this code on both devices: {}",
+            clean_text(&name),
+            clean_text(&sas)
+        ));
+    }
+
     fn say(&mut self, text: impl Into<String>) {
         self.notice = Some(Notice { text: text.into(), error: false });
     }
@@ -558,6 +579,7 @@ impl AppState {
 
     fn adopt(&mut self, snapshot: Snapshot) {
         self.generation = self.generation.wrapping_add(1);
+        self.note_link_request(&snapshot);
         self.note_new_chats(&snapshot);
         for chat in &snapshot.chats {
             self.drafts
@@ -617,6 +639,16 @@ impl AppState {
                 self.action_pending = false;
             }
             // a code of a known group opens its chat; nothing is sent.
+            Event::LinkDone(accept, name, snapshot) => {
+                self.adopt(snapshot);
+                self.action_pending = false;
+                let name = clean_text(&name);
+                self.say(if accept {
+                    format!("{name} is linked; it joins your chats soon")
+                } else {
+                    format!("{name} was not linked")
+                });
+            }
             Event::LinkCode(_, snapshot) | Event::LinkSas(_, snapshot) => {
                 self.adopt(snapshot);
                 self.cur_mut().panel = Panel::Devices;
@@ -1077,6 +1109,15 @@ impl AppState {
                 return vec![Command::JoinDevice(code, name)];
             }
             Action::ConfirmLink(accept) => {
+                let waiting = self
+                    .snapshot
+                    .link
+                    .as_ref()
+                    .is_some_and(|link| link.request.is_some());
+                if !waiting {
+                    self.fail(NO_LINK_REQUEST);
+                    return Vec::new();
+                }
                 self.action_pending = true;
                 return vec![Command::ConfirmLink(accept)];
             }

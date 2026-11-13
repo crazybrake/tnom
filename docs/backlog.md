@@ -5,6 +5,22 @@
 tasks that have no plan yet. each task gets a spec and a plan before work
 starts. the order is not a priority.
 
+## gateways and invitation onboarding
+
+the [gateway design][gateways] records the owner discussion of
+2026-11-13: full access by invitation, independent gateways in one
+client, a server-enforced limit of 1000 chats per user per gateway,
+temporary contact from groups, and trust boundaries. recovery proposals
+and unresolved access and quota mechanisms are marked separately.
+
+this is future work, not implemented behavior or an execution plan.
+the full-access decision supersedes the earlier join-only proposal.
+a later server code must not be required to create chats.
+the anonymous-token idea below remains a candidate;
+its registration and quota policy must follow the new design.
+
+[gateways]: superpowers/specs/2026-11-13-gateways-design.md
+
 ## anonymous tokens for server access
 
 ### problem

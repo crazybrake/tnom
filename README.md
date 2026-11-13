@@ -12,6 +12,11 @@ through an independent trusted channel before marking a peer verified.
 
 ## current status
 
+future onboarding and independent gateways are recorded in the
+[gateway design][gateways]. it includes the agreed access and trust
+model, per-user server limits, and open recovery decisions. these are
+future requirements, not shipped features.
+
 group admission follows the [group admission plan][admission]: a
 one-time code admits once, each link request waits for an owner or an
 admin with `invite`, and a profile has at most one chat or join attempt
@@ -566,6 +571,7 @@ repository instructions for checks and commit messages.
 - [Cargo build documentation]
 
 [design]: docs/superpowers/specs/2026-10-30-first-chat-design.md
+[gateways]: docs/superpowers/specs/2026-11-13-gateways-design.md
 [plan]: docs/superpowers/plans/2026-10-30-first-chat.md
 [console]: docs/superpowers/specs/2026-10-31-console-ui-design.md
 [groups]: docs/superpowers/specs/2026-11-03-groups-design.md

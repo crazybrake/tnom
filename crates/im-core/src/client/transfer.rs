@@ -462,8 +462,17 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
             super::group::delete_chat(conn, state, &id)?;
         } else {
             chat.departing = true;
-            // A waiting own commit is never sent.
-            chat.pending_commit = None;
+            // A commit that is not sent is dropped in MLS too; a sent
+            // one stays, so `read_log` merges it.
+            if chat
+                .pending_commit
+                .as_ref()
+                .is_some_and(|p| p.seq.is_none())
+            {
+                let gid = chat.group.clone().ok_or_else(invalid)?;
+                chat_crypto::clear_pending(conn, &gid)?;
+                chat.pending_commit = None;
+            }
             keep_adopt = true;
             state.outbox.retain(|item| item.chat != id);
         }

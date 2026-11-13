@@ -7,6 +7,7 @@ use common::devices::{
 };
 use common::Fixture;
 use im_core::client::{Client, Verification};
+use im_core::group::Role;
 use std::time::Duration;
 
 #[test]
@@ -355,6 +356,13 @@ fn a_departing_chat_is_hidden_and_sends_nothing() -> Result<()> {
     let (mut alice, mut bob, mut phone, group, a_group, p_group) =
         shared_group(&fixture)?;
     // Bob does not commit, so the chat of alice stays departing.
+    // A commit of alice waits in MLS when the leave arrives.
+    let snapshot = alice.snapshot()?;
+    let me = snapshot.chats[0].members.iter().find(|m| m.own);
+    let me = me.unwrap().id.clone();
+    bob.set_role(group.clone(), &me, Role::Admin)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    alice.set_title(a_group.clone(), "Waiting")?;
     phone.leave(p_group)?;
     alice.sync()?;
     assert!(alice.snapshot()?.chats.is_empty());
@@ -367,6 +375,10 @@ fn a_departing_chat_is_hidden_and_sends_nothing() -> Result<()> {
     assert_eq!(texts(&bob, &group)?.len(), 0);
     // One device line comes from the setup.
     assert_eq!(lines_with(&bob, &group, "device")?, 1);
+    // The leave still goes on: bob drops the leaf of the person.
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    assert!(alice.snapshot()?.chats.is_empty());
     Ok(())
 }
 

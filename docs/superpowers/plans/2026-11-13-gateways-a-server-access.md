@@ -137,6 +137,28 @@ rusqlite/SQLCipher, serde, `im-wire`.
 - [ ] **Step 4:** run the tests; they pass. commit `feat: add the
   im-token crate for VOPRF tokens`.
 
+### Task 2b: TLS 1.3 only
+
+owner decision 2026-11-13: the code was never public, so TLS 1.2 goes.
+
+**Files:**
+- Modify: `crates/im-net/src/tls.rs` (the client and server configs),
+  `crates/im-net/Cargo.toml`, `crates/im-server/Cargo.toml` (no
+  `tls12` feature), `docs/standards.md`, `docs/threat-model.md`
+
+- [ ] **Step 1: write the failing test** in the tests of `im-net`:
+  `a_tls_1_2_client_is_refused` (a rustls client limited to TLS 1.2
+  fails the handshake with the server config) and
+  `a_tls_1_2_server_is_refused` (the client config refuses a server
+  limited to TLS 1.2; build the 1.2 side in the test with the `tls12`
+  feature as a dev-dependency only).
+- [ ] **Step 2:** run `cargo test -q -p im-net`; they fail.
+- [ ] **Step 3:** use `with_protocol_versions(&[&rustls::version::
+  TLS13])` in both configs; drop `tls12` from the normal features.
+- [ ] **Step 4:** `cargo test -q -p im-net -p im-server` and the TLS
+  evidence test (`--test tls_chat`); all pass. update the two
+  documents. commit `feat: allow TLS 1.3 only`.
+
 ### Task 3: server storage and settings
 
 **Files:**

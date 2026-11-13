@@ -236,6 +236,21 @@ fn device_lines_name_the_person() {
 }
 
 #[test]
+fn a_device_line_of_a_direct_chat_uses_the_chat_name() {
+    let mut chat =
+        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap();
+    let peer = MemberId(Fixed([2; 32]));
+    chat.peer = Some(peer.clone());
+    let event = GroupEvent::Device { root: peer, added: true };
+    assert_eq!(
+        names::event_line(&chat, &event),
+        "peer 02020202 has a new device"
+    );
+    chat.label = Some("bob".into());
+    assert_eq!(names::event_line(&chat, &event), "bob has a new device");
+}
+
+#[test]
 fn an_own_commit_that_adds_a_device_counts_it() -> Result<()> {
     let mut p = direct::pair()?;
     let (_a2, package) =

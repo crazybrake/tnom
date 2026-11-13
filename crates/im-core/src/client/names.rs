@@ -6,7 +6,7 @@ use super::state::*;
 use super::{unsafe_display_char, ChatId, Client};
 use crate::chat_crypto::Plan;
 use crate::group::extension::valid_own_name;
-use crate::group::{valid_title, MemberId, Rights, Role};
+use crate::group::{valid_title, GroupKind, MemberId, Rights, Role};
 use anyhow::{ensure, Result};
 
 /// The own name that a member set in this group.
@@ -30,8 +30,15 @@ pub(super) fn alias<'a>(
         .map(|(_, name)| name.as_str())
 }
 
-/// The name that the client shows: the alias, else the local name.
+/// The name that the client shows: the alias, else the local name. The
+/// peer of a direct chat has the name of the chat, as in its header.
 pub(super) fn shown(chat: &Chat, member: &MemberId) -> String {
+    if chat.kind == GroupKind::Direct && chat.peer.as_ref() == Some(member)
+    {
+        return chat.label.clone().unwrap_or_else(|| {
+            format!("peer {}", hex::encode(&member.0 .0[..4]))
+        });
+    }
     alias(chat, member).map_or_else(|| chat.name_of(member), str::to_owned)
 }
 

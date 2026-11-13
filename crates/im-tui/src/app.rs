@@ -66,6 +66,7 @@ struct App {
     saved_draft: Option<Zeroizing<String>>,
     size: (u16, u16),
     failures: u32,
+    refusals: u32,
     /// A new profile started from a link code: show the check words
     /// when it opens.
     show_link_sas: bool,
@@ -603,6 +604,8 @@ impl App {
         let state = &self.session.state;
         let failed = state.startup_failures != self.failures;
         self.failures = state.startup_failures;
+        let refused = state.action_failures != self.refusals;
+        self.refusals = state.action_failures;
         if failed {
             self.show_link_sas = false;
         }
@@ -610,7 +613,7 @@ impl App {
             self.show_link_sas = false;
             self.session.perform(Action::ShowDevices);
         }
-        if failed {
+        if failed || refused {
             if let Some(form) = self.ui.form.as_mut() {
                 form.resume();
             }
@@ -707,6 +710,7 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         saved_draft: None,
         size: (size.width, size.height),
         failures: 0,
+        refusals: 0,
         show_link_sas: false,
         quit_at: None,
         presets: options.presets,
@@ -817,6 +821,7 @@ mod tests {
             saved_draft: None,
             size: (80, 24),
             failures: 0,
+            refusals: 0,
             show_link_sas: false,
             quit_at: None,
             presets: SetupPresets::default(),
@@ -889,6 +894,22 @@ mod tests {
         let form = app.ui.form.as_ref().expect("enroll form");
         assert_eq!(form.input.as_str(), secret);
         assert_eq!(app.ui.composer.text(), "mine");
+    }
+
+    #[test]
+    fn a_failed_action_resumes_the_open_form() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.perform(Action::ShowEnroll);
+        app.sync();
+        let form = app.ui.form.as_mut().expect("enroll form");
+        form.input = "A".repeat(43).into();
+        assert!(matches!(form.submit(), Ok(Some(_))));
+        assert!(form.is_working());
+        app.session.state.apply(Event::Failed(false, "refused".into()));
+        app.sync();
+        let form = app.ui.form.as_ref().expect("enroll form");
+        assert!(!form.is_working());
     }
 
     #[test]

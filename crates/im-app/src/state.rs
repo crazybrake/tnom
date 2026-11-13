@@ -94,6 +94,8 @@ pub struct AppState {
     pub notice: Option<Notice>,
     pub debug: Option<DebugStats>,
     pub startup_failures: u32,
+    /// Failed actions after the start, for a form that waits.
+    pub action_failures: u32,
     pub unlock_failure: Option<UnlockFailure>,
     known_chats: Option<BTreeSet<ChatId>>,
     new_chats: BTreeSet<ChatId>,
@@ -152,6 +154,7 @@ impl AppState {
             notice: None,
             debug: debug.then(DebugStats::default),
             startup_failures: 0,
+            action_failures: 0,
             unlock_failure: None,
             known_chats: None,
             new_chats: BTreeSet::new(),
@@ -762,6 +765,9 @@ impl AppState {
                         debug.errors.pop_front();
                     }
                     debug.errors.push_back(message);
+                }
+                if !startup {
+                    self.action_failures += 1;
                 }
                 if startup {
                     self.startup_failures += 1;

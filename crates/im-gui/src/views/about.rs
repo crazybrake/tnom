@@ -1,8 +1,8 @@
 //! The About window: the product name, the version, and the build.
 use super::{buttons, layer, nothing, sheet};
 use gpui::{
-    div, ClipboardItem, Context, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, Window,
+    div, ClipboardItem, Context, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::ActiveTheme;
@@ -60,35 +60,36 @@ impl Render for AboutSheet {
             return nothing().into_any_element();
         }
         let muted = cx.theme().muted_foreground;
-        let card = sheet(&title(), cx)
-            .debug_selector(|| "about-sheet".into())
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .debug_selector(|| "about-version".into())
-                    .child(version_text()),
-            )
-            .child(
-                buttons()
-                    .child(
-                        Button::new("about-copy")
-                            .debug_selector(|| "about-copy".into())
-                            .label("Copy")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.copy(cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("about-close")
-                            .debug_selector(|| "about-close".into())
-                            .primary()
-                            .label("Close")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close(cx)
-                            })),
-                    ),
-            );
+        let card =
+            sheet(&title(), cx)
+                .debug_selector(|| "about-sheet".into())
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .debug_selector(|| "about-version".into())
+                        .child(version_text()),
+                )
+                .child(
+                    buttons()
+                        .child(
+                            Button::new("about-copy")
+                                .debug_selector(|| "about-copy".into())
+                                .label("Copy")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| this.copy(cx),
+                                )),
+                        )
+                        .child(
+                            Button::new("about-close")
+                                .debug_selector(|| "about-close".into())
+                                .primary()
+                                .label("Close")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| this.close(cx),
+                                )),
+                        ),
+                );
         layer(card, cx).into_any_element()
     }
 }

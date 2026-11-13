@@ -1,9 +1,9 @@
 //! A window when the profile is open. The main window shows the chat
 //! list and the open chat, side by side or one at a time, as the
 //! layout model says. A secondary window shows one chat.
+use super::about::AboutSheet;
 use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
-use super::about::AboutSheet;
 use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
 use super::info::{status_sheet, InfoPanel};

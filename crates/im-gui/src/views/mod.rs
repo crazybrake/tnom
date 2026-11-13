@@ -19,10 +19,10 @@ mod theme;
 mod toast;
 mod verify;
 pub mod windows;
+pub use about::{title as about_title, version_text};
 pub use chat_menu::OpenWindow;
 pub use root::Root;
 pub use shell::bind_keys;
-pub use about::{title as about_title, version_text};
 pub use shell_keys::{ShowAbout, ShowDevices};
 
 use crate::bridge::Bridge;
@@ -193,6 +193,7 @@ fn action_name(action: &Action) -> String {
         Action::ShowVerify(None) => "ShowVerify".into(),
         Action::ConfirmVerify => "ConfirmVerify".into(),
         Action::Rename(name) => format!("Rename {name}"),
+        Action::CreateGroup(title) => format!("CreateGroup {title}"),
         Action::Search(query) => format!("Search {query}"),
         Action::SearchNext => "SearchNext".into(),
         Action::SearchPrevious => "SearchPrevious".into(),

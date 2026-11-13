@@ -1,6 +1,6 @@
 //! The "+ New" menu: "Invite a person" shows a one-time code with a
-//! QR code and Copy; "Enter a code" takes a code and accepts it. Both
-//! codes are secrets: they stay in zeroized memory here.
+//! QR code and Copy; "Enter a code" takes a code and accepts it; "New
+//! group" asks for a title. Codes stay in zeroized memory here.
 use super::onboarding::Fields;
 use super::{
     buttons, layer, nothing, perform_in, popup, sheet, MenuEntry,
@@ -10,8 +10,8 @@ use crate::model::qr::QrModules;
 use gpui::{
     anchored, canvas, deferred, div, fill, point, px, size, Anchor,
     AnyElement, App, AppContext, Bounds, ClipboardItem, Context,
-    DismissEvent, Entity, Focusable, IntoElement, ParentElement, Pixels,
-    Point, Render, Styled, Subscription, Window,
+    DismissEvent, Entity, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -21,10 +21,12 @@ use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
 use im_app::view::ViewId;
+use im_core::group::valid_title;
 use std::rc::Rc;
 use zeroize::Zeroizing;
 
 const MODULE: f32 = 4.;
+const BAD_TITLE: &str = "Use a title of 1 to 64 bytes without line breaks";
 
 pub struct NewChat {
     bridge: Entity<Bridge>,
@@ -35,6 +37,10 @@ pub struct NewChat {
     /// True while the "Enter a code" sheet is open.
     pub(crate) joining: bool,
     pub(crate) field: Entity<InputState>,
+    /// True while the "New group" sheet is open.
+    pub(crate) naming: bool,
+    pub(crate) title: Entity<InputState>,
+    title_error: Option<&'static str>,
     /// The shown invitation and its QR code.
     qr: Option<(Zeroizing<String>, Rc<QrModules>)>,
     copied: bool,
@@ -51,8 +57,20 @@ impl NewChat {
         let field = cx.new(|cx| {
             InputState::new(window, cx).masked(true).placeholder("im1:...")
         });
+        let title = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Group title")
+        });
         let subscriptions = vec![
             cx.observe(&bridge, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &title,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.create_group(window, cx)
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &field,
                 window,
@@ -70,6 +88,9 @@ impl NewChat {
             popup: None,
             joining: false,
             field,
+            naming: false,
+            title,
+            title_error: None,
             qr: None,
             copied: false,
             _subscriptions: subscriptions,
@@ -78,7 +99,7 @@ impl NewChat {
 
     /// True while the menu or a sheet of this view is open.
     pub(crate) fn is_open(&self) -> bool {
-        self.menu_at.is_some() || self.joining
+        self.menu_at.is_some() || self.joining || self.naming
     }
 
     /// Closes the menu and the "Enter a code" sheet.
@@ -92,6 +113,9 @@ impl NewChat {
         if self.joining {
             self.cancel(window, cx);
         }
+        if self.naming {
+            self.cancel_group(window, cx);
+        }
         cx.notify();
     }
 
@@ -103,7 +127,7 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) {
         let this = cx.weak_entity();
-        let (invite, enter) = (this.clone(), this);
+        let (invite, enter, group) = (this.clone(), this.clone(), this);
         let entries = vec![
             MenuEntry::Item(
                 "Invite a person",
@@ -117,6 +141,13 @@ impl NewChat {
                     let _ = enter.update(cx, |n, cx| {
                         n.enter_code(None, window, cx)
                     });
+                }),
+            ),
+            MenuEntry::Item(
+                "New group…",
+                Rc::new(move |window, cx| {
+                    let _ =
+                        group.update(cx, |n, cx| n.new_group(window, cx));
                 }),
             ),
         ];
@@ -175,6 +206,56 @@ impl NewChat {
         if !code.is_empty() {
             perform_in(&self.bridge, self.view, Action::Join(code), cx);
         }
+        cx.notify();
+    }
+
+    /// Opens the "New group" sheet with an empty title.
+    pub(crate) fn new_group(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_at = None;
+        self.popup = None;
+        self.naming = true;
+        self.title_error = None;
+        self.title.update(cx, |field, cx| {
+            field.set_value("", window, cx);
+            field.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Makes the group; a bad title keeps the sheet with a reason.
+    pub(crate) fn create_group(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.naming {
+            return;
+        }
+        let text = self.title.read(cx).value().trim().to_owned();
+        if !valid_title(&text) {
+            self.title_error = Some(BAD_TITLE);
+            cx.notify();
+            return;
+        }
+        self.title.update(cx, |field, cx| field.set_value("", window, cx));
+        self.naming = false;
+        self.title_error = None;
+        perform_in(&self.bridge, self.view, Action::CreateGroup(text), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_group(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.title.update(cx, |field, cx| field.set_value("", window, cx));
+        self.naming = false;
+        self.title_error = None;
         cx.notify();
     }
 
@@ -295,6 +376,47 @@ impl NewChat {
     }
 }
 
+impl NewChat {
+    fn group_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let mut card = sheet("New group", cx)
+            .child(div().text_sm().text_color(muted).child(
+                "The title is for all members. You can invite people \
+                 after the group is made.",
+            ))
+            .child(Input::new(&self.title));
+        if let Some(error) = self.title_error {
+            card = card.child(
+                div()
+                    .debug_selector(|| "group-title-error".into())
+                    .text_sm()
+                    .text_color(danger)
+                    .child(error),
+            );
+        }
+        let card = card.child(
+            buttons()
+                .child(
+                    Button::new("group-cancel").label("Cancel").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.cancel_group(window, cx)
+                        }),
+                    ),
+                )
+                .child(
+                    Button::new("group-create")
+                        .primary()
+                        .label("Create")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.create_group(window, cx)
+                        })),
+                ),
+        );
+        layer(card, cx).into_any_element()
+    }
+}
+
 // The modules are drawn as rectangles, black on white, so that a camera
 // reads them in a dark theme too.
 pub(super) fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
@@ -355,6 +477,10 @@ impl Render for NewChat {
             layers = layers.child(self.join(cx));
             shown = true;
         }
+        if self.naming {
+            layers = layers.child(self.group_sheet(cx));
+            shown = true;
+        }
         if !shown {
             return nothing().into_any_element();
         }
@@ -394,6 +520,35 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed, ["Join im1:abcdef"]);
+    }
+
+    #[gpui::test]
+    fn new_group_makes_a_group_with_its_title(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.new_group(window, cx);
+                assert!(view.naming && view.is_open());
+                // a blank title keeps the sheet and sends nothing.
+                view.create_group(window, cx);
+                assert!(view.naming);
+                view.title.update(cx, |f, cx| {
+                    f.set_value("  Team  ", window, cx)
+                });
+                view.create_group(window, cx);
+                assert!(!view.naming);
+            });
+        });
+        let performed =
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone());
+        assert_eq!(performed, ["CreateGroup Team"]);
     }
 
     #[gpui::test]

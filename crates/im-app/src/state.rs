@@ -1144,10 +1144,14 @@ impl AppState {
                             == Some(chat.id.clone());
                         if !confirmed && !asked {
                             self.leave_asked = Some(chat.id);
-                            self.say(
-                            "/leave again deletes this chat and its history; \
-                             the other person sees that you left",
-                        );
+                            let note = crate::onboard::all_devices_note(
+                                &self.snapshot.devices,
+                            );
+                            self.say(format!(
+                                "/leave again deletes this chat and its \
+                                 history; the other person sees that you \
+                                 left.{note}"
+                            ));
                             return Vec::new();
                         }
                         self.action_pending = true;

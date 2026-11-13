@@ -44,6 +44,16 @@ pub fn link_elsewhere(devices: &[DeviceView]) -> Option<String> {
     Some(format!("Link a new device on {}.", primary.name))
 }
 
+/// The sentence that a leave or a delete confirmation adds when the
+/// self group has more than one device; empty otherwise.
+pub fn all_devices_note(devices: &[DeviceView]) -> &'static str {
+    if devices.len() > 1 {
+        " This happens on all your devices."
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +73,19 @@ mod tests {
         assert_eq!(
             link_elsewhere(&on_phone).as_deref(),
             Some("Link a new device on Laptop.")
+        );
+    }
+
+    #[test]
+    fn the_note_names_all_devices_only_with_many() {
+        let one = [device("Laptop", true, true)];
+        assert_eq!(all_devices_note(&[]), "");
+        assert_eq!(all_devices_note(&one), "");
+        let two =
+            [device("Laptop", true, true), device("Phone", false, false)];
+        assert_eq!(
+            all_devices_note(&two),
+            " This happens on all your devices."
         );
     }
 }

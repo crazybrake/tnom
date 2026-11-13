@@ -689,11 +689,16 @@ impl InfoPanel {
 
     /// The text of the leave confirmation; an owner gets a hint first.
     pub(crate) fn leave_text(&self, cx: &gpui::App) -> String {
+        let note = {
+            let state = &self.bridge().read(cx).session.state;
+            im_app::onboard::all_devices_note(&state.snapshot.devices)
+        };
         if self.direct(cx) {
-            return "The chat and its history go from this device. The \
-                    other person sees that you left, and cannot write to \
-                    you in this chat again."
-                .to_owned();
+            return format!(
+                "The chat and its history go from this device. The \
+                 other person sees that you left, and cannot write to \
+                 you in this chat again.{note}"
+            );
         }
         let owner = self
             .group_chat(cx)
@@ -702,6 +707,7 @@ impl InfoPanel {
             "You stop getting the messages of this group. To come back, \
              you need a new invitation.",
         );
+        text.push_str(note);
         if owner {
             text.push_str(
                 " Give the owner role to another member first, so that \
@@ -1453,6 +1459,28 @@ mod tests {
         assert!(performed(&bridge, cx).is_empty());
         info.update(cx, |info, cx| info.confirm_leave(true, cx));
         assert_eq!(performed(&bridge, cx), ["Leave"]);
+    }
+
+    #[gpui::test]
+    fn many_devices_name_all_in_the_leave_text(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        let one = info.read_with(cx, |info, cx| info.leave_text(cx));
+        assert!(!one.contains("all your devices"), "{one}");
+        let mut shot = snapshot(team(three()));
+        shot.devices = ["Laptop", "Phone"]
+            .map(|name| im_core::client::DeviceView {
+                name: name.into(),
+                this: name == "Laptop",
+                primary: name == "Laptop",
+            })
+            .to_vec();
+        cx.update(|_, cx| {
+            bridge.update(cx, |b, _| {
+                b.session.state.apply(Event::Update(shot, true))
+            })
+        });
+        let text = info.read_with(cx, |info, cx| info.leave_text(cx));
+        assert!(text.contains("on all your devices"), "{text}");
     }
 
     #[gpui::test]

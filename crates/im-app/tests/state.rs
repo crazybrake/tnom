@@ -183,6 +183,21 @@ fn leave_deletes_a_direct_chat_after_a_second_leave() {
 }
 
 #[test]
+fn the_leave_question_names_all_devices_with_many() {
+    use im_core::client::DeviceView;
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.devices = vec![
+        DeviceView { name: "Laptop".into(), this: true, primary: true },
+        DeviceView { name: "Phone".into(), this: false, primary: false },
+    ];
+    state.apply(Event::Update(shot, true));
+    assert!(state.dispatch(Action::Leave { confirmed: false }).is_empty());
+    let asked = state.notice.as_ref().expect("a question");
+    assert!(asked.text.contains("on all your devices"), "{}", asked.text);
+}
+
+#[test]
 fn a_confirmed_leave_deletes_a_direct_chat_at_once() {
     let mut state = open(vec![chat("a", "ann")]);
     let commands = state.dispatch(Action::Leave { confirmed: true });

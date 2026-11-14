@@ -1,0 +1,7 @@
+/backend/
+/rust/target/
+/rust/Cargo.lock
+/Im.xcodeproj/
+/build/
+Local.xcconfig
+__pycache__/

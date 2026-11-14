@@ -818,13 +818,55 @@ fn bubble(
         );
     }
     let (pressed, id) = (feed.clone(), bubble.id.clone());
-    body = body.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+    body = body.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
         let id = id.clone();
         let _ = pressed.update(cx, |feed, cx| {
             feed.cursor = Some(id);
             cx.notify();
         });
     });
+    if crate::mobile::is_phone(cx) && !bubble.deleted {
+        let (target, shown) = (feed.clone(), bubble.clone());
+        body = body.relative().child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let (target, shown) = (target.clone(), shown.clone());
+                    window.on_mouse_event(
+                        move |event: &gpui::LongPressEvent,
+                              phase,
+                              window,
+                              cx| {
+                            if phase.bubble()
+                                && event.phase == gpui::TouchPhase::Started
+                                && bounds.contains(&event.position)
+                                && !window.default_prevented()
+                            {
+                                window.dismiss_virtual_keyboard();
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                let shown = shown.clone();
+                                let _ = target.update(cx, |feed, cx| {
+                                    feed.open_menu(
+                                        shown,
+                                        event.position,
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            }
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+    }
+
     let (feed, shown) = (feed.clone(), bubble.clone());
     body = body.on_mouse_down(
         MouseButton::Right,

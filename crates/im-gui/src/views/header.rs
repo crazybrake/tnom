@@ -68,6 +68,7 @@ impl Shell {
                 .tooltip("Chats")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
+                        window.dismiss_virtual_keyboard();
                         this.open_list(window, cx)
                     }
                 }));
@@ -110,6 +111,7 @@ impl Shell {
             .child(text)
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.take_drag() {
+                    window.dismiss_virtual_keyboard();
                     this.show_info(window, cx)
                 }
             }));

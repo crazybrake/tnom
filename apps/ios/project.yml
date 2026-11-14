@@ -1,0 +1,58 @@
+name: Im
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: local.im.client
+targets:
+  Im:
+    type: application
+    platform: iOS
+    sources:
+      - native
+    configFiles:
+      Debug: Local.xcconfig
+      Release: Local.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: Im
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: native/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: im
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        CODE_SIGN_ENTITLEMENTS: native/Im.entitlements
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock your im profile
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CLANG_ENABLE_OBJC_ARC: YES
+        ENABLE_DEBUG_DYLIB: NO
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_STYLE: Automatic
+        "IM_RUST_LIBRARY[sdk=iphoneos*]": >-
+          $(IM_RUST_TARGET_DIR)/aarch64-apple-ios/debug/libim_ios.a
+        "IM_RUST_LIBRARY[sdk=iphonesimulator*]": >-
+          $(IM_RUST_TARGET_DIR)/aarch64-apple-ios-sim/debug/libim_ios.a
+        ARCHS: arm64
+        OTHER_LDFLAGS:
+          - "-force_load"
+          - "$(IM_RUST_LIBRARY)"
+          - "-lc++"
+          - "-framework UIKit"
+          - "-framework Foundation"
+          - "-framework CoreFoundation"
+          - "-framework CoreGraphics"
+          - "-framework CoreText"
+          - "-framework Metal"
+          - "-framework QuartzCore"
+          - "-framework Security"
+          - "-framework SystemConfiguration"
+          - "-framework ImageIO"
+          - "-framework CoreVideo"
+          - "-framework CoreImage"
+          - "-framework UniformTypeIdentifiers"
+          - "-framework AVFoundation"
+          - "-framework CoreMedia"
+          - "-framework AudioToolbox"
+          - "-ObjC"
+          - "-framework LocalAuthentication"

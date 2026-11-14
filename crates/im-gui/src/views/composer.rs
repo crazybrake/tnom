@@ -15,7 +15,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{
     Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, Disableable};
 use im_app::action::Action;
 use im_app::commands::code_and_note;
 use im_app::history::InputHistory;
@@ -57,8 +57,11 @@ impl ComposerView {
     ) -> Self {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 8)
-                .submit_on_enter(true)
+                .auto_grow(
+                    1,
+                    if crate::mobile::is_phone(cx) { 5 } else { 8 },
+                )
+                .submit_on_enter(!crate::mobile::is_phone(cx))
                 .placeholder("Message")
         });
         let subscriptions = vec![
@@ -69,7 +72,9 @@ impl ComposerView {
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { shift: false, .. } => {
+                    InputEvent::PressEnter { shift: false, .. }
+                        if !crate::mobile::is_phone(cx) =>
+                    {
                         this.enter(window, cx)
                     }
                     InputEvent::Change => this.changed(cx),
@@ -365,26 +370,51 @@ impl Render for ComposerView {
             .rounded(radius)
             .on_paste(paste_handler(cx.weak_entity()));
         let input_border = cx.theme().input;
-        column = column.child(
-            div()
-                .capture_action(cx.listener(
-                    |this, _: &MoveUp, window, cx| {
-                        this.walk(true, window, cx)
-                    },
-                ))
-                .capture_action(cx.listener(
-                    |this, _: &MoveDown, window, cx| {
-                        this.walk(false, window, cx)
-                    },
-                ))
-                // the field passes a plain Enter on; it ends here, so
-                // that the key does not come back as a typed line break.
-                .on_action(|_: &Enter, _, _| {})
-                .border_1()
-                .border_color(input_border)
-                .rounded(radius)
-                .child(field),
-        );
+        let input = div()
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                this.walk(true, window, cx)
+            }))
+            .capture_action(cx.listener(
+                |this, _: &MoveDown, window, cx| {
+                    this.walk(false, window, cx)
+                },
+            ))
+            // the field passes a plain Enter on; it ends here, so
+            // that the key does not come back as a typed line break.
+            .on_action(|_: &Enter, _, _| {})
+            .border_1()
+            .border_color(input_border)
+            .rounded(radius)
+            .child(field);
+        column = if crate::mobile::is_phone(cx) {
+            column.child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(input))
+                    .child(
+                        div()
+                            .debug_selector(|| "mobile-send".into())
+                            .child(
+                                Button::new("mobile-send")
+                                    .primary()
+                                    .h(gpui::px(44.))
+                                    .label("Send")
+                                    .disabled(
+                                        self.model.text.trim().is_empty(),
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.enter(window, cx)
+                                        },
+                                    )),
+                            ),
+                    ),
+            )
+        } else {
+            column.child(input)
+        };
         let refused = self.model.refused.map(str::to_owned);
         if let Some(text) = refused.or_else(|| self.notice.clone()) {
             column = column

@@ -5,7 +5,8 @@ use super::theme;
 use crate::model::unlock::{strength, Screen, UnlockFlow};
 use gpui::{
     div, px, AnyElement, App, AppContext, Context, Entity, Hsla,
-    IntoElement, ParentElement, Styled, Window,
+    InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
@@ -92,7 +93,13 @@ fn title(screen: Screen) -> &'static str {
         Screen::LinkSas => "Compare the code",
         Screen::NewPassword => "Make a password",
         Screen::Confirm => "Type the password again",
-        Screen::TouchIdOffer => "Use Touch ID to open tnom?",
+        Screen::TouchIdOffer => {
+            if cfg!(target_os = "ios") {
+                "Use Face ID or Touch ID to open tnom?"
+            } else {
+                "Use Touch ID to open tnom?"
+            }
+        }
         Screen::Password => "Enter the password",
         Screen::Busy => "The profile is busy",
         Screen::Working => "Opening the profile...",
@@ -121,7 +128,11 @@ fn hint(flow: &UnlockFlow) -> &'static str {
             "The password encrypts the profile. Use 12 bytes or more."
         }
         Screen::TouchIdOffer => {
-            "The Keychain keeps the password; Touch ID opens it."
+            if cfg!(target_os = "ios") {
+                "The Keychain keeps the password; biometrics unlock it."
+            } else {
+                "The Keychain keeps the password; Touch ID opens it."
+            }
         }
         Screen::Stopped => "Quit tnom and start it again.",
         _ => "",
@@ -233,7 +244,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .gap_2()
                     .child(button(
                         "yes",
-                        "Use Touch ID",
+                        if cfg!(target_os = "ios") {
+                            "Use biometrics"
+                        } else {
+                            "Use Touch ID"
+                        },
                         cx,
                         |root, cx| root.accept(true, cx),
                     ))
@@ -264,15 +279,24 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .child(error),
         );
     }
-    div()
+    let card = div()
         .size_full()
         .p(t.space[4])
         .flex()
         .items_center()
         .justify_center()
         .bg(background)
-        .child(column)
-        .into_any_element()
+        .child(column);
+    if crate::mobile::is_phone(cx) {
+        div()
+            .id("onboarding-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .child(card.h_auto().min_h_full().items_start().p_3())
+            .into_any_element()
+    } else {
+        card.into_any_element()
+    }
 }
 
 fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {

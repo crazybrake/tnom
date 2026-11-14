@@ -1,9 +1,9 @@
-//! macOS GUI client. The crate body exists only on macOS, so that
-//! `cargo test --workspace` still passes on other systems.
-#![cfg(target_os = "macos")]
+//! Shared Apple GUI client. Other systems build an empty crate.
+#![cfg(any(target_os = "macos", target_os = "ios"))]
 
 pub mod assets;
 pub mod bridge;
+pub mod mobile;
 pub mod model;
 pub mod platform;
 pub mod views;

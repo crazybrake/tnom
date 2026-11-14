@@ -1,0 +1,27 @@
+#import <UIKit/UIKit.h>
+
+int im_ios_start(const char *profile);
+bool im_ios_poll(void);
+void im_ios_active(bool active);
+void im_ios_background(void);
+void im_ios_metrics(float top, float bottom, float left, float right,
+                    float keyboard);
+void gpui_ios_set_embedded(void);
+void *gpui_ios_get_window(void);
+void *gpui_ios_view_controller(void *window);
+bool gpui_ios_request_frame(void *window);
+void gpui_ios_set_frame_waker(void *window, void (*wake)(void *),
+                              void *context);
+void gpui_ios_did_become_active(void *app);
+void gpui_ios_will_resign_active(void *app);
+void gpui_ios_did_enter_background(void *app);
+void gpui_ios_will_enter_foreground(void *app);
+void gpui_ios_hide_keyboard(void *window);
+
+int im_native_read_password(const char *account, uint8_t *output,
+                            size_t capacity, size_t *length);
+int im_native_save_password(const char *account, const uint8_t *data,
+                            size_t length);
+void im_native_delete_password(const char *account);
+void im_native_password_input(bool secure);
+

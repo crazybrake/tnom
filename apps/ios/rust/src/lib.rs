@@ -1,0 +1,206 @@
+//! iOS host for the shared GPUI client. FFI runs on the main thread.
+#![cfg(target_os = "ios")]
+
+mod platform;
+
+use gpui::{
+    div, px, App, AppContext, Application, ApplicationHandle, Context,
+    Entity, Global, IntoElement, ParentElement, Render, Styled, Window,
+    WindowOptions,
+};
+use gpui_component::ActiveTheme;
+use im_gui::bridge::Bridge;
+use im_gui::mobile::Mobile;
+use im_gui::model::mobile::Insets;
+use im_gui::views::Root;
+use std::cell::RefCell;
+use std::ffi::{c_char, CStr};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+thread_local! {
+    static APP: RefCell<Option<ApplicationHandle>> = const {
+        RefCell::new(None)
+    };
+}
+
+struct Shared {
+    bridge: Entity<Bridge>,
+    screen: Entity<PhoneRoot>,
+}
+impl Global for Shared {}
+
+struct PhoneRoot {
+    bridge: Entity<Bridge>,
+    content: Option<Entity<Root>>,
+    active: bool,
+}
+
+impl Render for PhoneRoot {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let base = div().size_full().bg(cx.theme().background);
+        if !self.active || self.bridge.read(cx).session.is_locking() {
+            return base;
+        }
+        let bridge = self.bridge.clone();
+        let content = self.content.get_or_insert_with(|| {
+            cx.new(|cx| {
+                Root::new(
+                    bridge,
+                    Arc::new(platform::IosPlatform),
+                    window,
+                    cx,
+                )
+            })
+        });
+        let size = window.viewport_size();
+        let [x, y, width, height] = cx
+            .global::<Mobile>()
+            .insets
+            .content(f32::from(size.width), f32::from(size.height));
+        base.child(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(width))
+                .h(px(height))
+                .child(content.clone()),
+        )
+    }
+}
+
+fn update<T>(run: impl FnOnce(&mut App) -> T) -> Option<T> {
+    APP.with(|slot| slot.borrow().as_ref().map(|app| app.update(run)))
+}
+
+/// UIKit passes a non-null UTF-8 path valid for this call.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
+    if profile.is_null() {
+        return 1;
+    }
+    let Ok(path) = (unsafe { CStr::from_ptr(profile) }).to_str() else {
+        return 1;
+    };
+    let Ok(bridge) = Bridge::new(PathBuf::from(path), false) else {
+        return 1;
+    };
+    let state = gpui_mobile::ios::ffi::gpui_ios_initialize();
+    if state.is_null() {
+        return 1;
+    }
+    // No log subscriber: the upstream input info logs stay disabled.
+    let app = Application::with_platform(Rc::new(
+        gpui_mobile::ios::IosPlatform::new(),
+    ))
+    .with_assets(im_gui::assets::assets())
+    .run_embedded(move |cx| {
+        gpui_component::init(cx);
+        gpui_component::Theme::global_mut(cx).font_size = px(16.);
+        im_gui::views::bind_keys(cx);
+        cx.set_global(Mobile::default());
+        let bridge = cx.new(|_| bridge);
+        let opened =
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                let screen = cx.new(|_| PhoneRoot {
+                    bridge: bridge.clone(),
+                    content: None,
+                    active: false,
+                });
+                cx.set_global(Shared { bridge, screen: screen.clone() });
+                cx.new(|cx| gpui_component::Root::new(screen, window, cx))
+            });
+        if opened.is_err() {
+            cx.quit();
+        }
+    });
+    APP.with(|slot| *slot.borrow_mut() = Some(app));
+    gpui_mobile::ios::ffi::gpui_ios_did_finish_launching(state);
+    if update(|cx| cx.try_global::<Shared>().is_some()).unwrap_or(false) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Returns true while the worker still owns a closing profile.
+#[no_mangle]
+pub extern "C" fn im_ios_poll() -> bool {
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else { return false };
+        let (bridge, screen) =
+            (shared.bridge.clone(), shared.screen.clone());
+        let (changed, locking) = bridge.update(cx, |bridge, cx| {
+            let changed = bridge.pump();
+            if changed {
+                cx.notify();
+            }
+            (changed, bridge.session.is_locking())
+        });
+        if changed {
+            screen.update(cx, |_, cx| cx.notify());
+        }
+        locking
+    })
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_active(active: bool) {
+    update(|cx| {
+        if let Some(shared) = cx.try_global::<Shared>() {
+            let screen = shared.screen.clone();
+            screen.update(cx, |screen, cx| {
+                screen.active = active;
+                cx.notify();
+            });
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_background() {
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else { return };
+        let (bridge, screen) =
+            (shared.bridge.clone(), shared.screen.clone());
+        screen.update(cx, |screen, cx| {
+            screen.active = false;
+            screen.content = None;
+            cx.notify();
+        });
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.lock();
+            bridge
+                .session
+                .state
+                .set_auto_select(im_app::view::ViewId::MAIN, false);
+            cx.notify();
+        });
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_metrics(
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
+    keyboard: f32,
+) {
+    update(|cx| {
+        let mobile = Mobile {
+            insets: Insets { top, bottom, left, right, keyboard },
+        };
+        if cx.try_global::<Mobile>() != Some(&mobile) {
+            cx.set_global(mobile);
+            cx.refresh_windows();
+        }
+    });
+}

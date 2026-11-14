@@ -447,5 +447,35 @@ impl Render for Sidebar {
                     .key_context("ChatList")
                     .child(list),
             )
+            .when(crate::mobile::is_phone(cx), |list| {
+                list.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .p_2()
+                        .child(
+                            Button::new("devices")
+                                .h(px(44.))
+                                .label("Devices")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(super::ShowDevices),
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            Button::new("about")
+                                .h(px(44.))
+                                .label("About")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(super::ShowAbout),
+                                        cx,
+                                    );
+                                }),
+                        ),
+                )
+            })
     }
 }

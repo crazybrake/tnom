@@ -30,9 +30,9 @@ static TOKENS: Tokens = Tokens {
     avatar_list: px(44.),
     avatar_header: px(34.),
     text_small: px(12.),
-    text_body: px(14.),
-    text_sender: px(13.),
-    text_title: px(15.),
+    text_body: px(if cfg!(target_os = "ios") { 16. } else { 14. }),
+    text_sender: px(if cfg!(target_os = "ios") { 15. } else { 13. }),
+    text_title: px(if cfg!(target_os = "ios") { 17. } else { 15. }),
     bubble_width: px(520.),
 };
 

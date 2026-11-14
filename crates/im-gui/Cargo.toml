@@ -8,9 +8,9 @@ rust-version.workspace = true
 name = "tnom-gui"
 path = "src/main.rs"
 
-# the crate body exists only on macOS (src/lib.rs), so each dependency is
-# for macOS only; on other systems the binary is a stub with no deps.
-[target.'cfg(target_os = "macos")'.dependencies]
+# the crate body exists only on macOS and iOS (src/lib.rs), so each
+# dependency is for those systems; elsewhere the binary is a stub.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 im-cli = { path = "../im-cli" }
 im-app = { path = "../im-app" }
 im-core = { path = "../im-core" }
@@ -27,6 +27,8 @@ sha2.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.11" }
 gpui-component = "=0.9.0"
 gpui-kit-assets = "=0.9.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 gpui-pre-platform = { version = "=0.3.11", features = ["font-kit"] }
 security-framework = "=3.7.0"
 objc2 = "=0.6.5"

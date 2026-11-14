@@ -293,6 +293,15 @@ impl Render for Root {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let open = matches!(self.phase, Seen::Open);
+        crate::mobile::password_input(
+            !open
+                && matches!(
+                    self.flow.screen,
+                    Screen::NewPassword
+                        | Screen::Confirm
+                        | Screen::Password,
+                ),
+        );
         if !open || self.flow.shows() {
             let screen = self.flow.screen;
             let field = matches!(

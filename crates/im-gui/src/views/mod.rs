@@ -27,9 +27,9 @@ pub use shell_keys::{ShowAbout, ShowDevices, ShowEmoji};
 
 use crate::bridge::Bridge;
 use gpui::{
-    anchored, deferred, div, point, px, AnyElement, App, Div, Entity,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Styled,
-    Window,
+    anchored, deferred, div, prelude::FluentBuilder, px, AnyElement, App,
+    Div, Entity, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme;
@@ -146,6 +146,7 @@ pub(crate) fn sheet(title: &str, cx: &App) -> Div {
         .bg(theme.popover)
         .text_color(theme.popover_foreground)
         .shadow_lg()
+        .when(crate::mobile::is_phone(cx), |card| card.p_3())
         .child(
             div()
                 .text_lg()
@@ -165,7 +166,17 @@ pub(crate) fn layer(card: Div, cx: &App) -> Div {
         .justify_center()
         .bg(cx.theme().overlay)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(card)
+        .child(if crate::mobile::is_phone(cx) {
+            div()
+                .id("mobile-sheet-scroll")
+                .w_full()
+                .h_full()
+                .overflow_y_scroll()
+                .child(card)
+                .into_any_element()
+        } else {
+            card.into_any_element()
+        })
 }
 
 /// A sheet card on a dimmed layer over the whole window, drawn after
@@ -175,13 +186,14 @@ pub(crate) fn window_layer(
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
-    let size = window.viewport_size();
+    let bounds = crate::mobile::content_bounds(window, cx);
+    let size = bounds.size;
     let cover = div()
         .relative()
         .w(size.width)
         .h(size.height)
         .child(layer(card, cx));
-    deferred(anchored().position(point(px(0.), px(0.))).child(cover))
+    deferred(anchored().position(bounds.origin).child(cover))
         .with_priority(1)
         .into_any_element()
 }

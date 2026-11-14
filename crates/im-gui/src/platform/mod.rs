@@ -4,6 +4,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 pub mod fake;
+#[cfg(target_os = "macos")]
 pub mod macos;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

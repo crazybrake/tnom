@@ -609,6 +609,14 @@ change. the state is of 2026-11-21. the file of each module is in the
   `Textarea` component as the macOS composer. no profile, network,
   persistence, or APNs. its README records build and manual checks.
   this is a throwaway probe, not an implemented iOS client.
+- iOS client: `apps/ios/` hosts the shared `im-gui` library.
+  `native/main.m` embeds GPUI in a single UIKit scene;
+  `native/Info.plist` declares its lifecycle. `build.sh` compiles and
+  `install.sh DEVICE-ID` signs and installs.
+  local Apple team settings stay in ignored `Local.xcconfig`. phone policy
+  and geometry: `im-gui/src/mobile.rs`, `model/mobile.rs`; views adapt
+  narrow navigation, Return, Send, touch actions, and scrolling sheets.
+  packaging, lifecycle, and known limits are in [iOS client](ios.md).
 
 ## tokens and paid logs (client)
 

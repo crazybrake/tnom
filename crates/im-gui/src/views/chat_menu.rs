@@ -59,29 +59,32 @@ impl Shell {
             return;
         };
         let shell = cx.weak_entity();
-        let entries = chat_menu(found, self.secondary)
-            .into_iter()
-            .map(|item| {
-                let (action, danger) = match item {
-                    MenuItem::Separator => return MenuEntry::Separator,
-                    MenuItem::Action(action) => (action, false),
-                    MenuItem::Danger(action) => (action, true),
-                };
-                let (shell, chat) = (shell.clone(), chat.clone());
-                let run: MenuRun = Rc::new(move |window, cx| {
-                    let chat = chat.clone();
-                    let _ = shell.update(cx, |shell, cx| {
-                        shell.run_chat_action(action, chat, window, cx)
-                    });
+        let entries = chat_menu(
+            found,
+            self.secondary || crate::mobile::is_phone(cx),
+        )
+        .into_iter()
+        .map(|item| {
+            let (action, danger) = match item {
+                MenuItem::Separator => return MenuEntry::Separator,
+                MenuItem::Action(action) => (action, false),
+                MenuItem::Danger(action) => (action, true),
+            };
+            let (shell, chat) = (shell.clone(), chat.clone());
+            let run: MenuRun = Rc::new(move |window, cx| {
+                let chat = chat.clone();
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.run_chat_action(action, chat, window, cx)
                 });
-                let label = action.label_for(found);
-                if danger {
-                    MenuEntry::Danger(label, run)
-                } else {
-                    MenuEntry::Item(label, run)
-                }
-            })
-            .collect();
+            });
+            let label = action.label_for(found);
+            if danger {
+                MenuEntry::Danger(label, run)
+            } else {
+                MenuEntry::Item(label, run)
+            }
+        })
+        .collect();
         let menu = popup(entries, window, cx);
         self.subscriptions.push(
             cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {

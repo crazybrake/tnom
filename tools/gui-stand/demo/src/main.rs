@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const PASSWORD: &str = "demo password for im-gui";
+mod ios;
 
 fn server(root: &PathBuf) -> Result<(ConnectionInfo, Token)> {
     let vault = Vault::create(&root.join("server"), PASSWORD.as_bytes())?;
@@ -105,6 +106,9 @@ fn main() -> Result<()> {
     let root = PathBuf::from(std::env::args().nth(1).expect("root dir"));
     std::fs::create_dir_all(&root)?;
     let (connection, enrollment) = server(&root)?;
+    if std::env::args().nth(2).as_deref() == Some("ios") {
+        return ios::run(root, connection, enrollment);
+    }
     let setup = || SetupInput {
         connection: connection.clone(),
         enrollment: enrollment.clone(),
@@ -114,7 +118,7 @@ fn main() -> Result<()> {
         let mut s = Session::new(root.join(name), false)?;
         s.perform(Action::Unlock {
             password: Zeroizing::new(PASSWORD.to_owned()),
-            setup: Some(setup()),
+            setup: Some(setup().into()),
         });
         all.push(s);
     }

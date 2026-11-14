@@ -26,6 +26,25 @@ DIR=$(mktemp -d)
 
 edit the key steps at the end of `shots/src/main.rs` for each check.
 
+## iOS peer mode
+
+`gui-demo DIR ios` starts one peer and a local TLS server instead of the
+four-profile scene. it prints fresh, disposable server/contact codes for
+the simulator's onboarding. do not use this mode with real profiles.
+the peer checks the exact text `iOS probe: Привет שלום 👋`, prints a PASS
+only on a byte-for-byte match at the recipient, and echoes incoming text.
+the normal mode is unchanged when the second argument is omitted.
+
+it also writes a paired, closed encrypted profile in `DIR/phone`, using
+the stand password `demo password for im-gui`. import it only into a new
+disposable app container. never replace an existing user profile.
+
+```sh
+# Use a new directory for this disposable stand.
+cargo run --manifest-path tools/gui-stand/demo/Cargo.toml -- \
+  /tmp/im-ios ios
+```
+
 ## links and references
 
 - [GUI redesign spec](../../docs/superpowers/specs/2026-11-08-gui-redesign-design.md)

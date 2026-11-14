@@ -19,7 +19,11 @@ const LONG: &str = "Use at most 1024 password bytes";
 const MISMATCH: &str = "Passwords do not match";
 const WRONG: &str = "Wrong password";
 const EMPTY: &str = "Enter the password";
-const NO_TOUCH_ID: &str = "Touch ID is not available; enter the password";
+const NO_TOUCH_ID: &str = if cfg!(target_os = "ios") {
+    "Biometric unlock is not available; enter the password"
+} else {
+    "Touch ID is not available; enter the password"
+};
 const SETUP_FAILED: &str =
     "The profile could not open; check the server code";
 const OPEN_FAILED: &str = "The profile could not open; try again";

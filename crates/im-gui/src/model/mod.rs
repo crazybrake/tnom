@@ -10,6 +10,7 @@ pub mod keys;
 pub mod layout;
 pub mod members;
 pub mod menu;
+pub mod mobile;
 pub mod qr;
 pub mod settings;
 pub mod unlock;

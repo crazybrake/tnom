@@ -22,6 +22,18 @@ messenger. GPUI is selected for the iOS client, now in development;
 APNs is deferred. the shared session supports ordered profile locking
 after pending draft writes, with old worker events discarded.
 
+the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
+core, with one-window phone navigation, safe areas, keyboard layout,
+explicit Send, and background profile locking. the native host uses
+UIScene, including the lifecycle required by iOS 27. build the unsigned
+simulator app with `bash apps/ios/build.sh` (default: `simulator`, Debug,
+arm64, iOS 17 minimum), then use `bash apps/ios/run.sh` (default device:
+`booted`). `bash apps/ios/build.sh device` compiles for a physical phone;
+signing and installation can use a free Apple Personal Team (seven-day
+profile). after setup, `bash apps/ios/install.sh YOUR-IPHONE-UDID` signs
+and installs the Debug build; the device argument is required. see the
+iOS document for defaults, device selection, and verification limits.
+
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
 trust. all five stages, A to E, are in `master`. stage E adds the

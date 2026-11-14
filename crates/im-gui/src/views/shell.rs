@@ -319,6 +319,9 @@ impl Shell {
 
     /// Closes this window. A secondary window gives its view back.
     pub(crate) fn close_window(&self, window: &mut Window, cx: &mut App) {
+        if crate::mobile::is_phone(cx) {
+            return;
+        }
         if self.secondary {
             windows::window_closed(&self.bridge, self.view, cx);
         } else {
@@ -383,7 +386,11 @@ impl Shell {
 
     pub(crate) fn layout(&self, window: &Window, cx: &App) -> Layout {
         layout(&Input {
-            width: f32::from(window.viewport_size().width),
+            width: if crate::mobile::is_phone(cx) {
+                0.
+            } else {
+                f32::from(window.viewport_size().width)
+            },
             list_width: self.list_width,
             has_chat: self.has_chat(cx),
             narrow: self.narrow,
@@ -817,6 +824,33 @@ mod tests {
         cx.add_window_view(|window, cx| {
             Shell::new(bridge, ViewId::MAIN, false, window, cx)
         })
+    }
+
+    #[gpui::test]
+    fn phone_return_inserts_a_line_and_only_send_sends(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (_, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(393.), px(600.)));
+        cx.run_until_parked();
+        cx.simulate_input("hello");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("שלום");
+        cx.run_until_parked();
+        assert_eq!(notice(&bridge, cx), "Profile unlocked");
+        assert_eq!(
+            bridge.read_with(cx, |b, _| {
+                b.session.state.draft("a").to_owned()
+            }),
+            "hello\nשלום"
+        );
+        let send = cx.debug_bounds("mobile-send").expect("Send button");
+        cx.simulate_click(send.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(notice(&bridge, cx), "Setup pending; draft kept");
     }
 
     #[gpui::test]

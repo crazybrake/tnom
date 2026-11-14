@@ -35,7 +35,8 @@ use anyhow::{anyhow, ensure, Result};
 use gateway::Gateway;
 use gateways::Mailboxes;
 use im_wire::{
-    Blob, Code, Fixed, Hash, Operation, Reply, Token, MAX_TEXT,
+    voucher::VoucherCode, Blob, Code, Fixed, Hash, Operation, Reply,
+    Token, MAX_TEXT,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -330,6 +331,39 @@ impl std::fmt::Display for JoinProblem {
 
 impl std::error::Error for JoinProblem {}
 
+/// Why a voucher cannot be used. A person can act on each reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedeemProblem {
+    /// The code is damaged or the gateway does not know it.
+    Invalid,
+    Used,
+    /// The gateway is at its daily number of new people.
+    Full,
+    /// This profile has a registration on this gateway.
+    Registered,
+}
+
+impl RedeemProblem {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Invalid => "This code is damaged; ask for a new code",
+            Self::Used => "This code was used; ask for another",
+            Self::Full => {
+                "This server takes no new people today; try again tomorrow"
+            }
+            Self::Registered => "You already have access to this server",
+        }
+    }
+}
+
+impl std::fmt::Display for RedeemProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for RedeemProblem {}
+
 // Characters that can change how a terminal or a list shows nearby text.
 pub fn unsafe_display_char(character: char) -> bool {
     character.is_control()
@@ -435,7 +469,11 @@ impl Client {
             "unexpected service response"
         );
         vault.transaction(|conn| state.save(conn))?;
-        Ok(Self {
+        Ok(Self::from_parts(vault, mailboxes))
+    }
+
+    fn from_parts(vault: Vault, mailboxes: Mailboxes) -> Self {
+        Self {
             vault,
             mailboxes,
             status: BTreeMap::new(),
@@ -451,7 +489,96 @@ impl Client {
             stop_after_rekey: false,
             #[cfg(feature = "test-hooks")]
             fail_departure: None,
-        })
+        }
+    }
+
+    /// Makes a new profile whose first gateway comes from a voucher.
+    /// The profile is saved after the gateway answers; a refused code
+    /// leaves no state.
+    pub fn initialize_with_voucher(
+        mut vault: Vault,
+        connector: Box<dyn Connector>,
+        code: &str,
+    ) -> Result<Self> {
+        let code = VoucherCode::decode(code)
+            .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
+        ensure!(
+            !vault.transaction(state::has_foreign_records)?,
+            "profile could not open"
+        );
+        let connection =
+            ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
+        let mut state = State {
+            gateways: vec![Gateway::new(0, connection)],
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+        };
+        let mut mailboxes = Mailboxes::new(connector);
+        let redeemed = tokens::redeem_right(
+            &mut mailboxes,
+            &state,
+            0,
+            code.right,
+            true,
+        )?;
+        redeemed.apply(state.gateway_mut(0)?);
+        vault.transaction(|conn| state.save(conn))?;
+        let mut client = Self::from_parts(vault, mailboxes);
+        client.keyed.insert(0);
+        // The token for the self group is in the stock. A failure here
+        // does not undo the registration: a later link makes the group.
+        let _ = client.create_self();
+        Ok(client)
+    }
+
+    /// Uses a voucher on a gateway of this profile, or adds the gateway.
+    /// A gateway takes one registration for each profile.
+    pub fn redeem(&mut self, code: &str) -> Result<GatewayId> {
+        let code = VoucherCode::decode(code)
+            .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
+        let connection =
+            ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
+        let mut state = self.state()?;
+        let known = state.gateway_by_pin(&connection.pin);
+        if let Some(id) = known {
+            ensure!(
+                state.gateway(id)?.registration.is_none(),
+                RedeemProblem::Registered
+            );
+        }
+        let id = state.add_gateway(connection.clone());
+        let first = state.first_gateway()?.id == id;
+        let extra = first && state.own.is_none();
+        let result = tokens::redeem_right(
+            &mut self.mailboxes,
+            &state,
+            id,
+            code.right,
+            extra,
+        );
+        if known.is_none() && result.is_err() {
+            // The gateway is not saved: its number may be used again.
+            self.mailboxes.forget(id);
+        }
+        let redeemed = result?;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            ensure!(
+                state.add_gateway(connection) == id,
+                "gateway changed"
+            );
+            redeemed.apply(state.gateway_mut(id)?);
+            state.save(conn)
+        })?;
+        self.keyed.insert(id);
+        self.dry.remove(&id);
+        if extra {
+            // A failure does not undo the registration.
+            let _ = self.create_self();
+        }
+        Ok(id)
     }
 
     pub fn open(
@@ -459,23 +586,7 @@ impl Client {
         connector: Box<dyn Connector>,
     ) -> Result<Self> {
         vault.transaction(|conn| State::load(conn).map(|_| ()))?;
-        Ok(Self {
-            vault,
-            mailboxes: Mailboxes::new(connector),
-            status: BTreeMap::new(),
-            dry: BTreeSet::new(),
-            keyed: BTreeSet::new(),
-            link_pause: transfer::MAX_PAUSE,
-            link_pause_min: transfer::MIN_PAUSE,
-            #[cfg(feature = "test-hooks")]
-            refuse_append: None,
-            #[cfg(feature = "test-hooks")]
-            hold_rekey: false,
-            #[cfg(feature = "test-hooks")]
-            stop_after_rekey: false,
-            #[cfg(feature = "test-hooks")]
-            fail_departure: None,
-        })
+        Ok(Self::from_parts(vault, Mailboxes::new(connector)))
     }
 
     /// Replaces the enrollment secret after the service got a new one.

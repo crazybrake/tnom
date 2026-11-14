@@ -196,6 +196,44 @@ change. the state is of 2026-11-09.
   `tokens.rs`. the test module has `Fault::LoseCreateLogReply`,
   `Fixture::register`, and `Fixture::reopen_tampered`.
 
+## redeem a voucher (client)
+
+- `Client::redeem(code)` (`client.rs`) uses an `imv1:` code
+  (`im_wire::voucher::VoucherCode`) on the gateway with the pin of the
+  code, or adds the gateway. it refuses a gateway with a registration
+  (`RedeemProblem::Registered`) before any request. the work is
+  `redeem_right` in `client/tokens.rs`: it reads the key list with the same
+  checks as `refresh_keys` (`read_keys`), makes a random 32-byte secret,
+  blinds `batch` elements (one more for the self group when the gateway is
+  the first one and `own` is none), sends `Redeem`, and checks the proof.
+  the registration, the keys, and the stock are saved in one transaction
+  after the reply; nothing is saved before it. the extra token pays the
+  self group (`create_self`, `client/devices.rs`); a failure of that step
+  does not fail the redeem.
+- `Client::initialize_with_voucher(vault, connector, code)` makes a new
+  profile from a voucher. it keeps the state in memory and saves it after
+  the reply, so a refused code leaves no state in the vault (this closes
+  the open point of "a failed first link" for this path).
+  `Client::connection` still reads the state of a failed first link as no
+  profile.
+- `RedeemProblem` (`Invalid`, `Used`, `Full`, `Registered`): a text that
+  does not decode and `unauthorized` are `Invalid`, `conflict` is `Used`,
+  `quota` is `Full`. a lost reply wastes the voucher until stage C.
+- `im-app`: `Start::Voucher(VoucherInput)`, `Command::Redeem { code }`;
+  `onboard::{is_voucher_code, check_voucher_code}`. the first-start form of
+  `im` (`im-tui/src/setup.rs`) takes `imv1:` as it takes `ims1:`. the
+  screens of access are stage E.
+- tests: `im-evidence/tests/access.rs`
+  (`a_voucher_makes_a_profile_that_can_chat`,
+  `a_used_voucher_leaves_no_registration`,
+  `a_full_day_shows_try_again_tomorrow`,
+  `the_self_group_costs_no_chat_token_of_the_batch`,
+  `a_second_redeem_on_one_gateway_is_refused`,
+  `an_enrolled_profile_gets_a_registration_by_a_voucher`,
+  `a_damaged_code_is_invalid`); `im-tui/src/setup.rs`
+  (`a_voucher_code_finishes_the_first_start_form`). the test module has
+  `Fixture::{voucher, voucher_client, client_from_voucher}`.
+
 ## server
 
 - `im-server/src/lib.rs`: logs with read, write, and manage tokens, join

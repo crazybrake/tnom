@@ -156,8 +156,6 @@ defect is in the shared Rust code.
   for the state of a failed first link. the branch `feat/ios-client` has
   the same rule on the old form of the state; the two must meet at the
   merge (same test names).
-- open: the later start path `initialize_with_voucher` (task 6) must leave
-  no such state, or `Client::connection` must read it the same way.
 - open: the cause of the failed first `PostJoin` on the phone is not known
   (same Wi-Fi, local network access allowed).
 - open: the worker drops the real link error (`UnlockFailure::Other`), so

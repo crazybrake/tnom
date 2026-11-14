@@ -1,6 +1,6 @@
 use im_app::action::Action;
 use im_app::onboard;
-use im_app::worker::{LinkInput, SetupInput, Start};
+use im_app::worker::{LinkInput, SetupInput, Start, VoucherInput};
 use im_core::client::ConnectionInfo;
 use im_core::group::link_code::is_link_code;
 use im_core::server_code::{is_server_code, ServerCode};
@@ -169,7 +169,7 @@ impl Wizard {
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
             Stage::Endpoint => {
-                "Server code, link code, or endpoint host:port"
+                "Server code, voucher, link code, or endpoint host:port"
             }
             Stage::LinkName => "Name of this device:",
             Stage::Pin => "TLS pin:",
@@ -177,8 +177,8 @@ impl Wizard {
         }
     }
 
-    // A server code holds the enrollment secret and a link code holds
-    // a link secret, so both are hidden.
+    // A server code holds the enrollment secret, a link code holds a
+    // link secret, and a voucher holds a right: all are hidden.
     pub fn masked(&self) -> bool {
         matches!(
             self.stage,
@@ -188,7 +188,8 @@ impl Wizard {
                 | Stage::LinkPassword
         ) || (matches!(self.stage, Stage::Endpoint)
             && (is_server_code(&self.input)
-                || is_link_code(self.input.trim())))
+                || is_link_code(self.input.trim())
+                || onboard::is_voucher_code(&self.input)))
     }
 
     /// Sends the current step. After an action the form waits and
@@ -284,6 +285,19 @@ impl Wizard {
                     self.stage = Stage::LinkName;
                     return Ok(None);
                 }
+                if onboard::is_voucher_code(&self.input) {
+                    if let Err(message) =
+                        onboard::check_voucher_code(&self.input)
+                    {
+                        self.input.clear();
+                        return Err(message);
+                    }
+                    let code =
+                        Zeroizing::new(self.input.trim().to_owned());
+                    self.input.clear();
+                    let voucher = VoucherInput { code };
+                    return Ok(Some(self.start(Start::Voucher(voucher))));
+                }
                 if is_server_code(&self.input) {
                     let code = self.decode()?;
                     self.input.clear();
@@ -375,6 +389,7 @@ fn token(text: &str) -> Result<Token, &'static str> {
 mod tests {
     use super::*;
     use im_core::server_code::ServerCode;
+    use im_wire::{voucher::VoucherCode, Fixed};
 
     fn presets() -> SetupPresets {
         SetupPresets {
@@ -462,7 +477,7 @@ mod tests {
         }
         assert_eq!(
             wizard.label(),
-            "Server code, link code, or endpoint host:port"
+            "Server code, voucher, link code, or endpoint host:port"
         );
         wizard.input.push_str(&code());
         let Ok(Some(Action::Unlock { setup: Some(s), .. })) =
@@ -550,6 +565,38 @@ mod tests {
         };
         assert_eq!(link.name, "Phone");
         assert!(link.code.starts_with("im:"));
+    }
+
+    #[test]
+    fn a_voucher_code_finishes_the_first_start_form() {
+        let text = VoucherCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+        }
+        .encode();
+        let mut wizard = Wizard::new(true);
+        for password in ["long password 1", "long password 1"] {
+            wizard.input.push_str(password);
+            assert!(matches!(wizard.submit(), Ok(None)));
+        }
+        wizard.input.push_str("imv1:damaged");
+        assert!(wizard.masked());
+        assert!(wizard.submit().is_err());
+        assert!(wizard.input.is_empty());
+        wizard.input.push_str(&text);
+        assert!(wizard.masked());
+        let Ok(Some(Action::Unlock { setup: Some(start), password })) =
+            wizard.submit()
+        else {
+            panic!("expected an unlock with a voucher start");
+        };
+        assert_eq!(password.as_str(), "long password 1");
+        let Start::Voucher(voucher) = start else {
+            panic!("expected a voucher start");
+        };
+        assert_eq!(voucher.code.as_str(), text);
+        assert!(wizard.input.is_empty());
     }
 
     #[test]

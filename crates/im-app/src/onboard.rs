@@ -1,8 +1,9 @@
 //! The texts and checks that the GUI and the terminal share when a new
 //! profile starts from a link code.
 
-use im_core::client::{Client, DeviceProblem, DeviceView};
+use im_core::client::{Client, DeviceProblem, DeviceView, RedeemProblem};
 use im_core::group::extension::valid_own_name;
+use im_wire::voucher::{VoucherCode, VOUCHER_PREFIX};
 
 pub const LINK_START: &str = "Link to my other device";
 pub const LINK_CODE: &str = "Paste the link code from your other device";
@@ -23,6 +24,19 @@ pub fn check_link_code(text: &str) -> Result<(), &'static str> {
             None => NOT_LINK_CODE,
         }),
     }
+}
+
+/// The text is a voucher code, by its prefix.
+pub fn is_voucher_code(text: &str) -> bool {
+    text.trim().starts_with(VOUCHER_PREFIX)
+}
+
+/// Checks a voucher code without a network call. The text is a
+/// secret, so the error is a fixed text.
+pub fn check_voucher_code(text: &str) -> Result<(), &'static str> {
+    VoucherCode::decode(text)
+        .map(|_| ())
+        .ok_or(RedeemProblem::Invalid.description())
 }
 
 pub fn check_device_name(name: &str) -> Result<(), &'static str> {

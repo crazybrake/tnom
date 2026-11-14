@@ -260,6 +260,22 @@ the prompt `Server code, or endpoint host:port`; the field is hidden while
 it holds a code. to type the values by hand, enter the endpoint, the TLS
 pin, and the enrollment value instead.
 
+to start with a voucher, paste an `imv1:` code (from `imd --voucher N`) at
+the same prompt. the code holds the endpoint and the pin, so the form asks
+for nothing more. the client uses the code once, and the server gives the
+profile a registration and a first batch of chat tokens. the profile has no
+enrollment secret.
+
+```text
+Server code, voucher, link code, or endpoint host:port
+imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+```
+
+a used code shows "This code was used; ask for another". a server at its
+daily number of new people shows "This server takes no new people today;
+try again tomorrow", and the same code works on the next day. a failed
+start leaves no profile data: paste the code again.
+
 use `-p NAME` for another profile, such as a second client on one machine.
 a value with `/` is a path. the name stays visible on disk, so do not use a
 personal name.

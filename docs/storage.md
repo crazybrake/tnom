@@ -103,6 +103,12 @@ application tables, all inside the encrypted database, represent:
   form, and a new link on the same vault and password replaces the state. a
   waiting link (`own` is set), a registration, a chat, or an outbox item
   keeps the connection. no data is deleted.
+- a voucher start: `Client::initialize_with_voucher` keeps the state in
+  memory and saves it after the reply to `Redeem`, in one transaction, with
+  the registration secret, the key list, and the first stock. a refused or
+  lost request saves nothing. `Client::redeem` on a running profile saves
+  the registration, the keys, and the stock of the gateway in one
+  transaction after the reply, and adds the gateway at that time.
 - chats: a local chat ID, the MLS group ID, the own signature key of this
   chat, the peer and creator keys, the log ID with its read and write
   tokens, the manage token of a creator, the cursor, the numbers of own

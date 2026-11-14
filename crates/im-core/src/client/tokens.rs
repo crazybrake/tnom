@@ -2,19 +2,20 @@
 //! and the signed key list. The server is the guard of one use: a token
 //! leaves the stock only after the server answers.
 
+use super::gateways::Mailboxes;
 use super::{
     enrollment_error,
     gateway::{Gateway, GatewayId, SeenKey},
     hash,
     state::{now, token, State},
-    Client, ClientProblem, Problem,
+    Client, ClientProblem, Problem, RedeemProblem,
 };
 use crate::{group::LogRef, mailbox::ServiceError};
 use anyhow::{anyhow, Result};
 use im_token::{blind, finalize_batch, BlindState};
 use im_wire::{
     AccessToken, Blinded, Code, Evaluated, KeyId, Operation, Proof,
-    PublicKey, Reply, Token, TokenKind,
+    PublicKey, Reply, SignedKeyList, Token, TokenKind,
 };
 use rand::rngs::OsRng;
 
@@ -228,29 +229,7 @@ impl Client {
     ) -> Result<()> {
         let pin = self.state()?.gateway(gateway)?.connection.pin.clone();
         let reply = self.ask(gateway, Operation::TokenKeys {})?;
-        let Reply::TokenKeys { list, publics, batch } = reply else {
-            return Err(unexpected());
-        };
-        if list.verify(&pin).is_err()
-            || publics.len() != list.keys.len()
-            || batch == 0
-            || batch > MAX_BATCH
-        {
-            return Err(invalid());
-        }
-        let mut keys = Vec::with_capacity(publics.len());
-        for (listed, public) in list.keys.iter().zip(publics) {
-            if public.id() != listed.id {
-                return Err(invalid());
-            }
-            keys.push(SeenKey {
-                kind: listed.kind,
-                id: listed.id,
-                public,
-                starts_at: listed.starts_at,
-                ends_at: listed.ends_at,
-            });
-        }
+        let Keys { list, keys, batch } = read_keys(reply, &pin)?;
         let seen = keys.clone();
         self.update(gateway, |entry| {
             entry.chat.retain(|token| {
@@ -425,6 +404,105 @@ impl Client {
         }
         first.map_or(Ok(()), Err)
     }
+}
+
+/// A checked answer to `TokenKeys`.
+struct Keys {
+    list: SignedKeyList,
+    keys: Vec<SeenKey>,
+    batch: u32,
+}
+
+/// Checks the answer to `TokenKeys`: the list must be signed by the
+/// certificate of the pin, and each public key must hash to its ID.
+fn read_keys(reply: Reply, pin: &Token) -> Result<Keys> {
+    let Reply::TokenKeys { list, publics, batch } = reply else {
+        return Err(unexpected());
+    };
+    if list.verify(pin).is_err()
+        || publics.len() != list.keys.len()
+        || batch == 0
+        || batch > MAX_BATCH
+    {
+        return Err(invalid());
+    }
+    let mut keys = Vec::with_capacity(publics.len());
+    for (listed, public) in list.keys.iter().zip(publics) {
+        if public.id() != listed.id {
+            return Err(invalid());
+        }
+        keys.push(SeenKey {
+            kind: listed.kind,
+            id: listed.id,
+            public,
+            starts_at: listed.starts_at,
+            ends_at: listed.ends_at,
+        });
+    }
+    Ok(Keys { list, keys, batch })
+}
+
+/// What a gateway gave for a voucher. It holds the secret of the
+/// registration, so it has no `Debug`.
+pub(super) struct Redeemed {
+    secret: Token,
+    keys: Keys,
+    tokens: Vec<AccessToken>,
+}
+
+impl Redeemed {
+    /// Puts the registration, the keys, and the stock in a gateway.
+    pub(super) fn apply(self, gateway: &mut Gateway) {
+        gateway.registration = Some(self.secret);
+        gateway.chat = self.tokens;
+        gateway.list = Some(self.keys.list);
+        gateway.keys = self.keys.keys;
+        gateway.batch = self.keys.batch;
+    }
+}
+
+/// The problem of a refused `Redeem`.
+fn redeem_error(error: anyhow::Error) -> anyhow::Error {
+    match code_of(&error) {
+        Some(Code::Unauthorized) => RedeemProblem::Invalid.into(),
+        Some(Code::Conflict) => RedeemProblem::Used.into(),
+        Some(Code::Quota) => RedeemProblem::Full.into(),
+        _ => error,
+    }
+}
+
+/// Reads the keys of a gateway and uses a right on it. It reads and
+/// writes no stored state: the caller saves the result after the
+/// reply. `extra` asks for one more token, for the self group.
+pub(super) fn redeem_right(
+    mailboxes: &mut Mailboxes,
+    state: &State,
+    gateway: GatewayId,
+    right: Token,
+    extra: bool,
+) -> Result<Redeemed> {
+    let pin = state.gateway(gateway)?.connection.pin.clone();
+    let mailbox = mailboxes.get(state, gateway)?;
+    let keys = read_keys(mailbox.request(Operation::TokenKeys {})?, &pin)?;
+    let public = current(&keys.keys).ok_or_else(invalid)?.clone();
+    let secret = token()?;
+    let count = keys.batch as usize + usize::from(extra);
+    let (blinded, states) = blinds(count)?;
+    let reply = mailbox
+        .request(Operation::Redeem {
+            right,
+            secret: secret.clone(),
+            blinded,
+        })
+        .map_err(redeem_error)?;
+    let Reply::Registered { evaluated, proof, key } = reply else {
+        return Err(unexpected());
+    };
+    if public.id != key {
+        return Err(invalid());
+    }
+    let tokens = open(states, &evaluated, &proof, &public.public, key)?;
+    Ok(Redeemed { secret, keys, tokens })
 }
 
 /// Checks the proof of a batch and gives the tokens of `key`.

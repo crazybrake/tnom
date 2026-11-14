@@ -281,7 +281,7 @@ impl Client {
 
     /// Makes the self group and its log, with this device as the one
     /// device and the primary.
-    fn create_self(&mut self) -> Result<()> {
+    pub(super) fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
         let gateway = state.first_gateway()?.id;
         let (log, manage, paid) = self.create_log(gateway)?;

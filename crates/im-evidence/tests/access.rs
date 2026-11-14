@@ -5,7 +5,8 @@ mod common;
 use anyhow::Result;
 use common::devices::{link, once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
-use im_core::client::{Client, Problem};
+use im_core::client::{Client, Problem, RedeemProblem};
+use im_core::vault::Vault;
 use im_server::access::AccessSettings;
 use im_wire::{Operation, Reply};
 use serde_json::Value;
@@ -289,5 +290,150 @@ fn a_linked_device_invites_to_a_group_that_a_token_paid() -> Result<()> {
     let mut phone = fixture.reopen("a2")?;
     let code = phone.create_invite(chat, once())?;
     assert!(!code.is_empty());
+    Ok(())
+}
+
+fn redeem_problem(error: &anyhow::Error) -> Option<RedeemProblem> {
+    error.downcast_ref::<RedeemProblem>().copied()
+}
+
+fn texts(client: &Client, chat: &str) -> Vec<String> {
+    let snapshot = client.snapshot().unwrap();
+    let chat = snapshot.chats.iter().find(|c| c.id == chat).unwrap();
+    let mut texts: Vec<String> =
+        chat.messages.iter().map(|m| m.text.clone()).collect();
+    texts.sort();
+    texts
+}
+
+#[test]
+fn a_voucher_makes_a_profile_that_can_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let alice_chat = alice.snapshot()?.chats[0].id.clone();
+    alice.send(alice_chat.clone(), "hello")?;
+    bob.send(bob_chat.clone(), "hi")?;
+    common::pump(&mut alice, &mut bob)?;
+    assert_eq!(texts(&bob, &bob_chat), ["hello", "hi"]);
+    assert_eq!(texts(&alice, &alice_chat), ["hello", "hi"]);
+    assert!(alice.snapshot()?.gateways[0].registered);
+    assert!(bob.snapshot()?.gateways[0].registered);
+    let all = fixture.shared.seen.lock().unwrap();
+    assert!(all
+        .iter()
+        .any(|request| request.contains("\"op\":\"redeem\"")));
+    assert!(all.iter().all(|request| !request.contains("enrollment")));
+    Ok(())
+}
+
+#[test]
+fn a_used_voucher_leaves_no_registration() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let code = fixture.voucher();
+    drop(fixture.client_from_voucher("a", &code)?);
+    // a new profile: nothing is saved
+    let error = fixture.client_from_voucher("b", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
+    let vault =
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
+    assert!(vault.get::<Value>("client-state-v2")?.is_none());
+    assert!(Client::connection(&vault)?.is_none());
+    drop(vault);
+    // a profile with an enrollment: no registration, no stock
+    let mut enrolled = fixture.client("c")?;
+    let error = enrolled.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
+    let state = enrolled.snapshot()?;
+    assert!(!state.gateways[0].registered);
+    assert_eq!(stock(&enrolled), 0);
+    drop(enrolled);
+    let state = fixture.read_state("c")?;
+    assert!(state["gateways"][0]["registration"].is_null());
+    assert_eq!(state["gateways"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_full_day_shows_try_again_tomorrow() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { daily_registrations: 1, ..Default::default() },
+    );
+    drop(fixture.voucher_client("a")?);
+    let code = fixture.voucher();
+    let error = fixture.client_from_voucher("b", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Full));
+    assert_eq!(
+        error.to_string(),
+        "This server takes no new people today; try again tomorrow"
+    );
+    advance_server_clock(DAY + 10);
+    let client = fixture.client_from_voucher("b2", &code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+#[test]
+fn the_self_group_costs_no_chat_token_of_the_batch() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let client = fixture.voucher_client("a")?;
+    assert!(!client.snapshot()?.devices.is_empty());
+    assert_eq!(stock(&client), 50);
+    assert_eq!(seen(&fixture, "create_log").len(), 1);
+    let redeems = seen(&fixture, "redeem");
+    assert_eq!(redeems[0]["blinded"].as_array().unwrap().len(), 51);
+    Ok(())
+}
+
+#[test]
+fn a_second_redeem_on_one_gateway_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.voucher_client("a")?;
+    let second = fixture.voucher();
+    let error = client.redeem(&second).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Registered));
+    assert_eq!(
+        error.to_string(),
+        "You already have access to this server"
+    );
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    assert_eq!(stock(&client), 50);
+    // the second voucher is not spent
+    let other = fixture.client_from_voucher("b", &second)?;
+    assert!(other.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+#[test]
+fn an_enrolled_profile_gets_a_registration_by_a_voucher() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    assert!(!client.snapshot()?.gateways[0].registered);
+    let id = client.redeem(&fixture.voucher())?;
+    assert_eq!(id, 0);
+    assert!(client.snapshot()?.gateways[0].registered);
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 2);
+    for log in &logs {
+        assert!(log["token"]["key"].is_string());
+        assert!(log.get("enrollment").is_none());
+    }
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_code_is_invalid() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let error = client.redeem("imv1:damaged").unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Invalid));
+    assert!(seen(&fixture, "redeem").is_empty());
     Ok(())
 }

@@ -2,7 +2,8 @@ use anyhow::{anyhow, Result};
 use im_core::{
     client::{
         ChatId, Client, ConnectionInfo, Connector, DeviceProblem,
-        GroupProblem, InviteOptions, JoinProblem, Problem, Snapshot,
+        GroupProblem, InviteOptions, JoinProblem, Problem, RedeemProblem,
+        Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -32,12 +33,21 @@ pub struct LinkInput {
     pub name: String,
 }
 
+/// A voucher code of a gateway. The code holds a right, so it is a
+/// secret.
+#[derive(Clone)]
+pub struct VoucherInput {
+    pub code: Zeroizing<String>,
+}
+
 /// How a new profile gets its service: a server code with the
-/// enrollment secret, or a link code of the first device.
+/// enrollment secret, a link code of the first device, or a voucher
+/// code of a gateway.
 #[derive(Clone)]
 pub enum Start {
     Server(SetupInput),
     Link(LinkInput),
+    Voucher(VoucherInput),
 }
 
 impl From<SetupInput> for Start {
@@ -63,6 +73,11 @@ impl Start {
                 &link.name,
             )
             .map(|(client, _)| client),
+            Self::Voucher(voucher) => Client::initialize_with_voucher(
+                vault,
+                connector(),
+                &voucher.code,
+            ),
         }
     }
 }
@@ -95,6 +110,10 @@ pub enum Command {
     Leave(ChatId),
     VerifyMember(ChatId, MemberId, String),
     Enroll(Token),
+    /// Uses a voucher code on a gateway of this profile.
+    Redeem {
+        code: Zeroizing<String>,
+    },
     SetName(ChatId, Option<String>),
     Alias(ChatId, MemberId, Option<String>),
     Title(ChatId, String),
@@ -376,6 +395,13 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_enrollment(token)?;
             Event::Changed("Enrollment secret updated", client.snapshot()?)
         }
+        Command::Redeem { code } => {
+            client.redeem(&code)?;
+            Event::Changed(
+                "Access to the server added",
+                client.snapshot()?,
+            )
+        }
         Command::LinkDevice(password) => {
             let text =
                 Zeroizing::new(client.link_device(password.as_bytes())?);
@@ -425,6 +451,9 @@ fn action_failure_message(error: &anyhow::Error) -> &'static str {
         return text;
     }
     if let Some(problem) = error.downcast_ref::<JoinProblem>() {
+        return problem.description();
+    }
+    if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
         return problem.description();
     }
     if let Some(problem) = error.downcast_ref::<GroupProblem>() {

@@ -118,6 +118,12 @@ impl Mailboxes {
             .ok_or_else(|| anyhow!("gateway unavailable"))
     }
 
+    /// Drops the mailbox of a gateway that was never saved.
+    pub fn forget(&mut self, id: GatewayId) {
+        self.open.remove(&id);
+        self.refused.remove(&id);
+    }
+
     /// A connect or a request to this gateway failed with a network
     /// error or `Unavailable` since the start of the pass.
     pub fn down(&self, id: GatewayId) -> bool {

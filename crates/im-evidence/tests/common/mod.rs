@@ -7,6 +7,7 @@ use im_core::{
     vault::{random_bytes, Vault},
 };
 use im_server::QueueService;
+use im_wire::voucher::VoucherCode;
 use im_wire::{
     Blob, Fixed, ListedKey, Operation, Outcome, Reply, Request,
     SignedKeyList, Token,
@@ -577,6 +578,33 @@ impl Fixture {
                 serde_json::to_value(&secret).unwrap(),
             );
         })
+    }
+
+    /// A new voucher code of the first service. The code is good for
+    /// one use.
+    pub fn voucher(&self) -> String {
+        let right = self.shared.service.lock().unwrap().add_voucher();
+        VoucherCode {
+            endpoint: self.connection().endpoint,
+            pin: self.shared.pin(),
+            right: right.unwrap(),
+        }
+        .encode()
+    }
+
+    /// A new profile whose first gateway comes from a new voucher.
+    pub fn voucher_client(&self, name: &str) -> Result<Client> {
+        self.client_from_voucher(name, &self.voucher())
+    }
+
+    /// A new profile whose first gateway comes from `code`.
+    pub fn client_from_voucher(
+        &self,
+        name: &str,
+        code: &str,
+    ) -> Result<Client> {
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize_with_voucher(vault, self.connector(), code)
     }
 
     /// The stored client state of a closed profile.

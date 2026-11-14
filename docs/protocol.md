@@ -236,6 +236,14 @@ right (32 bytes), and the first 4 bytes of the SHA-256 of all before. the
 client sends the right in `redeem`. this form is for stage A; a later stage
 can replace it with a new version.
 
+the client redeems a code as follows: it reads and checks `token_keys`,
+makes a random 32-byte secret, and sends `redeem` with `batch` blinded
+elements (`batch` plus one when the gateway is the first one and the
+profile has no self group). it keeps the secret and the tokens only after
+the reply. `unauthorized` is a damaged or unknown code, `conflict` a used
+code, and `quota` a day with no free place; a refused `redeem` leaves the
+right unused only for `quota`. a lost reply wastes the right until stage C.
+
 the server checks a token in this order, all in the transaction of the
 operation:
 

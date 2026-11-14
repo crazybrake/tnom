@@ -399,6 +399,45 @@ in a copied frame; then make the guard read the magic of the code
 correct `README.md`, section "commands", which names `im1:`. check the GUI
 composer (`crates/im-gui/src/model/composer.rs`) in the same change.
 
+## chats with the same name
+
+found by the owner on 2026-11-14 (GUI): a profile can hold two chats with
+the same shown name, and the list shows no difference. a person can write a
+message into the wrong chat. this is a risk for the person, not only a
+comfort problem.
+
+two sources of an equal name: the person gives an existing name to a new
+chat or in a rename; or the name comes from outside, because the owner of a
+group sets its title and can use the name of a chat that the person has
+already, by chance or to deceive.
+
+owner decision 2026-11-14: the shown name of each chat is different from
+the others in one profile. the chat that came into the list of the client
+first keeps the name with no mark. each later chat with an equal name gets
+a mark, for example "Name (2)". the order is the order in which the chats
+came into this profile, not a time that another person states.
+
+proposals, not decided:
+
+- the rule is in the core (`client/names.rs`), so that `im-gui` and `im`
+  show the same names; the real title of a group stays in its Info.
+- two names are equal after a fold of the case, a trim and a merge of white
+  space, and Unicode normalization. letters of different scripts that look
+  the same (Latin "a", Cyrillic "а") are a later step.
+- a warning at the moment when a chat with an equal name comes into the
+  list.
+- a name that the person types and that exists already: refuse it ("a chat
+  with this name exists already"), or give it the mark as for a name from
+  outside. with a refusal, the button "Create" of the GUI is not active for
+  such a name.
+- a sign of the kind of a chat in the list. today each row has a circle
+  with the initials of the name, and its color comes from the chat ID (8
+  colors); a direct chat and a group look the same. proposal: a circle for
+  a direct chat and a square with round corners for a group in `im-gui`; a
+  first character in `im`.
+
+this work needs a spec before a plan.
+
 ## one list of the codes
 
 the owner asked on 2026-11-14 where the codes are described together. no

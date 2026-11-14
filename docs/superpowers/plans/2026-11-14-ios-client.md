@@ -125,6 +125,12 @@ rules prohibit reading generated `.superpowers/` files.
   owner confirmed the comparison code/request on the other device, then
   confirmed that chats appeared on the iPhone after approval.
 
+- session stopped at the owner's request. new keyboard findings were
+  recorded without changes. Face ID opt-in is tested at model level;
+  the optimized build for a confirmed stack-overflow crash was stopped.
+  verification is incomplete and the follow-up code is uncommitted.
+  see the [handover](../../ios-handoff-2026-11-14.md) before resuming.
+
 ## links and references
 
 - [design](../specs/2026-11-14-ios-client-design.md)

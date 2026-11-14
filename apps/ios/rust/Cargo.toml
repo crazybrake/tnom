@@ -23,4 +23,7 @@ default-features = false
 features = ["camera", "video_player"]
 
 [profile.dev]
+# UIKit gives the main thread about 1 MiB of stack. Unoptimized GPUI
+# layout frames overflow it when nested phone sheets are rendered.
+opt-level = 1
 debug = 0

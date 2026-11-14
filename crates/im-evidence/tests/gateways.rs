@@ -3,11 +3,13 @@
 mod common;
 
 use anyhow::Result;
+use common::devices::{link, settle};
 use common::{pump, Fault, Fixture, Service};
 use im_core::client::{
     Client, GatewayView, InviteOptions, Problem, Setup, Snapshot,
 };
 use im_core::group::InviteKind;
+use std::time::Duration;
 
 /// The ID of gateway B in a profile that starts on gateway A.
 const B: u32 = 1;
@@ -219,5 +221,34 @@ fn a_reopened_profile_keeps_each_chat_on_its_gateway() -> Result<()> {
     assert_eq!(texts(&alice.snapshot()?, &alice_b), ["still b"]);
     assert_eq!(fixture.shared.appends.lock().unwrap().len(), on_a);
     assert!(b.shared.appends.lock().unwrap().len() > on_b);
+    Ok(())
+}
+
+/// Until task 8 of stage B, a chat on B stays on its device: a new
+/// linked device gets only the chats of the first gateway.
+#[test]
+fn a_chat_on_another_gateway_does_not_go_to_a_linked_device() -> Result<()>
+{
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "a", true)?;
+    let mut bob = client(&fixture, &b, "b", true)?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    pump(&mut alice, &mut bob)?;
+    let alice_a = alice.snapshot()?.chats[0].id.clone();
+    let (_, alice_b) = chat_on_b(&mut bob, &mut alice)?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let chats = phone.snapshot()?.chats;
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].gateway, "127.0.0.1");
+    assert!(alice.snapshot()?.transfers.is_empty());
+    assert!(!fixture.shared.saw_a_log_of(&b.shared));
+    // Both chats still work on the device that has them.
+    let seen = alice.snapshot()?;
+    assert_eq!(gateway_of(&seen, &alice_a), "127.0.0.1");
+    assert_eq!(gateway_of(&seen, &alice_b), b.name());
     Ok(())
 }

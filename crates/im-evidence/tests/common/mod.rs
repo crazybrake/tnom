@@ -68,6 +68,10 @@ pub struct Shared {
     pub rotations: Arc<Mutex<usize>>,
     /// The requests that reached this service, faults included.
     pub requests: Arc<Mutex<usize>>,
+    /// Each request that the service handled, as JSON.
+    pub seen: Arc<Mutex<Vec<String>>>,
+    /// The ID of each log that this service made, as base64url.
+    pub logs: Arc<Mutex<Vec<String>>>,
 }
 
 impl Shared {
@@ -79,6 +83,8 @@ impl Shared {
             refused: Arc::new(Mutex::new(0)),
             rotations: Arc::new(Mutex::new(0)),
             requests: Arc::new(Mutex::new(0)),
+            seen: Arc::default(),
+            logs: Arc::default(),
         }
     }
 
@@ -88,6 +94,16 @@ impl Shared {
 
     pub fn requests(&self) -> usize {
         *self.requests.lock().unwrap()
+    }
+
+    /// This service got a request that names a log of `other`.
+    pub fn saw_a_log_of(&self, other: &Shared) -> bool {
+        let logs = other.logs.lock().unwrap();
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| logs.iter().any(|log| request.contains(log)))
     }
 }
 
@@ -146,6 +162,11 @@ impl Direct {
     fn call(&self, operation: Operation) -> Result<Reply> {
         let append = matches!(operation, Operation::Append { .. });
         let rotate = matches!(operation, Operation::RotateTokens { .. });
+        self.0
+            .seen
+            .lock()
+            .unwrap()
+            .push(serde_json::to_string(&operation)?);
         let response = self.0.service.lock().unwrap().handle(Request {
             version: im_wire::PROTOCOL_VERSION,
             request_id: 1,
@@ -161,6 +182,9 @@ impl Direct {
             )
         {
             *self.0.refused.lock().unwrap() += 1;
+        }
+        if let Outcome::Ok(Reply::Log { log }) = &response.outcome {
+            self.0.logs.lock().unwrap().push(log.encode());
         }
         match response.outcome {
             Outcome::Ok(reply) => Ok(reply),

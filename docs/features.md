@@ -46,6 +46,11 @@ change. the state is of 2026-11-09.
   (`a_code_with_a_known_pin_uses_that_gateway`). the test harness
   `Fixture::second` gives one more in-process service with its own pin, and
   `Fixture::connector` maps each pin to its service.
+- in this stage a chat on a gateway other than the first does not move to a
+  linked device: `transferable` in `client/transfer.rs` leaves it out of
+  each offer and each root event, so its log tokens never reach the first
+  gateway. task 8 of the plan changes that. tests: `gateways.rs`
+  (`a_chat_on_another_gateway_does_not_go_to_a_linked_device`).
 - the client opens one mailbox for each gateway, at the first request to
   that gateway, and keeps it: `Mailboxes` in
   `im-core/src/client/gateways.rs`. `Client::open`, `Client::initialize`,

@@ -44,7 +44,7 @@ pub(super) fn queue_roots(
     let mut adopts = Vec::new();
     for chat in state.chats.iter() {
         let Some(gid) = chat.group.clone() else { continue };
-        if !transferable(chat)
+        if !transferable(state, chat)
             || chat.leaf.is_some()
             || own.adopts.iter().any(|a| a.gid == gid)
         {

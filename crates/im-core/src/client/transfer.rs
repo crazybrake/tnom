@@ -4,7 +4,7 @@
 
 use super::state::*;
 use super::sync::valid_package;
-use super::Client;
+use super::{gateway::GatewayId, Client};
 use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
@@ -197,8 +197,12 @@ fn accepts(
 
 /// The chats that a new device can join: ready direct chats and
 /// groups. A departing chat is hidden and goes to no device.
-pub(super) fn transferable(chat: &Chat) -> bool {
-    if chat.departing {
+/// A chat that can go to another own device. A chat on a gateway
+/// other than the first stays on its device, so its log tokens never
+/// reach the first gateway; task 8 of stage B lifts this.
+pub(super) fn transferable(state: &State, chat: &Chat) -> bool {
+    let first = state.first_gateway().map(|gateway| gateway.id);
+    if chat.departing || first.ok() != Some(chat.gateway) {
         return false;
     }
     let joinable = match chat.kind {
@@ -290,7 +294,7 @@ pub(super) fn start(state: &mut State, devices: &[MemberId]) {
     let chats: Vec<(Vec<u8>, Option<MemberId>)> = state
         .chats
         .iter()
-        .filter(|chat| transferable(chat))
+        .filter(|chat| transferable(state, chat))
         .filter_map(|chat| Some((chat.group.clone()?, chat.maker.clone())))
         .collect();
     let Some(own) = state.own.as_mut() else { return };
@@ -650,14 +654,16 @@ fn welcomed(
         arrival.offer.log.write = access.write;
         arrival.offer.manage = access.manage;
     }
+    // An offer names no gateway yet: the chat is on the first one.
+    let gateway = state.first_gateway()?.id;
     let mut chat = match arrival.offer.kind {
-        GroupKind::Direct => join_direct(conn, arrival, gid, payload)?,
+        GroupKind::Direct => {
+            join_direct(conn, arrival, gid, payload, gateway)?
+        }
         GroupKind::Group => {
-            join_group_chat(conn, state, arrival, gid, payload)?
+            join_group_chat(conn, state, arrival, gid, payload, gateway)?
         }
     };
-    // An offer names no gateway yet: the chat is on the first one.
-    chat.gateway = state.first_gateway()?.id;
     if maker.is_some() {
         known_caps(&mut chat);
     }
@@ -693,6 +699,7 @@ fn join_direct(
     arrival: Arrival,
     gid: &[u8],
     payload: &[u8],
+    gateway: GatewayId,
 ) -> Result<Chat> {
     let offer = arrival.offer;
     let peer = offer.peer.clone().ok_or_else(invalid)?;
@@ -714,7 +721,7 @@ fn join_direct(
         chat_crypto::forget(conn, &joined)?;
         return Err(invalid());
     }
-    let mut chat = Chat::new(offer.root, Stage::Ready, 0)?;
+    let mut chat = Chat::new(offer.root, Stage::Ready, gateway)?;
     chat.group = Some(joined);
     chat.maker = arrival.maker;
     chat.leaf = Some(arrival.leaf);
@@ -737,6 +744,7 @@ fn join_group_chat(
     arrival: Arrival,
     gid: &[u8],
     payload: &[u8],
+    gateway: GatewayId,
 ) -> Result<Chat> {
     let offer = arrival.offer;
     let active: Vec<Vec<u8>> = state
@@ -746,7 +754,7 @@ fn join_group_chat(
         .filter_map(|chat| chat.group.clone())
         .collect();
     let expected: Token = Fixed(gid.try_into()?);
-    let mut chat = Chat::new(offer.root.clone(), Stage::Ready, 0)?;
+    let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
     chat.maker = arrival.maker.clone();
     chat.leaf = Some(arrival.leaf.clone());
     let joined = super::group::join_from_welcome(
@@ -1206,7 +1214,8 @@ impl Client {
                 if device == own.leaf {
                     continue;
                 }
-                for chat in state.chats.iter().filter(|c| transferable(c))
+                for chat in
+                    state.chats.iter().filter(|c| transferable(&state, c))
                 {
                     forged.push(offer_of(chat, &device)?);
                     let mut payload = WELCOME_MAGIC.to_vec();
@@ -1234,7 +1243,9 @@ impl Client {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let mut forged = Vec::new();
-            for chat in state.chats.iter().filter(|c| transferable(c)) {
+            for chat in
+                state.chats.iter().filter(|c| transferable(&state, c))
+            {
                 forged.push(super::adopt::root_event(conn, chat)?);
             }
             let own = state.own.as_mut().ok_or_else(invalid)?;

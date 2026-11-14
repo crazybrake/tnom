@@ -210,6 +210,10 @@ authenticity in that case.
   shows the problem of each gateway.
 - control: the enrollment secret of a gateway goes only to that gateway; a
   code of another gateway never gets it.
+- limit: in this stage a chat on a gateway other than the first does not
+  move to a linked device, so its log tokens never go through the self
+  group on the first gateway. the chat stays on the device that has it
+  until task 8 of the gateways plan.
 - limit: an untrusted service can refuse delivery. the client cannot
   promise eventual delivery against permanent censorship or expired
   retention.

@@ -3,6 +3,13 @@
 1. project language: English (Simplified Technical English)
 1. markdown docs see docs/rules/markdown.md
 1. coding style see docs/rules/code.md
+1. documentation: each change that adds or changes a feature or a
+   component updates the documentation in the same change: README.md
+   (current status, usage), docs/features.md, and each matching
+   document under docs/ (protocol, storage, threat model, standards).
+   each program parameter (a flag of `im`, `im-gui`, `imd`, or a
+   server setting) has its default and an example in README.md and in
+   the matching document under docs/.
 
 # navigation
 

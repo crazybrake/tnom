@@ -351,13 +351,17 @@ has no camera reader of its own. the system camera (or Photos) reads the
 QR code, and the app takes the text that it reads. the typed code stays
 as the second way.
 
-how the code reaches the app is open. points to check:
+owner decision 2026-11-14: the code reaches the app through a custom URL
+scheme. the app registers it (`CFBundleURLTypes` in `Info.plist`) and
+handles it in the scene delegate. a universal link needs a domain and a
+server file, which the project does not have, so it is not chosen.
+
+points to check in the work:
 
 - the link code has the form `im:` and base64url (`IMLNK002`). the system
-  camera opens a URL, so `im:` can be a custom URL scheme that the app
-  registers (`CFBundleURLTypes` in `Info.plist`) and handles in the scene
-  delegate. a universal link needs a domain and a server file, which the
-  project does not have.
+  camera opens a URL, so check that `im:` followed by the base64url text
+  is a valid URL for the camera, or choose a scheme name and a form that
+  the camera opens. the QR code on the desktop must show that same form.
 - another app can claim a custom scheme. the code alone is not enough to
   link: the comparison words and the approval on the first device stay.
 - the handler must not log the code and must clear it after use. it goes

@@ -1,5 +1,7 @@
 # im
 
+new here? read [about im](ABOUT.md) for a user introduction.
+
 a private messenger in Rust, with end-to-end encryption on MLS. it has a
 native macOS client (`im-gui`), a slash-command terminal client (`im`)
 for macOS and Linux, and a separate log server (`imd`). an iPhone

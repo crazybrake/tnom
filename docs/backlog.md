@@ -74,12 +74,20 @@ message and shows a short quote of it. the reference goes inside the
 encrypted text, so it is a protocol change; it needs a spec for the record
 format, a deleted or unknown target, and both clients.
 
-the owner decided on 2026-11-14: the reply with a quote goes into the GUI
-in stage E of the gateways work (the stage of the GUI and terminal
-screens). the code has no reply record yet, so stage E must first add the
-record format to `im-core`, then the reply action and the quote in the GUI
-message list. the plan of stage E states if the terminal client gets the
-reply in the same stage.
+the owner decided on 2026-11-14: the reply with a quote goes into stage E
+of the gateways work (the stage of the GUI and terminal screens). the code
+has no reply record yet, so stage E first adds the record format to
+`im-core`.
+
+- GUI: the reply action and the quote in the message list.
+- terminal client: it shows the quote as one cut line above the text of the
+  reply (`┃ alice: the start of the text…`), because a reply from a GUI
+  peer has no sense with no quote.
+- terminal client, send: the design that the owner accepted is the
+  selection mode that deletion uses, the key `r`, and one grey line with
+  the quote above the input; Enter sends, Esc removes the quote. it is a
+  separate small task after the display. a jump to the first message is not
+  in the first version.
 
 ## rights for one member
 

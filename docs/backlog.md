@@ -338,7 +338,7 @@ for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
-## iOS camera QR and an animated code
+## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a
 typed code). the desktop Devices window already shows the link code as a
@@ -346,25 +346,22 @@ QR code, so only the phone reader is missing. needs the camera permission
 and the `camera` module of GPUI Mobile, which the app builds but does not
 use today.
 
-owner idea of 2026-11-14: a dynamic, animated code as in Apple device
-setup, so a code cannot be copied while it is shown. this is an idea to
-evaluate, not a decision. points to check:
+owner decision 2026-11-14: a plain static QR code, no animation. the
+phone reads the existing link code (`IMLNK002`) with the camera. the
+typed code stays as the second way.
 
-- what it protects. a changing picture does not stop a camera from
-  filming the screen. it can make a photo of one frame useless and show
-  that the reader is near the screen. the details of the Apple design are
-  not known here; do not copy a guess.
-- what the link code has today: a life of 10 minutes, one use, and the
-  comparison words approved on the first device. see the threat model,
-  section on the link code. a seen code gives a stranger only a request
-  that the approval stops. the gain of an animation may be small.
-- a rotating code needs the first device to make a new secret and a new
-  box each few seconds, or a signed counter on a fixed secret. this
-  changes the protocol (`IMLNK002`) and the threat model.
-- a stream of QR frames can also carry more data than one QR code. the
-  code of 300 bytes does not need it.
-- first step: the plain camera reader of the existing code. decide on the
-  animation after that, with a threat that it removes.
+an animated code as in Apple device setup was considered and not chosen:
+
+- a changing picture does not stop a camera from filming the screen. the
+  gain is small, because the link code already lives 10 minutes, works
+  one time, and needs the approval on the first device after the
+  comparison words. see the threat model, section on the link code.
+- a rotating code changes the protocol: a new secret and box each few
+  seconds, or a signed counter. it needs a named threat first.
+- a stream of QR frames would help only for data larger than one QR
+  code. the link code of 300 bytes does not need it.
+
+reopen the idea only with a concrete threat that the animation removes.
 
 ## iOS swipe to go back
 

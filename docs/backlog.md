@@ -309,6 +309,22 @@ release beyond the devices of the owner.
 - a rotated waiting commit with no `seq` is dropped at `left`, and the new
   write token never reaches the others (as before stage 3a).
 
+## iOS push notifications
+
+owner decision 2026-11-14: the first iOS client has no APNs integration.
+this is an accepted limit of the planned client, not an implemented
+feature. sync runs while the app is active and resumes after the user
+opens and unlocks it. timely message notifications while the app is
+suspended or terminated are not supported in this version.
+
+add APNs in a later stage. that stage needs an Apple developer account
+with push capability, an App ID and signed app with that capability,
+server credentials, device-token registration and updates, and a server
+integration that sends push requests. review metadata exposure before
+choosing how independent gateways reach the push provider. a push must
+not carry message text, sender names, or chat names. background push
+delivery is not guaranteed and must not replace normal message sync.
+
 ## slow tests
 
 done in part on 2026-11-14: `Cargo.toml` gives `argon2`, `blake2`, and
@@ -1521,7 +1537,11 @@ TLS path itself adds nothing.
 - [RFC 9474: RSA blind signatures][rfc9474]
 - [RFC 9497: oblivious pseudorandom functions][rfc9497]
 - [RFC 9578: Privacy Pass issuance protocols][rfc9578]
+- [Apple: notification documentation][apns-docs]
+- [Apple: developer membership][apple-membership]
 
 [rfc9474]: https://www.rfc-editor.org/rfc/rfc9474
 [rfc9497]: https://www.rfc-editor.org/rfc/rfc9497
 [rfc9578]: https://www.rfc-editor.org/rfc/rfc9578
+[apns-docs]: https://developer.apple.com/documentation/usernotifications
+[apple-membership]: https://developer.apple.com/programs/whats-included/

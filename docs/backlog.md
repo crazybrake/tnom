@@ -389,6 +389,13 @@ open chat and can stay as a draft. a link code is safe: `has_link_line`
 reads its magic. the tests of the guard use the text `im1:abc`, which is
 not a real code, so they pass.
 
+the cause: `im1:` was the prefix of the invitation code (magic `IMINV001`)
+from 2026-10-30 to 2026-11-03. the commit b6b7020 changed the code to `im:`
+with `IMINV003` and did not change the guard, its tests, or the texts.
+`im1:` was never a server code. the GUI still shows the placeholder
+`im1:...` in the field of a new chat
+(`crates/im-gui/src/views/new_chat.rs`), and the GUI specs name `im1:`.
+
 to do: a test first, with a real code from `ContactCode::encode`, bare and
 in a copied frame; then make the guard read the magic of the code
 (`IMINV003`, `IMINV004`), as `is_link_code` does for a link code; then

@@ -161,6 +161,10 @@ defect is in the shared Rust code.
 - open: the worker drops the real link error (`UnlockFailure::Other`), so
   the screen always says "use a new link code". the branch
   `feat/ios-client` adds safe error categories in `im-app` and `im-gui`.
+- open (stage E): the first-start form shows one general text, "Unlock or
+  setup failed", for each refused voucher. the typed `RedeemProblem` texts
+  must reach the form together with the startup-error categories of
+  `feat/ios-client`.
 
 ## gateways stage A follow-ups
 

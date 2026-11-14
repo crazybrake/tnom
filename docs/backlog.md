@@ -417,6 +417,11 @@ first keeps the name with no mark. each later chat with an equal name gets
 a mark, for example "Name (2)". the order is the order in which the chats
 came into this profile, not a time that another person states.
 
+owner decision 2026-11-14: a name that the person types and that exists
+already is refused ("a chat with this name exists already"), in a new chat
+and in a rename. the mark is only for a name that comes from outside. the
+button "Create" of the GUI is not active for such a name.
+
 proposals, not decided:
 
 - the rule is in the core (`client/names.rs`), so that `im-gui` and `im`
@@ -426,10 +431,6 @@ proposals, not decided:
   the same (Latin "a", Cyrillic "а") are a later step.
 - a warning at the moment when a chat with an equal name comes into the
   list.
-- a name that the person types and that exists already: refuse it ("a chat
-  with this name exists already"), or give it the mark as for a name from
-  outside. with a refusal, the button "Create" of the GUI is not active for
-  such a name.
 - a sign of the kind of a chat in the list. today each row has a circle
   with the initials of the name, and its color comes from the chat ID (8
   colors); a direct chat and a group look the same. proposal: a circle for

@@ -173,9 +173,7 @@ from the final review of gateways stage A.
 - statistics: count quota refusals by kind and show the share of the
   ceiling.
 - the TLS tests assert any error, not the `ProtocolVersion` alert.
-- stage B: the client checks that a `PublicKey` hashes to the `KeyId`. the
-  key consistency check compares two key IDs per kind and `starts_at`. add
-  a test of the refusal of an identity key.
+- stage B: add a test of the refusal of an identity key.
 - stage C: an invite token becomes a right, because no operation spends
   invite tokens yet.
 - stage C: a `redeem` retry after a lost reply gets `conflict`. the client
@@ -484,6 +482,18 @@ and the three kinds of `im:` (contact, group, link) with the magics
 `docs/protocol.md` with one table (the text, who makes it, what it holds,
 how long it lives, where it is used), and a link to it from `README.md`.
 each new code gets a row in the same change.
+
+## gateways stage B follow-ups
+
+- a way to export the two lists of a split as a proof that a person can
+  show to others.
+- a rule against key changes before the end of a period: a gateway that
+  makes a new list for each person in turn is not found today.
+- the screen of a halted gateway, with the resume action
+  (`Command::ResumeGateway`): stage E.
+- a test that injects a keys record of a peer, to show in one test that a
+  list with a bad signature in a chat changes nothing (the unit test
+  `a_told_list_with_a_bad_signature_is_ignored` covers the check).
 
 ## links and references
 

@@ -7,6 +7,7 @@ use super::{
     enrollment_error,
     gateway::{Gateway, GatewayId, SeenKey},
     hash,
+    keycheck::check_list,
     state::{now, token, State},
     Client, ClientProblem, Problem, RedeemProblem,
 };
@@ -15,7 +16,7 @@ use anyhow::{anyhow, Result};
 use im_token::{blind, finalize_batch, BlindState};
 use im_wire::{
     AccessToken, Blinded, Code, Evaluated, KeyId, Operation, Proof,
-    PublicKey, Reply, SignedKeyList, Token, TokenKind,
+    PublicKey, Reply, Token, TokenKind,
 };
 use rand::rngs::OsRng;
 
@@ -36,6 +37,16 @@ pub(super) enum Pay {
 
 fn invalid() -> anyhow::Error {
     ClientProblem(Problem::Invalid).into()
+}
+
+/// The error of a gateway that a key list halted.
+fn halted() -> anyhow::Error {
+    ClientProblem(Problem::NoAccess).into()
+}
+
+/// Whether the error says that a gateway is halted.
+pub(super) fn halts(error: &anyhow::Error) -> bool {
+    Problem::from_error(error) == Some(Problem::NoAccess)
 }
 
 fn unexpected() -> anyhow::Error {
@@ -126,13 +137,17 @@ impl Client {
     pub(super) fn pay(&mut self, gateway: GatewayId) -> Result<Pay> {
         let state = self.state()?;
         let entry = state.gateway(gateway)?;
-        if entry.registration.is_none() {
+        // A halted gateway takes no token, but its enrollment still pays.
+        let halt = entry.halted.is_some();
+        if entry.registration.is_none()
+            || (halt && entry.enrollment.is_some())
+        {
             return state
                 .enrollment(gateway)
                 .map(|enrollment| Pay::Enrollment(enrollment.clone()));
         }
-        if entry.halted.is_some() {
-            return Err(ClientProblem(Problem::NoAccess).into());
+        if halt {
+            return Err(halted());
         }
         if entry.chat.len() < REFILL_UNDER {
             self.refill(gateway)?;
@@ -219,36 +234,72 @@ impl Client {
         }
     }
 
-    /// Reads the signed key list. The list must be signed by the
-    /// certificate of the pin, and each public key must hash to its
-    /// ID. Tokens of keys that are gone leave the stock; tokens of old
-    /// keys are exchanged for tokens of the current key.
+    /// Reads the signed key list. `check_list` decides: the list must
+    /// be signed by the certificate of the pin, each public key must
+    /// hash to its ID, and the list must agree with the held list and
+    /// with the lists that peers told. A list that does not halts the
+    /// gateway. Tokens of keys that are gone leave the stock; tokens of
+    /// old keys are exchanged for tokens of the current key.
     pub(super) fn refresh_keys(
         &mut self,
         gateway: GatewayId,
     ) -> Result<()> {
-        let pin = self.state()?.gateway(gateway)?.connection.pin.clone();
+        if self.state()?.gateway(gateway)?.halted.is_some() {
+            return Err(halted());
+        }
         let reply = self.ask(gateway, Operation::TokenKeys {})?;
-        let Keys { list, keys, batch } = read_keys(reply, &pin)?;
-        let seen = keys.clone();
-        self.update(gateway, |entry| {
-            entry.chat.retain(|token| {
-                seen.iter().any(|key| {
-                    key.kind == TokenKind::Chat && key.id == token.key
-                })
+        // The halt is saved even when the list is refused.
+        let result = self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let entry = state.gateway_mut(gateway)?;
+            let result = read_keys(reply, entry).map(|batch| {
+                let seen = entry.keys.clone();
+                entry.chat.retain(|token| {
+                    seen.iter().any(|key| {
+                        key.kind == TokenKind::Chat && key.id == token.key
+                    })
+                });
+                entry.batch = batch;
             });
-            entry.list = Some(list);
-            entry.keys = seen;
-            entry.batch = batch;
+            state.save(conn)?;
+            Ok(result)
         })?;
+        result?;
         self.keyed.insert(gateway);
         self.exchange_old(gateway)
+    }
+
+    /// Lifts the halt of a gateway and drops the held and told lists.
+    /// The next key list of the gateway is the new base. A person does
+    /// this when a gateway came back from a backup, so that its counter
+    /// went down.
+    pub fn resume_gateway(&mut self, id: GatewayId) -> Result<()> {
+        self.update(id, |entry| {
+            entry.halted = None;
+            entry.list = None;
+            entry.told = None;
+        })?;
+        // The chats tell the new list, whatever its counter.
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            for chat in &mut state.chats {
+                if chat.gateway == id {
+                    chat.keys_sent = 0;
+                }
+            }
+            state.save(conn)
+        })?;
+        self.keyed.remove(&id);
+        Ok(())
     }
 
     /// Exchanges the tokens of listed keys that are not current.
     fn exchange_old(&mut self, gateway: GatewayId) -> Result<()> {
         let state = self.state()?;
         let entry = state.gateway(gateway)?;
+        if entry.halted.is_some() {
+            return Ok(());
+        }
         let Some(latest) = current(&entry.keys).map(|key| key.id) else {
             return Ok(());
         };
@@ -340,6 +391,9 @@ impl Client {
         if self.dry.contains(&gateway) {
             return Ok(());
         }
+        if self.state()?.gateway(gateway)?.halted.is_some() {
+            return Err(halted());
+        }
         let Some(secret) =
             self.state()?.gateway(gateway)?.registration.clone()
         else {
@@ -395,58 +449,44 @@ impl Client {
         for entry in &state.gateways {
             let ended =
                 current(&entry.keys).is_some_and(|key| now > key.ends_at);
-            if entry.registration.is_none() || !ended {
+            if entry.registration.is_none()
+                || entry.halted.is_some()
+                || !ended
+            {
                 continue;
             }
+            // A halt is the result of a refresh, not an error of a pass.
             if let Err(error) = self.refresh_keys(entry.id) {
-                first.get_or_insert(error);
+                if !halts(&error) {
+                    first.get_or_insert(error);
+                }
             }
         }
         first.map_or(Ok(()), Err)
     }
 }
 
-/// A checked answer to `TokenKeys`.
-struct Keys {
-    list: SignedKeyList,
-    keys: Vec<SeenKey>,
-    batch: u32,
-}
-
-/// Checks the answer to `TokenKeys`: the list must be signed by the
-/// certificate of the pin, and each public key must hash to its ID.
-fn read_keys(reply: Reply, pin: &Token) -> Result<Keys> {
+/// Checks the answer to `TokenKeys` and puts the list in `gateway`
+/// when `check_list` takes it. Gives the batch size. A list that the
+/// check refuses halts `gateway`.
+fn read_keys(reply: Reply, gateway: &mut Gateway) -> Result<u32> {
     let Reply::TokenKeys { list, publics, batch } = reply else {
         return Err(unexpected());
     };
-    if list.verify(pin).is_err()
-        || publics.len() != list.keys.len()
-        || batch == 0
-        || batch > MAX_BATCH
-    {
+    if batch == 0 || batch > MAX_BATCH {
         return Err(invalid());
     }
-    let mut keys = Vec::with_capacity(publics.len());
-    for (listed, public) in list.keys.iter().zip(publics) {
-        if public.id() != listed.id {
-            return Err(invalid());
-        }
-        keys.push(SeenKey {
-            kind: listed.kind,
-            id: listed.id,
-            public,
-            starts_at: listed.starts_at,
-            ends_at: listed.ends_at,
-        });
-    }
-    Ok(Keys { list, keys, batch })
+    check_list(gateway, list, &publics).map_err(|_| halted())?;
+    Ok(batch)
 }
 
 /// What a gateway gave for a voucher. It holds the secret of the
 /// registration, so it has no `Debug`.
 pub(super) struct Redeemed {
     secret: Token,
-    keys: Keys,
+    /// The gateway after `check_list` took the list.
+    checked: Gateway,
+    batch: u32,
     tokens: Vec<AccessToken>,
 }
 
@@ -455,9 +495,10 @@ impl Redeemed {
     pub(super) fn apply(self, gateway: &mut Gateway) {
         gateway.registration = Some(self.secret);
         gateway.chat = self.tokens;
-        gateway.list = Some(self.keys.list);
-        gateway.keys = self.keys.keys;
-        gateway.batch = self.keys.batch;
+        gateway.list = self.checked.list;
+        gateway.told = self.checked.told;
+        gateway.keys = self.checked.keys;
+        gateway.batch = self.batch;
     }
 }
 
@@ -481,12 +522,23 @@ pub(super) fn redeem_right(
     right: Token,
     extra: bool,
 ) -> Result<Redeemed> {
-    let pin = state.gateway(gateway)?.connection.pin.clone();
+    // The check runs on a copy: with no gateway entry yet, or before a
+    // right is spent, a bad list leaves no halt and no state, and the
+    // person sees `Invalid`.
+    let mut checked = state.gateway(gateway)?.clone();
     let mailbox = mailboxes.get(state, gateway)?;
-    let keys = read_keys(mailbox.request(Operation::TokenKeys {})?, &pin)?;
-    let public = current(&keys.keys).ok_or_else(invalid)?.clone();
+    let batch =
+        read_keys(mailbox.request(Operation::TokenKeys {})?, &mut checked)
+            .map_err(|error| {
+                if checked.halted.is_some() {
+                    invalid()
+                } else {
+                    error
+                }
+            })?;
+    let public = current(&checked.keys).ok_or_else(invalid)?.clone();
     let secret = token()?;
-    let count = keys.batch as usize + usize::from(extra);
+    let count = batch as usize + usize::from(extra);
     let (blinded, states) = blinds(count)?;
     let reply = mailbox
         .request(Operation::Redeem {
@@ -502,7 +554,7 @@ pub(super) fn redeem_right(
         return Err(invalid());
     }
     let tokens = open(states, &evaluated, &proof, &public.public, key)?;
-    Ok(Redeemed { secret, keys, tokens })
+    Ok(Redeemed { secret, checked, batch, tokens })
 }
 
 /// Checks the proof of a batch and gives the tokens of `key`.

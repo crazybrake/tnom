@@ -6,6 +6,7 @@ mod gateway;
 mod gateways;
 mod group;
 mod join;
+mod keycheck;
 mod names;
 mod state;
 mod sync;

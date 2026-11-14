@@ -909,6 +909,20 @@ pub(super) fn receive_group(
                 }
                 Ok(())
             }
+            Ok(App::Keys { version: 1, list }) if from != chat.own => {
+                let member = chat
+                    .group_state
+                    .as_ref()
+                    .is_some_and(|group| group.roles.contains_key(&from));
+                let (chat_id, gateway) = (chat.id.clone(), chat.gateway);
+                if let (true, Some(entry)) = (
+                    member,
+                    state.gateways.iter_mut().find(|g| g.id == gateway),
+                ) {
+                    super::keycheck::tell(entry, &chat_id, list);
+                }
+                Ok(())
+            }
             _ => Ok(()),
         },
         Ok(Opened::Commit(info)) => {
@@ -1052,6 +1066,7 @@ fn merged(
         group.roles.keys().any(|member| !old.roles.contains_key(member))
     }) {
         chat.caps_sent = false;
+        chat.keys_sent = 0;
     }
     chat.peer_caps.retain(|member| group.roles.contains_key(member));
     chat.group_state = Some(group.clone());

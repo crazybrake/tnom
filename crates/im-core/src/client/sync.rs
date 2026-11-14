@@ -7,7 +7,10 @@ use crate::{
     mailbox::ServiceError,
 };
 use anyhow::{anyhow, Result};
-use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH, MAX_TEXT};
+use im_wire::{
+    Blob, Code, Fixed, Operation, Reply, SignedKeyList, MAX_FETCH,
+    MAX_TEXT,
+};
 use openmls::prelude::*;
 use openmls_rust_crypto::RustCrypto;
 use tls_codec::Deserialize as TlsDeserialize;
@@ -248,6 +251,64 @@ impl Client {
         })
     }
 
+    /// Queues the held key list for a ready chat that did not get this
+    /// counter yet. The counter and the record change in the same
+    /// transaction.
+    fn queue_keys(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        if wants_keys(&state, state.chat_index(id)?).is_none() {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let Some(list) = wants_keys(&state, index) else {
+                return Ok(());
+            };
+            let counter = list.counter;
+            let keys = App::Keys { version: 1, list };
+            let payload = match seal(conn, &state.chats[index], &keys) {
+                Ok(payload) => payload,
+                Err(error) if error.is::<rusqlite::Error>() => {
+                    return Err(error);
+                }
+                Err(_) => return Ok(()),
+            };
+            state.outbox.push(Outgoing {
+                chat: id.to_owned(),
+                payload,
+                purpose: Purpose::Keys,
+                log: None,
+                record_hash: None,
+                attempted: false,
+            });
+            state.chats[index].keys_sent = counter;
+            state.save(conn)
+        })
+    }
+
+    /// Reads the key list of each gateway for which a peer told a
+    /// newer one, once in a pass. A gateway that the list halts is no
+    /// error of the pass: the halt is the result.
+    fn refresh_told(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let mut first = None;
+        for entry in &state.gateways {
+            if entry.told.is_none()
+                || entry.halted.is_some()
+                || entry.registration.is_none()
+            {
+                continue;
+            }
+            if let Err(error) = self.refresh_keys(entry.id) {
+                if !super::tokens::halts(&error) {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
     /// Sends waiting records and reads each chat log. The first network
     /// error is the result; the other chats still get their turn. A
     /// gateway that is down gets no more requests in this pass.
@@ -299,9 +360,16 @@ impl Client {
             if let Err(error) = self.queue_caps(&id) {
                 first.get_or_insert(error);
             }
+            if let Err(error) = self.queue_keys(&id) {
+                first.get_or_insert(error);
+            }
             if let Err(error) = self.depart(&id) {
                 first.get_or_insert(error);
             }
+        }
+        // A peer told a newer list: the gateway shows its own now.
+        if let Err(error) = self.refresh_told() {
+            first.get_or_insert(error);
         }
         // The welcomes of the adds in this sync.
         if let Err(error) = self.flush_self() {
@@ -619,6 +687,19 @@ impl Client {
 
 use super::join::WELCOME_WAIT;
 
+// The list that a chat should get now: the gateway of the chat is
+// registered, and its list has a counter that the chat did not get.
+fn wants_keys(state: &State, index: usize) -> Option<SignedKeyList> {
+    let chat = &state.chats[index];
+    let gateway = state.gateway(chat.gateway).ok()?;
+    let list = gateway.list.as_ref()?;
+    (may_send(chat)
+        && gateway.registration.is_some()
+        && list.counter > chat.keys_sent
+        && state.outbox.len() < MAX_OUTBOX)
+        .then(|| list.clone())
+}
+
 // Whether a writer can send to a chat now.
 fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
@@ -854,8 +935,19 @@ fn receive(
                 chat.note_caps(&sender, caps_support(version, &caps));
             }
         }
+        Ok(App::Keys { version: 1, list }) if !mine => {
+            let (chat_id, gateway) = (chat.id.clone(), chat.gateway);
+            if let Some(entry) =
+                state.gateways.iter_mut().find(|g| g.id == gateway)
+            {
+                super::keycheck::tell(entry, &chat_id, list);
+            }
+        }
         Ok(
-            App::Access { .. } | App::Left { .. } | App::Receipt { .. },
+            App::Access { .. }
+            | App::Left { .. }
+            | App::Receipt { .. }
+            | App::Keys { .. },
         )
         | Err(_) => {}
     }

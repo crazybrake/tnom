@@ -193,8 +193,12 @@ has its join boxes with `create_join_box` and no payment.
   `expired`, and in a sync when its clock is past `ends_at` of the current
   chat key. it checks the signature against the pin, that `publics` has one
   key for each listed key, and that each public key hashes to its `id`,
-  else the problem is `invalid` and no `issue` follows. it saves the list,
-  the keys, and the batch size. the current key of a kind is the listed key
+  else the gateway is halted with `BadKey` and no `issue` follows. it
+  compares the list with the held list and with the list that a peer told
+  (see "keys record"): a lower counter, or one counter with other keys,
+  halts the gateway with `KeySplit`. else it saves the list, the keys, and
+  the batch size. a halted gateway takes no list until
+  `Client::resume_gateway`. the current key of a kind is the listed key
   with the greatest `starts_at`; the clock of the client never decides if a
   token is valid. a token of a key that is not listed is dropped; a token
   of a listed key that is not current goes in `exchange` requests of at
@@ -790,6 +794,32 @@ expected ones.
 a leaf made before this change lists no `0xF0A4`, so MLS refuses the first
 device add while such a leaf stays. stage 2 lets a client update the
 capabilities of its own leaf, with the same signature key and link.
+
+### keys record
+
+a client with a registration on the gateway of a chat sends one `App`
+record to each ready chat on it (a direct chat, and a group in which it can
+write): `{"kind":"keys","version":1,"list":<signed key list>}`. the list is
+the one that the client holds, in the form of `token_keys`. it sends a list
+once for each counter (`keys_sent` of the chat); a new person in a group
+gets it again, as with caps. an old client skips the record, as it skips
+`caps`. a client skips a record with a version other than 1, from its own
+root, or from a person who is not a member.
+
+a receiver with a registration on the gateway of the chat takes the list
+with these rules; another receiver ignores it:
+
+1. a list whose signature does not verify with the pin: ignored.
+2. the same counter as the held list: the same keys are ignored, other keys
+   are a split.
+3. a lower counter than the held list: ignored.
+4. else the list is kept as `told` (the greatest counter), and the next
+   sync reads the list of the gateway. one counter with other keys than the
+   held `told` is a split. when the gateway shows the list, the told list
+   goes; a counter lower than `told`, or the same counter with other keys,
+   is a split.
+
+a split keeps both lists, the problem, and the chat in the halt record.
 
 ### caps record
 

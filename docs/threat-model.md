@@ -300,12 +300,30 @@ registered people.
 - attack: the operator gives one person a token key of its own, so the
   tokens of that person are the only ones that use this key. the use of a
   token then links to its person.
-- control: the key consistency check of stage B. an invitation and the
-  encrypted chats carry both key IDs of each gateway (chat and invite), and
-  a client compares them per kind and per period (`starts_at`). a client
-  that sees another ID of a kind stops spending tokens and shows a warning.
-- limit: stage A has no check, so the split is not found yet. a person with
-  no peer on the gateway cannot compare.
+- control: the key consistency check of stage B. the gateway signs the list
+  of its token keys with its TLS key, with a counter, and the pin is
+  SHA-256 of the certificate in the list. a client takes a key only from
+  such a list. a client with a registration on a gateway sends its held
+  list in each ready chat on that gateway (`App::Keys`), once for each
+  counter. a receiver with a registration there compares it with its own
+  list: two lists with good signatures, one counter, and other keys prove
+  that the gateway shows different keys to different people. a lower
+  counter than a list that the client held or was told is the same proof.
+  the client then stops spending tokens on that gateway only (`pay` gives
+  `NoAccess`; refill and exchange stop; reads, sends, and other gateways go
+  on), shows `GatewayProblem::KeySplit` with the chat of the peer, and
+  keeps both lists. a list of a peer with a bad signature or another pin is
+  ignored, and a list that the gateway did not sign changes nothing: a peer
+  cannot stop a gateway or change a held list with a lie. a list that the
+  gateway shows with a bad signature, or with a public key that does not
+  hash to its ID, halts it with `BadKey`. a person lifts a halt with
+  `Client::resume_gateway`.
+- limit: a person with no peer on the gateway cannot compare.
+- limit: an operator that makes a new list (a higher counter) for each
+  person in turn keeps two persons on different keys. it shows as key
+  changes with no turnover, and the client does not find it.
+- limit: a gateway that comes back from a backup shows a counter that went
+  down, which looks like a split. the person resumes the gateway.
 
 ### a4: links by one TLS connection
 

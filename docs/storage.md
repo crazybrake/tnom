@@ -91,7 +91,11 @@ application tables, all inside the encrypted database, represent:
   certificate, a shown name (the host of the endpoint), the registration
   secret, the enrollment secret, the stock of chat tokens, the batch size
   (default 50), the token keys seen, and the reason that new chats are
-  stopped, and the last key list that passed the checks. a device that
+  stopped, the last key list that passed the checks (`list`), and the list
+  with the highest counter that a peer told and the gateway did not show
+  yet (`told`). the reason that new chats are stopped (`halted`) holds the
+  problem (`KeySplit` or `BadKey`), the chat of the peer that told the
+  other list, and `lists`: the two lists that do not agree. a device that
   waits for a link has a gateway with no secret. the state of an older
   version has one `connection` and one `enrollment`: the load reads them as
   gateway 0 and the next save writes `gateways`.
@@ -109,6 +113,8 @@ application tables, all inside the encrypted database, represent:
   lost request saves nothing. `Client::redeem` on a running profile saves
   the registration, the keys, and the stock of the gateway in one
   transaction after the reply, and adds the gateway at that time.
+- `keys_sent` of a chat: the counter of the key list that this client told
+  the chat last (default 0).
 - chats: a local chat ID, the MLS group ID, the own signature key of this
   chat, the peer and creator keys, the log ID with its read and write
   tokens, the manage token of a creator, the cursor, the numbers of own

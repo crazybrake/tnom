@@ -2,8 +2,8 @@ use anyhow::{anyhow, Result};
 use im_core::{
     client::{
         ChatId, Client, ConnectionInfo, Connector, DeviceProblem,
-        GroupProblem, InviteOptions, JoinProblem, Problem, RedeemProblem,
-        Snapshot,
+        GatewayId, GroupProblem, InviteOptions, JoinProblem, Problem,
+        RedeemProblem, Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -113,6 +113,10 @@ pub enum Command {
     /// Uses a voucher code on a gateway of this profile.
     Redeem {
         code: Zeroizing<String>,
+    },
+    /// Lifts the halt of a gateway after a key split or a bad key.
+    ResumeGateway {
+        id: GatewayId,
     },
     SetName(ChatId, Option<String>),
     Alias(ChatId, MemberId, Option<String>),
@@ -401,6 +405,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
                 "Access to the server added",
                 client.snapshot()?,
             )
+        }
+        Command::ResumeGateway { id } => {
+            client.resume_gateway(id)?;
+            Event::Changed("Server resumed", client.snapshot()?)
         }
         Command::LinkDevice(password) => {
             let text =

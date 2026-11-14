@@ -5,7 +5,7 @@ mod common;
 use anyhow::Result;
 use common::devices::{link, once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
-use im_core::client::{Client, Problem, RedeemProblem};
+use im_core::client::{Client, GatewayProblem, Problem, RedeemProblem};
 use im_core::vault::Vault;
 use im_server::access::AccessSettings;
 use im_wire::{Operation, Reply};
@@ -222,7 +222,11 @@ fn refused_with_no_issue(
     fixture.register("a")?;
     let mut client = fixture.reopen_tampered("a", change)?;
     let error = client.create_contact().unwrap_err();
-    assert_eq!(Problem::from_error(&error), Some(Problem::Invalid));
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
+    assert_eq!(
+        client.snapshot()?.gateways[0].halted,
+        Some(GatewayProblem::BadKey)
+    );
     assert!(seen(fixture, "issue").is_empty());
     assert!(seen(fixture, "create_log").is_empty());
     assert_eq!(stock(&client), 0);
@@ -435,5 +439,166 @@ fn a_damaged_code_is_invalid() -> Result<()> {
     let error = client.redeem("imv1:damaged").unwrap_err();
     assert_eq!(redeem_problem(&error), Some(RedeemProblem::Invalid));
     assert!(seen(&fixture, "redeem").is_empty());
+    Ok(())
+}
+
+/// The key list of the service with another invite key, signed by the
+/// service: what a gateway shows to one person and not to another.
+fn other_invite_key(
+    fixture: &Fixture,
+) -> impl Fn(&mut Reply) + Send + Sync + 'static {
+    let shared = fixture.shared.clone();
+    let other =
+        im_token::IssuerKey::generate(&mut rand::rngs::OsRng).public();
+    move |reply| {
+        let Reply::TokenKeys { list, publics, .. } = reply else {
+            return;
+        };
+        let at = list
+            .keys
+            .iter()
+            .position(|key| key.kind == im_wire::TokenKind::Invite)
+            .unwrap();
+        let mut keys = list.keys.clone();
+        keys[at].id = other.id();
+        publics[at] = other.clone();
+        *list = shared.sign_key_list(list.counter, keys);
+    }
+}
+
+/// The code of a new voucher of gateway `b`.
+fn voucher_of(b: &common::Service) -> String {
+    let right = b.shared.service.lock().unwrap().add_voucher().unwrap();
+    im_wire::voucher::VoucherCode {
+        endpoint: b.connection.endpoint.clone(),
+        pin: b.connection.pin.clone(),
+        right,
+    }
+    .encode()
+}
+
+/// Alice and bob with a chat; bob's first gateway shows other keys.
+fn split_pair(
+    fixture: &Fixture,
+    b: &common::Service,
+) -> Result<(Client, Client, String, String)> {
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture
+        .voucher_client_replacing("b", other_invite_key(fixture))?;
+    assert_eq!(bob.redeem(&voucher_of(b))?, 1);
+    let code = alice.create_contact()?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let alice_chat = alice.snapshot()?.chats[0].id.clone();
+    alice.send(alice_chat.clone(), "look")?;
+    common::pump(&mut alice, &mut bob)?;
+    Ok((alice, bob, alice_chat, bob_chat))
+}
+
+#[test]
+fn peers_tell_their_list_in_the_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    drop((alice, bob));
+    for name in ["a", "b"] {
+        let state = fixture.read_state(name)?;
+        let gateway = &state["gateways"][0];
+        let counter = gateway["list"]["counter"].as_u64().unwrap();
+        assert!(counter > 0);
+        assert!(gateway["halted"].is_null());
+        let chats = state["chats"].as_array().unwrap();
+        let sent: Vec<u64> = chats
+            .iter()
+            .filter_map(|chat| chat["keys_sent"].as_u64())
+            .collect();
+        assert_eq!(sent.len(), chats.len());
+        assert!(sent.contains(&counter));
+        assert!(sent.iter().all(|sent| *sent == counter || *sent == 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_key_halts_only_its_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let (mut alice, mut bob, alice_chat, bob_chat) =
+        split_pair(&fixture, &b)?;
+    let view = bob.snapshot()?;
+    assert_eq!(view.gateways[0].halted, Some(GatewayProblem::KeySplit));
+    assert_eq!(view.gateways[0].halted_chat, Some(bob_chat.clone()));
+    assert_eq!(view.gateways[1].halted, None);
+    let error = bob.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
+    // reads and sends go on
+    bob.send(bob_chat.clone(), "still here")?;
+    common::pump(&mut alice, &mut bob)?;
+    assert_eq!(texts(&alice, &alice_chat), ["look", "still here"]);
+    // another gateway works
+    assert!(!bob.create_contact_on(1)?.is_empty());
+    // bob told his list too, so alice finds the split as well
+    assert_eq!(
+        alice.snapshot()?.gateways[0].halted,
+        Some(GatewayProblem::KeySplit)
+    );
+    drop((alice, bob));
+    let state = fixture.read_state("b")?;
+    assert_eq!(
+        state["gateways"][0]["halted"]["lists"].as_array().unwrap().len(),
+        2
+    );
+    assert!(state["gateways"][1]["halted"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a_person_can_resume_a_halted_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let (_alice, mut bob, _, _) = split_pair(&fixture, &b)?;
+    assert!(bob.create_contact().is_err());
+    bob.resume_gateway(0)?;
+    assert_eq!(bob.snapshot()?.gateways[0].halted, None);
+    assert!(!bob.create_contact()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_turnover_makes_a_new_keys_record() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    drop((alice, bob));
+    let before = fixture.read_state("a")?["gateways"][0]["list"]
+        ["counter"]
+        .as_u64()
+        .unwrap();
+    let mut alice = fixture.reopen("a")?;
+    let mut bob = fixture.reopen("b")?;
+    advance_server_clock(30 * DAY + 10);
+    Client::advance_clock(30 * DAY + 10);
+    common::pump(&mut alice, &mut bob)?;
+    drop((alice, bob));
+    for name in ["a", "b"] {
+        let state = fixture.read_state(name)?;
+        let gateway = &state["gateways"][0];
+        let counter = gateway["list"]["counter"].as_u64().unwrap();
+        assert!(counter > before);
+        assert!(gateway["halted"].is_null());
+        assert!(gateway["told"].is_null());
+        let chats = state["chats"].as_array().unwrap();
+        assert!(chats.iter().any(|chat| chat["keys_sent"] == counter));
+    }
+    let a = fixture.read_state("a")?["gateways"][0]["list"].clone();
+    let b = fixture.read_state("b")?["gateways"][0]["list"].clone();
+    assert_eq!(a["counter"], b["counter"]);
+    assert_eq!(a["keys"], b["keys"]);
     Ok(())
 }

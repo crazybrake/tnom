@@ -14,7 +14,7 @@ use crate::{
     vault::{random_bytes, record_get, record_put},
 };
 use anyhow::{anyhow, Result};
-use im_wire::{Blob, Fixed, LogId, Token};
+use im_wire::{Blob, Fixed, LogId, SignedKeyList, Token};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -571,6 +571,10 @@ pub(super) struct Chat {
     /// This client told the chat that it supports devices.
     #[serde(default)]
     pub caps_sent: bool,
+    /// The counter of the key list that this client told the chat
+    /// last. Zero: none.
+    #[serde(default)]
+    pub keys_sent: u64,
     /// Persons (roots) that said that their client supports devices.
     #[serde(default)]
     pub peer_caps: BTreeSet<MemberId>,
@@ -608,6 +612,8 @@ pub(super) enum Purpose {
     Delete,
     /// A caps record.
     Caps,
+    /// A key list record.
+    Keys,
     /// Removes one record on the server; it appends nothing.
     Erase {
         seq: u64,
@@ -674,6 +680,12 @@ pub(super) enum App {
     Caps {
         version: u16,
         caps: Vec<String>,
+    },
+    /// The signed key list that the sender holds for the gateway of
+    /// the chat. The receiver compares it with its own list.
+    Keys {
+        version: u16,
+        list: SignedKeyList,
     },
 }
 
@@ -887,6 +899,7 @@ impl Chat {
             aliases: Vec::new(),
             pending_join: None,
             caps_sent: false,
+            keys_sent: 0,
             peer_caps: BTreeSet::new(),
             device_counts: Vec::new(),
             maker: None,

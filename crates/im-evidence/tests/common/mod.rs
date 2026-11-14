@@ -379,6 +379,23 @@ impl Mailbox for Tampering {
     }
 }
 
+/// A server whose reply to `TokenKeys` is changed by a closure.
+pub struct Replacing {
+    inner: Box<dyn Mailbox>,
+    change: Arc<dyn Fn(&mut Reply) + Send + Sync>,
+}
+
+impl Mailbox for Replacing {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let keys = matches!(operation, Operation::TokenKeys {});
+        let mut reply = self.inner.request(operation)?;
+        if keys {
+            (self.change)(&mut reply);
+        }
+        Ok(reply)
+    }
+}
+
 pub struct Fixture {
     pub root: TempDir,
     pub shared: Shared,
@@ -605,6 +622,36 @@ impl Fixture {
     ) -> Result<Client> {
         let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
         Client::initialize_with_voucher(vault, self.connector(), code)
+    }
+
+    /// A new profile from a new voucher, whose first service shows it
+    /// the key lists that `change` makes.
+    pub fn voucher_client_replacing(
+        &self,
+        name: &str,
+        change: impl Fn(&mut Reply) + Send + Sync + 'static,
+    ) -> Result<Client> {
+        let change: Arc<dyn Fn(&mut Reply) + Send + Sync> =
+            Arc::new(change);
+        let mut inner = self.connector();
+        let pin = self.shared.pin();
+        let connector = move |connection: &ConnectionInfo| {
+            let mailbox = inner.connect(connection)?;
+            Ok(if connection.pin == pin {
+                Box::new(Replacing {
+                    inner: mailbox,
+                    change: change.clone(),
+                }) as Box<dyn Mailbox>
+            } else {
+                mailbox
+            })
+        };
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize_with_voucher(
+            vault,
+            Box::new(connector),
+            &self.voucher(),
+        )
     }
 
     /// The stored client state of a closed profile.

@@ -41,6 +41,10 @@ pub(super) struct Gateway {
     /// The last key list that passed the checks.
     #[serde(default)]
     pub list: Option<SignedKeyList>,
+    /// The list with the highest counter that a peer told and this
+    /// gateway did not show yet.
+    #[serde(default)]
+    pub told: Option<SignedKeyList>,
     #[serde(default)]
     pub halted: Option<Halt>,
 }
@@ -84,6 +88,10 @@ pub(super) struct Halt {
     /// The ID of the chat whose record showed the other key. None
     /// when the gateway itself showed it.
     pub chat: Option<String>,
+    /// The two lists that do not agree: the proof of a split. A bad
+    /// key has none.
+    #[serde(default)]
+    pub lists: Vec<SignedKeyList>,
 }
 
 impl Gateway {
@@ -99,6 +107,7 @@ impl Gateway {
             batch: default_batch(),
             keys: Vec::new(),
             list: None,
+            told: None,
             halted: None,
         }
     }

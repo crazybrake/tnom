@@ -196,6 +196,32 @@ change. the state is of 2026-11-09.
   `tokens.rs`. the test module has `Fault::LoseCreateLogReply`,
   `Fixture::register`, and `Fixture::reopen_tampered`.
 
+## key consistency (client)
+
+- `client/keycheck.rs`: `check_list` for a list from the gateway and
+  `check_told` for a list from a peer. one function holds each check of a
+  list: signature with the pin, one public key for each listed key that
+  hashes to its ID (`BadKey`), the held list and `told` (`KeySplit`).
+  `read_keys` in `client/tokens.rs` only reads the reply and the batch
+  size. a bad list in a voucher path leaves no halt: `redeem_right` checks
+  a copy of the gateway and gives `Problem::Invalid`.
+- `Gateway.told`, `Halt.lists` (`client/gateway.rs`), `Chat.keys_sent` and
+  `App::Keys` (`client/state.rs`). the record is queued in `queue_keys` and
+  read in `receive` (`client/sync.rs`) and `receive_group`
+  (`client/group.rs`). `refresh_told` reads the list of a gateway with a
+  `told` list once in a sync.
+- a halted gateway: `pay` gives `NoAccess` (an enrollment still pays),
+  `refill`, `exchange_old`, and `refresh_keys` stop.
+  `Client::resume_gateway` and `Command::ResumeGateway` lift it.
+- tests: unit tests in `keycheck.rs`; `tests/access.rs`
+  (`peers_tell_their_list_in_the_chat`,
+  `a_split_key_halts_only_its_gateway`,
+  `a_person_can_resume_a_halted_gateway`,
+  `a_turnover_makes_a_new_keys_record`,
+  `a_key_that_does_not_hash_to_its_id_is_refused`,
+  `a_list_with_a_bad_signature_is_refused`). support:
+  `Fixture::voucher_client_replacing`.
+
 ## redeem a voucher (client)
 
 - `Client::redeem(code)` (`client.rs`) uses an `imv1:` code
@@ -203,13 +229,13 @@ change. the state is of 2026-11-09.
   code, or adds the gateway. it refuses a gateway with a registration
   (`RedeemProblem::Registered`) before any request. the work is
   `redeem_right` in `client/tokens.rs`: it reads the key list with the same
-  checks as `refresh_keys` (`read_keys`), makes a random 32-byte secret,
-  blinds `batch` elements (one more for the self group when the gateway is
-  the first one and `own` is none), sends `Redeem`, and checks the proof.
-  the registration, the keys, and the stock are saved in one transaction
-  after the reply; nothing is saved before it. the extra token pays the
-  self group (`create_self`, `client/devices.rs`); a failure of that step
-  does not fail the redeem.
+  checks as `refresh_keys` (`read_keys`, `check_list`), makes a random
+  32-byte secret, blinds `batch` elements (one more for the self group when
+  the gateway is the first one and `own` is none), sends `Redeem`, and
+  checks the proof. the registration, the keys, and the stock are saved in
+  one transaction after the reply; nothing is saved before it. the extra
+  token pays the self group (`create_self`, `client/devices.rs`); a failure
+  of that step does not fail the redeem.
 - `Client::initialize_with_voucher(vault, connector, code)` makes a new
   profile from a voucher. it keeps the state in memory and saves it after
   the reply, so a refused code leaves no state in the vault (this closes

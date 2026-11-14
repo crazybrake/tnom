@@ -23,29 +23,46 @@ and the owner's desktop client were left alone.
 
 ## commits and uncommitted work
 
-last committed HEAD is `3f133a7`, the shared GPUI iOS host. earlier stages:
+all source work is committed on `feat/ios-client`; the tree was clean at
+the end of 2026-11-14. no branch merge or publication occurred. commits:
 
+| commit | area | state |
+| --- | --- | --- |
+| `4ba3c0c` | link recovery, safe failure reasons | installed, verified |
+| `1753634` | Face ID opt-in, unlock model | model tests only |
+| `cbfaeec` | `opt-level = 1` for the iOS dev profile | not built |
+| `1388a05` | findings and this handover | documents |
+
+earlier stages:
+
+- `3f133a7`: the shared GPUI iOS host.
 - `bce428e`: ordered shared-session lock.
 - `c02b9d4`: approved iOS design and implementation plan.
 - `e9b4cd7`: disposable input probe.
 - `cd8322e`: deferred APNs.
 - `174ae78`: reserved worktree parent.
 
-the following work is intentionally still uncommitted; do not discard it:
+committed does not mean verified: the Face ID and stack commits carry the
+checks listed in their messages and in the section "verification state".
 
-| area | files | state |
-| --- | --- | --- |
-| link recovery | `im-core/src/client.rs` | installed, verified |
-| safe failure reasons | `im-app/src/{worker,state}.rs` | installed |
-| link tests | `im-evidence/tests/devices.rs` | targeted pass |
-| unlock / Face ID | `im-gui/src/model/unlock.rs` | mixed state |
-| opt-in UI | `im-gui/src/views/onboarding.rs` | not installed |
-| stack mitigation | `apps/ios/rust/Cargo.toml` | build interrupted |
-| docs | README, features, storage, iOS, plan, backlog | current handover |
+## state in short
 
-crate paths in this table are under `crates/`. the unlock model includes
-both installed link-error changes and the newer biometric opt-in. inspect
-the diff before dividing commits. no branch merge or publication occurred.
+a shallow analysis on 2026-11-14, from this document and the sources:
+
+- works on the physical iPhone: Welcome, unlock, manual device link with
+  comparison words, approval on the primary, chats arriving, recovery of a
+  failed first link.
+- built but not run on the phone: the Face ID opt-in and the optimized dev
+  profile against the stack overflow.
+- known defects, not fixed: the More participant sheet crash (mitigation
+  unproven), the key icon on ordinary text fields, a possible redraw on
+  each key press, and the input behavior in the owner question about the
+  native kit.
+- open decisions: native kit or GPUI; see the owner question below.
+- wishes: swipe gestures for back navigation; see the backlog.
+- deferred by decision: APNs and camera QR linking.
+- unchecked: the full workspace run after these commits, and the
+  intermittent `ProfileBusy` failure.
 
 ## installed phone state
 
@@ -65,7 +82,8 @@ messages. the owner confirmed all of these on the physical phone:
 
 do not delete this working linked profile. updates must keep its bundle
 identifier and signing team. the latest Face ID checkbox and stack
-mitigation have not been installed or verified on the phone.
+mitigation are committed but have not been installed or verified on the
+phone.
 
 ## architecture and important fixes
 
@@ -150,8 +168,8 @@ the report shows SIGSEGV in the main-thread stack guard below a 1008 KiB
 stack, during `InfoPanel::member_sheet` and nested GPUI layout. there is
 one touch dispatch and one draw, not a repeated reentrant draw loop.
 
-the pending mitigation adds `opt-level = 1` to the standalone iOS
-`[profile.dev]`; it keeps `debug = 0`. the optimized build was stopped
+the mitigation (commit `cbfaeec`) adds `opt-level = 1` to the standalone
+iOS `[profile.dev]`; it keeps `debug = 0`. the optimized build was stopped
 while compiling dependencies. this is a hypothesis supported by stack
 evidence, not a verified fix. finish the build and repeat this exact
 interaction on the phone before claiming resolution.
@@ -159,10 +177,10 @@ interaction on the phone before claiming resolution.
 ### Face ID for an existing profile
 
 the first-start biometric offer was skipped after recovery of a profile.
-new source adds "Enable Face ID / Touch ID" on the phone password screen
-when biometrics are disabled. a successful password unlock leads to the
-existing explicit consent screen, then Keychain storage and settings. the
-next unlock reads the Keychain and invokes native biometrics.
+commit `1753634` adds "Enable Face ID / Touch ID" on the phone password
+screen when biometrics are disabled. a successful password unlock leads to
+the existing explicit consent screen, then Keychain storage and settings.
+the next unlock reads the Keychain and invokes native biometrics.
 
 two model tests passed: enrollment after successful password unlock and no
 save after a rejected password. native enrollment and repeat Face ID unlock
@@ -243,9 +261,10 @@ the temporary gui-demo peer has been stopped.
   retention observation is recorded above. stack mitigation still needs
   runtime evidence.
 
-use targeted checks while resuming. finish relevant verification before
-committing the uncommitted code. avoid rerunning already-passed expensive
-checks unless source changes or an unresolved failure justify them.
+use targeted checks while resuming. finish the verification of the Face ID
+and stack commits before any merge. avoid rerunning already-passed
+expensive checks unless source changes or an unresolved failure justify
+them.
 
 ## evidence and communication
 

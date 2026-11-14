@@ -338,6 +338,20 @@ for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
+## iOS swipe to go back
+
+owner wish of 2026-11-14: add swipe gestures that return from a chat and
+from settings or info to the chat list. today the user must find the
+back button each time. points to check:
+
+- the edge swipe from the left, as in native iOS navigation, and its
+  conflict with horizontal scrolling and message long press.
+- the same gesture for each pushed screen: chat, participant sheet,
+  settings, and info.
+- the gesture needs a touch event path in GPUI Mobile. find where the
+  phone navigation state lives first (`views/shell.rs`, `mobile.rs`).
+- a test of the navigation state, and a check on the phone.
+
 ## iOS push notifications
 
 owner decision 2026-11-14: the first iOS client has no APNs integration.

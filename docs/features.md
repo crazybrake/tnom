@@ -602,6 +602,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   `im-gui/build.rs`. `tnom --version` shows `IM_COMMIT` (`im-cli`).
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
+- iOS input experiment: `tools/ios-input-spike/`. uses the same
+  `Textarea` component as the macOS composer. no profile, network,
+  persistence, or APNs. its README records build and manual checks.
+  this is a throwaway probe, not an implemented iOS client.
 
 ## tokens and paid logs (client)
 

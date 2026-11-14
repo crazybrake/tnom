@@ -16,6 +16,10 @@ independent trusted channel before marking a peer verified.
 
 ## current status
 
+an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
+GPUI text entry on a phone. it is a throwaway experiment, not an iOS
+messenger. the iOS UI choice is still open; APNs is deferred.
+
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
 trust. all five stages, A to E, are in `master`. stage E adds the

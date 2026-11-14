@@ -1,0 +1,44 @@
+name: ImInputSpike
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  ImInputSpike:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.input-spike
+        PRODUCT_NAME: ImInputSpike
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: im input probe
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CLANG_ENABLE_OBJC_ARC: YES
+        ENABLE_DEBUG_DYLIB: NO
+        CODE_SIGNING_ALLOWED: NO
+        ARCHS: arm64
+        OTHER_LDFLAGS:
+          - "-force_load"
+          - "$(INPUT_STATIC_LIB)"
+          - "-lc++"
+          - "-framework UIKit"
+          - "-framework Foundation"
+          - "-framework CoreFoundation"
+          - "-framework CoreGraphics"
+          - "-framework CoreText"
+          - "-framework Metal"
+          - "-framework QuartzCore"
+          - "-framework Security"
+          - "-framework SystemConfiguration"
+          - "-framework ImageIO"
+          - "-framework CoreVideo"
+          - "-framework CoreImage"
+          - "-framework UniformTypeIdentifiers"
+          - "-framework AVFoundation"
+          - "-framework CoreMedia"
+          - "-framework AudioToolbox"
+          - "-ObjC"

@@ -1,0 +1,719 @@
+# gateways stage B: client access implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task.
+> Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** the client redeems a voucher, keeps a token stock on each
+gateway, pays for new logs with tokens, checks the token keys of each
+gateway against its peers, and keeps a profile with several gateways,
+each chat on one of them.
+
+**Architecture:** the profile state (`client/state.rs`) replaces the
+one `connection` and `enrollment` with a list of gateways. a new
+router (`client/gateways.rs`) opens one mailbox for each gateway on
+demand through a `Connector` that the caller gives. new modules
+`client/tokens.rs` (stock, issue, pay, exchange, redeem) and
+`client/keycheck.rs` (key consistency) hold the access logic. the
+enrollment path stays as a fallback until stage E.
+
+**Tech Stack:** Rust, `im-token` (VOPRF, RFC 9497), `im-wire`, openmls,
+SQLCipher vault, serde.
+
+**Spec:** `docs/superpowers/specs/2026-11-13-gateways-access-design.md`
+(parent `2026-11-13-gateways-design.md`); server side done in
+`docs/superpowers/plans/2026-11-13-gateways-a-server-access.md`.
+
+**Owner decision 2026-11-14:** the full form of several gateways in
+this stage: one connection for each gateway, chats on any gateway, a
+contact code or a voucher of another gateway is accepted.
+
+## global constraints
+
+- the server operations of stage A are fixed: `TokenKeys`, `Redeem`,
+  `Issue`, `Exchange`, `DeleteLog`, and `token: Option<AccessToken>` in
+  `CreateLog` and `CreateJoinBox`. this stage changes the server in
+  two places only: `VoucherCode` moves to `im-wire` (task 1), and
+  `Reply::TokenKeys` gets the batch size (task 4).
+- the batch size is a setting of the gateway (default 50, the most
+  500). the client takes it from `Reply::TokenKeys`, never from a
+  constant. refill when the chat stock of a gateway falls under 10. an
+  invite token stock is not filled in this stage (stage C spends
+  them).
+- one registration for each profile on each gateway; the
+  registration secret is a random 32-byte `Token`.
+- a token is never on two devices: a linked device gets the
+  registration secret, never tokens, and issues its own stock.
+- a token stays in the stock until the server answers. success,
+  `Conflict`, `Expired`, and `Unauthorized` remove it; a network error
+  or `Unavailable` keeps it. the server is the guard of one use.
+- the current key of a kind is the listed key of that kind with the
+  greatest `starts_at`. the client clock never decides if a token is
+  valid.
+- the self group and the saved messages are on the first gateway of
+  the profile (the lowest `GatewayId`).
+- the chat list shows no gateway mark; `ChatView.gateway` (the shown
+  name) is for the Info of a chat; the connection state is per gateway.
+- a key ID is the full SHA-256 of the public key (`KeyId`); the client
+  refuses a key whose public key does not hash to its ID.
+- the enrollment path stays: a gateway with a registration pays with
+  tokens; a gateway with an enrollment secret and no registration pays
+  with the enrollment. `ims1:` stays until stage E.
+- helper logs (the reply log of a join, the reply log of a link) cost
+  one chat token in this stage and get no refund; stage C makes them a
+  free kind.
+- the GUI and terminal screens of access are stage E. this stage gives
+  the core API, the `Snapshot` fields, and the worker plumbing; the
+  first-start form of `im` takes an `imv1:` code next to `ims1:`.
+- documents (AGENTS.md, rule 4): each task updates, in its own
+  commit, `docs/features.md` and each matching document
+  (`docs/protocol.md` for a wire or record form, `docs/storage.md` for
+  a stored form, `docs/threat-model.md` for a control or a limit). each
+  program parameter has its default and an example in `README.md` and
+  the matching document. task 9 does the status and the last sweep.
+- lines at most 75 characters, Simplified Technical English; each task
+  ends with the tests of the crates it touches; the last task runs the
+  full workspace under `caffeinate -i`.
+
+## review focus
+
+- a token that a lost reply may have spent: the retry sends the same
+  token, gets `Conflict`, drops it, and pays with the next one; one
+  chat is made on this device. task 4 test
+  `a_lost_create_reply_does_not_spend_twice`.
+- a gateway that refuses each batch with `Quota`: the new chat fails
+  with `Problem::ChatLimit` and the profile changes nothing. task 4
+  test `an_empty_budget_stops_new_chats_with_a_clear_problem`.
+- a voucher used twice (by another person first): `RedeemProblem::Used`,
+  and no registration is saved. task 5 test
+  `a_used_voucher_leaves_no_registration`.
+- a token key that a peer reports with another ID for the same kind
+  and `starts_at`: the client stops spending tokens of that gateway and
+  shows `GatewayProblem::KeySplit`; other gateways keep working; the
+  person can resume the gateway (a peer can lie). task 6 tests
+  `a_split_key_halts_only_its_gateway` and
+  `a_person_can_resume_a_halted_gateway`.
+- one gateway down: chats on the other gateways sync and send; one
+  sync pass tries a dead gateway once, not once for each chat. task 3
+  test `one_gateway_down_leaves_the_others_working`.
+
+---
+
+### Task 1: gateways in the profile state
+
+**Files:**
+- Create: `crates/im-core/src/client/gateway.rs`
+- Modify: `crates/im-core/src/client/state.rs` (`State`, `Chat`,
+  `State::load`), `crates/im-core/src/client.rs` and `client/*.rs`
+  (uses of `state.connection` and `state.enrollment()`),
+  `crates/im-wire/src/lib.rs` (new `voucher` module),
+  `crates/im-server/src/voucher.rs` (re-export only),
+  `docs/storage.md`, `docs/features.md`
+- Test: unit tests in `gateway.rs`
+
+**Interfaces:**
+- Produces in `gateway.rs`:
+  - `pub type GatewayId = u32;`
+  - `pub(super) struct Gateway { id: GatewayId, connection:
+    ConnectionInfo, name: String, registration: Option<Token>,
+    enrollment: Option<Token>, chat: Vec<AccessToken>, batch: u32,
+    keys: Vec<SeenKey>, halted: Option<Halt> }` (serde,
+    `deny_unknown_fields`, a serde default for each field after
+    `name`; `chat` is the chat token stock; `batch` defaults to 50).
+  - `pub(super) struct SeenKey { kind: TokenKind, id: KeyId,
+    public: Option<PublicKey>, starts_at: u64, ends_at: u64 }`
+    (`None` for a key that only a peer told, task 6).
+  - `pub enum GatewayProblem { KeySplit, BadKey }` (serde) with
+    `description()`: "This server showed you a different token key;
+    new chats on it are stopped" and "This server sent a damaged token
+    key".
+  - `pub(super) struct Halt { problem: GatewayProblem, chat:
+    Option<String> }` (`chat`: the ID of the chat whose record showed
+    the other key; none when the gateway itself showed it).
+  - `impl Gateway { fn enrollment(&self) -> Result<&Token> }` (the
+    typed error of today's `State::enrollment`).
+  - `impl State { fn gateway(&self, id) -> Result<&Gateway>;
+    fn gateway_mut(&mut self, id) -> Result<&mut Gateway>;
+    fn first_gateway(&self) -> Result<&Gateway>;
+    fn gateway_by_pin(&self, pin: &Token) -> Option<GatewayId>;
+    fn add_gateway(&mut self, connection: ConnectionInfo) ->
+    GatewayId }` (`add_gateway` returns the existing ID for a known
+    pin; a new ID is the highest plus 1; the shown name is the host
+    part of the endpoint).
+- `State` loses `connection` and `enrollment` as stored fields and
+  gets `gateways: Vec<Gateway>`. `State::load` reads a v2 state (with
+  `connection` and `enrollment`) into one gateway with ID 0; the next
+  save writes the new form. keep the key `client-state-v2`; an old
+  field is `#[serde(default, skip_serializing)]`.
+- `Chat` gets `#[serde(default)] gateway: GatewayId` (0 for old
+  chats) and `#[serde(default)] paid: bool` (the log was paid with a
+  token; task 8 uses it).
+- `Client::connection(vault)` returns the first gateway.
+- `im_wire::voucher::{VoucherCode, VOUCHER_PREFIX}`: the code of
+  `crates/im-server/src/voucher.rs`, moved with its tests;
+  `im-server` uses it from `im-wire`.
+- behavior does not change in this task: each chat is on gateway 0
+  and each request still uses the one mailbox.
+
+- [ ] **Step 1: write the failing tests** in `gateway.rs`:
+
+```rust
+#[test] fn a_v2_state_loads_into_one_gateway()
+// a v2 JSON with connection and enrollment: gateways.len() == 1,
+// id 0, the same endpoint, pin and enrollment; each chat gateway 0;
+// the saved JSON has `gateways` and no `connection`.
+#[test] fn a_known_pin_finds_its_gateway()
+// add_gateway twice with one pin: one entry, the same ID.
+#[test] fn a_new_gateway_gets_the_next_id()
+#[test] fn the_first_gateway_has_the_lowest_id()
+```
+
+- [ ] **Step 2:** `cargo test -q -p im-core gateway`; they fail.
+- [ ] **Step 3:** implement; change each use of `state.connection`
+  to the gateway of the chat (or the first gateway where no chat is
+  known yet: new contacts, the self group). `state.enrollment()`
+  becomes `state.gateway(id)?.enrollment()`.
+- [ ] **Step 4:** describe the stored form in `docs/storage.md` and
+  the feature in `docs/features.md`.
+- [ ] **Step 5:** `cargo test -q -p im-wire -p im-server -p im-core
+  -p im-evidence 2>&1 | tail -n 30`; all pass. commit `feat: keep a
+  list of gateways in the profile`.
+
+### Task 2: one mailbox for each gateway
+
+a refactor: the behavior with one gateway stays the same, and the
+tests that exist are its proof.
+
+**Files:**
+- Create: `crates/im-core/src/client/gateways.rs`
+- Modify: `crates/im-core/src/client.rs` (`Client`, `open`,
+  `initialize`, `initialize_from_link`), every `self.mailbox` call
+  site in `client.rs`, `client/*.rs`, `client/sync/*.rs`,
+  `crates/im-app/src/worker.rs` (`LazyMailbox` behind the connector),
+  each caller of `Client::open` and `Client::initialize` in the
+  workspace, `docs/features.md`
+- Test: unit tests in `gateways.rs`
+
+**Interfaces:**
+- Consumes: task 1 `GatewayId`, `State::gateway`, `Chat.gateway`.
+- Produces:
+  - `pub trait Connector: Send { fn connect(&mut self, connection:
+    &ConnectionInfo) -> Result<Box<dyn Mailbox>>; }` and a blanket
+    impl for `FnMut(&ConnectionInfo) -> Result<Box<dyn Mailbox>> +
+    Send`.
+  - `pub(super) struct Mailboxes` with `fn get(&mut self, state:
+    &State, id: GatewayId) -> Result<&mut dyn Mailbox>` (connects on
+    first use, keeps the mailbox) and `fn set_deadline(&mut self,
+    Option<Instant>)` (to each open mailbox, and to each later one).
+  - `Client::open(vault, connector: Box<dyn Connector>)`,
+    `Client::initialize(vault, connector, connection, enrollment)`,
+    `Client::initialize_from_link(vault, connector, code, name)`.
+  - `pub fn single(mailbox: Box<dyn Mailbox>) -> Box<dyn Connector>`:
+    for a caller with one mailbox (the tests). it gives that mailbox
+    to the first `connect`; each later `connect` gets the error
+    "gateway unavailable".
+  - each request of a chat goes to `Mailboxes::get(state,
+    chat.gateway)`; the self group, the link, and the reply logs of a
+    link go to the first gateway.
+  - the worker passes a closure that makes one `LazyMailbox` for each
+    `ConnectionInfo`.
+
+- [ ] **Step 1: write the failing tests** in `gateways.rs`:
+
+```rust
+#[test] fn a_gateway_connects_once_and_keeps_its_mailbox()
+// two get() for one ID: the connector ran once.
+#[test] fn each_gateway_gets_its_own_mailbox()
+// two gateways: the connector saw both ConnectionInfo values, and a
+// request to ID 1 reaches the second mailbox only.
+#[test] fn a_deadline_reaches_open_and_later_mailboxes()
+#[test] fn single_gives_its_mailbox_once()
+```
+
+- [ ] **Step 2:** `cargo test -q -p im-core gateways`; they fail.
+- [ ] **Step 3:** implement and move each call site.
+- [ ] **Step 4:** `cargo test -q -p im-core -p im-app -p im-tui -p
+  im-gui -p im-evidence 2>&1 | tail -n 30`; all pass, with no change
+  of a test assertion. commit `refactor: route requests through a
+  mailbox for each gateway`.
+
+### Task 3: chats on several gateways
+
+**Files:**
+- Modify: `crates/im-core/src/client.rs` (`join`, `create_contact`,
+  `Snapshot`, `ChatView`, `Problem`, `JoinProblem`),
+  `crates/im-core/src/client/{group,join,sync}.rs`,
+  `crates/im-evidence/tests/common/mod.rs` (a connector of several
+  in-process services), `docs/features.md`
+- Test: `crates/im-evidence/tests/gateways.rs` (new)
+
+**Interfaces:**
+- Consumes: task 1 `add_gateway`, `gateway_by_pin`; task 2
+  `Mailboxes`, `Connector`.
+- Produces:
+  - `sync()` works gateway by gateway in effect: a gateway whose
+    connect or request failed with a network error or `Unavailable`
+    is skipped for the rest of that pass. `Client` keeps the last
+    such error of each gateway in memory (`status:
+    BTreeMap<GatewayId, Problem>`, cleared by a pass with no error
+    there). `sync()` still returns the first error.
+  - `Snapshot.gateways: Vec<GatewayView>`; `pub struct GatewayView {
+    id: GatewayId, name: String, endpoint: String, registered: bool,
+    chat_tokens: usize, problem: Option<Problem>, halted:
+    Option<GatewayProblem>, halted_chat: Option<ChatId> }`.
+    `Snapshot.server` stays (the first gateway). `ChatView.gateway:
+    String` (the shown name).
+  - `join(code)`: a contact code of an unknown pin adds a gateway
+    (no registration, no enrollment) instead of
+    `JoinProblem::OtherService`; the chat and its reply log are on
+    the gateway of the code. with no way to pay there, the join fails
+    with `Problem::NoAccess` ("You have no access to this server; ask
+    for an invitation") and adds no chat; the gateway entry stays.
+    `JoinProblem::OtherService` is removed.
+  - `create_contact()` and `create_group(..)` keep their signatures
+    and use the first gateway. `pub fn create_contact_on(&mut self,
+    gateway: GatewayId) -> Result<String>` makes a contact on a named
+    gateway (the screens of stage E choose it).
+  - test support: `Shared::second()` or a like helper gives a second
+    in-process service with its own pin, and the test connector maps
+    each pin to its service.
+
+- [ ] **Step 1: write the failing tests** in `gateways.rs` (two
+  in-process services with two pins, each with an enrollment secret;
+  the test puts the enrollment of B in the state with `edit_state`):
+
+```rust
+#[test] fn a_chat_on_the_second_gateway_works()
+// alice and bob on gateway A; bob also on B; bob makes a contact
+// with create_contact_on(B); alice (B enrollment set by the test
+// after a first refused join) joins it: the chat is on B, texts go
+// both ways; no request of it reached A.
+#[test] fn one_gateway_down_leaves_the_others_working()
+// B returns Unavailable on each request: sync() returns the error;
+// the chat on A still sends and receives; GatewayView of B has
+// problem Some(Unavailable), of A None; with 3 chats on B one pass
+// sends at most one request to B.
+#[test] fn a_code_of_an_unknown_gateway_with_no_access_adds_no_chat()
+// Problem::NoAccess; chats unchanged; gateways.len() == 2.
+#[test] fn a_reopened_profile_keeps_each_chat_on_its_gateway()
+```
+
+- [ ] **Step 2:** `cargo test -q -p im-evidence --test gateways`;
+  they fail.
+- [ ] **Step 3:** implement. a group join uses the gateway of its
+  code.
+- [ ] **Step 4:** `cargo test -q -p im-core -p im-app -p im-evidence
+  2>&1 | tail -n 30`; all pass. commit `feat: keep chats on several
+  gateways`.
+
+### Task 4: token stock and paid logs
+
+**Files:**
+- Create: `crates/im-core/src/client/tokens.rs`
+- Modify: `crates/im-core/src/client.rs` (`create_log`, `Problem`),
+  call sites of `create_log` and `CreateJoinBox` in `client.rs`,
+  `client/{group,join,devices}.rs`, `crates/im-wire/src/lib.rs`
+  (`Reply::TokenKeys`), `crates/im-server/src/access.rs`
+  (`token_keys`), `docs/protocol.md`, `docs/storage.md`,
+  `docs/features.md`
+- Test: unit tests in `tokens.rs`; `crates/im-evidence/tests/
+  access.rs` (new); the `token_keys` test of `im-server`
+
+**Interfaces:**
+- Consumes: task 1 `Gateway`, `SeenKey`; task 2 `Mailboxes::get`.
+- Produces:
+  - wire: `Reply::TokenKeys { keys: Vec<TokenKey>, batch: u32 }`;
+    the server puts `settings.batch_size` in it.
+  - `pub(super) enum Pay { Token(AccessToken), Enrollment(Token) }`.
+  - `impl Client { pub(super) fn pay(&mut self, gateway: GatewayId)
+    -> Result<Pay>; pub(super) fn settle(&mut self, gateway:
+    GatewayId, pay: &Pay, result: &Result<Reply>) -> Result<bool>;
+    pub(super) fn refill(&mut self, gateway: GatewayId) ->
+    Result<()>; pub(super) fn refresh_keys(&mut self, gateway:
+    GatewayId) -> Result<()> }`.
+  - `fn create_log(&mut self, gateway: GatewayId) -> Result<(LogRef,
+    Token, bool)>` on `Client` (the `bool`: paid with a token) in
+    place of the free function; it runs `pay`, the request, `settle`,
+    and one more round when `settle` says so. a log paid by a token
+    sends `CreateJoinBox` with no enrollment and no token; the chat
+    gets `paid = true`.
+  - new `Problem::ChatLimit` ("Chat limit of this server reached") and
+    `Problem::NoAccess` (the text of task 3, if task 3 did not add
+    it).
+- rules:
+  - `pay`: with a registration: `refill` when the stock is under 10,
+    then give the first token of the stock (it stays in the stock).
+    with no registration: the enrollment; with neither:
+    `Problem::NoAccess`. a halted gateway (task 6) gives no token.
+  - `settle`: success removes the token; `Conflict` and
+    `Unauthorized` remove it and return `true` (pay again); `Expired`
+    removes it, runs `refresh_keys`, and returns `true`; a network
+    error or `Unavailable` keeps it and returns `false`. `create_log`
+    pays again at most 3 times.
+  - `refresh_keys`: `TokenKeys`; each `public` must hash to its `id`
+    (else the error `Problem::Invalid`; task 6 makes it a halt); save
+    the keys and `batch` on the gateway; drop each stock token of a
+    key that is not listed; send the tokens of listed keys that are
+    not current in `Exchange` requests of at most `batch` tokens and
+    put the new ones in the stock.
+  - `refresh_keys` runs before the first `Issue` of a gateway in a
+    process, after `Expired`, and in `sync()` when the client clock
+    (`now()`) is past `ends_at` of the current chat key that the
+    gateway entry holds (at most once in one pass).
+  - `refill`: `blind` `batch` times, `Issue { kind: Chat }`,
+    `finalize_batch` with the public key of the `key` in the reply;
+    a `key` that is not the current chat key of the saved list is
+    refused (after one `refresh_keys`). on `Quota` the count halves
+    (to 1) and the issue is tried again; when 1 is refused the
+    gateway is dry: no more `Issue` for it in this process
+    (`Client.dry: BTreeSet<GatewayId>`), and `pay` with an empty
+    stock gives `Problem::ChatLimit`. `Quota` with tokens left in the
+    stock is no error.
+  - the blind states stay in memory only; a lost `Issue` reply loses
+    that batch (the server counts it; the owner accepted lost places,
+    spec decision 13).
+
+- [ ] **Step 1: write the failing tests**. the test makes the
+  registration itself: `add_voucher()` on the service, one `Redeem`
+  request with its own secret and one blinded element, then
+  `edit_state` puts the secret in `registration` of gateway 0 and
+  removes `enrollment`.
+
+```rust
+#[test] fn a_registered_gateway_pays_a_new_chat_with_a_token()
+// create_contact: CreateLog carries token and no enrollment,
+// CreateJoinBox carries neither; the stock is 49.
+#[test] fn a_lost_create_reply_does_not_spend_twice()
+// Fault::LoseCreateLogReply once: create_contact fails and the stock
+// is 50; the retry sends the same token, gets Conflict, pays with the
+// next one; one chat in the profile; the stock is 48.
+#[test] fn an_empty_budget_stops_new_chats_with_a_clear_problem()
+// chat_budget 1 (used by the redeem): Problem::ChatLimit; chats and
+// stock unchanged; a second create_contact sends no Issue.
+#[test] fn the_rest_of_a_budget_is_used_with_smaller_batches()
+// chat_budget 31: 30 left; the stock is 25 after the first refill.
+#[test] fn the_client_uses_the_batch_size_of_the_gateway()
+// batch_size 20: the first Issue has 20 blinded elements.
+#[test] fn the_stock_refills_under_ten()
+// the stock cut to 9 with edit_state: the next chat issues a batch.
+#[test] fn tokens_of_an_old_key_are_exchanged()
+// server and client clocks one period on: sync() exchanges; the
+// stock keeps its count, each token has the new key ID.
+#[test] fn tokens_of_a_rotated_key_are_dropped_and_issued_again()
+// rotate_token_keys(): create_contact gets Expired, drops the dead
+// tokens, issues a batch, and makes the chat.
+#[test] fn a_key_that_does_not_hash_to_its_id_is_refused()
+#[test] fn a_gateway_with_only_enrollment_still_works()
+```
+
+- [ ] **Step 2:** `cargo test -q -p im-evidence --test access`; they
+  fail.
+- [ ] **Step 3:** implement; add `Fault::LoseCreateLogReply` and a
+  mailbox that changes a `TokenKeys` reply to the common test module.
+- [ ] **Step 4:** documents: `docs/protocol.md` (`batch` in
+  `TokenKeys`; how the client pays), `docs/storage.md` (the stock),
+  `docs/features.md`.
+- [ ] **Step 5:** `cargo test -q -p im-wire -p im-server -p im-core
+  -p im-evidence 2>&1 | tail -n 30`; all pass. commit `feat: pay for
+  new logs with tokens`.
+
+### Task 5: redeem a voucher
+
+**Files:**
+- Modify: `crates/im-core/src/client/tokens.rs`,
+  `crates/im-core/src/client.rs`, `crates/im-core/src/client/
+  devices.rs` (`create_self`), `crates/im-app/src/worker.rs`
+  (`Start::Voucher`, `Command::Redeem`), `crates/im-tui/src/setup.rs`
+  (first start takes `imv1:`), `README.md` (first start with a
+  voucher, an example), `docs/features.md`
+- Test: `crates/im-evidence/tests/access.rs`, `crates/im-tui/src/
+  setup.rs` unit test
+
+**Interfaces:**
+- Consumes: task 4 `refresh_keys`, `create_log`;
+  `im_wire::voucher::VoucherCode`.
+- Produces:
+  - `Client::redeem(&mut self, code: &str) -> Result<GatewayId>`:
+    decode the code, find or add the gateway by pin, refuse a second
+    registration on one gateway (`RedeemProblem::Registered`),
+    `refresh_keys`, make the secret, blind `batch` elements (one more
+    when the gateway is the first one and the profile has no self
+    group), `Redeem`, finalize, then save the registration and the
+    stock in one transaction. no registration is saved before the
+    reply. then, in the case of the one more token, make the self
+    group; a failure of that step does not fail the redeem.
+  - `Client::initialize_with_voucher(vault, connector: Box<dyn
+    Connector>, code: &str) -> Result<Self>`: a new profile whose
+    first gateway comes from the voucher. a refused redeem saves no
+    state, as a refused `initialize` today.
+  - `pub enum RedeemProblem { Invalid, Used, Full, Registered }` with
+    texts: "This code is damaged; ask for a new code", "This code was
+    used; ask for another", "This server takes no new people today;
+    try again tomorrow", "You already have access to this server".
+    a text that does not decode and `Unauthorized` map to `Invalid`,
+    `Conflict` to `Used`, `Quota` to `Full`.
+  - `im_app::worker::Start::Voucher(VoucherInput { code:
+    Zeroizing<String> })`; `Command::Redeem { code:
+    Zeroizing<String> }` for a later redeem (the screens in stage E).
+  - the first-start form of `im` (`setup.rs`) takes an `imv1:` code as
+    it takes `ims1:`; it needs no enrollment.
+  - test support: `Shared::voucher_client(name)` makes a profile from
+    a new voucher.
+
+- [ ] **Step 1: write the failing tests**:
+
+```rust
+#[test] fn a_voucher_makes_a_profile_that_can_chat()
+// initialize_with_voucher, create_contact, the peer (also from a
+// voucher) joins; texts go; GatewayView.registered is true; no
+// request carries an enrollment.
+#[test] fn a_used_voucher_leaves_no_registration()
+// a second profile redeems the same code: RedeemProblem::Used; its
+// gateway has registration None and an empty stock.
+#[test] fn a_full_day_shows_try_again_tomorrow()
+// daily_registrations 1: RedeemProblem::Full; the next day it works
+// with the same code.
+#[test] fn the_self_group_costs_no_chat_token_of_the_batch()
+// after initialize_with_voucher: the self group is there and the
+// stock is 50.
+#[test] fn a_second_redeem_on_one_gateway_is_refused()
+// RedeemProblem::Registered, and the second voucher is not spent.
+#[test] fn an_enrolled_profile_gets_a_registration_by_a_voucher()
+// a profile from ims1: redeems: new logs carry a token from then.
+```
+  and in `setup.rs`: `a_voucher_code_finishes_the_first_start_form`.
+
+- [ ] **Step 2:** run `cargo test -q -p im-evidence --test access` and
+  `cargo test -q -p im-tui setup`; they fail.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** documents: `README.md` (how a person starts with an
+  `imv1:` code, with an example), `docs/features.md`.
+- [ ] **Step 5:** `cargo test -q -p im-core -p im-app -p im-tui -p
+  im-gui -p im-evidence 2>&1 | tail -n 30`; all pass. commit `feat:
+  redeem a voucher of a gateway`.
+
+### Task 6: key consistency
+
+**Files:**
+- Create: `crates/im-core/src/client/keycheck.rs`
+- Modify: `crates/im-core/src/client/state.rs` (`App::Keys`,
+  `Chat.keys_sent`), `crates/im-core/src/client/sync.rs` and
+  `client/group.rs` (send and receive), `crates/im-core/src/client/
+  tokens.rs` (`refresh_keys`, `pay`), `crates/im-core/src/client.rs`
+  (`resume_gateway`), `crates/im-app/src/worker.rs`
+  (`Command::ResumeGateway`), `docs/protocol.md`,
+  `docs/threat-model.md` (a3), `docs/backlog.md`, `docs/features.md`
+- Test: unit tests in `keycheck.rs`; `crates/im-evidence/tests/
+  access.rs`
+
+**Interfaces:**
+- Consumes: task 1 `SeenKey`, `Halt`, `GatewayProblem`; task 3
+  `GatewayView.halted`; task 4 `refresh_keys`, `pay`.
+- Produces:
+  - `pub(super) struct ToldKey { kind: TokenKind, id: KeyId,
+    starts_at: u64, ends_at: u64 }` (serde, `deny_unknown_fields`).
+  - `pub(super) fn check_keys(gateway: &mut Gateway, keys:
+    &[TokenKey], now: u64) -> Result<(), GatewayProblem>`: each
+    `public` must hash to its `id`, else `BadKey`. a key with the same
+    `kind` and `starts_at` as a held key and another `id` is
+    `KeySplit`. else the listed keys go into `gateway.keys` (a told
+    key with the same ID gets its public key).
+  - `pub(super) fn check_told(gateway: &mut Gateway, told:
+    &[ToldKey], now: u64) -> Result<(), GatewayProblem>`: the same
+    rule for the IDs that a peer tells; a told key with no held key
+    of that kind and `starts_at` is kept with `public: None` and
+    compared at the next `TokenKeys`.
+  - bounds: both functions remove a held key when `now` is past its
+    `ends_at` plus its own length (`ends_at - starts_at`); the list
+    holds at most 16 keys, and a told-only key with the lowest
+    `starts_at` goes first. a record with more than 4 keys, or a told
+    key with `ends_at <= starts_at`, is ignored.
+  - `App::Keys { version: 1, keys: Vec<ToldKey> }`: the keys of the
+    gateway of that chat. a client sends it in each ready chat (a
+    direct chat and a group in which it can write) once for each set
+    of current keys: `Chat.keys_sent: Vec<KeyId>` (serde default)
+    holds the current key IDs of the last record; a new current key
+    makes a new record. it is sealed and queued like `App::Caps`. a
+    receiver applies it to the gateway of the chat. an old client
+    ignores the unknown kind (the `Err(_)` arm of `receive`).
+  - a problem from either function sets `gateway.halted = Some(Halt
+    { problem, chat })` (`chat` for a told key). a halted gateway:
+    `pay` gives `Problem::NoAccess` in place of a token (an
+    enrollment of that gateway still pays), `refill` and the exchange
+    stop. reads, sends, and other gateways go on.
+  - `Client::resume_gateway(&mut self, id: GatewayId) -> Result<()>`:
+    removes the halt and each told-only key of that gateway; the keys
+    that the gateway showed stay. `Command::ResumeGateway { id }` in
+    the worker. a peer can lie, so the person decides.
+  - `Reply::Issued`, `Reply::Registered`, and `Reply::Refunded` with
+    a `key` that is not a checked key of the gateway are refused.
+- documents: `docs/threat-model.md` a3 gets the control as built and
+  its limits: a person with no peer on the gateway cannot compare; a
+  peer can lie and stop new chats until the person resumes; an
+  operator that gives one person a key with another `starts_at` is
+  not found. `docs/backlog.md` gets the follow-up: the gateway signs
+  its key list with its TLS identity key and a counter, so that a
+  split is a proof and an old list has an order.
+
+- [ ] **Step 1: write the failing tests**:
+
+```rust
+// keycheck.rs
+#[test] fn a_key_that_does_not_hash_to_its_id_is_refused()
+#[test] fn another_id_for_one_kind_and_period_is_a_split()
+#[test] fn a_new_period_is_no_split()
+#[test] fn the_two_kinds_are_compared_apart()
+#[test] fn a_told_key_is_compared_at_the_next_fetch()
+#[test] fn the_key_list_has_a_bound()
+// 40 told keys with different starts_at: at most 16 held, and each
+// key that the gateway showed is still there.
+#[test] fn a_record_with_too_many_keys_is_ignored()
+// access.rs
+#[test] fn peers_tell_their_keys_in_the_chat()
+// after a chat of two voucher profiles: each side has keys_sent with
+// both current IDs, and no halt.
+#[test] fn a_split_key_halts_only_its_gateway()
+// bob's mailbox for A changes the chat key in TokenKeys replies:
+// after a text from alice and a sync, bob's gateway A is halted with
+// KeySplit and halted_chat is that chat; create_contact on A fails
+// with NoAccess; texts in the chat still go; a chat on gateway B
+// works.
+#[test] fn a_person_can_resume_a_halted_gateway()
+// resume_gateway: no halt, create_contact works again.
+#[test] fn a_turnover_makes_a_new_keys_record()
+```
+
+- [ ] **Step 2:** run the tests; they fail.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** the documents above.
+- [ ] **Step 5:** `cargo test -q -p im-core -p im-app -p im-evidence
+  2>&1 | tail -n 30`; all pass. commit `feat: compare the token keys
+  of a gateway with peers`.
+
+### Task 7: gateways on linked devices
+
+**Files:**
+- Modify: `crates/im-core/src/group/link_code.rs` (`LinkReply`, the
+  prefix), `crates/im-core/src/client/devices.rs`,
+  `crates/im-core/src/client/transfer.rs` (`ChatOffer`, `SelfApp`),
+  `docs/protocol.md`, `docs/features.md`
+- Test: `crates/im-evidence/tests/devices.rs`,
+  `crates/im-evidence/tests/devices_sync.rs`, unit tests in
+  `link_code.rs`
+
+**Interfaces:**
+- Consumes: task 1 `Gateway`, `add_gateway`; task 4 `refill`; task 5
+  `redeem`.
+- Produces:
+  - `LinkReply { log, gateways: Vec<GatewayGrant>, welcome }` where
+    `pub struct GatewayGrant { endpoint: String, pin: Token, name:
+    String, registration: Option<Token>, enrollment: Option<Token> }`
+    (serde, `deny_unknown_fields`, no `Debug`); the first entry is
+    the first gateway. the plaintext is the log tokens, a `u32`
+    big-endian length and the JSON of the grants (at most 64 KiB),
+    then the welcome. the link code prefix goes from `IMLNK002` to
+    `IMLNK003`; a code with an older prefix is refused with
+    `UnsupportedCode`, as `IMLNK001` today. no token goes in the
+    reply.
+  - `SelfApp::Gateway { version: 1, grant: GatewayGrant }`: a device
+    that redeems, or that adds a gateway, tells the other devices;
+    they add the gateway, and set its registration or enrollment when
+    they have none. a device never replaces a registration that it
+    holds.
+  - `ChatOffer.gateway: Option<ConnectionInfo>` (serde default; none
+    means the first gateway). the new device finds the gateway by pin
+    or adds it.
+  - a linked device issues its own stock at its first need.
+
+- [ ] **Step 1: write the failing tests**:
+
+```rust
+#[test] fn a_link_reply_carries_the_gateways()     // link_code.rs
+#[test] fn an_imlnk002_code_is_refused_as_unsupported()
+#[test] fn a_linked_device_pays_with_its_own_tokens()
+// D1 from a voucher links D2: D2 has the registration and an empty
+// stock; D2 makes a contact: it issues a batch; the stock of D1 is
+// unchanged; no token is in both stocks.
+#[test] fn a_chat_on_the_second_gateway_moves_to_a_new_device()
+// D2 reads and writes the chat through gateway B.
+#[test] fn a_redeem_on_one_device_reaches_the_other()
+// D1 redeems a voucher of gateway B after the link: after a sync D2
+// has gateway B with the same registration.
+```
+
+- [ ] **Step 2:** run; they fail. **Step 3:** implement.
+- [ ] **Step 4:** documents: `docs/protocol.md` (`IMLNK003`, the link
+  reply, `SelfApp::Gateway`, the offer), `docs/features.md`.
+- [ ] **Step 5:** `cargo test -q -p im-core -p im-evidence 2>&1 |
+  tail -n 30`; all pass. commit `feat: give the gateways of a profile
+  to its devices`.
+
+### Task 8: delete a chat and get the place back
+
+**Files:**
+- Modify: `crates/im-core/src/client/group.rs` (`leave`,
+  `leave_direct`, `delete_and_tell`), `crates/im-core/src/client/
+  tokens.rs`, `docs/features.md`, `docs/protocol.md`
+- Test: `crates/im-evidence/tests/access.rs`
+
+**Interfaces:**
+- Consumes: task 1 `Chat.paid`; task 4 stock, `refresh_keys`.
+- Produces: `fn refund(&mut self, chat: &Chat) -> Result<bool>` in
+  `tokens.rs`: `DeleteLog` with the manage token and one blinded
+  element; the finalized token goes to the stock of the gateway of
+  the chat. it runs on the device where the person deletes the chat,
+  and only when the chat is `paid`, this device holds its manage
+  token, the gateway has a registration, and nobody else reads the
+  log: a direct chat still in `Stage::Creating` or with
+  `Problem::PeerLeft`, or a group with no other member. in other
+  cases the log lives on and no place returns (spec). a device that
+  learns of the delete from another own device sends no `DeleteLog`.
+  a failed refund does not stop the delete of the chat on this
+  device.
+
+- [ ] **Step 1: write the failing tests**:
+
+```rust
+#[test] fn deleting_an_unused_contact_gives_the_token_back()
+// create_contact, then leave: the stock is back at its count; the
+// log is gone on the server (Fetch with its read token:
+// Unauthorized).
+#[test] fn deleting_a_chat_after_the_peer_left_refunds()
+#[test] fn leaving_a_live_group_keeps_the_log_and_refunds_nothing()
+#[test] fn a_chat_paid_by_enrollment_is_deleted_with_no_refund()
+// no DeleteLog request is sent.
+#[test] fn a_failed_refund_still_deletes_the_chat()
+```
+
+- [ ] **Step 2:** run; they fail. **Step 3:** implement.
+- [ ] **Step 4:** documents: `docs/features.md`, `docs/protocol.md`
+  (when the client sends `DeleteLog`).
+- [ ] **Step 5:** `cargo test -q -p im-core -p im-evidence 2>&1 |
+  tail -n 30`; all pass. commit `feat: return the place of a deleted
+  chat`.
+
+### Task 9: status, last sweep, and the full run
+
+**Files:**
+- Modify: `README.md` (current status), `docs/features.md`,
+  `docs/protocol.md`, `docs/storage.md`, `docs/threat-model.md`,
+  `docs/backlog.md`
+
+- [ ] **Step 1:** `README.md`, section "current status": stage B is
+  done; what a person can do now and what waits for stages C to E.
+- [ ] **Step 2:** read each document that tasks 1 to 8 changed
+  against the code; correct what does not agree. each claim has its
+  code.
+- [ ] **Step 3:** `docs/backlog.md`: remove the done stage B items of
+  "gateways stage A follow-ups"; add "gateways stage B follow-ups":
+  helper logs cost a token until stage C; a lost `Redeem` reply
+  wastes the voucher until stage C; the signed key list; no screen
+  for a halted gateway until stage E.
+- [ ] **Step 4:** `awk 'length > 75'` on each changed document prints
+  nothing; links resolve.
+- [ ] **Step 5:** `caffeinate -i cargo test -q --workspace 2>&1 |
+  tail -n 30`; 0 failed. `cargo fmt --check` and `cargo clippy
+  --workspace --all-targets` add no new finding in the touched
+  crates.
+- [ ] **Step 6:** commit `docs: describe the client side of access`.

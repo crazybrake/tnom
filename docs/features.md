@@ -17,8 +17,19 @@ change. the state is of 2026-11-09.
 - a profile keeps a list of gateways (servers): `Gateway` in
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
   connection as gateway 0. each chat holds its gateway ID. in this step
-  each chat is on gateway 0 and the client uses one mailbox. tests:
-  `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
+  each chat is on gateway 0. tests: `gateway.rs`
+  (`a_v2_state_loads_into_one_gateway`).
+- the client opens one mailbox for each gateway, at the first request to
+  that gateway, and keeps it: `Mailboxes` in
+  `im-core/src/client/gateways.rs`. `Client::open`, `Client::initialize`,
+  and `Client::initialize_from_link` take a `Connector` that makes the
+  mailbox of a `ConnectionInfo`; the worker gives one `LazyMailbox` for
+  each gateway, and a test with one mailbox uses `single`. a request of a
+  chat goes to the gateway of the chat; the self group, a device link, and
+  the reply logs of a link use the first gateway (the lowest ID). a
+  deadline reaches each open mailbox and each later one. tests:
+  `gateways.rs` (`each_gateway_gets_its_own_mailbox`,
+  `a_deadline_reaches_open_and_later_mailboxes`).
 - MLS state lives in the openmls SQLite tables of the same vault. a deleted
   chat deletes its MLS group (`chat_crypto::forget`), unless a rejoined
   chat uses the same group ID.

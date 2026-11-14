@@ -3,6 +3,7 @@ mod chain;
 mod delete;
 mod devices;
 mod gateway;
+mod gateways;
 mod group;
 mod join;
 mod names;
@@ -11,6 +12,7 @@ mod sync;
 mod transfer;
 
 pub use devices::{DeviceProblem, DeviceView, LinkView};
+pub use gateways::{single, Connector};
 pub use group::{GroupProblem, InviteOptions};
 pub use transfer::{TransferState, TransferView};
 
@@ -29,6 +31,7 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Result};
 use gateway::Gateway;
+use gateways::Mailboxes;
 use im_wire::{
     Blob, Code, Fixed, Hash, Operation, Reply, Token, MAX_TEXT,
 };
@@ -314,7 +317,7 @@ pub fn unsafe_display_char(character: char) -> bool {
 
 pub struct Client {
     vault: Vault,
-    mailbox: Box<dyn Mailbox>,
+    mailboxes: Mailboxes,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -383,7 +386,7 @@ impl Client {
 
     pub fn initialize(
         mut vault: Vault,
-        mut mailbox: Box<dyn Mailbox>,
+        connector: Box<dyn Connector>,
         connection: ConnectionInfo,
         enrollment: Token,
     ) -> Result<Self> {
@@ -391,28 +394,27 @@ impl Client {
             !vault.transaction(state::has_foreign_records)?,
             "profile could not open"
         );
-        let reply = mailbox.request(Operation::CheckEnrollment {
-            enrollment: enrollment.clone(),
-        })?;
+        let mut gateway = Gateway::new(0, connection);
+        gateway.enrollment = Some(enrollment.clone());
+        let state = State {
+            gateways: vec![gateway],
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+        };
+        let mut mailboxes = Mailboxes::new(connector);
+        let reply = mailboxes
+            .get(&state, 0)?
+            .request(Operation::CheckEnrollment { enrollment })?;
         ensure!(
             matches!(reply, Reply::Done),
             "unexpected service response"
         );
-        vault.transaction(|conn| {
-            let mut gateway = Gateway::new(0, connection);
-            gateway.enrollment = Some(enrollment);
-            State {
-                gateways: vec![gateway],
-                chats: Vec::new(),
-                outbox: Vec::new(),
-                last_chat: None,
-                own: None,
-            }
-            .save(conn)
-        })?;
+        vault.transaction(|conn| state.save(conn))?;
         Ok(Self {
             vault,
-            mailbox,
+            mailboxes,
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -428,12 +430,12 @@ impl Client {
 
     pub fn open(
         mut vault: Vault,
-        mailbox: Box<dyn Mailbox>,
+        connector: Box<dyn Connector>,
     ) -> Result<Self> {
         vault.transaction(|conn| State::load(conn).map(|_| ()))?;
         Ok(Self {
             vault,
-            mailbox,
+            mailboxes: Mailboxes::new(connector),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -450,8 +452,10 @@ impl Client {
     /// Replaces the enrollment secret after the service got a new one.
     /// The service checks it first, so a wrong value changes nothing.
     pub fn set_enrollment(&mut self, enrollment: Token) -> Result<()> {
+        let state = self.state()?;
         let reply = self
-            .mailbox
+            .mailboxes
+            .get(&state, state.first_gateway()?.id)?
             .request(Operation::CheckEnrollment {
                 enrollment: enrollment.clone(),
             })
@@ -482,12 +486,15 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
+        let gateway = state.first_gateway()?.id;
         let (log, manage) = create_log(
-            self.mailbox.as_mut(),
+            self.mailboxes.get(&state, gateway)?,
             state.first_gateway()?.enrollment()?,
         )?;
-        let Reply::JoinBox { join_box, write } =
-            self.mailbox.request(Operation::CreateJoinBox {
+        let Reply::JoinBox { join_box, write } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::CreateJoinBox {
                 enrollment: Some(
                     state.first_gateway()?.enrollment()?.clone(),
                 ),
@@ -588,19 +595,22 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
+        let gateway = state.first_gateway()?.id;
         let (reply, _) = create_log(
-            self.mailbox.as_mut(),
+            self.mailboxes.get(&state, gateway)?,
             state.first_gateway()?.enrollment()?,
         )?;
         let request = seal_request(
             &code.secret,
             &JoinRequest { key_package: package, reply: reply.clone() },
         )?;
-        let posted = self.mailbox.request(Operation::PostJoin {
-            join_box: code.join_box.clone(),
-            write: code.write.clone(),
-            request: Blob::new(request)?,
-        });
+        let posted = self.mailboxes.get(&state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: code.join_box.clone(),
+                write: code.write.clone(),
+                request: Blob::new(request)?,
+            },
+        );
         match posted {
             Ok(Reply::Posted { .. }) => {}
             Ok(_) => return Err(anyhow!("unexpected service response")),

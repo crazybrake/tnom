@@ -739,7 +739,12 @@ fn from_link(
     code: &str,
 ) -> Result<(Client, String)> {
     let vault = Vault::create(&fixture.root.path().join(name), PASSWORD)?;
-    Client::initialize_from_link(vault, fixture.mailbox(), code, "Phone")
+    Client::initialize_from_link(
+        vault,
+        im_core::client::single(fixture.mailbox()),
+        code,
+        "Phone",
+    )
 }
 
 #[test]
@@ -808,7 +813,7 @@ fn a_damaged_link_code_is_refused() -> Result<()> {
     let vault = Vault::create(&fixture.root.path().join("x"), PASSWORD)?;
     let result = Client::initialize_from_link(
         vault,
-        fixture.mailbox(),
+        im_core::client::single(fixture.mailbox()),
         "im:SU1MTkswMDIA",
         "Phone",
     );

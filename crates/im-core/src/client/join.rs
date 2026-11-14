@@ -111,7 +111,7 @@ impl Client {
         }
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
             let (reply, _) = create_log(
-                self.mailbox.as_mut(),
+                self.mailboxes.get(&state, chat.gateway)?,
                 state.first_gateway()?.enrollment()?,
             )?;
             self.vault.transaction(|conn| {
@@ -156,11 +156,14 @@ impl Client {
         // A stop during the post leaves "unknown": the server may have
         // the request, and a closed box then does not end the attempt.
         self.set_posted(id, Posted::Unknown)?;
-        let posted = self.mailbox.request(Operation::PostJoin {
-            join_box: pending.join_box.clone(),
-            write: pending.write.clone(),
-            request,
-        });
+        let gateway = state.chats[index].gateway;
+        let posted = self.mailboxes.get(&state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: pending.join_box.clone(),
+                write: pending.write.clone(),
+                request,
+            },
+        );
         let code = match &posted {
             Ok(Reply::Posted { .. }) => {
                 return self.set_posted(id, Posted::Yes)

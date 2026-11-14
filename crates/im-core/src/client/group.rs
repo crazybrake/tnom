@@ -210,8 +210,9 @@ impl Client {
             super::ClientProblem(Problem::ProfileFull)
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
+        let gateway = state.first_gateway()?.id;
         let (log, manage) = create_log(
-            self.mailbox.as_mut(),
+            self.mailboxes.get(&state, gateway)?,
             state.first_gateway()?.enrollment()?,
         )?;
         self.vault.transaction(|conn| {
@@ -281,8 +282,11 @@ impl Client {
             .ok_or_else(invalid)?;
         let group_id =
             Fixed(chat.group.as_deref().ok_or_else(invalid)?.try_into()?);
-        let Reply::JoinBox { join_box, write } =
-            self.mailbox.request(Operation::CreateJoinBox {
+        let gateway = chat.gateway;
+        let Reply::JoinBox { join_box, write } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::CreateJoinBox {
                 enrollment: Some(
                     state.first_gateway()?.enrollment()?.clone(),
                 ),
@@ -489,6 +493,7 @@ impl Client {
             return Ok(());
         }
         let log = chat.log.clone().ok_or_else(invalid)?;
+        let gateway = chat.gateway;
         #[cfg(feature = "test-hooks")]
         let hook = pending
             .device
@@ -499,12 +504,14 @@ impl Client {
         let hook: Option<Code> = None;
         let sent = match hook {
             Some(code) => Err(ServiceError(code).into()),
-            None => self.mailbox.request(Operation::Append {
-                log: log.log,
-                write: log.write,
-                record: pending.commit.clone(),
-                record_hash: None,
-            }),
+            None => self.mailboxes.get(&state, gateway)?.request(
+                Operation::Append {
+                    log: log.log,
+                    write: log.write,
+                    record: pending.commit.clone(),
+                    record_hash: None,
+                },
+            ),
         };
         let refused = pending.device.is_some()
             && sent.as_ref().is_err_and(|error| {
@@ -595,8 +602,10 @@ impl Client {
                 .find(|(invite, _)| *invite == record.id)
                 .map_or(0, |(_, after)| *after);
             loop {
-                let Reply::Joins { requests } =
-                    self.mailbox.request(Operation::FetchJoins {
+                let Reply::Joins { requests } = self
+                    .mailboxes
+                    .get(&state, chat.gateway)?
+                    .request(Operation::FetchJoins {
                         log: log.log.clone(),
                         manage: manage.clone(),
                         join_box: record.join_box.clone(),
@@ -725,8 +734,12 @@ impl Client {
             .collect();
         boxes.extend(chat.closing.iter().cloned());
         // A failure only leaves a box that no manager reads.
+        let gateway = chat.gateway;
         for join_box in boxes {
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
+            let Ok(mailbox) = self.mailboxes.get(&state, gateway) else {
+                break;
+            };
+            let _ = mailbox.request(Operation::CloseJoinBox {
                 log: log.log.clone(),
                 manage: manage.clone(),
                 join_box,
@@ -1346,12 +1359,14 @@ impl Client {
                     chat_crypto::leave_all(conn, gid, &signer)
                 })?;
                 for proposal in proposals {
-                    self.mailbox.request(Operation::Append {
-                        log: log.log.clone(),
-                        write: log.write.clone(),
-                        record: Blob::new(proposal)?,
-                        record_hash: None,
-                    })?;
+                    self.mailboxes.get(&state, chat.gateway)?.request(
+                        Operation::Append {
+                            log: log.log.clone(),
+                            write: log.write.clone(),
+                            record: Blob::new(proposal)?,
+                            record_hash: None,
+                        },
+                    )?;
                 }
             }
         }
@@ -1366,12 +1381,15 @@ impl Client {
             let record = self.vault.transaction(|conn| {
                 seal(conn, chat, &App::Left { version: 1 })
             })?;
-            self.mailbox.request(Operation::Append {
-                log: log.log.clone(),
-                write: log.write.clone(),
-                record,
-                record_hash: None,
-            })?;
+            let state = self.state()?;
+            self.mailboxes.get(&state, chat.gateway)?.request(
+                Operation::Append {
+                    log: log.log.clone(),
+                    write: log.write.clone(),
+                    record,
+                    record_hash: None,
+                },
+            )?;
         }
         self.delete_and_tell(chat)
     }
@@ -1451,7 +1469,7 @@ impl Client {
             chat_crypto::Departure::Waiting => Ok(()),
             chat_crypto::Departure::Propose(proposals) => {
                 for proposal in proposals {
-                    self.append_departure(id, log, proposal)?;
+                    self.append_departure(&state, id, log, proposal)?;
                 }
                 Ok(())
             }
@@ -1462,6 +1480,7 @@ impl Client {
     /// append takes it out of the unsent proposals.
     fn append_departure(
         &mut self,
+        state: &State,
         id: &str,
         log: &LogRef,
         proposal: Vec<u8>,
@@ -1474,12 +1493,15 @@ impl Client {
         if hook == Some(false) {
             return Err(ServiceError(Code::Unavailable).into());
         }
-        let reply = self.mailbox.request(Operation::Append {
-            log: log.log.clone(),
-            write: log.write.clone(),
-            record: record.clone(),
-            record_hash: None,
-        })?;
+        let gateway = state.chats[state.chat_index(id)?].gateway;
+        let reply = self.mailboxes.get(state, gateway)?.request(
+            Operation::Append {
+                log: log.log.clone(),
+                write: log.write.clone(),
+                record: record.clone(),
+                record_hash: None,
+            },
+        )?;
         if hook == Some(true) {
             return Err(ServiceError(Code::Unavailable).into());
         }
@@ -1624,9 +1646,11 @@ impl Client {
         };
         // A lost reply leaves the service with the new tokens, which the
         // second request proves.
-        let first = self.mailbox.request(operation(&rotation.old_manage));
+        let gateway = chat.gateway;
+        let mailbox = self.mailboxes.get(&state, gateway)?;
+        let first = mailbox.request(operation(&rotation.old_manage));
         if let Err(first) = first {
-            let second = self.mailbox.request(operation(&rotation.manage));
+            let second = mailbox.request(operation(&rotation.manage));
             if let Err(second) = second {
                 let refused = first.is::<ServiceError>()
                     && second.is::<ServiceError>();

@@ -69,7 +69,7 @@ impl Client {
                 }
             };
             if let Purpose::Erase { seq, token } = &next.purpose {
-                self.erase(position, &log.log, *seq, token)?;
+                self.erase(&state, position, &log.log, *seq, token)?;
                 continue;
             }
             if !next.attempted {
@@ -79,12 +79,15 @@ impl Client {
                     state.save(conn)
                 })?;
             }
-            let result = self.mailbox.request(Operation::Append {
-                log: log.log,
-                write: log.write,
-                record: next.payload.clone(),
-                record_hash: next.record_hash.clone(),
-            });
+            let gateway = state.chats[index].gateway;
+            let result = self.mailboxes.get(&state, gateway)?.request(
+                Operation::Append {
+                    log: log.log,
+                    write: log.write,
+                    record: next.payload.clone(),
+                    record_hash: next.record_hash.clone(),
+                },
+            );
             let seq = match result {
                 Ok(Reply::Appended { seq }) => Some(seq),
                 Ok(_) => {
@@ -297,16 +300,21 @@ impl Client {
         let manage = chat.manage.clone().ok_or_else(invalid)?;
         // The creator enforces the expiry, because a changed joiner can
         // skip its own check.
+        let gateway = chat.gateway;
         if expires_at <= now()? {
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
-                log: log.log.clone(),
-                manage,
-                join_box,
-            });
+            if let Ok(mailbox) = self.mailboxes.get(&state, gateway) {
+                let _ = mailbox.request(Operation::CloseJoinBox {
+                    log: log.log.clone(),
+                    manage,
+                    join_box,
+                });
+            }
             return self.close(index, None);
         }
-        let Reply::Joins { requests } =
-            self.mailbox.request(Operation::FetchJoins {
+        let Reply::Joins { requests } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::FetchJoins {
                 log: log.log.clone(),
                 manage,
                 join_box,
@@ -372,7 +380,8 @@ impl Client {
         let index = state.chat_index(id)?;
         let chat = state.chats[index].clone();
         let log = chat.log.clone().ok_or_else(invalid)?;
-        let appended = self.mailbox.request(Operation::Append {
+        let mailbox = self.mailboxes.get(&state, chat.gateway)?;
+        let appended = mailbox.request(Operation::Append {
             log: log.log.clone(),
             write: log.write.clone(),
             record: add.commit.clone(),
@@ -385,7 +394,7 @@ impl Client {
             Ok(_) => return Err(anyhow!("unexpected service response")),
             Err(error) => return Err(error),
         };
-        let welcome = self.mailbox.request(Operation::Append {
+        let welcome = mailbox.request(Operation::Append {
             log: add.reply.log.clone(),
             write: add.reply.write.clone(),
             record: add.welcome.clone(),
@@ -404,7 +413,7 @@ impl Client {
         {
             // A closed box stops later requests. A failure here only
             // leaves requests that no client will add.
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
+            let _ = mailbox.request(Operation::CloseJoinBox {
                 log: log.log.clone(),
                 manage: manage.clone(),
                 join_box: join_box.clone(),
@@ -445,8 +454,12 @@ impl Client {
         reply: &LogRef,
         expires_at: u64,
     ) -> Result<()> {
-        let Reply::Records { records, .. } =
-            self.mailbox.request(Operation::Fetch {
+        let state = self.state()?;
+        let gateway = state.chats[state.chat_index(id)?].gateway;
+        let Reply::Records { records, .. } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::Fetch {
                 log: reply.log.clone(),
                 read: reply.read.clone(),
                 after: 0,
@@ -523,8 +536,10 @@ impl Client {
             let chat = &state.chats[index];
             let log = chat.log.clone().ok_or_else(invalid)?;
             let cursor = chat.cursor;
-            let Reply::Records { records, oldest } =
-                self.mailbox.request(Operation::Fetch {
+            let Reply::Records { records, oldest } = self
+                .mailboxes
+                .get(&state, chat.gateway)?
+                .request(Operation::Fetch {
                     log: log.log,
                     read: log.read,
                     after: cursor,

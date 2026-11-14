@@ -6,7 +6,9 @@ use super::gateway::Gateway;
 use super::join::WELCOME_WAIT;
 use super::state::*;
 use super::sync::{member, valid_package};
-use super::{create_log, state, transfer, Client, ConnectionInfo};
+use super::{
+    create_log, state, transfer, Client, ConnectionInfo, Connector,
+};
 use crate::{
     chat_crypto::{
         self,
@@ -232,8 +234,11 @@ impl Client {
         let own = state.own.clone().ok_or_else(invalid)?;
         let log = own.log.clone().ok_or_else(invalid)?;
         let manage = own.manage.clone().ok_or_else(invalid)?;
-        let Reply::JoinBox { join_box, write } =
-            self.mailbox.request(Operation::CreateJoinBox {
+        let gateway = state.first_gateway()?.id;
+        let Reply::JoinBox { join_box, write } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::CreateJoinBox {
                 enrollment: Some(
                     state.first_gateway()?.enrollment()?.clone(),
                 ),
@@ -247,7 +252,7 @@ impl Client {
         // The new device has no enrollment: this device makes the
         // reply log, and the code holds its read token.
         let (reply, reply_manage) = create_log(
-            self.mailbox.as_mut(),
+            self.mailboxes.get(&state, gateway)?,
             state.first_gateway()?.enrollment()?,
         )?;
         let offer = LinkOffer {
@@ -270,12 +275,21 @@ impl Client {
         Ok(text.to_string())
     }
 
+    /// The mailbox of the first gateway: it holds the self group, the
+    /// join box of a link, and the reply logs of a link.
+    fn first_mailbox(&mut self) -> Result<&mut dyn Mailbox> {
+        let state = self.state()?;
+        let id = state.first_gateway()?.id;
+        self.mailboxes.get(&state, id)
+    }
+
     /// Makes the self group and its log, with this device as the one
     /// device and the primary.
     fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
+        let gateway = state.first_gateway()?.id;
         let (log, manage) = create_log(
-            self.mailbox.as_mut(),
+            self.mailboxes.get(&state, gateway)?,
             state.first_gateway()?.enrollment()?,
         )?;
         self.vault.transaction(|conn| {
@@ -321,11 +335,13 @@ impl Client {
         if let (Some(offer), Some(log), Some(manage)) =
             (&own.offer, &own.log, &own.manage)
         {
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
-                log: log.log.clone(),
-                manage: manage.clone(),
-                join_box: offer.join_box.clone(),
-            });
+            if let Ok(mailbox) = self.first_mailbox() {
+                let _ = mailbox.request(Operation::CloseJoinBox {
+                    log: log.log.clone(),
+                    manage: manage.clone(),
+                    join_box: offer.join_box.clone(),
+                });
+            }
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -363,10 +379,9 @@ impl Client {
 
     /// Starts a new profile from a link code of the first device. The
     /// profile has no enrollment secret until the reply brings one.
-    /// The mailbox must be for `link_connection(text)`.
     pub fn initialize_from_link(
         mut vault: Vault,
-        mailbox: Box<dyn Mailbox>,
+        connector: Box<dyn Connector>,
         text: &str,
         name: &str,
     ) -> Result<(Self, String)> {
@@ -389,7 +404,7 @@ impl Client {
             }
             .save(conn)
         })?;
-        let mut client = Self::open(vault, mailbox)?;
+        let mut client = Self::open(vault, connector)?;
         let shown = client.post_link_request(&code, name)?;
         Ok((client, shown))
     }
@@ -424,11 +439,14 @@ impl Client {
                 reply_key: reply_key.clone(),
             },
         )?;
-        let posted = self.mailbox.request(Operation::PostJoin {
-            join_box: code.join_box.clone(),
-            write: code.write.clone(),
-            request: Blob::new(request)?,
-        });
+        let gateway = state.first_gateway()?.id;
+        let posted = self.mailboxes.get(&state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: code.join_box.clone(),
+                write: code.write.clone(),
+                request: Blob::new(request)?,
+            },
+        );
         match posted {
             Ok(Reply::Posted { .. }) => {}
             Ok(_) => return Err(anyhow!("unexpected service response")),
@@ -558,7 +576,7 @@ impl Client {
             return Ok(());
         };
         let Reply::Records { records, .. } =
-            self.mailbox.request(Operation::Fetch {
+            self.first_mailbox()?.request(Operation::Fetch {
                 log: joining.reply_log.clone(),
                 read: joining.reply_read.clone(),
                 after: 0,
@@ -642,7 +660,7 @@ impl Client {
                 .and_then(|own| own.offer)
                 .map_or(offer.after, |offer| offer.after);
             let Reply::Joins { requests } =
-                self.mailbox.request(Operation::FetchJoins {
+                self.first_mailbox()?.request(Operation::FetchJoins {
                     log: log.log.clone(),
                     manage: manage.clone(),
                     join_box: offer.join_box.clone(),
@@ -705,11 +723,13 @@ impl Client {
             })?;
             if found {
                 // A failed close only leaves requests that nobody reads.
-                let _ = self.mailbox.request(Operation::CloseJoinBox {
-                    log: log.log.clone(),
-                    manage: manage.clone(),
-                    join_box: offer.join_box.clone(),
-                });
+                if let Ok(mailbox) = self.first_mailbox() {
+                    let _ = mailbox.request(Operation::CloseJoinBox {
+                        log: log.log.clone(),
+                        manage: manage.clone(),
+                        join_box: offer.join_box.clone(),
+                    });
+                }
                 return Ok(());
             }
             if requests.len() < MAX_FETCH as usize {
@@ -730,7 +750,7 @@ impl Client {
         }
         let log = own.log.clone().ok_or_else(invalid)?;
         let gid = own.gid.clone().ok_or_else(invalid)?;
-        let appended = self.mailbox.request(Operation::Append {
+        let appended = self.first_mailbox()?.request(Operation::Append {
             log: log.log,
             write: log.write,
             record: pending.commit.clone(),
@@ -784,7 +804,7 @@ impl Client {
                 return Ok(());
             };
             let Reply::Records { records, .. } =
-                self.mailbox.request(Operation::Fetch {
+                self.first_mailbox()?.request(Operation::Fetch {
                     log: log.log,
                     read: log.read,
                     after: own.cursor,
@@ -865,12 +885,13 @@ impl Client {
         }
         if let Some(welcome) = &pending.welcome {
             for reply in &pending.replies {
-                let sent = self.mailbox.request(Operation::Append {
-                    log: reply.log.clone(),
-                    write: reply.write.clone(),
-                    record: welcome.clone(),
-                    record_hash: None,
-                });
+                let sent =
+                    self.first_mailbox()?.request(Operation::Append {
+                        log: reply.log.clone(),
+                        write: reply.write.clone(),
+                        record: welcome.clone(),
+                        record_hash: None,
+                    });
                 // A refused reply log is final: a retry would repeat
                 // for ever.
                 if let Err(error) = sent {

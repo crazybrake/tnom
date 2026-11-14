@@ -109,9 +109,6 @@ fn host_of(endpoint: &str) -> &str {
     endpoint.rsplit_once(':').map_or(endpoint, |(host, _)| host)
 }
 
-// Tasks 2 to 8 of stage B use `gateway`, `gateway_by_pin`, and
-// `add_gateway`.
-#[allow(dead_code)]
 impl State {
     pub fn gateway(&self, id: GatewayId) -> Result<&Gateway> {
         self.gateways
@@ -135,6 +132,8 @@ impl State {
             .ok_or_else(|| anyhow!("gateway missing"))
     }
 
+    // Tasks 3 to 8 of stage B use it.
+    #[allow(dead_code)]
     pub fn gateway_by_pin(&self, pin: &Token) -> Option<GatewayId> {
         self.gateways
             .iter()
@@ -143,6 +142,8 @@ impl State {
     }
 
     /// Adds a gateway, or gives the ID of the known one with this pin.
+    // Tasks 3 to 8 of stage B use it.
+    #[allow(dead_code)]
     pub fn add_gateway(
         &mut self,
         connection: ConnectionInfo,

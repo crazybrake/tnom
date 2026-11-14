@@ -121,7 +121,7 @@ fn joining_with_another_endpoint_names_the_reason() -> Result<()> {
     connection.endpoint = "localhost:1".into();
     let mut bob = im_core::client::Client::initialize(
         vault,
-        fixture.mailbox(),
+        im_core::client::single(fixture.mailbox()),
         connection,
         fixture.enrollment.clone(),
     )?;

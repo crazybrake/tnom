@@ -271,7 +271,7 @@ impl Fixture {
         let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
         Client::initialize(
             vault,
-            self.mailbox(),
+            im_core::client::single(self.mailbox()),
             self.connection(),
             self.enrollment.clone(),
         )
@@ -297,7 +297,7 @@ impl Fixture {
     pub fn reopen(&self, name: &str) -> Result<Client> {
         Client::open(
             Vault::open(&self.root.path().join(name), PASSWORD)?,
-            self.mailbox(),
+            im_core::client::single(self.mailbox()),
         )
     }
 
@@ -306,11 +306,11 @@ impl Fixture {
     pub fn reopen_lying(&self, name: &str, lie: Lie) -> Result<Client> {
         Client::open(
             Vault::open(&self.root.path().join(name), PASSWORD)?,
-            Box::new(Lying {
+            im_core::client::single(Box::new(Lying {
                 inner: Direct(self.shared.clone()),
                 lie,
                 hidden: false,
-            }),
+            })),
         )
     }
 

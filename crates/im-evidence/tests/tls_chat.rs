@@ -135,7 +135,7 @@ fn client(
     )?;
     Client::initialize(
         vault,
-        Box::new(mailbox),
+        im_core::client::single(Box::new(mailbox)),
         connection.clone(),
         enrollment.clone(),
     )
@@ -147,7 +147,8 @@ fn reopen(vault: Vault) -> Result<Client> {
         .ok_or_else(|| anyhow!("saved connection missing"))?;
     let mailbox =
         RemoteMailbox::connect(&connection.endpoint, connection.pin)?;
-    Client::open(vault, Box::new(mailbox)).context("reopen TLS client")
+    Client::open(vault, im_core::client::single(Box::new(mailbox)))
+        .context("reopen TLS client")
 }
 
 fn delivery(client: &Client, id: &str) -> Result<Delivery> {

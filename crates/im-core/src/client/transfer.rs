@@ -1113,7 +1113,8 @@ impl Client {
     /// stops the flush and leaves the rest for the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
         loop {
-            let Some(own) = self.state()?.own else { return Ok(()) };
+            let state = self.state()?;
+            let Some(own) = state.own.clone() else { return Ok(()) };
             let (Some(gid), Some(log), Some(next)) =
                 (own.gid, own.log, own.outbox.first().cloned())
             else {
@@ -1143,12 +1144,15 @@ impl Client {
                 }
                 Sealed::Ready(bytes) => Blob::new(bytes)?,
             };
-            let appended = self.mailbox.request(Operation::Append {
-                log: log.log,
-                write: log.write,
-                record,
-                record_hash: None,
-            });
+            let gateway = state.first_gateway()?.id;
+            let appended = self.mailboxes.get(&state, gateway)?.request(
+                Operation::Append {
+                    log: log.log,
+                    write: log.write,
+                    record,
+                    record_hash: None,
+                },
+            );
             match appended {
                 Ok(Reply::Appended { .. }) => self.drop_self_event()?,
                 Ok(_) => {

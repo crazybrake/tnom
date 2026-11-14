@@ -45,12 +45,13 @@ fn invalid_arguments_never_echo_supplied_secret_text() {
 
 #[test]
 fn access_flags_are_checked_at_start() {
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 7] = [
         (&["--chat-budget", "10"], "chat budget"),
         (&["--invite-start", "30"], "invitations at the start"),
-        (&["--token-batch", "0"], "greater than 0"),
-        (&["--invite-refill-days", "0"], "greater than 0"),
-        (&["--token-period-days", "0"], "greater than 0"),
+        (&["--token-batch", "0"], "invalid value"),
+        (&["--token-batch", "501"], "invalid value"),
+        (&["--invite-refill-days", "0"], "invalid value"),
+        (&["--token-period-days", "3651"], "invalid value"),
         (&["--daily-registrations", "0"], "greater than 0"),
     ];
     for (flags, text) in cases {

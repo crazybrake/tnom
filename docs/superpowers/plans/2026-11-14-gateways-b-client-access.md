@@ -35,7 +35,14 @@ contact code or a voucher of another gateway is accepted.
   `Issue`, `Exchange`, `DeleteLog`, and `token: Option<AccessToken>` in
   `CreateLog` and `CreateJoinBox`. this stage changes the server in
   two places only: `VoucherCode` moves to `im-wire` (task 1), and
-  `Reply::TokenKeys` gets the batch size (task 4).
+  `Reply::TokenKeys` gets a signed key list and the batch size
+  (task 4).
+- the gateway signs its list of token keys (owner decision
+  2026-11-14): the signature key is the TLS key of the gateway, the
+  list has a counter, and the list carries the certificate, so that
+  SHA-256 of the certificate is the pin. a client takes a token key
+  only from a list with a good signature. a peer cannot make such a
+  list, so a peer cannot stop a gateway with a lie.
 - the batch size is a setting of the gateway (default 50, the most
   500). the client takes it from `Reply::TokenKeys`, never from a
   constant. refill when the chat stock of a gateway falls under 10. an
@@ -71,7 +78,7 @@ contact code or a voucher of another gateway is accepted.
   (`docs/protocol.md` for a wire or record form, `docs/storage.md` for
   a stored form, `docs/threat-model.md` for a control or a limit). each
   program parameter has its default and an example in `README.md` and
-  the matching document. task 9 does the status and the last sweep.
+  the matching document. task 10 does the status and the last sweep.
 - lines at most 75 characters, Simplified Technical English; each task
   ends with the tests of the crates it touches; the last task runs the
   full workspace under `caffeinate -i`.
@@ -80,20 +87,21 @@ contact code or a voucher of another gateway is accepted.
 
 - a token that a lost reply may have spent: the retry sends the same
   token, gets `Conflict`, drops it, and pays with the next one; one
-  chat is made on this device. task 4 test
+  chat is made on this device. task 5 test
   `a_lost_create_reply_does_not_spend_twice`.
 - a gateway that refuses each batch with `Quota`: the new chat fails
-  with `Problem::ChatLimit` and the profile changes nothing. task 4
+  with `Problem::ChatLimit` and the profile changes nothing. task 5
   test `an_empty_budget_stops_new_chats_with_a_clear_problem`.
 - a voucher used twice (by another person first): `RedeemProblem::Used`,
-  and no registration is saved. task 5 test
+  and no registration is saved. task 6 test
   `a_used_voucher_leaves_no_registration`.
-- a token key that a peer reports with another ID for the same kind
-  and `starts_at`: the client stops spending tokens of that gateway and
-  shows `GatewayProblem::KeySplit`; other gateways keep working; the
-  person can resume the gateway (a peer can lie). task 6 tests
+- two signed key lists of one gateway with one counter and other
+  keys (one from the gateway, one from a peer): the client stops
+  spending tokens of that gateway and shows
+  `GatewayProblem::KeySplit`; other gateways keep working; a list
+  with a bad signature from a peer changes nothing. task 7 tests
   `a_split_key_halts_only_its_gateway` and
-  `a_person_can_resume_a_halted_gateway`.
+  `a_told_list_with_a_bad_signature_is_ignored`.
 - one gateway down: chats on the other gateways sync and send; one
   sync pass tries a dead gateway once, not once for each chat. task 3
   test `one_gateway_down_leaves_the_others_working`.
@@ -122,8 +130,8 @@ contact code or a voucher of another gateway is accepted.
     `deny_unknown_fields`, a serde default for each field after
     `name`; `chat` is the chat token stock; `batch` defaults to 50).
   - `pub(super) struct SeenKey { kind: TokenKind, id: KeyId,
-    public: Option<PublicKey>, starts_at: u64, ends_at: u64 }`
-    (`None` for a key that only a peer told, task 6).
+    public: PublicKey, starts_at: u64, ends_at: u64 }` (a key of the
+    checked list of the gateway).
   - `pub enum GatewayProblem { KeySplit, BadKey }` (serde) with
     `description()`: "This server showed you a different token key;
     new chats on it are stopped" and "This server sent a damaged token
@@ -148,7 +156,7 @@ contact code or a voucher of another gateway is accepted.
   field is `#[serde(default, skip_serializing)]`.
 - `Chat` gets `#[serde(default)] gateway: GatewayId` (0 for old
   chats) and `#[serde(default)] paid: bool` (the log was paid with a
-  token; task 8 uses it).
+  token; task 9 uses it).
 - `Client::connection(vault)` returns the first gateway.
 - `im_wire::voucher::{VoucherCode, VOUCHER_PREFIX}`: the code of
   `crates/im-server/src/voucher.rs`, moved with its tests;
@@ -307,24 +315,129 @@ tests that exist are its proof.
   2>&1 | tail -n 30`; all pass. commit `feat: keep chats on several
   gateways`.
 
-### Task 4: token stock and paid logs
+### Task 4: the gateway signs its key list
+
+**Files:**
+- Create: `crates/im-wire/src/keylist.rs`
+- Modify: `crates/im-wire/src/lib.rs` (`Reply::TokenKeys`, the
+  module), `crates/im-wire/Cargo.toml`, `crates/im-server/src/
+  access.rs` (`token_keys`, a table), `crates/im-server/src/lib.rs`
+  (`Service::set_identity`), `crates/im-server/src/main.rs` (the
+  running server gives its identity to the service),
+  `crates/im-evidence/tests/common/mod.rs` (an identity for the
+  in-process service), `docs/protocol.md`, `docs/storage.md`,
+  `docs/standards.md`, `docs/features.md`
+- Test: unit tests in `keylist.rs`; `crates/im-server/tests/
+  access.rs`
+
+**Interfaces:**
+- Produces in `im_wire::keylist` (re-exported from `im_wire`):
+  - `pub struct ListedKey { pub kind: TokenKind, pub id: KeyId, pub
+    starts_at: u64, pub ends_at: u64 }` and `pub struct SignedKeyList
+    { pub counter: u64, pub keys: Vec<ListedKey>, pub certificate:
+    Blob, pub signature: Blob }` (serde, `deny_unknown_fields`,
+    `Clone`, `Debug`, `PartialEq`). `pub const MAX_LISTED_KEYS: usize
+    = 8;`.
+  - `pub fn key_list_message(pin: &Token, counter: u64, keys:
+    &[ListedKey]) -> Vec<u8>`: the tag `b"im token key list v1\0"`,
+    the pin (32 bytes), the counter (`u64` big-endian), the count of
+    keys (`u8`), then for each key in list order: the kind (`u8`: 0
+    chat, 1 invite), the ID (32 bytes), `starts_at` and `ends_at`
+    (`u64` big-endian).
+  - `impl SignedKeyList { pub fn verify(&self, pin: &Token) ->
+    Result<(), KeyListError>; pub fn same_keys(&self, other: &Self)
+    -> bool; }` and `pub enum KeyListError { Form, Pin, Signature }`.
+    `verify`: more than 8 keys, or keys that are not in strictly
+    rising order of (kind, `starts_at`), is `Form` (one order, so
+    that equal sets are equal lists); SHA-256 of `certificate` must
+    be the pin, else `Pin`; the signature over `key_list_message`
+    must verify with the public key of the certificate: ECDSA P-256
+    with SHA-256, the signature in ASN.1 DER (the form of a TLS 1.3
+    `CertificateVerify` with `ecdsa_secp256r1_sha256`), checked with
+    `rustls-webpki` (`EndEntityCert::verify_signature`); each other
+    failure, and each other key type, is `Signature`.
+  - wire: `Reply::TokenKeys { list: SignedKeyList, publics:
+    Vec<PublicKey>, batch: u32 }`; `publics[i]` is the public key of
+    `list.keys[i]`; `batch` is `settings.batch_size`. the struct
+    `TokenKey` leaves the wire.
+- Produces in `im-server`:
+  - `pub fn sign_key_list(certificate: &[u8], private_key: &[u8],
+    counter: u64, keys: Vec<ListedKey>) -> Result<SignedKeyList>`
+    (the key is PKCS#8 DER; the rustls ring provider signs with the
+    scheme `ECDSA_NISTP256_SHA256`; another key type is an error).
+  - `Service::set_identity(&mut self, certificate: Vec<u8>,
+    private_key: Zeroizing<Vec<u8>>) -> Result<()>`. `imd` calls it
+    with its TLS certificate and key when it starts the service.
+  - a table `key_list(id INTEGER PRIMARY KEY CHECK (id = 1), counter
+    INTEGER NOT NULL, keys BLOB NOT NULL, signature BLOB NOT NULL)`.
+    `token_keys` makes the list of today (each key that still
+    verifies), in the order of `verify`. if the list is not the
+    stored one, the counter goes up by 1 (the first is 1), the server
+    signs and stores it, in the transaction of the request. the
+    reply holds the stored list. so a turnover, a rotation, and an
+    old key that leaves the list each make a new counter, and the
+    counter never goes down.
+  - `TokenKeys` on a service with no identity gets
+    `Code::Unavailable`.
+- test support in `im-evidence`: the in-process service gets an
+  identity from `rcgen`; `connection().pin` is SHA-256 of that
+  certificate; `Shared::sign_key_list(&self, counter: u64, keys:
+  Vec<ListedKey>) -> SignedKeyList` signs with it (task 7 makes a
+  second list with it).
+
+- [ ] **Step 1: write the failing tests**:
+
+```rust
+// keylist.rs (the test makes an identity with rcgen, a dev
+// dependency, and signs as the server does)
+#[test] fn a_signed_list_verifies_with_its_pin()
+#[test] fn a_list_of_another_certificate_is_refused()   // Pin
+#[test] fn a_changed_key_or_counter_breaks_the_signature()
+#[test] fn keys_out_of_order_are_refused()              // Form
+#[test] fn more_than_eight_keys_are_refused()           // Form
+#[test] fn the_message_has_the_fixed_form()
+// one chat key: the bytes are the tag, the pin, the counter, 1, 0,
+// the ID, and the two times; the length is 21 + 32 + 8 + 1 + 49.
+// im-server tests/access.rs
+#[test] fn token_keys_come_in_a_signed_list()
+// verify(pin) passes; each public hashes to its ID; batch is the
+// setting.
+#[test] fn the_counter_stays_while_the_keys_stay()
+// two requests: the same counter and the same signature.
+#[test] fn a_turnover_and_a_rotation_raise_the_counter()
+#[test] fn token_keys_need_an_identity()                // Unavailable
+```
+
+- [ ] **Step 2:** `cargo test -q -p im-wire -p im-server`; they fail.
+- [ ] **Step 3:** implement. take the version of `rustls-webpki` that
+  the workspace has already (`cargo tree -i rustls-webpki`).
+- [ ] **Step 4:** documents: `docs/protocol.md` (the reply and the
+  signed message, byte by byte), `docs/storage.md` (the table),
+  `docs/standards.md` (ECDSA P-256, FIPS 186-5; the TLS key signs a
+  second kind of message, and the tag keeps it apart from a TLS
+  signature), `docs/features.md`.
+- [ ] **Step 5:** `cargo test -q -p im-wire -p im-server -p im-core
+  -p im-evidence 2>&1 | tail -n 30`; all pass. commit `feat: sign the
+  token key list of the gateway`.
+
+### Task 5: token stock and paid logs
 
 **Files:**
 - Create: `crates/im-core/src/client/tokens.rs`
 - Modify: `crates/im-core/src/client.rs` (`create_log`, `Problem`),
   call sites of `create_log` and `CreateJoinBox` in `client.rs`,
-  `client/{group,join,devices}.rs`, `crates/im-wire/src/lib.rs`
-  (`Reply::TokenKeys`), `crates/im-server/src/access.rs`
-  (`token_keys`), `docs/protocol.md`, `docs/storage.md`,
-  `docs/features.md`
+  `client/{group,join,devices}.rs`, `crates/im-core/src/client/
+  gateway.rs` (`Gateway.list`), `docs/protocol.md`,
+  `docs/storage.md`, `docs/features.md`
 - Test: unit tests in `tokens.rs`; `crates/im-evidence/tests/
-  access.rs` (new); the `token_keys` test of `im-server`
+  access.rs` (new)
 
 **Interfaces:**
-- Consumes: task 1 `Gateway`, `SeenKey`; task 2 `Mailboxes::get`.
+- Consumes: task 1 `Gateway`, `SeenKey`; task 2 `Mailboxes::get`;
+  task 4 `Reply::TokenKeys`, `SignedKeyList::verify`.
 - Produces:
-  - wire: `Reply::TokenKeys { keys: Vec<TokenKey>, batch: u32 }`;
-    the server puts `settings.batch_size` in it.
+  - `Gateway.list: Option<SignedKeyList>` (serde default): the last
+    checked list of the gateway.
   - `pub(super) enum Pay { Token(AccessToken), Enrollment(Token) }`.
   - `impl Client { pub(super) fn pay(&mut self, gateway: GatewayId)
     -> Result<Pay>; pub(super) fn settle(&mut self, gateway:
@@ -345,14 +458,16 @@ tests that exist are its proof.
   - `pay`: with a registration: `refill` when the stock is under 10,
     then give the first token of the stock (it stays in the stock).
     with no registration: the enrollment; with neither:
-    `Problem::NoAccess`. a halted gateway (task 6) gives no token.
+    `Problem::NoAccess`. a halted gateway (task 7) gives no token.
   - `settle`: success removes the token; `Conflict` and
     `Unauthorized` remove it and return `true` (pay again); `Expired`
     removes it, runs `refresh_keys`, and returns `true`; a network
     error or `Unavailable` keeps it and returns `false`. `create_log`
     pays again at most 3 times.
-  - `refresh_keys`: `TokenKeys`; each `public` must hash to its `id`
-    (else the error `Problem::Invalid`; task 6 makes it a halt); save
+  - `refresh_keys`: `TokenKeys`; `list.verify` with the pin of the
+    gateway must pass, `publics` must have one key for each listed
+    key, and each one must hash to its `id` (else the error
+    `Problem::Invalid`; task 7 makes it a halt); save the list,
     the keys and `batch` on the gateway; drop each stock token of a
     key that is not listed; send the tokens of listed keys that are
     not current in `Exchange` requests of at most `batch` tokens and
@@ -404,6 +519,8 @@ tests that exist are its proof.
 // rotate_token_keys(): create_contact gets Expired, drops the dead
 // tokens, issues a batch, and makes the chat.
 #[test] fn a_key_that_does_not_hash_to_its_id_is_refused()
+#[test] fn a_list_with_a_bad_signature_is_refused()
+// both: Problem::Invalid, no Issue is sent, the stock is unchanged.
 #[test] fn a_gateway_with_only_enrollment_still_works()
 ```
 
@@ -411,14 +528,14 @@ tests that exist are its proof.
   fail.
 - [ ] **Step 3:** implement; add `Fault::LoseCreateLogReply` and a
   mailbox that changes a `TokenKeys` reply to the common test module.
-- [ ] **Step 4:** documents: `docs/protocol.md` (`batch` in
-  `TokenKeys`; how the client pays), `docs/storage.md` (the stock),
-  `docs/features.md`.
-- [ ] **Step 5:** `cargo test -q -p im-wire -p im-server -p im-core
+- [ ] **Step 4:** documents: `docs/protocol.md` (how the client
+  pays and what it checks in a key list), `docs/storage.md` (the
+  stock and the list), `docs/features.md`.
+- [ ] **Step 5:** `cargo test -q -p im-core
   -p im-evidence 2>&1 | tail -n 30`; all pass. commit `feat: pay for
   new logs with tokens`.
 
-### Task 5: redeem a voucher
+### Task 6: redeem a voucher
 
 **Files:**
 - Modify: `crates/im-core/src/client/tokens.rs`,
@@ -431,7 +548,7 @@ tests that exist are its proof.
   setup.rs` unit test
 
 **Interfaces:**
-- Consumes: task 4 `refresh_keys`, `create_log`;
+- Consumes: task 5 `refresh_keys`, `create_log`;
   `im_wire::voucher::VoucherCode`.
 - Produces:
   - `Client::redeem(&mut self, code: &str) -> Result<GatewayId>`:
@@ -493,105 +610,139 @@ tests that exist are its proof.
   im-gui -p im-evidence 2>&1 | tail -n 30`; all pass. commit `feat:
   redeem a voucher of a gateway`.
 
-### Task 6: key consistency
+### Task 7: key consistency
 
 **Files:**
 - Create: `crates/im-core/src/client/keycheck.rs`
-- Modify: `crates/im-core/src/client/state.rs` (`App::Keys`,
+- Modify: `crates/im-core/src/client/gateway.rs` (`Gateway.told`,
+  `Halt.lists`), `crates/im-core/src/client/state.rs` (`App::Keys`,
   `Chat.keys_sent`), `crates/im-core/src/client/sync.rs` and
   `client/group.rs` (send and receive), `crates/im-core/src/client/
   tokens.rs` (`refresh_keys`, `pay`), `crates/im-core/src/client.rs`
   (`resume_gateway`), `crates/im-app/src/worker.rs`
-  (`Command::ResumeGateway`), `docs/protocol.md`,
+  (`Command::ResumeGateway`), `docs/protocol.md`, `docs/storage.md`,
   `docs/threat-model.md` (a3), `docs/backlog.md`, `docs/features.md`
 - Test: unit tests in `keycheck.rs`; `crates/im-evidence/tests/
   access.rs`
 
 **Interfaces:**
-- Consumes: task 1 `SeenKey`, `Halt`, `GatewayProblem`; task 3
-  `GatewayView.halted`; task 4 `refresh_keys`, `pay`.
+- Consumes: task 1 `Halt`, `GatewayProblem`; task 3
+  `GatewayView.halted`; task 4 `SignedKeyList`, `verify`,
+  `same_keys`, `Shared::sign_key_list`; task 5 `refresh_keys`, `pay`,
+  `Gateway.list`.
 - Produces:
-  - `pub(super) struct ToldKey { kind: TokenKind, id: KeyId,
-    starts_at: u64, ends_at: u64 }` (serde, `deny_unknown_fields`).
-  - `pub(super) fn check_keys(gateway: &mut Gateway, keys:
-    &[TokenKey], now: u64) -> Result<(), GatewayProblem>`: each
-    `public` must hash to its `id`, else `BadKey`. a key with the same
-    `kind` and `starts_at` as a held key and another `id` is
-    `KeySplit`. else the listed keys go into `gateway.keys` (a told
-    key with the same ID gets its public key).
-  - `pub(super) fn check_told(gateway: &mut Gateway, told:
-    &[ToldKey], now: u64) -> Result<(), GatewayProblem>`: the same
-    rule for the IDs that a peer tells; a told key with no held key
-    of that kind and `starts_at` is kept with `public: None` and
-    compared at the next `TokenKeys`.
-  - bounds: both functions remove a held key when `now` is past its
-    `ends_at` plus its own length (`ends_at - starts_at`); the list
-    holds at most 16 keys, and a told-only key with the lowest
-    `starts_at` goes first. a record with more than 4 keys, or a told
-    key with `ends_at <= starts_at`, is ignored.
-  - `App::Keys { version: 1, keys: Vec<ToldKey> }`: the keys of the
-    gateway of that chat. a client sends it in each ready chat (a
-    direct chat and a group in which it can write) once for each set
-    of current keys: `Chat.keys_sent: Vec<KeyId>` (serde default)
-    holds the current key IDs of the last record; a new current key
-    makes a new record. it is sealed and queued like `App::Caps`. a
-    receiver applies it to the gateway of the chat. an old client
-    ignores the unknown kind (the `Err(_)` arm of `receive`).
-  - a problem from either function sets `gateway.halted = Some(Halt
-    { problem, chat })` (`chat` for a told key). a halted gateway:
-    `pay` gives `Problem::NoAccess` in place of a token (an
-    enrollment of that gateway still pays), `refill` and the exchange
-    stop. reads, sends, and other gateways go on.
+  - `Gateway.told: Option<SignedKeyList>` (serde default): the list
+    with the highest counter that a peer told and the gateway did not
+    show yet. `Halt.lists: Vec<SignedKeyList>` (serde default): the
+    two lists that do not agree; they are the proof.
+  - `pub(super) fn check_list(gateway: &mut Gateway, list:
+    SignedKeyList, publics: &[PublicKey]) -> Result<(),
+    GatewayProblem>`, for a list from the gateway itself:
+    1. `verify` with the pin fails, or `publics` does not have one
+       key for each listed key that hashes to its `id`: `BadKey`.
+    2. the held `gateway.list` has a higher counter, or the same
+       counter and not the same keys: `KeySplit`.
+    3. `gateway.told` has a higher counter, or the same counter and
+       not the same keys: `KeySplit`.
+    4. else the list becomes `gateway.list`, `gateway.keys` gets its
+       keys with the public keys, and a `told` that is not newer goes.
+  - `pub(super) fn check_told(gateway: &mut Gateway, list:
+    SignedKeyList) -> Result<bool, GatewayProblem>`, for a list from
+    a peer (`true`: read the list of the gateway soon):
+    1. `verify` with the pin fails: `Ok(false)`, nothing changes. a
+       peer cannot make such a list, and a bad one says nothing of
+       the gateway.
+    2. the same counter as `gateway.list`: the same keys are
+       `Ok(false)`, other keys are `KeySplit`.
+    3. a lower counter than `gateway.list`: `Ok(false)` (an old
+       list).
+    4. a higher counter, or no held list: the same counter as the
+       held `told` with other keys is `KeySplit`; a higher counter
+       than the held `told` (or no `told`) replaces it; `Ok(true)`.
+  - a `KeySplit` or a `BadKey` sets `gateway.halted = Some(Halt {
+    problem, chat, lists })` (`chat` for a list from a peer) and
+    changes no held list. a halted gateway: `pay` gives
+    `Problem::NoAccess` in place of a token (an enrollment of that
+    gateway still pays), `refill` and the exchange stop. reads,
+    sends, and other gateways go on.
+  - `refresh_keys` uses `check_list`. a `true` of `check_told` makes
+    `sync()` run `refresh_keys` for that gateway, at most once in one
+    pass.
+  - `App::Keys { version: 1, list: SignedKeyList }`: a client with a
+    registration on the gateway of a chat sends its held list in
+    each ready chat there (a direct chat, and a group in which it can
+    write), once for each counter: `Chat.keys_sent: u64` (serde
+    default 0) is the counter of the last record. it is sealed and
+    queued like `App::Caps`. a receiver with a registration on the
+    gateway of the chat runs `check_told`; another receiver ignores
+    the record. an old client ignores the unknown kind (the `Err(_)`
+    arm of `receive`).
   - `Client::resume_gateway(&mut self, id: GatewayId) -> Result<()>`:
-    removes the halt and each told-only key of that gateway; the keys
-    that the gateway showed stay. `Command::ResumeGateway { id }` in
-    the worker. a peer can lie, so the person decides.
+    removes the halt, `list`, and `told`; the next `refresh_keys`
+    takes the list of the gateway as the new base. it is the way out
+    after a gateway came back from a backup (its counter went down).
+    `Command::ResumeGateway { id }` in the worker.
   - `Reply::Issued`, `Reply::Registered`, and `Reply::Refunded` with
-    a `key` that is not a checked key of the gateway are refused.
+    a `key` that is not the current chat key of `gateway.list` are
+    refused.
 - documents: `docs/threat-model.md` a3 gets the control as built and
-  its limits: a person with no peer on the gateway cannot compare; a
-  peer can lie and stop new chats until the person resumes; an
-  operator that gives one person a key with another `starts_at` is
-  not found. `docs/backlog.md` gets the follow-up: the gateway signs
-  its key list with its TLS identity key and a counter, so that a
-  split is a proof and an old list has an order.
+  its limits: a person with no peer on the gateway cannot compare; an
+  operator that makes a new list (a higher counter) for each person
+  in turn keeps two persons on different keys, which shows as key
+  changes with no turnover and is not found by the client; a gateway
+  that comes back from a backup looks like a split. `docs/backlog.md`
+  gets the follow-ups: a way to export the two lists of a split as a
+  proof; a rule against key changes before the end of a period; the
+  screen of a halted gateway (stage E).
 
 - [ ] **Step 1: write the failing tests**:
 
 ```rust
-// keycheck.rs
-#[test] fn a_key_that_does_not_hash_to_its_id_is_refused()
-#[test] fn another_id_for_one_kind_and_period_is_a_split()
-#[test] fn a_new_period_is_no_split()
-#[test] fn the_two_kinds_are_compared_apart()
-#[test] fn a_told_key_is_compared_at_the_next_fetch()
-#[test] fn the_key_list_has_a_bound()
-// 40 told keys with different starts_at: at most 16 held, and each
-// key that the gateway showed is still there.
-#[test] fn a_record_with_too_many_keys_is_ignored()
+// keycheck.rs (the test signs lists with its own rcgen identity)
+#[test] fn a_first_list_is_taken()
+#[test] fn a_list_with_a_bad_signature_is_a_bad_key()
+#[test] fn a_public_key_that_does_not_hash_to_its_id_is_a_bad_key()
+#[test] fn one_counter_with_other_keys_is_a_split()
+#[test] fn a_lower_counter_from_the_gateway_is_a_split()
+#[test] fn a_higher_counter_replaces_the_list()
+#[test] fn a_told_list_with_one_counter_and_other_keys_is_a_split()
+#[test] fn a_told_list_with_a_higher_counter_waits_for_the_gateway()
+// told is kept and the result is true. then, from the gateway: the
+// same list: no problem, told is none; a lower counter: KeySplit;
+// the same counter with other keys: KeySplit.
+#[test] fn an_older_told_list_is_ignored()
+#[test] fn a_told_list_with_a_bad_signature_is_ignored()
+// no halt, no told, Ok(false).
+#[test] fn a_split_keeps_both_lists()
 // access.rs
-#[test] fn peers_tell_their_keys_in_the_chat()
-// after a chat of two voucher profiles: each side has keys_sent with
-// both current IDs, and no halt.
+#[test] fn peers_tell_their_list_in_the_chat()
+// after a chat of two voucher profiles: keys_sent of each side is
+// the counter of the list, and no gateway is halted.
 #[test] fn a_split_key_halts_only_its_gateway()
-// bob's mailbox for A changes the chat key in TokenKeys replies:
-// after a text from alice and a sync, bob's gateway A is halted with
-// KeySplit and halted_chat is that chat; create_contact on A fails
-// with NoAccess; texts in the chat still go; a chat on gateway B
-// works.
+// bob's mailbox for A gives, in each TokenKeys reply, a list with
+// the same counter and another invite key ID, signed by the test
+// with the identity of A: after a text from alice and a sync, bob's
+// gateway A is halted with KeySplit, halted_chat is that chat, and
+// the halt holds two lists; create_contact on A fails with
+// NoAccess; texts in the chat still go; a chat on gateway B works.
 #[test] fn a_person_can_resume_a_halted_gateway()
 // resume_gateway: no halt, create_contact works again.
 #[test] fn a_turnover_makes_a_new_keys_record()
+// the server clock one period on: alice refreshes and tells the new
+// list; bob reads the list of the gateway in his next sync and has
+// the same counter; nobody is halted.
 ```
 
 - [ ] **Step 2:** run the tests; they fail.
-- [ ] **Step 3:** implement.
-- [ ] **Step 4:** the documents above.
+- [ ] **Step 3:** implement. the test of task 5 for a bad key
+  (`access.rs`) now expects a halt with `BadKey`.
+- [ ] **Step 4:** the documents above; `docs/protocol.md` gets
+  `App::Keys`, `docs/storage.md` the new fields.
 - [ ] **Step 5:** `cargo test -q -p im-core -p im-app -p im-evidence
-  2>&1 | tail -n 30`; all pass. commit `feat: compare the token keys
-  of a gateway with peers`.
+  2>&1 | tail -n 30`; all pass. commit `feat: compare the key list of
+  a gateway with peers`.
 
-### Task 7: gateways on linked devices
+### Task 8: gateways on linked devices
 
 **Files:**
 - Modify: `crates/im-core/src/group/link_code.rs` (`LinkReply`, the
@@ -603,7 +754,7 @@ tests that exist are its proof.
   `link_code.rs`
 
 **Interfaces:**
-- Consumes: task 1 `Gateway`, `add_gateway`; task 4 `refill`; task 5
+- Consumes: task 1 `Gateway`, `add_gateway`; task 5 `refill`; task 6
   `redeem`.
 - Produces:
   - `LinkReply { log, gateways: Vec<GatewayGrant>, welcome }` where
@@ -649,7 +800,7 @@ tests that exist are its proof.
   tail -n 30`; all pass. commit `feat: give the gateways of a profile
   to its devices`.
 
-### Task 8: delete a chat and get the place back
+### Task 9: delete a chat and get the place back
 
 **Files:**
 - Modify: `crates/im-core/src/client/group.rs` (`leave`,
@@ -658,7 +809,7 @@ tests that exist are its proof.
 - Test: `crates/im-evidence/tests/access.rs`
 
 **Interfaces:**
-- Consumes: task 1 `Chat.paid`; task 4 stock, `refresh_keys`.
+- Consumes: task 1 `Chat.paid`; task 5 stock, `refresh_keys`.
 - Produces: `fn refund(&mut self, chat: &Chat) -> Result<bool>` in
   `tokens.rs`: `DeleteLog` with the manage token and one blinded
   element; the finalized token goes to the stock of the gateway of
@@ -693,7 +844,7 @@ tests that exist are its proof.
   tail -n 30`; all pass. commit `feat: return the place of a deleted
   chat`.
 
-### Task 9: status, last sweep, and the full run
+### Task 10: status, last sweep, and the full run
 
 **Files:**
 - Modify: `README.md` (current status), `docs/features.md`,
@@ -702,14 +853,14 @@ tests that exist are its proof.
 
 - [ ] **Step 1:** `README.md`, section "current status": stage B is
   done; what a person can do now and what waits for stages C to E.
-- [ ] **Step 2:** read each document that tasks 1 to 8 changed
+- [ ] **Step 2:** read each document that tasks 1 to 9 changed
   against the code; correct what does not agree. each claim has its
   code.
 - [ ] **Step 3:** `docs/backlog.md`: remove the done stage B items of
   "gateways stage A follow-ups"; add "gateways stage B follow-ups":
   helper logs cost a token until stage C; a lost `Redeem` reply
-  wastes the voucher until stage C; the signed key list; no screen
-  for a halted gateway until stage E.
+  wastes the voucher until stage C; the items of task 7 that are
+  still open.
 - [ ] **Step 4:** `awk 'length > 75'` on each changed document prints
   nothing; links resolve.
 - [ ] **Step 5:** `caffeinate -i cargo test -q --workspace 2>&1 |

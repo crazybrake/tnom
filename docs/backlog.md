@@ -371,6 +371,40 @@ install, the first chat, the comparison of the verification code, "the key
 of the peer changed", groups and invitations. devices come after stage 2 of
 the devices spec, when the link flow exists.
 
+the owner asked on 2026-11-14 for a page on servers and access, in plain
+words. the answer that the owner got in the session is the base of it. the
+page must say:
+
+- how people get onto a server: the operator sets up and starts the server,
+  makes voucher codes (`imd --voucher N`), and gives one code to each
+  person; the person puts the code into the client and gets a registration
+  and tokens. what "redeem a voucher" means, step by step, and that a used
+  code works for nobody else.
+- the difference between the codes that a person sees: `ims1:` (one shared
+  secret, as many uses as you like, goes away in stage E), `imv1:` (one
+  use, one person), and `im:` (a contact, a group, a device link). see the
+  item "one list of the codes".
+- who can invite: until stage C a contact code or a group code brings a
+  person into a chat but gives no access to the server; each person needs a
+  voucher from the operator. from stage C an invitation holds the right,
+  and a person has a budget of invitations.
+- servers do not sync and do not know each other. the client holds a list
+  of servers, connects to each one, and shows the chats of all of them in
+  one list. each chat is on one server; the Info of a chat names it.
+- a person who is on one server already and gets a voucher of a second one:
+  the same profile gets the second server; no new identity, no move of
+  chats. the registrations and the limits are separate for each server. a
+  chat with a person is on a server that both can use, and a group is on
+  one server that each member can use.
+- one server down stops only its chats. a move of chats between servers
+  does not exist yet.
+- what a server can see: two servers cannot tell from their registration
+  records that one person uses both; each server sees the network address
+  until the Tor transport exists.
+
+write the page when stage E gives the screens (the "+" menu for a second
+server), and keep it true to the code of that time.
+
 ## a pasted contact code can go out as a message
 
 found on 2026-11-14 by a read of the code; no test shows it yet. this is a

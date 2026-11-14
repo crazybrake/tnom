@@ -3,39 +3,38 @@
 ## status
 
 part of the M0 design approved by the owner on 2026-10-30. SQLCipher and
-the key-wrapper algorithms are approved choices. the combined OpenMLS
-and application persistence boundary still needs executable evidence.
+the key-wrapper algorithms are approved choices. the combined OpenMLS and
+application persistence boundary still needs executable evidence.
 
 ## profile files and key wrapper
 
 a profile uses generic names `vault.db` and `key.bin`. its directory mode
-is 0700 and file modes are 0600. reject unsafe paths and symbolic links
-for private profile outputs instead of following them to another file.
+is 0700 and file modes are 0600. reject unsafe paths and symbolic links for
+private profile outputs instead of following them to another file.
 
 `profile.lock` is an empty file in the profile directory. `Vault::open`
 takes an exclusive advisory `flock` on it before the password check and
 keeps it while the vault is open, so that only one client (`im` or
 `im-gui`) uses a profile at a time. the lock needs a local file system.
-`flock` on NFS and some network file systems does not exclude another
-host, so keep a profile on a local disk. a process that dies releases
-the lock. a second client gets the typed error `ProfileBusy`.
+`flock` on NFS and some network file systems does not exclude another host,
+so keep a profile on a local disk. a process that dies releases the lock. a
+second client gets the typed error `ProfileBusy`.
 
-`gui.json` is an optional file of `im-gui` in the profile directory. it
-is plain text, so it holds only values that say nothing about the chats:
-the switches `touch_id` and `show_text`, the list width, and the place
-and size of the main window. it holds no password, code, chat ID, or
-message text. the chat of the main window at the last close is in the
-encrypted client state (`last_chat`), as the drafts are. an older
-`im-gui` wrote that chat ID to `gui.json`; the next start removes it
-from the file.
+`gui.json` is an optional file of `im-gui` in the profile directory. it is
+plain text, so it holds only values that say nothing about the chats: the
+switches `touch_id` and `show_text`, the list width, and the place and size
+of the main window. it holds no password, code, chat ID, or message text.
+the chat of the main window at the last close is in the encrypted client
+state (`last_chat`), as the drafts are. an older `im-gui` wrote that chat
+ID to `gui.json`; the next start removes it from the file.
 
 `key.bin` version 1 is exactly 96 bytes:
 
 - eight ASCII bytes `IMKEY001`.
 - 16 random salt bytes.
 - 24 random XChaCha20-Poly1305 nonce bytes.
-- 48 authenticated ciphertext bytes: the random 32-byte database key and
-  a 16-byte authentication tag.
+- 48 authenticated ciphertext bytes: the random 32-byte database key and a
+  16-byte authentication tag.
 
 derive the 32-byte wrapping key with Argon2id version 0x13, 65536 KiB of
 memory, three iterations, and one lane. version 1 fixes these parameters;
@@ -48,16 +47,16 @@ never read from process arguments, environment variables, or a plain file.
 do not normalize or trim password bytes.
 
 validate wrapper size and magic before password derivation. wrong password
-and changed wrapper authentication fail before opening the database.
-report a generic unlock failure without revealing password-derived data.
-zero wrapping keys, password buffers, and unwrapped database key buffers
-when their use ends, using a library that prevents optimized-away wipes.
+and changed wrapper authentication fail before opening the database. report
+a generic unlock failure without revealing password-derived data. zero
+wrapping keys, password buffers, and unwrapped database key buffers when
+their use ends, using a library that prevents optimized-away wipes.
 
 create a profile in a private staging directory. write and sync the
 wrapper, create the keyed database and schema, sync durable outputs, then
-rename the completed directory into place and sync its parent. startup
-must not treat an incomplete staged profile as an initialized identity.
-never overwrite an existing profile during creation or failed unlock.
+rename the completed directory into place and sync its parent. startup must
+not treat an incomplete staged profile as an initialized identity. never
+overwrite an existing profile during creation or failed unlock.
 
 the first version has no password-reset or key-recovery service. a lost
 password can mean loss of the profile. encrypted backup design is later
@@ -66,146 +65,140 @@ work and must not be implied by the presence of server ciphertext.
 ## database requirements
 
 set the raw SQLCipher key before reading or creating schema. verify a
-nonempty cipher version and authenticated schema access. plain SQLite
-must fail closed rather than produce a usable application profile.
+nonempty cipher version and authenticated schema access. plain SQLite must
+fail closed rather than produce a usable application profile.
 
 use a build with memory-only temporary stores, and set `temp_store` to
 memory. use `synchronous=FULL`, foreign keys, encrypted rollback or WAL
-journals, disabled extension loading, and SQLCipher memory clearing.
-the native build and runtime settings are part of executable evidence.
+journals, disabled extension loading, and SQLCipher memory clearing. the
+native build and runtime settings are part of executable evidence.
 
 schema queries, trace callbacks, error strings, and diagnostic logs must
 not emit decrypted values. generic wrapper fields, file sizes, and journal
 headers are not a promise to hide profile existence or access patterns.
 
-the exact OpenMLS table schemas belong to its pinned storage provider.
-run its migrations before normal operations. never copy its records into
-a second independently committed database as a substitute for one shared
+the exact OpenMLS table schemas belong to its pinned storage provider. run
+its migrations before normal operations. never copy its records into a
+second independently committed database as a substitute for one shared
 transaction.
 
 ## client records
 
 application tables, all inside the encrypted database, represent:
 
-- gateways: the servers of the profile, in the key `gateways` of the
-  client state. each has an ID (the first is 0), the endpoint, the
-  pinned certificate, a shown name (the host of the endpoint), the
-  registration secret, the enrollment secret, the stock of chat
-  tokens, the batch size (default 50), the token keys seen, and the
-  reason that new chats are stopped. a device that waits for a link
-  has a gateway with no secret. the state of an older version has one
-  `connection` and one `enrollment`: the load reads them as gateway 0
-  and the next save writes `gateways`.
+- gateways: the servers of the profile, in the key `gateways` of the client
+  state. each has an ID (the first is 0), the endpoint, the pinned
+  certificate, a shown name (the host of the endpoint), the registration
+  secret, the enrollment secret, the stock of chat tokens, the batch size
+  (default 50), the token keys seen, and the reason that new chats are
+  stopped. a device that waits for a link has a gateway with no secret. the
+  state of an older version has one `connection` and one `enrollment`: the
+  load reads them as gateway 0 and the next save writes `gateways`.
 - chats: a local chat ID, the MLS group ID, the own signature key of this
   chat, the peer and creator keys, the log ID with its read and write
   tokens, the manage token of a creator, the cursor, the numbers of own
-  records, and the stage: creating, joining, ready, or closed. a chat
-  holds the ID of its gateway (0 for an older chat) and whether its log
-  was paid with a token.
+  records, and the stage: creating, joining, ready, or closed. a chat holds
+  the ID of its gateway (0 for an older chat) and whether its log was paid
+  with a token.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
 - a group join attempt has the stage "preparing" until its reply log
   exists, then "joining". it holds the expected MLS group ID, the
   invitation kind, the join box with its write token, the invitation
-  secret, the key package, the exact sealed request, and whether the
-  post is not tried, unknown, or stored. the welcome removes these.
-- a group chat also holds the group state of the last merged epoch,
-  waiting join requests, a read cursor for each join box, a pending
-  commit with its log number and follow-up records, the join boxes to
-  close, a saved token rotation, and whether it holds the write token.
-- local names and aliases of group members, and the members whose codes
-  the person compared. these never leave the device.
-- the own names from the group leaves, the hash chain of the group log
-  with its last 1024 points, and flags for a changed history and a
-  missed history.
+  secret, the key package, the exact sealed request, and whether the post
+  is not tried, unknown, or stored. the welcome removes these.
+- a group chat also holds the group state of the last merged epoch, waiting
+  join requests, a read cursor for each join box, a pending commit with its
+  log number and follow-up records, the join boxes to close, a saved token
+  rotation, and whether it holds the write token.
+- local names and aliases of group members, and the members whose codes the
+  person compared. these never leave the device.
+- the own names from the group leaves, the hash chain of the group log with
+  its last 1024 points, and flags for a changed history and a missed
+  history.
 - signers: the private key of each chat in the encrypted MLS key storage.
-- verification: exact local and remote key snapshots, code format
-  version, local comparison result, and time.
+- verification: exact local and remote key snapshots, code format version,
+  local comparison result, and time.
 - history and drafts: authenticated message ID, group, peer, text,
-  direction, timestamp, delivery state, the sender of a group text, the
-  log number, the record token of an own text, and a deletion flag. a
-  deletion erases the text; drafts are encrypted here.
+  direction, timestamp, delivery state, the sender of a group text, the log
+  number, the record token of an own text, and a deletion flag. a deletion
+  erases the text; drafts are encrypted here.
 - outbox: the chat ID, the sealed record, its purpose, another log for a
   welcome to a joiner, the record token hash of a text, and whether an
   append went out. a server removal is an outbox item too.
 - input history of the terminal client stays in memory only.
 
 use a unique authenticated message ID within each group for visible
-history. a duplicate envelope must not create another record or repeat
-a setup transition. do not trust a service envelope ID as the message's
+history. a duplicate envelope must not create another record or repeat a
+setup transition. do not trust a service envelope ID as the message's
 authenticated identity.
 
 ## server records
 
 the encrypted server store contains its TLS private key and certificate,
-the enrollment hash, logs with the hashes of their read, write, and
-manage tokens, the next number and the last append time of each log,
-records with their time, the hash of their record token, and the digest
-of a deleted record, join boxes with the hash of their write token,
-and join requests. a post of the same bytes into the same open box
-gives the first number and stores no second row. the server keeps no
-epochs.
+the enrollment hash, logs with the hashes of their read, write, and manage
+tokens, the next number and the last append time of each log, records with
+their time, the hash of their record token, and the digest of a deleted
+record, join boxes with the hash of their write token, and join requests. a
+post of the same bytes into the same open box gives the first number and
+stores no second row. the server keeps no epochs.
 
-the server store also holds the data of access. `token_keys` keeps
-the secret of each token key with its start and end. the key in force
-turns over at its end, and an old key verifies tokens for one more
-period; two periods after its end a key leaves, with its spent set.
-`spent` keeps the spent ID of each used token under the ID of the key
-that verified it, so one token spends once. `rights` keeps the hash of
-each voucher or invitation right and whether it is used.
-`registrations` keeps the hash of the registration secret, its time,
-the count of chat tokens issued, and the invitation balance and refill
-time. `daily` keeps counters for each day, with no per-person data.
-`exchanged` of `daily` counts tokens that an exchange spent, apart
-from `spent_chat` and `spent_invite`.
+the server store also holds the data of access. `token_keys` keeps the
+secret of each token key with its start and end. the key in force turns
+over at its end, and an old key verifies tokens for one more period; two
+periods after its end a key leaves, with its spent set. `spent` keeps the
+spent ID of each used token under the ID of the key that verified it, so
+one token spends once. `rights` keeps the hash of each voucher or
+invitation right and whether it is used. `registrations` keeps the hash of
+the registration secret, its time, the count of chat tokens issued, and the
+invitation balance and refill time. `daily` keeps counters for each day,
+with no per-person data. `exchanged` of `daily` counts tokens that an
+exchange spent, apart from `spent_chat` and `spent_invite`.
 
 the settings are flags of `imd`, each with a default: `--chat-budget`
-(1000), `--invite-start` (3), `--invite-refill-days` (7),
-`--invite-max` (20), `--invite-delay-days` (7),
-`--daily-registrations` (200), `--token-batch` (50), and
-`--token-period-days` (30). example: `imd --chat-budget 500
---token-period-days 14`. the README, section "access settings of the
-server", has the table.
+(1000), `--invite-start` (3), `--invite-refill-days` (7), `--invite-max`
+(20), `--invite-delay-days` (7), `--daily-registrations` (200),
+`--token-batch` (50), and `--token-period-days` (30). example:
+`imd --chat-budget 500 --token-period-days 14`. the README, section "access
+settings of the server", has the table.
 
-`imd --rotate-token-keys` (no default, no argument; needs the
-password; stop the server first) is the emergency turnover. it sets
-the start and the end of each row of `token_keys` to 0. so each old
-key is `expired` at once under any `--token-period-days`, also after a
-restart with a longer period. the usual cleanup deletes the rows with
-their spent sets, and the next request makes a new key of each kind.
-the command prints one line when it is done. example:
-`imd --rotate-token-keys`.
+`imd --rotate-token-keys` (no default, no argument; needs the password;
+stop the server first) is the emergency turnover. it sets the start and the
+end of each row of `token_keys` to 0. so each old key is `expired` at once
+under any `--token-period-days`, also after a restart with a longer period.
+the usual cleanup deletes the rows with their spent sets, and the next
+request makes a new key of each kind. the command prints one line when it
+is done. example: `imd --rotate-token-keys`.
 
 the day flags take 1 to 3650 (`--invite-delay-days` 0 to 3650), and
 `--token-batch` takes 1 to 500.
 
-the running server writes `stats.json` in the profile folder, next
-to `vault.db`, at start and each minute: a temporary file with mode
-0600, then a rename. it is plain JSON, not encrypted, so it holds
-counts only and no per-person data. the fields are `written_at` (UTC
-seconds), `live_logs`, `stored_bytes` (record bytes), `total_limit`,
-and `daily`, a list of the last 30 days. a row has `day` (days from
-1970-01-01), `registrations`, `issued_chat`, `issued_invite`,
-`spent_chat`, `spent_invite`, `exchanged`, `refunds`, and
-`quota_refusals`. `imd --stats` prints it with no password, for example
-`imd --stats -p ~/.local/share/imd/default`.
+the running server writes `stats.json` in the profile folder, next to
+`vault.db`, at start and each minute: a temporary file with mode 0600, then
+a rename. it is plain JSON, not encrypted, so it holds counts only and no
+per-person data. the fields are `written_at` (UTC seconds), `live_logs`,
+`stored_bytes` (record bytes), `total_limit`, and `daily`, a list of the
+last 30 days. a row has `day` (days from 1970-01-01), `registrations`,
+`issued_chat`, `issued_invite`, `spent_chat`, `spent_invite`, `exchanged`,
+`refunds`, and `quota_refusals`. `imd --stats` prints it with no password,
+for example `imd --stats -p ~/.local/share/imd/default`.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest
 records leave when a log is above 64 MiB. closing a box removes its open
 requests.
 
-unlock the server profile through a masked operator prompt. the initial
-TLS key is generated locally and never exported as a plaintext PEM file.
-only public certificate information can be shown in ordinary diagnostics.
+unlock the server profile through a masked operator prompt. the initial TLS
+key is generated locally and never exported as a plaintext PEM file. only
+public certificate information can be shown in ordinary diagnostics.
 enrollment data must be shared explicitly through a private setup view,
 never mixed into routine server logs.
 
 ## atomic client operations
 
 serialize state-changing operations per profile. each operation uses one
-database connection and one transaction. the OpenMLS provider borrows
-that connection while application repositories use the same transaction.
+database connection and one transaction. the OpenMLS provider borrows that
+connection while application repositories use the same transaction.
 
 for outgoing text:
 
@@ -226,19 +219,18 @@ for incoming text:
 for setup, joining, invitation consumption, pinned contact keys, return
 delivery credentials, and acceptance ciphertext share the same boundary.
 durable rejected-input records must not consume invitations or modify
-trusted MLS state. ACK of rejected transport data follows that record,
-not an application success receipt.
+trusted MLS state. ACK of rejected transport data follows that record, not
+an application success receipt.
 
 a group join attempt saves each step before the next network call:
 
-1. the member key, the key package, and the code data, before the reply
-   log is made. a restart makes the log for this key, never a new key.
+1. the member key, the key package, and the code data, before the reply log
+   is made. a restart makes the log for this key, never a new key.
 2. the reply log and the sealed request, before the first post.
-3. "unknown" before each post, and "stored" after the reply. a retry
-   posts the same bytes; the server gives the first number again and
-   stores nothing twice. a refused first post deletes the attempt; a
-   refused later post waits for the welcome, because an earlier post
-   may be stored.
+3. "unknown" before each post, and "stored" after the reply. a retry posts
+   the same bytes; the server gives the first number again and stores
+   nothing twice. a refused first post deletes the attempt; a refused later
+   post waits for the welcome, because an earlier post may be stored.
 4. the joined MLS group and the ready chat, in one transaction.
 
 when any operation fails, roll back and discard every mutated in-memory
@@ -253,8 +245,8 @@ observations include decryption after reload, not just SQL row counts.
 
 inject termination in a child process after MLS writes and after
 application writes but before commit. reopen from a new process and prove
-the old group state and application state remain together. then repeat
-with termination after commit and prove both new states survived.
+the old group state and application state remain together. then repeat with
+termination after commit and prove both new states survived.
 
 also inject an ordinary transaction error and attempt another operation
 after recovery. this must expose accidental reuse of mutated in-memory
@@ -262,8 +254,8 @@ group state. marker scans cover live journals and configured temporary
 paths, as well as the closed profile directory.
 
 evidence must distinguish a process kill from a simulated returned error.
-it must not claim power-loss durability solely from a clean shutdown or
-an ordinary rollback test. host storage behavior remains a named limit.
+it must not claim power-loss durability solely from a clean shutdown or an
+ordinary rollback test. host storage behavior remains a named limit.
 
 ## deployment boundary
 
@@ -271,9 +263,9 @@ the owner requires no plaintext sensitive data on disk. application file
 tests cover only application-managed outputs. protected OS swap, dumps,
 hibernation, terminal recording, backups, and volume access also matter.
 
-the observed macOS host has FileVault and encrypted swap. verify the
-Linux guest and test environment separately. do not claim arbitrary
-deployments satisfy the complete requirement based on those observations.
+the observed macOS host has FileVault and encrypted swap. verify the Linux
+guest and test environment separately. do not claim arbitrary deployments
+satisfy the complete requirement based on those observations.
 
 a restored valid old profile may pass page authentication. detecting
 hostile whole-profile rollback needs a separate trusted state or recovery

@@ -7,19 +7,19 @@ starts. the order is not a priority.
 
 ## gateways and invitation onboarding
 
-the [gateway design][gateways] records the owner discussion of
-2026-11-13: full access by invitation, independent gateways in one
-client, a server-enforced limit of 1000 chats per user per gateway,
-temporary contact from groups, and trust boundaries. recovery proposals
-and unresolved access and quota mechanisms are marked separately.
+the [gateway design][gateways] records the owner discussion of 2026-11-13:
+full access by invitation, independent gateways in one client, a
+server-enforced limit of 1000 chats per user per gateway, temporary contact
+from groups, and trust boundaries. recovery proposals and unresolved access
+and quota mechanisms are marked separately.
 
-this is future work, not implemented behavior or an execution plan.
-the full-access decision supersedes the earlier join-only proposal.
-a later server code must not be required to create chats.
-a profile that starts from an invitation alone is part of this work:
-the inviter makes the logs of the joiner, as the device link does.
-the anonymous-token idea below remains a candidate;
-its registration and quota policy must follow the new design.
+this is future work, not implemented behavior or an execution plan. the
+full-access decision supersedes the earlier join-only proposal. a later
+server code must not be required to create chats. a profile that starts
+from an invitation alone is part of this work: the inviter makes the logs
+of the joiner, as the device link does. the anonymous-token idea below
+remains a candidate; its registration and quota policy must follow the new
+design.
 
 [gateways]: superpowers/specs/2026-11-13-gateways-design.md
 
@@ -32,10 +32,10 @@ secret is one for all clients, so an operator must give it to each person
 through a trusted channel. a leaked secret lets anyone create logs until
 the operator rotates it, and then each client needs the new secret.
 
-a personal code for each person, given at the first registration, would
-fix this, but the client would show it at each new log. then the server
-can link all chats of one person, which breaks the separate identity of
-each chat ([ADR 0004](adr/0004-identity-and-log-for-each-chat.md)).
+a personal code for each person, given at the first registration, would fix
+this, but the client would show it at each new log. then the server can
+link all chats of one person, which breaks the separate identity of each
+chat ([ADR 0004](adr/0004-identity-and-log-for-each-chat.md)).
 
 ### idea
 
@@ -44,8 +44,8 @@ Privacy Pass:
 
 1. a person registers once: by an invitation of the operator, or openly
    with a limit for each address or a proof of work.
-2. the client gets a batch of tokens that it blinds before the server
-   signs them.
+2. the client gets a batch of tokens that it blinds before the server signs
+   them.
 3. each new log uses one token. the server checks its own signature and
    that the token is not used, but it cannot link the token to the
    registration.
@@ -59,8 +59,8 @@ Privacy Pass:
 
 ### open points
 
-- which blind signature scheme (for example RSA blind signatures, RFC
-  9474, or a VOPRF, RFC 9497) and which Rust crate.
+- which blind signature scheme (for example RSA blind signatures, RFC 9474,
+  or a VOPRF, RFC 9497) and which Rust crate.
 - how many tokens in a batch, how a client gets more, and how the server
   stores used tokens.
 - how an operator invites a person, and how an open server limits
@@ -69,34 +69,33 @@ Privacy Pass:
 
 ## reply to a message
 
-the owner asked on 2026-11-09 for a reply: a message that names an
-earlier message and shows a short quote of it. the reference goes
-inside the encrypted text, so it is a protocol change; it needs a spec
-for the record format, a deleted or unknown target, and both clients.
+the owner asked on 2026-11-09 for a reply: a message that names an earlier
+message and shows a short quote of it. the reference goes inside the
+encrypted text, so it is a protocol change; it needs a spec for the record
+format, a deleted or unknown target, and both clients.
 
 ## rights for one member
 
-the owner asked on 2026-11-09 for rights that an admin gives to one
-member: invite and approve join requests. today the admin rights are
-one set for the role, and only an owner or admin approves a link
-request. it changes the group state format and the commit rules, so it
-needs its own spec after the group admission plan.
+the owner asked on 2026-11-09 for rights that an admin gives to one member:
+invite and approve join requests. today the admin rights are one set for
+the role, and only an owner or admin approves a link request. it changes
+the group state format and the commit rules, so it needs its own spec after
+the group admission plan.
 
 ## anonymous direct contact from a group
 
 ### problem of contact
 
-groups are anonymous: a member knows the others only by a local name.
-a member who wants to talk to another member alone has no way to do it
+groups are anonymous: a member knows the others only by a local name. a
+member who wants to talk to another member alone has no way to do it
 without a contact code from outside, which shows who the person is.
 
 ### idea for contact
 
-a member sends a contact request to another member inside the group,
-sealed to that member. the receiver accepts or ignores it. on accept, a
-new direct chat starts with new keys, so that the direct chat does not
-link to the group identity on the server. the owner asked for this on
-2026-11-08.
+a member sends a contact request to another member inside the group, sealed
+to that member. the receiver accepts or ignores it. on accept, a new direct
+chat starts with new keys, so that the direct chat does not link to the
+group identity on the server. the owner asked for this on 2026-11-08.
 
 ### open points for contact
 
@@ -110,8 +109,8 @@ design: `docs/superpowers/specs/2026-11-10-multi-device-design.md`.
 ### problem of one device
 
 each profile is one device with its own MLS keys. a person cannot use one
-account on a Mac and a phone, and settings cannot show the active
-sessions of an account.
+account on a Mac and a phone, and settings cannot show the active sessions
+of an account.
 
 ### idea for devices
 
@@ -124,8 +123,8 @@ sessions of an account.
 
 - how the members of a group see that two leaves are one person.
 - how the verification code covers more devices.
-- how a new device gets the history: an old device sends it, see the
-  spec, section 8.
+- how a new device gets the history: an old device sends it, see the spec,
+  section 8.
 - the change to the protocol and the threat model.
 
 ## gateways stage A follow-ups
@@ -135,24 +134,24 @@ from the final review of gateways stage A.
 - statistics: count quota refusals by kind and show the share of the
   ceiling.
 - the TLS tests assert any error, not the `ProtocolVersion` alert.
-- stage B: the client checks that a `PublicKey` hashes to the `KeyId`.
-  the key consistency check compares two key IDs per kind and
-  `starts_at`. add a test of the refusal of an identity key.
-- stage C: an invite token becomes a right, because no operation
-  spends invite tokens yet.
-- stage C: a `redeem` retry after a lost reply gets `conflict`. the
-  client keeps the secret, then sends `issue`; the first batch is lost.
-- stage C: the final voucher format (`imv1:` is a stopgap) and a QR
-  output of vouchers.
+- stage B: the client checks that a `PublicKey` hashes to the `KeyId`. the
+  key consistency check compares two key IDs per kind and `starts_at`. add
+  a test of the refusal of an identity key.
+- stage C: an invite token becomes a right, because no operation spends
+  invite tokens yet.
+- stage C: a `redeem` retry after a lost reply gets `conflict`. the client
+  keeps the secret, then sends `issue`; the first batch is lost.
+- stage C: the final voucher format (`imv1:` is a stopgap) and a QR output
+  of vouchers.
 
 ## devices stage 2 follow-ups
 
-from the final review of stage 2. raise the priority of the first item
-for the stage of device removal.
+from the final review of stage 2. raise the priority of the first item for
+the stage of device removal.
 
-- the sender index of a past epoch: a leaf index of an old epoch can
-  point at another device after a removal. needs a check before the
-  removal stage.
+- the sender index of a past epoch: a leaf index of an old epoch can point
+  at another device after a removal. needs a check before the removal
+  stage.
 - the ghost device on D1 when D2 retries after D1 confirmed. tie to the
   device removal stage.
 - `sync_self` skips the trailing `flush()` after an error
@@ -160,79 +159,73 @@ for the stage of device removal.
   `tracing::warn`; do not put it in `first`.
 - D2 shows the SAS about a day after a reject or an expiry
   (`devices.rs:150,504`).
-- a lost Leaf or Package, or a failed `join_device`: the transfer
-  stops with no re-send, and D1 marks it Done. `commit_add` maps
-  non-db errors to `Ok(false)`, so the transfer is dropped for good
-  (`transfer.rs:526,608`).
-- own text from another device has no `record_token`, so this device
-  cannot erase its server copy.
-- a direct chat shows no peer device count (`MemberView` only for
-  groups).
-- both owner devices run the departed-manager rotation: one wasted
-  request, it converges, untested (`group.rs:903,1404`).
-- a device add holds the pending-commit slot: a user group change gets
-  Busy with no reason.
-- demotion is not checked at the Offered step (tokens are dead after
-  the rotation, no leak).
-- a pre-upgrade `Access{to: root}` outbox entry is dropped if the root
-  leaf went before the flush (`client/group.rs:1070`); `queue_access`
-  skips a role holder with no leaf, untested (`client/group.rs:1041`).
+- a lost Leaf or Package, or a failed `join_device`: the transfer stops
+  with no re-send, and D1 marks it Done. `commit_add` maps non-db errors to
+  `Ok(false)`, so the transfer is dropped for good (`transfer.rs:526,608`).
+- own text from another device has no `record_token`, so this device cannot
+  erase its server copy.
+- a direct chat shows no peer device count (`MemberView` only for groups).
+- both owner devices run the departed-manager rotation: one wasted request,
+  it converges, untested (`group.rs:903,1404`).
+- a device add holds the pending-commit slot: a user group change gets Busy
+  with no reason.
+- demotion is not checked at the Offered step (tokens are dead after the
+  rotation, no leak).
+- a pre-upgrade `Access{to: root}` outbox entry is dropped if the root leaf
+  went before the flush (`client/group.rs:1070`); `queue_access` skips a
+  role holder with no leaf, untested (`client/group.rs:1041`).
 - `join_self` compares leaf-key sets; add member count == list length
   (`self_group.rs:414`). `load_psks` and build storage errors map to
-  invalid (`self_group.rs:357`). no tests for primary change,
-  Remove or Update proposal, path leaf change
-  (`self_group.rs:470,474,492`). `to_extension` does not validate; add
-  a comment (`self_state.rs:917`).
+  invalid (`self_group.rs:357`). no tests for primary change, Remove or
+  Update proposal, path leaf change (`self_group.rs:470,474,492`).
+  `to_extension` does not validate; add a comment (`self_state.rs:917`).
 - `await_link_welcome`: a fetch error skips the `WELCOME_WAIT` cleanup
   (`devices.rs:443`). the self log and the reply log are made before a
   transaction that can fail; the reply log manage token is dropped
   (`devices.rs:225,318`).
 - the `LinkReply` AEAD has no AAD and the header has no version
-  (`link_code.rs:201-245`). `decode` allows 300 s skew past the 10 min
-  life (`link_code.rs:86,167`). error text "invalid code" against
-  "invalid link code" (`link_code.rs:137`). `FIXED_SAS` sits after its
-  use (`link_code.rs:362`).
+  (`link_code.rs:201-245`). `decode` allows 300 s skew past the 10 min life
+  (`link_code.rs:86,167`). error text "invalid code" against "invalid link
+  code" (`link_code.rs:137`). `FIXED_SAS` sits after its use
+  (`link_code.rs:362`).
 - a forged Welcome has a junk payload; only the forged Offer proves the
-  primary check. the welcome payload chain hash is unused and the
-  comment disagrees (`transfer.rs:377,428`). the test helper `offer()`
-  builds a Link (`transfer.rs:742`). the D2 chat is Unverified (stage
-  3b).
+  primary check. the welcome payload chain hash is unused and the comment
+  disagrees (`transfer.rs:377,428`). the test helper `offer()` builds a
+  Link (`transfer.rs:742`). the D2 chat is Unverified (stage 3b).
 - a direct append failure skips `read_log` in that sync (`sync.rs:850`).
-  `start_update` hides non-SQLite errors with no log line
-  (`sync.rs:917`). `own_leaf_ready` loads the MLS group at each sync
-  (`sync.rs:908`).
-- the sender leaf goes through `root_of` twice for a commit
-  (`mod.rs:436`, `group.rs:411`). Capabilities are compared by `==`,
-  which depends on order (`mod.rs:410,441`). the lost-commit evidence
-  test does not assert the loss (`caps.rs:1042`). `device_chat` builds
-  `GroupState` twice (`client/group.rs:1499`).
+  `start_update` hides non-SQLite errors with no log line (`sync.rs:917`).
+  `own_leaf_ready` loads the MLS group at each sync (`sync.rs:908`).
+- the sender leaf goes through `root_of` twice for a commit (`mod.rs:436`,
+  `group.rs:411`). Capabilities are compared by `==`, which depends on
+  order (`mod.rs:410,441`). the lost-commit evidence test does not assert
+  the loss (`caps.rs:1042`). `device_chat` builds `GroupState` twice
+  (`client/group.rs:1499`).
 - no tests for own Left ignored, own Caps skip, removal line and count
   down, `MemberView.devices` through `Client`. the comment of
   `device_counts` has a poor wording.
-- `/device` subcommands are case-sensitive but `device_join_rest` is
-  not. the `LinkSas` and `LinkCode` event payloads are unused. the
-  worker mapping of `LinkDevice`, `JoinDevice`, `ConfirmLink` is
-  untested. an unreachable `None` arm in `parse_device_join`. the
-  comment of `Event::Imported` sits above the new arm (`state.rs:617`).
-- the GUI Devices window: `sync` runs from `render()` and changes
-  fields (`devices.rs:355,383`), an unused `TransferView` line (797), an
-  unused `clock` field, an expiry seen only on the 15 s tick, tests
-  check presence and not the SAS text, a tempdir leak in tests, the
-  empty-feed button takes two steps. `panels.rs:513` calls `now()`
-  with no link.
-- `LinkJoin.join_box` is required under `deny_unknown_fields`: fine
-  while stage 2 is unshipped.
-- the tolerant reader of `own.offer` and `own.joining` drops any
-  value that does not parse, not only the old shape
-  (`state.rs:93-101`); no round-trip test of a current `LinkJoin`.
-  the reply HPKE uses ChaCha20-Poly1305, the MLS suite uses AES-128-GCM
-  (documented). `reply_key` is not checked when the request comes.
-- `link_device`: a join box stays if `create_log` fails after it; the
-  reply logs of expired or rejected offers are never closed. a failed
-  `initialize_from_link` leaves one unused identity leaf. no notice
-  "this device is not linked" after the wait ends, only on an action.
-- a transfer that starts has an empty `late` list, so a group shows
-  its title until the first step; the "and N more" text is untested.
+- `/device` subcommands are case-sensitive but `device_join_rest` is not.
+  the `LinkSas` and `LinkCode` event payloads are unused. the worker
+  mapping of `LinkDevice`, `JoinDevice`, `ConfirmLink` is untested. an
+  unreachable `None` arm in `parse_device_join`. the comment of
+  `Event::Imported` sits above the new arm (`state.rs:617`).
+- the GUI Devices window: `sync` runs from `render()` and changes fields
+  (`devices.rs:355,383`), an unused `TransferView` line (797), an unused
+  `clock` field, an expiry seen only on the 15 s tick, tests check presence
+  and not the SAS text, a tempdir leak in tests, the empty-feed button
+  takes two steps. `panels.rs:513` calls `now()` with no link.
+- `LinkJoin.join_box` is required under `deny_unknown_fields`: fine while
+  stage 2 is unshipped.
+- the tolerant reader of `own.offer` and `own.joining` drops any value that
+  does not parse, not only the old shape (`state.rs:93-101`); no round-trip
+  test of a current `LinkJoin`. the reply HPKE uses ChaCha20-Poly1305, the
+  MLS suite uses AES-128-GCM (documented). `reply_key` is not checked when
+  the request comes.
+- `link_device`: a join box stays if `create_log` fails after it; the reply
+  logs of expired or rejected offers are never closed. a failed
+  `initialize_from_link` leaves one unused identity leaf. no notice "this
+  device is not linked" after the wait ends, only on an action.
+- a transfer that starts has an empty `late` list, so a group shows its
+  title until the first step; the "and N more" text is untested.
 - `imd`: a read-only open of a profile that needs WAL recovery after a
   crash fails with the general text; start the server once to recover.
 - the first device is named "device 1"; there is no rename of a device.
@@ -249,63 +242,62 @@ release beyond the devices of the owner.
 - task 1: `drop_refused_add` has no `tracing::warn`; test clutter.
 - task 2: `advance_transfers` loads and saves `State` on each sync of a
   primary that has other devices.
-- task 4: no test of the `open_devices` output; no test of the refusal
-  with devices off; a KeyChange of a bound leaf maps to `invalid()`;
-  the doc of `rekey_leaf` omits `devices_on`; a plain string error.
-- task 5: `known_caps` counts readers; the Committing step loop is
-  copied 3 times; no test of the welcomed-maker arrival match; an
-  orphan signer stays when `key_package` fails in `rooted_offer`;
-  RootSent stays forever when the primary skips a root (`MAX_CHATS`,
-  peerless chat, reader). it needs a visible state.
-- task 6: `commit_rekey` maps non-rusqlite errors to wait with no log;
-  an unused signer stays after a lost rekey; the root stays when the
-  maker became a reader or the chat closed.
-- task 7: a reader's departing chat waits forever; a group with one
-  person gets no proposals; `delete_and_tell` drops the `flush_self`
-  error (log it); `unwrap_or(false)` in the filter; a partial append in
-  leave is untested.
-- a failed user action resumes any open terminal form: it must resume
-  only a working form when no action is pending, else it clears typed
-  text or allows a second submit (`app.rs` `sync`).
-- a rotated waiting commit with no `seq` is dropped at `left`, and the
-  new write token never reaches the others (as before stage 3a).
+- task 4: no test of the `open_devices` output; no test of the refusal with
+  devices off; a KeyChange of a bound leaf maps to `invalid()`; the doc of
+  `rekey_leaf` omits `devices_on`; a plain string error.
+- task 5: `known_caps` counts readers; the Committing step loop is copied 3
+  times; no test of the welcomed-maker arrival match; an orphan signer
+  stays when `key_package` fails in `rooted_offer`; RootSent stays forever
+  when the primary skips a root (`MAX_CHATS`, peerless chat, reader). it
+  needs a visible state.
+- task 6: `commit_rekey` maps non-rusqlite errors to wait with no log; an
+  unused signer stays after a lost rekey; the root stays when the maker
+  became a reader or the chat closed.
+- task 7: a reader's departing chat waits forever; a group with one person
+  gets no proposals; `delete_and_tell` drops the `flush_self` error (log
+  it); `unwrap_or(false)` in the filter; a partial append in leave is
+  untested.
+- a failed user action resumes any open terminal form: it must resume only
+  a working form when no action is pending, else it clears typed text or
+  allows a second submit (`app.rs` `sync`).
+- a rotated waiting commit with no `seq` is dropped at `left`, and the new
+  write token never reaches the others (as before stage 3a).
 
 ## group join name and request code
 
 owner decision 2026-11-13. a join request must let the approver decide:
 
-- the joiner types an own name for this group, kept in `im.member.v1`
-  of the key package leaf. the field is empty each time: no default
-  name and no prefill of the last name, because one name links chats.
-- the joiner sees a request code: a hash of the request key and the
-  group ID (64 to 80 bits) in the symbols of `identity/`, and tells it
-  on another channel. the approver sees "says: NAME" and the same code
-  next to the request. the 4-byte short ID is not enough: a 32-bit
-  prefix can be ground.
-- part of the design of gateways step 1 (the invitation flow). owner
-  order of 2026-11-13: gateways design, gateways code, devices stages
-  3b and 3c; the iOS client later. a simplification pass was tried and
-  stopped the same day: the core had little duplication.
+- the joiner types an own name for this group, kept in `im.member.v1` of
+  the key package leaf. the field is empty each time: no default name and
+  no prefill of the last name, because one name links chats.
+- the joiner sees a request code: a hash of the request key and the group
+  ID (64 to 80 bits) in the symbols of `identity/`, and tells it on another
+  channel. the approver sees "says: NAME" and the same code next to the
+  request. the 4-byte short ID is not enough: a 32-bit prefix can be
+  ground.
+- part of the design of gateways step 1 (the invitation flow). owner order
+  of 2026-11-13: gateways design, gateways code, devices stages 3b and 3c;
+  the iOS client later. a simplification pass was tried and stopped the
+  same day: the core had little duplication.
 
 ## slow tests
 
-the `im-core` lib tests take about 3 minutes of awake time. Argon2id
-(64 MiB, 3 passes) runs unoptimized in debug builds, and SQLCipher with
+the `im-core` lib tests take about 3 minutes of awake time. Argon2id (64
+MiB, 3 passes) runs unoptimized in debug builds, and SQLCipher with
 `cipher_memory_security=ON` calls mlock for each allocation. idea:
-`[profile.dev.package.*] opt-level = 3` for argon2, libsqlite3-sys, and
-the crypto crates. the macOS machine sleeps in long runs: use
-`caffeinate -i`.
+`[profile.dev.package.*] opt-level = 3` for argon2, libsqlite3-sys, and the
+crypto crates. the macOS machine sleeps in long runs: use `caffeinate -i`.
 
 ## remove this device and sign out
 
-the owner asked on 2026-11-12 for an action "remove this device" (sign
-out of this device). before the profile data goes, the device removes
-its leaf from the self group and from each chat, so no dead leaf stays
-and the slot of 5 devices is free. a primary hands the primary role to
-another device first, or the action warns that no device can link a new
-one. today a deleted profile leaves its leaves in all chats, and a
-deleted primary leaves the other devices with no primary. it belongs to
-stage 4 (removal and recovery) of the devices spec.
+the owner asked on 2026-11-12 for an action "remove this device" (sign out
+of this device). before the profile data goes, the device removes its leaf
+from the self group and from each chat, so no dead leaf stays and the slot
+of 5 devices is free. a primary hands the primary role to another device
+first, or the action warns that no device can link a new one. today a
+deleted profile leaves its leaves in all chats, and a deleted primary
+leaves the other devices with no primary. it belongs to stage 4 (removal
+and recovery) of the devices spec.
 
 ## product name
 
@@ -315,12 +307,12 @@ still "im-gui" and must come from `DISPLAY_NAME`.
 
 ## documents for users
 
-the owner asked on 2026-11-10 for documents for users, for the site and
-for GitHub. they go into `docs/user/` as Markdown, so the text changes
-with the code in one commit; a site can come from the same files later.
-first: install, the first chat, the comparison of the verification code,
-"the key of the peer changed", groups and invitations. devices come after
-stage 2 of the devices spec, when the link flow exists.
+the owner asked on 2026-11-10 for documents for users, for the site and for
+GitHub. they go into `docs/user/` as Markdown, so the text changes with the
+code in one commit; a site can come from the same files later. first:
+install, the first chat, the comparison of the verification code, "the key
+of the peer changed", groups and invitations. devices come after stage 2 of
+the devices spec, when the link flow exists.
 
 ## links and references
 

@@ -2,30 +2,29 @@
 
 ## status
 
-version 3. version 2 replaced the first-chat queues and grants with one
-log for each chat and one identity for each chat. version 3 adds record
+version 3. version 2 replaced the first-chat queues and grants with one log
+for each chat and one identity for each chat. version 3 adds record
 deletion, record digests, and the hash chain of a group log. see
 [ADR 0004](adr/0004-identity-and-log-for-each-chat.md). there is no
-compatibility with versions 1 and 2, their profiles, their codes, or
-their groups. groups use the
-same log and add roles, rights, and invitations; see
+compatibility with versions 1 and 2, their profiles, their codes, or their
+groups. groups use the same log and add roles, rights, and invitations; see
 [groups](#groups).
 
 ## encoding and limits
 
-all integer lengths in binary encodings are unsigned big-endian values.
-all timestamps are Unix seconds. obtain random identifiers and secrets
-from the operating system random source.
+all integer lengths in binary encodings are unsigned big-endian values. all
+timestamps are Unix seconds. obtain random identifiers and secrets from the
+operating system random source.
 
-each service frame is a four-byte length followed by one UTF-8 JSON
-object. the length excludes its own four bytes. reject zero-length frames
-and lengths above 262144 bytes before reading or allocating the body.
-requests and responses have `version: 3`. the server refuses any other
-version with `invalid`.
+each service frame is a four-byte length followed by one UTF-8 JSON object.
+the length excludes its own four bytes. reject zero-length frames and
+lengths above 262144 bytes before reading or allocating the body. requests
+and responses have `version: 3`. the server refuses any other version with
+`invalid`.
 
 use strict schemas: reject unknown fields, duplicate fields, wrong types,
-and trailing data. binary JSON fields use base64url without padding, in
-the canonical form.
+and trailing data. binary JSON fields use base64url without padding, in the
+canonical form.
 
 limits are:
 
@@ -34,12 +33,11 @@ limits are:
 - maximum message text: 32768 bytes of valid UTF-8.
 - maximum join request: 8192 bytes.
 - maximum fetch batch: 32 records or join requests.
-- record retention: 14 days. each log keeps at most 64 MiB of payload,
-  and the oldest records go first. all logs together keep at most 8 GiB.
-- append rate: each log takes at most 300 appends and 16 MiB in each
-  60 seconds. a log with no record for 8 weeks goes away.
-- each log: at most 16 join boxes. each join box: at most 64 open
-  requests.
+- record retention: 14 days. each log keeps at most 64 MiB of payload, and
+  the oldest records go first. all logs together keep at most 8 GiB.
+- append rate: each log takes at most 300 appends and 16 MiB in each 60
+  seconds. a log with no record for 8 weeks goes away.
+- each log: at most 16 join boxes. each join box: at most 64 open requests.
 - maximum concurrent service connections: 64; request timeout: 10 seconds.
 
 ## operations
@@ -66,171 +64,163 @@ box IDs and all tokens are random 32-byte values.
 | `delete_log` | manage token of a paid log | `refunded` |
 
 - `create_log` takes the three token hashes.
-- `append` can carry `record_hash`, the hash of a random record token.
-  with that token, the author can later delete the record.
-- each fetched record has `seq`, `stored_at`, `payload`, and `digest`,
-  the SHA-256 of the payload. a deleted record keeps its number and
-  digest and has `payload: null`, so that the log has no holes.
-- `delete_record` takes `log`, `seq`, and `token`. a record that is
-  already deleted or gone by retention gets `done`, so that a retry
-  never blocks a client. a wrong token gets `unauthorized`.
+- `append` can carry `record_hash`, the hash of a random record token. with
+  that token, the author can later delete the record.
+- each fetched record has `seq`, `stored_at`, `payload`, and `digest`, the
+  SHA-256 of the payload. a deleted record keeps its number and digest and
+  has `payload: null`, so that the log has no holes.
+- `delete_record` takes `log`, `seq`, and `token`. a record that is already
+  deleted or gone by retention gets `done`, so that a retry never blocks a
+  client. a wrong token gets `unauthorized`.
 - the server knows no epochs. each record is opaque, and the log order is
   the order of the appends. members, not the server, decide which commit
   counts; see [commit order](#commit-order).
 - `rotate_tokens` sets new read, write, and manage hashes for a log. the
   old tokens stop at once.
 - an append above the rate gets `quota`.
-- `post_join` to a closed box gets `closed`. a request above the limit
-  gets `invalid`, and a full box gets `quota`.
+- `post_join` to a closed box gets `closed`. a request above the limit gets
+  `invalid`, and a full box gets `quota`.
 - the server knows no members, names, or links between logs.
 
 ### access tokens
 
 a chat token pays for a new log. the tokens are VOPRF tokens (RFC 9497,
 VOPRF mode, `ristretto255-SHA512`); see [standards](standards.md). the
-server evaluates blinded elements, so it cannot link an issue to a
-spend. each token kind, `chat` and `invite`, has its own key, so a
-token of one kind does not pay for the other.
+server evaluates blinded elements, so it cannot link an issue to a spend.
+each token kind, `chat` and `invite`, has its own key, so a token of one
+kind does not pay for the other.
 
 wire forms:
 
-- a blinded element and an evaluated element are 32 bytes; a batch
-  proof is 64 bytes; a public key is 32 bytes. all are base64url
-  strings.
+- a blinded element and an evaluated element are 32 bytes; a batch proof is
+  64 bytes; a public key is 32 bytes. all are base64url strings.
 - a key ID is the full SHA-256 of the public key, 32 bytes.
-- a token is `{"key": KEY_ID, "token": {"input": 32 bytes, "output":
-  64 bytes}}`.
+- a token is
+  `{"key": KEY_ID, "token": {"input": 32 bytes, "output": 64 bytes}}`.
 - a token key is `{"kind", "id", "public", "starts_at", "ends_at"}`.
 
 operations:
 
-- `token_keys {}` gives each key that still verifies, with a current
-  key of each kind. the client checks that `public` hashes to `id`.
-- `redeem {right, secret, blinded}` uses a registration right once. a
-  used right gets `conflict`, an unknown right `unauthorized`.
-  `secret` is a random 32-byte value of the client; the server keeps
-  its SHA-256 only, and a known secret gets `conflict`. `blinded` has
-  1 to the batch size (default 50) plus one elements: the first batch
-  of chat tokens and one token for the self group. the reply is
+- `token_keys {}` gives each key that still verifies, with a current key of
+  each kind. the client checks that `public` hashes to `id`.
+- `redeem {right, secret, blinded}` uses a registration right once. a used
+  right gets `conflict`, an unknown right `unauthorized`. `secret` is a
+  random 32-byte value of the client; the server keeps its SHA-256 only,
+  and a known secret gets `conflict`. `blinded` has 1 to the batch size
+  (default 50) plus one elements: the first batch of chat tokens and one
+  token for the self group. the reply is
   `registered {evaluated, proof, key}`, with one proof for the batch.
 - `issue {secret, kind, blinded}` gives a batch of `kind` (`chat` or
-  `invite`) tokens to the registration of `secret`. an unknown secret
-  gets `unauthorized`. `blinded` has 1 to the batch size elements. the
-  reply is `issued {evaluated, proof, key}`. the budgets below bound
-  a batch; a batch over a budget gets `quota` and changes nothing.
-- `create_log` takes `enrollment` or `token` (a chat token), not both
-  and not none, else `invalid`. a log made with a token is paid.
+  `invite`) tokens to the registration of `secret`. an unknown secret gets
+  `unauthorized`. `blinded` has 1 to the batch size elements. the reply is
+  `issued {evaluated, proof, key}`. the budgets below bound a batch; a
+  batch over a budget gets `quota` and changes nothing.
+- `create_log` takes `enrollment` or `token` (a chat token), not both and
+  not none, else `invalid`. a log made with a token is paid.
 - `create_join_box` takes `enrollment`, `token`, or none of them. with
-  none, the log must be paid: one chat token pays for a log and its
-  boxes. a log of the enrollment with no token gets `unauthorized`. a
-  token on a log that is paid already gets `invalid`, and the token is
-  not spent.
-- `delete_log {log, manage, blinded}` removes a paid log with its
-  records, join boxes, and join requests, and gives back one chat
-  token: `refunded {evaluated, proof, key}`. a wrong manage token or a
-  log that is gone gets `unauthorized`, so a log refunds once. a log of
-  the enrollment gets `invalid`.
+  none, the log must be paid: one chat token pays for a log and its boxes.
+  a log of the enrollment with no token gets `unauthorized`. a token on a
+  log that is paid already gets `invalid`, and the token is not spent.
+- `delete_log {log, manage, blinded}` removes a paid log with its records,
+  join boxes, and join requests, and gives back one chat token:
+  `refunded {evaluated, proof, key}`. a wrong manage token or a log that is
+  gone gets `unauthorized`, so a log refunds once. a log of the enrollment
+  gets `invalid`.
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
-  verifies and gives the same count of tokens with the current key.
-  the counts must match and be 1 to the batch size, else `invalid`.
+  verifies and gives the same count of tokens with the current key. the
+  counts must match and be 1 to the batch size, else `invalid`.
 
 budgets. each setting is a flag of `imd`; the README, section "access
 settings of the server", has the table and more examples:
 
 - chat: a registration may hold at most `--chat-budget` (default 1000)
-  issued chat tokens. `issue` and the chat tokens of the first
-  `redeem` batch count; the extra self group token, `exchange`, and a
-  refund of `delete_log` do not. a deleted log gives a token back, but
-  not budget. example: `imd --chat-budget 500`.
-- invite: the balance starts at `--invite-start` (default 3), refills
-  by 1 each `--invite-refill-days` (7), and stops at `--invite-max`
-  (20). `issue` refills the balance from the server clock, then spends
-  one for each token. a registration from an invite right gets no
-  invitation token for `--invite-delay-days` (7); a voucher
-  registration has no delay. example: `imd --invite-start 2
-  --invite-refill-days 14 --invite-max 10 --invite-delay-days 3`.
-- batch: `--token-batch` (default 50) tokens in one batch, for
-  example `imd --token-batch 25`. a key lives `--token-period-days`
-  (30), for example `imd --token-period-days 14`.
-- daily ceiling: `redeem` over `--daily-registrations` (default 200)
-  new registrations in a UTC day gets `quota`, and the right is not
-  spent. example: `imd --daily-registrations 50`.
-- the delay refusal shares `quota` with the budget refusals: an
-  `issue` of invite tokens during the delay gets `quota` too.
+  issued chat tokens. `issue` and the chat tokens of the first `redeem`
+  batch count; the extra self group token, `exchange`, and a refund of
+  `delete_log` do not. a deleted log gives a token back, but not budget.
+  example: `imd --chat-budget 500`.
+- invite: the balance starts at `--invite-start` (default 3), refills by 1
+  each `--invite-refill-days` (7), and stops at `--invite-max` (20).
+  `issue` refills the balance from the server clock, then spends one for
+  each token. a registration from an invite right gets no invitation token
+  for `--invite-delay-days` (7); a voucher registration has no delay.
+  example:
+  `imd --invite-start 2 --invite-refill-days 14 --invite-max 10 --invite-delay-days 3`.
+- batch: `--token-batch` (default 50) tokens in one batch, for example
+  `imd --token-batch 25`. a key lives `--token-period-days` (30), for
+  example `imd --token-period-days 14`.
+- daily ceiling: `redeem` over `--daily-registrations` (default 200) new
+  registrations in a UTC day gets `quota`, and the right is not spent.
+  example: `imd --daily-registrations 50`.
+- the delay refusal shares `quota` with the budget refusals: an `issue` of
+  invite tokens during the delay gets `quota` too.
 - each refusal by a budget counts in `quota_refusals` of the day. an
-  `exchange` counts in `exchanged`, not in `spent_chat` or
-  `spent_invite`.
+  `exchange` counts in `exchanged`, not in `spent_chat` or `spent_invite`.
 
-voucher code: `imd --voucher N` (for example `imd --voucher 5`)
-prints N codes, one on each line. a
-code is `imv1:` and the base64url form, with no padding, of: the
-version (1 byte, value 1), the endpoint length (2 bytes) and the UTF-8
-endpoint (1 to 1024 bytes), the server pin (32 bytes), the right (32
-bytes), and the first 4 bytes of the SHA-256 of all before. the
-client sends the right in `redeem`. this form is for stage A; a later
-stage can replace it with a new version.
+voucher code: `imd --voucher N` (for example `imd --voucher 5`) prints N
+codes, one on each line. a code is `imv1:` and the base64url form, with no
+padding, of: the version (1 byte, value 1), the endpoint length (2 bytes)
+and the UTF-8 endpoint (1 to 1024 bytes), the server pin (32 bytes), the
+right (32 bytes), and the first 4 bytes of the SHA-256 of all before. the
+client sends the right in `redeem`. this form is for stage A; a later stage
+can replace it with a new version.
 
 the server checks a token in this order, all in the transaction of the
 operation:
 
 1. parse the request; a wrong batch size gets `invalid`.
-2. find the key of the token by its ID. a key that is out of its
-   validity or unknown gets `expired`; a key of the other kind gets
-   `unauthorized`.
+2. find the key of the token by its ID. a key that is out of its validity
+   or unknown gets `expired`; a key of the other kind gets `unauthorized`.
 3. verify the token under that key in constant time. a bad token gets
    `unauthorized`.
-4. spend it: add the SHA-256 of its input to the spent set of that key.
-   a token that was spent before gets `conflict`.
-5. do the operation. if the operation fails, the transaction rolls
-   back and the token is not spent.
+4. spend it: add the SHA-256 of its input to the spent set of that key. a
+   token that was spent before gets `conflict`.
+5. do the operation. if the operation fails, the transaction rolls back and
+   the token is not spent.
 
-the limits of the flags: `--token-batch` at most 500, so that an
-exchange of a full batch (about 130 KiB) fits into one frame, and each
-flag of days from 1 (the delay from 0) to 3650.
+the limits of the flags: `--token-batch` at most 500, so that an exchange
+of a full batch (about 130 KiB) fits into one frame, and each flag of days
+from 1 (the delay from 0) to 3650.
 
-emergency turnover: `imd --rotate-token-keys` (stop the server first)
-ends the current keys of both kinds and makes each old token `expired`
-at once; the next `token_keys` or `issue` makes new keys. example:
+emergency turnover: `imd --rotate-token-keys` (stop the server first) ends
+the current keys of both kinds and makes each old token `expired` at once;
+the next `token_keys` or `issue` makes new keys. example:
 `imd --rotate-token-keys`.
 
 a key issues for one period (default 30 days) and verifies for one more
-period. two periods after its end, it leaves with its spent set. an
-error reply never holds token bytes.
+period. two periods after its end, it leaves with its spent set. an error
+reply never holds token bytes.
 
 ## contact code
 
 the text is `im:` and the canonical base64url form of:
 
-1. the magic: `IMINV003` for a direct code, `IMINV004` for a group
-   code.
+1. the magic: `IMINV003` for a direct code, `IMINV004` for a group code.
 2. the kind, 1 byte: 0 for a direct chat, 1 for a group.
 3. the expiry, 8 bytes. a direct code and a one-time group code live 24
    hours. a group link lives at most 30 days.
-4. the server pin, the join box ID, and the box write token, 32 bytes
-   each.
+4. the server pin, the join box ID, and the box write token, 32 bytes each.
 5. the join secret, 32 bytes.
 6. the endpoint length, 2 bytes, and the UTF-8 endpoint, 1 to 1024 bytes.
-7. a group code only: the random 32-byte MLS group ID, the invitation
-   kind (1 byte: 0 one-time, 1 link), and the group title, sealed
-   together with XChaCha20-Poly1305. the key is SHA-256 over
-   `im-invite-group-v2`, one zero byte, and the join secret. a random
-   24-byte nonce comes first.
+7. a group code only: the random 32-byte MLS group ID, the invitation kind
+   (1 byte: 0 one-time, 1 link), and the group title, sealed together with
+   XChaCha20-Poly1305. the key is SHA-256 over `im-invite-group-v2`, one
+   zero byte, and the join secret. a random 24-byte nonce comes first.
 
-reject a code that is not canonical, has trailing data, is expired, or
-has a title that does not match its kind. a group code with the magic
-`IMINV003` is from an older version and has no group ID: the client
-refuses it with "This group code is from an older version" and never
-joins with it. all codes of one group name the same group ID, so a
-client can find its chat or its join attempt for that group. a joiner
-accepts only a welcome for that group ID. the sealed part keeps the
-group name out of a code that someone sees over a shoulder or in a log.
+reject a code that is not canonical, has trailing data, is expired, or has
+a title that does not match its kind. a group code with the magic
+`IMINV003` is from an older version and has no group ID: the client refuses
+it with "This group code is from an older version" and never joins with it.
+all codes of one group name the same group ID, so a client can find its
+chat or its join attempt for that group. a joiner accepts only a welcome
+for that group ID. the sealed part keeps the group name out of a code that
+someone sees over a shoulder or in a log.
 
 ## direct chat setup
 
-1. the creator makes a new identity, an MLS group with only this member,
-   a log, and a join box. the group context holds the extension
-   `im.group.v2` (type `0xF0A2`) with the kind `direct`, the log ID, and
-   the read and write tokens. the creator keeps the manage token.
+1. the creator makes a new identity, an MLS group with only this member, a
+   log, and a join box. the group context holds the extension `im.group.v2`
+   (type `0xF0A2`) with the kind `direct`, the log ID, and the read and
+   write tokens. the creator keeps the manage token.
 2. the joiner makes a new identity, an MLS key package that lists the
    extension type, and a reply log.
 3. the joiner posts the join request to the box. the request is JSON with
@@ -238,9 +228,8 @@ group name out of a code that someone sees over a shoulder or in a log.
    key is SHA-256 over `im-join-request-v1`, one zero byte, and the join
    secret. a random 24-byte nonce comes first.
 4. the creator opens the first valid request, adds the key package, and
-   appends the commit. it saves the pending commit
-   and the welcome before the append, so that a stop repeats only the
-   missing steps.
+   appends the commit. it saves the pending commit and the welcome before
+   the append, so that a stop repeats only the missing steps.
 5. the creator appends the welcome to the reply log and closes the box.
 6. the joiner reads the welcome, joins, and reads the log ID and tokens
    from the group state.
@@ -251,20 +240,20 @@ ready. a joiner that gets `closed` reports that the code was used.
 ## messages and receipts
 
 - application data is JSON inside MLS application messages. a text has a
-  random 16-byte message ID, the text, and a timestamp. a receipt names
-  the message ID.
-- each client reads its chat log in order from its cursor. it skips its
-  own records by number, because MLS cannot decrypt own messages. a record
-  that does not decrypt is skipped and does not stop later records.
+  random 16-byte message ID, the text, and a timestamp. a receipt names the
+  message ID.
+- each client reads its chat log in order from its cursor. it skips its own
+  records by number, because MLS cannot decrypt own messages. a record that
+  does not decrypt is skipped and does not stop later records.
 - a text is stored once by message ID, and the receiver sends a receipt.
 - the cursor, history, and outbox change in one vault transaction.
-- if the oldest record on the server is newer than the cursor plus one,
-  the chat gets the problem `retention expired`.
-- a person who deletes a direct chat first appends a `left` record and
-  then deletes the chat on the device. the peer closes the chat with the
-  problem `peer left` and a system line; its history stays until it
-  deletes the chat too. a closed chat is deleted with no record. an old
-  client does not know the record and skips it.
+- if the oldest record on the server is newer than the cursor plus one, the
+  chat gets the problem `retention expired`.
+- a person who deletes a direct chat first appends a `left` record and then
+  deletes the chat on the device. the peer closes the chat with the problem
+  `peer left` and a system line; its history stays until it deletes the
+  chat too. a closed chat is deleted with no record. an old client does not
+  know the record and skips it.
 
 ## identity verification contract
 
@@ -276,31 +265,28 @@ the code is SHA-256 over:
 
 the screen shows the code in three views, and `h` cycles them:
 
-- emoji: the first 128 bits as 22 symbols of 6 bits, most significant
-  bit first. the last symbol has the last 2 bits and 4 zero bits. rows
-  of 6.
-- words: the same 22 symbols as words, for a terminal with no emoji.
-  the start view is words when `TERM=linux` or the locale has no UTF-8.
+- emoji: the first 128 bits as 22 symbols of 6 bits, most significant bit
+  first. the last symbol has the last 2 bits and 4 zero bits. rows of 6.
+- words: the same 22 symbols as words, for a terminal with no emoji. the
+  start view is words when `TERM=linux` or the locale has no UTF-8.
 - hex: all 64 lowercase hexadecimal characters in groups of four.
 
 the table of 64 symbols is `SYMBOLS` in
 `crates/im-core/src/identity/symbols.rs`. its order is part of the
 protocol. each emoji is one wide character, and each word has 3 to 8
-lowercase ASCII letters. in a group, each member has its own code with
-each other member. each chat has its own keys, so each chat has its own
-code. save the exact
-compared key pair with the verified status. a confirmation must name the
-displayed code; a changed code rejects it.
+lowercase ASCII letters. in a group, each member has its own code with each
+other member. each chat has its own keys, so each chat has its own code.
+save the exact compared key pair with the verified status. a confirmation
+must name the displayed code; a changed code rejects it.
 
 ## group state contract
 
 the credential of each member is a `BasicCredential` that holds the
 signature key of that chat. in a direct chat only a leaf of the creator
 commits updates and group changes. a leaf of the joiner may only add and
-remove leaves of the joiner; see [devices](#devices).
-an authenticated key replacement blocks the chat and needs a new contact
-code and a new comparison. a log number never authorizes a membership
-decision.
+remove leaves of the joiner; see [devices](#devices). an authenticated key
+replacement blocks the chat and needs a new contact code and a new
+comparison. a log number never authorizes a membership decision.
 
 ## groups
 
@@ -308,9 +294,9 @@ decision.
 
 the group context holds `im.group.v2` with the kind `group`, the log ID,
 the read token, the title (at most 64 bytes, no control characters), the
-admin rights, the switch `members_invite`, the roles by member key, and
-the invitation records. a group state holds no write token, so a reader
-never gets one from it.
+admin rights, the switch `members_invite`, the roles by member key, and the
+invitation records. a group state holds no write token, so a reader never
+gets one from it.
 
 | role | rights |
 | --- | --- |
@@ -323,36 +309,36 @@ a member that has invite, remove, or delete holds the manage token.
 
 ### rules of a commit
 
-each member checks each commit before it merges it. the check uses only
-the state before the commit and the MLS change, so each member gets the
-same result. in this order:
+each member checks each commit before it merges it. the check uses only the
+state before the commit and the MLS change, so each member gets the same
+result. in this order:
 
 1. the committer is in the roles.
 2. the version, kind, and log do not change.
 3. a direct chat takes only the one add of its setup.
 4. an add needs invite. an added member is a `member`. the uses of the
-   invitations go down by the number of adds, and no invitation with
-   zero uses remains.
+   invitations go down by the number of adds, and no invitation with zero
+   uses remains.
 5. a removal needs remove and never removes the owner.
 6. a leave needs no right. the owner leaves only as the last member.
-7. the role keys equal the old keys plus the adds, minus the removals
-   and the leaves.
-8. another role change needs grant, and the new role has no right that
-   the committer lacks. only the owner gives `owner`, and the old owner
-   becomes `admin` in the same commit. one owner remains.
+7. the role keys equal the old keys plus the adds, minus the removals and
+   the leaves.
+8. another role change needs grant, and the new role has no right that the
+   committer lacks. only the owner gives `owner`, and the old owner becomes
+   `admin` in the same commit. one owner remains.
 9. a change of the admin rights needs grant and adds no right that the
    committer lacks.
-10. a new or ended invitation needs invite; so does a change of its
-    uses. a new invitation names the committer, and has 1 use (`once`)
-    or 1 to 1000 uses (`link`). no rule reads a clock.
+10. a new or ended invitation needs invite; so does a change of its uses. a
+    new invitation names the committer, and has 1 use (`once`) or 1 to 1000
+    uses (`link`). no rule reads a clock.
 11. a change of the title or of `members_invite` needs edit; turning on
     `members_invite` also needs invite.
-12. a change of the read token needs remove or invite. a group state has
-    no write token, and only the group state may change among the
-    context extensions.
+12. a change of the read token needs remove or invite. a group state has no
+    write token, and only the group state may change among the context
+    extensions.
 13. at most 1000 members.
-14. a commit changes something. an empty commit needs no right, so a
-    member could use it to win each epoch before a manager.
+14. a commit changes something. an empty commit needs no right, so a member
+    could use it to win each epoch before a manager.
 
 a commit that breaks a rule is not merged, and the group stays in its
 epoch.
@@ -369,38 +355,38 @@ changed; try again".
 an invitation record holds its ID, kind, uses, expiry, approval switch,
 join box, and creator. the join secret is SHA-256 over
 `im-invite-secret-v1`, one zero byte, and the invitation ID. each member
-can compute it, but only a manager can fetch the requests, and only a
-code holder can post one.
+can compute it, but only a manager can fetch the requests, and only a code
+holder can post one.
 
-a one-time code admits once with no approval: its creator adds the
-request. each request of a link waits until an owner, or an admin with
-`invite`, approves it. a member with `invite` can make a link but not
-approve its requests. a use is spent only by the accepted add commit;
-a waiting, rejected, or repeated request spends none. each member
-refuses a commit that spends a link use when its committer is not an
-approver, and a new link record with no approval flag. a link record
-from before this rule loads and syncs, but its requests wait for
-approval too. a used up, revoked, or expired invitation closes its
-join box, and a joiner gets "This invitation is used up or expired".
+a one-time code admits once with no approval: its creator adds the request.
+each request of a link waits until an owner, or an admin with `invite`,
+approves it. a member with `invite` can make a link but not approve its
+requests. a use is spent only by the accepted add commit; a waiting,
+rejected, or repeated request spends none. each member refuses a commit
+that spends a link use when its committer is not an approver, and a new
+link record with no approval flag. a link record from before this rule
+loads and syncs, but its requests wait for approval too. a used up,
+revoked, or expired invitation closes its join box, and a joiner gets "This
+invitation is used up or expired".
 
-one profile has at most one open chat or join attempt for a group. a
-code of a group that the profile is in, or waits for, opens that chat
-and posts nothing, also when the code is expired. the attempt keeps its
-member key, reply log, and exact sealed request across retries and
-restarts; a post of the same bytes into the same box gets the first
-number from the server and is not stored twice.
+one profile has at most one open chat or join attempt for a group. a code
+of a group that the profile is in, or waits for, opens that chat and posts
+nothing, also when the code is expired. the attempt keeps its member key,
+reply log, and exact sealed request across retries and restarts; a post of
+the same bytes into the same box gets the first number from the server and
+is not stored twice.
 
 the welcome goes to the reply log of the joiner as `IMW2`, the log number
-of the add commit (8 bytes), the chain hash at that number (32 bytes),
-and the MLS welcome. the joiner reads the group log from that number and
-starts its hash chain there.
+of the add commit (8 bytes), the chain hash at that number (32 bytes), and
+the MLS welcome. the joiner reads the group log from that number and starts
+its hash chain there.
 
 ### access records
 
-the write token goes to each member with send or with the manage token;
-the manage token goes to each member that holds it. a member gets them in
-an access record: an MLS application message that names the receiver and
-holds an HPKE record (X25519, HKDF-SHA256, ChaCha20-Poly1305, info
+the write token goes to each member with send or with the manage token; the
+manage token goes to each member that holds it. a member gets them in an
+access record: an MLS application message that names the receiver and holds
+an HPKE record (X25519, HKDF-SHA256, ChaCha20-Poly1305, info
 `im-access-v1`, the group ID as additional data) to the X25519 form of the
 receiver's signature key. a receiver takes tokens only from a sender that
 holds the manage token, only when the record names the current read token,
@@ -411,44 +397,42 @@ it is queued, so it carries the tokens of that moment.
 
 when a member loses the write or manage token, the committer first calls
 `rotate_tokens` with new write and manage tokens and the same read token.
-then it appends the commit with the new write token, and after the merge
-it sends access records to each member that needs the tokens. so a
-removed member cannot append, and a flood at the rate limit cannot block
-the removal. the read token stays, because a member that is offline would
-learn a new one only from the log; a removed member cannot decrypt new
-records.
+then it appends the commit with the new write token, and after the merge it
+sends access records to each member that needs the tokens. so a removed
+member cannot append, and a flood at the rate limit cannot block the
+removal. the read token stays, because a member that is offline would learn
+a new one only from the log; a removed member cannot decrypt new records.
 
 the commit is made and saved together with the new tokens, so a stop
-between the steps loses neither. when the service refuses both the old
-and the new manage token, another manager rotated first: the change is
-dropped with "The group changed; try again", and the new tokens come in
-an access record. when a rotated commit loses the race, the access
-records leave out the members that it removed or demoted.
+between the steps loses neither. when the service refuses both the old and
+the new manage token, another manager rotated first: the change is dropped
+with "The group changed; try again", and the new tokens come in an access
+record. when a rotated commit loses the race, the access records leave out
+the members that it removed or demoted.
 
 a leaving member appends its own remove proposal and deletes the group on
-its device. another member with the write token commits it. when the
-leaver held the manage token, the owner then rotates the write and manage
-tokens and sends access records. a reader has no write token, so its
-entry stays until a manager removes it.
+its device. another member with the write token commits it. when the leaver
+held the manage token, the owner then rotates the write and manage tokens
+and sends access records. a reader has no write token, so its entry stays
+until a manager removes it.
 
 ### group events
 
 each client makes system lines from the group log; they never go to the
-server. after each merged commit, the client compares the old and the
-new group state: a new member gives `X joined`, a member that left by
-its own proposal `X left`, another gone member `X was removed`, a new
-role `X is now ROLE`, a new title `title changed to T`, and new admin
-rights `admin rights changed`. `X` is the alias or the local name, and
-the own member is `You`. the first state of a group (the create or the
-join) and the own removal give no line. a line is stored in the
-encrypted history; it is not unread, and search, selection, menus, and
-deletion skip it.
+server. after each merged commit, the client compares the old and the new
+group state: a new member gives `X joined`, a member that left by its own
+proposal `X left`, another gone member `X was removed`, a new role
+`X is now ROLE`, a new title `title changed to T`, and new admin rights
+`admin rights changed`. `X` is the alias or the local name, and the own
+member is `You`. the first state of a group (the create or the join) and
+the own removal give no line. a line is stored in the encrypted history; it
+is not unread, and search, selection, menus, and deletion skip it.
 
 ### joining again
 
-a former member can join again with a new invitation. it has a new
-member key, and the client deletes the stored MLS group of the old
-membership with the same group ID, when no open chat uses it.
+a former member can join again with a new invitation. it has a new member
+key, and the client deletes the stored MLS group of the old membership with
+the same group ID, when no open chat uses it.
 
 ### group messages
 
@@ -459,111 +443,108 @@ still opens.
 ### message deletion
 
 `delete` is an application record with `version: 1`, the 32-byte
-`message_id` of the text, its log number `seq` when the author knows
-it, and a chain point. a client accepts it from the
-author of the message, or from a group member with `delete`. in a direct
-chat each peer deletes only its own messages. the client erases the text
-in its vault and shows "message deleted". the author then removes the
-record on the server with its record token; a manager uses the manage
-token.
+`message_id` of the text, its log number `seq` when the author knows it,
+and a chain point. a client accepts it from the author of the message, or
+from a group member with `delete`. in a direct chat each peer deletes only
+its own messages. the client erases the text in its vault and shows
+"message deleted". the author then removes the record on the server with
+its record token; a manager uses the manage token.
 
 a text that never left the outbox goes without a record. after an append
-that got no reply, the deletion record still goes out, because the
-server can have the text.
+that got no reply, the deletion record still goes out, because the server
+can have the text.
 
 ### hash chain and history checks
 
 each group member keeps a chain over the log:
-`h(n) = SHA-256(h(n-1) || n || digest(n))`, with `n` as 8 big-endian
-bytes and `h(0)` as 32 zero bytes. every record counts: own, deleted, or
+`h(n) = SHA-256(h(n-1) || n || digest(n))`, with `n` as 8 big-endian bytes
+and `h(0)` as 32 zero bytes. every record counts: own, deleted, or
 unreadable. a record whose payload does not match its digest counts as a
-changed history. so does a deleted record that no deletion record names
-by its `seq` when the fetch reaches the end of the log: an honest client
-appends the deletion record before it removes the text, so a deleted
-record with no such name was hidden by the server.
+changed history. so does a deleted record that no deletion record names by
+its `seq` when the fetch reaches the end of the log: an honest client
+appends the deletion record before it removes the text, so a deleted record
+with no such name was hidden by the server.
 
 each group text and each deletion carries `chain`, the last chain point
-that its author saw (`seq` and `hash`). a receiver compares it with its
-own chain at that number. a difference, or a claim at or after the
-number of the record itself, shows "group history differs between
-members" until the person joins again. a client keeps the last 1024
-points; it does not check an older claim. only claims from members with
-send count. commits carry no chain point: a server that shows different
-commits makes the MLS states differ, so members cannot read each other.
+that its author saw (`seq` and `hash`). a receiver compares it with its own
+chain at that number. a difference, or a claim at or after the number of
+the record itself, shows "group history differs between members" until the
+person joins again. a client keeps the last 1024 points; it does not check
+an older claim. only claims from members with send count. commits carry no
+chain point: a server that shows different commits makes the MLS states
+differ, so members cannot read each other.
 
-when the oldest record on the server is newer than the cursor of a
-member, the member missed records. its chain has a hole, so it shows
-"missed group history" and stops history checks: it sends no claim and
-checks no claim, and a welcome from it carries a zero chain point. a
-joiner with a zero point also checks nothing. both still send, commit,
-and add, so that a group whose manager was away keeps its management.
+when the oldest record on the server is newer than the cursor of a member,
+the member missed records. its chain has a hole, so it shows "missed group
+history" and stops history checks: it sends no claim and checks no claim,
+and a welcome from it carries a zero chain point. a joiner with a zero
+point also checks nothing. both still send, commit, and add, so that a
+group whose manager was away keeps its management.
 
 ### own names
 
 the leaf extension `im.member.v1` (type `0xF0A3`) holds JSON with
-`version: 1` and `name`. a name has 1 to 32 bytes and follows the
-character rules of a title. an update commit with
-`force_self_update` changes it and needs no right, but it must change
-the raw bytes of the extension, so that an empty commit cannot win an
-epoch. a name that breaks the rules shows as no name, and the commit
-still counts for all members. the update keeps the signature key and the
-credential of the leaf. other members show an own name only as a hint
-after the alias or the local name.
+`version: 1` and `name`. a name has 1 to 32 bytes and follows the character
+rules of a title. an update commit with `force_self_update` changes it and
+needs no right, but it must change the raw bytes of the extension, so that
+an empty commit cannot win an epoch. a name that breaks the rules shows as
+no name, and the commit still counts for all members. the update keeps the
+signature key and the credential of the leaf. other members show an own
+name only as a hint after the alias or the local name.
 
 ## devices
 
-stages 1 to 3a of more devices for one person; see the
-[design][devices]. stage 2 adds the link flow, the self group, and the
-transfer of direct chats and groups to a new device. stage 3a adds the
-chats that a device makes after the link, and the leave of a chat as a
-person. names, saved messages, the recovery key, and removal come in
-later stages.
+stages 1 to 3a of more devices for one person; see the [design][devices].
+stage 2 adds the link flow, the self group, and the transfer of direct
+chats and groups to a new device. stage 3a adds the chats that a device
+makes after the link, and the leave of a chat as a person. names, saved
+messages, the recovery key, and removal come in later stages.
 
 ### device leaf
 
 a device is one more MLS leaf of a person. the person is its root, the
 signature key of the first leaf. the leaf extension `im.device.v1` (type
-`0xF0A4`) holds JSON with `version: 1`, `root` (32 bytes), and
-`signature`. the root signs the SHA-256 digest of the ASCII domain
-`im-device-link-v1`, one zero byte, the MLS group ID, and the signature
-key of the leaf. the group ID stops a copy into another chat. the
-credential stays a `BasicCredential` with the key of the leaf.
+`0xF0A4`) holds JSON with `version: 1`, `root` (32 bytes), and `signature`.
+the root signs the SHA-256 digest of the ASCII domain `im-device-link-v1`,
+one zero byte, the MLS group ID, and the signature key of the leaf. the
+group ID stops a copy into another chat. the credential stays a
+`BasicCredential` with the key of the leaf.
 
 a leaf without the extension is its own root, so a chat that exists does
 not change. a bad `im.device.v1` on any leaf refuses the whole commit or
-welcome. a link is bad when it does not parse, has a version other than
-1, names the leaf as its own root, or has an invalid signature.
+welcome. a link is bad when it does not parse, has a version other than 1,
+names the leaf as its own root, or has an invalid signature.
 
 ### rules of device leaves
 
-1. a device add needs a valid link, and a leaf of the same root makes
-   the commit. a device has no rights of its own; a role is by root.
+1. a device add needs a valid link, and a leaf of the same root makes the
+   commit. a device has no rights of its own; a role is by root.
 1. in a group the root must be a person of the group. the rules let a
-   reader add and remove its own leaves, but a reader has no write
-   token, so it cannot append the commit.
-1. a leaf may be removed by a leaf of its root, or by its own proposal.
-   a removal of a leaf of another person is a removal of that person
-   only when all its leaves go, and needs the right to remove.
-1. at most 5 leaves for one root (`RuleError::Devices`), and at most
-   5000 leaves in a group. `MAX_MEMBERS` stays 1000 and counts persons.
-1. a device commit changes something, and it changes no group state
-   other than `RequiredCapabilities`.
-1. a Remove proposal from a sibling leaf of the same verified root
-   counts as an own proposal, but only by reference. one commit of
-   such proposals does not need the right to remove. a commit that
-   changes the own leaf key to a new key of the same root is the rekey
-   and is one add and one remove of that root (see "rekey of a leaf").
+   reader add and remove its own leaves, but a reader has no write token,
+   so it cannot append the commit.
+1. a leaf may be removed by a leaf of its root, or by its own proposal. a
+   removal of a leaf of another person is a removal of that person only
+   when all its leaves go, and needs the right to remove.
+1. at most 5 leaves for one root (`RuleError::Devices`), and at most 5000
+   leaves in a group. `MAX_MEMBERS` stays 1000 and counts persons.
+1. a device commit changes something, and it changes no group state other
+   than `RequiredCapabilities`.
+1. a Remove proposal from a sibling leaf of the same verified root counts
+   as an own proposal, but only by reference. one commit of such proposals
+   does not need the right to remove. a commit that changes the own leaf
+   key to a new key of the same root is the rekey and is one add and one
+   remove of that root (see "rekey of a leaf").
 
 in a direct chat the old check "leaf 0 is the creator" is replaced. the
 creator is one of the two persons, and the roots of the chat are exactly
 those two persons, at most 5 leaves each. the reason: MLS reuses a blank
 leaf slot, so the creator is not always at leaf 0. the rights of the
 creator belong to any leaf whose root is the creator. the joiner may add
-and remove its own leaves. the first welcome of a direct chat has only
-the two first leaves.
+and remove its own leaves. the first welcome of a direct chat has only the
+two first leaves.
 
-a record is sealed to a root also when the root leaf has gone and a
-device stays.
+a record is sealed to a root also when the root leaf has gone and a device
+stays.
 
 ### link code
 
@@ -586,131 +567,124 @@ characters and has no other form.
 | n | endpoint, UTF-8 |
 
 a code lives 10 minutes. a reader refuses an expired code, a code that
-expires later than 10 minutes plus 5 minutes of clock skew, and a code
-with bytes left over. a code with the old magic `IMLNK001` is invalid.
-a contact code reader and a group code reader refuse both magics.
+expires later than 10 minutes plus 5 minutes of clock skew, and a code with
+bytes left over. a code with the old magic `IMLNK001` is invalid. a contact
+code reader and a group code reader refuse both magics.
 
 D1 makes the reply log when it makes the code, with its own enrollment
-secret, so D2 needs no enrollment secret to start. the code holds only
-the read token of the reply log; D1 keeps the write and manage tokens.
+secret, so D2 needs no enrollment secret to start. the code holds only the
+read token of the reply log; D1 keeps the write and manage tokens.
 
 ### link request and reply
 
 D2 posts one sealed request to the join box. the key is SHA-256 of the
-ASCII `im-link-request-v1`, one zero byte, and the link secret. the
-cipher is XChaCha20-Poly1305 with a random 24-byte nonce in front of
-the ciphertext. the plain text is JSON with `key_package` (the self
-group key package of D2), `name` (a device name), and `reply_key` (a
-one-time HPKE public key of D2, X25519, 32 bytes). D1 answers in the
-reply log of the code. only a holder of the code can make a request.
+ASCII `im-link-request-v1`, one zero byte, and the link secret. the cipher
+is XChaCha20-Poly1305 with a random 24-byte nonce in front of the
+ciphertext. the plain text is JSON with `key_package` (the self group key
+package of D2), `name` (a device name), and `reply_key` (a one-time HPKE
+public key of D2, X25519, 32 bytes). D1 answers in the reply log of the
+code. only a holder of the code can make a request.
 
 both devices show the same string of 6 digits ("123 456"): the first 4
-bytes of SHA-256 of `im-link-sas-v1`, one zero byte, the link secret,
-the leaf of D1, the leaf of D2, and `reply_key`, as a number modulo
-1000000. the
-person compares the strings and confirms on D1. D1 rejects a request
+bytes of SHA-256 of `im-link-sas-v1`, one zero byte, the link secret, the
+leaf of D1, the leaf of D2, and `reply_key`, as a number modulo 1000000.
+the person compares the strings and confirms on D1. D1 rejects a request
 when the person says no, and a waiting D2 can then try again with a new
 code.
 
 after the confirm D1 commits D2 into the self group. the reply has two
 layers. the inner layer is HPKE single-shot (DHKEM X25519, HKDF-SHA256,
 ChaCha20-Poly1305) to `reply_key`, with info `im-link-reply-v2` and the
-leaf of D2 as aad. the outer layer is XChaCha20-Poly1305 with the key
-from `im-link-reply-v1`, one zero byte, and the link secret. so a holder
-of the code (secret and read token) cannot open the reply: it needs the
-private key that stays on D2. the inner plain text is the self log ID,
-its read token, its write token, the enrollment secret of D1 (128
-bytes), and then the MLS welcome. the tokens and the enrollment secret
-are in the sealed reply, so the join box and the server do not see
-them. D2 keeps the enrollment secret as its own, if it has none, and
-then makes logs.
+leaf of D2 as aad. the outer layer is XChaCha20-Poly1305 with the key from
+`im-link-reply-v1`, one zero byte, and the link secret. so a holder of the
+code (secret and read token) cannot open the reply: it needs the private
+key that stays on D2. the inner plain text is the self log ID, its read
+token, its write token, the enrollment secret of D1 (128 bytes), and then
+the MLS welcome. the tokens and the enrollment secret are in the sealed
+reply, so the join box and the server do not see them. D2 keeps the
+enrollment secret as its own, if it has none, and then makes logs.
 
 ### self group
 
 the self group is an MLS group of the devices of one person, in its own
-log. the group context extension `im.self.v1` (type `0xF0A5`) holds
-JSON with `version: 1`, `devices` (1 to 5 entries with `leaf`, `name`,
-and `added_at`), and `primary` (a leaf of the list). only the primary
-commits. each leaf lists only `im.self.v1` in its capabilities, so MLS
-refuses a chat key package in the self group.
+log. the group context extension `im.self.v1` (type `0xF0A5`) holds JSON
+with `version: 1`, `devices` (1 to 5 entries with `leaf`, `name`, and
+`added_at`), and `primary` (a leaf of the list). only the primary commits.
+each leaf lists only `im.self.v1` in its capabilities, so MLS refuses a
+chat key package in the self group.
 
-D1 makes the self group at its first `/device link`. after the join,
-the devices exchange events as application records of the self group.
-each event is JSON with `kind` and `version: 1`. these kinds exist:
+D1 makes the self group at its first `/device link`. after the join, the
+devices exchange events as application records of the self group. each
+event is JSON with `kind` and `version: 1`. these kinds exist:
 
-1. `offer`, from D1: `to` (leaf of D2) and the chat: group ID, kind,
-   log with tokens, manage token, root, peer, creator, label, and
-   `own_name`.
+1. `offer`, from D1: `to` (leaf of D2) and the chat: group ID, kind, log
+   with tokens, manage token, root, peer, creator, label, and `own_name`.
 1. `leaf`, from D2: `gid` and `leaf`, the new leaf key for the chat.
-1. `link`, from D1: `to`, `gid`, and `link`, the `im.device.v1`
-   binding signed by the root.
-1. `package`, from D2: `gid` and `package`, the key package of the
-   leaf.
-1. `welcome`, from D1: `to`, `gid`, `payload` (the welcome as a reply
-   log record), and `access` (the current write and manage tokens).
-1. `root`, from a device that made a chat and is not the primary:
-   `chat` (the same fields as in `offer`) and `secret` (the private
-   key of the root signer of the chat). it goes to the primary.
+1. `link`, from D1: `to`, `gid`, and `link`, the `im.device.v1` binding
+   signed by the root.
+1. `package`, from D2: `gid` and `package`, the key package of the leaf.
+1. `welcome`, from D1: `to`, `gid`, `payload` (the welcome as a reply log
+   record), and `access` (the current write and manage tokens).
+1. `root`, from a device that made a chat and is not the primary: `chat`
+   (the same fields as in `offer`) and `secret` (the private key of the
+   root signer of the chat). it goes to the primary.
 1. `adopt`, from the primary: `to` (leaf of the maker), `gid`, and
-   `package` (the key package of the primary for the chat). the
-   primary also sends its own link in the chat, as in `link`.
+   `package` (the key package of the primary for the chat). the primary
+   also sends its own link in the chat, as in `link`.
 1. `rooted`, from the primary: `to` (leaf of the maker) and `gid`. the
    primary joined the chat and holds the root.
 1. `left`, from a device that left the chat as a person: `gid`.
 
-the order for one chat is `offer`, `leaf`, `link`, `package`, then the
-Add commit, then `welcome`. the link of a leaf needs the leaf key
-first, so D2 sends the leaf key, D1 signs the link, and D2 sends the
-key package. the `welcome` carries the tokens of the moment of the
-add, because the tokens in the offer can be older after a rotation.
-later rotations reach D2 by access records sealed to its leaf.
+the order for one chat is `offer`, `leaf`, `link`, `package`, then the Add
+commit, then `welcome`. the link of a leaf needs the leaf key first, so D2
+sends the leaf key, D1 signs the link, and D2 sends the key package. the
+`welcome` carries the tokens of the moment of the add, because the tokens
+in the offer can be older after a rotation. later rotations reach D2 by
+access records sealed to its leaf.
 
-D1 commits one add at a time and waits a random time of 5 to 60
-seconds between two adds. it makes an add only when the chat is ready
-for devices. a group reader gets no offer until its role gives `send`.
-a chat that the primary makes after the link starts a transfer for each
-other device at the next sync, when the chat is ready. a transfer ends
-when the service refuses the add for good, or when the chat is closed.
+D1 commits one add at a time and waits a random time of 5 to 60 seconds
+between two adds. it makes an add only when the chat is ready for devices.
+a group reader gets no offer until its role gives `send`. a chat that the
+primary makes after the link starts a transfer for each other device at the
+next sync, when the chat is ready. a transfer ends when the service refuses
+the add for good, or when the chat is closed.
 
-a chat that a device M makes, and M is not the primary, goes by the
-adopt order. M is the maker.
+a chat that a device M makes, and M is not the primary, goes by the adopt
+order. M is the maker.
 
-1. M sends `root` to the primary. the root signs the links of all
-   leaves of the person in the chat. while the primary is offline the
-   event waits in the self outbox, and M keeps the root and sends in
-   the chat.
-1. the primary sends `adopt` with its key package. it signs its own
-   link with the root that it got.
-1. M adds the primary into the chat at once. this add has no pause: it
-   is one add, not a series.
-1. the primary joins and sends `rooted`. then the primary brings the
-   other devices by the stage 2 flow and skips M.
-1. M changes the signature key of its own leaf (see below) and erases
-   the root after the merge of that commit. a person stays in the chat
-   while any leaf of its root is there.
+1. M sends `root` to the primary. the root signs the links of all leaves of
+   the person in the chat. while the primary is offline the event waits in
+   the self outbox, and M keeps the root and sends in the chat.
+1. the primary sends `adopt` with its key package. it signs its own link
+   with the root that it got.
+1. M adds the primary into the chat at once. this add has no pause: it is
+   one add, not a series.
+1. the primary joins and sends `rooted`. then the primary brings the other
+   devices by the stage 2 flow and skips M.
+1. M changes the signature key of its own leaf (see below) and erases the
+   root after the merge of that commit. a person stays in the chat while
+   any leaf of its root is there.
 
 if M deletes or leaves the chat before the primary joined, the primary
 drops the arrival and the root and makes no leaf.
 
 ### rekey of a leaf
 
-the commit `rekey_leaf` is an update commit that changes the signature
-key of the own leaf to a new key that is bound to the same root by a new
-`im.device.v1` link. it has no proposals. a receiver accepts it only as
-one device add and one remove of the same root, with the same
-capabilities and extensions, apart from the link. it shows no device
-line in the chat. a peer that commits in the same epoch wins; M keeps
-the root and makes the rekey again. M erases the root at the merge, so
-a restart before the merge still has the root. a rekey is refused while
-proposals wait.
+the commit `rekey_leaf` is an update commit that changes the signature key
+of the own leaf to a new key that is bound to the same root by a new
+`im.device.v1` link. it has no proposals. a receiver accepts it only as one
+device add and one remove of the same root, with the same capabilities and
+extensions, apart from the link. it shows no device line in the chat. a
+peer that commits in the same epoch wins; M keeps the root and makes the
+rekey again. M erases the root at the merge, so a restart before the merge
+still has the root. a rekey is refused while proposals wait.
 
 ### leave as a person
 
 a device that leaves a chat as a person uses `leave_all`: it appends one
-Remove proposal for each own leaf, its own leaf first, then sends the
-self event `left`, then deletes the chat. in a direct chat it sends
-`App::Left` as before, and the other devices delete the chat at `left`
-with no record.
+Remove proposal for each own leaf, its own leaf first, then sends the self
+event `left`, then deletes the chat. in a direct chat it sends `App::Left`
+as before, and the other devices delete the chat at `left` with no record.
 
 each other own device hides the group chat at `left` (`departing`). a
 departing chat sends nothing. in each new epoch the device proposes a
@@ -720,42 +694,42 @@ manager commits only a part of the proposals.
 
 ### capabilities of the group
 
-the first device add puts `0xF0A4` into `RequiredCapabilities` of the
-group context, in a group and in a direct chat. then MLS refuses the key
-package of a client that does not list `im.device.v1`, and the inviter
-sees an error. each member checks that the extensions of a device commit
-are the expected ones.
+the first device add puts `0xF0A4` into `RequiredCapabilities` of the group
+context, in a group and in a direct chat. then MLS refuses the key package
+of a client that does not list `im.device.v1`, and the inviter sees an
+error. each member checks that the extensions of a device commit are the
+expected ones.
 
-a leaf made before this change lists no `0xF0A4`, so MLS refuses the
-first device add while such a leaf stays. stage 2 lets a client update
-the capabilities of its own leaf, with the same signature key and link.
+a leaf made before this change lists no `0xF0A4`, so MLS refuses the first
+device add while such a leaf stays. stage 2 lets a client update the
+capabilities of its own leaf, with the same signature key and link.
 
 ### caps record
 
 an updated client sends one `App` record to each ready chat:
 `{"kind":"caps","version":1,"caps":["devices-v1"]}`. an old client skips
 it, as it skips `left`. a client skips a record with a version other than
-1, more than 16 names, or a name over 32 bytes. caps from the own root
-are ignored.
+1, more than 16 names, or a name over 32 bytes. caps from the own root are
+ignored.
 
-the record goes again after a commit adds a new person to a group,
-because a new member cannot read older epochs. a chat is ready for
-devices when each other writer of it sent caps with `devices-v1` and
-each leaf lists `0xF0A4` in its MLS capabilities.
+the record goes again after a commit adds a new person to a group, because
+a new member cannot read older epochs. a chat is ready for devices when
+each other writer of it sent caps with `devices-v1` and each leaf lists
+`0xF0A4` in its MLS capabilities.
 
 a leaf made before stage 1 lists no `0xF0A4`, so MLS refuses the first
 device add. a writer with such a leaf sends a commit next to its caps
-record: no proposals, and an update path whose leaf keeps the signature
-key and the leaf extensions and gets the capabilities of this version.
-both rule sets accept that commit from each person. in a direct chat it
-merges as an own group commit does: only when the client reads it as
-the first valid commit of its epoch; a lost one is made again.
+record: no proposals, and an update path whose leaf keeps the signature key
+and the leaf extensions and gets the capabilities of this version. both
+rule sets accept that commit from each person. in a direct chat it merges
+as an own group commit does: only when the client reads it as the first
+valid commit of its epoch; a lost one is made again.
 
-a group reader has no write token, so it cannot append a device commit,
-a caps record, or this update. it keeps one leaf in the group, and its
-other devices do not join that group until it becomes a writer. for a
-reader, `0xF0A4` in its MLS leaf capabilities is the only signal, so a
-reader with an old leaf blocks devices in that group.
+a group reader has no write token, so it cannot append a device commit, a
+caps record, or this update. it keeps one leaf in the group, and its other
+devices do not join that group until it becomes a writer. for a reader,
+`0xF0A4` in its MLS leaf capabilities is the only signal, so a reader with
+an old leaf blocks devices in that group.
 
 ## links and references
 

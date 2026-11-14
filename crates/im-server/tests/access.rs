@@ -879,6 +879,31 @@ fn vouchers_are_made_in_one_step() {
 }
 
 #[test]
+fn a_rotation_holds_under_a_longer_period() {
+    let (_dir, mut service) = service_with(AccessSettings::default());
+    let (_, tokens) = register(&mut service, 1);
+    let old = tokens[0].key;
+    service.rotate_token_keys().unwrap();
+    // a restart with a longer period must not reopen the keys
+    service.set_access_settings(AccessSettings {
+        key_period: 90 * DAY,
+        ..Default::default()
+    });
+    denied(
+        &mut service,
+        create_log(None, Some(tokens[0].clone())),
+        Code::Expired,
+    );
+    let Reply::TokenKeys { keys } =
+        ok(&mut service, Operation::TokenKeys {})
+    else {
+        panic!("expected keys");
+    };
+    assert_eq!(keys.len(), 2);
+    assert!(keys.iter().all(|key| key.id != old));
+}
+
+#[test]
 fn a_rotation_ends_the_keys_and_the_old_tokens() {
     let (_dir, mut service) = service();
     let (secret, tokens) = register(&mut service, 2);

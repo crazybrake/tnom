@@ -577,6 +577,7 @@ the command opens the profile for writing, so stop the server first.
 ```sh
 $ imd --rotate-token-keys
 Password:
+The token keys are ended; old tokens are invalid
 ```
 
 the running server writes `stats.json` in the profile folder (mode

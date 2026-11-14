@@ -249,19 +249,11 @@ pub(crate) fn current_key(
     Ok(key)
 }
 
-/// Ends all keys now, so that each token of them is out at once: the
-/// end is a whole period back. New keys start at the next request.
-pub(crate) fn rotate_keys(
-    conn: &Connection,
-    settings: &AccessSettings,
-    now: u64,
-) -> Result<()> {
-    let ended = now.saturating_sub(settings.key_period) as i64;
-    conn.execute(
-        "UPDATE token_keys SET starts_at = MIN(starts_at, ?1),
-         ends_at = ?1",
-        [ended],
-    )?;
+/// Ends all keys for good: start and end go to 0, so that no period
+/// setting makes a rotated key valid again. The next cleanup deletes
+/// them with their spent sets.
+pub(crate) fn rotate_keys(conn: &Connection, _now: u64) -> Result<()> {
+    conn.execute("UPDATE token_keys SET starts_at = 0, ends_at = 0", [])?;
     Ok(())
 }
 
@@ -288,15 +280,15 @@ pub(crate) fn key_state(
             },
         )
         .optional()?;
-    let Some((stored, secret, starts, ends)) = row else {
+    let Some((stored, secret, _, ends)) = row else {
         return Ok(KeyState::Unknown);
     };
-    let (starts, ends) = (starts as u64, ends as u64);
+    let ends = ends as u64;
     Ok(if stored != kind_name(kind) {
         KeyState::OtherKind
-    } else if now < starts {
-        KeyState::Unknown
     } else if now < ends {
+        // a key that starts after a clock step back still works: the
+        // server made its tokens itself
         KeyState::Current(load(&secret)?)
     } else if now < ends + settings.key_period {
         KeyState::Old(load(&secret)?)
@@ -565,7 +557,7 @@ pub(crate) fn token_keys(
     }
     let mut rows = conn.prepare(
         "SELECT kind, secret, starts_at, ends_at FROM token_keys
-         WHERE starts_at <= ?1 AND ?1 < ends_at + ?2
+         WHERE ?1 < ends_at + ?2
          ORDER BY kind, starts_at",
     )?;
     let period = settings.key_period as i64;
@@ -985,10 +977,38 @@ mod tests {
     }
 
     #[test]
+    fn a_key_ahead_of_the_clock_still_works() {
+        let (conn, s) = (db(), short());
+        let a = current_key(&conn, &s, CHAT, 1000).unwrap().id();
+        assert!(matches!(
+            key_state(&conn, &s, CHAT, &a, 500).unwrap(),
+            KeyState::Current(_)
+        ));
+        let Reply::TokenKeys { keys } =
+            token_keys(&conn, &s, 500).unwrap()
+        else {
+            panic!("keys expected");
+        };
+        assert!(keys.iter().any(|key| key.id == a));
+    }
+
+    #[test]
+    fn a_rotation_holds_under_any_period() {
+        let (conn, s) = (db(), short());
+        let a = id_of(&current_key(&conn, &s, CHAT, 10_000_000).unwrap());
+        rotate_keys(&conn, 10_000_010).unwrap();
+        let long = AccessSettings { key_period: 100_000, ..s };
+        assert!(matches!(
+            key_state(&conn, &long, CHAT, &a, 10_000_010).unwrap(),
+            KeyState::Expired
+        ));
+    }
+
+    #[test]
     fn a_rotation_expires_the_keys_at_once() {
         let (conn, s) = (db(), short());
         let a = id_of(&current_key(&conn, &s, CHAT, 1000).unwrap());
-        rotate_keys(&conn, &s, 1010).unwrap();
+        rotate_keys(&conn, 1010).unwrap();
         assert!(matches!(
             key_state(&conn, &s, CHAT, &a, 1010).unwrap(),
             KeyState::Expired

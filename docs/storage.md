@@ -160,10 +160,11 @@ server", has the table.
 
 `imd --rotate-token-keys` (no default, no argument; needs the
 password; stop the server first) is the emergency turnover. it sets
-the end of each row of `token_keys` to one period before now, and the
-start to the earlier of the old start and that time. then each old
-key is `expired` at once, its spent set stays until the usual
-cleanup, and the next request makes a new key of each kind. example:
+the start and the end of each row of `token_keys` to 0. so each old
+key is `expired` at once under any `--token-period-days`, also after a
+restart with a longer period. the usual cleanup deletes the rows with
+their spent sets, and the next request makes a new key of each kind.
+the command prints one line when it is done. example:
 `imd --rotate-token-keys`.
 
 the day flags take 1 to 3650 (`--invite-delay-days` 0 to 3650), and

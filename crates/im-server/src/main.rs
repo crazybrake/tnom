@@ -610,6 +610,7 @@ fn rotate_token_keys(vault: Vault) -> Exit {
     if done.is_err() {
         return fail(Exit::Internal, "The token keys could not turn over");
     }
+    println!("The token keys are ended; old tokens are invalid");
     Exit::Ok
 }
 

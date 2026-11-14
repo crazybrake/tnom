@@ -15,6 +15,37 @@
    each item that is a defect or that the current work touches. write each
    new finding that is out of the current task into it in the same session.
 
+# tests
+
+work on this machine is development, not CI. run the smallest set of tests
+that can show a defect of the change. a slow run that shows nothing new
+costs the owner time.
+
+1. while you write code: one test by its name,
+   `cargo test -q -p CRATE --test FILE NAME` or
+   `cargo test -q -p CRATE --lib NAME`.
+1. before the commit of a task: the tests that the task adds or changes,
+   the unit tests of each module that it changes, and each test file that
+   uses the changed code. `docs/features.md` names the tests of a feature.
+   do not run a full slow crate (`im-core`, `im-evidence`) for a change in
+   one module.
+1. a change of a shared form needs more: a wire type, the stored state, or
+   a function with many callers gets the tests of each crate that uses it.
+1. the full workspace,
+   `caffeinate -i cargo test -q --workspace 2>&1 | tail -n 30`, runs one
+   time for a stage or a branch: before the final review and before a merge
+   to `master`. it does not run for each task or for each commit.
+1. a plan step that says "the tests of the crates it touches" means the set
+   of this section, not each test of each crate. a new plan names the test
+   files of each task.
+1. say in each report which tests ran and which did not, so that the owner
+   knows what the result covers.
+1. documentation-only changes: check markdown, line lengths, links, and the
+   diff. do not build Rust or run code tests. a commit alone does not
+   require them.
+1. each long run starts with `caffeinate -i`: the Mac sleeps, and then a
+   run of minutes takes hours.
+
 # navigation
 
 do not read whole directories. read only the lines that the task needs.
@@ -25,11 +56,6 @@ do not read whole directories. read only the lines that the task needs.
    `rg -n '^\s*(pub )?(fn|struct|enum|trait|impl)\b' FILE`. then read a
    line range.
 1. see a document outline first: `rg -n '^#' FILE`. then read one section.
-1. test one crate: `cargo test -q -p CRATE 2>&1 | tail -n 30`. test the
-   full workspace only before a commit.
-1. keep checks proportional to the change. for documentation-only changes,
-   check markdown, line lengths, links, and the diff. do not build Rust or
-   run code tests. a commit alone does not require them.
 1. do not start a subagent for a search that `rg` or `tags` can do.
 1. generated files are blocked for file reads: `target/`, `.cache/`,
    `.superpowers/`, `docs/evidence/runs/`, `Cargo.lock`, and `tags`.

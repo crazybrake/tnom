@@ -217,7 +217,8 @@ change. the state is of 2026-11-09.
   (`peers_tell_their_list_in_the_chat`,
   `a_split_key_halts_only_its_gateway`,
   `a_person_can_resume_a_halted_gateway`,
-  `a_turnover_makes_a_new_keys_record`,
+  `a_turnover_makes_a_new_keys_record` (an emergency turnover; bob's sync
+  reads the list once because alice told it),
   `a_key_that_does_not_hash_to_its_id_is_refused`,
   `a_list_with_a_bad_signature_is_refused`). support:
   `Fixture::voucher_client_replacing`.

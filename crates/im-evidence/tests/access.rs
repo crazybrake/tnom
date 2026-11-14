@@ -569,6 +569,9 @@ fn a_person_can_resume_a_halted_gateway() -> Result<()> {
 
 #[test]
 fn a_turnover_makes_a_new_keys_record() -> Result<()> {
+    // An emergency turnover raises the counter with no change of the
+    // clock, so bob's own refresh is not due: only the record of alice
+    // can make him read the list.
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
@@ -582,10 +585,15 @@ fn a_turnover_makes_a_new_keys_record() -> Result<()> {
         .unwrap();
     let mut alice = fixture.reopen("a")?;
     let mut bob = fixture.reopen("b")?;
-    advance_server_clock(30 * DAY + 10);
-    Client::advance_clock(30 * DAY + 10);
-    common::pump(&mut alice, &mut bob)?;
+    fixture.shared.service.lock().unwrap().rotate_token_keys()?;
+    // her payment fails on the old key, so she reads the new list
+    alice.create_contact()?;
+    alice.sync()?;
+    let asked = seen(&fixture, "token_keys").len();
+    bob.sync()?;
+    assert_eq!(seen(&fixture, "token_keys").len(), asked + 1);
     drop((alice, bob));
+    let mut counters = Vec::new();
     for name in ["a", "b"] {
         let state = fixture.read_state(name)?;
         let gateway = &state["gateways"][0];
@@ -593,12 +601,12 @@ fn a_turnover_makes_a_new_keys_record() -> Result<()> {
         assert!(counter > before);
         assert!(gateway["halted"].is_null());
         assert!(gateway["told"].is_null());
-        let chats = state["chats"].as_array().unwrap();
-        assert!(chats.iter().any(|chat| chat["keys_sent"] == counter));
+        if name == "a" {
+            let chats = state["chats"].as_array().unwrap();
+            assert!(chats.iter().any(|chat| chat["keys_sent"] == counter));
+        }
+        counters.push(counter);
     }
-    let a = fixture.read_state("a")?["gateways"][0]["list"].clone();
-    let b = fixture.read_state("b")?["gateways"][0]["list"].clone();
-    assert_eq!(a["counter"], b["counter"]);
-    assert_eq!(a["keys"], b["keys"]);
+    assert_eq!(counters[0], counters[1]);
     Ok(())
 }

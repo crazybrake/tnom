@@ -389,6 +389,57 @@ that exist are its proof.
       `cargo test -q -p im-wire -p im-server -p im-core -p im-evidence 2>&1 | tail -n 30`;
       all pass. commit `feat: sign the token key list of the gateway`.
 
+### Task 4a: a failed first link resumes setup
+
+a bug fix that the owner added on 2026-11-14 (found on the iPhone by the
+session of the iOS client). `Client::initialize_from_link` saves the state
+before the first `PostJoin`. when that request fails, the state stays,
+`Client::connection` returns its connection, and the worker opens an empty
+client in place of the setup form. the branch `feat/ios-client` (worktree
+`gwt/ios-client`, not ours to edit) has the same fix on the old form of the
+state; the test names here are the same, so that the branches meet with no
+surprise.
+
+**Files:**
+- Modify: `crates/im-core/src/client.rs` (`Client::connection`),
+  `docs/storage.md`, `docs/features.md`, `docs/backlog.md`
+- Test: `crates/im-evidence/tests/devices.rs`
+
+**Interfaces:**
+- Produces: `Client::connection(vault) -> Result<Option<ConnectionInfo>>`
+  returns `None` for no state, as today, and also for the state that a
+  failed first link leaves: the first gateway has no enrollment and no
+  registration, `own` is none, and `chats` and `outbox` are empty. a link
+  that waits for the primary (`own` is set) and a done link keep their
+  connection. with `None` the worker shows the setup form (the path that
+  exists), and `Client::initialize_from_link` on the same vault and
+  password works again; no data is deleted.
+
+- [ ] **Step 1: write the failing tests** in `devices.rs`:
+
+```rust
+#[test] fn a_failed_first_link_resumes_setup_instead_of_an_empty_client()
+// Fault::PostUnavailable in the first link: initialize_from_link
+// fails. the vault opens again and Client::connection is None. with
+// no fault, initialize_from_link on the same vault works; the primary
+// sees the request and its SAS, confirms; the phone has 2 devices.
+#[test] fn a_waiting_link_keeps_its_connection_after_reopen()
+#[test] fn a_profile_with_only_a_registration_keeps_its_connection()
+// edit_state: gateway 0 with a registration and no enrollment, own
+// none, no chats: Client::connection is Some.
+```
+
+- [ ] **Step 2:** `cargo test -q -p im-evidence --test devices`; the first
+      test fails at the `None` assertion.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** documents: `docs/storage.md` (the state of a failed first
+      link and how the client reads it), `docs/features.md` (the rule and
+      its tests), `docs/backlog.md` (the item "a failed first link" keeps
+      only what is still open).
+- [ ] **Step 5:**
+      `cargo test -q -p im-core -p im-app -p im-evidence 2>&1 | tail -n 30`;
+      all pass. commit `fix: resume setup after a failed first link`.
+
 ### Task 5: token stock and paid logs
 
 **Files:**

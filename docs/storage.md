@@ -153,7 +153,13 @@ invitation right and whether it is used. `registrations` keeps the hash of
 the registration secret, its time, the count of chat tokens issued, and the
 invitation balance and refill time. `daily` keeps counters for each day,
 with no per-person data. `exchanged` of `daily` counts tokens that an
-exchange spent, apart from `spent_chat` and `spent_invite`.
+exchange spent, apart from `spent_chat` and `spent_invite`. `key_list` has
+one row (`id` 1): the `counter` of the last signed list of token keys, its
+`keys` (JSON, in list order, with no public keys), and its `signature`. a
+list with other keys gets the next counter in the transaction of the
+request, so the counter never goes down, also after a failed request or a
+restart. a stored list that does not verify with the TLS certificate of
+today is signed again with the next counter.
 
 the settings are flags of `imd`, each with a default: `--chat-budget`
 (1000), `--invite-start` (3), `--invite-refill-days` (7), `--invite-max`

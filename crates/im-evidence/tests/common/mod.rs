@@ -7,10 +7,15 @@ use im_core::{
     vault::{random_bytes, Vault},
 };
 use im_server::QueueService;
-use im_wire::{Blob, Fixed, Operation, Outcome, Reply, Request, Token};
+use im_wire::{
+    Blob, Fixed, ListedKey, Operation, Outcome, Reply, Request,
+    SignedKeyList, Token,
+};
+use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use tempfile::{tempdir, TempDir};
+use zeroize::Zeroizing;
 
 pub const PASSWORD: &[u8] = b"synthetic integration password";
 
@@ -72,11 +77,29 @@ pub struct Shared {
     pub seen: Arc<Mutex<Vec<String>>>,
     /// The ID of each log that this service made, as base64url.
     pub logs: Arc<Mutex<Vec<String>>>,
+    /// The TLS identity of the service, as `imd` has it.
+    identity: Arc<Identity>,
+}
+
+struct Identity {
+    certificate: Vec<u8>,
+    private_key: Zeroizing<Vec<u8>>,
 }
 
 impl Shared {
-    fn new(service: QueueService) -> Self {
-        Self {
+    // The service gets its own TLS identity from rcgen.
+    fn new(mut service: QueueService) -> Result<Self> {
+        let made =
+            rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+        let identity = Identity {
+            certificate: made.cert.der().to_vec(),
+            private_key: Zeroizing::new(made.signing_key.serialize_der()),
+        };
+        service.set_identity(
+            identity.certificate.clone(),
+            identity.private_key.clone(),
+        )?;
+        Ok(Self {
             service: Arc::new(Mutex::new(service)),
             fault: Arc::new(Mutex::new(Fault::None)),
             appends: Arc::new(Mutex::new(Vec::new())),
@@ -85,7 +108,28 @@ impl Shared {
             requests: Arc::new(Mutex::new(0)),
             seen: Arc::default(),
             logs: Arc::default(),
-        }
+            identity: Arc::new(identity),
+        })
+    }
+
+    /// SHA-256 of the certificate of this service.
+    pub fn pin(&self) -> Token {
+        Fixed(Sha256::digest(&self.identity.certificate).into())
+    }
+
+    /// A key list signed with the TLS key of this service.
+    pub fn sign_key_list(
+        &self,
+        counter: u64,
+        keys: Vec<ListedKey>,
+    ) -> SignedKeyList {
+        im_server::sign_key_list(
+            &self.identity.certificate,
+            &self.identity.private_key,
+            counter,
+            keys,
+        )
+        .unwrap()
     }
 
     pub fn fault(&self, fault: Fault) {
@@ -322,7 +366,7 @@ fn new_service(path: &std::path::Path) -> Result<(Shared, Token)> {
     let vault = Vault::create(path, PASSWORD)?;
     let mut service = QueueService::new(vault, Some(enrollment.clone()))?;
     service.set_clock(clock);
-    Ok((Shared::new(service), enrollment))
+    Ok((Shared::new(service)?, enrollment))
 }
 
 impl Fixture {
@@ -343,7 +387,7 @@ impl Fixture {
         let number = others.len() + 2;
         let path = self.root.path().join(format!("s{number}"));
         let (shared, enrollment) = new_service(&path)?;
-        let pin: Token = Fixed([9 + number as u8; 32]);
+        let pin = shared.pin();
         others.push((pin.clone(), shared.clone()));
         Ok(Service {
             shared,
@@ -416,7 +460,7 @@ impl Fixture {
     pub fn connection(&self) -> ConnectionInfo {
         ConnectionInfo {
             endpoint: "127.0.0.1:1".into(),
-            pin: Fixed([9; 32]),
+            pin: self.shared.pin(),
         }
     }
 

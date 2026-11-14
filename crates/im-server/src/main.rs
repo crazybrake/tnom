@@ -550,6 +550,9 @@ fn serve(
     data: &Path,
 ) -> Result<Exit> {
     let pin = Fixed(Sha256::digest(&tls.certificate).into());
+    // the service signs its key list with the TLS key: its own copy
+    let certificate = tls.certificate.clone();
+    let private_key = Zeroizing::new(tls.private_key.clone());
     let config = im_net::server_config(
         tls.certificate.clone(),
         std::mem::take(&mut tls.private_key),
@@ -562,6 +565,7 @@ fn serve(
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
     let mut service = QueueService::new(vault, enrollment)?;
     service.set_access_settings(settings);
+    service.set_identity(certificate, private_key)?;
     let Ok(listener) = TcpListener::bind(&cli.listen) else {
         return Ok(fail(
             Exit::Unavailable,

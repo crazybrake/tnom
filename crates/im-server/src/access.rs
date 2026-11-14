@@ -5,11 +5,17 @@ use crate::{hash, refuse, reject};
 use anyhow::{anyhow, Result};
 use im_token::{IssuerKey, KeyId};
 use im_wire::{
-    AccessToken, Blinded, Code, Evaluated, Proof, Reply, Token, TokenKey,
-    TokenKind,
+    key_list_message, AccessToken, Blinded, Blob, Code, Evaluated, Fixed,
+    ListedKey, Proof, Reply, SignedKeyList, Token, TokenKind,
 };
 use rand::rngs::OsRng;
 use rusqlite::{params, Connection, OptionalExtension};
+use rustls::{
+    crypto::ring::sign::any_ecdsa_type,
+    pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
+    SignatureScheme,
+};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 pub const DAY: u64 = 24 * 60 * 60;
@@ -136,6 +142,12 @@ pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
             chat_issued INTEGER NOT NULL DEFAULT 0,
             invite_balance INTEGER NOT NULL,
             invite_refill_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS key_list (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            counter INTEGER NOT NULL,
+            keys BLOB NOT NULL,
+            signature BLOB NOT NULL
         );
         CREATE TABLE IF NOT EXISTS daily (
             day INTEGER PRIMARY KEY NOT NULL,
@@ -546,15 +558,94 @@ fn spend_token(
     Ok(())
 }
 
-/// The keys that still verify, with a current key of each kind.
+/// The TLS identity of the gateway: the certificate (DER) and its
+/// private key (PKCS#8 DER). It signs the list of token keys.
+pub(crate) struct Identity {
+    pub(crate) certificate: Vec<u8>,
+    pub(crate) private_key: Zeroizing<Vec<u8>>,
+}
+
+/// Signs a list of token keys with the TLS key of the gateway: ECDSA
+/// P-256 with SHA-256, in ASN.1 DER. Another key type, or a key that
+/// is not the key of the certificate, is an error.
+pub fn sign_key_list(
+    certificate: &[u8],
+    private_key: &[u8],
+    counter: u64,
+    keys: Vec<ListedKey>,
+) -> Result<SignedKeyList> {
+    let der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private_key));
+    let signer = any_ecdsa_type(&der)
+        .ok()
+        .and_then(|key| {
+            key.choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256])
+        })
+        .ok_or_else(|| anyhow!("the TLS key is not an ECDSA P-256 key"))?;
+    let pin: Token = Fixed(Sha256::digest(certificate).into());
+    let message = key_list_message(&pin, counter, &keys);
+    let signature = signer
+        .sign(&message)
+        .map_err(|_| anyhow!("the key list could not be signed"))?;
+    let list = SignedKeyList {
+        counter,
+        keys,
+        certificate: Blob::new(certificate.to_vec())?,
+        signature: Blob::new(signature)?,
+    };
+    list.verify(&pin)
+        .map_err(|error| anyhow!("the signed key list fails: {error}"))?;
+    Ok(list)
+}
+
+// The stored list, if it is the list of `keys` and still verifies
+// with this certificate.
+fn stored_list(
+    conn: &Connection,
+    identity: &Identity,
+    keys: &[ListedKey],
+) -> Result<(u64, Option<SignedKeyList>)> {
+    let row: Option<(i64, Vec<u8>, Vec<u8>)> = conn
+        .query_row(
+            "SELECT counter, keys, signature FROM key_list WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((counter, stored, signature)) = row else {
+        return Ok((0, None));
+    };
+    let counter = counter as u64;
+    let stored: Vec<ListedKey> = serde_json::from_slice(&stored)?;
+    if stored != keys {
+        return Ok((counter, None));
+    }
+    let list = SignedKeyList {
+        counter,
+        keys: stored,
+        certificate: Blob::new(identity.certificate.clone())?,
+        signature: Blob::new(signature)?,
+    };
+    let pin: Token = Fixed(Sha256::digest(&identity.certificate).into());
+    Ok((counter, list.verify(&pin).is_ok().then_some(list)))
+}
+
+/// The keys that still verify, with a current key of each kind, in a
+/// signed list. A list with other keys gets the next counter and a
+/// new signature, in the transaction of the request, so that the
+/// counter never goes down and one counter never has two lists.
 pub(crate) fn token_keys(
     conn: &Connection,
     settings: &AccessSettings,
+    identity: Option<&Identity>,
     now: u64,
 ) -> Result<Reply> {
+    let Some(identity) = identity else {
+        return reject(Code::Unavailable);
+    };
     for kind in [TokenKind::Chat, TokenKind::Invite] {
         current_key(conn, settings, kind, now)?;
     }
+    // 'chat' sorts before 'invite': the order of `verify`
     let mut rows = conn.prepare(
         "SELECT kind, secret, starts_at, ends_at FROM token_keys
          WHERE ?1 < ends_at + ?2
@@ -572,20 +663,43 @@ pub(crate) fn token_keys(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut keys = Vec::with_capacity(found.len());
+    let mut publics = Vec::with_capacity(found.len());
     for (kind, secret, starts, ends) in found {
         let public = load(&secret)?.public();
-        keys.push(TokenKey {
+        keys.push(ListedKey {
             kind: match kind.as_str() {
                 "chat" => TokenKind::Chat,
                 _ => TokenKind::Invite,
             },
             id: public.id(),
-            public,
             starts_at: starts as u64,
             ends_at: ends as u64,
         });
+        publics.push(public);
     }
-    Ok(Reply::TokenKeys { keys })
+    let list = match stored_list(conn, identity, &keys)? {
+        (_, Some(list)) => list,
+        (counter, None) => {
+            let counter = counter + 1;
+            let list = sign_key_list(
+                &identity.certificate,
+                &identity.private_key,
+                counter,
+                keys,
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO key_list
+                 (id, counter, keys, signature) VALUES (1, ?1, ?2, ?3)",
+                params![
+                    counter as i64,
+                    serde_json::to_vec(&list.keys)?,
+                    list.signature.data()
+                ],
+            )?;
+            list
+        }
+    };
+    Ok(Reply::TokenKeys { list, publics, batch: settings.batch_size })
 }
 
 /// Uses a right once and makes a registration under the hash of the
@@ -777,6 +891,16 @@ mod tests {
 
     fn id_of(key: &IssuerKey) -> KeyId {
         key.id()
+    }
+
+    fn identity() -> Identity {
+        let made =
+            rcgen::generate_simple_self_signed(vec!["localhost".into()])
+                .unwrap();
+        Identity {
+            certificate: made.cert.der().to_vec(),
+            private_key: Zeroizing::new(made.signing_key.serialize_der()),
+        }
     }
 
     #[test]
@@ -984,12 +1108,12 @@ mod tests {
             key_state(&conn, &s, CHAT, &a, 500).unwrap(),
             KeyState::Current(_)
         ));
-        let Reply::TokenKeys { keys } =
-            token_keys(&conn, &s, 500).unwrap()
+        let Reply::TokenKeys { list, .. } =
+            token_keys(&conn, &s, Some(&identity()), 500).unwrap()
         else {
             panic!("keys expected");
         };
-        assert!(keys.iter().any(|key| key.id == a));
+        assert!(list.keys.iter().any(|key| key.id == a));
     }
 
     #[test]

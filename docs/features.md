@@ -178,6 +178,19 @@ change. the state is of 2026-11-09.
   keys turn over each period; the emergency turnover is
   `imd --rotate-token-keys` (`QueueService::rotate_token_keys`; test
   `a_rotation_ends_the_keys_and_the_old_tokens`).
+- the signed key list: `token_keys` replies with a list of the token keys
+  that the TLS key of the gateway signs, with a counter. the list, the
+  signed bytes, and the check (`SignedKeyList::verify`):
+  `im-wire/src/keylist.rs`; the signature (`sign_key_list`), the table
+  `key_list`, and the counter: `im-server/src/access.rs`;
+  `QueueService::set_identity`, which `imd` calls at start:
+  `im-server/src/{lib,main}.rs`. tests: unit tests in `keylist.rs`;
+  `tests/access.rs` (`token_keys_come_in_a_signed_list`,
+  `the_counter_stays_while_the_keys_stay`,
+  `a_turnover_and_a_rotation_raise_the_counter`,
+  `token_keys_need_an_identity`). the in-process service of `im-evidence`
+  has its own identity, and its pin is SHA-256 of its certificate
+  (`Shared::sign_key_list`).
 - the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
 - vouchers, `imd --voucher N`, code `imv1:`: `im-wire/src/voucher.rs`,
   `QueueService::add_vouchers`, `main.rs` (`vouchers`). test:

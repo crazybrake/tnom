@@ -97,12 +97,21 @@ wire forms:
 - a key ID is the full SHA-256 of the public key, 32 bytes.
 - a token is
   `{"key": KEY_ID, "token": {"input": 32 bytes, "output": 64 bytes}}`.
-- a token key is `{"kind", "id", "public", "starts_at", "ends_at"}`.
+- a listed key is `{"kind", "id", "starts_at", "ends_at"}`.
+- a signed key list is `{"counter", "keys", "certificate", "signature"}`:
+  `keys` has at most 8 listed keys, `certificate` is the TLS certificate of
+  the gateway (DER, base64url), and `signature` is the signature of the TLS
+  key over the key list message (ECDSA P-256 with SHA-256, ASN.1 DER,
+  base64url).
 
 operations:
 
 - `token_keys {}` gives each key that still verifies, with a current key of
-  each kind. the client checks that `public` hashes to `id`.
+  each kind, in one signed list: `token_keys {list, publics, batch}`.
+  `publics[i]` is the public key of `list.keys[i]`, and `batch` is the
+  batch size of the gateway (`--token-batch`). the client checks the list
+  (below) and that each public key hashes to its `id`. a gateway with no
+  TLS identity gets `unavailable`.
 - `redeem {right, secret, blinded}` uses a registration right once. a used
   right gets `conflict`, an unknown right `unauthorized`. `secret` is a
   random 32-byte value of the client; the server keeps its SHA-256 only,
@@ -129,6 +138,36 @@ operations:
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
   verifies and gives the same count of tokens with the current key. the
   counts must match and be 1 to the batch size, else `invalid`.
+
+the signed key list. the gateway signs its list of token keys with its TLS
+key, so that one person cannot get a key of its own without a proof. the
+keys rise strictly by (kind, `starts_at`), `chat` before `invite`: one
+order, so that equal sets are equal lists. if the list of today is not the
+stored list, the counter goes up by 1 (the first list is 1), and the
+gateway signs and stores the new list in the transaction of the request. so
+a turnover, a rotation, and an old key that leaves each make a new counter,
+and the counter never goes down. two lists of one counter with other keys
+prove a split. the signed bytes are, in this order:
+
+| bytes | value |
+| --- | --- |
+| 21 | the tag `im token key list v1` and a zero byte |
+| 32 | the pin: SHA-256 of `certificate` |
+| 8 | `counter`, big-endian |
+| 1 | the count of keys |
+| 1 | the kind of the key: 0 `chat`, 1 `invite` |
+| 32 | the ID of the key |
+| 8 | `starts_at`, big-endian |
+| 8 | `ends_at`, big-endian |
+
+the last four rows (49 bytes) repeat for each key, in list order. a list of
+one key is 111 bytes. a client checks a list in this order: more than 8
+keys or keys out of order is a form error; SHA-256 of `certificate` must be
+the pin of the gateway; the signature must verify with the public key of
+`certificate` (ECDSA P-256 with SHA-256, the form of a TLS 1.3
+`CertificateVerify` with `ecdsa_secp256r1_sha256`). each other failure, and
+each other key type, is a signature error. a peer cannot make such a list,
+so a list that a peer passes on is as good as a list from the gateway.
 
 budgets. each setting is a flag of `imd`; the README, section "access
 settings of the server", has the table and more examples:

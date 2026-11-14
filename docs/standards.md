@@ -90,6 +90,24 @@ code with the standard.
 - note: the client never checks the name or the chain of the certificate;
   the pin replaces them.
 
+## ECDSA P-256, FIPS 186-5
+
+- choice: the gateway signs its list of token keys with its TLS key, so
+  that a client can prove a split and a peer cannot forge a list.
+- place: `sign_key_list` in `crates/im-server/src/access.rs` signs with the
+  `ring` provider of rustls, scheme `ECDSA_NISTP256_SHA256`;
+  `SignedKeyList::verify` in `crates/im-wire/src/keylist.rs` checks with
+  `rustls-webpki` (`EndEntityCert::verify_signature`, `ECDSA_P256_SHA256`).
+  the key is the P-256 key that `rcgen` makes for the TLS certificate.
+- form: ECDSA over the curve P-256 with SHA-256 (FIPS 186-5), the signature
+  in ASN.1 DER, the form of a TLS 1.3 `CertificateVerify` with
+  `ecdsa_secp256r1_sha256`.
+- note: the TLS key signs a second kind of message. the signed bytes start
+  with the tag `im token key list v1` and a zero byte; a TLS 1.3 signature
+  starts with 64 bytes of 0x20 and a context string, so a key list message
+  is never a valid TLS signature input, and the reverse.
+- departure: none.
+
 ## base64url, RFC 4648
 
 - choice: binary values in JSON frames and in text codes.

@@ -128,6 +128,23 @@ sessions of an account.
   spec, section 8.
 - the change to the protocol and the threat model.
 
+## gateways stage A follow-ups
+
+from the final review of gateways stage A.
+
+- statistics: count quota refusals by kind and show the share of the
+  ceiling.
+- the TLS tests assert any error, not the `ProtocolVersion` alert.
+- stage B: the client checks that a `PublicKey` hashes to the `KeyId`.
+  the key consistency check compares two key IDs per kind and
+  `starts_at`. add a test of the refusal of an identity key.
+- stage C: an invite token becomes a right, because no operation
+  spends invite tokens yet.
+- stage C: a `redeem` retry after a lost reply gets `conflict`. the
+  client keeps the secret, then sends `issue`; the first batch is lost.
+- stage C: the final voucher format (`imv1:` is a stopgap) and a QR
+  output of vouchers.
+
 ## devices stage 2 follow-ups
 
 from the final review of stage 2. raise the priority of the first item

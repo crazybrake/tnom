@@ -132,27 +132,35 @@ operations:
   verifies and gives the same count of tokens with the current key.
   the counts must match and be 1 to the batch size, else `invalid`.
 
-budgets (settings in `README.md`, "access settings of the server"):
+budgets. each setting is a flag of `imd`; the README, section "access
+settings of the server", has the table and more examples:
 
-- chat: a registration may hold at most `chat_budget` (default 1000)
+- chat: a registration may hold at most `--chat-budget` (default 1000)
   issued chat tokens. `issue` and the chat tokens of the first
   `redeem` batch count; the extra self group token, `exchange`, and a
   refund of `delete_log` do not. a deleted log gives a token back, but
-  not budget.
-- invite: the balance starts at `invite_start` (3), refills by 1 each
-  `invite_refill` (7 days), and stops at `invite_max` (20). `issue`
-  refills the balance from the server clock, then spends one for each
-  token. a registration from an invite right gets no invitation token
-  for `invite_delay` (7 days); a voucher registration has no delay.
-- daily ceiling: `redeem` over `daily_registrations` (200) new
-  registrations in a UTC day gets `quota`, and the right is not spent.
+  not budget. example: `imd --chat-budget 500`.
+- invite: the balance starts at `--invite-start` (default 3), refills
+  by 1 each `--invite-refill-days` (7), and stops at `--invite-max`
+  (20). `issue` refills the balance from the server clock, then spends
+  one for each token. a registration from an invite right gets no
+  invitation token for `--invite-delay-days` (7); a voucher
+  registration has no delay. example: `imd --invite-start 2
+  --invite-refill-days 14 --invite-max 10 --invite-delay-days 3`.
+- batch: `--token-batch` (default 50) tokens in one batch, for
+  example `imd --token-batch 25`. a key lives `--token-period-days`
+  (30), for example `imd --token-period-days 14`.
+- daily ceiling: `redeem` over `--daily-registrations` (default 200)
+  new registrations in a UTC day gets `quota`, and the right is not
+  spent. example: `imd --daily-registrations 50`.
 - the delay refusal shares `quota` with the budget refusals: an
   `issue` of invite tokens during the delay gets `quota` too.
 - each refusal by a budget counts in `quota_refusals` of the day. an
   `exchange` counts in `exchanged`, not in `spent_chat` or
   `spent_invite`.
 
-voucher code: `imd --voucher N` prints N codes, one on each line. a
+voucher code: `imd --voucher N` (for example `imd --voucher 5`)
+prints N codes, one on each line. a
 code is `imv1:` and the base64url form, with no padding, of: the
 version (1 byte, value 1), the endpoint length (2 bytes) and the UTF-8
 endpoint (1 to 1024 bytes), the server pin (32 bytes), the right (32

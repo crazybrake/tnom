@@ -412,6 +412,7 @@ fn listen(
 ) -> Result<()> {
     let service = Arc::new(Mutex::new(service));
     let mut next_stats = Instant::now();
+    let mut stats_failing = false;
     let active = Arc::new(AtomicUsize::new(0));
     let mut accepted = 0u64;
     let mut rejected = 0u64;
@@ -424,9 +425,12 @@ fn listen(
                 .lock()
                 .ok()
                 .map(|mut service| service.publish_stats(data));
-            if !matches!(published, Some(Ok(()))) {
+            let failed = !matches!(published, Some(Ok(())));
+            // warn on the first failure only; a success re-arms it
+            if failed && !stats_failing {
                 tracing::warn!("statistics could not be written");
             }
+            stats_failing = failed;
         }
         if signals.reopen.swap(false, Ordering::SeqCst) {
             match logs.reopen() {

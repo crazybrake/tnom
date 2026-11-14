@@ -148,8 +148,15 @@ each voucher or invitation right and whether it is used.
 the count of chat tokens issued, and the invitation balance and refill
 time. `daily` keeps counters for each day, with no per-person data.
 `exchanged` of `daily` counts tokens that an exchange spent, apart
-from `spent_chat` and `spent_invite`. the settings and their defaults
-are in the README, section "access settings of the server".
+from `spent_chat` and `spent_invite`.
+
+the settings are flags of `imd`, each with a default: `--chat-budget`
+(1000), `--invite-start` (3), `--invite-refill-days` (7),
+`--invite-max` (20), `--invite-delay-days` (7),
+`--daily-registrations` (200), `--token-batch` (50), and
+`--token-period-days` (30). example: `imd --chat-budget 500
+--token-period-days 14`. the README, section "access settings of the
+server", has the table.
 
 the running server writes `stats.json` in the profile folder, next
 to `vault.db`, at start and each minute: a temporary file with mode
@@ -159,7 +166,8 @@ seconds), `live_logs`, `stored_bytes` (record bytes), `total_limit`,
 and `daily`, a list of the last 30 days. a row has `day` (days from
 1970-01-01), `registrations`, `issued_chat`, `issued_invite`,
 `spent_chat`, `spent_invite`, `exchanged`, `refunds`, and
-`quota_refusals`. `imd --stats` prints it with no password.
+`quota_refusals`. `imd --stats` prints it with no password, for example
+`imd --stats -p ~/.local/share/imd/default`.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest

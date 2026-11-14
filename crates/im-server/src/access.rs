@@ -63,7 +63,9 @@ impl AccessSettings {
             || self.invite_refill == 0
             || self.key_period == 0
         {
-            return Err("Each count and period must be greater than 0");
+            return Err("Each count, the refill period, and the key \
+                        period must be greater than 0; the invitation \
+                        delay may be 0");
         }
         if self.chat_budget < self.batch_size {
             return Err(

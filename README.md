@@ -526,6 +526,20 @@ imd --daily-registrations 50 --chat-budget 500 --token-batch 25 \
     --invite-start 2 --invite-refill-days 14
 ```
 
+all eight flags together, each with its default value:
+
+```sh
+imd --chat-budget 1000 --invite-start 3 --invite-refill-days 7 \
+    --invite-max 20 --invite-delay-days 7 --daily-registrations 200 \
+    --token-batch 50 --token-period-days 30
+```
+
+a small gateway with a short delay and a lower maximum:
+
+```sh
+imd --invite-max 10 --invite-delay-days 3 --token-period-days 14
+```
+
 in a test, `service.set_access_settings(AccessSettings {
 daily_registrations: 50, ..Default::default() })` does the same.
 

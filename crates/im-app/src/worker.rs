@@ -149,6 +149,8 @@ pub enum Command {
     SetCodeWarning(bool),
     Rename(ChatId, String),
     MarkRead(ChatId),
+    /// Drop the open vault and connection but keep the worker alive.
+    Lock,
     Quit,
     CreateGroup(String),
     CreateInvite(ChatId, InviteOptions),
@@ -187,6 +189,7 @@ pub enum Command {
 }
 
 pub enum Event {
+    Locked,
     NeedsSetup,
     /// A chat to open in the active view, with no notice.
     Opened(ChatId, Snapshot),
@@ -630,7 +633,7 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             Event::Changed("Older messages asked for", client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
-        Command::Unlock { .. } | Command::Setup(_) => {
+        Command::Unlock { .. } | Command::Setup(_) | Command::Lock => {
             return Err(anyhow!("already open"));
         }
     };
@@ -810,6 +813,13 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                     }
                 }
             }
+            Ok(Command::Lock) => {
+                client = None;
+                pending_vault = None;
+                if events.send(Event::Locked).is_err() {
+                    return;
+                }
+            }
             Ok(Command::Quit) => {
                 if let Some(client) = client.as_mut() {
                     send_reads(client);
@@ -927,6 +937,52 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     const PASSWORD: &[u8] = b"synthetic worker password";
+
+    #[test]
+    fn lock_releases_the_vault_and_keeps_the_last_draft() {
+        let (root, alice, _bob, _) = pair();
+        let id = alice.snapshot().unwrap().chats[0].id.clone();
+        drop(alice);
+        let (commands, events) = spawn().unwrap();
+        let open = || Command::Unlock {
+            path: root.path().join("a"),
+            password: String::from_utf8(PASSWORD.to_vec()).unwrap().into(),
+            setup: None,
+        };
+        commands.send(open()).unwrap();
+        let deadline = Duration::from_secs(15);
+        assert!(matches!(
+            events.recv_timeout(deadline).unwrap(),
+            Event::Ready(_)
+        ));
+        commands
+            .send(Command::Draft(
+                id.clone(),
+                "mobile draft שלום".to_owned().into(),
+            ))
+            .unwrap();
+        commands.send(Command::Lock).unwrap();
+        loop {
+            if matches!(
+                events.recv_timeout(deadline).unwrap(),
+                Event::Locked
+            ) {
+                break;
+            }
+        }
+        // The acknowledgement follows dropping the profile lock.
+        let vault = Vault::open(&root.path().join("a"), PASSWORD).unwrap();
+        drop(vault);
+        commands.send(open()).unwrap();
+        let Event::Ready(snapshot) =
+            events.recv_timeout(deadline).unwrap()
+        else {
+            panic!("worker did not reopen the profile")
+        };
+        let chat = snapshot.chats.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(chat.draft, "mobile draft שלום");
+        commands.send(Command::Quit).unwrap();
+    }
 
     struct Direct(Arc<Mutex<QueueService>>);
 

@@ -482,6 +482,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_confirmed_text_takes_the_place_of_the_waiting_one`,
   `a_failed_send_takes_the_text_back_to_the_composer`,
   `a_second_send_goes_at_once`).
+- ordered profile lock: `im-app/src/session.rs` flushes pending writes,
+  hides state, and drops late events until the worker closes the vault.
+  tests cover stale events, command order, and encrypted draft recovery.
 - code warning of the composer: `commands.rs` (`secret_kind`,
   `code_warning`, `find_code`) reads each word that starts with `tnom:`,
   `imv1:`, or `ims1:`, also inside a sentence, by its magic (`code_magic`,

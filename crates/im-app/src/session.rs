@@ -15,6 +15,7 @@ pub struct Session {
     events: Receiver<Event>,
     outbox: VecDeque<Command>,
     worker_lost: bool,
+    locking: bool,
 }
 
 impl Session {
@@ -27,6 +28,7 @@ impl Session {
             events,
             outbox: VecDeque::new(),
             worker_lost: false,
+            locking: false,
         })
     }
 
@@ -36,6 +38,9 @@ impl Session {
 
     /// Performs an action in the view of one window.
     pub fn perform_in(&mut self, view: ViewId, action: Action) {
+        if self.locking {
+            return;
+        }
         self.outbox.extend(self.state.dispatch_in(view, action));
         self.flush();
     }
@@ -47,6 +52,13 @@ impl Session {
         loop {
             match self.events.try_recv() {
                 Ok(event) => {
+                    if self.locking {
+                        if matches!(event, Event::Locked) {
+                            self.locking = false;
+                            changed = true;
+                        }
+                        continue;
+                    }
                     self.state.apply(event);
                     changed = true;
                 }
@@ -57,12 +69,7 @@ impl Session {
                 }
             }
         }
-        while let Some(command) = self.state.take_draft_command() {
-            self.outbox.push_back(command);
-        }
-        if let Some(command) = self.state.take_last_chat_command() {
-            self.outbox.push_back(command);
-        }
+        self.collect_writes();
         self.flush();
         let waiting = self.outbox.len();
         if let Some(debug) = self.state.debug.as_mut() {
@@ -71,12 +78,39 @@ impl Session {
         changed
     }
 
+    fn collect_writes(&mut self) {
+        while let Some(command) = self.state.take_draft_command() {
+            self.outbox.push_back(command);
+        }
+        if let Some(command) = self.state.take_last_chat_command() {
+            self.outbox.push_back(command);
+        }
+    }
+
+    /// Hides data now; the worker closes after queued writes finish.
+    /// Poll until `is_locking` is false before accepting another unlock.
+    pub fn lock(&mut self) {
+        if self.locking || self.worker_lost {
+            return;
+        }
+        self.collect_writes();
+        self.outbox.push_back(Command::Lock);
+        self.locking = true;
+        self.state.apply(Event::Locked);
+        self.flush();
+    }
+
+    pub fn is_locking(&self) -> bool {
+        self.locking
+    }
+
     /// True when the worker ended with no normal stop.
     pub fn worker_lost(&self) -> bool {
         self.worker_lost
     }
 
     fn lose_worker(&mut self) -> bool {
+        self.locking = false;
         if matches!(self.state.phase, Phase::Stopped) {
             return false;
         }
@@ -117,6 +151,7 @@ mod tests {
             events,
             outbox: VecDeque::new(),
             worker_lost: false,
+            locking: false,
         };
         (session, incoming)
     }
@@ -140,5 +175,52 @@ mod tests {
         session.tick();
         assert!(matches!(session.state.phase, Phase::Stopped));
         assert!(!session.worker_lost());
+    }
+
+    #[test]
+    fn lock_hides_content_and_ignores_events_until_acknowledged() {
+        let (sender, receiver) = mpsc::sync_channel(4);
+        let (mut session, incoming) = with_channels(receiver);
+        session.state.phase = Phase::Open;
+        session.state.snapshot.own_label = "private".into();
+        let old = session.state.snapshot.clone();
+        session.lock();
+        assert!(session.is_locking());
+        assert!(matches!(incoming.recv().unwrap(), Command::Lock));
+        assert!(session.state.snapshot.own_label.is_empty());
+        sender.send(Event::Ready(old)).unwrap();
+        session.tick();
+        assert!(matches!(session.state.phase, Phase::Locked { .. }));
+        assert!(session.state.snapshot.own_label.is_empty());
+        sender.send(Event::Locked).unwrap();
+        session.tick();
+        assert!(!session.is_locking());
+        session.perform(Action::Unlock {
+            password: "test".to_owned().into(),
+            setup: None,
+        });
+        assert!(matches!(
+            incoming.recv().unwrap(),
+            Command::Unlock { .. }
+        ));
+    }
+
+    #[test]
+    fn lock_flushes_pending_drafts_before_closing_the_vault() {
+        let (_sender, receiver) = mpsc::sync_channel(4);
+        let (mut session, incoming) = with_channels(receiver);
+        session.state.phase = Phase::Open;
+        session.state.view_mut().active = Some("chat".into());
+        session.perform(Action::EditDraft("draft".to_owned().into()));
+        session.lock();
+        assert!(matches!(incoming.recv().unwrap(),
+            Command::Draft(id, text)
+                if id == "chat" && text.as_str() == "draft"));
+        assert!(matches!(incoming.recv().unwrap(),
+            Command::LastChat(id) if id == "chat"));
+        assert!(matches!(incoming.recv().unwrap(), Command::Lock));
+        session.lock();
+        session.perform(Action::Contact);
+        assert!(incoming.try_recv().is_err());
     }
 }

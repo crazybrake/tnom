@@ -8,6 +8,14 @@ application persistence boundary still needs executable evidence.
 
 ## profile files and key wrapper
 
+`im-app::Session::lock` clears visible state immediately and queues vault
+closure after pending drafts and the last-chat write. the worker drops
+the client and any setup vault before sending `Event::Locked`. until that
+acknowledgement, the session ignores old events and new user actions.
+the same worker can unlock the profile again. this supports the iOS
+background lifecycle; an already running operation can finish first.
+it is not a guarantee of zeroized GUI or allocator memory.
+
 a profile uses generic names `vault.db` and `key.bin`. its directory mode
 is 0700 and file modes are 0600. reject unsafe paths and symbolic links for
 private profile outputs instead of following them to another file.

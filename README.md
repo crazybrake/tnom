@@ -18,7 +18,9 @@ independent trusted channel before marking a peer verified.
 
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
-messenger. the iOS UI choice is still open; APNs is deferred.
+messenger. GPUI is selected for the iOS client, now in development;
+APNs is deferred. the shared session supports ordered profile locking
+after pending draft writes, with old worker events discarded.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and

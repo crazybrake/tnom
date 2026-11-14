@@ -1203,6 +1203,15 @@ impl AppState {
                     notice.hint = Some(DELETE_HERE_HINT);
                 }
             }
+            Event::Locked => {
+                let generation = self.generation.wrapping_add(1);
+                *self = Self::new(
+                    !self.path.exists(),
+                    self.path.clone(),
+                    self.debug.is_some(),
+                );
+                self.generation = generation;
+            }
             Event::Stopped => self.phase = Phase::Stopped,
         }
     }

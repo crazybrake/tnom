@@ -191,9 +191,10 @@ change. the state is of 2026-11-09.
   `tokens_of_a_rotated_key_are_dropped_and_issued_again`,
   `a_key_that_does_not_hash_to_its_id_is_refused`,
   `a_list_with_a_bad_signature_is_refused`,
-  `a_gateway_with_only_enrollment_still_works`); unit tests in `tokens.rs`.
-  the test module has `Fault::LoseCreateLogReply`, `Fixture::register`, and
-  `Fixture::reopen_tampered`.
+  `a_gateway_with_only_enrollment_still_works`,
+  `a_linked_device_invites_to_a_group_that_a_token_paid`); unit tests in
+  `tokens.rs`. the test module has `Fault::LoseCreateLogReply`,
+  `Fixture::register`, and `Fixture::reopen_tampered`.
 
 ## server
 

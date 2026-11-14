@@ -3,6 +3,7 @@
 mod common;
 
 use anyhow::Result;
+use common::devices::{link, once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
 use im_core::client::{Client, Problem};
 use im_server::access::AccessSettings;
@@ -261,5 +262,32 @@ fn a_gateway_with_only_enrollment_still_works() -> Result<()> {
     assert!(seen(&fixture, "issue").is_empty());
     assert!(seen(&fixture, "token_keys").is_empty());
     assert_eq!(stock(&client), 0);
+    Ok(())
+}
+
+#[test]
+fn a_linked_device_invites_to_a_group_that_a_token_paid() -> Result<()> {
+    let fixture = Fixture::new()?;
+    drop(fixture.client("a")?);
+    fixture.register("a")?;
+    // the link reply still carries an enrollment (task 8 changes it),
+    // so the primary keeps one; its registration pays first
+    fixture.edit_state("a", |state| {
+        state["gateways"][0]["enrollment"] =
+            serde_json::to_value(&fixture.enrollment).unwrap();
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    alice.create_group("Club")?;
+    let mut phone = fixture.client("a2")?;
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    settle(&mut [&mut alice, &mut phone])?;
+    let chat = only_chat(&phone)?;
+    drop(phone);
+    // task 8 gives a linked device its registration; here a test does
+    fixture.register("a2")?;
+    let mut phone = fixture.reopen("a2")?;
+    let code = phone.create_invite(chat, once())?;
+    assert!(!code.is_empty());
     Ok(())
 }

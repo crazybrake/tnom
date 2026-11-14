@@ -155,6 +155,13 @@ give timely new-message notifications; APNs remains a later integration.
 
 ## checks and known limits
 
+if a first link fails and the app is reopened, unlock resumes setup
+instead of showing an empty Online client. select Link to my other
+device to retry with a valid code; keep the existing profile password.
+setup errors now distinguish protected-storage failures, secure-server
+connection failures, server refusals, and known link-code problems.
+raw errors, endpoints, and credentials are not shown in these messages.
+
 the shared session suite covers stale events, ordered lock, vault lock
 release, and encrypted draft recovery. GPUI tests exercise mobile Return
 and Send behavior in addition to the existing macOS suite. geometry
@@ -166,7 +173,8 @@ when the app has correctly requested it.
 
 simulator build and end-to-end evidence are recorded after execution in
 the implementation record. Personal Team signing and startup on an
-iPhone 13 with iOS 27.2 passed; the owner confirmed the Welcome screen.
+iPhone 13 with iOS 27.2 passed; the owner confirmed Welcome, device-link
+code comparison, approval on the primary, and chats on the phone.
 Face ID still needs a device check. VoiceOver, Chinese/Japanese IME,
 hardware keyboards, and the complete group/device workflow matrix remain
 manual checks.
@@ -177,6 +185,9 @@ delete in parts, and a selected suggestion may not replace the word.
 these are known toolkit issues, not guarantees of native iOS editing.
 
 ## links and references
+
+- [2026-11-14 handover](ios-handoff-2026-11-14.md)
+- [keyboard and modal findings](backlog.md#ios-keyboard-and-modal-findings)
 
 - [feature map](features.md)
 - [storage contract](storage.md)

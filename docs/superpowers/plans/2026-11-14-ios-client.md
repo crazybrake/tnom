@@ -112,6 +112,19 @@ rules prohibit reading generated `.superpowers/` files.
   review found no important issue in the scene migration. the simulator
   host also rebuilt successfully after this change.
 
+- link recovery: reproduced a failed first PostJoin followed by an empty
+  Online client after reopen. connection discovery now returns to setup
+  only for the incomplete state with no enrollment, own-device state,
+  chats, or outbox. five targeted link tests passed, including retry with
+  the same vault and preservation of a waiting link. startup failures
+  keep fixed storage, connection, service, and device reasons.
+- review found no data-loss or retry-lifecycle issue. both initial and
+  reconnect failures now pass through the same error classifier.
+- the updated phone build and signed installation passed. automatic
+  launch was blocked while the phone was locked. after unlocking, the
+  owner confirmed the comparison code/request on the other device, then
+  confirmed that chats appeared on the iPhone after approval.
+
 ## links and references
 
 - [design](../specs/2026-11-14-ios-client-design.md)

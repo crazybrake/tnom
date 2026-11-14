@@ -16,6 +16,13 @@ the same worker can unlock the profile again. this supports the iOS
 background lifecycle; an already running operation can finish first.
 it is not a guarantee of zeroized GUI or allocator memory.
 
+a failed first device-link request can leave a connection record without
+an enrollment secret or own-device state. if chats and outbox are also
+empty, `Client::connection` returns no configured connection. unlock
+resumes setup with the same vault and password; it does not discard data
+or display an empty connected client. a pending link retains its state
+and connection. a retry uses a valid link code from the primary device.
+
 a profile uses generic names `vault.db` and `key.bin`. its directory mode
 is 0700 and file modes are 0600. reject unsafe paths and symbolic links for
 private profile outputs instead of following them to another file.

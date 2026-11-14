@@ -220,7 +220,10 @@ mod tests {
             Command::LastChat(id) if id == "chat"));
         assert!(matches!(incoming.recv().unwrap(), Command::Lock));
         session.lock();
-        session.perform(Action::Contact);
+        session.perform(Action::Contact(im_core::client::NewDirect {
+            name: "Ann".into(),
+            note: None,
+        }));
         assert!(incoming.try_recv().is_err());
     }
 }

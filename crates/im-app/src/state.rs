@@ -1186,10 +1186,9 @@ impl AppState {
             Event::UnlockFailed(failure) => {
                 let message = match failure {
                     UnlockFailure::Busy => BUSY_TEXT,
-                    UnlockFailure::Code(text) => text,
-                    UnlockFailure::Password | UnlockFailure::Other => {
-                        "Unlock or setup failed"
-                    }
+                    _ => failure
+                        .setup_description()
+                        .unwrap_or("Unlock or setup failed"),
                 };
                 self.unlock_failure = Some(failure);
                 self.apply(Event::Failed(true, message));

@@ -326,9 +326,23 @@ impl UnlockFlow {
                 self.pending = None;
                 self.show(Screen::Password, Some(WRONG));
             } else if self.linked {
-                self.show(Screen::LinkCode, Some(onboard::LINK_FAILED));
+                self.show(
+                    Screen::LinkCode,
+                    Some(
+                        failure
+                            .setup_description()
+                            .unwrap_or(onboard::LINK_FAILED),
+                    ),
+                );
             } else {
-                self.show(Screen::ServerCode, Some(SETUP_FAILED));
+                self.show(
+                    Screen::ServerCode,
+                    Some(
+                        failure
+                            .setup_description()
+                            .unwrap_or(SETUP_FAILED),
+                    ),
+                );
             }
             return Step::None;
         }
@@ -346,7 +360,12 @@ impl UnlockFlow {
                 Step::None
             }
             _ => {
-                self.show(Screen::Password, Some(OPEN_FAILED));
+                self.show(
+                    Screen::Password,
+                    Some(
+                        failure.setup_description().unwrap_or(OPEN_FAILED),
+                    ),
+                );
                 Step::None
             }
         }
@@ -912,5 +931,19 @@ mod tests {
             step,
             Step::Perform(Action::Unlock { setup: Some(_), .. })
         ));
+    }
+    #[test]
+    fn failed_link_shows_connection_reason_instead_of_bad_code() {
+        let (mut flow, _) = UnlockFlow::new(true, &touch_id());
+        flow.begin_link();
+        for value in [link_text(), text("Phone"), text(PW), text(PW)] {
+            let _ = flow.submit(value);
+        }
+        let _ = flow.failed(UnlockFailure::Connection);
+        assert_eq!(flow.screen, Screen::LinkCode);
+        assert_eq!(
+            flow.error,
+            UnlockFailure::Connection.setup_description()
+        );
     }
 }

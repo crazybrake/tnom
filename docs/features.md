@@ -617,6 +617,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   and geometry: `im-gui/src/mobile.rs`, `model/mobile.rs`; views adapt
   narrow navigation, Return, Send, touch actions, and scrolling sheets.
   packaging, lifecycle, and known limits are in [iOS client](ios.md).
+  current unfinished work and checks: [iOS handover][ios-handover].
 
 ## tokens and paid logs (client)
 
@@ -1086,6 +1087,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_failed_first_link_resumes_setup_instead_of_an_empty_client`,
   `a_waiting_link_keeps_its_connection_after_reopen`,
   `a_profile_with_only_a_registration_keeps_its_connection`.
+- startup failures keep fixed storage, network, service, and device
+  reasons (`UnlockFailure::setup_description` in `im-app/src/worker.rs`,
+  `im-gui/src/model/unlock.rs`); no raw error or endpoint reaches the
+  form.
 - new chats after a link (stage 3a): `advance_transfers` calls `start` for
   each other device at each sync; `Chat::maker` is skipped. tests:
   `im-evidence/tests/devices_sync.rs`.
@@ -1257,3 +1262,5 @@ defects found on live devices.
 - [backlog](backlog.md)
 - [code map](code-map.md)
 - [defects](../BUGS.md)
+
+[ios-handover]: ios-handoff-2026-11-14.md

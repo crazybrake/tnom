@@ -33,6 +33,11 @@ signing and installation can use a free Apple Personal Team (seven-day
 profile). after setup, `bash apps/ios/install.sh YOUR-IPHONE-UDID` signs
 and installs the Debug build; the device argument is required. see the
 iOS document for defaults, device selection, and verification limits.
+a failed first device link resumes setup after unlock instead of opening
+an empty client. setup errors distinguish local storage, server
+connection, server refusal, and known device-link failures.
+the [2026-11-14 handover](docs/ios-handoff-2026-11-14.md) records the
+installed build, unfinished changes, keyboard findings, and test limits.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and

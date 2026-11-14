@@ -238,11 +238,42 @@ pub enum UnlockFailure {
     /// A contact or group code was refused; the text names the reason
     /// (a damaged, an older, or a newer code) and has no secret.
     Code(&'static str),
+    Storage,
+    Connection,
+    Service,
+    Device(DeviceProblem),
     Other,
 }
 
-/// Why a start failed. The reason of a refused code reaches the form;
-/// any other error stays the general failure.
+impl UnlockFailure {
+    /// Fixed text only: never expose endpoint, code, or library errors.
+    pub fn setup_description(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Code(text) => text,
+            Self::Storage => "The protected profile could not be opened",
+            Self::Connection => {
+                "Could not connect securely to the server; \
+                 check network access and try again"
+            }
+            Self::Service => {
+                "The server refused the setup request; try again later"
+            }
+            Self::Device(problem) => problem.description(),
+            Self::Busy | Self::Password | Self::Other => return None,
+        })
+    }
+}
+
+impl std::fmt::Display for UnlockFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.setup_description().unwrap_or("Unlock failed"))
+    }
+}
+impl std::error::Error for UnlockFailure {}
+
+/// Why a start failed. A refused code, a device link, the storage, the
+/// network, or the service give a fixed reason; any other error stays
+/// the general failure.
 fn failure_of(error: &anyhow::Error) -> UnlockFailure {
     if error.is::<ProfileBusy>() {
         UnlockFailure::Busy
@@ -252,8 +283,15 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Code(problem.description())
     } else if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
         UnlockFailure::Code(problem.description())
+    } else if let Some(problem) = error.downcast_ref::<DeviceProblem>() {
+        UnlockFailure::Device(*problem)
+    } else if error.is::<ServiceError>() {
+        UnlockFailure::Service
     } else {
-        UnlockFailure::Other
+        error
+            .downcast_ref::<UnlockFailure>()
+            .copied()
+            .unwrap_or(UnlockFailure::Other)
     }
 }
 
@@ -306,8 +344,10 @@ impl LazyMailbox {
         deadline: Instant,
     ) -> Result<Reply> {
         if self.remote.is_none() {
-            self.remote =
-                Some((self.connect)(&self.connection, deadline)?);
+            self.remote = Some(
+                (self.connect)(&self.connection, deadline)
+                    .map_err(|e| e.context(UnlockFailure::Connection))?,
+            );
         }
         let remote = self
             .remote
@@ -395,10 +435,18 @@ impl Mailbox for LazyMailbox {
         // tries again; the client handles a record that came twice.
         let reused = self.remote.is_some();
         let result = self.send(operation.clone(), deadline);
-        if reused && self.remote.is_none() {
-            return self.send(operation, deadline);
-        }
-        result
+        let result = if reused && self.remote.is_none() {
+            self.send(operation, deadline)
+        } else {
+            result
+        };
+        result.map_err(|error| {
+            if error.is::<ServiceError>() {
+                error
+            } else {
+                error.context(UnlockFailure::Connection)
+            }
+        })
     }
 }
 
@@ -417,10 +465,11 @@ fn unlock(
     setup: Option<Start>,
 ) -> Result<Unlocked> {
     let vault = if path.try_exists()? {
-        Vault::open(&path, password.as_bytes())?
+        Vault::open(&path, password.as_bytes())
     } else {
-        Vault::create(&path, password.as_bytes())?
-    };
+        Vault::create(&path, password.as_bytes())
+    }
+    .map_err(|error| error.context(UnlockFailure::Storage))?;
     drop(password);
     match setup {
         Some(start) => start.begin(vault).map(|(client, notice)| {
@@ -799,15 +848,16 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                             }
                         },
                         Err(error) => {
-                            let event = match failure_of(&error) {
-                                failure @ UnlockFailure::Code(_) => {
+                            let failure = failure_of(&error);
+                            let event =
+                                if failure.setup_description().is_some() {
                                     Event::UnlockFailed(failure)
-                                }
-                                _ => Event::Failed(
-                                    true,
-                                    "Setup failed; unlock to retry",
-                                ),
-                            };
+                                } else {
+                                    Event::Failed(
+                                        true,
+                                        "Setup failed; unlock to retry",
+                                    )
+                                };
                             let _ = events.send(event);
                         }
                     }
@@ -1369,5 +1419,36 @@ mod tests {
                 "This code is from a newer version; update the app"
             ))
         ));
+    }
+
+    #[test]
+    fn startup_connection_errors_keep_a_safe_reason() {
+        let mut mailbox = LazyMailbox::with_connector(
+            ConnectionInfo {
+                endpoint: "example.invalid:7443".into(),
+                pin: Fixed([1; 32]),
+            },
+            Box::new(|_, _| Err(anyhow!("private diagnostic details"))),
+        );
+        let error = mailbox
+            .request(Operation::CheckEnrollment {
+                enrollment: Fixed([2; 32]),
+            })
+            .unwrap_err();
+        let failure = failure_of(&error);
+        assert_eq!(failure, UnlockFailure::Connection);
+        assert!(!failure
+            .setup_description()
+            .unwrap()
+            .contains("private diagnostic details"));
+    }
+
+    #[test]
+    fn startup_link_errors_keep_the_device_reason() {
+        let error = anyhow::Error::new(DeviceProblem::Expired);
+        assert_eq!(
+            failure_of(&error),
+            UnlockFailure::Device(DeviceProblem::Expired),
+        );
     }
 }

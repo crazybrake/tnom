@@ -3,6 +3,7 @@
 use super::receive;
 use crate::chat_crypto::group_tests::{self as trio, Trio};
 use crate::chat_crypto::tests::{self as direct, Pair};
+use crate::client::gateway::Gateway;
 use crate::client::state::*;
 use crate::client::{names, ConnectionInfo, Delivery};
 use crate::group::{GroupKind, MemberId};
@@ -12,11 +13,17 @@ use im_wire::{Blob, Fixed, Record, Token};
 
 fn state(chat: Chat) -> State {
     State {
-        connection: ConnectionInfo {
-            endpoint: "test".into(),
-            pin: Fixed([0; 32]),
-        },
-        enrollment: Some(Fixed([0; 32])),
+        gateways: vec![{
+            let mut gateway = Gateway::new(
+                0,
+                ConnectionInfo {
+                    endpoint: "test".into(),
+                    pin: Fixed([0; 32]),
+                },
+            );
+            gateway.enrollment = Some(Fixed([0; 32]));
+            gateway
+        }],
         chats: vec![chat],
         outbox: Vec::new(),
         last_chat: None,

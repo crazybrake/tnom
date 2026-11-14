@@ -1432,11 +1432,13 @@ mod tests {
             adopts: Vec::new(),
         };
         State {
-            connection: crate::client::ConnectionInfo {
-                endpoint: "127.0.0.1:1".to_owned(),
-                pin: Fixed([0; 32]),
-            },
-            enrollment: None,
+            gateways: vec![crate::client::gateway::Gateway::new(
+                0,
+                crate::client::ConnectionInfo {
+                    endpoint: "127.0.0.1:1".to_owned(),
+                    pin: Fixed([0; 32]),
+                },
+            )],
             chats: Vec::new(),
             outbox: Vec::new(),
             last_chat: None,

@@ -2,6 +2,7 @@
 //! a link code, a sealed request, the SAS on both screens, and a
 //! welcome from the primary.
 
+use super::gateway::Gateway;
 use super::join::WELCOME_WAIT;
 use super::state::*;
 use super::sync::{member, valid_package};
@@ -118,10 +119,11 @@ fn link_code(
     state: &State,
     own: &OwnDevices,
     offer: &LinkOffer,
-) -> LinkCode {
-    LinkCode {
-        endpoint: state.connection.endpoint.clone(),
-        pin: state.connection.pin.clone(),
+) -> Result<LinkCode> {
+    let connection = &state.first_gateway()?.connection;
+    Ok(LinkCode {
+        endpoint: connection.endpoint.clone(),
+        pin: connection.pin.clone(),
         join_box: offer.join_box.clone(),
         write: offer.write.clone(),
         secret: Zeroizing::new(offer.secret.0),
@@ -129,7 +131,7 @@ fn link_code(
         primary: own.leaf.clone(),
         reply_log: offer.reply.log.clone(),
         reply_read: offer.reply.read.clone(),
-    }
+    })
 }
 
 /// The device views of a snapshot: the devices, the open link of the
@@ -159,7 +161,7 @@ pub(super) fn views(
         Some(offer) if offer.expires_at > now => Some(LinkView {
             code: match &offer.request {
                 Some(_) => None,
-                None => Some(link_code(state, own, offer).encode()?),
+                None => Some(link_code(state, own, offer)?.encode()?),
             },
             request: offer.request.as_ref().map(|waiting| {
                 (waiting.name.clone(), waiting.sas.clone())
@@ -218,7 +220,7 @@ impl Client {
                 if offer.expires_at > now()? {
                     ensure!(offer.request.is_none(), DeviceProblem::Busy);
                     let state = self.state()?;
-                    let text = link_code(&state, &own, offer).encode()?;
+                    let text = link_code(&state, &own, offer)?.encode()?;
                     return Ok(text.to_string());
                 }
                 self.close_offer()?;
@@ -232,7 +234,9 @@ impl Client {
         let manage = own.manage.clone().ok_or_else(invalid)?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment()?.clone()),
+                enrollment: Some(
+                    state.first_gateway()?.enrollment()?.clone(),
+                ),
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -242,8 +246,10 @@ impl Client {
         };
         // The new device has no enrollment: this device makes the
         // reply log, and the code holds its read token.
-        let (reply, reply_manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let (reply, reply_manage) = create_log(
+            self.mailbox.as_mut(),
+            state.first_gateway()?.enrollment()?,
+        )?;
         let offer = LinkOffer {
             join_box,
             write,
@@ -254,7 +260,7 @@ impl Client {
             reply_manage,
             request: None,
         };
-        let text = link_code(&state, &own, &offer).encode()?;
+        let text = link_code(&state, &own, &offer)?.encode()?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let own = state.own.as_mut().ok_or_else(invalid)?;
@@ -268,8 +274,10 @@ impl Client {
     /// device and the primary.
     fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
-        let (log, manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let (log, manage) = create_log(
+            self.mailbox.as_mut(),
+            state.first_gateway()?.enrollment()?,
+        )?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(state.own.is_none(), DeviceProblem::Busy);
@@ -339,8 +347,8 @@ impl Client {
         ensure!(may_join(&state), DeviceProblem::NotEmpty);
         let code = decode_link(text)?;
         ensure!(
-            code.endpoint == state.connection.endpoint
-                && code.pin == state.connection.pin,
+            code.endpoint == state.first_gateway()?.connection.endpoint
+                && code.pin == state.first_gateway()?.connection.pin,
             DeviceProblem::OtherService
         );
         self.post_link_request(&code, name)
@@ -368,12 +376,12 @@ impl Client {
             "profile could not open"
         );
         vault.transaction(|conn| {
+            let connection = ConnectionInfo {
+                endpoint: code.endpoint.clone(),
+                pin: code.pin.clone(),
+            };
             State {
-                connection: ConnectionInfo {
-                    endpoint: code.endpoint.clone(),
-                    pin: code.pin.clone(),
-                },
-                enrollment: None,
+                gateways: vec![Gateway::new(0, connection)],
                 chats: Vec::new(),
                 outbox: Vec::new(),
                 last_chat: None,
@@ -473,7 +481,7 @@ impl Client {
     pub fn confirm_link(&mut self, accept: bool) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let enrollment = state.enrollment.clone();
+            let enrollment = state.first_gateway()?.enrollment.clone();
             let own = state.own.as_mut().ok_or_else(no_request)?;
             let offer = own.offer.clone().ok_or_else(no_request)?;
             let waiting = offer.request.clone().ok_or_else(no_request)?;
@@ -593,7 +601,11 @@ impl Client {
                 own.log = Some(reply.log);
                 own.cursor = 0;
                 own.joining = None;
-                state.enrollment.get_or_insert(reply.enrollment);
+                let id = state.first_gateway()?.id;
+                state
+                    .gateway_mut(id)?
+                    .enrollment
+                    .get_or_insert(reply.enrollment);
                 return state.save(conn);
             }
             // The primary can answer until the code expires. After one

@@ -210,8 +210,10 @@ impl Client {
             super::ClientProblem(Problem::ProfileFull)
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
-        let (log, manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let (log, manage) = create_log(
+            self.mailbox.as_mut(),
+            state.first_gateway()?.enrollment()?,
+        )?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let (signer, credential, own) = new_identity(conn)?;
@@ -281,7 +283,9 @@ impl Client {
             Fixed(chat.group.as_deref().ok_or_else(invalid)?.try_into()?);
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment()?.clone()),
+                enrollment: Some(
+                    state.first_gateway()?.enrollment()?.clone(),
+                ),
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -293,8 +297,8 @@ impl Client {
         let secret = invite_secret(&invite);
         let expires_at = now()? + life.min(MAX_LINK_LIFE);
         let code = ContactCode {
-            endpoint: state.connection.endpoint.clone(),
-            pin: state.connection.pin.clone(),
+            endpoint: state.first_gateway()?.connection.endpoint.clone(),
+            pin: state.first_gateway()?.connection.pin.clone(),
             join_box: join_box.clone(),
             write,
             secret: Zeroizing::new(secret.0),
@@ -1827,11 +1831,18 @@ mod tests {
                 )?;
                 chat_crypto::merge_pending(conn, &gid)?;
                 let state = State {
-                    connection: super::super::ConnectionInfo {
-                        endpoint: String::new(),
-                        pin: Fixed([0; 32]),
-                    },
-                    enrollment: Some(Fixed([0; 32])),
+                    gateways: vec![{
+                        let mut gateway =
+                            crate::client::gateway::Gateway::new(
+                                0,
+                                super::super::ConnectionInfo {
+                                    endpoint: String::new(),
+                                    pin: Fixed([0; 32]),
+                                },
+                            );
+                        gateway.enrollment = Some(Fixed([0; 32]));
+                        gateway
+                    }],
                     chats: vec![chat],
                     outbox: Vec::new(),
                     last_chat: None,

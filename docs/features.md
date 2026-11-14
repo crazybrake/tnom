@@ -14,6 +14,11 @@ commit as a feature change. the state is of 2026-11-09.
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old
   profiles read; `deny_unknown_fields` is on most structs.
+- a profile keeps a list of gateways (servers): `Gateway` in
+  `im-core/src/client/gateway.rs`; `State::load` reads the old single
+  connection as gateway 0. each chat holds its gateway ID. in this
+  step each chat is on gateway 0 and the client uses one mailbox.
+  tests: `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
 - MLS state lives in the openmls SQLite tables of the same vault. a
   deleted chat deletes its MLS group (`chat_crypto::forget`), unless a
   rejoined chat uses the same group ID.
@@ -133,7 +138,7 @@ commit as a feature change. the state is of 2026-11-09.
   (`QueueService::rotate_token_keys`; test
   `a_rotation_ends_the_keys_and_the_old_tokens`).
 - the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
-- vouchers, `imd --voucher N`, code `imv1:`: `im-server/src/voucher.rs`,
+- vouchers, `imd --voucher N`, code `imv1:`: `im-wire/src/voucher.rs`,
   `QueueService::add_vouchers`, `main.rs` (`vouchers`). test:
   `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`).
 - statistics, `stats.json` each minute, `imd --stats`, warnings of the

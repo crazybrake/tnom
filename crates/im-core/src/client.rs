@@ -2,6 +2,7 @@ mod adopt;
 mod chain;
 mod delete;
 mod devices;
+mod gateway;
 mod group;
 mod join;
 mod names;
@@ -27,6 +28,7 @@ use crate::{
     vault::Vault,
 };
 use anyhow::{anyhow, ensure, Result};
+use gateway::Gateway;
 use im_wire::{
     Blob, Code, Fixed, Hash, Operation, Reply, Token, MAX_TEXT,
 };
@@ -373,7 +375,10 @@ fn create_log(
 
 impl Client {
     pub fn connection(vault: &Vault) -> Result<Option<ConnectionInfo>> {
-        Ok(vault.get::<State>(STATE)?.map(|state| state.connection))
+        let Some(state) = vault.get::<State>(STATE)? else {
+            return Ok(None);
+        };
+        Ok(Some(state.first_gateway()?.connection.clone()))
     }
 
     pub fn initialize(
@@ -394,9 +399,10 @@ impl Client {
             "unexpected service response"
         );
         vault.transaction(|conn| {
+            let mut gateway = Gateway::new(0, connection);
+            gateway.enrollment = Some(enrollment);
             State {
-                connection,
-                enrollment: Some(enrollment),
+                gateways: vec![gateway],
                 chats: Vec::new(),
                 outbox: Vec::new(),
                 last_chat: None,
@@ -456,7 +462,8 @@ impl Client {
         );
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            state.enrollment = Some(enrollment.clone());
+            let id = state.first_gateway()?.id;
+            state.gateway_mut(id)?.enrollment = Some(enrollment.clone());
             state.save(conn)
         })
     }
@@ -475,11 +482,15 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
-        let (log, manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let (log, manage) = create_log(
+            self.mailbox.as_mut(),
+            state.first_gateway()?.enrollment()?,
+        )?;
         let Reply::JoinBox { join_box, write } =
             self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment()?.clone()),
+                enrollment: Some(
+                    state.first_gateway()?.enrollment()?.clone(),
+                ),
                 token: None,
                 log: log.log.clone(),
                 manage: manage.clone(),
@@ -490,8 +501,8 @@ impl Client {
         let secret = token()?;
         let expires_at = now()? + LIFETIME;
         let code = ContactCode {
-            endpoint: state.connection.endpoint.clone(),
-            pin: state.connection.pin.clone(),
+            endpoint: state.first_gateway()?.connection.endpoint.clone(),
+            pin: state.first_gateway()?.connection.pin.clone(),
             join_box: join_box.clone(),
             write,
             secret: Zeroizing::new(secret.0),
@@ -548,8 +559,8 @@ impl Client {
         });
         ensure!(!own_box, JoinProblem::OwnInvitation);
         ensure!(
-            code.endpoint == state.connection.endpoint
-                && code.pin == state.connection.pin,
+            code.endpoint == state.first_gateway()?.connection.endpoint
+                && code.pin == state.first_gateway()?.connection.pin,
             JoinProblem::OtherService
         );
         if let Some(admission) = &code.admission {
@@ -577,8 +588,10 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
-        let (reply, _) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let (reply, _) = create_log(
+            self.mailbox.as_mut(),
+            state.first_gateway()?.enrollment()?,
+        )?;
         let request = seal_request(
             &code.secret,
             &JoinRequest { key_package: package, reply: reply.clone() },
@@ -1097,7 +1110,7 @@ impl Client {
             link_sas,
             transfers: transfer::views(&state),
             own_label: "no name".to_owned(),
-            server: state.connection.endpoint.clone(),
+            server: state.first_gateway()?.connection.endpoint.clone(),
             last_chat: state
                 .last_chat
                 .clone()

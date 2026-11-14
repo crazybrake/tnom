@@ -87,12 +87,21 @@ transaction.
 
 application tables, all inside the encrypted database, represent:
 
-- service settings: endpoint, pinned certificate, and the enrollment
-  token.
+- gateways: the servers of the profile, in the key `gateways` of the
+  client state. each has an ID (the first is 0), the endpoint, the
+  pinned certificate, a shown name (the host of the endpoint), the
+  registration secret, the enrollment secret, the stock of chat
+  tokens, the batch size (default 50), the token keys seen, and the
+  reason that new chats are stopped. a device that waits for a link
+  has a gateway with no secret. the state of an older version has one
+  `connection` and one `enrollment`: the load reads them as gateway 0
+  and the next save writes `gateways`.
 - chats: a local chat ID, the MLS group ID, the own signature key of this
   chat, the peer and creator keys, the log ID with its read and write
   tokens, the manage token of a creator, the cursor, the numbers of own
-  records, and the stage: creating, joining, ready, or closed.
+  records, and the stage: creating, joining, ready, or closed. a chat
+  holds the ID of its gateway (0 for an older chat) and whether its log
+  was paid with a token.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
 - a group join attempt has the stage "preparing" until its reply log

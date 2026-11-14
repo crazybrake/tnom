@@ -1,5 +1,6 @@
 use super::{
     chain::ChainPoint,
+    gateway::{Gateway, GatewayId},
     transfer::{ChatOffer, SelfApp},
     ClientProblem, ConnectionInfo, Delivery, Problem,
 };
@@ -27,13 +28,11 @@ const MAX_OWN_RECORDS: usize = 1024;
 const MAX_STATE: usize = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "StoredState")]
 pub(super) struct State {
-    pub connection: ConnectionInfo,
-    /// None for a device that waits for a link: it gets the secret
-    /// in the sealed reply of the first device.
-    #[serde(default)]
-    pub enrollment: Option<Token>,
+    /// The servers of this profile. A device that waits for a link
+    /// has a gateway without an enrollment and a registration.
+    pub gateways: Vec<Gateway>,
     pub chats: Vec<Chat>,
     pub outbox: Vec<Outgoing>,
     /// The chat of the main window at the last close. It stays in the
@@ -43,6 +42,43 @@ pub(super) struct State {
     /// The self group: the other devices of this person.
     #[serde(default)]
     pub own: Option<OwnDevices>,
+}
+
+/// The stored form of `State`: it reads the old single connection
+/// as gateway 0. The next save writes the new form.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredState {
+    #[serde(default)]
+    gateways: Vec<Gateway>,
+    #[serde(default)]
+    connection: Option<ConnectionInfo>,
+    #[serde(default)]
+    enrollment: Option<Token>,
+    chats: Vec<Chat>,
+    outbox: Vec<Outgoing>,
+    #[serde(default)]
+    last_chat: Option<String>,
+    #[serde(default)]
+    own: Option<OwnDevices>,
+}
+
+impl From<StoredState> for State {
+    fn from(old: StoredState) -> Self {
+        let mut gateways = old.gateways;
+        if let Some(connection) = old.connection {
+            let mut gateway = Gateway::new(0, connection);
+            gateway.enrollment = old.enrollment;
+            gateways.insert(0, gateway);
+        }
+        Self {
+            gateways,
+            chats: old.chats,
+            outbox: old.outbox,
+            last_chat: old.last_chat,
+            own: old.own,
+        }
+    }
 }
 
 /// This device in the self group of the person.
@@ -461,6 +497,12 @@ pub(super) struct Chat {
     pub problem: Option<Problem>,
     #[serde(default = "direct_kind")]
     pub kind: GroupKind,
+    /// The gateway of this chat log.
+    #[serde(default)]
+    pub gateway: GatewayId,
+    /// The log was paid with a token.
+    #[serde(default)]
+    pub paid: bool,
     /// False until a group member gets the write token of its rights.
     #[serde(default = "yes")]
     pub writable: bool,
@@ -704,14 +746,6 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
 }
 
 impl State {
-    /// The enrollment secret, or a typed error for a device that
-    /// has no link yet.
-    pub fn enrollment(&self) -> Result<&Token> {
-        self.enrollment
-            .as_ref()
-            .ok_or_else(|| super::DeviceProblem::NotLinked.into())
-    }
-
     pub fn load(conn: &Connection) -> Result<Self> {
         record_get(conn, STATE)?
             .ok_or_else(|| anyhow!("stored client missing"))
@@ -822,6 +856,8 @@ impl Chat {
             read_count: Some(0),
             problem: None,
             kind: GroupKind::Direct,
+            gateway: 0,
+            paid: false,
             writable: true,
             group_state: None,
             requests: Vec::new(),

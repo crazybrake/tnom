@@ -110,8 +110,10 @@ impl Client {
             return self.end_join(id, None);
         }
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
-            let (reply, _) =
-                create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+            let (reply, _) = create_log(
+                self.mailbox.as_mut(),
+                state.first_gateway()?.enrollment()?,
+            )?;
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let index = state.chat_index(id)?;

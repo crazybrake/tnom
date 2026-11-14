@@ -1,3 +1,5 @@
+pub mod voucher;
+
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use im_token::{Blinded, Evaluated, KeyId, Proof, PublicKey};

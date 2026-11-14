@@ -4,7 +4,9 @@ use super::{
     state::State, ClientProblem, ConnectionInfo, DeviceProblem, Problem,
 };
 use anyhow::{anyhow, Result};
-use im_wire::{AccessToken, KeyId, PublicKey, Token, TokenKind};
+use im_wire::{
+    AccessToken, KeyId, PublicKey, SignedKeyList, Token, TokenKind,
+};
 use serde::{Deserialize, Serialize};
 
 pub type GatewayId = u32;
@@ -36,6 +38,9 @@ pub(super) struct Gateway {
     /// The token keys that this client saw on the server.
     #[serde(default)]
     pub keys: Vec<SeenKey>,
+    /// The last key list that passed the checks.
+    #[serde(default)]
+    pub list: Option<SignedKeyList>,
     #[serde(default)]
     pub halted: Option<Halt>,
 }
@@ -93,6 +98,7 @@ impl Gateway {
             chat: Vec::new(),
             batch: default_batch(),
             keys: Vec::new(),
+            list: None,
             halted: None,
         }
     }

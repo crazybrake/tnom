@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+im-token = { path = "../im-token" }
 im-wire = { path = "../im-wire" }
 anyhow.workspace = true
 argon2.workspace = true

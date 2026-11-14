@@ -9,6 +9,7 @@ mod join;
 mod names;
 mod state;
 mod sync;
+mod tokens;
 mod transfer;
 
 pub use devices::{DeviceProblem, DeviceView, LinkView};
@@ -24,10 +25,10 @@ use crate::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
             UnsupportedCode, LIFETIME,
         },
-        new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
-        Rights, Role,
+        new_identity, GroupKind, GroupState, InviteKind, MemberId, Rights,
+        Role,
     },
-    mailbox::{Mailbox, ServiceError},
+    mailbox::ServiceError,
     vault::Vault,
 };
 use anyhow::{anyhow, ensure, Result};
@@ -39,7 +40,10 @@ use im_wire::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use state::*;
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
@@ -95,6 +99,8 @@ pub enum Problem {
     PeerLeft,
     /// The profile has no way to pay for a new log on this gateway.
     NoAccess,
+    /// The server refuses more tokens for new chats.
+    ChatLimit,
 }
 
 impl Problem {
@@ -116,6 +122,7 @@ impl Problem {
             Self::NoAccess => {
                 "You have no access to this server; ask for an invitation"
             }
+            Self::ChatLimit => "Chat limit of this server reached",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -342,6 +349,11 @@ pub struct Client {
     mailboxes: Mailboxes,
     /// The problem of each gateway that was down in the last sync.
     status: BTreeMap<GatewayId, Problem>,
+    /// The gateways that refused the smallest batch of tokens. They
+    /// get no more `Issue` in this process.
+    dry: BTreeSet<GatewayId>,
+    /// The gateways whose key list this process checked.
+    keyed: BTreeSet<GatewayId>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -374,30 +386,6 @@ fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
         }
         _ => error,
     }
-}
-
-/// Creates a server log. The client keeps the tokens and the server keeps
-/// only their hashes.
-fn create_log(
-    mailbox: &mut dyn Mailbox,
-    enrollment: &Token,
-) -> Result<(LogRef, Token)> {
-    let read = token()?;
-    let write = token()?;
-    let manage = token()?;
-    let reply = mailbox
-        .request(Operation::CreateLog {
-            enrollment: Some(enrollment.clone()),
-            token: None,
-            read_hash: hash(&read),
-            write_hash: hash(&write),
-            manage_hash: hash(&manage),
-        })
-        .map_err(enrollment_error)?;
-    let Reply::Log { log } = reply else {
-        return Err(anyhow!("unexpected service response"));
-    };
-    Ok((LogRef { log, read, write }, manage))
 }
 
 impl Client {
@@ -451,6 +439,8 @@ impl Client {
             vault,
             mailboxes,
             status: BTreeMap::new(),
+            dry: BTreeSet::new(),
+            keyed: BTreeSet::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -473,6 +463,8 @@ impl Client {
             vault,
             mailboxes: Mailboxes::new(connector),
             status: BTreeMap::new(),
+            dry: BTreeSet::new(),
+            keyed: BTreeSet::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -532,15 +524,12 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
-        let (log, manage) = create_log(
-            self.mailboxes.get(&state, gateway)?,
-            state.enrollment(gateway)?,
-        )?;
+        let (log, manage, paid) = self.create_log(gateway)?;
         let Reply::JoinBox { join_box, write } = self
             .mailboxes
             .get(&state, gateway)?
             .request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment(gateway)?.clone()),
+                enrollment: tokens::box_payment(&state, gateway, paid)?,
                 token: None,
                 log: log.log.clone(),
                 manage: manage.clone(),
@@ -590,6 +579,7 @@ impl Client {
             )?;
             chat.group = Some(gid);
             chat.creator = Some(own);
+            chat.paid = paid;
             chat.log = Some(log.clone());
             chat.manage = Some(manage.clone());
             state.chats.push(chat);
@@ -623,7 +613,7 @@ impl Client {
         );
         let (state, gateway) = self.gateway_of(&code)?;
         // A gateway with no way to pay gets no request and no chat.
-        state.enrollment(gateway)?;
+        state.access(gateway)?;
         if code.admission.is_some() {
             return self.start_group_join(&code, gateway);
         }
@@ -638,10 +628,7 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
-        let (reply, _) = create_log(
-            self.mailboxes.get(&state, gateway)?,
-            state.enrollment(gateway)?,
-        )?;
+        let (reply, _, _) = self.create_log(gateway)?;
         let request = seal_request(
             &code.secret,
             &JoinRequest { key_package: package, reply: reply.clone() },

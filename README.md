@@ -19,11 +19,13 @@ tokens (RFC 9497, `crates/im-token`), registration by an operator voucher
 (`imd --voucher`) or an invitation right, chat and invitation tokens with
 budgets and a daily ceiling of new registrations, an emergency key turnover
 (`imd --rotate-token-keys`), and statistics (`imd --stats`). the clients
-still use the enrollment path until stages B and E; a profile with several
-gateways, access invitations, and the group join name come in stages B to
-D. client and server accept TLS 1.3 only.
-[docs/standards.md](docs/standards.md) names the standard behind each
-design choice.
+still use the enrollment path until stages B and E. the client library
+already pays for a new log with a chat token when the profile has a
+registration: it keeps a stock, refills it, and checks the signed key list
+(no screen can register yet). a profile with several gateways, access
+invitations, and the group join name come in stages B to D. client and
+server accept TLS 1.3 only. [docs/standards.md](docs/standards.md) names
+the standard behind each design choice.
 
 group admission follows the [group admission plan][admission]: a one-time
 code admits once, each link request waits for an owner or an admin with

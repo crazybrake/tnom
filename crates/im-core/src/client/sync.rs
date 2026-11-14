@@ -260,7 +260,10 @@ impl Client {
 
     fn pass(&mut self) -> Result<()> {
         // A self group that fails stops no chat.
-        let mut first = self.sync_self().err();
+        let mut first = self.refresh_due().err();
+        if let Err(error) = self.sync_self() {
+            first.get_or_insert(error);
+        }
         if let Err(error) = self.flush() {
             first.get_or_insert(error);
         }

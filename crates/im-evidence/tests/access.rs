@@ -1,0 +1,265 @@
+//! Chat tokens: the stock, paid logs, refill, and the signed key list.
+
+mod common;
+
+use anyhow::Result;
+use common::{advance_server_clock, Fault, Fixture};
+use im_core::client::{Client, Problem};
+use im_server::access::AccessSettings;
+use im_wire::{Operation, Reply};
+use serde_json::Value;
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// A profile `a` that has a registration and no enrollment.
+fn registered(fixture: &Fixture) -> Result<Client> {
+    drop(fixture.client("a")?);
+    fixture.register("a")?;
+    fixture.reopen("a")
+}
+
+fn settings(fixture: &Fixture, settings: AccessSettings) {
+    let mut service = fixture.shared.service.lock().unwrap();
+    service.set_access_settings(settings);
+}
+
+/// The requests of one operation that the service saw, as JSON.
+fn seen(fixture: &Fixture, op: &str) -> Vec<Value> {
+    let marker = format!("\"op\":\"{op}\"");
+    let all = fixture.shared.seen.lock().unwrap();
+    all.iter()
+        .filter(|request| request.contains(&marker))
+        .map(|request| serde_json::from_str(request).unwrap())
+        .collect()
+}
+
+fn stock(client: &Client) -> usize {
+    client.snapshot().unwrap().gateways[0].chat_tokens
+}
+
+/// The key IDs of the stock in a closed profile.
+fn stock_keys(fixture: &Fixture, name: &str) -> Vec<Value> {
+    let state = fixture.read_state(name).unwrap();
+    let chat = state["gateways"][0]["chat"].as_array().unwrap();
+    chat.iter().map(|token| token["key"].clone()).collect()
+}
+
+/// The ID of the current chat key of the service.
+fn server_key(fixture: &Fixture) -> Value {
+    let mut service = fixture.shared.service.lock().unwrap();
+    let response = service.handle(im_wire::Request {
+        version: im_wire::PROTOCOL_VERSION,
+        request_id: 1,
+        operation: Operation::TokenKeys {},
+    });
+    let im_wire::Outcome::Ok(Reply::TokenKeys { list, .. }) =
+        response.outcome
+    else {
+        panic!("no key list");
+    };
+    let key = list
+        .keys
+        .iter()
+        .filter(|key| key.kind == im_wire::TokenKind::Chat)
+        .max_by_key(|key| key.starts_at)
+        .unwrap();
+    serde_json::to_value(key.id).unwrap()
+}
+
+#[test]
+fn a_registered_gateway_pays_a_new_chat_with_a_token() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0]["token"]["key"].is_string());
+    assert!(logs[0].get("enrollment").is_none());
+    let boxes = seen(&fixture, "create_join_box");
+    assert_eq!(boxes.len(), 1);
+    assert!(boxes[0].get("token").is_none());
+    assert!(boxes[0].get("enrollment").is_none());
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn a_lost_create_reply_does_not_spend_twice() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    fixture.fault(Fault::LoseCreateLogReply);
+    client.create_contact().unwrap_err();
+    assert_eq!(stock(&client), 50);
+    assert!(client.snapshot()?.chats.is_empty());
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs[0]["token"], logs[1]["token"]);
+    assert_ne!(logs[1]["token"], logs[2]["token"]);
+    assert_eq!(client.snapshot()?.chats.len(), 1);
+    assert_eq!(stock(&client), 48);
+    Ok(())
+}
+
+#[test]
+fn an_empty_budget_stops_new_chats_with_a_clear_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { chat_budget: 1, ..Default::default() },
+    );
+    let mut client = registered(&fixture)?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::ChatLimit));
+    assert_eq!(error.to_string(), "Chat limit of this server reached");
+    assert!(client.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&client), 0);
+    let issued = seen(&fixture, "issue").len();
+    assert!(issued > 0);
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::ChatLimit));
+    assert_eq!(seen(&fixture, "issue").len(), issued);
+    assert!(seen(&fixture, "create_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_rest_of_a_budget_is_used_with_smaller_batches() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { chat_budget: 31, ..Default::default() },
+    );
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    let sizes: Vec<usize> = seen(&fixture, "issue")
+        .iter()
+        .map(|request| request["blinded"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [50, 25]);
+    // the refill gave 25 tokens, and the chat spent one
+    assert_eq!(stock(&client), 24);
+    Ok(())
+}
+
+#[test]
+fn the_client_uses_the_batch_size_of_the_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { batch_size: 20, ..Default::default() },
+    );
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    let issues = seen(&fixture, "issue");
+    assert_eq!(issues[0]["blinded"].as_array().unwrap().len(), 20);
+    assert_eq!(stock(&client), 19);
+    Ok(())
+}
+
+#[test]
+fn the_stock_refills_under_ten() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        chat.truncate(9);
+    })?;
+    let mut client = fixture.reopen("a")?;
+    assert_eq!(stock(&client), 9);
+    client.create_contact()?;
+    assert_eq!(seen(&fixture, "issue").len(), 2);
+    assert_eq!(stock(&client), 58);
+    Ok(())
+}
+
+#[test]
+fn tokens_of_an_old_key_are_exchanged() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    let before = stock_keys(&fixture, "a");
+    assert_eq!(before.len(), 49);
+    let mut client = fixture.reopen("a")?;
+    advance_server_clock(30 * DAY + 10);
+    Client::advance_clock(30 * DAY + 10);
+    client.sync()?;
+    assert_eq!(stock(&client), 49);
+    assert_eq!(seen(&fixture, "exchange").len(), 1);
+    drop(client);
+    let current = server_key(&fixture);
+    assert_ne!(current, before[0]);
+    assert!(stock_keys(&fixture, "a").iter().all(|key| *key == current));
+    Ok(())
+}
+
+#[test]
+fn tokens_of_a_rotated_key_are_dropped_and_issued_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    fixture.shared.service.lock().unwrap().rotate_token_keys()?;
+    client.create_contact()?;
+    assert_eq!(client.snapshot()?.chats.len(), 2);
+    assert_eq!(seen(&fixture, "issue").len(), 2);
+    assert_eq!(stock(&client), 49);
+    drop(client);
+    let current = server_key(&fixture);
+    assert!(stock_keys(&fixture, "a").iter().all(|key| *key == current));
+    Ok(())
+}
+
+fn refused_with_no_issue(
+    fixture: &Fixture,
+    change: fn(&mut Reply),
+) -> Result<()> {
+    drop(fixture.client("a")?);
+    fixture.register("a")?;
+    let mut client = fixture.reopen_tampered("a", change)?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Invalid));
+    assert!(seen(fixture, "issue").is_empty());
+    assert!(seen(fixture, "create_log").is_empty());
+    assert_eq!(stock(&client), 0);
+    assert!(client.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_key_that_does_not_hash_to_its_id_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    refused_with_no_issue(&fixture, |reply| {
+        if let Reply::TokenKeys { publics, .. } = reply {
+            publics.swap(0, 1);
+        }
+    })
+}
+
+#[test]
+fn a_list_with_a_bad_signature_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    refused_with_no_issue(&fixture, |reply| {
+        if let Reply::TokenKeys { list, .. } = reply {
+            list.counter += 1;
+        }
+    })
+}
+
+#[test]
+fn a_gateway_with_only_enrollment_still_works() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0]["enrollment"].is_string());
+    assert!(logs[0].get("token").is_none());
+    assert_eq!(seen(&fixture, "create_join_box").len(), 1);
+    assert!(seen(&fixture, "issue").is_empty());
+    assert!(seen(&fixture, "token_keys").is_empty());
+    assert_eq!(stock(&client), 0);
+    Ok(())
+}

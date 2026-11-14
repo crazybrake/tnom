@@ -1438,6 +1438,7 @@ mod tests {
             leaf: primary.clone(),
             log: None,
             manage: None,
+            paid: false,
             cursor: 0,
             devices: None,
             offer: None,

@@ -162,6 +162,39 @@ change. the state is of 2026-11-09.
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
 
+## tokens and paid logs (client)
+
+- `im-core/src/client/tokens.rs`:
+  `Client::{pay, settle, refill, refresh_keys, create_log}`. `create_log`
+  pays with the first chat token of the gateway stock, or with the
+  enrollment when there is no registration; `State::access` is the check
+  that a gateway has a way to pay. a log paid by a token sends
+  `create_join_box` with no payment (`box_payment`); the chat (`Chat.paid`)
+  and the self group (`OwnDevices.paid`) keep the flag.
+- the stock, the batch size, the keys seen, and the last checked list are
+  in `Gateway` (`client/gateway.rs`: `chat`, `batch`, `keys`, `list`).
+  `Client.dry` and `Client.keyed` (in memory) hold the gateways that
+  refused the smallest batch and the gateways whose list was read in this
+  process. `sync` calls `refresh_due` when the clock is past the end of the
+  current chat key.
+- rules: refill under 10 tokens; the batch size comes from `token_keys`;
+  `quota` halves the batch; a token stays until the server answers; a list
+  with a bad signature or a public key that does not hash to its ID is
+  `Problem::Invalid`; `Problem::ChatLimit` for a dry gateway.
+- tests: `im-evidence/tests/access.rs`
+  (`a_registered_gateway_pays_a_new_chat_with_a_token`,
+  `a_lost_create_reply_does_not_spend_twice`,
+  `an_empty_budget_stops_new_chats_with_a_clear_problem`,
+  `the_rest_of_a_budget_is_used_with_smaller_batches`,
+  `the_client_uses_the_batch_size_of_the_gateway`,
+  `the_stock_refills_under_ten`, `tokens_of_an_old_key_are_exchanged`,
+  `tokens_of_a_rotated_key_are_dropped_and_issued_again`,
+  `a_key_that_does_not_hash_to_its_id_is_refused`,
+  `a_list_with_a_bad_signature_is_refused`,
+  `a_gateway_with_only_enrollment_still_works`); unit tests in `tokens.rs`.
+  the test module has `Fault::LoseCreateLogReply`, `Fixture::register`, and
+  `Fixture::reopen_tampered`.
+
 ## server
 
 - `im-server/src/lib.rs`: logs with read, write, and manage tokens, join

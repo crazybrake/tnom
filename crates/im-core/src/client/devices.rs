@@ -6,9 +6,8 @@ use super::gateway::Gateway;
 use super::join::WELCOME_WAIT;
 use super::state::*;
 use super::sync::{member, valid_package};
-use super::{
-    create_log, state, transfer, Client, ConnectionInfo, Connector,
-};
+use super::tokens;
+use super::{state, transfer, Client, ConnectionInfo, Connector};
 use crate::{
     chat_crypto::{
         self,
@@ -239,7 +238,9 @@ impl Client {
             .mailboxes
             .get(&state, gateway)?
             .request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment(gateway)?.clone()),
+                enrollment: tokens::box_payment(
+                    &state, gateway, own.paid,
+                )?,
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -249,10 +250,7 @@ impl Client {
         };
         // The new device has no enrollment: this device makes the
         // reply log, and the code holds its read token.
-        let (reply, reply_manage) = create_log(
-            self.mailboxes.get(&state, gateway)?,
-            state.enrollment(gateway)?,
-        )?;
+        let (reply, reply_manage, _) = self.create_log(gateway)?;
         let offer = LinkOffer {
             join_box,
             write,
@@ -286,10 +284,7 @@ impl Client {
     fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
         let gateway = state.first_gateway()?.id;
-        let (log, manage) = create_log(
-            self.mailboxes.get(&state, gateway)?,
-            state.enrollment(gateway)?,
-        )?;
+        let (log, manage, paid) = self.create_log(gateway)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(state.own.is_none(), DeviceProblem::Busy);
@@ -310,6 +305,7 @@ impl Client {
                 leaf,
                 log: Some(log.clone()),
                 manage: Some(manage.clone()),
+                paid,
                 cursor: 0,
                 devices: Some(devices),
                 offer: None,
@@ -468,6 +464,7 @@ impl Client {
                 leaf: leaf.clone(),
                 log: None,
                 manage: None,
+                paid: false,
                 cursor: 0,
                 devices: None,
                 offer: None,

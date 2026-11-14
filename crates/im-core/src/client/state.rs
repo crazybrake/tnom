@@ -90,6 +90,9 @@ pub(super) struct OwnDevices {
     pub leaf: MemberId,
     pub log: Option<LogRef>,
     pub manage: Option<Token>,
+    /// The log was paid with a token.
+    #[serde(default)]
+    pub paid: bool,
     pub cursor: u64,
     pub devices: Option<crate::group::SelfState>,
     /// The primary: a link code that is open.
@@ -1061,6 +1064,7 @@ mod tests {
             leaf: MemberId(Fixed([2; 32])),
             log: None,
             manage: None,
+            paid: false,
             cursor: 3,
             devices: None,
             offer: None,

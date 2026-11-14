@@ -11,7 +11,9 @@ im-app = { path = "../im-app" }
 im-core = { path = "../im-core", features = ["test-hooks"] }
 im-net = { path = "../im-net" }
 im-server = { path = "../im-server" }
+im-token = { path = "../im-token" }
 im-wire = { path = "../im-wire" }
+rand.workspace = true
 tempfile.workspace = true
 zeroize.workspace = true
 serde_json.workspace = true

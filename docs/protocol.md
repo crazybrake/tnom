@@ -169,6 +169,39 @@ the pin of the gateway; the signature must verify with the public key of
 each other key type, is a signature error. a peer cannot make such a list,
 so a list that a peer passes on is as good as a list from the gateway.
 
+how the client pays. a gateway with a registration pays each new log with
+the first chat token of its stock; a gateway with an enrollment secret and
+no registration pays with the enrollment. the helper logs of a join and of
+a link cost one chat token too and get no refund. a log that a token paid
+has its join boxes with `create_join_box` and no payment.
+
+- stock: when the stock is under 10, the client sends `issue` with the
+  batch size that `token_keys` named (never a constant) before the log. on
+  `quota` the count halves down to 1 and the `issue` is sent again. when 1
+  is refused, the gateway is dry: the process sends no more `issue` to it,
+  and a new chat with an empty stock fails with "Chat limit of this server
+  reached". a `quota` with tokens in the stock is no error. an `issue` of a
+  gateway that has not shown its list in this process comes after a
+  `token_keys`.
+- a token stays in the stock until the server answers: success, `conflict`,
+  `expired`, and `unauthorized` remove it; a network error and
+  `unavailable` keep it. a `conflict` or `unauthorized` means that the
+  token was spent (for example the reply was lost), so the client pays
+  again with the next token, at most 3 more times. `expired` also reads the
+  key list again.
+- key list: the client sends `token_keys` before its first `issue`, after
+  `expired`, and in a sync when its clock is past `ends_at` of the current
+  chat key. it checks the signature against the pin, that `publics` has one
+  key for each listed key, and that each public key hashes to its `id`,
+  else the problem is `invalid` and no `issue` follows. it saves the list,
+  the keys, and the batch size. the current key of a kind is the listed key
+  with the greatest `starts_at`; the clock of the client never decides if a
+  token is valid. a token of a key that is not listed is dropped; a token
+  of a listed key that is not current goes in `exchange` requests of at
+  most `batch` tokens and is replaced by a token of the current key. an
+  `issue` or `exchange` reply with another key than the current one is
+  refused.
+
 budgets. each setting is a flag of `imd`; the README, section "access
 settings of the server", has the table and more examples:
 

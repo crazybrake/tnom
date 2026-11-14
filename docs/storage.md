@@ -91,9 +91,10 @@ application tables, all inside the encrypted database, represent:
   certificate, a shown name (the host of the endpoint), the registration
   secret, the enrollment secret, the stock of chat tokens, the batch size
   (default 50), the token keys seen, and the reason that new chats are
-  stopped. a device that waits for a link has a gateway with no secret. the
-  state of an older version has one `connection` and one `enrollment`: the
-  load reads them as gateway 0 and the next save writes `gateways`.
+  stopped, and the last key list that passed the checks. a device that
+  waits for a link has a gateway with no secret. the state of an older
+  version has one `connection` and one `enrollment`: the load reads them as
+  gateway 0 and the next save writes `gateways`.
 - an unfinished first link: `Client::initialize_from_link` saves the state
   before its first `PostJoin`. when that request fails, the state holds
   gateway 0 with a connection and nothing else: no enrollment, no
@@ -107,7 +108,13 @@ application tables, all inside the encrypted database, represent:
   tokens, the manage token of a creator, the cursor, the numbers of own
   records, and the stage: creating, joining, ready, or closed. a chat holds
   the ID of its gateway (0 for an older chat) and whether its log was paid
-  with a token.
+  with a token. the self group holds the same flag for its log.
+- the stock of chat tokens of a gateway is a list of `{key, token}` in the
+  state of that gateway. a token is a bearer secret: it is never on two
+  devices, so a linked device gets the registration secret and issues its
+  own stock. a token leaves the stock when the server answers. the blind
+  states of an `issue` stay in memory only: a lost reply loses that batch,
+  and the server counts it in the budget.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
 - a group join attempt has the stage "preparing" until its reply log

@@ -60,6 +60,9 @@ pub enum Fault {
     LosePostReply,
     /// Each request gets `unavailable`.
     Down,
+    /// The server makes the next new log, and the client sees an
+    /// error. The fault ends after that request.
+    LoseCreateLogReply,
 }
 
 #[derive(Clone)]
@@ -276,6 +279,11 @@ impl Mailbox for Direct {
         }
         let post = matches!(operation, Operation::PostJoin { .. });
         let create = matches!(operation, Operation::CreateLog { .. });
+        if fault == Fault::LoseCreateLogReply && create {
+            *self.0.fault.lock().unwrap() = Fault::None;
+            self.call(operation)?;
+            return Err(anyhow!("connection lost"));
+        }
         if (fault == Fault::PostUnavailable && post)
             || (fault == Fault::CreateLogUnavailable && create)
         {
@@ -350,6 +358,23 @@ impl Mailbox for Lying {
             }
         }
         Ok(Reply::Records { records, oldest })
+    }
+}
+
+/// A server whose reply to `TokenKeys` is changed by `change`.
+pub struct Tampering {
+    inner: Direct,
+    change: fn(&mut Reply),
+}
+
+impl Mailbox for Tampering {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let keys = matches!(operation, Operation::TokenKeys {});
+        let mut reply = self.inner.request(operation)?;
+        if keys {
+            (self.change)(&mut reply);
+        }
+        Ok(reply)
     }
 }
 
@@ -509,6 +534,59 @@ impl Fixture {
                 hidden: false,
             })),
         )
+    }
+
+    /// Reopens a client whose server changes each key list.
+    pub fn reopen_tampered(
+        &self,
+        name: &str,
+        change: fn(&mut Reply),
+    ) -> Result<Client> {
+        Client::open(
+            Vault::open(&self.root.path().join(name), PASSWORD)?,
+            im_core::client::single(Box::new(Tampering {
+                inner: Direct(self.shared.clone()),
+                change,
+            })),
+        )
+    }
+
+    /// Gives a closed profile a registration on the first service, as
+    /// a voucher gives it, in place of the enrollment secret.
+    pub fn register(&self, name: &str) -> Result<()> {
+        let secret: Token = Fixed(random_bytes()?);
+        let (blinded, _state) = im_token::blind(&mut rand::rngs::OsRng)?;
+        let mut service = self.shared.service.lock().unwrap();
+        let right = service.add_voucher()?;
+        let response = service.handle(Request {
+            version: im_wire::PROTOCOL_VERSION,
+            request_id: 1,
+            operation: Operation::Redeem {
+                right,
+                secret: secret.clone(),
+                blinded: vec![blinded],
+            },
+        });
+        drop(service);
+        assert!(matches!(response.outcome, Outcome::Ok(_)));
+        self.edit_state(name, |state| {
+            let gateway = state["gateways"][0].as_object_mut().unwrap();
+            gateway.remove("enrollment");
+            gateway.insert(
+                "registration".into(),
+                serde_json::to_value(&secret).unwrap(),
+            );
+        })
+    }
+
+    /// The stored client state of a closed profile.
+    pub fn read_state(&self, name: &str) -> Result<serde_json::Value> {
+        let mut vault =
+            Vault::open(&self.root.path().join(name), PASSWORD)?;
+        vault.transaction(|conn| {
+            Ok(im_core::vault::record_get(conn, "client-state-v2")?
+                .unwrap())
+        })
     }
 
     /// The record of the last append.

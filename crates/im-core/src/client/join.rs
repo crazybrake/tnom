@@ -3,7 +3,7 @@
 //! same group goes on with the same member key, reply log, and request.
 
 use super::state::*;
-use super::{create_log, ChatId, Client, GatewayId, JoinProblem};
+use super::{ChatId, Client, GatewayId, JoinProblem};
 use crate::chat_crypto;
 use crate::group::contact::{seal_request, ContactCode, JoinRequest};
 use crate::group::{new_identity, GroupKind};
@@ -113,10 +113,7 @@ impl Client {
             return self.end_join(id, None);
         }
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
-            let (reply, _) = create_log(
-                self.mailboxes.get(&state, chat.gateway)?,
-                state.enrollment(chat.gateway)?,
-            )?;
+            let (reply, _, _) = self.create_log(chat.gateway)?;
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let index = state.chat_index(id)?;

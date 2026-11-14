@@ -1,7 +1,8 @@
 //! Groups: create, invite, approve, and the group part of sync.
 
 use super::state::*;
-use super::{create_log, hash, ChatId, Client, Problem};
+use super::tokens;
+use super::{hash, ChatId, Client, Problem};
 use crate::group::device::DeviceChange;
 use crate::mailbox::ServiceError;
 use crate::{
@@ -211,10 +212,7 @@ impl Client {
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
         let gateway = state.first_gateway()?.id;
-        let (log, manage) = create_log(
-            self.mailboxes.get(&state, gateway)?,
-            state.enrollment(gateway)?,
-        )?;
+        let (log, manage, paid) = self.create_log(gateway)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let (signer, credential, own) = new_identity(conn)?;
@@ -232,6 +230,7 @@ impl Client {
             )?;
             let mut chat = Chat::new(own.clone(), Stage::Ready, gateway)?;
             chat.kind = GroupKind::Group;
+            chat.paid = paid;
             chat.group = Some(gid);
             chat.creator = Some(own);
             chat.log = Some(log.clone());
@@ -287,7 +286,9 @@ impl Client {
             .mailboxes
             .get(&state, gateway)?
             .request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment(gateway)?.clone()),
+                enrollment: tokens::box_payment(
+                    &state, gateway, chat.paid,
+                )?,
                 token: None,
                 log: log.log.clone(),
                 manage,

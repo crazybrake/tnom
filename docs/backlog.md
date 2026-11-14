@@ -319,11 +319,11 @@ owner decision 2026-11-13. a join request must let the approver decide:
 
 ## slow tests
 
-the `im-core` lib tests take about 3 minutes of awake time. Argon2id (64
-MiB, 3 passes) runs unoptimized in debug builds, and SQLCipher with
-`cipher_memory_security=ON` calls mlock for each allocation. idea:
-`[profile.dev.package.*] opt-level = 3` for argon2, libsqlite3-sys, and the
-crypto crates. the macOS machine sleeps in long runs: use `caffeinate -i`.
+done in part on 2026-11-14: `Cargo.toml` gives `argon2`, `blake2`, and
+`libsqlite3-sys` the optimization level 3 in dev builds. the device tests
+of `im-evidence` went from 112 s to 12 s. open: the MLS and other crypto
+crates are still not optimized in dev builds; measure a full workspace run
+before a change there.
 
 ## native UI for the iOS client
 

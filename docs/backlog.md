@@ -5,6 +5,11 @@
 tasks that have no plan yet. each task gets a spec and a plan before work
 starts. the order is not a priority.
 
+read this file again and again, not only when a task is added: at the start
+of each stage or plan, and before each merge to `master`. at each read,
+remove the done items, and name to the owner each item that is a defect or
+that the current work touches. an item that nobody reads is lost.
+
 ## gateways and invitation onboarding
 
 the [gateway design][gateways] records the owner discussion of 2026-11-13:
@@ -323,6 +328,26 @@ MiB, 3 passes) runs unoptimized in debug builds, and SQLCipher with
 `[profile.dev.package.*] opt-level = 3` for argon2, libsqlite3-sys, and the
 crypto crates. the macOS machine sleeps in long runs: use `caffeinate -i`.
 
+## native UI for the iOS client
+
+the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
+that the input does not behave as a native field:
+
+- the interface does not look like iOS.
+- the focus is wrong.
+- the cursor does not move in the text as in a normal input field.
+- there is no autocorrection.
+
+question: is it better to write the iOS UI with the native kit (UIKit or
+SwiftUI) and keep the Rust core (`im-core`, `im-app`) behind a binding? a
+decision comes before the work on the iOS client goes on. points to check:
+
+- which of the four defects the toolkit can fix, and at what cost.
+- the binding between the Swift UI and the Rust code (UniFFI or a C API),
+  and the size of `im-app` that the UI must call.
+- the cost of a second UI to keep, next to the desktop GUI and the terminal
+  client.
+
 ## remove this device and sign out
 
 the owner asked on 2026-11-12 for an action "remove this device" (sign out
@@ -348,6 +373,37 @@ code in one commit; a site can come from the same files later. first:
 install, the first chat, the comparison of the verification code, "the key
 of the peer changed", groups and invitations. devices come after stage 2 of
 the devices spec, when the link flow exists.
+
+## a pasted contact code can go out as a message
+
+found on 2026-11-14 by a read of the code; no test shows it yet. this is a
+defect, not a wish.
+
+a contact code and a group code start with `im:` (`PREFIX` in
+`crates/im-core/src/group/contact.rs`). the guard against a code that goes
+out as a message looks for a line that starts with `im1:` (`CODE_PREFIX` in
+`crates/im-app/src/commands.rs`, used by `secret_kind`, `code_from`, and
+`parse`). no real code starts with `im1:`, so a contact code or a group
+code that a person pastes into the composer with no `/join` is sent to the
+open chat and can stay as a draft. a link code is safe: `has_link_line`
+reads its magic. the tests of the guard use the text `im1:abc`, which is
+not a real code, so they pass.
+
+to do: a test first, with a real code from `ContactCode::encode`, bare and
+in a copied frame; then make the guard read the magic of the code
+(`IMINV003`, `IMINV004`), as `is_link_code` does for a link code; then
+correct `README.md`, section "commands", which names `im1:`. check the GUI
+composer (`crates/im-gui/src/model/composer.rs`) in the same change.
+
+## one list of the codes
+
+the owner asked on 2026-11-14 where the codes are described together. no
+document has them in one place: `ims1:` (server code), `imv1:` (voucher),
+and the three kinds of `im:` (contact, group, link) with the magics
+`IMINV003`, `IMINV004`, and `IMLNK002`. to do: a section "codes" in
+`docs/protocol.md` with one table (the text, who makes it, what it holds,
+how long it lives, where it is used), and a link to it from `README.md`.
+each new code gets a row in the same change.
 
 ## links and references
 

@@ -309,6 +309,35 @@ release beyond the devices of the owner.
 - a rotated waiting commit with no `seq` is dropped at `left`, and the new
   write token never reaches the others (as before stage 3a).
 
+## iOS keyboard and modal findings
+
+owner reports from 2026-11-14; work stopped at the owner's request.
+record these findings without treating a proposed change as a fix:
+
+- ordinary text entry always offers password selection with a key icon.
+  inspect native secure-input state and autofill classification later.
+- each software-keyboard press appears to redraw or flicker. this is an
+  owner observation; it has not been measured or independently reproduced.
+- opening a participant through More, then tapping outside the input,
+  crashes on iPhone. the report confirms main-thread stack exhaustion
+  in GPUI layout. an optimized development build is pending verification.
+- Face ID opt-in for an existing profile has source changes and two
+  passing model tests, but no installed or verified phone update yet.
+- camera QR linking remains deferred; manual linking now works on the
+  owner's iPhone, including chat arrival after primary confirmation.
+
+owner conclusion from the experiments of 2026-11-14: the defects are
+the interface (it does not look like iOS), a wrong focus, no cursor
+movement in the text as in a normal input field, and no autocorrection.
+the owner asks whether the iOS client should use the native kit (UIKit or
+SwiftUI) over the shared Rust core. this is an open decision, not a
+change of plan; decide it before more work on the GPUI input. the same
+question is in the main backlog on `feat/gateways-b`, section "native UI
+for the iOS client".
+
+see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
+checks, evidence, signing, safety constraints, and next-session guidance.
+
 ## iOS push notifications
 
 owner decision 2026-11-14: the first iOS client has no APNs integration.

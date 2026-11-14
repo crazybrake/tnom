@@ -227,6 +227,14 @@ impl QueueService {
         self.access = settings;
     }
 
+    /// Ends the current token keys now and makes old tokens invalid.
+    pub fn rotate_token_keys(&mut self) -> Result<()> {
+        let now = (self.clock)();
+        let settings = self.access.clone();
+        self.vault
+            .transaction(|conn| access::rotate_keys(conn, &settings, now))
+    }
+
     /// Makes one voucher right. The server keeps its hash; only the
     /// caller gets the right.
     pub fn add_voucher(&mut self) -> Result<Token> {

@@ -13,7 +13,7 @@ use im_core::vault::{
     harden_process, random_bytes, record_put, Vault, WrongPassword,
 };
 use im_server::{
-    access::{AccessSettings, DAY},
+    access::{AccessSettings, DAY, MAX_BATCH, MAX_DAYS},
     stats,
     voucher::VoucherCode,
     QueueService,
@@ -102,17 +102,27 @@ struct Cli {
             clap::value_parser!(u32).range(1..=MAX_VOUCHERS as i64),
         conflicts_with_all = [
             "check", "print_pin", "setup", "show_enrollment",
-            "rotate_enrollment", "stats"
+            "rotate_enrollment", "stats", "rotate_token_keys"
         ]
     )]
     voucher: Option<u32>,
+    /// End the current token keys now and make each old token invalid
+    /// at once. Stop the server first
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "check", "print_pin", "setup", "show_enrollment",
+            "rotate_enrollment", "stats", "voucher"
+        ]
+    )]
+    rotate_token_keys: bool,
     /// Print the statistics that the server wrote and exit; needs no
     /// password
     #[arg(
         long,
         conflicts_with_all = [
             "check", "print_pin", "setup", "show_enrollment",
-            "rotate_enrollment"
+            "rotate_enrollment", "rotate_token_keys"
         ]
     )]
     stats: bool,
@@ -132,24 +142,44 @@ struct AccessArgs {
     #[arg(long, default_value_t = 3, value_name = "COUNT")]
     invite_start: u32,
     /// Days to refill one invitation
-    #[arg(long, default_value_t = 7, value_name = "DAYS")]
+    #[arg(
+        long,
+        default_value_t = 7,
+        value_name = "DAYS",
+        value_parser = clap::value_parser!(u64).range(1..=MAX_DAYS)
+    )]
     invite_refill_days: u64,
     /// The most invitations a registration holds
     #[arg(long, default_value_t = 20, value_name = "COUNT")]
     invite_max: u32,
     /// Days before the first invitation of an invited person; 0 means
     /// no delay
-    #[arg(long, default_value_t = 7, value_name = "DAYS")]
+    #[arg(
+        long,
+        default_value_t = 7,
+        value_name = "DAYS",
+        value_parser = clap::value_parser!(u64).range(0..=MAX_DAYS)
+    )]
     invite_delay_days: u64,
     /// New registrations for each day
     #[arg(long, default_value_t = 200, value_name = "COUNT")]
     daily_registrations: u32,
     /// Tokens in one batch
-    #[arg(long, default_value_t = 50, value_name = "COUNT")]
+    #[arg(
+        long,
+        default_value_t = 50,
+        value_name = "COUNT",
+        value_parser = clap::value_parser!(u32).range(1..=MAX_BATCH as i64)
+    )]
     token_batch: u32,
     /// Days of one token key period; an old key is valid one more
     /// period
-    #[arg(long, default_value_t = 30, value_name = "DAYS")]
+    #[arg(
+        long,
+        default_value_t = 30,
+        value_name = "DAYS",
+        value_parser = clap::value_parser!(u64).range(1..=MAX_DAYS)
+    )]
     token_period_days: u64,
 }
 
@@ -573,6 +603,16 @@ fn vouchers(cli: &Cli, vault: Vault, tls: &TlsRecord, count: u32) -> Exit {
     Exit::Ok
 }
 
+/// Ends the current token keys now. Old tokens are invalid at once.
+fn rotate_token_keys(vault: Vault) -> Exit {
+    let done = QueueService::new(vault, None)
+        .and_then(|mut service| service.rotate_token_keys());
+    if done.is_err() {
+        return fail(Exit::Internal, "The token keys could not turn over");
+    }
+    Exit::Ok
+}
+
 /// Prints the file that the running server wrote.
 fn show_stats(profile: &Path) -> Exit {
     match stats::read(profile) {
@@ -672,6 +712,9 @@ fn run() -> Exit {
     };
     if let Some(count) = cli.voucher {
         return vouchers(&cli, vault, &tls, count);
+    }
+    if cli.rotate_token_keys {
+        return rotate_token_keys(vault);
     }
     if cli.show_enrollment {
         let endpoint = match code_endpoint(

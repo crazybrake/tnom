@@ -877,3 +877,34 @@ fn vouchers_are_made_in_one_step() {
         assert!(matches!(outcome, Outcome::Error(Code::Conflict)));
     }
 }
+
+#[test]
+fn a_rotation_ends_the_keys_and_the_old_tokens() {
+    let (_dir, mut service) = service();
+    let (secret, tokens) = register(&mut service, 2);
+    let old = tokens[0].key;
+    service.rotate_token_keys().unwrap();
+    // an unspent token of the old key is out at once
+    denied(
+        &mut service,
+        create_log(None, Some(tokens[0].clone())),
+        Code::Expired,
+    );
+    // the listing has new keys of both kinds, not the old key
+    let Reply::TokenKeys { keys } =
+        ok(&mut service, Operation::TokenKeys {})
+    else {
+        panic!("expected keys");
+    };
+    assert_eq!(keys.len(), 2);
+    assert!(keys.iter().all(|key| key.id != old));
+    // a new issue works with a new key
+    let (blinded, states) = blinds(1);
+    let reply = ok(
+        &mut service,
+        Operation::Issue { secret, kind: TokenKind::Chat, blinded },
+    );
+    let fresh = issued(&mut service, reply, states);
+    assert_ne!(fresh[0].key, old);
+    let _ = paid_log(&mut service, fresh[0].clone());
+}

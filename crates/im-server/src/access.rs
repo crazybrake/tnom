@@ -10,8 +10,14 @@ use im_wire::{
 };
 use rand::rngs::OsRng;
 use rusqlite::{params, Connection, OptionalExtension};
+use zeroize::Zeroizing;
 
 pub const DAY: u64 = 24 * 60 * 60;
+/// The most days that a period or a delay may have.
+pub const MAX_DAYS: u64 = 3650;
+/// The most tokens in one batch. An exchange of this size, with the
+/// tokens, is about 130 KiB of JSON, below the frame limit.
+pub const MAX_BATCH: u32 = 500;
 
 /// The settings of the gateway, the same for each person.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +72,17 @@ impl AccessSettings {
             return Err("Each count, the refill period, and the key \
                         period must be greater than 0; the invitation \
                         delay may be 0");
+        }
+        let most = MAX_DAYS * DAY;
+        if self.invite_refill > most
+            || self.invite_delay > most
+            || self.key_period > most
+        {
+            return Err("Each period and delay must be at most 3650 \
+                        days");
+        }
+        if self.batch_size > MAX_BATCH {
+            return Err("The token batch must be at most 500");
         }
         if self.chat_budget < self.batch_size {
             return Err(
@@ -184,16 +201,30 @@ pub(crate) fn current_key(
     kind: TokenKind,
     now: u64,
 ) -> Result<IssuerKey> {
-    let stored: Option<Vec<u8>> = conn
+    let stored: Option<Zeroizing<Vec<u8>>> = conn
         .query_row(
             "SELECT secret FROM token_keys
              WHERE kind = ?2 AND starts_at <= ?1 AND ?1 < ends_at
              ORDER BY starts_at DESC",
             params![now as i64, kind_name(kind)],
-            |row| row.get(0),
+            |row| row.get(0).map(Zeroizing::new),
         )
         .optional()?;
     if let Some(secret) = stored {
+        return load(&secret);
+    }
+    // A clock that stepped back: the newest key starts in the future.
+    // It stays the only key of its kind.
+    let ahead: Option<Zeroizing<Vec<u8>>> = conn
+        .query_row(
+            "SELECT secret FROM token_keys
+             WHERE kind = ?2 AND starts_at > ?1
+             ORDER BY starts_at DESC",
+            params![now as i64, kind_name(kind)],
+            |row| row.get(0).map(Zeroizing::new),
+        )
+        .optional()?;
+    if let Some(secret) = ahead {
         return load(&secret);
     }
     let cutoff = now.saturating_sub(2 * settings.key_period) as i64;
@@ -218,6 +249,22 @@ pub(crate) fn current_key(
     Ok(key)
 }
 
+/// Ends all keys now, so that each token of them is out at once: the
+/// end is a whole period back. New keys start at the next request.
+pub(crate) fn rotate_keys(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+) -> Result<()> {
+    let ended = now.saturating_sub(settings.key_period) as i64;
+    conn.execute(
+        "UPDATE token_keys SET starts_at = MIN(starts_at, ?1),
+         ends_at = ?1",
+        [ended],
+    )?;
+    Ok(())
+}
+
 /// Finds the key of a token. An old key verifies for one more period.
 pub(crate) fn key_state(
     conn: &Connection,
@@ -226,12 +273,19 @@ pub(crate) fn key_state(
     id: &KeyId,
     now: u64,
 ) -> Result<KeyState> {
-    let row: Option<(String, Vec<u8>, i64, i64)> = conn
+    let row: Option<(String, Zeroizing<Vec<u8>>, i64, i64)> = conn
         .query_row(
             "SELECT kind, secret, starts_at, ends_at FROM token_keys
              WHERE id = ?1",
             [id.0.as_slice()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1).map(Zeroizing::new)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                ))
+            },
         )
         .optional()?;
     let Some((stored, secret, starts, ends)) = row else {
@@ -519,7 +573,7 @@ pub(crate) fn token_keys(
         .query_map(params![now as i64, period], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
+                row.get(1).map(Zeroizing::<Vec<u8>>::new)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
             ))
@@ -889,6 +943,58 @@ mod tests {
         let mut settings = AccessSettings::default();
         settings.invite_delay = 0;
         settings.validate().unwrap();
+    }
+
+    #[test]
+    fn the_day_settings_have_bounds() {
+        let bad = |change: fn(&mut AccessSettings)| {
+            let mut settings = AccessSettings::default();
+            change(&mut settings);
+            settings.validate().unwrap_err()
+        };
+        let most = MAX_DAYS * DAY;
+        let ok = |change: fn(&mut AccessSettings)| {
+            let mut settings = AccessSettings::default();
+            change(&mut settings);
+            settings.validate().unwrap();
+        };
+        ok(|s| s.key_period = MAX_DAYS * DAY);
+        ok(|s| s.invite_refill = MAX_DAYS * DAY);
+        ok(|s| s.invite_delay = MAX_DAYS * DAY);
+        assert!(
+            bad(|s| s.key_period = MAX_DAYS * DAY + 1).contains("3650")
+        );
+        assert!(bad(|s| s.invite_refill = u64::MAX).contains("3650"));
+        assert!(bad(|s| s.invite_delay = u64::MAX).contains("3650"));
+        assert!(most < i64::MAX as u64);
+        assert!(bad(|s| s.batch_size = MAX_BATCH + 1).contains("batch"));
+        ok(|s| s.batch_size = MAX_BATCH);
+    }
+
+    #[test]
+    fn a_clock_step_back_keeps_one_current_key() {
+        let (conn, s) = (db(), short());
+        let a = id_of(&current_key(&conn, &s, CHAT, 1000).unwrap());
+        // the clock goes back before the key's start
+        let b = id_of(&current_key(&conn, &s, CHAT, 500).unwrap());
+        assert_eq!(a, b);
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM token_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn a_rotation_expires_the_keys_at_once() {
+        let (conn, s) = (db(), short());
+        let a = id_of(&current_key(&conn, &s, CHAT, 1000).unwrap());
+        rotate_keys(&conn, &s, 1010).unwrap();
+        assert!(matches!(
+            key_state(&conn, &s, CHAT, &a, 1010).unwrap(),
+            KeyState::Expired
+        ));
+        let b = id_of(&current_key(&conn, &s, CHAT, 1010).unwrap());
+        assert_ne!(a, b);
     }
 
     #[test]

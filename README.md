@@ -3,84 +3,82 @@
 new here? read [about im](ABOUT.md) for a user introduction.
 
 a private messenger in Rust, with end-to-end encryption on MLS. it has a
-native macOS client (`im-gui`), a slash-command terminal client (`im`)
-for macOS and Linux, and a separate log server (`imd`). an iPhone
-client and Tor transport are later steps.
+native macOS client (`im-gui`), a slash-command terminal client (`im`) for
+macOS and Linux, and a separate log server (`imd`). an iPhone client and
+Tor transport are later steps.
 
-the first version uses one permanent identity per client profile.
-contacts exchange one-time codes through another channel. direct
-chats use two-member MLS groups. clients compare a shared identity code
-through an independent trusted channel before marking a peer verified.
+the first version uses one permanent identity per client profile. contacts
+exchange one-time codes through another channel. direct chats use
+two-member MLS groups. clients compare a shared identity code through an
+independent trusted channel before marking a peer verified.
 
 ## current status
 
-the [gateway design][gateways] and its [access design][gw-access]
-describe independent gateways, access by invitation, per-user server
-limits, and trust. stage A of five is in: the server has anonymous
-access with VOPRF tokens (RFC 9497, `crates/im-token`), registration by
-an operator voucher (`imd --voucher`) or an invitation right, chat and
-invitation tokens with budgets and a daily ceiling of new registrations,
-an emergency key turnover (`imd --rotate-token-keys`), and statistics
-(`imd --stats`). the clients still use the enrollment path until stages
-B and E; a profile with several gateways, access invitations, and the
-group join name come in stages B to D. client and server accept TLS 1.3
-only. [docs/standards.md](docs/standards.md) names the standard behind
-each design choice.
+the [gateway design][gateways] and its [access design][gw-access] describe
+independent gateways, access by invitation, per-user server limits, and
+trust. stage A of five is in: the server has anonymous access with VOPRF
+tokens (RFC 9497, `crates/im-token`), registration by an operator voucher
+(`imd --voucher`) or an invitation right, chat and invitation tokens with
+budgets and a daily ceiling of new registrations, an emergency key turnover
+(`imd --rotate-token-keys`), and statistics (`imd --stats`). the clients
+still use the enrollment path until stages B and E; a profile with several
+gateways, access invitations, and the group join name come in stages B to
+D. client and server accept TLS 1.3 only.
+[docs/standards.md](docs/standards.md) names the standard behind each
+design choice.
 
-group admission follows the [group admission plan][admission]: a
-one-time code admits once, each link request waits for an owner or an
-admin with `invite`, and a profile has at most one chat or join attempt
-for a group. retries and restarts reuse that attempt.
+group admission follows the [group admission plan][admission]: a one-time
+code admits once, each link request waits for an owner or an admin with
+`invite`, and a profile has at most one chat or join attempt for a group.
+retries and restarts reuse that attempt.
 
-stages 1 to 3a of more devices for one person are in: a leaf binds to
-a person with `im.device.v1`, and `/device link` (or "Devices..." in the
-GUI) links a new device with a link code and a 6-digit compare. a new
-profile can start from the link code alone, with no server code. the new
-device then joins each direct chat and group one by one after a random
-pause. a chat that a device makes after the link reaches the other
-devices; the device that made it gives the person key to the primary
-and then changes its leaf key. a leave or a delete of a chat goes to all
-own devices, and the confirmation says so. names, saved messages,
-history, removal, and recovery come in later stages.
+stages 1 to 3a of more devices for one person are in: a leaf binds to a
+person with `im.device.v1`, and `/device link` (or "Devices..." in the GUI)
+links a new device with a link code and a 6-digit compare. a new profile
+can start from the link code alone, with no server code. the new device
+then joins each direct chat and group one by one after a random pause. a
+chat that a device makes after the link reaches the other devices; the
+device that made it gives the person key to the primary and then changes
+its leaf key. a leave or a delete of a chat goes to all own devices, and
+the confirmation says so. names, saved messages, history, removal, and
+recovery come in later stages.
 
-this project is under development. the design has owner approval.
-encrypted storage, real MLS persistence, the log service, and pinned
-TLS have executable tests and recorded evidence.
+this project is under development. the design has owner approval. encrypted
+storage, real MLS persistence, the log service, and pinned TLS have
+executable tests and recorded evidence.
 
-the macOS client `im-gui` (GPUI) shows the same chats, with a chat list,
-a feed, a composer, invitations, verification, search, deletion, and
-optional Touch ID unlock. a chat menu renames, resets, and leaves a
-chat; a click on a sender name opens a member menu; a date shows at the
-top while the feed scrolls. its window shows the list and the chat side by
-side when it is wide, and one of them when it is narrow. a chat can open
-in its own window, and each function works with the keyboard alone.
-`im-gui` and `im` use the same profiles, one
-client at a time: a lock file `profile.lock` makes the second client
-say "The profile is open in another im client; close it first". the
-log server prints a server code (`ims1:`) that holds the endpoint, the
-pin, and the enrollment secret, and both clients accept it at first
-start. `docs/evidence/gui-manual-check.md` lists the checks that need
+the macOS client `im-gui` (GPUI) shows the same chats, with a chat list, a
+feed, a composer, invitations, verification, search, deletion, and optional
+Touch ID unlock. a chat menu renames, resets, and leaves a chat; a click on
+a sender name opens a member menu; a date shows at the top while the feed
+scrolls. its window shows the list and the chat side by side when it is
+wide, and one of them when it is narrow. a chat can open in its own window,
+and each function works with the keyboard alone. `im-gui` and `im` use the
+same profiles, one client at a time: a lock file `profile.lock` makes the
+second client say "The profile is open in another im client; close it
+first". the log server prints a server code (`ims1:`) that holds the
+endpoint, the pin, and the enrollment secret, and both clients accept it at
+first start. `docs/evidence/gui-manual-check.md` lists the checks that need
 a person, a window, and a finger.
 
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
-delivery receipts, and local identity verification. groups have up to
-1000 members with the roles owner, admin, member, and reader, one-time
-codes, links that need approval, removal, leaving, local member
-names, own names, aliases, and titles. each client shows a grey line
-for each join, leave, removal, role, title, and admin rights change. a
-former member can join again. a direct chat can be deleted; the peer
-then sees that the person left. the author or a member with
-`delete` deletes a message for all, and the server removes its
-ciphertext. members keep a hash chain over the group log and see when the
-server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 1114 Rust tests (Linux skips the `im-gui`
-tests) and 162 real terminal-process checks with `--probe-burst`. the
-proof covers complete 32768-byte raw and paced messages, verification,
-restart, recovery, and a group of four people with titles, names,
-aliases, and deletion. each chat has its own identity and its own log on
-the server. the project is not published and not ready for production
-use: the open items are in [docs/backlog.md](docs/backlog.md).
+delivery receipts, and local identity verification. groups have up to 1000
+members with the roles owner, admin, member, and reader, one-time codes,
+links that need approval, removal, leaving, local member names, own names,
+aliases, and titles. each client shows a grey line for each join, leave,
+removal, role, title, and admin rights change. a former member can join
+again. a direct chat can be deleted; the peer then sees that the person
+left. the author or a member with `delete` deletes a message for all, and
+the server removes its ciphertext. members keep a hash chain over the group
+log and see when the server shows them a different or incomplete history.
+Up recalls sent input. macOS passes 1114 Rust tests (Linux skips the
+`im-gui` tests) and 162 real terminal-process checks with `--probe-burst`.
+the proof covers complete 32768-byte raw and paced messages, verification,
+restart, recovery, and a group of four people with titles, names, aliases,
+and deletion. each chat has its own identity and its own log on the server.
+the project is not published and not ready for production use: the open
+items are in [docs/backlog.md](docs/backlog.md).
 
 ## components and dependencies
 
@@ -107,8 +105,8 @@ the main libraries are:
 - Argon2id for password key derivation and XChaCha20-Poly1305 for wrapping
   the random database key.
 
-`Cargo.lock` records the exact dependency graph. SQLCipher and OpenSSL
-are built from bundled sources. a separate system SQLCipher or OpenSSL
+`Cargo.lock` records the exact dependency graph. SQLCipher and OpenSSL are
+built from bundled sources. a separate system SQLCipher or OpenSSL
 installation is not required.
 
 ## build requirements
@@ -138,8 +136,8 @@ cargo --version
 
 the observed build platform is Apple Silicon.
 
-for `im-gui` install Xcode (not only the command line tools) and the
-Metal Toolchain, because GPUI builds Metal shaders:
+for `im-gui` install Xcode (not only the command line tools) and the Metal
+Toolchain, because GPUI builds Metal shaders:
 
 ```sh
 xcodebuild -downloadComponent MetalToolchain
@@ -158,8 +156,8 @@ sudo apt-get update
 sudo apt-get install build-essential perl pkg-config
 ```
 
-install a suitable Rust toolchain using the [Rust installation guide].
-for an existing rustup installation, enable the development checks:
+install a suitable Rust toolchain using the [Rust installation guide]. for
+an existing rustup installation, enable the development checks:
 
 ```sh
 rustup component add rustfmt clippy
@@ -173,16 +171,16 @@ run these commands from the repository root:
 cargo build --locked --workspace
 ```
 
-the executables are `target/debug/imd` and `target/debug/im`.
-to build optimized executables in `target/release`:
+the executables are `target/debug/imd` and `target/debug/im`. to build
+optimized executables in `target/release`:
 
 ```sh
 cargo build --locked --release --workspace
 ```
 
 use `--locked` to keep dependency resolution consistent with `Cargo.lock`.
-after downloading the dependencies, add `--offline` to work without
-network access. [Cargo build documentation] describes these options.
+after downloading the dependencies, add `--offline` to work without network
+access. [Cargo build documentation] describes these options.
 
 the full development checks are:
 
@@ -210,11 +208,11 @@ python3 -m venv .cache/pty-venv
 .cache/pty-venv/bin/python scripts/prove_first_chat.py --probe-burst
 ```
 
-the runner starts a real server and two clients in separate PTYs.
-its report contains named checks, without raw terminal captures or
-generated secrets. a complete run must end with `PASS first_chat_complete`.
-the burst option also compares the complete raw-paste message at the
-recipient. `--projection-self-test` runs seven terminal-model checks.
+the runner starts a real server and two clients in separate PTYs. its
+report contains named checks, without raw terminal captures or generated
+secrets. a complete run must end with `PASS first_chat_complete`. the burst
+option also compares the complete raw-paste message at the recipient.
+`--projection-self-test` runs seven terminal-model checks.
 
 ## usage
 
@@ -227,26 +225,26 @@ recipient. `--projection-self-test` runs seven terminal-model checks.
 with no options, `imd` listens on `127.0.0.1:7443` and uses the profile
 `~/.local/share/imd/default`. enter a profile password of 12 to 1024 bytes
 at the masked prompt. initial setup prints `Enrollment:` and then
-`Server code:` to the controlling terminal. the server code is one
-`ims1:` text with the endpoint, the pin, and the enrollment secret, and
-a QR code of the same text follows it. give the code to each client
-operator through a trusted channel; the client pastes it at first start.
-the code holds the secret, so `imd` never writes it to standard output
-or a log. public output contains `Pin:` and `Listening:`.
+`Server code:` to the controlling terminal. the server code is one `ims1:`
+text with the endpoint, the pin, and the enrollment secret, and a QR code
+of the same text follows it. give the code to each client operator through
+a trusted channel; the client pastes it at first start. the code holds the
+secret, so `imd` never writes it to standard output or a log. public output
+contains `Pin:` and `Listening:`.
 
-the code uses the listen address as the endpoint. for a listen address
-for all interfaces (`0.0.0.0` or `::`), or when clients reach the server
-by another name, set `--public-endpoint HOST:PORT` (env
+the code uses the listen address as the endpoint. for a listen address for
+all interfaces (`0.0.0.0` or `::`), or when clients reach the server by
+another name, set `--public-endpoint HOST:PORT` (env
 `IMD_PUBLIC_ENDPOINT`).
 
 restart with no options. the server keeps the enrollment secret in its
-encrypted profile: `imd --show-enrollment` shows it again on the
-terminal (it works while the server runs), and `--setup` on an
-existing profile shows it and keeps it. only `imd --rotate-enrollment`
-makes a new secret, for example after a leak. existing chats go on, but
-each client must then run `/enroll` with the new secret before it can
-create a chat. the pin is the SHA-256 hash of the server certificate in
-DER form, and it stays the same across restart.
+encrypted profile: `imd --show-enrollment` shows it again on the terminal
+(it works while the server runs), and `--setup` on an existing profile
+shows it and keeps it. only `imd --rotate-enrollment` makes a new secret,
+for example after a leak. existing chats go on, but each client must then
+run `/enroll` with the new secret before it can create a chat. the pin is
+the SHA-256 hash of the server certificate in DER form, and it stays the
+same across restart.
 
 ### start a client
 
@@ -257,10 +255,10 @@ DER form, and it stays the same across restart.
 with no options, `im` uses the profile `~/.local/share/im/default`, or
 `$XDG_DATA_HOME/im/default` when that variable is set. missing parent
 directories get mode 0700. the first start opens a form that asks for a
-password, and then the server code from `imd`. paste the `ims1:` code
-at the prompt `Server code, or endpoint host:port`; the field is hidden
-while it holds a code. to type the values by hand, enter the endpoint,
-the TLS pin, and the enrollment value instead.
+password, and then the server code from `imd`. paste the `ims1:` code at
+the prompt `Server code, or endpoint host:port`; the field is hidden while
+it holds a code. to type the values by hand, enter the endpoint, the TLS
+pin, and the enrollment value instead.
 
 use `-p NAME` for another profile, such as a second client on one machine.
 a value with `/` is a path. the name stays visible on disk, so do not use a
@@ -275,17 +273,17 @@ cargo run -p im-gui
 the Metal Toolchain must be installed (see build requirements). use
 `-p NAME` for another profile, as in `im`. at the first start paste the
 `Server code:` from `imd` in the Welcome form and choose a password. the
-app then offers Touch ID: with "Use Touch ID" the app keeps the password
-in the Keychain and asks for a finger at each start, and with "No" it
-asks for the password. the limit of this plan is in the threat model.
+app then offers Touch ID: with "Use Touch ID" the app keeps the password in
+the Keychain and asks for a finger at each start, and with "No" it asks for
+the password. the limit of this plan is in the threat model.
 
-on macOS `cargo run` starts programs through `scripts/sign-gui.sh`
-(see `.cargo/config.toml`). the script signs `im-gui` with a local
-certificate "im local signing", so that the Keychain sees each new build
-as the same app and "Always Allow" stays. the first run makes the
-certificate in the login keychain, and macOS asks once to trust it for
-code signing. `IM_NO_SIGN=1` skips the signature. other programs and
-tests run as is. the threat model says what this signature permits.
+on macOS `cargo run` starts programs through `scripts/sign-gui.sh` (see
+`.cargo/config.toml`). the script signs `im-gui` with a local certificate
+"im local signing", so that the Keychain sees each new build as the same
+app and "Always Allow" stays. the first run makes the certificate in the
+login keychain, and macOS asks once to trust it for code signing.
+`IM_NO_SIGN=1` skips the signature. other programs and tests run as is. the
+threat model says what this signature permits.
 `scripts/tests/sign-gui-cleans.sh` checks that the script leaves no key
 file on disk.
 
@@ -293,29 +291,29 @@ file on disk.
 second client shows "The profile is open in another im client; close it
 first". close the first client and try again. closing the window of
 `im-gui` keeps the session and the sync running; click the Dock icon to
-open the window again, and press Cmd-Q to quit. `gui.json` in the
-profile directory keeps the switches `touch_id` and `show_text`, the
-list width, the window place, and the last open chat.
+open the window again, and press Cmd-Q to quit. `gui.json` in the profile
+directory keeps the switches `touch_id` and `show_text`, the list width,
+the window place, and the last open chat.
 
-the window shows the chat list and the open chat side by side when it is
-at least the list width plus 380 pt wide. a narrower window shows one of
-them: the chat has `‹` with the unread count of the other chats, and
-Left or Esc goes back to the list. with no open chat, the list fills the
-window. drag the list border to change its width, from 240 to 420 pt. the
-info panel is a column from 1000 pt, else it covers the feed.
+the window shows the chat list and the open chat side by side when it is at
+least the list width plus 380 pt wide. a narrower window shows one of them:
+the chat has `‹` with the unread count of the other chats, and Left or Esc
+goes back to the list. with no open chat, the list fills the window. drag
+the list border to change its width, from 240 to 420 pt. the info panel is
+a column from 1000 pt, else it covers the feed.
 
-the info panel of a group lists the members with alias, own name, role,
-and verified mark; a right click, Enter, or Shift-F10 on a member opens
-its menu: Verify, Set Alias, Remove Alias, a role, and Remove. by the
-own rights it also has a one-time code and a link form, the invitations
-with Revoke, the join requests with Approve and Reject, the group title,
-the rights of the admin role (owner), and Leave.
+the info panel of a group lists the members with alias, own name, role, and
+verified mark; a right click, Enter, or Shift-F10 on a member opens its
+menu: Verify, Set Alias, Remove Alias, a role, and Remove. by the own
+rights it also has a one-time code and a link form, the invitations with
+Revoke, the join requests with Approve and Reject, the group title, the
+rights of the admin role (owner), and Leave.
 
-the chat header has the search button and `⋯`, the chat menu. the same
-menu opens with a right click on a chat in the list and with Shift-F10.
-"Open in New Window" moves the chat to a window of its own. a chat shows
-in one window at most: a second open brings its window to the front, and
-a window whose chat is gone closes.
+the chat header has the search button and `⋯`, the chat menu. the same menu
+opens with a right click on a chat in the list and with Shift-F10. "Open in
+New Window" moves the chat to a window of its own. a chat shows in one
+window at most: a second open brings its window to the front, and a window
+whose chat is gone closes.
 
 | key | action |
 | --- | --- |
@@ -348,13 +346,13 @@ a window whose chat is gone closes.
 
 1. run `/group NAME`. you are the owner.
 2. run `/invite` for a one-time code, or `/link` for a code that several
-   people can use: `/link uses=10 days=3`. a link has 50 uses and lives
-   7 days by default, and each request waits for approval.
+   people can use: `/link uses=10 days=3`. a link has 50 uses and lives 7
+   days by default, and each request waits for approval.
 3. each person runs `/join CODE`. a one-time code admits at once. for a
    link, the top line shows `N requests`; `/requests` lists them, and an
    owner or an admin with `invite` decides with `/approve N` or
-   `/reject N`. a second `/join` of any code of the same group opens
-   the chat or the waiting attempt and sends nothing.
+   `/reject N`. a second `/join` of any code of the same group opens the
+   chat or the waiting attempt and sends nothing.
 4. `/members` lists members with their roles. each member has a random
    local name that only your client knows; other people see other names.
 5. `/role MEMBER admin` gives a role, and `/remove MEMBER` removes a
@@ -362,8 +360,8 @@ a window whose chat is gone closes.
 6. `/verify MEMBER` compares the code with one member. the panel shows 22
    emoji, 22 words, or the hexadecimal code; `h` changes the view.
 
-a reader sees `read only` in place of the composer. the owner must give
-the owner role to another member before it leaves.
+a reader sees `read only` in place of the composer. the owner must give the
+owner role to another member before it leaves.
 
 ### commands
 
@@ -399,12 +397,12 @@ the owner role to another member before it leaves.
 | `/alias MEMBER [NAME]` | set or remove a local alias for a member |
 | `/leave` | leave this group, or delete this direct chat |
 
-group commands show only in a group, and only when your role has the
-right. `MEMBER` is an alias or a local name, or a unique prefix of one.
-an own name never selects a member, because anyone can choose any own
-name; it shows only as a grey hint after the name, with `!` when two
-members use the same one. the same own name in two of your groups links
-them for people in both, and the client warns about it.
+group commands show only in a group, and only when your role has the right.
+`MEMBER` is an alias or a local name, or a unique prefix of one. an own
+name never selects a member, because anyone can choose any own name; it
+shows only as a grey hint after the name, with `!` when two members use the
+same one. the same own name in two of your groups links them for people in
+both, and the client warns about it.
 
 a command must start the composer. an unknown command is not sent as a
 message. `//text` sends text that starts with `/`. a text with line breaks
@@ -413,9 +411,9 @@ that starts with `/` is a message, so that a paste cannot run a command.
 characters, because a copied code can have them and must never become a
 message. for the same reason, a text that starts with `im1:` is refused
 with a hint, and it is not stored as a draft. a server code (`ims1:`) is
-refused in the same way, also with line breaks and box characters: use
-it in the first-start form or in `/enroll`. `/enroll` accepts a server
-code only for the server of the profile.
+refused in the same way, also with line breaks and box characters: use it
+in the first-start form or in `/enroll`. `/enroll` accepts a server code
+only for the server of the profile.
 
 while a search is open, Enter, Down, and Up move between matches, and a
 command still runs. press Esc to close the search before you send text.
@@ -438,11 +436,11 @@ command still runs. press Esc to close the search before you send text.
 | Ctrl-C | clear the composer; quit if it is empty |
 | Ctrl-Q | quit and keep the draft |
 
-many terminals cannot send Shift-Enter as a separate key. `im
---check-terminal` shows what your terminal supports. Ctrl-J always works.
-the Linux text console and some macOS terminals do not send Alt-Up; there,
-Up past the oldest sent input starts the selection. sent input stays in
-memory only, for each chat, and never holds an invitation code.
+many terminals cannot send Shift-Enter as a separate key.
+`im --check-terminal` shows what your terminal supports. Ctrl-J always
+works. the Linux text console and some macOS terminals do not send Alt-Up;
+there, Up past the oldest sent input starts the selection. sent input stays
+in memory only, for each chat, and never holds an invitation code.
 
 in the invitation panel, `y` copies the code with `pbcopy`, `wl-copy`,
 `xclip`, or `xsel`. over SSH, or with no such program, it asks the terminal
@@ -485,9 +483,9 @@ arguments.
 
 with `--debug`, a new profile takes the endpoint, the TLS pin, and the
 enrollment secret from `IM_DEBUG_ENDPOINT`, `IM_DEBUG_PIN`, and
-`IM_DEBUG_ENROLLMENT`, so a test setup needs only the password. each
-value is used once; a refused value must be typed. the environment of a
-process is visible to the same user, so use this only for tests:
+`IM_DEBUG_ENROLLMENT`, so a test setup needs only the password. each value
+is used once; a refused value must be typed. the environment of a process
+is visible to the same user, so use this only for tests:
 
 ```sh
 export IM_DEBUG_ENDPOINT=127.0.0.1:7443
@@ -512,9 +510,9 @@ because dependency logs at trace level can contain key material.
 ### access settings of the server
 
 the server keeps the settings of access in `AccessSettings`
-(`crates/im-server/src/access.rs`). each setting has a flag of `imd`.
-the settings are the same for each person. the server reads them at
-start, so a change needs a restart.
+(`crates/im-server/src/access.rs`). each setting has a flag of `imd`. the
+settings are the same for each person. the server reads them at start, so a
+change needs a restart.
 
 | flag | default | meaning |
 | --- | --- | --- |
@@ -527,13 +525,12 @@ start, so a change needs a restart.
 | `--token-batch COUNT` | 50 | tokens in one batch |
 | `--token-period-days DAYS` | 30 | token key period; old key: one more |
 
-`imd` checks the values at start and exits with code 64 and a message
-if one is wrong: each count and each period (but not the delay) must
-be greater than 0, `--chat-budget` must be at least `--token-batch`,
-and `--invite-start` must not be above `--invite-max`. a delay of 0
-means no delay. each flag of days takes at most 3650, and
-`--token-batch` takes at most 500, so that an exchange fits into one
-frame.
+`imd` checks the values at start and exits with code 64 and a message if
+one is wrong: each count and each period (but not the delay) must be
+greater than 0, `--chat-budget` must be at least `--token-batch`, and
+`--invite-start` must not be above `--invite-max`. a delay of 0 means no
+delay. each flag of days takes at most 3650, and `--token-batch` takes at
+most 500, so that an exchange fits into one frame.
 
 ```sh
 imd --daily-registrations 50 --chat-budget 500 --token-batch 25 \
@@ -554,17 +551,18 @@ a small gateway with a short delay and a lower maximum:
 imd --invite-max 10 --invite-delay-days 3 --token-period-days 14
 ```
 
-in a test, `service.set_access_settings(AccessSettings {
-daily_registrations: 50, ..Default::default() })` does the same.
+in a test,
+`service.set_access_settings(AccessSettings { daily_registrations: 50, ..Default::default() })`
+does the same.
 
 ### vouchers and statistics of the server
 
 `imd --voucher N` (1 to 10000) asks for the profile password, makes N
-voucher rights, and prints N codes, one on each line. a code is
-`imv1:` and a short text that holds the endpoint, the TLS pin, and the
-right. one code registers one person, once. use `--public-endpoint` if
-the server listens on all interfaces. the command opens the profile for
-writing, so stop the server first.
+voucher rights, and prints N codes, one on each line. a code is `imv1:` and
+a short text that holds the endpoint, the TLS pin, and the right. one code
+registers one person, once. use `--public-endpoint` if the server listens
+on all interfaces. the command opens the profile for writing, so stop the
+server first.
 
 ```sh
 $ imd --voucher 2 --public-endpoint gw.example.org:7443
@@ -573,11 +571,11 @@ imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
 imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
 ```
 
-`imd --rotate-token-keys` (no default; needs the profile password)
-is the emergency turnover: it ends the current keys of both kinds now
-and makes each old token invalid at once, with `expired`. a person
-asks for new tokens with `issue`, and the next request makes new keys.
-the command opens the profile for writing, so stop the server first.
+`imd --rotate-token-keys` (no default; needs the profile password) is the
+emergency turnover: it ends the current keys of both kinds now and makes
+each old token invalid at once, with `expired`. a person asks for new
+tokens with `issue`, and the next request makes new keys. the command opens
+the profile for writing, so stop the server first.
 
 ```sh
 $ imd --rotate-token-keys
@@ -585,11 +583,11 @@ Password:
 The token keys are ended; old tokens are invalid
 ```
 
-the running server writes `stats.json` in the profile folder (mode
-0600) at start and each minute: counts for the last 30 days and the
-totals of live logs and storage, with no data of a person.
-`imd --stats` prints it and needs no password. exchanged tokens have
-their own column and are not in the spent columns.
+the running server writes `stats.json` in the profile folder (mode 0600) at
+start and each minute: counts for the last 30 days and the totals of live
+logs and storage, with no data of a person. `imd --stats` prints it and
+needs no password. exchanged tokens have their own column and are not in
+the spent columns.
 
 ```sh
 $ imd --stats
@@ -601,10 +599,10 @@ storage: 41.5 MiB of 8192 MiB (0.5 %)
 written: 2026-11-13 10:42 UTC
 ```
 
-if the file does not exist yet, the command says so and exits with 78.
-the server logs a warning when the daily ceiling is reached (once for
-each day), when it is reached on 3 days in a row, and when storage is
-over 90 % of the total limit.
+if the file does not exist yet, the command says so and exits with 78. the
+server logs a warning when the daily ceiling is reached (once for each
+day), when it is reached on 3 days in a row, and when storage is over 90 %
+of the total limit.
 
 ## storage and security scope
 
@@ -612,8 +610,8 @@ client and server profiles use a password-wrapped random database key.
 SQLCipher stores application and MLS state in the same database and
 transaction. no Apple key-storage service is required. `key.bin` contains
 the encrypted key wrapper; `vault.db` and its journal hold encrypted data.
-stop all processes that use a profile before copying the entire profile
-for backup.
+stop all processes that use a profile before copying the entire profile for
+backup.
 
 the vault is the only store for user names, chat names, messages, drafts,
 read markers, and server addresses. two names stay visible on disk. the
@@ -623,31 +621,31 @@ file is readable, so it exists only after `--log-file` and contains no user
 data.
 
 the requirement is that application secrets and message content do not
-reach disk in plaintext. the foundation tests scan real profile files
-and exercise process crashes. they do not prove protection against all
-OS dumps, terminal recordings, hibernation, or hostile profile rollback.
+reach disk in plaintext. the foundation tests scan real profile files and
+exercise process crashes. they do not prove protection against all OS
+dumps, terminal recordings, hibernation, or hostile profile rollback.
 
-each chat has its own identity and its own log on the server, so members
-of one chat cannot recognize a person in another chat. the server can see
-that one network address reads several logs. profiles and codes of the
-earlier format do not open.
+each chat has its own identity and its own log on the server, so members of
+one chat cannot recognize a person in another chat. the server can see that
+one network address reads several logs. profiles and codes of the earlier
+format do not open.
 
 the current resource limits include 128 chats and 1000 waiting outgoing
 records. a contact code lives 24 hours. the server keeps records for 14
 days and at most 64 MiB for each log.
 
 the service can observe log traffic and standard MLS header metadata.
-peer-code comparison checks identity binding; it is not a guarantee that
-no interception or endpoint compromise has occurred. see the threat model
-and evidence reports for the exact scope.
+peer-code comparison checks identity binding; it is not a guarantee that no
+interception or endpoint compromise has occurred. see the threat model and
+evidence reports for the exact scope.
 
 ## contribution rules
 
 use English with simple technical wording. keep source and Markdown lines
 at most 75 characters long. comment blocks normally have at most three
-lines; rare comments directly before a function may have up to ten.
-update this README when a significant change affects it. follow the
-repository instructions for checks and commit messages.
+lines; rare comments directly before a function may have up to ten. update
+this README when a significant change affects it. follow the repository
+instructions for checks and commit messages.
 
 ## links and references
 

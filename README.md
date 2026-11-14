@@ -460,6 +460,9 @@ removes the box characters and line breaks from such a selection.
 | `--rotate-enrollment` | `imd` | make a new enrollment secret |
 | `--check` | `imd` | validate the setup and exit |
 | `--print-pin` | `imd` | print the TLS pin and exit |
+| `--voucher N` | `imd` | make N voucher codes and print them |
+| `--stats` | `imd` | print the statistics of the server and exit |
+| `--chat-budget` and 7 more | `imd` | access settings, see below |
 | `--debug` | `im` | enable `/debug`; take setup values from the env |
 | `--check-terminal` | `im` | report terminal capabilities and exit |
 
@@ -497,24 +500,71 @@ because dependency logs at trace level can contain key material.
 ### access settings of the server
 
 the server keeps the settings of access in `AccessSettings`
-(`crates/im-server/src/access.rs`). `imd` has no flag for them yet; the
-defaults apply, and a test sets them with
-`QueueService::set_access_settings`. the settings are the same for each
-person.
+(`crates/im-server/src/access.rs`). each setting has a flag of `imd`.
+the settings are the same for each person. the server reads them at
+start, so a change needs a restart.
 
-| setting | default | meaning |
+| flag | default | meaning |
 | --- | --- | --- |
-| `chat_budget` | 1000 | live chat budget of a registration |
-| `invite_start` | 3 | invitations at the start |
-| `invite_refill` | 7 days | time to refill one invitation |
-| `invite_max` | 20 | most invitations a registration holds |
-| `invite_delay` | 7 days | delay of the first invitation (invited) |
-| `daily_registrations` | 200 | new registrations for each day |
-| `batch_size` | 50 | tokens in one batch |
-| `key_period` | 30 days | token key period; old key: one more |
+| `--chat-budget COUNT` | 1000 | live chat budget of a registration |
+| `--invite-start COUNT` | 3 | invitations at the start |
+| `--invite-refill-days DAYS` | 7 | days to refill one invitation |
+| `--invite-max COUNT` | 20 | most invitations a registration holds |
+| `--invite-delay-days DAYS` | 7 | delay of 1st invitation (invited) |
+| `--daily-registrations COUNT` | 200 | new registrations for each day |
+| `--token-batch COUNT` | 50 | tokens in one batch |
+| `--token-period-days DAYS` | 30 | token key period; old key: one more |
 
-example, in a test: `service.set_access_settings(AccessSettings {
-daily_registrations: 50, ..Default::default() })`.
+`imd` checks the values at start and exits with code 64 and a message
+if one is wrong: each count and each period (but not the delay) must
+be greater than 0, `--chat-budget` must be at least `--token-batch`,
+and `--invite-start` must not be above `--invite-max`. a delay of 0
+means no delay.
+
+```sh
+imd --daily-registrations 50 --chat-budget 500 --token-batch 25 \
+    --invite-start 2 --invite-refill-days 14
+```
+
+in a test, `service.set_access_settings(AccessSettings {
+daily_registrations: 50, ..Default::default() })` does the same.
+
+### vouchers and statistics of the server
+
+`imd --voucher N` (1 to 10000) asks for the profile password, makes N
+voucher rights, and prints N codes, one on each line. a code is
+`imv1:` and a short text that holds the endpoint, the TLS pin, and the
+right. one code registers one person, once. use `--public-endpoint` if
+the server listens on all interfaces. the command opens the profile for
+writing, so stop the server first.
+
+```sh
+$ imd --voucher 2 --public-endpoint gw.example.org:7443
+Password:
+imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+```
+
+the running server writes `stats.json` in the profile folder (mode
+0600) at start and each minute: counts for the last 30 days and the
+totals of live logs and storage, with no data of a person.
+`imd --stats` prints it and needs no password. exchanged tokens have
+their own column and are not in the spent columns.
+
+```sh
+$ imd --stats
+date        registrations  issued chat  ...  exchanged  refunds  refusals
+2026-11-13             12          640  ...          3        1         0
+
+live logs: 212
+storage: 41.5 MiB of 8192 MiB (0.5 %)
+written: 2026-11-13 10:42 UTC
+```
+
+if the file does not exist yet, the command says so and exits with 78.
+the server logs a warning when the daily ceiling is reached (once for
+each day), when it is reached on 3 days in a row, and when storage is
+over 90 % of the total limit.
 
 ## storage and security scope
 

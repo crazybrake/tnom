@@ -1,4 +1,6 @@
 pub mod access;
+pub mod stats;
+pub mod voucher;
 
 use access::{AccessSettings, RightKind};
 use anyhow::{anyhow, Result};
@@ -12,6 +14,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::{
     fmt,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -37,6 +40,15 @@ pub struct QueueService {
     log_limit: u64,
     total_limit: u64,
     access: AccessSettings,
+    warned: Warned,
+}
+
+// What the service has warned about, so that it warns once.
+#[derive(Default)]
+struct Warned {
+    ceiling_day: Option<u64>,
+    streak_day: Option<u64>,
+    storage: bool,
 }
 
 #[derive(Debug)]
@@ -191,6 +203,7 @@ impl QueueService {
             log_limit: LOG_BYTES,
             total_limit: TOTAL_BYTES,
             access: AccessSettings::default(),
+            warned: Warned::default(),
         })
     }
 
@@ -209,7 +222,7 @@ impl QueueService {
         self.total_limit = bytes;
     }
 
-    /// Replaces the settings of access. Only tests call this.
+    /// Replaces the settings of access. `imd` sets them at start.
     pub fn set_access_settings(&mut self, settings: AccessSettings) {
         self.access = settings;
     }
@@ -223,6 +236,116 @@ impl QueueService {
             access::add_right(conn, &digest, RightKind::Voucher)
         })?;
         Ok(right)
+    }
+
+    /// Makes `count` voucher rights in one transaction.
+    pub fn add_vouchers(&mut self, count: u32) -> Result<Vec<Token>> {
+        let mut rights = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            rights.push(Fixed(random_bytes()?));
+        }
+        self.vault.transaction(|conn| {
+            for right in &rights {
+                let digest = hash(&right.0);
+                access::add_right(conn, &digest, RightKind::Voucher)?;
+            }
+            Ok(())
+        })?;
+        Ok(rights)
+    }
+
+    /// The daily rows of the last 30 days and the totals of live logs
+    /// and storage. It has no per-person data.
+    pub fn stats(&mut self) -> Result<stats::Stats> {
+        let now = (self.clock)();
+        let today = (now / access::DAY) as i64;
+        let (total_limit, access_days) = (self.total_limit, today);
+        self.vault.transaction(|conn| {
+            let mut rows = conn.prepare(
+                "SELECT day, registrations, issued_chat, issued_invite,
+                        spent_chat, spent_invite, exchanged, refunds,
+                        quota_refusals
+                 FROM daily WHERE day > ?1 - ?2 AND day <= ?1
+                 ORDER BY day",
+            )?;
+            let daily = rows
+                .query_map(
+                    params![access_days, stats::STATS_DAYS as i64],
+                    |row| {
+                        let n = |i| row.get::<_, i64>(i).map(|v| v as u64);
+                        Ok(stats::DayRow {
+                            day: n(0)?,
+                            registrations: n(1)?,
+                            issued_chat: n(2)?,
+                            issued_invite: n(3)?,
+                            spent_chat: n(4)?,
+                            spent_invite: n(5)?,
+                            exchanged: n(6)?,
+                            refunds: n(7)?,
+                            quota_refusals: n(8)?,
+                        })
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let live_logs: i64 =
+                conn.query_row("SELECT count(*) FROM logs", [], |row| {
+                    row.get(0)
+                })?;
+            let stored: i64 = conn.query_row(
+                "SELECT coalesce(sum(length(payload)),0) FROM records",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(stats::Stats {
+                written_at: now,
+                live_logs: live_logs as u64,
+                stored_bytes: stored as u64,
+                total_limit,
+                daily,
+            })
+        })
+    }
+
+    /// Writes `stats.json` in `dir` and logs the warnings: the daily
+    /// ceiling reached, reached on 3 days in a row, and storage over
+    /// 90 % of the total limit. Each warning comes once for a day or
+    /// a crossing.
+    pub fn publish_stats(&mut self, dir: &Path) -> Result<()> {
+        let stats = self.stats()?;
+        stats::write(dir, &stats)?;
+        let today = stats.written_at / access::DAY;
+        let ceiling = u64::from(self.access.daily_registrations);
+        let full = |day: u64| {
+            stats
+                .daily
+                .iter()
+                .any(|row| row.day == day && row.registrations >= ceiling)
+        };
+        if full(today) && self.warned.ceiling_day != Some(today) {
+            self.warned.ceiling_day = Some(today);
+            tracing::warn!(ceiling, "daily registration ceiling reached");
+        }
+        if today >= 2
+            && (0..3).all(|back| full(today - back))
+            && self.warned.streak_day != Some(today)
+        {
+            self.warned.streak_day = Some(today);
+            tracing::warn!(
+                ceiling,
+                "daily registration ceiling reached on 3 days in a row"
+            );
+        }
+        let over = u128::from(stats.stored_bytes) * 10
+            > u128::from(stats.total_limit) * 9;
+        if over && !self.warned.storage {
+            tracing::warn!(
+                stored_bytes = stats.stored_bytes,
+                total_limit = stats.total_limit,
+                "storage is over 90 percent of the total limit"
+            );
+        }
+        self.warned.storage = over;
+        Ok(())
     }
 
     /// Makes one invite right: a registration from it invites only

@@ -1,5 +1,9 @@
 use im_core::vault::Vault;
-use im_server::{access::AccessSettings, QueueService};
+use im_server::{
+    access::AccessSettings,
+    stats::{DayRow, STATS_FILE},
+    QueueService,
+};
 use im_token::{blind, finalize_batch, BlindState};
 use im_wire::{
     AccessToken, Blinded, Blob, Code, Evaluated, Fixed, Hash, KeyId,
@@ -9,7 +13,10 @@ use im_wire::{
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
+use std::io;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
+use tracing_subscriber::fmt::MakeWriter;
 
 const PASSWORD: &[u8] = b"access test password";
 const ENROLLMENT: Token = Fixed([1; 32]);
@@ -473,6 +480,9 @@ fn an_exchange_keeps_the_count() {
     let fresh = issued(&mut service, reply, states);
     assert_eq!(fresh.len(), 3);
     assert!(fresh.iter().all(|token| token.key != old));
+    // an exchange counts apart: it is not a spend
+    let row = today(&mut service);
+    assert_eq!((row.exchanged, row.spent_chat), (3, 0));
     denied(&mut service, exchange(&tokens[..1], 1), Code::Conflict);
     at(START + 2 * PERIOD + 50);
     denied(&mut service, exchange(&tokens[3..], 1), Code::Expired);
@@ -508,7 +518,7 @@ fn the_enrollment_path_still_works() {
     ));
 }
 
-// 32 bytes of 0xff are not the encoding of a group element.
+// 31 bytes of 0xff and 0xfc are not the encoding of a group element.
 fn off_curve() -> Blinded {
     let text = format!("{}w", "_".repeat(42));
     serde_json::from_value(serde_json::Value::String(text)).unwrap()
@@ -692,6 +702,8 @@ fn the_daily_ceiling_refuses_and_resets() {
     let right = service.add_voucher().unwrap();
     let (_, outcome) = redeem_with(&mut service, &right);
     assert!(matches!(outcome, Outcome::Error(Code::Quota)));
+    // the refused redeem did not count a registration
+    assert_eq!(today(&mut service).registrations, 2);
     // the refusal did not spend the right
     at(START + DAY);
     let (_, outcome) = redeem_with(&mut service, &right);
@@ -743,4 +755,125 @@ fn an_invalid_element_rolls_back_a_delete() {
     let bad = delete_log(&log, log.manage.clone(), off_curve());
     denied(&mut service, bad, Code::Invalid);
     let _ = ok(&mut service, fetch(&log));
+}
+
+// The row of statistics for the day of the clock.
+fn today(service: &mut QueueService) -> DayRow {
+    let stats = service.stats().unwrap();
+    stats.daily.into_iter().last().unwrap()
+}
+
+#[derive(Clone, Default)]
+struct Sink(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MakeWriter<'_> for Sink {
+    type Writer = Sink;
+
+    fn make_writer(&self) -> Sink {
+        self.clone()
+    }
+}
+
+// The log text that `run` writes.
+fn logged(run: impl FnOnce()) -> String {
+    let sink = Sink::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(sink.clone())
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let bytes = sink.0.lock().unwrap().clone();
+    String::from_utf8(bytes).unwrap()
+}
+
+fn fill_a_day(service: &mut QueueService) {
+    let right = service.add_voucher().unwrap();
+    let (_, outcome) = redeem_with(service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+}
+
+#[test]
+fn a_full_ceiling_logs_a_warning() {
+    let (dir, mut service) = service_with(AccessSettings {
+        daily_registrations: 2,
+        ..Default::default()
+    });
+    fill_a_day(&mut service);
+    let text = logged(|| service.publish_stats(dir.path()).unwrap());
+    assert!(!text.contains("ceiling"), "{text}");
+    fill_a_day(&mut service);
+    let text = logged(|| service.publish_stats(dir.path()).unwrap());
+    assert!(text.contains("WARN"), "{text}");
+    assert!(text.contains("daily registration ceiling"), "{text}");
+    assert!(!text.contains("3 days"), "{text}");
+    // one warning for each day, not one for each minute
+    let text = logged(|| service.publish_stats(dir.path()).unwrap());
+    assert!(!text.contains("ceiling"), "{text}");
+}
+
+#[test]
+fn a_ceiling_on_three_days_in_a_row_logs_a_warning() {
+    let (dir, mut service) = service_with(AccessSettings {
+        daily_registrations: 1,
+        ..Default::default()
+    });
+    for day in 0..3 {
+        at(START + day * DAY);
+        fill_a_day(&mut service);
+        let text = logged(|| service.publish_stats(dir.path()).unwrap());
+        assert_eq!(text.contains("3 days in a row"), day == 2, "{text}");
+    }
+}
+
+#[test]
+fn storage_over_90_percent_logs_a_warning() {
+    let (dir, mut service) = service();
+    service.set_total_limit(1000);
+    let log = log_of(ok(&mut service, create_log(Some(ENROLLMENT), None)));
+    let append = |service: &mut QueueService, size: usize| {
+        ok(
+            service,
+            Operation::Append {
+                log: log.id.clone(),
+                write: log.write.clone(),
+                record: Blob::new(vec![7; size]).unwrap(),
+                record_hash: None,
+            },
+        )
+    };
+    append(&mut service, 800);
+    let text = logged(|| service.publish_stats(dir.path()).unwrap());
+    assert!(!text.contains("storage"), "{text}");
+    append(&mut service, 150);
+    let text = logged(|| service.publish_stats(dir.path()).unwrap());
+    assert!(text.contains("storage is over 90 percent"), "{text}");
+    let text = logged(|| service.publish_stats(dir.path()).unwrap());
+    assert!(!text.contains("storage"), "{text}");
+    let stats = service.stats().unwrap();
+    assert_eq!((stats.live_logs, stats.stored_bytes), (1, 950));
+    assert!(dir.path().join(STATS_FILE).exists());
+}
+
+#[test]
+fn vouchers_are_made_in_one_step() {
+    let (_dir, mut service) = service();
+    let rights = service.add_vouchers(3).unwrap();
+    assert_eq!(rights.len(), 3);
+    for right in rights {
+        let (_, outcome) = redeem_with(&mut service, &right);
+        assert!(matches!(outcome, Outcome::Ok(_)));
+        let (_, outcome) = redeem_with(&mut service, &right);
+        assert!(matches!(outcome, Outcome::Error(Code::Conflict)));
+    }
 }

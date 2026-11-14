@@ -146,7 +146,19 @@ budgets (settings in `README.md`, "access settings of the server"):
   for `invite_delay` (7 days); a voucher registration has no delay.
 - daily ceiling: `redeem` over `daily_registrations` (200) new
   registrations in a UTC day gets `quota`, and the right is not spent.
-- each refusal by a budget counts in `quota_refusals` of the day.
+- the delay refusal shares `quota` with the budget refusals: an
+  `issue` of invite tokens during the delay gets `quota` too.
+- each refusal by a budget counts in `quota_refusals` of the day. an
+  `exchange` counts in `exchanged`, not in `spent_chat` or
+  `spent_invite`.
+
+voucher code: `imd --voucher N` prints N codes, one on each line. a
+code is `imv1:` and the base64url form, with no padding, of: the
+version (1 byte, value 1), the endpoint length (2 bytes) and the UTF-8
+endpoint (1 to 1024 bytes), the server pin (32 bytes), the right (32
+bytes), and the first 4 bytes of the SHA-256 of all before. the
+client sends the right in `redeem`. this form is for stage A; a later
+stage can replace it with a new version.
 
 the server checks a token in this order, all in the transaction of the
 operation:

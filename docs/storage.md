@@ -147,8 +147,19 @@ each voucher or invitation right and whether it is used.
 `registrations` keeps the hash of the registration secret, its time,
 the count of chat tokens issued, and the invitation balance and refill
 time. `daily` keeps counters for each day, with no per-person data.
-the settings and their defaults are in the README, section "access
-settings of the server".
+`exchanged` of `daily` counts tokens that an exchange spent, apart
+from `spent_chat` and `spent_invite`. the settings and their defaults
+are in the README, section "access settings of the server".
+
+the running server writes `stats.json` in the profile folder, next
+to `vault.db`, at start and each minute: a temporary file with mode
+0600, then a rename. it is plain JSON, not encrypted, so it holds
+counts only and no per-person data. the fields are `written_at` (UTC
+seconds), `live_logs`, `stored_bytes` (record bytes), `total_limit`,
+and `daily`, a list of the last 30 days. a row has `day` (days from
+1970-01-01), `registrations`, `issued_chat`, `issued_invite`,
+`spent_chat`, `spent_invite`, `exchanged`, `refunds`, and
+`quota_refusals`. `imd --stats` prints it with no password.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest

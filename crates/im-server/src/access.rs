@@ -49,6 +49,35 @@ impl Default for AccessSettings {
     }
 }
 
+impl AccessSettings {
+    /// Checks that the settings can work together.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let counts = [
+            self.chat_budget,
+            self.invite_start,
+            self.invite_max,
+            self.daily_registrations,
+            self.batch_size,
+        ];
+        if counts.contains(&0)
+            || self.invite_refill == 0
+            || self.key_period == 0
+        {
+            return Err("Each count and period must be greater than 0");
+        }
+        if self.chat_budget < self.batch_size {
+            return Err(
+                "The chat budget must be at least the token batch",
+            );
+        }
+        if self.invite_start > self.invite_max {
+            return Err("The invitations at the start must not exceed \
+                        the most invitations");
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
     // Keys from before the kinds never issued a token: no operation
     // used them. Such a table goes, and new keys start.
@@ -97,9 +126,23 @@ pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
             spent_chat INTEGER NOT NULL DEFAULT 0,
             spent_invite INTEGER NOT NULL DEFAULT 0,
             refunds INTEGER NOT NULL DEFAULT 0,
-            quota_refusals INTEGER NOT NULL DEFAULT 0
+            quota_refusals INTEGER NOT NULL DEFAULT 0,
+            exchanged INTEGER NOT NULL DEFAULT 0
         );",
     )?;
+    // A table from before the exchange counter
+    let exchanged: i64 = conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('daily')
+         WHERE name = 'exchanged'",
+        [],
+        |row| row.get(0),
+    )?;
+    if exchanged == 0 {
+        conn.execute_batch(
+            "ALTER TABLE daily ADD COLUMN exchanged INTEGER
+             NOT NULL DEFAULT 0;",
+        )?;
+    }
     Ok(())
 }
 
@@ -333,6 +376,8 @@ pub(crate) enum Counter {
     SpentChat,
     SpentInvite,
     Refunds,
+    // Tokens that an exchange spent. Not counted as spent.
+    Exchanged,
     // Counted when a budget or the daily ceiling refuses.
     QuotaRefusals,
 }
@@ -346,6 +391,7 @@ impl Counter {
             Self::SpentChat => "spent_chat",
             Self::SpentInvite => "spent_invite",
             Self::Refunds => "refunds",
+            Self::Exchanged => "exchanged",
             Self::QuotaRefusals => "quota_refusals",
         }
     }
@@ -413,8 +459,23 @@ fn issued(kind: TokenKind) -> Counter {
 
 /// Verifies a token under its key and spends it. The caller runs this
 /// in the transaction of the operation, so a failed operation does
-/// not spend the token.
+/// not spend the token. The spend counts in statistics.
 pub(crate) fn pay(
+    conn: &Connection,
+    settings: &AccessSettings,
+    kind: TokenKind,
+    paid: &AccessToken,
+    now: u64,
+) -> Result<()> {
+    spend_token(conn, settings, kind, paid, now)?;
+    let counter = match kind {
+        TokenKind::Chat => Counter::SpentChat,
+        TokenKind::Invite => Counter::SpentInvite,
+    };
+    count(conn, now, counter, 1)
+}
+
+fn spend_token(
     conn: &Connection,
     settings: &AccessSettings,
     kind: TokenKind,
@@ -434,11 +495,7 @@ pub(crate) fn pay(
     if !spend(conn, &paid.key, &paid.token.spent_id())? {
         return reject(Code::Conflict);
     }
-    let counter = match kind {
-        TokenKind::Chat => Counter::SpentChat,
-        TokenKind::Invite => Counter::SpentInvite,
-    };
-    count(conn, now, counter, 1)
+    Ok(())
 }
 
 /// The keys that still verify, with a current key of each kind.
@@ -628,8 +685,9 @@ pub(crate) fn exchange(
         return reject(Code::Invalid);
     }
     for token in tokens {
-        pay(conn, settings, kind, token, now)?;
+        spend_token(conn, settings, kind, token, now)?;
     }
+    count(conn, now, Counter::Exchanged, tokens.len() as u32)?;
     let key = current_key(conn, settings, kind, now)?;
     let (evaluated, proof) = evaluate(&key, blinded)?;
     Ok(Reply::Issued { evaluated, proof, key: key.id() })
@@ -807,6 +865,28 @@ mod tests {
         let c = |now| counted(&conn, now, Counter::Registrations);
         assert_eq!(c(7).unwrap(), 3);
         assert_eq!(c(DAY + 1).unwrap(), 0);
+    }
+
+    #[test]
+    fn settings_are_checked() {
+        let bad = |change: fn(&mut AccessSettings)| {
+            let mut settings = AccessSettings::default();
+            change(&mut settings);
+            settings.validate().unwrap_err()
+        };
+        AccessSettings::default().validate().unwrap();
+        assert!(bad(|s| s.chat_budget = 49).contains("chat budget"));
+        assert!(bad(|s| s.invite_start = 21).contains("invitation"));
+        assert!(bad(|s| s.chat_budget = 0).contains("greater"));
+        assert!(bad(|s| s.invite_start = 0).contains("greater"));
+        assert!(bad(|s| s.invite_max = 0).contains("greater"));
+        assert!(bad(|s| s.daily_registrations = 0).contains("greater"));
+        assert!(bad(|s| s.batch_size = 0).contains("greater"));
+        assert!(bad(|s| s.invite_refill = 0).contains("greater"));
+        assert!(bad(|s| s.key_period = 0).contains("greater"));
+        let mut settings = AccessSettings::default();
+        settings.invite_delay = 0;
+        settings.validate().unwrap();
     }
 
     #[test]

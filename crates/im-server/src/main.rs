@@ -12,7 +12,12 @@ use im_core::server_code::ServerCode;
 use im_core::vault::{
     harden_process, random_bytes, record_put, Vault, WrongPassword,
 };
-use im_server::QueueService;
+use im_server::{
+    access::{AccessSettings, DAY},
+    stats,
+    voucher::VoucherCode,
+    QueueService,
+};
 use im_wire::{read_frame, write_frame, Fixed, Request, Token};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,18 +26,23 @@ use std::{
     fs::OpenOptions,
     io::{self, Write},
     net::{TcpListener, TcpStream},
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const MAX_CONNECTIONS: usize = 64;
 
 const POLL: Duration = Duration::from_millis(50);
+
+const STATS_EVERY: Duration = Duration::from_secs(60);
+
+const MAX_VOUCHERS: u32 = 10_000;
 
 /// Private messenger queue server
 #[derive(Parser, Debug)]
@@ -83,8 +93,84 @@ struct Cli {
     /// Print the TLS pin and exit
     #[arg(long)]
     print_pin: bool,
+    /// Make N voucher rights and print N codes, one on each line. Stop
+    /// the server first
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser =
+            clap::value_parser!(u32).range(1..=MAX_VOUCHERS as i64),
+        conflicts_with_all = [
+            "check", "print_pin", "setup", "show_enrollment",
+            "rotate_enrollment", "stats"
+        ]
+    )]
+    voucher: Option<u32>,
+    /// Print the statistics that the server wrote and exit; needs no
+    /// password
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "check", "print_pin", "setup", "show_enrollment",
+            "rotate_enrollment"
+        ]
+    )]
+    stats: bool,
+    #[command(flatten)]
+    access: AccessArgs,
     #[command(flatten)]
     common: CommonArgs,
+}
+
+/// The settings of access, the same for each person.
+#[derive(clap::Args, Debug)]
+struct AccessArgs {
+    /// Live chat budget of a registration
+    #[arg(long, default_value_t = 1000, value_name = "COUNT")]
+    chat_budget: u32,
+    /// Invitations at the start of a registration
+    #[arg(long, default_value_t = 3, value_name = "COUNT")]
+    invite_start: u32,
+    /// Days to refill one invitation
+    #[arg(long, default_value_t = 7, value_name = "DAYS")]
+    invite_refill_days: u64,
+    /// The most invitations a registration holds
+    #[arg(long, default_value_t = 20, value_name = "COUNT")]
+    invite_max: u32,
+    /// Days before the first invitation of an invited person; 0 means
+    /// no delay
+    #[arg(long, default_value_t = 7, value_name = "DAYS")]
+    invite_delay_days: u64,
+    /// New registrations for each day
+    #[arg(long, default_value_t = 200, value_name = "COUNT")]
+    daily_registrations: u32,
+    /// Tokens in one batch
+    #[arg(long, default_value_t = 50, value_name = "COUNT")]
+    token_batch: u32,
+    /// Days of one token key period; an old key is valid one more
+    /// period
+    #[arg(long, default_value_t = 30, value_name = "DAYS")]
+    token_period_days: u64,
+}
+
+impl AccessArgs {
+    fn settings(&self) -> Result<AccessSettings, &'static str> {
+        let days = |days: u64| {
+            days.checked_mul(DAY).ok_or("A number of days is too large")
+        };
+        let settings = AccessSettings {
+            chat_budget: self.chat_budget,
+            invite_start: self.invite_start,
+            invite_refill: days(self.invite_refill_days)?,
+            invite_max: self.invite_max,
+            invite_delay: days(self.invite_delay_days)?,
+            daily_registrations: self.daily_registrations,
+            batch_size: self.token_batch,
+            key_period: days(self.token_period_days)?,
+        };
+        settings.validate()?;
+        Ok(settings)
+    }
 }
 
 struct SetupRequired;
@@ -322,14 +408,26 @@ fn listen(
     service: QueueService,
     signals: &Signals,
     logs: &LogGuard,
+    data: &Path,
 ) -> Result<()> {
     let service = Arc::new(Mutex::new(service));
+    let mut next_stats = Instant::now();
     let active = Arc::new(AtomicUsize::new(0));
     let mut accepted = 0u64;
     let mut rejected = 0u64;
     listener.set_nonblocking(true)?;
     tracing::info!("listening");
     while !signals.stop.load(Ordering::SeqCst) {
+        if Instant::now() >= next_stats {
+            next_stats = Instant::now() + STATS_EVERY;
+            let published = service
+                .lock()
+                .ok()
+                .map(|mut service| service.publish_stats(data));
+            if !matches!(published, Some(Ok(()))) {
+                tracing::warn!("statistics could not be written");
+            }
+        }
         if signals.reopen.swap(false, Ordering::SeqCst) {
             match logs.reopen() {
                 Ok(()) => tracing::info!("log file opened again"),
@@ -414,6 +512,8 @@ fn serve(
     mut vault: Vault,
     tls: &mut TlsRecord,
     logs: &LogGuard,
+    settings: AccessSettings,
+    data: &Path,
 ) -> Result<Exit> {
     let pin = Fixed(Sha256::digest(&tls.certificate).into());
     let config = im_net::server_config(
@@ -426,7 +526,8 @@ fn serve(
             Err(text) => return Ok(fail(Exit::Usage, text)),
         };
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
-    let service = QueueService::new(vault, enrollment)?;
+    let mut service = QueueService::new(vault, enrollment)?;
+    service.set_access_settings(settings);
     let Ok(listener) = TcpListener::bind(&cli.listen) else {
         return Ok(fail(
             Exit::Unavailable,
@@ -440,8 +541,50 @@ fn serve(
     println!("Listening: {}", listener.local_addr()?);
     io::stdout().flush()?;
     let signals = Signals::register()?;
-    listen(listener, config, service, &signals, logs)?;
+    listen(listener, config, service, &signals, logs, data)?;
     Ok(Exit::Ok)
+}
+
+/// Makes the rights and prints one code on each line.
+fn vouchers(cli: &Cli, vault: Vault, tls: &TlsRecord, count: u32) -> Exit {
+    let endpoint =
+        match code_endpoint(&cli.listen, cli.public_endpoint.as_deref()) {
+            Ok(endpoint) => endpoint,
+            Err(text) => return fail(Exit::Usage, text),
+        };
+    let pin: Token = Fixed(Sha256::digest(&tls.certificate).into());
+    let made = QueueService::new(vault, None)
+        .and_then(|mut service| service.add_vouchers(count));
+    let Ok(rights) = made else {
+        return fail(Exit::Internal, "The vouchers could not be made");
+    };
+    for right in rights {
+        let code = VoucherCode {
+            endpoint: endpoint.clone(),
+            pin: pin.clone(),
+            right,
+        };
+        println!("{}", code.encode());
+    }
+    Exit::Ok
+}
+
+/// Prints the file that the running server wrote.
+fn show_stats(profile: &Path) -> Exit {
+    match stats::read(profile) {
+        Ok(stats) => {
+            print!("{}", stats::render(&stats));
+            Exit::Ok
+        }
+        Err(stats::ReadError::Missing) => fail(
+            Exit::Config,
+            "No statistics yet; the running server writes them each \
+             minute",
+        ),
+        Err(stats::ReadError::Damaged) => {
+            fail(Exit::Config, "The statistics file cannot be read")
+        }
+    }
 }
 
 fn run() -> Exit {
@@ -450,6 +593,10 @@ fn run() -> Exit {
     if print_meta(&cli.common, command(&env)) {
         return Exit::Ok;
     }
+    let settings = match cli.access.settings() {
+        Ok(settings) => settings,
+        Err(text) => return fail(Exit::Usage, text),
+    };
     let profile = match server_profile(cli.profile.as_deref(), &env) {
         Ok(profile) => profile,
         Err(ProfileError::MissingHome) => {
@@ -462,6 +609,9 @@ fn run() -> Exit {
             return fail(Exit::Usage, "Invalid profile name");
         }
     };
+    if cli.stats {
+        return show_stats(&profile);
+    }
     let logs = match init_logs(&cli.common, brand::SERVER_LOG_ENV, true) {
         Ok(logs) => logs,
         Err(exit) => return fail(exit, "The log file could not open"),
@@ -516,6 +666,9 @@ fn run() -> Exit {
         }
         Err(_) => return fail(Exit::Internal, "Server failed"),
     };
+    if let Some(count) = cli.voucher {
+        return vouchers(&cli, vault, &tls, count);
+    }
     if cli.show_enrollment {
         let endpoint = match code_endpoint(
             &cli.listen,
@@ -550,7 +703,7 @@ fn run() -> Exit {
         println!("{}", pin.encode());
         return Exit::Ok;
     }
-    match serve(&cli, vault, &mut tls, &logs) {
+    match serve(&cli, vault, &mut tls, &logs, settings, &profile) {
         Ok(exit) => exit,
         Err(_) => fail(Exit::Internal, "Server failed"),
     }

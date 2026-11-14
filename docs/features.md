@@ -120,6 +120,19 @@ commit as a feature change. the state is of 2026-11-09.
 - `im-server/src/lib.rs`: logs with read, write, and manage tokens,
   join boxes, records, deletion, enrollment. `main.rs` prints the
   server code `ims1:`.
+- access settings and flags of `imd` (`--chat-budget`, `--invite-*`,
+  `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
+  (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
+  `tests/server_process.rs` (`access_flags_are_checked_at_start`).
+- vouchers, `imd --voucher N`, code `imv1:`: `im-server/src/voucher.rs`,
+  `QueueService::add_vouchers`, `main.rs` (`vouchers`). test:
+  `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`).
+- statistics, `stats.json` each minute, `imd --stats`, warnings of the
+  ceiling and the storage: `im-server/src/stats.rs`,
+  `QueueService::{stats, publish_stats}`. tests: `tests/access.rs`
+  (`a_full_ceiling_logs_a_warning`), `tests/server_process.rs`
+  (`stats_file_has_mode_0600_and_no_person_data`,
+  `stats_command_needs_no_password`).
 
 ## proofs
 

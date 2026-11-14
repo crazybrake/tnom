@@ -43,6 +43,97 @@ fn invalid_arguments_never_echo_supplied_secret_text() {
     assert!(!stderr.contains("private-argument-marker"));
 }
 
+#[test]
+fn access_flags_are_checked_at_start() {
+    let cases: [(&[&str], &str); 6] = [
+        (&["--chat-budget", "10"], "chat budget"),
+        (&["--invite-start", "30"], "invitations at the start"),
+        (&["--token-batch", "0"], "greater than 0"),
+        (&["--invite-refill-days", "0"], "greater than 0"),
+        (&["--token-period-days", "0"], "greater than 0"),
+        (&["--daily-registrations", "0"], "greater than 0"),
+    ];
+    for (flags, text) in cases {
+        let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+            .args(flags)
+            .arg("--check")
+            .env("HOME", "/nonexistent")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(64), "{flags:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(text), "{flags:?}: {stderr}");
+    }
+}
+
+#[test]
+fn help_shows_the_access_flags_with_their_defaults() {
+    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    for flag in [
+        "--chat-budget",
+        "--invite-start",
+        "--invite-refill-days",
+        "--invite-max",
+        "--invite-delay-days",
+        "--daily-registrations",
+        "--token-batch",
+        "--token-period-days",
+        "--voucher",
+        "--stats",
+    ] {
+        assert!(text.contains(flag), "{flag}");
+    }
+    assert!(text.contains("[default: 1000]"), "{text}");
+}
+
+#[test]
+fn stats_command_needs_no_password() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("server");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_imd"))
+            .env_clear()
+            .env("HOME", root.path())
+            .arg("-p")
+            .arg(&profile)
+            .arg("--stats")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    // no file yet: a clear message
+    let output = run();
+    assert_eq!(output.status.code(), Some(78));
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("No statistics yet"), "{text}");
+    assert!(!text.contains("Password"), "{text}");
+    let mut stats = im_server::stats::Stats::default();
+    stats.live_logs = 7;
+    stats.stored_bytes = 3 << 20;
+    stats.total_limit = 8 << 30;
+    stats.daily.push(im_server::stats::DayRow {
+        day: 20_000,
+        registrations: 12,
+        exchanged: 5,
+        ..Default::default()
+    });
+    std::fs::create_dir_all(&profile).unwrap();
+    im_server::stats::write(&profile, &stats).unwrap();
+    let output = run();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("2024-10-04"), "{text}");
+    assert!(text.contains("registrations"), "{text}");
+    assert!(text.contains("exchanged"), "{text}");
+    assert!(text.contains("live logs: 7"), "{text}");
+    assert!(text.contains("3.0 MiB of 8192 MiB"), "{text}");
+}
+
 mod operator {
     use std::ffi::CString;
     use std::io::Write;
@@ -276,6 +367,109 @@ mod operator {
         assert_eq!(output.status.code(), Some(0));
         let text = String::from_utf8(output.stdout).unwrap();
         assert_eq!(text.trim(), pin);
+    }
+
+    #[test]
+    fn voucher_prints_codes_that_redeem_once() {
+        use im_server::voucher::VoucherCode;
+        use im_wire::{Code, Operation, Outcome, Request};
+        let (root, profile, pin) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile);
+        command.args(["--voucher", "2", "--public-endpoint", "gw.test:1"]);
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stdout).unwrap();
+        let codes: Vec<VoucherCode> = text
+            .lines()
+            .map(|line| {
+                assert!(line.starts_with("imv1:"), "{line}");
+                VoucherCode::decode(line).unwrap()
+            })
+            .collect();
+        assert_eq!(codes.len(), 2);
+        assert_ne!(codes[0].right, codes[1].right);
+        for code in &codes {
+            assert_eq!(code.endpoint, "gw.test:1");
+            assert_eq!(code.pin.encode(), pin);
+        }
+        let vault =
+            im_core::vault::Vault::open(&profile, PASSWORD.as_bytes())
+                .unwrap();
+        let mut service =
+            im_server::QueueService::new(vault, None).unwrap();
+        let mut redeem = |right: &im_wire::Token| {
+            let (blinded, _) = im_token::blind(&mut rand::rngs::OsRng)
+                .map(|pair| (vec![pair.0], pair.1))
+                .unwrap();
+            service
+                .handle(Request {
+                    version: im_wire::PROTOCOL_VERSION,
+                    request_id: 1,
+                    operation: Operation::Redeem {
+                        right: right.clone(),
+                        secret: im_wire::Fixed(rand::random()),
+                        blinded,
+                    },
+                })
+                .outcome
+        };
+        assert!(matches!(redeem(&codes[0].right), Outcome::Ok(_)));
+        assert!(matches!(
+            redeem(&codes[0].right),
+            Outcome::Error(Code::Conflict)
+        ));
+        assert!(matches!(redeem(&codes[1].right), Outcome::Ok(_)));
+    }
+
+    #[test]
+    fn voucher_needs_a_profile_and_the_right_password() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).args(["--voucher", "1"]);
+        let mut child = command.spawn().unwrap();
+        let wrong = b"another synthetic password\n";
+        child.stdin.take().unwrap().write_all(wrong).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(77));
+        assert!(output.stdout.is_empty());
+    }
+
+    #[test]
+    fn stats_file_has_mode_0600_and_no_person_data() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, profile, _) = prepared();
+        let log = root.path().join("log");
+        let server = running(&log, root.path(), &profile);
+        let file = profile.join("stats.json");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        signal(&server, libc::SIGTERM);
+        server.wait_with_output().unwrap();
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&text).unwrap();
+        let mut keys: Vec<_> = value.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "daily",
+                "live_logs",
+                "stored_bytes",
+                "total_limit",
+                "written_at"
+            ]
+        );
+        // each value is a number or a list of rows of numbers
+        for row in value["daily"].as_array().unwrap() {
+            assert!(row.as_object().unwrap().values().all(|v| v.is_u64()));
+        }
+        assert!(!file.with_extension("json.tmp").exists());
     }
 
     #[test]

@@ -4009,6 +4009,7 @@ name = "im-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "im-cli",
  "im-core",
@@ -4028,6 +4029,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 

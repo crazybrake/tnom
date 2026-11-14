@@ -204,6 +204,12 @@ authenticity in that case.
   offline so commits cannot proceed.
 - control: durable retry and deduplication, timeouts, quotas, visible
   failures, and explicit creator-offline behavior.
+- control: a profile with several gateways skips a gateway that is down (a
+  network error or `Unavailable`) for the rest of a sync pass, so one dead
+  or hostile gateway does not stop the chats on the others. the snapshot
+  shows the problem of each gateway.
+- control: the enrollment secret of a gateway goes only to that gateway; a
+  code of another gateway never gets it.
 - limit: an untrusted service can refuse delivery. the client cannot
   promise eventual delivery against permanent censorship or expired
   retention.

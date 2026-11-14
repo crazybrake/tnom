@@ -1,6 +1,8 @@
 //! The gateways of a profile: the servers where its logs live.
 
-use super::{state::State, ConnectionInfo, DeviceProblem};
+use super::{
+    state::State, ClientProblem, ConnectionInfo, DeviceProblem, Problem,
+};
 use anyhow::{anyhow, Result};
 use im_wire::{AccessToken, KeyId, PublicKey, Token, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -94,14 +96,6 @@ impl Gateway {
             halted: None,
         }
     }
-
-    /// The enrollment secret, or a typed error for a device that
-    /// has no link yet.
-    pub fn enrollment(&self) -> Result<&Token> {
-        self.enrollment
-            .as_ref()
-            .ok_or_else(|| DeviceProblem::NotLinked.into())
-    }
 }
 
 /// The host part of an endpoint `host:port`.
@@ -124,6 +118,21 @@ impl State {
             .ok_or_else(|| anyhow!("gateway missing"))
     }
 
+    /// The secret that pays for a new log or join box on a gateway.
+    /// A first gateway with no secret and no registration is a device
+    /// that waits for a link; another one gives no access.
+    pub fn enrollment(&self, id: GatewayId) -> Result<&Token> {
+        let gateway = self.gateway(id)?;
+        if let Some(enrollment) = &gateway.enrollment {
+            return Ok(enrollment);
+        }
+        if gateway.registration.is_none() && self.first_gateway()?.id == id
+        {
+            return Err(DeviceProblem::NotLinked.into());
+        }
+        Err(ClientProblem(Problem::NoAccess).into())
+    }
+
     /// The gateway with the lowest ID: it holds the self group.
     pub fn first_gateway(&self) -> Result<&Gateway> {
         self.gateways
@@ -132,8 +141,6 @@ impl State {
             .ok_or_else(|| anyhow!("gateway missing"))
     }
 
-    // Tasks 3 to 8 of stage B use it.
-    #[allow(dead_code)]
     pub fn gateway_by_pin(&self, pin: &Token) -> Option<GatewayId> {
         self.gateways
             .iter()
@@ -142,8 +149,6 @@ impl State {
     }
 
     /// Adds a gateway, or gives the ID of the known one with this pin.
-    // Tasks 3 to 8 of stage B use it.
-    #[allow(dead_code)]
     pub fn add_gateway(
         &mut self,
         connection: ConnectionInfo,
@@ -218,6 +223,7 @@ mod tests {
         let chat = super::super::state::Chat::new(
             own,
             super::super::state::Stage::Ready,
+            0,
         )
         .unwrap();
         let mut value = serde_json::to_value(&chat).unwrap();

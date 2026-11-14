@@ -3,7 +3,7 @@
 //! same group goes on with the same member key, reply log, and request.
 
 use super::state::*;
-use super::{create_log, ChatId, Client, JoinProblem};
+use super::{create_log, ChatId, Client, GatewayId, JoinProblem};
 use crate::chat_crypto;
 use crate::group::contact::{seal_request, ContactCode, JoinRequest};
 use crate::group::{new_identity, GroupKind};
@@ -53,10 +53,12 @@ pub(super) fn close_attempt(chat: &mut Chat) {
 }
 
 impl Client {
-    /// Saves a new attempt with its member key, then goes on with it.
+    /// Saves a new attempt on the gateway of its code with its member
+    /// key, then goes on with it.
     pub(super) fn start_group_join(
         &mut self,
         code: &ContactCode,
+        gateway: GatewayId,
     ) -> Result<ChatId> {
         let admission = code.admission.clone().ok_or_else(invalid)?;
         let id = self.vault.transaction(|conn| {
@@ -72,6 +74,7 @@ impl Client {
             let mut chat = Chat::new(
                 own,
                 Stage::PreparingGroupJoin { expires_at: code.expires_at },
+                gateway,
             )?;
             chat.kind = GroupKind::Group;
             chat.label = code.title.clone();
@@ -112,7 +115,7 @@ impl Client {
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
             let (reply, _) = create_log(
                 self.mailboxes.get(&state, chat.gateway)?,
-                state.first_gateway()?.enrollment()?,
+                state.enrollment(chat.gateway)?,
             )?;
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
@@ -254,6 +257,7 @@ mod tests {
         let mut chat = Chat::new(
             MemberId(Fixed([4; 32])),
             Stage::PreparingGroupJoin { expires_at: 1 },
+            0,
         )?;
         chat.pending_join = Some(PendingJoin {
             group_id: Fixed([5; 32]),

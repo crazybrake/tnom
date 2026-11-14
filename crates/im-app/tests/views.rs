@@ -32,6 +32,7 @@ fn chat(id: &str, label: &str) -> ChatView {
         admin_rights: Rights(0),
         history_differs: false,
         own_name: None,
+        gateway: String::new(),
     }
 }
 
@@ -65,6 +66,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         chats,
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),
+        gateways: Vec::new(),
         last_chat: None,
         devices: Vec::new(),
         link: None,

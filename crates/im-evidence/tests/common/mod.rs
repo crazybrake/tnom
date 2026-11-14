@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, Result};
 use im_core::{
-    client::{Client, ConnectionInfo},
+    client::{Client, ConnectionInfo, Connector},
     mailbox::{Mailbox, ServiceError},
     vault::{random_bytes, Vault},
 };
@@ -53,6 +53,8 @@ pub enum Fault {
     PostUnavailable,
     /// The server stores each join post, and the client sees an error.
     LosePostReply,
+    /// Each request gets `unavailable`.
+    Down,
 }
 
 #[derive(Clone)]
@@ -64,6 +66,78 @@ pub struct Shared {
     pub refused: Arc<Mutex<usize>>,
     /// Token rotations that the service accepted.
     pub rotations: Arc<Mutex<usize>>,
+    /// The requests that reached this service, faults included.
+    pub requests: Arc<Mutex<usize>>,
+}
+
+impl Shared {
+    fn new(service: QueueService) -> Self {
+        Self {
+            service: Arc::new(Mutex::new(service)),
+            fault: Arc::new(Mutex::new(Fault::None)),
+            appends: Arc::new(Mutex::new(Vec::new())),
+            refused: Arc::new(Mutex::new(0)),
+            rotations: Arc::new(Mutex::new(0)),
+            requests: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    pub fn fault(&self, fault: Fault) {
+        *self.fault.lock().unwrap() = fault;
+    }
+
+    pub fn requests(&self) -> usize {
+        *self.requests.lock().unwrap()
+    }
+}
+
+/// One more in-process service, with its own pin and secret.
+pub struct Service {
+    pub shared: Shared,
+    pub enrollment: Token,
+    pub connection: ConnectionInfo,
+}
+
+impl Service {
+    /// Adds this service as gateway `id` to a state, with its
+    /// enrollment secret if `paid`.
+    pub fn add_to(
+        &self,
+        state: &mut serde_json::Value,
+        id: u32,
+        paid: bool,
+    ) {
+        let entry = serde_json::json!({
+            "id": id,
+            "connection": {
+                "endpoint": self.connection.endpoint,
+                "pin": serde_json::to_value(&self.connection.pin).unwrap(),
+            },
+            "name": self.name(),
+        });
+        state["gateways"].as_array_mut().unwrap().push(entry);
+        if paid {
+            self.pay(state, id);
+        }
+    }
+
+    /// Puts the enrollment secret of this service in gateway `id`.
+    pub fn pay(&self, state: &mut serde_json::Value, id: u32) {
+        let gateway = state["gateways"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|gateway| gateway["id"] == id)
+            .unwrap();
+        gateway["enrollment"] =
+            serde_json::to_value(&self.enrollment).unwrap();
+    }
+
+    /// The shown name of the gateway.
+    pub fn name(&self) -> String {
+        let (host, _) = self.connection.endpoint.rsplit_once(':').unwrap();
+        host.to_owned()
+    }
 }
 
 pub struct Direct(pub Shared);
@@ -97,7 +171,11 @@ impl Direct {
 
 impl Mailbox for Direct {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
+        *self.0.requests.lock().unwrap() += 1;
         let fault = *self.0.fault.lock().unwrap();
+        if fault == Fault::Down {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
         if let Operation::Append { .. } = &operation {
             if fault == Fault::Unavailable {
                 return Err(
@@ -211,31 +289,82 @@ pub struct Fixture {
     pub root: TempDir,
     pub shared: Shared,
     pub enrollment: Token,
+    /// The services after the first one, by pin.
+    others: Arc<Mutex<Vec<(Token, Shared)>>>,
+}
+
+fn new_service(path: &std::path::Path) -> Result<(Shared, Token)> {
+    let enrollment = Fixed(random_bytes()?);
+    let vault = Vault::create(path, PASSWORD)?;
+    let mut service = QueueService::new(vault, Some(enrollment.clone()))?;
+    service.set_clock(clock);
+    Ok((Shared::new(service), enrollment))
 }
 
 impl Fixture {
     pub fn new() -> Result<Self> {
         let root = tempdir()?;
-        let enrollment = Fixed(random_bytes()?);
-        let vault = Vault::create(&root.path().join("s"), PASSWORD)?;
-        let mut service =
-            QueueService::new(vault, Some(enrollment.clone()))?;
-        service.set_clock(clock);
-        Ok(Self {
-            root,
-            shared: Shared {
-                service: Arc::new(Mutex::new(service)),
-                fault: Arc::new(Mutex::new(Fault::None)),
-                appends: Arc::new(Mutex::new(Vec::new())),
-                refused: Arc::new(Mutex::new(0)),
-                rotations: Arc::new(Mutex::new(0)),
-            },
-            enrollment,
-        })
+        let (shared, enrollment) = new_service(&root.path().join("s"))?;
+        Ok(Self { root, shared, enrollment, others: Arc::default() })
     }
 
     pub fn fault(&self, fault: Fault) {
-        *self.shared.fault.lock().unwrap() = fault;
+        self.shared.fault(fault);
+    }
+
+    /// Makes one more service with its own pin. The connector of
+    /// each client of this fixture finds it by its pin.
+    pub fn second(&self) -> Result<Service> {
+        let mut others = self.others.lock().unwrap();
+        let number = others.len() + 2;
+        let path = self.root.path().join(format!("s{number}"));
+        let (shared, enrollment) = new_service(&path)?;
+        let pin: Token = Fixed([9 + number as u8; 32]);
+        others.push((pin.clone(), shared.clone()));
+        Ok(Service {
+            shared,
+            enrollment,
+            connection: ConnectionInfo {
+                endpoint: format!("127.0.0.{number}:1"),
+                pin,
+            },
+        })
+    }
+
+    /// A connector that maps each pin to its service.
+    pub fn connector(&self) -> Box<dyn Connector> {
+        let first = self.shared.clone();
+        let pin = self.connection().pin;
+        let others = self.others.clone();
+        Box::new(move |connection: &ConnectionInfo| {
+            let shared = if connection.pin == pin {
+                first.clone()
+            } else {
+                others
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(known, _)| *known == connection.pin)
+                    .map(|(_, shared)| shared.clone())
+                    .ok_or_else(|| anyhow!("connection refused"))?
+            };
+            Ok(Box::new(Direct(shared)) as Box<dyn Mailbox>)
+        })
+    }
+
+    /// A new client whose first gateway is `service`.
+    pub fn client_on(
+        &self,
+        name: &str,
+        service: &Service,
+    ) -> Result<Client> {
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize(
+            vault,
+            self.connector(),
+            service.connection.clone(),
+            service.enrollment.clone(),
+        )
     }
 
     /// Gives the service a new enrollment secret, as `imd --setup` does.
@@ -271,7 +400,7 @@ impl Fixture {
         let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
         Client::initialize(
             vault,
-            im_core::client::single(self.mailbox()),
+            self.connector(),
             self.connection(),
             self.enrollment.clone(),
         )
@@ -297,7 +426,7 @@ impl Fixture {
     pub fn reopen(&self, name: &str) -> Result<Client> {
         Client::open(
             Vault::open(&self.root.path().join(name), PASSWORD)?,
-            im_core::client::single(self.mailbox()),
+            self.connector(),
         )
     }
 

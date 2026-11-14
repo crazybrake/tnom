@@ -1,9 +1,13 @@
 //! One mailbox for each gateway of a profile, opened at first use.
 
-use super::{gateway::GatewayId, state::State, ConnectionInfo};
-use crate::mailbox::Mailbox;
+use super::{gateway::GatewayId, state::State, ConnectionInfo, Problem};
+use crate::mailbox::{Mailbox, ServiceError};
 use anyhow::{anyhow, Result};
-use std::{collections::BTreeMap, time::Instant};
+use im_wire::{Code, Operation, Reply};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 /// Opens a mailbox for the server of a gateway.
 pub trait Connector: Send {
@@ -34,36 +38,118 @@ pub fn single(mailbox: Box<dyn Mailbox>) -> Box<dyn Connector> {
     })
 }
 
+/// A network error or `Unavailable` shows that a gateway is down.
+pub(super) fn is_down(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<ServiceError>() {
+        Some(ServiceError(code)) => *code == Code::Unavailable,
+        None => true,
+    }
+}
+
+/// A mailbox that keeps the last sign that its gateway is down.
+struct Watched {
+    mailbox: Box<dyn Mailbox>,
+    down: bool,
+}
+
+impl Mailbox for Watched {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let reply = self.mailbox.request(operation);
+        if reply.as_ref().is_err_and(is_down) {
+            self.down = true;
+        }
+        reply
+    }
+
+    fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.mailbox.set_deadline(deadline);
+    }
+}
+
 /// The open mailboxes of a client, by gateway.
 pub(super) struct Mailboxes {
     connector: Box<dyn Connector>,
-    open: BTreeMap<GatewayId, Box<dyn Mailbox>>,
+    open: BTreeMap<GatewayId, Watched>,
     deadline: Option<Instant>,
+    /// The gateways whose connect failed.
+    refused: BTreeSet<GatewayId>,
+    /// In a pass, a gateway that is down gets no more requests.
+    pass: bool,
 }
 
 impl Mailboxes {
     pub fn new(connector: Box<dyn Connector>) -> Self {
-        Self { connector, open: BTreeMap::new(), deadline: None }
+        Self {
+            connector,
+            open: BTreeMap::new(),
+            deadline: None,
+            refused: BTreeSet::new(),
+            pass: false,
+        }
     }
 
-    /// The mailbox of a gateway. The first use connects to it.
+    /// The mailbox of a gateway. The first use connects to it. In a
+    /// pass, a gateway that is down gives an error and no request.
     pub fn get(
         &mut self,
         state: &State,
         id: GatewayId,
     ) -> Result<&mut dyn Mailbox> {
+        if self.pass && self.down(id) {
+            return Err(anyhow!("gateway unavailable"));
+        }
         if !self.open.contains_key(&id) {
             let connection = &state.gateway(id)?.connection;
-            let mut mailbox = self.connector.connect(connection)?;
+            let mut mailbox = match self.connector.connect(connection) {
+                Ok(mailbox) => mailbox,
+                Err(error) => {
+                    self.refused.insert(id);
+                    return Err(error);
+                }
+            };
             if self.deadline.is_some() {
                 mailbox.set_deadline(self.deadline);
             }
-            self.open.insert(id, mailbox);
+            self.open.insert(id, Watched { mailbox, down: false });
         }
         self.open
             .get_mut(&id)
-            .map(|mailbox| mailbox.as_mut() as &mut dyn Mailbox)
+            .map(|mailbox| mailbox as &mut dyn Mailbox)
             .ok_or_else(|| anyhow!("gateway unavailable"))
+    }
+
+    /// A connect or a request to this gateway failed with a network
+    /// error or `Unavailable` since the start of the pass.
+    pub fn down(&self, id: GatewayId) -> bool {
+        self.refused.contains(&id)
+            || self.open.get(&id).is_some_and(|mailbox| mailbox.down)
+    }
+
+    /// Starts a pass with each gateway up.
+    pub fn start_pass(&mut self) {
+        self.clear();
+        self.pass = true;
+    }
+
+    /// Ends a pass. Gives the problem of each gateway that was down.
+    pub fn end_pass(&mut self) -> BTreeMap<GatewayId, Problem> {
+        let ids = self.refused.iter().chain(
+            self.open
+                .iter()
+                .filter(|(_, mailbox)| mailbox.down)
+                .map(|(id, _)| id),
+        );
+        let down = ids.map(|id| (*id, Problem::Unavailable)).collect();
+        self.clear();
+        self.pass = false;
+        down
+    }
+
+    fn clear(&mut self) {
+        self.refused.clear();
+        for mailbox in self.open.values_mut() {
+            mailbox.down = false;
+        }
     }
 
     /// Sets the deadline on each open mailbox and on each later one.

@@ -213,7 +213,7 @@ impl Client {
         let gateway = state.first_gateway()?.id;
         let (log, manage) = create_log(
             self.mailboxes.get(&state, gateway)?,
-            state.first_gateway()?.enrollment()?,
+            state.enrollment(gateway)?,
         )?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -230,7 +230,7 @@ impl Client {
                 credential,
                 &group_state,
             )?;
-            let mut chat = Chat::new(own.clone(), Stage::Ready)?;
+            let mut chat = Chat::new(own.clone(), Stage::Ready, gateway)?;
             chat.kind = GroupKind::Group;
             chat.group = Some(gid);
             chat.creator = Some(own);
@@ -287,9 +287,7 @@ impl Client {
             .mailboxes
             .get(&state, gateway)?
             .request(Operation::CreateJoinBox {
-                enrollment: Some(
-                    state.first_gateway()?.enrollment()?.clone(),
-                ),
+                enrollment: Some(state.enrollment(gateway)?.clone()),
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -300,9 +298,10 @@ impl Client {
         let invite = token()?;
         let secret = invite_secret(&invite);
         let expires_at = now()? + life.min(MAX_LINK_LIFE);
+        let connection = &state.gateway(gateway)?.connection;
         let code = ContactCode {
-            endpoint: state.first_gateway()?.connection.endpoint.clone(),
-            pin: state.first_gateway()?.connection.pin.clone(),
+            endpoint: connection.endpoint.clone(),
+            pin: connection.pin.clone(),
             join_box: join_box.clone(),
             write,
             secret: Zeroizing::new(secret.0),
@@ -1775,7 +1774,7 @@ mod tests {
             })
             .unwrap();
         let mut chat =
-            Chat::new(own, super::super::state::Stage::Ready).unwrap();
+            Chat::new(own, super::super::state::Stage::Ready, 0).unwrap();
         chat.leaf = Some(leaf);
         chat.writable = false;
         chat.log = Some(LogRef {
@@ -1835,7 +1834,7 @@ mod tests {
                     dev_credential,
                     member_extensions(None, Some(&link))?,
                 )?;
-                let mut chat = Chat::new(own, Stage::Ready)?;
+                let mut chat = Chat::new(own, Stage::Ready, 0)?;
                 chat.group = Some(gid.clone());
                 chat.group_state = Some(group.clone());
                 let plan = Plan {

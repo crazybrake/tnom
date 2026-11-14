@@ -603,6 +603,7 @@ mod tests {
             chats: Vec::new(),
             own_label: String::new(),
             server: String::new(),
+            gateways: Vec::new(),
             last_chat: None,
             devices,
             link: None,

@@ -656,6 +656,8 @@ fn welcomed(
             join_group_chat(conn, state, arrival, gid, payload)?
         }
     };
+    // An offer names no gateway yet: the chat is on the first one.
+    chat.gateway = state.first_gateway()?.id;
     if maker.is_some() {
         known_caps(&mut chat);
     }
@@ -712,7 +714,7 @@ fn join_direct(
         chat_crypto::forget(conn, &joined)?;
         return Err(invalid());
     }
-    let mut chat = Chat::new(offer.root, Stage::Ready)?;
+    let mut chat = Chat::new(offer.root, Stage::Ready, 0)?;
     chat.group = Some(joined);
     chat.maker = arrival.maker;
     chat.leaf = Some(arrival.leaf);
@@ -744,7 +746,7 @@ fn join_group_chat(
         .filter_map(|chat| chat.group.clone())
         .collect();
     let expected: Token = Fixed(gid.try_into()?);
-    let mut chat = Chat::new(offer.root.clone(), Stage::Ready)?;
+    let mut chat = Chat::new(offer.root.clone(), Stage::Ready, 0)?;
     chat.maker = arrival.maker.clone();
     chat.leaf = Some(arrival.leaf.clone());
     let joined = super::group::join_from_welcome(
@@ -1520,7 +1522,7 @@ mod tests {
     fn a_root_of_a_chat_that_the_primary_has_is_skipped() -> Result<()> {
         let (_dir, mut vault) = vault();
         let (mut state, offer, secret) = root_case(&mut vault, false)?;
-        let mut chat = Chat::new(id(9), Stage::Ready)?;
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
         chat.group = Some(offer.gid.data().to_vec());
         state.chats.push(chat);
         vault.transaction(|conn| {

@@ -835,7 +835,11 @@ impl Chat {
         }
     }
 
-    pub fn new(own: MemberId, stage: Stage) -> Result<Self> {
+    pub fn new(
+        own: MemberId,
+        stage: Stage,
+        gateway: GatewayId,
+    ) -> Result<Self> {
         Ok(Self {
             id: hex::encode(random_bytes::<16>()?),
             group: None,
@@ -856,7 +860,7 @@ impl Chat {
             read_count: Some(0),
             problem: None,
             kind: GroupKind::Direct,
-            gateway: 0,
+            gateway,
             paid: false,
             writable: true,
             group_state: None,
@@ -1019,7 +1023,7 @@ mod tests {
     use super::*;
 
     fn bare_chat() -> Chat {
-        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap()
+        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap()
     }
 
     #[test]

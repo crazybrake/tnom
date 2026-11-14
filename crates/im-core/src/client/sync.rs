@@ -1,4 +1,5 @@
 use super::state::*;
+use super::{gateway::GatewayId, gateways::is_down};
 use super::{Client, Delivery, Problem};
 use crate::{
     chat_crypto::{self, KeyChange},
@@ -26,21 +27,26 @@ pub(super) fn valid_package(bytes: &[u8]) -> Result<KeyPackage> {
 
 impl Client {
     /// Sends the waiting records in order. A network failure stops the
-    /// flush and leaves the rest for the next call.
+    /// flush on that gateway and leaves its records for the next call;
+    /// the first such error is the result.
     pub(super) fn flush(&mut self) -> Result<()> {
         // Group chats that wait for new tokens in this flush.
         let mut blocked: Vec<String> = Vec::new();
+        let mut down: Vec<GatewayId> = Vec::new();
+        let mut first: Option<anyhow::Error> = None;
         loop {
             let state = self.state()?;
             // A chat with a changed peer key sends nothing.
             let position = state.outbox.iter().position(|item| {
                 !blocked.contains(&item.chat)
                     && state.chat_index(&item.chat).is_ok_and(|index| {
-                        state.chats[index].candidate.is_none()
+                        let chat = &state.chats[index];
+                        chat.candidate.is_none()
+                            && !down.contains(&chat.gateway)
                     })
             });
             let Some(position) = position else {
-                return Ok(());
+                return first.map_or(Ok(()), Err);
             };
             let mut next = state.outbox[position].clone();
             let index = state.chat_index(&next.chat)?;
@@ -68,8 +74,17 @@ impl Client {
                     state.chats[index].log.clone().ok_or_else(invalid)?
                 }
             };
+            let gateway = state.chats[index].gateway;
             if let Purpose::Erase { seq, token } = &next.purpose {
-                self.erase(&state, position, &log.log, *seq, token)?;
+                let erased =
+                    self.erase(&state, position, &log.log, *seq, token);
+                match erased {
+                    Err(error) if is_down(&error) => {
+                        down.push(gateway);
+                        first.get_or_insert(error);
+                    }
+                    erased => erased?,
+                }
                 continue;
             }
             if !next.attempted {
@@ -79,15 +94,15 @@ impl Client {
                     state.save(conn)
                 })?;
             }
-            let gateway = state.chats[index].gateway;
-            let result = self.mailboxes.get(&state, gateway)?.request(
-                Operation::Append {
-                    log: log.log,
-                    write: log.write,
-                    record: next.payload.clone(),
-                    record_hash: next.record_hash.clone(),
-                },
-            );
+            let result =
+                self.mailboxes.get(&state, gateway).and_then(|mailbox| {
+                    mailbox.request(Operation::Append {
+                        log: log.log,
+                        write: log.write,
+                        record: next.payload.clone(),
+                        record_hash: next.record_hash.clone(),
+                    })
+                });
             let seq = match result {
                 Ok(Reply::Appended { seq }) => Some(seq),
                 Ok(_) => {
@@ -97,7 +112,10 @@ impl Client {
                     let Some(problem) = Problem::from_error(&error)
                         .filter(|_| error.is::<ServiceError>())
                     else {
-                        return Err(error);
+                        // A network error: the other gateways go on.
+                        down.push(gateway);
+                        first.get_or_insert(error);
+                        continue;
                     };
                     // In a group, new tokens can come in an access record
                     // after a rotation, so a refusal waits for them.
@@ -127,6 +145,11 @@ impl Client {
                     })?;
                     if waits {
                         blocked.push(next.chat.clone());
+                        continue;
+                    }
+                    if is_down(&error) {
+                        down.push(gateway);
+                        first.get_or_insert(error);
                         continue;
                     }
                     if !permanent {
@@ -226,8 +249,16 @@ impl Client {
     }
 
     /// Sends waiting records and reads each chat log. The first network
-    /// error is the result; the other chats still get their turn.
+    /// error is the result; the other chats still get their turn. A
+    /// gateway that is down gets no more requests in this pass.
     pub fn sync(&mut self) -> Result<()> {
+        self.mailboxes.start_pass();
+        let result = self.pass();
+        self.status = self.mailboxes.end_pass();
+        result
+    }
+
+    fn pass(&mut self) -> Result<()> {
         // A self group that fails stops no chat.
         let mut first = self.sync_self().err();
         if let Err(error) = self.flush() {

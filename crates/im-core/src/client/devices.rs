@@ -239,9 +239,7 @@ impl Client {
             .mailboxes
             .get(&state, gateway)?
             .request(Operation::CreateJoinBox {
-                enrollment: Some(
-                    state.first_gateway()?.enrollment()?.clone(),
-                ),
+                enrollment: Some(state.enrollment(gateway)?.clone()),
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -253,7 +251,7 @@ impl Client {
         // reply log, and the code holds its read token.
         let (reply, reply_manage) = create_log(
             self.mailboxes.get(&state, gateway)?,
-            state.first_gateway()?.enrollment()?,
+            state.enrollment(gateway)?,
         )?;
         let offer = LinkOffer {
             join_box,
@@ -290,7 +288,7 @@ impl Client {
         let gateway = state.first_gateway()?.id;
         let (log, manage) = create_log(
             self.mailboxes.get(&state, gateway)?,
-            state.first_gateway()?.enrollment()?,
+            state.enrollment(gateway)?,
         )?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;

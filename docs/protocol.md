@@ -215,6 +215,13 @@ chat or its join attempt for that group. a joiner accepts only a welcome
 for that group ID. the sealed part keeps the group name out of a code that
 someone sees over a shoulder or in a log.
 
+the endpoint and the server pin of a code are those of the gateway of its
+chat. a joiner finds the gateway by the pin; a new pin adds a gateway with
+no secret. the reply log and the chat of the joiner are on that gateway.
+with no way to pay for a new log there, the join stops with "You have no
+access to this server; ask for an invitation" before any request, and adds
+no chat.
+
 ## direct chat setup
 
 1. the creator makes a new identity, an MLS group with only this member, a

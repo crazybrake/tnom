@@ -12,6 +12,7 @@ mod sync;
 mod transfer;
 
 pub use devices::{DeviceProblem, DeviceView, LinkView};
+pub use gateway::{GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};
 pub use group::{GroupProblem, InviteOptions};
 pub use transfer::{TransferState, TransferView};
@@ -38,7 +39,7 @@ use im_wire::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use state::*;
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
@@ -92,6 +93,8 @@ pub enum Problem {
     EnrollmentRejected,
     /// The peer deleted this direct chat.
     PeerLeft,
+    /// The profile has no way to pay for a new log on this gateway.
+    NoAccess,
 }
 
 impl Problem {
@@ -110,6 +113,9 @@ impl Problem {
             Self::Changed => "The group changed; try again",
             Self::Removed => "You are no longer in this group",
             Self::PeerLeft => "The other person left this chat",
+            Self::NoAccess => {
+                "You have no access to this server; ask for an invitation"
+            }
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -237,13 +243,34 @@ pub struct ChatView {
     pub history_differs: bool,
     /// The own name in this group, if one is set.
     pub own_name: Option<String>,
+    /// The shown name of the gateway of the chat.
+    pub gateway: String,
+}
+
+/// One server of the profile, as the screens show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayView {
+    pub id: GatewayId,
+    pub name: String,
+    pub endpoint: String,
+    pub registered: bool,
+    pub chat_tokens: usize,
+    /// The last network problem of a sync; none after a good pass.
+    pub problem: Option<Problem>,
+    /// Why new chats on this gateway are stopped.
+    pub halted: Option<GatewayProblem>,
+    /// The chat whose record showed the other key.
+    pub halted_chat: Option<ChatId>,
 }
 
 #[derive(Clone)]
 pub struct Snapshot {
     pub chats: Vec<ChatView>,
     pub own_label: String,
+    /// The endpoint of the first gateway.
     pub server: String,
+    /// The gateways of the profile, by ID.
+    pub gateways: Vec<GatewayView>,
     /// The chat of the main window at the last close, if it is there.
     pub last_chat: Option<ChatId>,
     /// The devices of this person; empty with no self group.
@@ -263,7 +290,6 @@ pub const MAX_LABEL: usize = 64;
 pub enum JoinProblem {
     Invalid,
     OwnInvitation,
-    OtherService,
     Used,
     Expired,
     /// A group code of an older format, with no group ID.
@@ -284,10 +310,6 @@ impl JoinProblem {
             Self::Unsupported => {
                 "This group code is from an older version; ask for a new \
                  code"
-            }
-            Self::OtherService => {
-                "Invitation is for another endpoint or pin; \
-                 both clients must use the same values"
             }
         }
     }
@@ -318,6 +340,8 @@ pub fn unsafe_display_char(character: char) -> bool {
 pub struct Client {
     vault: Vault,
     mailboxes: Mailboxes,
+    /// The problem of each gateway that was down in the last sync.
+    status: BTreeMap<GatewayId, Problem>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -415,6 +439,7 @@ impl Client {
         Ok(Self {
             vault,
             mailboxes,
+            status: BTreeMap::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -436,6 +461,7 @@ impl Client {
         Ok(Self {
             vault,
             mailboxes: Mailboxes::new(connector),
+            status: BTreeMap::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -478,26 +504,32 @@ impl Client {
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 
-    /// Creates a code for a new direct chat. The chat waits for one join
-    /// request in its join box.
+    /// Creates a code for a new direct chat on the first gateway.
     pub fn create_contact(&mut self) -> Result<String> {
+        let gateway = self.state()?.first_gateway()?.id;
+        self.create_contact_on(gateway)
+    }
+
+    /// Creates a code for a new direct chat on a gateway. The chat
+    /// waits for one join request in its join box.
+    pub fn create_contact_on(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<String> {
         let state = self.state()?;
         ensure!(
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
-        let gateway = state.first_gateway()?.id;
         let (log, manage) = create_log(
             self.mailboxes.get(&state, gateway)?,
-            state.first_gateway()?.enrollment()?,
+            state.enrollment(gateway)?,
         )?;
         let Reply::JoinBox { join_box, write } = self
             .mailboxes
             .get(&state, gateway)?
             .request(Operation::CreateJoinBox {
-                enrollment: Some(
-                    state.first_gateway()?.enrollment()?.clone(),
-                ),
+                enrollment: Some(state.enrollment(gateway)?.clone()),
                 token: None,
                 log: log.log.clone(),
                 manage: manage.clone(),
@@ -507,9 +539,10 @@ impl Client {
         };
         let secret = token()?;
         let expires_at = now()? + LIFETIME;
+        let connection = &state.gateway(gateway)?.connection;
         let code = ContactCode {
-            endpoint: state.first_gateway()?.connection.endpoint.clone(),
-            pin: state.first_gateway()?.connection.pin.clone(),
+            endpoint: connection.endpoint.clone(),
+            pin: connection.pin.clone(),
             join_box: join_box.clone(),
             write,
             secret: Zeroizing::new(secret.0),
@@ -542,6 +575,7 @@ impl Client {
                     after: 0,
                     pending: None,
                 },
+                gateway,
             )?;
             chat.group = Some(gid);
             chat.creator = Some(own);
@@ -565,11 +599,6 @@ impl Client {
                 if *join_box == code.join_box)
         });
         ensure!(!own_box, JoinProblem::OwnInvitation);
-        ensure!(
-            code.endpoint == state.first_gateway()?.connection.endpoint
-                && code.pin == state.first_gateway()?.connection.pin,
-            JoinProblem::OtherService
-        );
         if let Some(admission) = &code.admission {
             if let Some(id) = join::existing(&state, &admission.group_id) {
                 self.resume_join(&id)?;
@@ -581,8 +610,11 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
+        let (state, gateway) = self.gateway_of(&code)?;
+        // A gateway with no way to pay gets no request and no chat.
+        state.enrollment(gateway)?;
         if code.admission.is_some() {
-            return self.start_group_join(&code);
+            return self.start_group_join(&code, gateway);
         }
         let (own, package) = self.vault.transaction(|conn| {
             let (signer, credential, own) = new_identity(conn)?;
@@ -595,10 +627,9 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
-        let gateway = state.first_gateway()?.id;
         let (reply, _) = create_log(
             self.mailboxes.get(&state, gateway)?,
-            state.first_gateway()?.enrollment()?,
+            state.enrollment(gateway)?,
         )?;
         let request = seal_request(
             &code.secret,
@@ -636,11 +667,33 @@ impl Client {
                     group: false,
                     expected: None,
                 },
+                gateway,
             )?;
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
             Ok(id)
+        })
+    }
+
+    /// The gateway of a code. A new pin adds a gateway with no way to
+    /// pay; it stays in the profile also when the join fails.
+    fn gateway_of(
+        &mut self,
+        code: &ContactCode,
+    ) -> Result<(State, GatewayId)> {
+        let state = self.state()?;
+        if let Some(id) = state.gateway_by_pin(&code.pin) {
+            return Ok((state, id));
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let id = state.add_gateway(ConnectionInfo {
+                endpoint: code.endpoint.clone(),
+                pin: code.pin.clone(),
+            });
+            state.save(conn)?;
+            Ok((state, id))
         })
     }
 
@@ -959,6 +1012,28 @@ impl Client {
         })
     }
 
+    fn gateway_views(&self, state: &State) -> Vec<GatewayView> {
+        let mut views: Vec<GatewayView> = state
+            .gateways
+            .iter()
+            .map(|gateway| GatewayView {
+                id: gateway.id,
+                name: gateway.name.clone(),
+                endpoint: gateway.connection.endpoint.clone(),
+                registered: gateway.registration.is_some(),
+                chat_tokens: gateway.chat.len(),
+                problem: self.status.get(&gateway.id).copied(),
+                halted: gateway.halted.as_ref().map(|h| h.problem),
+                halted_chat: gateway
+                    .halted
+                    .as_ref()
+                    .and_then(|halt| halt.chat.clone()),
+            })
+            .collect();
+        views.sort_by_key(|view| view.id);
+        views
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
         let mut chats = Vec::new();
@@ -1035,6 +1110,7 @@ impl Client {
                 history_differs: chat.history_differs,
                 own_name: names::own_name(chat, &chat.own)
                     .map(str::to_owned),
+                gateway: state.gateway(chat.gateway)?.name.clone(),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),
@@ -1121,6 +1197,7 @@ impl Client {
             transfers: transfer::views(&state),
             own_label: "no name".to_owned(),
             server: state.first_gateway()?.connection.endpoint.clone(),
+            gateways: self.gateway_views(&state),
             last_chat: state
                 .last_chat
                 .clone()

@@ -16,9 +16,36 @@ change. the state is of 2026-11-09.
   read; `deny_unknown_fields` is on most structs.
 - a profile keeps a list of gateways (servers): `Gateway` in
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
-  connection as gateway 0. each chat holds its gateway ID. in this step
-  each chat is on gateway 0. tests: `gateway.rs`
-  (`a_v2_state_loads_into_one_gateway`).
+  connection as gateway 0. each chat holds its gateway ID. tests:
+  `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
+- a chat can live on any gateway of the profile: `Chat::new` takes the
+  gateway of its log. `create_contact` and `create_group` use the first
+  gateway; `create_contact_on(gateway)` makes a contact on a named one. a
+  contact or invitation code carries the endpoint and pin of the gateway of
+  its chat, and the enrollment secret that pays for a log or join box is
+  the one of the gateway that gets the request (`State::enrollment` in
+  `client/gateway.rs`; task 5 of stage B replaces it with tokens).
+- `join` finds the gateway of a code by its pin (`Client::gateway_of` in
+  `client.rs`). a new pin adds a gateway with no secret; with no way to pay
+  there, the join fails with `Problem::NoAccess` before any request, adds
+  no chat, and keeps the new gateway. the chat and its reply log of a
+  direct or group join are on the gateway of the code.
+- one dead gateway does not stop the others: in a `sync()` pass, a gateway
+  whose connect or request fails with a network error or `Unavailable` gets
+  no more requests (`Mailboxes::start_pass`, `end_pass`), and `flush` sends
+  the records of the other gateways. `sync()` returns the first error.
+  `Client.status` keeps the problem of each gateway of the last pass;
+  `Snapshot.gateways` (`GatewayView`: name, endpoint, registration, chat
+  token count, problem, halt) shows each gateway, and `ChatView.gateway` is
+  the shown name of the gateway of a chat. tests:
+  `im-evidence/tests/gateways.rs` (`a_chat_on_the_second_gateway_works`,
+  `one_gateway_down_leaves_the_others_working`,
+  `a_code_of_an_unknown_gateway_with_no_access_adds_no_chat`,
+  `a_group_code_of_another_gateway_joins_there`,
+  `a_reopened_profile_keeps_each_chat_on_its_gateway`), `chat_view.rs`
+  (`a_code_with_a_known_pin_uses_that_gateway`). the test harness
+  `Fixture::second` gives one more in-process service with its own pin, and
+  `Fixture::connector` maps each pin to its service.
 - the client opens one mailbox for each gateway, at the first request to
   that gateway, and keeps it: `Mailboxes` in
   `im-core/src/client/gateways.rs`. `Client::open`, `Client::initialize`,

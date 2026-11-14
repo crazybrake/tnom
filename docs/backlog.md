@@ -74,6 +74,13 @@ message and shows a short quote of it. the reference goes inside the
 encrypted text, so it is a protocol change; it needs a spec for the record
 format, a deleted or unknown target, and both clients.
 
+the owner decided on 2026-11-14: the reply with a quote goes into the GUI
+in stage E of the gateways work (the stage of the GUI and terminal
+screens). the code has no reply record yet, so stage E must first add the
+record format to `im-core`, then the reply action and the quote in the GUI
+message list. the plan of stage E states if the terminal client gets the
+reply in the same stage.
+
 ## rights for one member
 
 the owner asked on 2026-11-09 for rights that an admin gives to one member:

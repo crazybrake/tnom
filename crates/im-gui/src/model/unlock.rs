@@ -138,6 +138,17 @@ impl UnlockFlow {
         self.first
     }
 
+    /// An existing profile can opt in after a successful password unlock.
+    pub fn request_biometrics(&mut self, yes: bool) {
+        if self.screen == Screen::Password && !self.settings.touch_id {
+            self.touch_offer = yes;
+        }
+    }
+
+    pub fn biometrics_requested(&self) -> bool {
+        self.touch_offer
+    }
+
     /// The welcome screen goes to the server code.
     pub fn begin(&mut self) {
         if self.screen == Screen::Welcome {
@@ -244,7 +255,7 @@ impl UnlockFlow {
                     return Step::None;
                 }
                 self.source = Source::Typed;
-                if self.settings.touch_id {
+                if self.settings.touch_id || self.touch_offer {
                     self.pending = Some(input.clone());
                 }
                 self.show(Screen::Working, None);
@@ -412,7 +423,7 @@ impl UnlockFlow {
         let source = std::mem::replace(&mut self.source, Source::None);
         let password = self.pending.take();
         let linked = std::mem::take(&mut self.linked);
-        if self.first {
+        if self.first || self.touch_offer {
             self.first = false;
             self.saved = password;
             self.touch_offer = true;
@@ -945,5 +956,49 @@ mod tests {
             flow.error,
             UnlockFailure::Connection.setup_description()
         );
+    }
+    #[test]
+    fn an_existing_profile_can_enable_biometrics_after_password_unlock() {
+        let (mut flow, _) =
+            UnlockFlow::new(false, &GuiSettings::default());
+        flow.request_biometrics(true);
+        assert!(flow.biometrics_requested());
+        assert!(matches!(flow.submit(text(PW)), Step::Perform(_)));
+        assert!(matches!(flow.opened(), Step::None));
+        assert_eq!(flow.screen, Screen::TouchIdOffer);
+        assert!(!flow.settings().touch_id);
+        let steps = flow.accept_touch_id(true);
+        assert!(matches!(
+            steps[..],
+            [Step::SaveKeychain, Step::SaveSettings]
+        ));
+        assert_eq!(
+            flow.take_password()
+                .as_deref()
+                .map(|password| password.as_str()),
+            Some(PW)
+        );
+        let (_, next) = UnlockFlow::new(false, &flow.settings());
+        assert!(matches!(next, Step::ReadKeychain));
+    }
+
+    #[test]
+    fn biometric_setup_never_saves_a_rejected_password() {
+        let (mut flow, _) =
+            UnlockFlow::new(false, &GuiSettings::default());
+        flow.request_biometrics(true);
+        let _ = flow.submit(text("wrong password"));
+        assert!(matches!(
+            flow.failed(UnlockFailure::Password),
+            Step::None
+        ));
+        assert!(flow.take_password().is_none());
+        assert!(!flow.settings().touch_id);
+        flow.request_biometrics(false);
+        assert!(!flow.biometrics_requested());
+        let _ = flow.submit(text(PW));
+        let _ = flow.opened();
+        assert!(!flow.shows());
+        assert!(flow.take_password().is_none());
     }
 }

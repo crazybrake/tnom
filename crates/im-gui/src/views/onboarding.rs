@@ -9,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::ActiveTheme;
 use im_app::onboard;
@@ -233,6 +234,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             if flow.screen == Screen::NewPassword {
                 let bytes = root.fields.main.read(cx).text().len();
                 column = column.child(bar(strength(bytes), muted, cx));
+            }
+            if flow.screen == Screen::Password
+                && crate::mobile::is_phone(cx)
+                && !flow.settings().touch_id
+            {
+                column = column.child(
+                    Checkbox::new("enable-biometrics")
+                        .label("Enable Face ID / Touch ID")
+                        .checked(flow.biometrics_requested())
+                        .on_click(cx.listener(|root, checked, _, cx| {
+                            root.flow.request_biometrics(*checked);
+                            cx.notify();
+                        })),
+                );
             }
             column = column.child(submit_button(cx));
         }

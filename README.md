@@ -1,9 +1,9 @@
 # im
 
-a Rust proof of concept for a private messenger. the first target is a
-slash-command terminal client for macOS and Linux, with a separate log
-server. native graphical clients for macOS and iPhone come later. Tor
-transport is a later step.
+a private messenger in Rust, with end-to-end encryption on MLS. it has a
+native macOS client (`im-gui`), a slash-command terminal client (`im`)
+for macOS and Linux, and a separate log server (`imd`). an iPhone
+client and Tor transport are later steps.
 
 the first version uses one permanent identity per client profile.
 contacts exchange one-time codes through another channel. direct
@@ -12,16 +12,18 @@ through an independent trusted channel before marking a peer verified.
 
 ## current status
 
-future onboarding and independent gateways are recorded in the
-[gateway design][gateways]. it includes the agreed access and trust
-model, per-user server limits, and open recovery decisions. these are
-future requirements, not shipped features.
-
-the server has anonymous access with VOPRF tokens (gateways stage A,
-`crates/im-token`): registration by a voucher or an invitation right,
-chat and invite tokens, budgets, and statistics. clients still use the
-enrollment path until stage B and E. the server accepts TLS 1.3 only.
-the [design][gw-access] has the stages.
+the [gateway design][gateways] and its [access design][gw-access]
+describe independent gateways, access by invitation, per-user server
+limits, and trust. stage A of five is in: the server has anonymous
+access with VOPRF tokens (RFC 9497, `crates/im-token`), registration by
+an operator voucher (`imd --voucher`) or an invitation right, chat and
+invitation tokens with budgets and a daily ceiling of new registrations,
+an emergency key turnover (`imd --rotate-token-keys`), and statistics
+(`imd --stats`). the clients still use the enrollment path until stages
+B and E; a profile with several gateways, access invitations, and the
+group join name come in stages B to D. client and server accept TLS 1.3
+only. [docs/standards.md](docs/standards.md) names the standard behind
+each design choice.
 
 group admission follows the [group admission plan][admission]: a
 one-time code admits once, each link request waits for an owner or an
@@ -70,12 +72,13 @@ then sees that the person left. the author or a member with
 `delete` deletes a message for all, and the server removes its
 ciphertext. members keep a hash chain over the group log and see when the
 server shows them a different or incomplete history. Up recalls sent
-input. macOS passes 1055 Rust tests (Linux skips the `im-gui`
+input. macOS passes 1114 Rust tests (Linux skips the `im-gui`
 tests) and 162 real terminal-process checks with `--probe-burst`. the
 proof covers complete 32768-byte raw and paced messages, verification,
 restart, recovery, and a group of four people with titles, names,
 aliases, and deletion. each chat has its own identity and its own log on
-the server. this PoC is not ready for production use.
+the server. the project is not published and not ready for production
+use: the open items are in [docs/backlog.md](docs/backlog.md).
 
 ## components and dependencies
 

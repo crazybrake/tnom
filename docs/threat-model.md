@@ -206,8 +206,9 @@ and sender authenticity in that case.
   offline so commits cannot proceed.
 - control: durable retry and deduplication, timeouts, quotas, visible
   failures, and explicit creator-offline behavior.
-- limit: an untrusted service can refuse delivery. the PoC cannot promise
-  eventual delivery against permanent censorship or expired retention.
+- limit: an untrusted service can refuse delivery. the client cannot
+  promise eventual delivery against permanent censorship or expired
+  retention.
 - first-chat evidence: a basic restart and repeat-submission scenario.
   the larger disconnect and ACK-loss campaign remains step four.
 
@@ -335,8 +336,8 @@ password loss, device loss, safe backup restore, and full profile rollback
 need a recovery policy before backup features ship. authenticated database
 pages do not by themselves detect restoration of an older valid profile.
 there is no trusted monotonic storage or complete backup-restore guarantee
-in the current PoC. do not describe ordinary crash recovery as protection
-against hostile rollback of a valid whole-profile snapshot.
+in the current version. do not describe ordinary crash recovery as
+protection against hostile rollback of a valid whole-profile snapshot.
 
 a development build of `im-gui` that `cargo run` starts is signed with a
 local self-signed certificate (`scripts/sign-gui.sh`), so that the

@@ -346,9 +346,26 @@ QR code, so only the phone reader is missing. needs the camera permission
 and the `camera` module of GPUI Mobile, which the app builds but does not
 use today.
 
-owner decision 2026-11-14: a plain static QR code, no animation. the
-phone reads the existing link code (`IMLNK002`) with the camera. the
-typed code stays as the second way.
+owner decision 2026-11-14: a plain static QR code, no animation. the app
+has no camera reader of its own. the system camera (or Photos) reads the
+QR code, and the app takes the text that it reads. the typed code stays
+as the second way.
+
+how the code reaches the app is open. points to check:
+
+- the link code has the form `im:` and base64url (`IMLNK002`). the system
+  camera opens a URL, so `im:` can be a custom URL scheme that the app
+  registers (`CFBundleURLTypes` in `Info.plist`) and handles in the scene
+  delegate. a universal link needs a domain and a server file, which the
+  project does not have.
+- another app can claim a custom scheme. the code alone is not enough to
+  link: the comparison words and the approval on the first device stay.
+- the handler must not log the code and must clear it after use. it goes
+  to the same path as the typed code, with the same checks of expiry.
+- the code must work on a locked profile: keep it until the unlock ends.
+- a text paste field stays for the case when the user copies the text of
+  the QR code from Photos.
+- the `camera` module of GPUI Mobile stays unused and off.
 
 an animated code as in Apple device setup was considered and not chosen:
 

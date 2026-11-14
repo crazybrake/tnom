@@ -17,6 +17,12 @@ future onboarding and independent gateways are recorded in the
 model, per-user server limits, and open recovery decisions. these are
 future requirements, not shipped features.
 
+the server has anonymous access with VOPRF tokens (gateways stage A,
+`crates/im-token`): registration by a voucher or an invitation right,
+chat and invite tokens, budgets, and statistics. clients still use the
+enrollment path until stage B and E. the server accepts TLS 1.3 only.
+the [design][gw-access] has the stages.
+
 group admission follows the [group admission plan][admission]: a
 one-time code admits once, each link request waits for an owner or an
 admin with `invite`, and a profile has at most one chat or join attempt
@@ -461,6 +467,7 @@ removes the box characters and line breaks from such a selection.
 | `--check` | `imd` | validate the setup and exit |
 | `--print-pin` | `imd` | print the TLS pin and exit |
 | `--voucher N` | `imd` | make N voucher codes and print them |
+| `--rotate-token-keys` | `imd` | end the token keys and old tokens |
 | `--stats` | `imd` | print the statistics of the server and exit |
 | `--chat-budget` and 7 more | `imd` | access settings, see below |
 | `--debug` | `im` | enable `/debug`; take setup values from the env |
@@ -519,7 +526,9 @@ start, so a change needs a restart.
 if one is wrong: each count and each period (but not the delay) must
 be greater than 0, `--chat-budget` must be at least `--token-batch`,
 and `--invite-start` must not be above `--invite-max`. a delay of 0
-means no delay.
+means no delay. each flag of days takes at most 3650, and
+`--token-batch` takes at most 500, so that an exchange fits into one
+frame.
 
 ```sh
 imd --daily-registrations 50 --chat-budget 500 --token-batch 25 \
@@ -557,6 +566,17 @@ $ imd --voucher 2 --public-endpoint gw.example.org:7443
 Password:
 imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
 imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+```
+
+`imd --rotate-token-keys` (no default; needs the profile password)
+is the emergency turnover: it ends the current keys of both kinds now
+and makes each old token invalid at once, with `expired`. a person
+asks for new tokens with `issue`, and the next request makes new keys.
+the command opens the profile for writing, so stop the server first.
+
+```sh
+$ imd --rotate-token-keys
+Password:
 ```
 
 the running server writes `stats.json` in the profile folder (mode
@@ -663,6 +683,7 @@ repository instructions for checks and commit messages.
 
 [design]: docs/superpowers/specs/2026-10-30-first-chat-design.md
 [gateways]: docs/superpowers/specs/2026-11-13-gateways-design.md
+[gw-access]: docs/superpowers/specs/2026-11-13-gateways-access-design.md
 [plan]: docs/superpowers/plans/2026-10-30-first-chat.md
 [console]: docs/superpowers/specs/2026-10-31-console-ui-design.md
 [groups]: docs/superpowers/specs/2026-11-03-groups-design.md

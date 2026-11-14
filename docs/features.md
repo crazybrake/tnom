@@ -124,6 +124,15 @@ commit as a feature change. the state is of 2026-11-09.
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
   `tests/server_process.rs` (`access_flags_are_checked_at_start`).
+- the `im-token` crate: VOPRF tokens (blind, issue with a proof,
+  finalize, verify): `crates/im-token/src/lib.rs`.
+- the access operations `token_keys`, `redeem`, `issue`, `exchange`,
+  and `delete_log`: `im-server/src/access.rs`. tests:
+  `tests/access.rs`. the keys turn over each period; the emergency
+  turnover is `imd --rotate-token-keys`
+  (`QueueService::rotate_token_keys`; test
+  `a_rotation_ends_the_keys_and_the_old_tokens`).
+- the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
 - vouchers, `imd --voucher N`, code `imv1:`: `im-server/src/voucher.rs`,
   `QueueService::add_vouchers`, `main.rs` (`vouchers`). test:
   `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`).

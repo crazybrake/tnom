@@ -122,7 +122,9 @@ operations:
   and not none, else `invalid`. a log made with a token is paid.
 - `create_join_box` takes `enrollment`, `token`, or none of them. with
   none, the log must be paid: one chat token pays for a log and its
-  boxes. a log of the enrollment with no token gets `unauthorized`.
+  boxes. a log of the enrollment with no token gets `unauthorized`. a
+  token on a log that is paid already gets `invalid`, and the token is
+  not spent.
 - `delete_log {log, manage, blinded}` removes a paid log with its
   records, join boxes, and join requests, and gives back one chat
   token: `refunded {evaluated, proof, key}`. a wrong manage token or a
@@ -181,6 +183,15 @@ operation:
    a token that was spent before gets `conflict`.
 5. do the operation. if the operation fails, the transaction rolls
    back and the token is not spent.
+
+the limits of the flags: `--token-batch` at most 500, so that an
+exchange of a full batch (about 130 KiB) fits into one frame, and each
+flag of days from 1 (the delay from 0) to 3650.
+
+emergency turnover: `imd --rotate-token-keys` (stop the server first)
+ends the current keys of both kinds and makes each old token `expired`
+at once; the next `token_keys` or `issue` makes new keys. example:
+`imd --rotate-token-keys`.
 
 a key issues for one period (default 30 days) and verifies for one more
 period. two periods after its end, it leaves with its spent set. an

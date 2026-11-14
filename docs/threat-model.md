@@ -283,7 +283,8 @@ tokens to registered people.
   `Code::Quota` and a counter in the statistics, with no data about a
   person.
 - limit: a determined person with a few registrations can still use
-  their budgets. the operator can turn the token key at once.
+  their budgets. the operator can turn the token key at once with
+  `imd --rotate-token-keys`.
 
 ### a3: a hostile operator splits the token key
 
@@ -315,8 +316,13 @@ tokens to registered people.
   for one more period, then the gateway refuses them with
   `Code::Expired`. a spent token is kept in a spent set for each key.
 - limit: the turnover time can link a token to a period of its issue.
-  an emergency turn makes unspent tokens invalid, and the people have
-  to ask for new ones.
+  an emergency turn (`imd --rotate-token-keys`) makes unspent tokens
+  invalid at once, and the people have to ask for new ones.
+- limit: a seized database shows three small facts. an invited
+  registration shows by `invite_refill_at` equal to `created_at` plus
+  the delay. an exchange shows the stock size of one holder. the WAL
+  can pair the right update of a recent redeem with its registration
+  insert until a checkpoint.
 
 ## explicit limits and review points
 

@@ -2,42 +2,41 @@
 
 ## status
 
-this map lists each feature, the code that makes it, its key rules,
-and the tests that prove it. read it before you open code: it tells
-you which file and which lines a task needs. update it in the same
-commit as a feature change. the state is of 2026-11-09.
+this map lists each feature, the code that makes it, its key rules, and the
+tests that prove it. read it before you open code: it tells you which file
+and which lines a task needs. update it in the same commit as a feature
+change. the state is of 2026-11-09.
 
 ## profiles and storage
 
 - one encrypted SQLCipher vault per profile: `im-core/src/vault.rs`.
   `profile.lock` lets one client at a time open a profile.
 - the client state is one JSON record in the vault (`State` in
-  `client/state.rs`). new fields use `#[serde(default)]`, so old
-  profiles read; `deny_unknown_fields` is on most structs.
+  `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
+  read; `deny_unknown_fields` is on most structs.
 - a profile keeps a list of gateways (servers): `Gateway` in
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
-  connection as gateway 0. each chat holds its gateway ID. in this
-  step each chat is on gateway 0 and the client uses one mailbox.
-  tests: `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
-- MLS state lives in the openmls SQLite tables of the same vault. a
-  deleted chat deletes its MLS group (`chat_crypto::forget`), unless a
-  rejoined chat uses the same group ID.
+  connection as gateway 0. each chat holds its gateway ID. in this step
+  each chat is on gateway 0 and the client uses one mailbox. tests:
+  `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
+- MLS state lives in the openmls SQLite tables of the same vault. a deleted
+  chat deletes its MLS group (`chat_crypto::forget`), unless a rejoined
+  chat uses the same group ID.
 - tests: `im-core/tests/foundation.rs`, `profile_lock.rs`,
   `im-evidence/tests/profile.rs`, `shared_profile.rs`.
 
 ## direct chats
 
-- a contact code (`group/contact.rs`, magic `IMINV003`) holds the
-  endpoint, pin, join box, write token, and secret; it lives 24 hours.
+- a contact code (`group/contact.rs`, magic `IMINV003`) holds the endpoint,
+  pin, join box, write token, and secret; it lives 24 hours.
 - setup: `Client::create_contact` and `Client::join` (`client.rs`),
   `accept_join` and `await_welcome` (`client/sync.rs`).
 - texts, receipts, and deletion: `client.rs` (`send`), `client/sync.rs`
   (`receive`), `client/delete.rs`.
-- delete a chat: `/leave` (asks twice in the TUI) or "Delete the chat"
-  in the GUI Info. `leave_direct` (`client/group.rs`) appends an
-  encrypted `App::Left`; the peer closes the chat with
-  `Problem::PeerLeft` and a system line. offline delete is not
-  possible.
+- delete a chat: `/leave` (asks twice in the TUI) or "Delete the chat" in
+  the GUI Info. `leave_direct` (`client/group.rs`) appends an encrypted
+  `App::Left`; the peer closes the chat with `Problem::PeerLeft` and a
+  system line. offline delete is not possible.
 - tests: `im-evidence/tests/direct_chat.rs`, `chat_view.rs`.
 
 ## groups
@@ -45,14 +44,14 @@ commit as a feature change. the state is of 2026-11-09.
 - state: `GroupState` (`group/extension.rs`) in the MLS group context:
   title, admin rights, members-invite flag, roles, invitations.
 - roles and rights: owner, admin, member, reader; `Rights` bits SEND,
-  INVITE, REMOVE, DELETE, GRANT, EDIT. `rights_of` gives the rights of
-  a member; admins share one set (`admin_rights`).
-- rules: `group/rules.rs` `check` runs on each member for each commit;
-  a commit that breaks a rule is not merged. `may_approve`: an owner,
-  or an admin with INVITE.
-- commits: `client/group.rs` `start_commit`, `append_commit`,
-  `merged`; `chat_crypto/group.rs` `commit`, `open`. the first valid
-  commit of an epoch in the log wins.
+  INVITE, REMOVE, DELETE, GRANT, EDIT. `rights_of` gives the rights of a
+  member; admins share one set (`admin_rights`).
+- rules: `group/rules.rs` `check` runs on each member for each commit; a
+  commit that breaks a rule is not merged. `may_approve`: an owner, or an
+  admin with INVITE.
+- commits: `client/group.rs` `start_commit`, `append_commit`, `merged`;
+  `chat_crypto/group.rs` `commit`, `open`. the first valid commit of an
+  epoch in the log wins.
 - token rotation on removal or demotion: `Client::change`, `rotate`.
 - tests: `im-core/tests/group_rules.rs`, `group_state.rs`,
   `im-evidence/tests/groups.rs`.
@@ -65,11 +64,11 @@ commit as a feature change. the state is of 2026-11-09.
 - a one-time code admits once with no approval (its creator adds the
   request). each link request waits for `may_approve`; `create_invite`
   refuses other options. `auto_admits` in `client/group.rs`.
-- one attempt per group: `client/join.rs`. `existing` finds an open
-  chat or attempt by the MLS ID of the code; `PendingJoin` keeps the
-  key package, the secret, and the exact sealed request; a retry posts
-  the same bytes. the server returns the first number for a repeated
-  post (`im-server/src/lib.rs`, `PostJoin`).
+- one attempt per group: `client/join.rs`. `existing` finds an open chat or
+  attempt by the MLS ID of the code; `PendingJoin` keeps the key package,
+  the secret, and the exact sealed request; a retry posts the same bytes.
+  the server returns the first number for a repeated post
+  (`im-server/src/lib.rs`, `PostJoin`).
 - a joiner accepts only a welcome with the expected group ID
   (`chat_crypto::join_group`).
 - tests: `join_attempt_*`, `admission_policy_*` in
@@ -78,40 +77,40 @@ commit as a feature change. the state is of 2026-11-09.
 ## group events
 
 - `merged` compares the old and new state and stores system lines as
-  `History.event` (`GroupEvent` in `client/state.rs`). the text comes
-  from `names::event_line`: alias or local name, `You` for the own
-  member. events are never sent, never unread, and have no menu,
-  search hit, selection, or delete.
+  `History.event` (`GroupEvent` in `client/state.rs`). the text comes from
+  `names::event_line`: alias or local name, `You` for the own member.
+  events are never sent, never unread, and have no menu, search hit,
+  selection, or delete.
 - the committer knows the leaving members from `PendingCommit.leaving`.
-- clients: `MessageView.event`; TUI `view/feed.rs`, GUI
-  `FeedRow::Event` in `model/feed.rs`.
+- clients: `MessageView.event`; TUI `view/feed.rs`, GUI `FeedRow::Event` in
+  `model/feed.rs`.
 - tests: `events_*`, `an_event_*` in `groups.rs`; feed model tests.
 
 ## names
 
-- local names (two random words), own names in the MLS leaf, aliases,
-  and chat labels: `client/names.rs`. a label resets with an empty
-  `/rename` or an empty field in the GUI (`Client::clear_label`).
+- local names (two random words), own names in the MLS leaf, aliases, and
+  chat labels: `client/names.rs`. a label resets with an empty `/rename` or
+  an empty field in the GUI (`Client::clear_label`).
 
 ## hash chain and history checks
 
-- `client/chain.rs`: members keep a hash chain over the group log and
-  see when the server shows a different or incomplete history.
+- `client/chain.rs`: members keep a hash chain over the group log and see
+  when the server shows a different or incomplete history.
 
 ## clients
 
-- shared application state: `im-app/src/state.rs` (actions to
-  commands, events to state), `action.rs`, `commands.rs` (slash
-  commands, `Place` for suggestions), `worker.rs` (calls `Client`).
+- shared application state: `im-app/src/state.rs` (actions to commands,
+  events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
+  suggestions), `worker.rs` (calls `Client`).
 - terminal: `im-tui/src/{app,keys}.rs`, views in `im-tui/src/view/`.
-- macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests),
-  views in `im-gui/src/views/`. group Info: `views/group_info.rs`;
-  chat Info: `views/info.rs`.
+- macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
+  in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:
+  `views/info.rs`.
 - GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
   `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
 - GUI member menu from a sender name, and the member sheet:
-  `model/members.rs` (`sender_member`, `member_header`),
-  `views/feed.rs` (`FeedEvent`), `views/group_info.rs`.
+  `model/members.rs` (`sender_member`, `member_header`), `views/feed.rs`
+  (`FeedEvent`), `views/group_info.rs`.
 - GUI date pill while the feed scrolls: `model/feed.rs` (`top_date`),
   `views/feed.rs` (`DATE_PILL`, `jumping`).
 - GUI About window (app menu "About NAME"): `views/about.rs`
@@ -122,20 +121,19 @@ commit as a feature change. the state is of 2026-11-09.
 
 ## server
 
-- `im-server/src/lib.rs`: logs with read, write, and manage tokens,
-  join boxes, records, deletion, enrollment. `main.rs` prints the
-  server code `ims1:`.
+- `im-server/src/lib.rs`: logs with read, write, and manage tokens, join
+  boxes, records, deletion, enrollment. `main.rs` prints the server code
+  `ims1:`.
 - access settings and flags of `imd` (`--chat-budget`, `--invite-*`,
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
   `tests/server_process.rs` (`access_flags_are_checked_at_start`).
-- the `im-token` crate: VOPRF tokens (blind, issue with a proof,
-  finalize, verify): `crates/im-token/src/lib.rs`.
-- the access operations `token_keys`, `redeem`, `issue`, `exchange`,
-  and `delete_log`: `im-server/src/access.rs`. tests:
-  `tests/access.rs`. the keys turn over each period; the emergency
-  turnover is `imd --rotate-token-keys`
-  (`QueueService::rotate_token_keys`; test
+- the `im-token` crate: VOPRF tokens (blind, issue with a proof, finalize,
+  verify): `crates/im-token/src/lib.rs`.
+- the access operations `token_keys`, `redeem`, `issue`, `exchange`, and
+  `delete_log`: `im-server/src/access.rs`. tests: `tests/access.rs`. the
+  keys turn over each period; the emergency turnover is
+  `imd --rotate-token-keys` (`QueueService::rotate_token_keys`; test
   `a_rotation_ends_the_keys_and_the_old_tokens`).
 - the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
 - vouchers, `imd --voucher N`, code `imv1:`: `im-wire/src/voucher.rs`,
@@ -150,154 +148,143 @@ commit as a feature change. the state is of 2026-11-09.
 
 ## proofs
 
-- `scripts/prove_first_chat.py --probe-burst`: real terminal processes
-  for direct chats, groups, admission, and storage scans.
+- `scripts/prove_first_chat.py --probe-burst`: real terminal processes for
+  direct chats, groups, admission, and storage scans.
 - `docs/evidence/gui-manual-check.md`: checks that need a person.
 
 ## devices
 
-- stages 1 to 3a of more devices for one person: the leaf binding, the
-  link flow, the self group, the transfer of chats, chats made after a
-  link, and the leave as a person. names, saved messages, the recovery
-  key, and removal come later.
+- stages 1 to 3a of more devices for one person: the leaf binding, the link
+  flow, the self group, the transfer of chats, chats made after a link, and
+  the leave as a person. names, saved messages, the recovery key, and
+  removal come later.
 - leaf binding: `group/device.rs` (`im.device.v1`, `0xF0A4`, digest,
   `root_of`, `classify`, limits 5 leaves per root and 5000 per group).
-- rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device
-  change needs the root of the leaf.
+- rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change
+  needs the root of the leaf.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),
   `chat_crypto/group.rs` (commit, open, welcome); the first device adds
-  `0xF0A4` to `RequiredCapabilities` (`extension::context_extensions`).
-  a bad link on any leaf refuses the commit or welcome.
+  `0xF0A4` to `RequiredCapabilities` (`extension::context_extensions`). a
+  bad link on any leaf refuses the commit or welcome.
 - caps record: `App::Caps` in `client/state.rs` (`caps_support`,
-  `devices_ready`), `queue_caps` in `client/sync.rs`, caps again after
-  an add in `client/group.rs`. a group reader sends no caps; only its
-  leaf capabilities count.
-- old leaves: an own leaf with no `0xF0A4` sends a capabilities-only
-  update next to its caps record (`update_capabilities`,
+  `devices_ready`), `queue_caps` in `client/sync.rs`, caps again after an
+  add in `client/group.rs`. a group reader sends no caps; only its leaf
+  capabilities count.
+- old leaves: an own leaf with no `0xF0A4` sends a capabilities-only update
+  next to its caps record (`update_capabilities`,
   `update_group_capabilities`, `capabilities_only` in `chat_crypto`;
   `start_update` in `client/sync.rs`). a direct chat uses
   `Chat::pending_commit` as a group does. `devices_ready` also needs
   `leaves_ready`: each leaf lists `0xF0A4`.
-- own device records: a text from another leaf of the own root shows as
-  an own text (`receive` in `client/sync.rs`, `receive_group` in
-  `client/group.rs`); an own receipt is no delivery. a device change of
-  a merged commit gives a `GroupEvent::Device` line and
-  `Chat::device_counts` (`note_devices` in `client/state.rs`); a direct
-  chat gets the changes from `chat_crypto::open_devices`.
-  `MemberView.devices` shows the count.
+- own device records: a text from another leaf of the own root shows as an
+  own text (`receive` in `client/sync.rs`, `receive_group` in
+  `client/group.rs`); an own receipt is no delivery. a device change of a
+  merged commit gives a `GroupEvent::Device` line and `Chat::device_counts`
+  (`note_devices` in `client/state.rs`); a direct chat gets the changes
+  from `chat_crypto::open_devices`. `MemberView.devices` shows the count.
 - link (stage 2): `client/devices.rs` (`link_device`, `join_device`,
   `confirm_link`, `sync_self`, `DeviceProblem`), `State.own` in
-  `client/state.rs`; code, request, reply, and SAS in
-  `group/link_code.rs`; MLS in `chat_crypto/self_group.rs`. the primary
-  merges its own commit at its echo in the self log; then the sealed
-  reply with the self log and the welcome goes to the new device.
-  tests: `im-evidence/tests/devices.rs`.
-- direct chats of a new device (stage 2): `client/transfer.rs`
-  (`SelfApp` events `offer`, `leaf`, `link`, `package`, `welcome`;
-  `Transfer`, `Arrival`, the self outbox in `OwnDevices`). the primary
-  commits one add at a time with a random pause of 5..=60 s, only when
-  `devices_ready`; else the chat waits (`TransferState::OldPeer`). the
-  welcome goes after the merge (`PendingCommit.device`, `receive` in
-  `client/sync.rs`). `Snapshot.transfers` shows the waiting chats.
-  a final refusal of the add ends the transfer (`drop_refused_add` in
-  `client/group.rs`); a closed chat ends its transfers (`advance`).
-  tests: `im-evidence/tests/devices.rs`.
-- new chats after a link (stage 3a): `advance_transfers` calls `start`
-  for each other device at each sync; `Chat::maker` is skipped.
-  tests: `im-evidence/tests/devices_sync.rs`.
-- adopt (stage 3a): a device that made a chat gives the root key to
-  the primary and adds it. `client/adopt.rs` (`queue_roots`, `advance`;
+  `client/state.rs`; code, request, reply, and SAS in `group/link_code.rs`;
+  MLS in `chat_crypto/self_group.rs`. the primary merges its own commit at
+  its echo in the self log; then the sealed reply with the self log and the
+  welcome goes to the new device. tests: `im-evidence/tests/devices.rs`.
+- direct chats of a new device (stage 2): `client/transfer.rs` (`SelfApp`
+  events `offer`, `leaf`, `link`, `package`, `welcome`; `Transfer`,
+  `Arrival`, the self outbox in `OwnDevices`). the primary commits one add
+  at a time with a random pause of 5..=60 s, only when `devices_ready`;
+  else the chat waits (`TransferState::OldPeer`). the welcome goes after
+  the merge (`PendingCommit.device`, `receive` in `client/sync.rs`).
+  `Snapshot.transfers` shows the waiting chats. a final refusal of the add
+  ends the transfer (`drop_refused_add` in `client/group.rs`); a closed
+  chat ends its transfers (`advance`). tests:
+  `im-evidence/tests/devices.rs`.
+- new chats after a link (stage 3a): `advance_transfers` calls `start` for
+  each other device at each sync; `Chat::maker` is skipped. tests:
+  `im-evidence/tests/devices_sync.rs`.
+- adopt (stage 3a): a device that made a chat gives the root key to the
+  primary and adds it. `client/adopt.rs` (`queue_roots`, `advance`;
   `Adopt`, `AdoptStep` in `OwnDevices`) and `rooted_offer`, `adopted`,
-  `confirmed` in `client/transfer.rs`. the root key goes only in the
-  sealed self event `root` and is erased on drop (`Secret`). the
-  primary checks the key against the root of the chat
-  (`chat_crypto::root_signer`), makes a leaf and a package, and joins
-  at the welcome of the maker (`Arrival.maker`, `Chat::maker`).
-  tests: `im-evidence/tests/devices_sync.rs`, unit tests in
-  `client/transfer.rs`.
+  `confirmed` in `client/transfer.rs`. the root key goes only in the sealed
+  self event `root` and is erased on drop (`Secret`). the primary checks
+  the key against the root of the chat (`chat_crypto::root_signer`), makes
+  a leaf and a package, and joins at the welcome of the maker
+  (`Arrival.maker`, `Chat::maker`). tests:
+  `im-evidence/tests/devices_sync.rs`, unit tests in `client/transfer.rs`.
 - rekey of the own leaf (stage 3a): `rekey_leaf`, `is_rekey`, and
-  `apply_rekey` in `chat_crypto/mod.rs`; one commit with no proposals
-  gives the own leaf a new key with a link to the same root. the
-  others accept it as a device change of that root in a direct chat
-  and in a group (`open_devices`, `open_group`); each other new leaf
-  key stays refused. tests: `rekey` tests in `chat_crypto/tests.rs`.
-- the maker erases the root (stage 3a): at the `rooted` event the
-  adopt goes to `Confirmed`; `advance` in `client/adopt.rs` then
-  makes the rekey (`commit_rekey`, `PendingCommit::rekey`). at the
-  merge of the own rekey commit, `rekeyed` sets `Chat::leaf` and
-  erases the root (`forget_signer`) in one transaction. a lost
-  commit goes back to `Confirmed`. a rekey shows no device line.
-  tests: `im-evidence/tests/devices_sync.rs`.
-- leave as a person (stage 3a): `Client::leave` appends one remove
-  proposal for each own leaf (`chat_crypto::leave_all`, the own leaf
-  first), queues the self event `left` (`queue_left`), and deletes the
-  chat (`delete_chat` in `client/group.rs`). a remove from a leaf of
-  the same root counts as an own proposal (`own_remove` in
-  `chat_crypto/group.rs`); the committer takes each leaf once. at
-  `left` (`left` in `client/transfer.rs`) a direct chat goes with no
-  record, a group chat gets `Chat::departing` (hidden, no texts, no
-  commits; `depart` proposes the own leave in each epoch while the
-  leaf stays), and an arrival, adopt, transfer, and adopted root of
-  that chat go. tests: `im-evidence/tests/devices_sync.rs`, unit tests
-  in `chat_crypto/group/tests.rs`.
-- leave text (stage 3a): `all_devices_note` in `im-app/src/onboard.rs`
-  adds "This happens on all your devices." to the leave and delete
-  confirmation when the self group has more than one device: the GUI
-  (`leave_text` in `im-gui/src/views/group_info.rs`) and the terminal
-  (`/leave` in `im-app/src/state.rs`). tests: `im-app/tests/state.rs`,
+  `apply_rekey` in `chat_crypto/mod.rs`; one commit with no proposals gives
+  the own leaf a new key with a link to the same root. the others accept it
+  as a device change of that root in a direct chat and in a group
+  (`open_devices`, `open_group`); each other new leaf key stays refused.
+  tests: `rekey` tests in `chat_crypto/tests.rs`.
+- the maker erases the root (stage 3a): at the `rooted` event the adopt
+  goes to `Confirmed`; `advance` in `client/adopt.rs` then makes the rekey
+  (`commit_rekey`, `PendingCommit::rekey`). at the merge of the own rekey
+  commit, `rekeyed` sets `Chat::leaf` and erases the root (`forget_signer`)
+  in one transaction. a lost commit goes back to `Confirmed`. a rekey shows
+  no device line. tests: `im-evidence/tests/devices_sync.rs`.
+- leave as a person (stage 3a): `Client::leave` appends one remove proposal
+  for each own leaf (`chat_crypto::leave_all`, the own leaf first), queues
+  the self event `left` (`queue_left`), and deletes the chat (`delete_chat`
+  in `client/group.rs`). a remove from a leaf of the same root counts as an
+  own proposal (`own_remove` in `chat_crypto/group.rs`); the committer
+  takes each leaf once. at `left` (`left` in `client/transfer.rs`) a direct
+  chat goes with no record, a group chat gets `Chat::departing` (hidden, no
+  texts, no commits; `depart` proposes the own leave in each epoch while
+  the leaf stays), and an arrival, adopt, transfer, and adopted root of
+  that chat go. tests: `im-evidence/tests/devices_sync.rs`, unit tests in
+  `chat_crypto/group/tests.rs`.
+- leave text (stage 3a): `all_devices_note` in `im-app/src/onboard.rs` adds
+  "This happens on all your devices." to the leave and delete confirmation
+  when the self group has more than one device: the GUI (`leave_text` in
+  `im-gui/src/views/group_info.rs`) and the terminal (`/leave` in
+  `im-app/src/state.rs`). tests: `im-app/tests/state.rs`,
   `views/group_info.rs`.
-- owner fixes (stage 3a): Verify only when the other person is in a
-  direct chat; `y` copies the link code in the terminal devices panel;
-  a new link request opens the devices panel with its code, and
-  `ConfirmLink` needs a waiting request; device lines of a direct chat
-  name the peer by the chat label.
+- owner fixes (stage 3a): Verify only when the other person is in a direct
+  chat; `y` copies the link code in the terminal devices panel; a new link
+  request opens the devices panel with its code, and `ConfirmLink` needs a
+  waiting request; device lines of a direct chat name the peer by the chat
+  label.
 - groups of a new device (stage 2): `client/transfer.rs`
   (`commit_group_add` by `group::start_commit` and the group rules,
-  `join_group_chat`). a reader gets no offer
-  (`TransferState::ReadOnly`) until the role gives `send`. `merged` in
-  `client/group.rs` sends the welcome by the self group; the new device
-  starts its cursor and chain at the add and takes the tokens of the
-  offer. access records go to each leaf of a person.
-  tests: `im-evidence/tests/devices.rs`.
+  `join_group_chat`). a reader gets no offer (`TransferState::ReadOnly`)
+  until the role gives `send`. `merged` in `client/group.rs` sends the
+  welcome by the self group; the new device starts its cursor and chain at
+  the add and takes the tokens of the offer. access records go to each leaf
+  of a person. tests: `im-evidence/tests/devices.rs`.
 - Devices window (stage 2, GUI): `im-gui/src/views/devices.rs`
-  (`DevicesSheet`: list, password, QR code and Copy, request with
-  SAS, join form), app menu "Devices…" in `platform/macos.rs`, the
-  entry "Link to my other device" in `views/feed.rs` for a new profile
-  (`is_new_profile` in `views/onboarding.rs`). the code, QR code, and
-  password go away when the window closes or the code expires.
-  tests: `views/devices.rs`.
-- terminal panels (stage 2): `draw_devices` in
-  `im-tui/src/view/panels.rs` (list, code, request with SAS, waiting
-  chats, and the commands `/device confirm` and `/device reject`); the
-  password of `/device link` is a hidden form (`Wizard::link_password`
-  in `im-tui/src/setup.rs`), never in the input history. the link code
-  shows only in this panel. commands: `/devices`, `/device link`,
-  `/device join CODE NAME`, `/device confirm`, `/device reject`
-  (`im-app/src/commands.rs`); a bare link code in a chat line is
-  refused. tests: `im-tui/tests/screen.rs`.
-- new profile from a link code (no enrollment): `Client::
-  initialize_from_link`, `link_connection` (`client/devices.rs`); D1
-  makes the reply log in `link_device` and keeps its tokens in
+  (`DevicesSheet`: list, password, QR code and Copy, request with SAS, join
+  form), app menu "Devices…" in `platform/macos.rs`, the entry "Link to my
+  other device" in `views/feed.rs` for a new profile (`is_new_profile` in
+  `views/onboarding.rs`). the code, QR code, and password go away when the
+  window closes or the code expires. tests: `views/devices.rs`.
+- terminal panels (stage 2): `draw_devices` in `im-tui/src/view/panels.rs`
+  (list, code, request with SAS, waiting chats, and the commands
+  `/device confirm` and `/device reject`); the password of `/device link`
+  is a hidden form (`Wizard::link_password` in `im-tui/src/setup.rs`),
+  never in the input history. the link code shows only in this panel.
+  commands: `/devices`, `/device link`, `/device join CODE NAME`,
+  `/device confirm`, `/device reject` (`im-app/src/commands.rs`); a bare
+  link code in a chat line is refused. tests: `im-tui/tests/screen.rs`.
+- new profile from a link code (no enrollment):
+  `Client:: initialize_from_link`, `link_connection` (`client/devices.rs`);
+  D1 makes the reply log in `link_device` and keeps its tokens in
   `LinkOffer`; `LinkReply` holds the enrollment of D1
-  (`group/link_code.rs`); `State.enrollment` is `Option`, and a log
-  action without it gives `DeviceProblem::NotLinked`. the worker
-  start is `Start` (`im-app/src/worker.rs`), the shared texts are in
-  `im-app/src/onboard.rs`. GUI: screens `LinkCode`, `LinkName`,
-  `LinkSas` (`im-gui/src/model/unlock.rs`, `views/onboarding.rs`).
-  terminal: the endpoint step of `Wizard` takes a link code, then a
-  device name. tests: `im-evidence/tests/devices.rs`
-  (`a_device_links_without_an_enrollment`).
+  (`group/link_code.rs`); `State.enrollment` is `Option`, and a log action
+  without it gives `DeviceProblem::NotLinked`. the worker start is `Start`
+  (`im-app/src/worker.rs`), the shared texts are in
+  `im-app/src/onboard.rs`. GUI: screens `LinkCode`, `LinkName`, `LinkSas`
+  (`im-gui/src/model/unlock.rs`, `views/onboarding.rs`). terminal: the
+  endpoint step of `Wizard` takes a link code, then a device name. tests:
+  `im-evidence/tests/devices.rs` (`a_device_links_without_an_enrollment`).
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
-  `client/sync/own_device.rs`,
-  `chat_crypto/tests.rs`, `chat_crypto/group/tests.rs`;
-  `im-core/tests/group_rules.rs`, `im-evidence/tests/caps.rs`; see
-  [protocol](protocol.md#devices).
+  `client/sync/own_device.rs`, `chat_crypto/tests.rs`,
+  `chat_crypto/group/tests.rs`; `im-core/tests/group_rules.rs`,
+  `im-evidence/tests/caps.rs`; see [protocol](protocol.md#devices).
 
 ## open work
 
-see `docs/backlog.md`: rights for one member, GUI requests of
-2026-11-09, reply to a message, anonymous direct contact, and more
-devices.
+see `docs/backlog.md`: rights for one member, GUI requests of 2026-11-09,
+reply to a message, anonymous direct contact, and more devices.
 
 ## links and references
 

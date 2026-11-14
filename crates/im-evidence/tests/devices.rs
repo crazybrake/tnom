@@ -5,7 +5,7 @@ use common::devices::{
     contact, events, group_of, link, once, only_chat, request_of, settle,
     sync_all, texts,
 };
-use common::{advance_server_clock, Fixture, PASSWORD};
+use common::{advance_server_clock, Fault, Fixture, PASSWORD};
 use im_core::client::{
     Client, DeviceProblem, DeviceView, Setup, TransferState, TransferView,
     Verification,
@@ -859,5 +859,70 @@ fn a_code_holder_cannot_open_the_reply() -> Result<()> {
         )
         .is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn a_failed_first_link_resumes_setup_instead_of_an_empty_client(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let code = first.link_device(PASSWORD)?;
+    let path = fixture.root.path().join("d2");
+    let vault = Vault::create(&path, PASSWORD)?;
+    fixture.fault(Fault::PostUnavailable);
+    let failed = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    );
+    assert!(failed.is_err());
+    fixture.fault(Fault::None);
+    // The setup form shows again: the state has no connection.
+    let vault = Vault::open(&path, PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    let (mut phone, sas) = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    first.sync()?;
+    assert_eq!(request_of(&first), Some(("Phone".to_owned(), sas)));
+    first.confirm_link(true)?;
+    sync_all(&mut [&mut first, &mut phone])?;
+    assert_eq!(phone.snapshot()?.devices.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_waiting_link_keeps_its_connection_after_reopen() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let code = first.link_device(PASSWORD)?;
+    let (phone, _) = from_link(&fixture, "d2", &code)?;
+    drop(phone);
+    let vault = Vault::open(&fixture.root.path().join("d2"), PASSWORD)?;
+    assert_eq!(
+        Client::connection(&vault)?.map(|c| c.endpoint),
+        Some(fixture.connection().endpoint)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_profile_with_only_a_registration_keeps_its_connection() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let client = fixture.client("a")?;
+    drop(client);
+    fixture.edit_state("a", |state| {
+        let gateway = &mut state["gateways"][0];
+        gateway["registration"] = gateway["enrollment"].take();
+        state["own"] = serde_json::Value::Null;
+    })?;
+    let vault = Vault::open(&fixture.root.path().join("a"), PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_some());
     Ok(())
 }

@@ -405,7 +405,18 @@ impl Client {
         let Some(state) = vault.get::<State>(STATE)? else {
             return Ok(None);
         };
-        Ok(Some(state.first_gateway()?.connection.clone()))
+        let first = state.first_gateway()?;
+        // A first link that failed before its request reached the
+        // server leaves this state. It is no profile: setup resumes.
+        let unfinished = first.enrollment.is_none()
+            && first.registration.is_none()
+            && state.own.is_none()
+            && state.chats.is_empty()
+            && state.outbox.is_empty();
+        if unfinished {
+            return Ok(None);
+        }
+        Ok(Some(first.connection.clone()))
     }
 
     pub fn initialize(

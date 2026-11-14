@@ -254,6 +254,14 @@ change. the state is of 2026-11-09.
   ends the transfer (`drop_refused_add` in `client/group.rs`); a closed
   chat ends its transfers (`advance`). tests:
   `im-evidence/tests/devices.rs`.
+- failed first link: `Client::connection` in `client.rs` returns none for
+  the state that a failed first `PostJoin` leaves (the first gateway has no
+  enrollment and no registration, `own` is none, no chats, no outbox). the
+  worker then shows the setup form, and `initialize_from_link` works again
+  on the same vault. tests in `im-evidence/tests/devices.rs`:
+  `a_failed_first_link_resumes_setup_instead_of_an_empty_client`,
+  `a_waiting_link_keeps_its_connection_after_reopen`,
+  `a_profile_with_only_a_registration_keeps_its_connection`.
 - new chats after a link (stage 3a): `advance_transfers` calls `start` for
   each other device at each sync; `Chat::maker` is skipped. tests:
   `im-evidence/tests/devices_sync.rs`.

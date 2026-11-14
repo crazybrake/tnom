@@ -152,15 +152,12 @@ of an account.
 found on 2026-11-14 on the iPhone by the session of the iOS client; the
 defect is in the shared Rust code.
 
-- defect: `Client::initialize_from_link` saves the state before the first
-  `PostJoin`. a failed request leaves a state with a connection and nothing
-  else. `Client::connection` returns that connection, and the worker opens
-  an empty client ("Online", no chats) in place of the setup form.
-- fix: `Client::connection` returns none for that state, so the setup form
-  comes back and the link can start again on the same profile. it is task
-  4a of the plan of gateways stage B; the branch `feat/ios-client` has the
-  same rule on the old form of the state, and the two must meet at the
-  merge.
+- fixed in task 4a of gateways stage B: `Client::connection` returns none
+  for the state of a failed first link. the branch `feat/ios-client` has
+  the same rule on the old form of the state; the two must meet at the
+  merge (same test names).
+- open: the later start path `initialize_with_voucher` (task 6) must leave
+  no such state, or `Client::connection` must read it the same way.
 - open: the cause of the failed first `PostJoin` on the phone is not known
   (same Wi-Fi, local network access allowed).
 - open: the worker drops the real link error (`UnlockFailure::Other`), so

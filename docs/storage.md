@@ -94,6 +94,14 @@ application tables, all inside the encrypted database, represent:
   stopped. a device that waits for a link has a gateway with no secret. the
   state of an older version has one `connection` and one `enrollment`: the
   load reads them as gateway 0 and the next save writes `gateways`.
+- an unfinished first link: `Client::initialize_from_link` saves the state
+  before its first `PostJoin`. when that request fails, the state holds
+  gateway 0 with a connection and nothing else: no enrollment, no
+  registration, no `own`, no chats, no outbox. `Client::connection` reads
+  this state as no profile and returns none, so the client shows the setup
+  form, and a new link on the same vault and password replaces the state. a
+  waiting link (`own` is set), a registration, a chat, or an outbox item
+  keeps the connection. no data is deleted.
 - chats: a local chat ID, the MLS group ID, the own signature key of this
   chat, the peer and creator keys, the log ID with its read and write
   tokens, the manage token of a creator, the cursor, the numbers of own

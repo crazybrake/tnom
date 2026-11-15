@@ -58,7 +58,10 @@ do not read whole directories. read only the lines that the task needs.
 1. see a document outline first: `rg -n '^#' FILE`. then read one section.
 1. do not start a subagent for a search that `rg` or `tags` can do.
 1. generated files are blocked for file reads: `target/`, `.cache/`,
-   `.superpowers/`, `docs/evidence/runs/`, `Cargo.lock`, and `tags`.
+   `docs/evidence/runs/`, `Cargo.lock`, and `tags`.
+1. `.superpowers/` holds the work files of a plan (ledger, task briefs,
+   reports). read and write them; git ignores the directory, and it never
+   goes into a commit.
 1. features and their code: `docs/features.md`. read it first to find the
    files, rules, and tests of a feature; update it with the feature.
 1. current status: README.md, section "current status". `docs/handoff.md`

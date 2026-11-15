@@ -362,6 +362,41 @@ deleted profile leaves its leaves in all chats, and a deleted primary
 leaves the other devices with no primary. it belongs to stage 4 (removal
 and recovery) of the devices spec.
 
+## command-line tool for chats and invitations
+
+the owner asked on 2026-11-15 for a command-line tool that works with chats
+and invitations with no GUI and no terminal view (`im-tui`). today each
+action goes through a screen. the tool must do the main actions as commands
+that a script can run: list the chats, send and read messages, make and
+open contact codes and group codes, make and accept access invitations
+(gateways stage C), and redeem a voucher. the output must be easy to parse.
+it helps to test the stages part by part and to drive a live check from a
+script.
+
+owner decisions of 2026-11-15: both modes, one command for each start and a
+running process with a socket; the output format comes from a flag (text
+for a person, JSON for a script).
+
+the vault password (owner approved on 2026-11-15): the running process is
+the agent, as `ssh-agent`: it opens the vault once and keeps it open; a
+one-shot command goes through its socket (mode 0600, in the data folder)
+and needs no password. with no agent, a one-shot command asks on the
+terminal, or reads the password from a file descriptor (`--password-fd N`,
+as `gpg --passphrase-fd`). an environment variable is for tests only: other
+programs of the same user can read it (`ps eww`), and child processes get
+it. also: while the agent runs, one-shot commands must not open the vault
+themselves, because two processes would write one store.
+
+## a flood of requests into a group link
+
+found in the design of gateways stage C (2026-11-15). a group link is
+reusable and can go far. a holder of the link, also with no access to the
+server, can post until the box has 64 open requests; a real joiner then
+gets `quota` until the approvers reject the junk. a post makes no storage
+beyond the box limit, so the gateway is safe; the group is not. to do: a
+way for an approver to clear the junk at once, or a limit for each poster
+that does not link posters.
+
 ## product name
 
 the owner picks the product name later. all names come from

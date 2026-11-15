@@ -292,9 +292,10 @@ impl Wizard {
                         self.input.clear();
                         return Err(message);
                     }
-                    let code =
-                        Zeroizing::new(self.input.trim().to_owned());
-                    self.input.clear();
+                    // The taken buffer is wiped when it drops.
+                    let taken =
+                        Zeroizing::new(std::mem::take(&mut *self.input));
+                    let code = Zeroizing::new(taken.trim().to_owned());
                     let voucher = VoucherInput { code };
                     return Ok(Some(self.start(Start::Voucher(voucher))));
                 }

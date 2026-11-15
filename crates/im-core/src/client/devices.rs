@@ -497,7 +497,7 @@ impl Client {
             // The first entry is the first gateway. A gateway with no
             // secret gives a new device nothing, so it stays out.
             let first = state.first_gateway()?.id;
-            ensure!(state.access(first).is_ok(), DeviceProblem::NotLinked);
+            let can_pay = state.access(first).is_ok();
             let mut held: Vec<&Gateway> = state
                 .gateways
                 .iter()
@@ -517,6 +517,8 @@ impl Client {
                 own.offer = None;
                 return state.save(conn);
             }
+            // A reject needs no secret: only an accept does.
+            ensure!(can_pay, DeviceProblem::NotLinked);
             ensure!(own.pending.is_none(), DeviceProblem::Busy);
             ensure!(offer.expires_at > now()?, DeviceProblem::Expired);
             let gid = own.gid.clone().ok_or_else(invalid)?;
@@ -612,8 +614,12 @@ impl Client {
                 ) else {
                     continue;
                 };
-                // The first entry is the gateway of the code.
-                if reply.gateways[0].pin != first_pin {
+                // The first entry is the gateway of the code. A reply
+                // whose first grant cannot be right gives this device no
+                // secret, so another reply may come.
+                if reply.gateways[0].pin != first_pin
+                    || !transfer::grant_ok(&reply.gateways[0])
+                {
                     continue;
                 }
                 let Ok((gid, devices)) = self_group::join_self(

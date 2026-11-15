@@ -862,7 +862,11 @@ fn a_failed_first_link_resumes_setup_instead_of_an_empty_client(
         &code,
         "Phone",
     );
-    assert!(failed.is_err());
+    let error = failed.err().unwrap();
+    assert_eq!(
+        im_core::client::Problem::from_error(&error),
+        Some(im_core::client::Problem::Unavailable)
+    );
     fixture.fault(Fault::None);
     // The setup form shows again: the state has no connection.
     let vault = Vault::open(&path, PASSWORD)?;

@@ -342,6 +342,8 @@ pub enum RedeemProblem {
     Full,
     /// This profile has a registration on this gateway.
     Registered,
+    /// The reply did not come. The server may have used the code.
+    Lost,
 }
 
 impl RedeemProblem {
@@ -353,6 +355,11 @@ impl RedeemProblem {
                 "This server takes no new people today; try again tomorrow"
             }
             Self::Registered => "You already have access to this server",
+            Self::Lost => {
+                "The server did not answer, and the code may be used \
+                 now; try the same code again, and if it says the code \
+                 was used, ask for a new code"
+            }
         }
     }
 }

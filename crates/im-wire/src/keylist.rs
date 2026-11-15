@@ -286,17 +286,8 @@ mod tests {
         expected.extend_from_slice(&0x0304u64.to_be_bytes());
         assert_eq!(message, expected);
         assert_eq!(message.len(), 21 + 32 + 8 + 1 + 49);
-        let invite = ListedKey { kind: TokenKind::Invite, ..key_of(5) };
+        let invite = key(TokenKind::Invite, 5);
         let message = key_list_message(&pin, 0, &[invite]);
         assert_eq!(message[21 + 32 + 8 + 1], 1);
-    }
-
-    fn key_of(byte: u8) -> ListedKey {
-        ListedKey {
-            kind: TokenKind::Chat,
-            id: KeyId([byte; 32]),
-            starts_at: 0,
-            ends_at: 0,
-        }
     }
 }

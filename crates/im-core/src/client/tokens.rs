@@ -153,7 +153,24 @@ impl Client {
             return Err(halted());
         }
         if entry.chat.len() < REFILL_UNDER {
-            self.refill(gateway)?;
+            if let Err(error) = self.refill(gateway) {
+                let state = self.state()?;
+                let entry = state.gateway(gateway)?;
+                // A halt in the refill stops the tokens, but the
+                // enrollment still pays.
+                if entry.halted.is_some() {
+                    return match &entry.enrollment {
+                        Some(enrollment) => {
+                            Ok(Pay::Enrollment(enrollment.clone()))
+                        }
+                        None => Err(error),
+                    };
+                }
+                // Any other error leaves the stock in use.
+                if entry.chat.is_empty() {
+                    return Err(error);
+                }
+            }
         }
         let state = self.state()?;
         match state.gateway(gateway)?.chat.first() {
@@ -225,7 +242,10 @@ impl Client {
                 continue;
             }
             let paid = matches!(pay, Pay::Token(_));
-            let reply = if paid {
+            let reply = if paid && again {
+                // The tokens of the rounds were all refused.
+                return Err(invalid());
+            } else if paid {
                 result?
             } else {
                 result.map_err(enrollment_error)?
@@ -277,14 +297,13 @@ impl Client {
     /// this when a gateway came back from a backup, so that its counter
     /// went down.
     pub fn resume_gateway(&mut self, id: GatewayId) -> Result<()> {
-        self.update(id, |entry| {
-            entry.halted = None;
-            entry.list = None;
-            entry.told = None;
-        })?;
         // The chats tell the new list, whatever its counter.
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
+            let entry = state.gateway_mut(id)?;
+            entry.halted = None;
+            entry.list = None;
+            entry.told = None;
             for chat in &mut state.chats {
                 if chat.gateway == id {
                     chat.keys_sent = 0;
@@ -593,6 +612,8 @@ fn redeem_error(error: anyhow::Error) -> anyhow::Error {
         Some(Code::Unauthorized) => RedeemProblem::Invalid.into(),
         Some(Code::Conflict) => RedeemProblem::Used.into(),
         Some(Code::Quota) => RedeemProblem::Full.into(),
+        // The reply did not come: the server may have used the right.
+        None => RedeemProblem::Lost.into(),
         _ => error,
     }
 }

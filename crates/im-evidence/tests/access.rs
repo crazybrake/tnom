@@ -209,6 +209,8 @@ fn tokens_of_a_rotated_key_are_dropped_and_issued_again() -> Result<()> {
     client.create_contact()?;
     assert_eq!(client.snapshot()?.chats.len(), 2);
     assert_eq!(seen(&fixture, "issue").len(), 2);
+    // the old token got `expired`: three log requests in all
+    assert_eq!(seen(&fixture, "create_log").len(), 3);
     assert_eq!(stock(&client), 49);
     drop(client);
     let current = server_key(&fixture);
@@ -300,6 +302,11 @@ fn a_linked_device_invites_to_a_group_that_a_token_paid() -> Result<()> {
     let mut phone = fixture.reopen("a2")?;
     let code = phone.create_invite(chat, once())?;
     assert!(!code.is_empty());
+    // a token paid each log, and no enrollment was sent
+    let logs = seen(&fixture, "create_log");
+    assert!(!logs.is_empty());
+    assert!(logs.iter().all(|log| log["token"]["key"].is_string()));
+    assert!(logs.iter().all(|log| log.get("enrollment").is_none()));
     Ok(())
 }
 
@@ -771,6 +778,10 @@ fn a_halted_gateway_gives_no_refund() -> Result<()> {
     assert!(alice.snapshot()?.gateways[0].halted.is_some());
     bob.leave(bob_chat)?;
     common::pump(&mut alice, &mut bob)?;
+    // the refund would run: the peer left, and alice has a registration
+    let view = alice.snapshot()?;
+    assert_eq!(view.chats[0].problem, Some(Problem::PeerLeft));
+    assert!(view.gateways[0].registered);
     let before = stock(&alice);
     alice.leave(alice_chat)?;
     assert!(alice.snapshot()?.chats.is_empty());
@@ -814,6 +825,121 @@ fn an_unavailable_join_box_costs_no_place() -> Result<()> {
     assert_eq!(stock(&alice), 50);
     assert_eq!(seen(&fixture, "delete_log").len(), 1);
     assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+/// The stored chat tokens of a closed profile, as JSON.
+fn stored_stock(fixture: &Fixture, name: &str) -> Vec<Value> {
+    let state = fixture.read_state(name).unwrap();
+    state["gateways"][0]["chat"].as_array().unwrap().clone()
+}
+
+#[test]
+fn an_unavailable_create_keeps_the_token() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    fixture.fault(Fault::CreateLogUnavailable);
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
+    assert_eq!(stock(&client), 50);
+    fixture.fault(Fault::None);
+    client.create_contact()?;
+    // one token paid the one chat
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn an_exchange_with_one_spent_token_keeps_the_rest() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    // put the token that the server spent back in the stock
+    let spent = seen(&fixture, "create_log")[0]["token"].clone();
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        chat.insert(0, spent);
+    })?;
+    assert_eq!(stored_stock(&fixture, "a").len(), 50);
+    let mut client = fixture.reopen("a")?;
+    advance_server_clock(30 * DAY + 10);
+    Client::advance_clock(30 * DAY + 10);
+    client.sync()?;
+    // the whole batch failed, then each token alone: 49 are exchanged
+    assert_eq!(stock(&client), 49);
+    assert!(seen(&fixture, "exchange").len() > 2);
+    drop(client);
+    let current = server_key(&fixture);
+    assert!(stock_keys(&fixture, "a").iter().all(|key| *key == current));
+    Ok(())
+}
+
+#[test]
+fn four_dead_tokens_end_a_new_chat_with_a_clear_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    for _ in 0..4 {
+        client.create_contact()?;
+    }
+    drop(client);
+    let spent: Vec<Value> = seen(&fixture, "create_log")
+        .iter()
+        .map(|request| request["token"].clone())
+        .collect();
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        for token in spent {
+            chat.insert(0, token);
+        }
+    })?;
+    let mut client = fixture.reopen("a")?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Invalid));
+    assert_eq!(client.snapshot()?.chats.len(), 4);
+    assert_eq!(stock(&client), 46);
+    Ok(())
+}
+
+#[test]
+fn a_failed_refill_leaves_a_small_stock_in_use() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        chat.truncate(9);
+    })?;
+    let mut client = fixture.reopen("a")?;
+    fixture.fault(Fault::IssueUnavailable);
+    client.create_contact()?;
+    assert_eq!(stock(&client), 8);
+    // with no stock the error of the refill is the error of the chat
+    drop(client);
+    fixture.edit_state("a", |state| {
+        state["gateways"][0]["chat"] = Value::Array(Vec::new());
+    })?;
+    let mut client = fixture.reopen("a")?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
+    Ok(())
+}
+
+#[test]
+fn a_lost_redeem_reply_says_that_the_code_may_be_used() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = client.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    assert!(error.to_string().contains("may be used"));
+    assert!(!client.snapshot()?.gateways[0].registered);
+    // the server used the right: a second try says so
+    fixture.fault(Fault::None);
+    let error = client.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
     Ok(())
 }
 

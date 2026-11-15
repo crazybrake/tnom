@@ -68,6 +68,10 @@ pub enum Fault {
     DeleteLogUnavailable,
     /// Each new join box gets `unavailable`, and nothing is made.
     CreateJoinBoxUnavailable,
+    /// Each issue gets `unavailable`, and nothing is made.
+    IssueUnavailable,
+    /// The server uses the next voucher, and the client sees an error.
+    LoseRedeemReply,
 }
 
 #[derive(Clone)]
@@ -313,6 +317,17 @@ impl Mailbox for Direct {
             || (fault == Fault::CreateLogUnavailable && create)
         {
             return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::IssueUnavailable
+            && matches!(operation, Operation::Issue { .. })
+        {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::LoseRedeemReply
+            && matches!(operation, Operation::Redeem { .. })
+        {
+            self.call(operation)?;
+            return Err(anyhow!("connection lost"));
         }
         if fault == Fault::CreateJoinBoxUnavailable
             && matches!(operation, Operation::CreateJoinBox { .. })

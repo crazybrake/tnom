@@ -289,14 +289,19 @@ pub fn seal_link_reply(
     plaintext.extend_from_slice(&(grants.len() as u32).to_be_bytes());
     plaintext.extend_from_slice(&grants);
     plaintext.extend_from_slice(&reply.welcome);
+    seal_plain(secret, &plaintext, to, device)
+}
+
+/// The two layers of a reply: HPKE to the key of D2, then the secret
+/// of the link.
+fn seal_plain(
+    secret: &[u8; 32],
+    plaintext: &[u8],
+    to: &Token,
+    device: &MemberId,
+) -> Result<Vec<u8>> {
     let inner = RustCrypto::default()
-        .hpke_seal(
-            REPLY_HPKE,
-            &to.0,
-            REPLY_INFO,
-            &device.0 .0,
-            plaintext.as_slice(),
-        )
+        .hpke_seal(REPLY_HPKE, &to.0, REPLY_INFO, &device.0 .0, plaintext)
         .map_err(|_| anyhow!("reply encryption failed"))?
         .tls_serialize_detached()?;
     let plaintext = Zeroizing::new(inner);
@@ -559,6 +564,70 @@ mod tests {
         // a reply with no gateway has no first gateway
         let none = reply(Vec::new());
         assert!(seal_link_reply(&[4; 32], &none, &public, &leaf).is_err());
+    }
+
+    /// The sealed text of a plain text that `seal_link_reply` would
+    /// never make.
+    fn sealed_raw(plaintext: &[u8]) -> (Vec<u8>, Token, MemberId) {
+        let (private, public) = new_reply_key().unwrap();
+        let leaf = MemberId(Fixed([11; 32]));
+        let sealed =
+            seal_plain(&[4; 32], plaintext, &public, &leaf).unwrap();
+        (sealed, private, leaf)
+    }
+
+    fn opens(plaintext: &[u8]) -> bool {
+        let (sealed, private, leaf) = sealed_raw(plaintext);
+        open_link_reply(&[4; 32], &sealed, &private, &leaf).is_ok()
+    }
+
+    /// Three tokens, the length of the grants, the grants, the welcome.
+    fn plain(length: u32, grants: &[u8], welcome: &[u8]) -> Vec<u8> {
+        let mut plain = vec![1; 96];
+        plain.extend_from_slice(&length.to_be_bytes());
+        plain.extend_from_slice(grants);
+        plain.extend_from_slice(welcome);
+        plain
+    }
+
+    #[test]
+    fn a_damaged_link_reply_is_refused() {
+        let good =
+            serde_json::to_vec(&vec![grant(20, true, true)]).unwrap();
+        let length = good.len() as u32;
+        assert!(opens(&plain(length, &good, b"welcome")));
+        // an empty welcome opens here; the join of the group refuses it
+        assert!(opens(&plain(length, &good, b"")));
+        // too short for the fixed part
+        assert!(!opens(&[1; 99]));
+        // a length longer than the text
+        assert!(!opens(&plain(length + 1, &good, b"")));
+        // a length over the limit
+        let big = (MAX_GRANTS + 1) as u32;
+        assert!(!opens(&plain(big, &vec![b' '; MAX_GRANTS + 1], b"")));
+        // grants that are not a list of grants
+        assert!(!opens(&plain(2, b"{}", b"welcome")));
+        assert!(!opens(&plain(4, b"nope", b"welcome")));
+        // an empty list has no first gateway
+        assert!(!opens(&plain(2, b"[]", b"welcome")));
+        // bytes that are too short, or damaged
+        let (private, public) = new_reply_key().unwrap();
+        let leaf = MemberId(Fixed([11; 32]));
+        let sealed = seal_link_reply(
+            &[4; 32],
+            &reply(vec![grant(20, true, true)]),
+            &public,
+            &leaf,
+        )
+        .unwrap();
+        assert!(open_link_reply(&[4; 32], &sealed[..24], &private, &leaf)
+            .is_err());
+        let mut damaged = sealed.clone();
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        assert!(
+            open_link_reply(&[4; 32], &damaged, &private, &leaf).is_err()
+        );
     }
 
     #[test]

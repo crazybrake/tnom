@@ -389,13 +389,20 @@ const MAX_GATEWAY_NAME: usize = 100;
 
 /// The gateway with this pin; a new one when this device has none.
 /// An endpoint that cannot be right gives an error.
+fn endpoint_ok(endpoint: &str) -> bool {
+    !endpoint.is_empty() && endpoint.len() <= MAX_ENDPOINT
+}
+
+/// Whether `take_grant` can take this grant.
+pub(super) fn grant_ok(grant: &GatewayGrant) -> bool {
+    endpoint_ok(&grant.endpoint)
+}
+
 fn find_or_add(
     state: &mut State,
     connection: &ConnectionInfo,
 ) -> Result<GatewayId> {
-    if connection.endpoint.is_empty()
-        || connection.endpoint.len() > MAX_ENDPOINT
-    {
+    if !endpoint_ok(&connection.endpoint) {
         return Err(invalid());
     }
     Ok(state.add_gateway(connection.clone()))

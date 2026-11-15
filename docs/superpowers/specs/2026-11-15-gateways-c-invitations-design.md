@@ -92,6 +92,9 @@ part comes with its GUI and terminal screens, not in stage E only.
 8. no compatibility with old builds for now: the protocol version goes to
    4; the server, each device of the owner, and the iOS branch update
    together.
+9. version 4 is the first version that can grow without a break (part 0,
+   2026-11-15): after the release of the system, a new feature must not
+   break old clients. the features of stage C are the first named features.
 
 ## approaches
 
@@ -130,6 +133,36 @@ part comes with its GUI and terminal screens, not in stage E only.
   it belongs to step 3 of the gateways design.
 
 ## the design
+
+### part 0: a protocol that can grow
+
+each level has its own peer, and the peer tells what it can do; a side uses
+a feature only when the peer told it.
+
+- client and server: a new operation `hello {}` gives
+  `hello {min, max, features}`: the range of protocol versions that the
+  server takes and the names of its features (for stage C: the reply slots,
+  `make_right`, `balance`). a small addition is a new name, not a new
+  version; the version goes up only for a break. a client sends a new field
+  or operation only when the server named its feature; the server sends a
+  new reply field only for a request that used that feature. so both sides
+  keep the strict parse (`deny_unknown_fields`). a request with a version
+  under `min` gets a new code `upgrade`, and the client shows "Update the
+  app to use this server".
+- client and client in a chat: one rule for each feature of a chat, as
+  `devices-v1` today: a feature is on in a chat when each writer named it
+  in its `caps` record. a record that a client can skip goes behind `caps`;
+  a change of the group state that each member must understand goes behind
+  `RequiredCapabilities` of MLS, so a client that cannot read it cannot
+  join. the backlog item on version skew (`devices-v2`) uses this rule.
+- codes: a reader that does not know the magic of an `im:` code that has
+  the form of a code shows "This code is from a newer version; update the
+  app", not "invalid code".
+- the listed token key gets a `suite` field (today `ristretto255-SHA512`),
+  so that a later suite needs no new version.
+- release rules that need no code now go to the backlog: how long a server
+  takes the version before, and stored example frames and codes of each
+  version that the tests read.
 
 ### part 1: reply slots in the join box
 

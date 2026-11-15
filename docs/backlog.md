@@ -387,6 +387,14 @@ programs of the same user can read it (`ps eww`), and child processes get
 it. also: while the agent runs, one-shot commands must not open the vault
 themselves, because two processes would write one store.
 
+## protocol rules for the release
+
+from part 0 of gateways stage C (2026-11-15): version 4 has `hello`, named
+features, and the code `upgrade`. before the release to other people:
+choose how long a server takes the version before the current one (N
+months), and keep example frames, records, and codes of each released
+version in the repo, with tests that the new build reads them.
+
 ## a flood of requests into a group link
 
 found in the design of gateways stage C (2026-11-15). a group link is

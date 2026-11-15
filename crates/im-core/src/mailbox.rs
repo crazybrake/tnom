@@ -15,6 +15,7 @@ impl fmt::Display for ServiceError {
             Code::Conflict => "service envelope conflict",
             Code::Unavailable => "service unavailable",
             Code::Closed => "join box closed",
+            Code::Upgrade => "update the app to use this server",
         })
     }
 }

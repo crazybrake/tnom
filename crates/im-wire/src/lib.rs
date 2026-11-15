@@ -140,7 +140,18 @@ pub enum TokenKind {
     Invite,
 }
 
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
+/// The oldest version that the server takes. A request under it gets
+/// `Code::Upgrade`.
+pub const MIN_VERSION: u16 = 4;
+
+/// Names of the features of a server, as `Reply::Hello` lists them. A
+/// side uses a feature only when the peer named it.
+pub mod features {
+    pub const ANSWERS: &str = "answers";
+    pub const MAKE_RIGHT: &str = "make_right";
+    pub const BALANCE: &str = "balance";
+}
 pub const MAX_JOIN_REQUEST: usize = 8192;
 pub const MAX_FETCH: u32 = 32;
 
@@ -157,6 +168,8 @@ pub struct Request {
 #[serde(tag = "op", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Operation {
+    /// Asks for the version range and the features of the server.
+    Hello {},
     CheckEnrollment {
         enrollment: Token,
     },
@@ -274,6 +287,12 @@ pub struct JoinEntry {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Done,
+    /// The versions that the server takes and its features (sorted).
+    Hello {
+        min: u16,
+        max: u16,
+        features: Vec<String>,
+    },
     Log {
         log: LogId,
     },
@@ -328,6 +347,8 @@ pub enum Code {
     Conflict,
     Unavailable,
     Closed,
+    /// The version of the request is under `MIN_VERSION`.
+    Upgrade,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -359,6 +380,27 @@ pub fn read_frame<R: Read, T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&body).map_err(|_| anyhow!("invalid frame"))
 }
 
+/// Reads one frame and returns its body, without a parse.
+pub fn read_frame_bytes<R: Read>(
+    reader: &mut R,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut header = [0; 4];
+    reader.read_exact(&mut header)?;
+    let length = u32::from_be_bytes(header) as usize;
+    ensure!((1..=MAX_FRAME).contains(&length), "invalid frame size");
+    let mut body = Zeroizing::new(vec![0; length]);
+    reader.read_exact(&mut body)?;
+    Ok(body)
+}
+
+/// The fields of a request that a server reads before the strict
+/// parse of the operation.
+#[derive(Deserialize)]
+pub struct RequestHead {
+    pub version: u16,
+    pub request_id: u64,
+}
+
 pub fn write_frame<W: Write, T: Serialize>(
     writer: &mut W,
     value: &T,
@@ -375,7 +417,7 @@ fn supported_version<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<u16, D::Error> {
     let version = u16::deserialize(d)?;
-    if version != PROTOCOL_VERSION {
+    if !(MIN_VERSION..=PROTOCOL_VERSION).contains(&version) {
         return Err(serde::de::Error::custom("unsupported version"));
     }
     Ok(version)
@@ -385,6 +427,7 @@ impl Operation {
     /// A name that is safe for logs. It holds no field of the operation.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Hello { .. } => "hello",
             Self::CheckEnrollment { .. } => "check_enrollment",
             Self::CreateLog { .. } => "create_log",
             Self::Append { .. } => "append",
@@ -401,5 +444,20 @@ impl Operation {
             Self::Exchange { .. } => "exchange",
             Self::DeleteLog { .. } => "delete_log",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_of_version_3_does_not_parse() {
+        let old =
+            br#"{"version":3,"request_id":1,"operation":{"op":"hello"}}"#;
+        assert!(serde_json::from_slice::<Request>(old).is_err());
+        let new =
+            br#"{"version":4,"request_id":1,"operation":{"op":"hello"}}"#;
+        assert!(serde_json::from_slice::<Request>(new).is_ok());
     }
 }

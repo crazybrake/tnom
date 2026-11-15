@@ -256,6 +256,7 @@ fn each_reply_round_trips() -> Result<()> {
                     id: public.id(),
                     starts_at: 1,
                     ends_at: 2,
+                    suite: "ristretto255-SHA512".into(),
                 }],
                 certificate: Blob::new(vec![4; 300])?,
                 signature: Blob::new(vec![5; 72])?,

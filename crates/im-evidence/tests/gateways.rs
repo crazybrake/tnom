@@ -288,3 +288,19 @@ fn a_chat_on_another_gateway_goes_to_a_linked_device() -> Result<()> {
     assert_eq!(gateway_of(&seen, &alice_b), b.name());
     Ok(())
 }
+
+#[test]
+fn a_client_learns_the_features_of_a_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("alice")?;
+    let features = alice.server_features(0)?;
+    assert!(features.iter().all(|name| [
+        "answers",
+        "balance",
+        "make_right"
+    ]
+    .contains(&name.as_str())));
+    alice.server_features(0)?;
+    assert_eq!(fixture.shared.count("hello"), 1);
+    Ok(())
+}

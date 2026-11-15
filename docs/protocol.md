@@ -2,7 +2,7 @@
 
 ## status
 
-version 3. version 2 replaced the first-chat queues and grants with one log
+version 4. version 2 replaced the first-chat queues and grants with one log
 for each chat and one identity for each chat. version 3 adds record
 deletion, record digests, and the hash chain of a group log. see
 [ADR 0004](adr/0004-identity-and-log-for-each-chat.md). there is no
@@ -19,8 +19,19 @@ operating system random source.
 each service frame is a four-byte length followed by one UTF-8 JSON object.
 the length excludes its own four bytes. reject zero-length frames and
 lengths above 262144 bytes before reading or allocating the body. requests
-and responses have `version: 3`. the server refuses any other version with
-`invalid`.
+and responses have `version: 4`. the server takes the versions
+`MIN_VERSION` to `PROTOCOL_VERSION` (both 4). it reads `version` before the
+strict parse of the operation: a version under `MIN_VERSION` gets the error
+code `upgrade` (the client shows "Update the app to use this server"), and
+a version over `PROTOCOL_VERSION` gets `invalid`. there is no compatibility
+with version 3.
+
+`hello {}` asks for the range and the features of the server. the reply is
+`hello {min, max, features}`: `min` and `max` are the versions that the
+server takes, and `features` is a sorted list of names (`answers`,
+`make_right`, `balance`). a side uses a feature only when the peer named
+it. the client sends one `hello` for each new connection when it needs the
+features, and keeps the set until the connection drops.
 
 use strict schemas: reject unknown fields, duplicate fields, wrong types,
 and trailing data. binary JSON fields use base64url without padding, in the
@@ -100,7 +111,10 @@ wire forms:
 - a key ID is the full SHA-256 of the public key, 32 bytes.
 - a token is
   `{"key": KEY_ID, "token": {"input": 32 bytes, "output": 64 bytes}}`.
-- a listed key is `{"kind", "id", "starts_at", "ends_at"}`.
+- a listed key is `{"kind", "id", "starts_at", "ends_at", "suite"}`.
+  `suite` is `ristretto255-SHA512` and is part of the signed key list
+  message (the tag is `im token key list v2`): the length of the suite (one
+  byte) and the suite follow `ends_at` of each key.
 - a signed key list is `{"counter", "keys", "certificate", "signature"}`:
   `keys` has at most 8 listed keys, `certificate` is the TLS certificate of
   the gateway (DER, base64url), and `signature` is the signature of the TLS

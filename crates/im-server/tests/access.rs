@@ -1040,3 +1040,18 @@ fn token_keys_need_an_identity() {
     assert!(service.set_identity(certificate, other).is_err());
     denied(&mut service, Operation::TokenKeys {}, Code::Unavailable);
 }
+
+#[test]
+fn a_listed_key_names_its_suite() {
+    let (_dir, mut service) =
+        bare(AccessSettings { key_period: PERIOD, ..Default::default() });
+    let (certificate, private_key) = identity();
+    let pin = pin_of(&certificate);
+    service.set_identity(certificate, private_key).unwrap();
+    let (list, _) = listed(&mut service);
+    assert!(!list.keys.is_empty());
+    for key in &list.keys {
+        assert_eq!(key.suite, "ristretto255-SHA512");
+    }
+    assert_eq!(list.verify(&pin), Ok(()));
+}

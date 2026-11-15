@@ -103,6 +103,8 @@ pub enum Problem {
     NoAccess,
     /// The server refuses more tokens for new chats.
     ChatLimit,
+    /// The server takes only newer versions of the protocol.
+    Upgrade,
 }
 
 impl Problem {
@@ -125,6 +127,7 @@ impl Problem {
                 "You have no access to this server; ask for an invitation"
             }
             Self::ChatLimit => "Chat limit of this server reached",
+            Self::Upgrade => "Update the app to use this server",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -143,6 +146,7 @@ impl Problem {
             im_wire::Code::Invalid => Self::Invalid,
             im_wire::Code::Conflict => Self::Conflict,
             im_wire::Code::Closed => Self::Expired,
+            im_wire::Code::Upgrade => Self::Upgrade,
         })
     }
 }
@@ -633,6 +637,16 @@ impl Client {
 
     /// Creates a code for a new direct chat on a gateway. The chat
     /// waits for one join request in its join box.
+    /// The features that the server of a gateway names in its
+    /// `hello`. One `hello` for each connection.
+    pub fn server_features(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        let state = self.state()?;
+        Ok(self.mailboxes.features(&state, gateway)?.clone())
+    }
+
     pub fn create_contact_on(
         &mut self,
         gateway: GatewayId,

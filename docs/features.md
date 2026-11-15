@@ -18,6 +18,18 @@ change. the state is of 2026-11-09.
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
   connection as gateway 0. each chat holds its gateway ID. tests:
   `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
+- protocol version 4 (`im-wire`: `PROTOCOL_VERSION`, `MIN_VERSION`):
+  `Operation::Hello` and `Reply::Hello` name the version range and the
+  features (`im_wire::features`; `im-server` `FEATURES`, empty until tasks
+  3 and 8 of stage C). a version under `MIN_VERSION` gets `Code::Upgrade`
+  (`QueueService::handle_frame`; `Problem::Upgrade`). the client asks once
+  for each connection (`Mailboxes::features`, `Client::server_features`).
+  `ListedKey.suite` is signed in the key list. tests: `im-wire` lib
+  (`a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`
+  (`an_old_version_gets_upgrade`, `hello_names_the_range_and_the_features`,
+  ignored until task 8), `tests/access.rs`
+  (`a_listed_key_names_its_suite`), `im-evidence/tests/gateways.rs`
+  (`a_client_learns_the_features_of_a_gateway`).
 - a chat can live on any gateway of the profile: `Chat::new` takes the
   gateway of its log. `create_contact` and `create_group` use the first
   gateway; `create_contact_on(gateway)` makes a contact on a named one. a

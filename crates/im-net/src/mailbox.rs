@@ -94,7 +94,8 @@ impl Mailbox for RemoteMailbox {
             ensure!(
                 matches!(
                     (&request.operation, reply),
-                    (Operation::CheckEnrollment { .. }, Reply::Done)
+                    (Operation::Hello {}, Reply::Hello { .. })
+                        | (Operation::CheckEnrollment { .. }, Reply::Done)
                         | (Operation::CreateLog { .. }, Reply::Log { .. })
                         | (
                             Operation::Append { .. },

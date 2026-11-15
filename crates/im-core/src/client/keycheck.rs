@@ -206,6 +206,7 @@ mod tests {
                 id: public.id(),
                 starts_at: 10,
                 ends_at: 110,
+                suite: im_wire::keylist::SUITE.to_string(),
             })
             .collect();
         (listed, publics)

@@ -8,8 +8,8 @@ use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
     Blob, Code, Fixed, Hash, JoinEntry, LogId, Operation, Outcome, Record,
-    Reply, Request, Response, Token, TokenKind, MAX_FETCH, MAX_FRAME,
-    MAX_JOIN_REQUEST, PROTOCOL_VERSION,
+    Reply, Request, RequestHead, Response, Token, TokenKind, MAX_FETCH,
+    MAX_FRAME, MAX_JOIN_REQUEST, MIN_VERSION, PROTOCOL_VERSION,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -19,6 +19,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
+
+/// The names of the features of this server, sorted. Tasks 3 and 8
+/// add `answers`, `balance`, and `make_right`.
+pub const FEATURES: &[&str] = &[];
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -390,6 +394,29 @@ impl QueueService {
         })
     }
 
+    /// Handles the body of one frame. It reads the version before the
+    /// strict parse of the operation: a version under `MIN_VERSION`
+    /// gets `Code::Upgrade`, a version over `PROTOCOL_VERSION` gets
+    /// `Code::Invalid`. A body with no readable head is an error.
+    pub fn handle_frame(&mut self, body: &[u8]) -> Result<Response> {
+        let head: RequestHead = serde_json::from_slice(body)
+            .map_err(|_| anyhow!("invalid frame"))?;
+        let refuse = |code| Response {
+            version: PROTOCOL_VERSION,
+            request_id: head.request_id,
+            outcome: Outcome::Error(code),
+        };
+        if head.version < MIN_VERSION {
+            return Ok(refuse(Code::Upgrade));
+        }
+        if head.version > PROTOCOL_VERSION {
+            return Ok(refuse(Code::Invalid));
+        }
+        let request: Request = serde_json::from_slice(body)
+            .map_err(|_| anyhow!("invalid frame"))?;
+        Ok(self.handle(request))
+    }
+
     pub fn handle(&mut self, request: Request) -> Response {
         let Request { version, request_id, operation } = request;
         let kind = operation.kind();
@@ -399,7 +426,9 @@ impl QueueService {
             log_bytes: self.log_limit,
             total_bytes: self.total_limit,
         };
-        let outcome = if version != PROTOCOL_VERSION {
+        let outcome = if version < MIN_VERSION {
+            Outcome::Error(Code::Upgrade)
+        } else if version > PROTOCOL_VERSION {
             Outcome::Error(Code::Invalid)
         } else {
             let settings = &self.access;
@@ -756,6 +785,14 @@ fn dispatch(
 ) -> Result<Reply> {
     let now = limits.now;
     match operation {
+        Operation::Hello {} => Ok(Reply::Hello {
+            min: MIN_VERSION,
+            max: PROTOCOL_VERSION,
+            features: FEATURES
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+        }),
         Operation::CheckEnrollment { enrollment } => {
             enrolled(conn, &enrollment)?;
             Ok(Reply::Done)

@@ -52,6 +52,9 @@ struct Watched {
     /// Where the mailbox is connected to.
     connection: ConnectionInfo,
     down: bool,
+    /// The features that the server named in its `hello`, asked at
+    /// the first need and kept until the connection drops.
+    features: Option<BTreeSet<String>>,
 }
 
 impl Mailbox for Watched {
@@ -126,12 +129,39 @@ impl Mailboxes {
                     mailbox,
                     connection: connection.clone(),
                     down: false,
+                    features: None,
                 },
             );
         }
         self.open
             .get_mut(&id)
             .map(|mailbox| mailbox as &mut dyn Mailbox)
+            .ok_or_else(|| anyhow!("gateway unavailable"))
+    }
+
+    /// The features of the server of a gateway. One `hello` for each
+    /// new connection; the set stays with the connection. A side uses
+    /// a feature only when the peer named it.
+    pub fn features(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+    ) -> Result<&BTreeSet<String>> {
+        self.get(state, id)?;
+        let watched = self
+            .open
+            .get_mut(&id)
+            .ok_or_else(|| anyhow!("gateway unavailable"))?;
+        if watched.features.is_none() {
+            let reply = watched.request(Operation::Hello {})?;
+            let Reply::Hello { features, .. } = reply else {
+                return Err(anyhow!("invalid service response"));
+            };
+            watched.features = Some(features.into_iter().collect());
+        }
+        watched
+            .features
+            .as_ref()
             .ok_or_else(|| anyhow!("gateway unavailable"))
     }
 

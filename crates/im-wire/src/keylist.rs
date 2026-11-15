@@ -11,7 +11,7 @@ use webpki::EndEntityCert;
 
 /// The most keys in one list.
 pub const MAX_LISTED_KEYS: usize = 8;
-const TAG: &[u8] = b"im token key list v1\0";
+const TAG: &[u8] = b"im token key list v2\0";
 
 /// A token key in a list, without its public key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +21,14 @@ pub struct ListedKey {
     pub id: KeyId,
     pub starts_at: u64,
     pub ends_at: u64,
+    /// The VOPRF suite of the key. A list stored by an older server
+    /// has none; it differs from the current keys and is replaced.
+    #[serde(default)]
+    pub suite: String,
 }
+
+/// The suite of the keys of this version.
+pub const SUITE: &str = "ristretto255-SHA512";
 
 /// The token keys of a gateway, signed with its TLS key. Two lists of
 /// one counter with other keys prove that the gateway split its
@@ -68,7 +75,8 @@ fn kind_byte(kind: TokenKind) -> u8 {
 
 /// The signed bytes: the tag, the pin, the counter (big-endian), the
 /// count of keys, then for each key in list order its kind, its ID,
-/// `starts_at`, and `ends_at` (big-endian). The tag keeps the message
+/// `starts_at`, and `ends_at` (big-endian), then the length of its
+/// suite (one byte) and the suite (UTF-8). The tag keeps the message
 /// apart from a TLS signature of the same key. A count above 255 is
 /// written as 255; `verify` refuses such a list before.
 pub fn key_list_message(
@@ -76,7 +84,7 @@ pub fn key_list_message(
     counter: u64,
     keys: &[ListedKey],
 ) -> Vec<u8> {
-    let mut message = Vec::with_capacity(TAG.len() + 41 + 49 * keys.len());
+    let mut message = Vec::with_capacity(TAG.len() + 41 + 68 * keys.len());
     message.extend_from_slice(TAG);
     message.extend_from_slice(&pin.0);
     message.extend_from_slice(&counter.to_be_bytes());
@@ -86,6 +94,8 @@ pub fn key_list_message(
         message.extend_from_slice(&key.id.0);
         message.extend_from_slice(&key.starts_at.to_be_bytes());
         message.extend_from_slice(&key.ends_at.to_be_bytes());
+        message.push(u8::try_from(key.suite.len()).unwrap_or(u8::MAX));
+        message.extend_from_slice(key.suite.as_bytes());
     }
     message
 }
@@ -184,6 +194,7 @@ mod tests {
             id: KeyId([starts_at as u8; 32]),
             starts_at,
             ends_at: starts_at + 100,
+            suite: SUITE.to_string(),
         }
     }
 
@@ -274,9 +285,10 @@ mod tests {
             id: KeyId([5; 32]),
             starts_at: 0x0102,
             ends_at: 0x0304,
+            suite: "s".to_string(),
         };
         let message = key_list_message(&pin, 0x0a0b, &[one]);
-        let mut expected = b"im token key list v1\0".to_vec();
+        let mut expected = b"im token key list v2\0".to_vec();
         expected.extend_from_slice(&[3; 32]);
         expected.extend_from_slice(&0x0a0bu64.to_be_bytes());
         expected.push(1);
@@ -284,8 +296,10 @@ mod tests {
         expected.extend_from_slice(&[5; 32]);
         expected.extend_from_slice(&0x0102u64.to_be_bytes());
         expected.extend_from_slice(&0x0304u64.to_be_bytes());
+        expected.push(1);
+        expected.push(b's');
         assert_eq!(message, expected);
-        assert_eq!(message.len(), 21 + 32 + 8 + 1 + 49);
+        assert_eq!(message.len(), 21 + 32 + 8 + 1 + 49 + 2);
         let invite = key(TokenKind::Invite, 5);
         let message = key_list_message(&pin, 0, &[invite]);
         assert_eq!(message[21 + 32 + 8 + 1], 1);

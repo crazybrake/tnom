@@ -674,6 +674,7 @@ pub(crate) fn token_keys(
             id: public.id(),
             starts_at: starts as u64,
             ends_at: ends as u64,
+            suite: im_wire::keylist::SUITE.to_string(),
         });
         publics.push(public);
     }

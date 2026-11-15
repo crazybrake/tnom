@@ -825,3 +825,48 @@ fn an_old_database_gets_the_new_columns() {
     let reply = delete(&mut service, &created, first, &RECORD_TOKEN);
     assert!(matches!(reply.outcome, Outcome::Ok(Reply::Done)));
 }
+
+#[test]
+#[ignore = "the list of features is complete in task 8"]
+fn hello_names_the_range_and_the_features() {
+    let (_dir, mut service) = service();
+    let Reply::Hello { min, max, features } =
+        ok(&mut service, Operation::Hello {})
+    else {
+        panic!("expected hello")
+    };
+    assert_eq!((min, max), (4, 4));
+    assert_eq!(features, ["answers", "balance", "make_right"]);
+}
+
+#[test]
+fn hello_names_the_range_and_a_sorted_list() {
+    let (_dir, mut service) = service();
+    let Reply::Hello { min, max, features } =
+        ok(&mut service, Operation::Hello {})
+    else {
+        panic!("expected hello")
+    };
+    assert_eq!((min, max), (4, 4));
+    let mut sorted = features.clone();
+    sorted.sort();
+    assert_eq!(features, sorted);
+}
+
+#[test]
+fn an_old_version_gets_upgrade() {
+    let (_dir, mut service) = service();
+    let old =
+        br#"{"version":3,"request_id":5,"operation":{"op":"hello"}}"#;
+    let response = service.handle_frame(old).unwrap();
+    assert_eq!(response.request_id, 5);
+    assert!(matches!(response.outcome, Outcome::Error(Code::Upgrade)));
+    let new =
+        br#"{"version":5,"request_id":6,"operation":{"op":"hello"}}"#;
+    let response = service.handle_frame(new).unwrap();
+    assert!(matches!(response.outcome, Outcome::Error(Code::Invalid)));
+    let now =
+        br#"{"version":4,"request_id":7,"operation":{"op":"hello"}}"#;
+    let response = service.handle_frame(now).unwrap();
+    assert!(matches!(response.outcome, Outcome::Ok(Reply::Hello { .. })));
+}

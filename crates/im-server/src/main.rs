@@ -18,7 +18,7 @@ use im_server::{
     voucher::VoucherCode,
     QueueService,
 };
-use im_wire::{read_frame, write_frame, Fixed, Request, Token};
+use im_wire::{read_frame_bytes, write_frame, Fixed, Token};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -399,11 +399,11 @@ fn serve_connection(
     let mut channel = im_net::accept(socket, config)?;
     loop {
         channel.begin_frame()?;
-        let request: Request = read_frame(&mut channel)?;
+        let body = read_frame_bytes(&mut channel)?;
         let response = service
             .lock()
             .map_err(|_| anyhow!("service unavailable"))?
-            .handle(request);
+            .handle_frame(&body)?;
         write_frame(&mut channel, &response)?;
     }
 }

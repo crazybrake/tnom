@@ -614,3 +614,165 @@ fn a_turnover_makes_a_new_keys_record() -> Result<()> {
     assert_eq!(counters[0], counters[1]);
     Ok(())
 }
+
+/// The log of the only chat of a closed profile, as JSON.
+fn log_of(fixture: &Fixture, name: &str) -> Value {
+    fixture.read_state(name).unwrap()["chats"][0]["log"].clone()
+}
+
+/// Whether the service still takes the read token of `log`.
+fn log_is_read(fixture: &Fixture, log: &Value) -> bool {
+    let mut service = fixture.shared.service.lock().unwrap();
+    let response = service.handle(im_wire::Request {
+        version: im_wire::PROTOCOL_VERSION,
+        request_id: 1,
+        operation: Operation::Fetch {
+            log: serde_json::from_value(log["log"].clone()).unwrap(),
+            read: serde_json::from_value(log["read"].clone()).unwrap(),
+            after: 0,
+            limit: 10,
+        },
+    });
+    matches!(response.outcome, im_wire::Outcome::Ok(_))
+}
+
+fn first_chat(client: &Client) -> String {
+    client.snapshot().unwrap().chats[0].id.clone()
+}
+
+#[test]
+fn deleting_an_unused_contact_gives_the_token_back() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    assert_eq!(stock(&client), 49);
+    drop(client);
+    let log = log_of(&fixture, "a");
+    let mut client = fixture.reopen("a")?;
+    assert!(log_is_read(&fixture, &log));
+    client.leave(first_chat(&client))?;
+    assert!(client.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&client), 50);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    assert!(!log_is_read(&fixture, &log));
+    // the new token pays a new log
+    client.create_contact()?;
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn deleting_a_chat_after_the_peer_left_refunds() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact()?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let chat = first_chat(&alice);
+    // the peer is still here: the log lives on
+    assert_eq!(stock(&alice), 49);
+    bob.leave(bob_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    alice.leave(chat)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), 50);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn deleting_a_chat_while_the_peer_reads_refunds_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, _) = {
+        let mut alice = registered(&fixture)?;
+        let mut bob = fixture.client("b")?;
+        let code = alice.create_contact()?;
+        let bob_chat = bob.join(&code)?;
+        common::pump(&mut alice, &mut bob)?;
+        let chat = first_chat(&alice);
+        (alice, bob, chat, bob_chat)
+    };
+    alice.leave(alice_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    assert_eq!(stock(&alice), 49);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn leaving_a_live_group_keeps_the_log_and_refunds_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Club")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let view = alice.snapshot()?;
+    let members = &view.chats[0].members;
+    let bob_id = members.iter().find(|m| !m.own).unwrap().id.clone();
+    alice.set_role(group.clone(), &bob_id, im_core::group::Role::Owner)?;
+    common::pump(&mut alice, &mut bob)?;
+    let before = stock(&alice);
+    alice.leave(group)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), before);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn deleting_a_group_with_no_other_member_refunds() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let group = alice.create_group("Club")?;
+    let before = stock(&alice);
+    alice.leave(group)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), before + 1);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_chat_paid_by_enrollment_is_deleted_with_no_refund() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    client.create_contact()?;
+    client.leave(first_chat(&client))?;
+    assert!(client.snapshot()?.chats.is_empty());
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_failed_refund_still_deletes_the_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    fixture.fault(Fault::DeleteLogUnavailable);
+    client.leave(first_chat(&client))?;
+    assert!(client.snapshot()?.chats.is_empty());
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    // no token came back
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn a_halted_gateway_gives_no_refund() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let (mut alice, mut bob, alice_chat, bob_chat) =
+        split_pair(&fixture, &b)?;
+    assert!(alice.snapshot()?.gateways[0].halted.is_some());
+    bob.leave(bob_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    let before = stock(&alice);
+    alice.leave(alice_chat)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), before);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}

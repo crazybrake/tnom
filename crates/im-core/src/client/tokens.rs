@@ -8,10 +8,13 @@ use super::{
     gateway::{Gateway, GatewayId, SeenKey},
     hash,
     keycheck::check_list,
-    state::{now, token, State},
+    state::{now, token, Chat, Stage, State},
     Client, ClientProblem, Problem, RedeemProblem,
 };
-use crate::{group::LogRef, mailbox::ServiceError};
+use crate::{
+    group::{GroupKind, LogRef},
+    mailbox::ServiceError,
+};
 use anyhow::{anyhow, Result};
 use im_token::{blind, finalize_batch, BlindState};
 use im_wire::{
@@ -438,6 +441,59 @@ impl Client {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    /// Deletes the log of a chat on its gateway and puts the token that
+    /// the gateway gives back into the stock. It runs on the device
+    /// that deletes the chat, and only when this device paid the log
+    /// and holds its manage token, the gateway has a registration and
+    /// is not halted, and nobody else reads the log. Otherwise the log
+    /// lives on and no place returns. Gives true when a token came
+    /// back.
+    pub(super) fn refund(&mut self, chat: &Chat) -> Result<bool> {
+        let (true, Some(log), Some(manage)) =
+            (chat.paid, &chat.log, &chat.manage)
+        else {
+            return Ok(false);
+        };
+        let state = self.state()?;
+        let entry = state.gateway(chat.gateway)?;
+        if entry.registration.is_none() || entry.halted.is_some() {
+            return Ok(false);
+        }
+        let alone = match (&chat.group_state, chat.kind) {
+            (Some(group), kind) if kind != GroupKind::Direct => {
+                group.roles.keys().all(|member| *member == chat.own)
+            }
+            _ => {
+                matches!(chat.stage, Stage::Creating { .. })
+                    || chat.problem == Some(Problem::PeerLeft)
+            }
+        };
+        if !alone || chat.devices_of(&chat.own) > 1 {
+            return Ok(false);
+        }
+        let (mut blinded, states) = blinds(1)?;
+        let reply = self.ask(
+            chat.gateway,
+            Operation::DeleteLog {
+                log: log.log.clone(),
+                manage: manage.clone(),
+                blinded: blinded.remove(0),
+            },
+        )?;
+        let Reply::Refunded { evaluated, proof, key } = reply else {
+            return Err(unexpected());
+        };
+        let mut public = self.current_public(chat.gateway, key)?;
+        if public.is_none() {
+            self.refresh_keys(chat.gateway)?;
+            public = self.current_public(chat.gateway, key)?;
+        }
+        let public = public.ok_or_else(invalid)?;
+        let fresh = open(states, &[evaluated], &proof, &public, key)?;
+        self.update(chat.gateway, |entry| entry.chat.extend(fresh))?;
+        Ok(true)
     }
 
     /// Refreshes the key list of each registered gateway whose current

@@ -134,7 +134,17 @@ operations:
   join boxes, and join requests, and gives back one chat token:
   `refunded {evaluated, proof, key}`. a wrong manage token or a log that is
   gone gets `unauthorized`, so a log refunds once. a log of the enrollment
-  gets `invalid`.
+  gets `invalid`. the client sends `delete_log` when a person deletes a
+  chat, and only when this device paid the log with a token and holds its
+  manage token, the gateway has a registration and is not halted, and
+  nobody else reads the log: a direct chat that the peer did not join or
+  that the peer left, or a group with no other member and no other own
+  device. a halted gateway gets no `delete_log`, because a refund is a new
+  token under its key. a `refunded` with a key that is not the current chat
+  key of the held list is refused. a failed request does not stop the
+  delete of the chat on this device, and the place does not return then. a
+  device that learns of the delete from another own device sends no
+  `delete_log`.
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
   verifies and gives the same count of tokens with the current key. the
   counts must match and be 1 to the batch size, else `invalid`.

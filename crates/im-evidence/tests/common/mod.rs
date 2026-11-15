@@ -64,6 +64,8 @@ pub enum Fault {
     /// The server makes the next new log, and the client sees an
     /// error. The fault ends after that request.
     LoseCreateLogReply,
+    /// Each delete of a log gets `unavailable`, and nothing is deleted.
+    DeleteLogUnavailable,
 }
 
 #[derive(Clone)]
@@ -308,6 +310,16 @@ impl Mailbox for Direct {
         if (fault == Fault::PostUnavailable && post)
             || (fault == Fault::CreateLogUnavailable && create)
         {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::DeleteLogUnavailable
+            && matches!(operation, Operation::DeleteLog { .. })
+        {
+            self.0
+                .seen
+                .lock()
+                .unwrap()
+                .push(serde_json::to_string(&operation)?);
             return Err(ServiceError(im_wire::Code::Unavailable).into());
         }
         if fault == Fault::LosePostReply && post {

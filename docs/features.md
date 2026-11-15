@@ -208,6 +208,25 @@ change. the state is of 2026-11-09.
   `a_linked_device_invites_to_a_group_that_a_token_paid`); unit tests in
   `tokens.rs`. the test module has `Fault::LoseCreateLogReply`,
   `Fixture::register`, and `Fixture::reopen_tampered`.
+- refund: `Client::refund` (`tokens.rs`), called by `delete_and_tell` in
+  `client/group.rs` when a person deletes a chat. it sends `delete_log`
+  with the manage token and one blinded element, and the finalized token
+  goes to the stock. it runs only when the chat is `paid`, this device
+  holds the manage token, the gateway has a registration and is not halted,
+  the profile has one device in the chat, and nobody else reads the log: a
+  direct chat in `Stage::Creating` or with `Problem::PeerLeft`, or a group
+  with no other member. a `refunded` with a key that is not the current
+  chat key is refused. a failed refund does not stop the delete. a device
+  that learns of the delete from another own device sends no `delete_log`.
+  tests: `im-evidence/tests/access.rs`
+  (`deleting_an_unused_contact_gives_the_token_back`,
+  `deleting_a_chat_after_the_peer_left_refunds`,
+  `deleting_a_chat_while_the_peer_reads_refunds_nothing`,
+  `leaving_a_live_group_keeps_the_log_and_refunds_nothing`,
+  `deleting_a_group_with_no_other_member_refunds`,
+  `a_chat_paid_by_enrollment_is_deleted_with_no_refund`,
+  `a_failed_refund_still_deletes_the_chat`,
+  `a_halted_gateway_gives_no_refund`); `Fault::DeleteLogUnavailable`.
 
 ## key consistency (client)
 

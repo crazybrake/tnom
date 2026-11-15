@@ -1410,8 +1410,11 @@ impl Client {
     }
 
     /// Deletes the chat and queues the `left` event for the other own
-    /// devices. A failed send of the event stays in the outbox.
+    /// devices. A failed send of the event stays in the outbox. A log
+    /// that nobody else reads is deleted on the gateway first, which
+    /// gives its place back; a failed refund does not stop the delete.
     fn delete_and_tell(&mut self, chat: &Chat) -> Result<()> {
+        let _ = self.refund(chat);
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             if let Some(gid) = &chat.group {

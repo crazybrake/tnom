@@ -558,23 +558,25 @@ impl Client {
             id,
             code.right,
             extra,
-        );
+        )
+        .and_then(|redeemed| {
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                ensure!(
+                    state.add_gateway(connection) == id,
+                    "gateway changed"
+                );
+                redeemed.apply(state.gateway_mut(id)?);
+                // The other devices take the gateway and the registration.
+                transfer::queue_gateway(&mut state, id)?;
+                state.save(conn)
+            })
+        });
         if known.is_none() && result.is_err() {
             // The gateway is not saved: its number may be used again.
             self.mailboxes.forget(id);
         }
-        let redeemed = result?;
-        self.vault.transaction(|conn| {
-            let mut state = State::load(conn)?;
-            ensure!(
-                state.add_gateway(connection) == id,
-                "gateway changed"
-            );
-            redeemed.apply(state.gateway_mut(id)?);
-            // The other devices take the gateway and the registration.
-            transfer::queue_gateway(&mut state, id)?;
-            state.save(conn)
-        })?;
+        result?;
         self.keyed.insert(id);
         self.dry.remove(&id);
         if extra {

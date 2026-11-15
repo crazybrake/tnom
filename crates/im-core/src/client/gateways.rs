@@ -49,6 +49,8 @@ pub(super) fn is_down(error: &anyhow::Error) -> bool {
 /// A mailbox that keeps the last sign that its gateway is down.
 struct Watched {
     mailbox: Box<dyn Mailbox>,
+    /// Where the mailbox is connected to.
+    connection: ConnectionInfo,
     down: bool,
 }
 
@@ -98,8 +100,16 @@ impl Mailboxes {
         if self.pass && self.down(id) {
             return Err(anyhow!("gateway unavailable"));
         }
+        let connection = &state.gateway(id)?.connection;
+        // A mailbox for another endpoint or pin is not used: it would
+        // give the secrets of one gateway to another server.
+        if self.open.get(&id).is_some_and(|open| {
+            open.connection.endpoint != connection.endpoint
+                || open.connection.pin != connection.pin
+        }) {
+            self.open.remove(&id);
+        }
         if !self.open.contains_key(&id) {
-            let connection = &state.gateway(id)?.connection;
             let mut mailbox = match self.connector.connect(connection) {
                 Ok(mailbox) => mailbox,
                 Err(error) => {
@@ -110,7 +120,14 @@ impl Mailboxes {
             if self.deadline.is_some() {
                 mailbox.set_deadline(self.deadline);
             }
-            self.open.insert(id, Watched { mailbox, down: false });
+            self.open.insert(
+                id,
+                Watched {
+                    mailbox,
+                    connection: connection.clone(),
+                    down: false,
+                },
+            );
         }
         self.open
             .get_mut(&id)
@@ -299,6 +316,26 @@ mod tests {
         );
         assert_eq!(*probes.seen.lock().unwrap(), [2]);
         assert!(mailboxes.get(&state, 7).is_err());
+    }
+
+    #[test]
+    fn a_mailbox_of_another_pin_is_not_used_for_the_same_id() {
+        let probes = Probes::new();
+        let mut mailboxes = Mailboxes::new(probes.connector());
+        mailboxes.get(&state(1), 0).unwrap();
+        // The same ID now names another gateway.
+        let mut other = state(1);
+        other.gateways[0].connection = connection(9);
+        mailboxes
+            .get(&other, 0)
+            .unwrap()
+            .request(Operation::TokenKeys {})
+            .unwrap();
+        assert_eq!(
+            *probes.endpoints.lock().unwrap(),
+            ["gw1.test:7443", "gw9.test:7443"]
+        );
+        assert_eq!(*probes.seen.lock().unwrap(), [9]);
     }
 
     #[test]

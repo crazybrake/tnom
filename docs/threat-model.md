@@ -210,10 +210,16 @@ authenticity in that case.
   shows the problem of each gateway.
 - control: the enrollment secret of a gateway goes only to that gateway; a
   code of another gateway never gets it.
-- limit: in this stage a chat on a gateway other than the first does not
-  move to a linked device, so its log tokens never go through the self
-  group on the first gateway. the chat stays on the device that has it
-  until task 8 of the gateways plan.
+- control: a chat on a gateway other than the first goes to a linked device
+  through the self group on the first gateway. the offer holds the log
+  tokens and the pin and endpoint of the gateway, sealed end-to-end among
+  the own devices. the first gateway sees ciphertext and gets no request
+  for the log. a gateway that a device does not know is added by its pin.
+- control: the registration secret and the enrollment secret of a gateway
+  go to a linked device only inside the sealed link reply, and later inside
+  a `gateway` record of the self group. a chat token never goes to another
+  device: each device issues its own stock. a device never replaces a
+  registration that it holds.
 - limit: an untrusted service can refuse delivery. the client cannot
   promise eventual delivery against permanent censorship or expired
   retention.

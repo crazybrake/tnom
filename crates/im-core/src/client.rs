@@ -571,6 +571,8 @@ impl Client {
                 "gateway changed"
             );
             redeemed.apply(state.gateway_mut(id)?);
+            // The other devices take the gateway and the registration.
+            transfer::queue_gateway(&mut state, id)?;
             state.save(conn)
         })?;
         self.keyed.insert(id);

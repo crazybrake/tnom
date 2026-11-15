@@ -603,7 +603,7 @@ mod tests {
     fn a_bad_link_code_is_refused_and_cleared() {
         let mut wizard = Wizard::incomplete();
         // The magic of a link code, but no fields: it is damaged.
-        wizard.input.push_str("im:SU1MTkswMDIAAAAA");
+        wizard.input.push_str("im:SU1MTkswMDMAAAAA");
         assert_eq!(wizard.submit().err(), Some(onboard::NOT_LINK_CODE));
         assert!(wizard.input.is_empty());
     }

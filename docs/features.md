@@ -46,11 +46,24 @@ change. the state is of 2026-11-09.
   (`a_code_with_a_known_pin_uses_that_gateway`). the test harness
   `Fixture::second` gives one more in-process service with its own pin, and
   `Fixture::connector` maps each pin to its service.
-- in this stage a chat on a gateway other than the first does not move to a
-  linked device: `transferable` in `client/transfer.rs` leaves it out of
-  each offer and each root event, so its log tokens never reach the first
-  gateway. task 8 of the plan changes that. tests: `gateways.rs`
-  (`a_chat_on_another_gateway_does_not_go_to_a_linked_device`).
+- a chat on a gateway other than the first moves to a linked device too:
+  `ChatOffer.gateway` (the pin and endpoint, none for the first gateway) in
+  `client/transfer.rs`; the new device finds the gateway by pin or adds it
+  (`find_or_add`). tests: `gateways.rs`
+  (`a_chat_on_another_gateway_goes_to_a_linked_device`), `devices_sync.rs`
+  (`a_chat_on_the_second_gateway_moves_to_a_new_device`).
+- the gateways of a profile reach its other devices (`IMLNK003`):
+  `LinkReply.gateways` (a list of `GatewayGrant`, the first entry is the
+  first gateway) in `group/link_code.rs`, built in `confirm_link` and read
+  in `await_link_welcome` (`client/devices.rs`); `SelfApp::Gateway` after
+  `Client::redeem` (`queue_gateway`, `take_grant` in `client/transfer.rs`).
+  a device takes a secret only when it has none. no token goes in a grant:
+  a linked device issues its own stock. tests: `link_code.rs` unit tests
+  (`a_link_reply_carries_the_gateways`,
+  `an_imlnk002_code_is_refused_as_unsupported`), `devices.rs`
+  (`a_linked_device_pays_with_its_own_tokens`,
+  `a_linked_device_holds_both_secrets_of_a_gateway`), `devices_sync.rs`
+  (`a_redeem_on_one_device_reaches_the_other`).
 - the client opens one mailbox for each gateway, at the first request to
   that gateway, and keeps it: `Mailboxes` in
   `im-core/src/client/gateways.rs`. `Client::open`, `Client::initialize`,
@@ -342,7 +355,9 @@ change. the state is of 2026-11-09.
   `client/state.rs`; code, request, reply, and SAS in `group/link_code.rs`;
   MLS in `chat_crypto/self_group.rs`. the primary merges its own commit at
   its echo in the self log; then the sealed reply with the self log and the
-  welcome goes to the new device. tests: `im-evidence/tests/devices.rs`.
+  welcome goes to the new device. the reply holds the gateways of the
+  profile with their secrets (see "gateways" above). tests:
+  `im-evidence/tests/devices.rs`.
 - direct chats of a new device (stage 2): `client/transfer.rs` (`SelfApp`
   events `offer`, `leaf`, `link`, `package`, `welcome`; `Transfer`,
   `Arrival`, the self outbox in `OwnDevices`). the primary commits one add

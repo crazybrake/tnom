@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn a_pasted_link_code_is_refused() {
         let mut composer = with("note ");
-        let code = "im:SU1MTkswMDIAAAAA";
+        let code = "im:SU1MTkswMDMAAAAA";
         assert_eq!(composer.paste(code), PasteResult::LinkCode);
         assert_eq!(composer.text.as_str(), "note ");
         assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_typed_link_code_is_not_sent_or_kept() {
-        let mut composer = with("im:SU1MTkswMDIAAAAA");
+        let mut composer = with("im:SU1MTkswMDMAAAAA");
         assert!(composer.enter().is_none());
         assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
         composer.text = Zeroizing::new(String::new());

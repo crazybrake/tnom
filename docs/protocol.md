@@ -645,7 +645,7 @@ characters and has no other form.
 
 | bytes | field |
 | --- | --- |
-| 8 | magic `IMLNK002` |
+| 8 | magic `IMLNK003` |
 | 8 | expiry, seconds, big-endian |
 | 32 | server pin |
 | 32 | join box log ID |
@@ -659,12 +659,16 @@ characters and has no other form.
 
 a code lives 10 minutes. a reader refuses an expired code, a code that
 expires later than 10 minutes plus 5 minutes of clock skew, and a code with
-bytes left over. a code with the old magic `IMLNK001` is invalid. a contact
-code reader and a group code reader refuse both magics.
+bytes left over. a code with an old magic (`IMLNK001` or `IMLNK002`) is
+invalid as a link code. the contact code reader refuses each link magic as
+unsupported. an older build does not know `IMLNK003`: it refuses such a
+code as invalid.
 
-D1 makes the reply log when it makes the code, with its own enrollment
-secret, so D2 needs no enrollment secret to start. the code holds only the
-read token of the reply log; D1 keeps the write and manage tokens.
+D1 makes the reply log when it makes the code, and pays it with a chat
+token of its stock (or with its enrollment secret, when it has no
+registration), so D2 needs no secret to start. the log costs one token and
+gets no refund. the code holds only the read token of the reply log; D1
+keeps the write and manage tokens.
 
 ### link request and reply
 
@@ -689,11 +693,30 @@ ChaCha20-Poly1305) to `reply_key`, with info `im-link-reply-v2` and the
 leaf of D2 as aad. the outer layer is XChaCha20-Poly1305 with the key from
 `im-link-reply-v1`, one zero byte, and the link secret. so a holder of the
 code (secret and read token) cannot open the reply: it needs the private
-key that stays on D2. the inner plain text is the self log ID, its read
-token, its write token, the enrollment secret of D1 (128 bytes), and then
-the MLS welcome. the tokens and the enrollment secret are in the sealed
-reply, so the join box and the server do not see them. D2 keeps the
-enrollment secret as its own, if it has none, and then makes logs.
+key that stays on D2. the inner plain text is, in this order:
+
+| bytes | field |
+| --- | --- |
+| 32 | self log ID |
+| 32 | read token of the self log |
+| 32 | write token of the self log |
+| 4 | length n of the gateway list, big-endian, at most 65536 |
+| n | gateway list, JSON |
+| rest | the MLS welcome |
+
+the gateway list is a JSON array of 1 or more grants. a grant has
+`endpoint`, `pin`, `name`, and the secrets `registration` and `enrollment`
+(each one can be missing). the first entry is the first gateway of D1 (the
+lowest ID), and its pin is the pin of the code; D2 refuses a reply whose
+first pin is another. the other entries follow in the order of the IDs. D1
+leaves out a gateway for which it has no secret. no chat token is in a
+reply: a token is never on two devices, so D2 issues its own stock at its
+first need. the tokens of the self log and the secrets are in the sealed
+reply, so the join box and the server do not see them. D2 adds each gateway
+that it does not know and keeps a secret as its own only if it has none for
+that gateway; a device never replaces a registration that it holds. D1
+gives both secrets when it holds both: a log that an enrollment paid takes
+a join box only with the enrollment.
 
 ### self group
 
@@ -709,7 +732,10 @@ devices exchange events as application records of the self group. each
 event is JSON with `kind` and `version: 1`. these kinds exist:
 
 1. `offer`, from D1: `to` (leaf of D2) and the chat: group ID, kind, log
-   with tokens, manage token, root, peer, creator, label, and `own_name`.
+   with tokens, manage token, root, peer, creator, label, `own_name`, and
+   `gateway` (`endpoint` and `pin` of the gateway of the log; it is missing
+   for the first gateway). D2 finds the gateway by its pin or adds it with
+   no secret.
 1. `leaf`, from D2: `gid` and `leaf`, the new leaf key for the chat.
 1. `link`, from D1: `to`, `gid`, and `link`, the `im.device.v1` binding
    signed by the root.
@@ -725,6 +751,12 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
 1. `rooted`, from the primary: `to` (leaf of the maker) and `gid`. the
    primary joined the chat and holds the root.
 1. `left`, from a device that left the chat as a person: `gid`.
+1. `gateway`, from any device after a redeem of a voucher on a gateway:
+   `grant` (the grant of the link reply). each other device adds the
+   gateway and takes the registration and the enrollment secret that it
+   does not hold. it goes only when the person has two or more devices. an
+   old build ignores this kind (and an offer with a `gateway` field),
+   because it cannot read the event.
 
 the order for one chat is `offer`, `leaf`, `link`, `package`, then the Add
 commit, then `welcome`. the link of a leaf needs the leaf key first, so D2

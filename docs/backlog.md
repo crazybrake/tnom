@@ -478,13 +478,23 @@ this work needs a spec before a plan.
 the owner asked on 2026-11-14 where the codes are described together. no
 document has them in one place: `ims1:` (server code), `imv1:` (voucher),
 and the three kinds of `im:` (contact, group, link) with the magics
-`IMINV003`, `IMINV004`, and `IMLNK002`. to do: a section "codes" in
+`IMINV003`, `IMINV004`, and `IMLNK003`. to do: a section "codes" in
 `docs/protocol.md` with one table (the text, who makes it, what it holds,
 how long it lives, where it is used), and a link to it from `README.md`.
 each new code gets a row in the same change.
 
 ## gateways stage B follow-ups
 
+- a `gateway` event goes only after a redeem. an enrollment secret that
+  `set_enrollment` replaces on one device does not reach the others. to do:
+  send the same event there.
+- a chat that a linked device joins has `paid` off, so the device sends its
+  enrollment (when it holds one) for the join box of a log that a token
+  paid. the server accepts it. to do: put `paid` in the offer.
+- a device with an old build ignores the `gateway` event and an offer of a
+  chat on another gateway, and the chat does not appear there until the
+  build is new. to do: show that reason in the transfer list of the
+  primary.
 - a way to export the two lists of a split as a proof that a person can
   show to others.
 - a rule against key changes before the end of a period: a gateway that

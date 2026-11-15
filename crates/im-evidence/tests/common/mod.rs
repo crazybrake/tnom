@@ -144,6 +144,14 @@ impl Shared {
         *self.requests.lock().unwrap()
     }
 
+    /// The number of handled requests of one operation.
+    #[allow(dead_code)]
+    pub fn count(&self, op: &str) -> usize {
+        let marker = format!("\"op\":\"{op}\"");
+        let all = self.seen.lock().unwrap();
+        all.iter().filter(|request| request.contains(&marker)).count()
+    }
+
     /// This service got a request that names a log of `other`.
     pub fn saw_a_log_of(&self, other: &Shared) -> bool {
         let logs = other.logs.lock().unwrap();
@@ -195,6 +203,18 @@ impl Service {
             .unwrap();
         gateway["enrollment"] =
             serde_json::to_value(&self.enrollment).unwrap();
+    }
+
+    /// The code of a new voucher of this service.
+    #[allow(dead_code)]
+    pub fn voucher(&self) -> String {
+        let right = self.shared.service.lock().unwrap().add_voucher();
+        VoucherCode {
+            endpoint: self.connection.endpoint.clone(),
+            pin: self.connection.pin.clone(),
+            right: right.unwrap(),
+        }
+        .encode()
     }
 
     /// The shown name of the gateway.

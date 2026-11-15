@@ -2,8 +2,8 @@ mod common;
 
 use anyhow::Result;
 use common::devices::{
-    contact, events, group_of, link, once, only_chat, request_of, settle,
-    sync_all, texts,
+    contact, events, from_link, group_of, link, once, only_chat,
+    request_of, settle, stock_of, sync_all, texts,
 };
 use common::{advance_server_clock, Fault, Fixture, PASSWORD};
 use im_core::client::{
@@ -732,21 +732,6 @@ fn a_waiting_device_with_a_chat_does_not_join() -> Result<()> {
     Ok(())
 }
 
-/// A profile with no enrollment, made from a link code.
-fn from_link(
-    fixture: &Fixture,
-    name: &str,
-    code: &str,
-) -> Result<(Client, String)> {
-    let vault = Vault::create(&fixture.root.path().join(name), PASSWORD)?;
-    Client::initialize_from_link(
-        vault,
-        im_core::client::single(fixture.mailbox()),
-        code,
-        "Phone",
-    )
-}
-
 #[test]
 fn a_device_links_without_an_enrollment() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -814,7 +799,7 @@ fn a_damaged_link_code_is_refused() -> Result<()> {
     let result = Client::initialize_from_link(
         vault,
         im_core::client::single(fixture.mailbox()),
-        "im:SU1MTkswMDIA",
+        "im:SU1MTkswMDMA",
         "Phone",
     );
     assert!(result.is_err());
@@ -924,5 +909,58 @@ fn a_profile_with_only_a_registration_keeps_its_connection() -> Result<()>
     })?;
     let vault = Vault::open(&fixture.root.path().join("a"), PASSWORD)?;
     assert!(Client::connection(&vault)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn a_linked_device_pays_with_its_own_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let code = alice.link_device(PASSWORD)?;
+    let (mut phone, _) = from_link(&fixture, "a2", &code)?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    sync_all(&mut [&mut alice, &mut phone])?;
+    // the reply gives the registration and no token
+    let view = phone.snapshot()?.gateways[0].clone();
+    assert!(view.registered);
+    assert_eq!(view.chat_tokens, 0);
+    drop(alice);
+    let first = stock_of(&fixture, "a", 0);
+    assert!(!first.is_empty());
+    let issued = fixture.shared.count("issue");
+    phone.create_contact()?;
+    assert_eq!(fixture.shared.count("issue"), issued + 1);
+    drop(phone);
+    let second = stock_of(&fixture, "a2", 0);
+    assert!(!second.is_empty());
+    assert_eq!(stock_of(&fixture, "a", 0), first);
+    assert!(second.iter().all(|token| !first.contains(token)));
+    Ok(())
+}
+
+#[test]
+fn a_linked_device_holds_both_secrets_of_a_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    // a profile from `ims1:` makes a group that its enrollment paid
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    alice.create_group("Club")?;
+    // then it redeems a voucher, so that it holds both secrets
+    alice.redeem(&fixture.voucher())?;
+    let code = alice.link_device(PASSWORD)?;
+    let (mut phone, _) = from_link(&fixture, "a2", &code)?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    settle(&mut [&mut alice, &mut phone])?;
+    let chat = only_chat(&phone)?;
+    drop(phone);
+    let state = fixture.read_state("a2")?;
+    assert!(state["gateways"][0]["registration"].is_string());
+    assert!(state["gateways"][0]["enrollment"].is_string());
+    // the log of the group is paid by the enrollment: the join box
+    // of an invitation needs the enrollment too
+    let mut phone = fixture.reopen("a2")?;
+    assert!(!phone.create_invite(chat, once())?.is_empty());
     Ok(())
 }

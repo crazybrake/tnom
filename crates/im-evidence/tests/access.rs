@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::devices::{link, once, only_chat, settle};
+use common::devices::{once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
 use im_core::client::{Client, GatewayProblem, Problem, RedeemProblem};
 use im_core::vault::Vault;
@@ -273,24 +273,28 @@ fn a_gateway_with_only_enrollment_still_works() -> Result<()> {
 #[test]
 fn a_linked_device_invites_to_a_group_that_a_token_paid() -> Result<()> {
     let fixture = Fixture::new()?;
-    drop(fixture.client("a")?);
-    fixture.register("a")?;
-    // the link reply still carries an enrollment (task 8 changes it),
-    // so the primary keeps one; its registration pays first
-    fixture.edit_state("a", |state| {
-        state["gateways"][0]["enrollment"] =
-            serde_json::to_value(&fixture.enrollment).unwrap();
-    })?;
-    let mut alice = fixture.reopen("a")?;
+    let mut alice = registered(&fixture)?;
     alice.set_link_pause(std::time::Duration::ZERO);
     alice.create_group("Club")?;
-    let mut phone = fixture.client("a2")?;
-    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    // the link reply gives the registration: the phone has no other
+    // secret, and the log of the group is paid by a token
+    let code = alice.link_device(common::PASSWORD)?;
+    let vault =
+        Vault::create(&fixture.root.path().join("a2"), common::PASSWORD)?;
+    let (mut phone, _) = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
     settle(&mut [&mut alice, &mut phone])?;
     let chat = only_chat(&phone)?;
     drop(phone);
-    // task 8 gives a linked device its registration; here a test does
-    fixture.register("a2")?;
+    let state = fixture.read_state("a2")?;
+    assert!(state["gateways"][0]["registration"].is_string());
+    assert!(state["gateways"][0]["enrollment"].is_null());
     let mut phone = fixture.reopen("a2")?;
     let code = phone.create_invite(chat, once())?;
     assert!(!code.is_empty());

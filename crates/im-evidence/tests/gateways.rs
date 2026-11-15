@@ -224,11 +224,10 @@ fn a_reopened_profile_keeps_each_chat_on_its_gateway() -> Result<()> {
     Ok(())
 }
 
-/// Until task 8 of stage B, a chat on B stays on its device: a new
-/// linked device gets only the chats of the first gateway.
+/// A chat on B goes to a linked device too. The offer names B, and
+/// the first gateway never sees a request for a log of B.
 #[test]
-fn a_chat_on_another_gateway_does_not_go_to_a_linked_device() -> Result<()>
-{
+fn a_chat_on_another_gateway_goes_to_a_linked_device() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
@@ -242,11 +241,14 @@ fn a_chat_on_another_gateway_does_not_go_to_a_linked_device() -> Result<()>
     link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     let chats = phone.snapshot()?.chats;
-    assert_eq!(chats.len(), 1);
-    assert_eq!(chats[0].gateway, "127.0.0.1");
+    assert_eq!(chats.len(), 2);
+    let mut names: Vec<String> =
+        chats.iter().map(|chat| chat.gateway.clone()).collect();
+    names.sort();
+    assert_eq!(names, ["127.0.0.1".to_owned(), b.name()]);
     assert!(alice.snapshot()?.transfers.is_empty());
     assert!(!fixture.shared.saw_a_log_of(&b.shared));
-    // Both chats still work on the device that has them.
+    // Both chats still work on the device that had them.
     let seen = alice.snapshot()?;
     assert_eq!(gateway_of(&seen, &alice_a), "127.0.0.1");
     assert_eq!(gateway_of(&seen, &alice_b), b.name());

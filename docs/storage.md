@@ -121,6 +121,10 @@ application tables, all inside the encrypted database, represent:
   records, and the stage: creating, joining, ready, or closed. a chat holds
   the ID of its gateway (0 for an older chat) and whether its log was paid
   with a token. the self group holds the same flag for its log.
+- the outbox of the self group can hold a `gateway` event with the
+  registration and the enrollment secret of a gateway, and the arrival of
+  an offered chat holds the pin and endpoint of its gateway. both stay in
+  the encrypted state of the profile until sent or joined.
 - the stock of chat tokens of a gateway is a list of `{key, token}` in the
   state of that gateway. a token is a bearer secret: it is never on two
   devices, so a linked device gets the registration secret and issues its

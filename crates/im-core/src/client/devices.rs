@@ -494,7 +494,22 @@ impl Client {
     pub fn confirm_link(&mut self, accept: bool) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let enrollment = state.first_gateway()?.enrollment.clone();
+            // The first entry is the first gateway. A gateway with no
+            // secret gives a new device nothing, so it stays out.
+            let first = state.first_gateway()?.id;
+            ensure!(state.access(first).is_ok(), DeviceProblem::NotLinked);
+            let mut held: Vec<&Gateway> = state
+                .gateways
+                .iter()
+                .filter(|gateway| {
+                    gateway.id == first
+                        || gateway.registration.is_some()
+                        || gateway.enrollment.is_some()
+                })
+                .collect();
+            held.sort_by_key(|gateway| gateway.id);
+            let gateways: Vec<_> =
+                held.into_iter().map(transfer::grant_of).collect();
             let own = state.own.as_mut().ok_or_else(no_request)?;
             let offer = own.offer.clone().ok_or_else(no_request)?;
             let waiting = offer.request.clone().ok_or_else(no_request)?;
@@ -520,12 +535,7 @@ impl Client {
             )?;
             let reply = seal_link_reply(
                 &offer.secret.0,
-                &LinkReply {
-                    log,
-                    enrollment: enrollment
-                        .ok_or(DeviceProblem::NotLinked)?,
-                    welcome,
-                },
+                &LinkReply { log, gateways, welcome },
                 &waiting.reply_key,
                 &waiting.leaf,
             )?;
@@ -590,6 +600,7 @@ impl Client {
                 }
                 return state.save(conn);
             }
+            let first_pin = state.first_gateway()?.connection.pin.clone();
             let own = state.own.as_mut().ok_or_else(invalid)?;
             for record in &records {
                 let Some(payload) = &record.payload else { continue };
@@ -601,6 +612,10 @@ impl Client {
                 ) else {
                     continue;
                 };
+                // The first entry is the gateway of the code.
+                if reply.gateways[0].pin != first_pin {
+                    continue;
+                }
                 let Ok((gid, devices)) = self_group::join_self(
                     conn,
                     &reply.welcome,
@@ -614,11 +629,10 @@ impl Client {
                 own.log = Some(reply.log);
                 own.cursor = 0;
                 own.joining = None;
-                let id = state.first_gateway()?.id;
-                state
-                    .gateway_mut(id)?
-                    .enrollment
-                    .get_or_insert(reply.enrollment);
+                for grant in &reply.gateways {
+                    // A grant that cannot be right leaves the gateway out.
+                    let _ = transfer::take_grant(&mut state, grant);
+                }
                 return state.save(conn);
             }
             // The primary can answer until the code expires. After one

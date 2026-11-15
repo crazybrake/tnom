@@ -23,8 +23,10 @@ use zeroize::Zeroizing;
 
 pub const LINK_LIFETIME: u64 = 10 * 60;
 const PREFIX: &str = "im:";
-const MAGIC: &[u8; 8] = b"IMLNK002";
+const MAGIC: &[u8; 8] = b"IMLNK003";
 const MAX_ENDPOINT: usize = 1024;
+/// The most bytes of the JSON list of gateway grants in a reply.
+const MAX_GRANTS: usize = 64 * 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-link-request-v1\0";
@@ -239,29 +241,53 @@ pub fn open_link_request(
     Ok(request)
 }
 
-/// What D1 puts in the reply log of D2: the self log, the enrollment
-/// secret of D1, and the welcome. Only a holder of the code can read
-/// the tokens.
+/// A gateway of the profile, given to a device that links or that is
+/// linked. It holds secrets, so it has no `Debug`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayGrant {
+    pub endpoint: String,
+    pub pin: Token,
+    pub name: String,
+    /// The secret of the registration of the profile on the gateway.
+    #[serde(default)]
+    pub registration: Option<Token>,
+    /// The enrollment secret of the gateway.
+    #[serde(default)]
+    pub enrollment: Option<Token>,
+}
+
+/// What D1 puts in the reply log of D2: the self log, the gateways of
+/// the profile with their secrets, and the welcome. The first gateway
+/// is the first entry. No chat token is in a reply: each device
+/// issues its own. Only a holder of the code can read the secrets.
 pub struct LinkReply {
     pub log: LogRef,
-    pub enrollment: Token,
+    pub gateways: Vec<GatewayGrant>,
     pub welcome: Vec<u8>,
 }
 
 /// Seals the reply to the HPKE key of D2 (bound to its leaf), then
-/// with the link secret.
+/// with the link secret. The plain text is the three tokens of the
+/// self log, the length of the list of grants (4 bytes, big-endian),
+/// the JSON of the list, and the welcome.
 pub fn seal_link_reply(
     secret: &[u8; 32],
     reply: &LinkReply,
     to: &Token,
     device: &MemberId,
 ) -> Result<Vec<u8>> {
-    let mut plaintext =
-        Zeroizing::new(Vec::with_capacity(128 + reply.welcome.len()));
+    ensure!(!reply.gateways.is_empty(), "link reply has no gateway");
+    let grants = Zeroizing::new(serde_json::to_vec(&reply.gateways)?);
+    ensure!(grants.len() <= MAX_GRANTS, "too many gateways for a link");
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(
+        100 + grants.len() + reply.welcome.len(),
+    ));
     plaintext.extend_from_slice(&reply.log.log.0);
     plaintext.extend_from_slice(&reply.log.read.0);
     plaintext.extend_from_slice(&reply.log.write.0);
-    plaintext.extend_from_slice(&reply.enrollment.0);
+    plaintext.extend_from_slice(&(grants.len() as u32).to_be_bytes());
+    plaintext.extend_from_slice(&grants);
     plaintext.extend_from_slice(&reply.welcome);
     let inner = RustCrypto::default()
         .hpke_seal(
@@ -310,18 +336,28 @@ pub fn open_link_reply(
             )
             .map_err(|_| anyhow!("invalid link reply"))?,
     );
-    ensure!(plaintext.len() > 128, "invalid link reply");
+    ensure!(plaintext.len() >= 100, "invalid link reply");
     let fixed = |at: usize| -> Result<Fixed<32>> {
         Ok(Fixed(plaintext[at..at + 32].try_into()?))
     };
+    let length =
+        u32::from_be_bytes(plaintext[96..100].try_into()?) as usize;
+    ensure!(
+        length <= MAX_GRANTS && plaintext.len() >= 100 + length,
+        "invalid link reply"
+    );
+    let gateways: Vec<GatewayGrant> =
+        serde_json::from_slice(&plaintext[100..100 + length])
+            .map_err(|_| anyhow!("invalid link reply"))?;
+    ensure!(!gateways.is_empty(), "invalid link reply");
     Ok(LinkReply {
         log: LogRef {
             log: fixed(0)?,
             read: fixed(32)?,
             write: fixed(64)?,
         },
-        enrollment: fixed(96)?,
-        welcome: plaintext[128..].to_vec(),
+        gateways,
+        welcome: plaintext[100 + length..].to_vec(),
     })
 }
 
@@ -426,17 +462,35 @@ mod tests {
         assert!(open_link_request(&[5; 32], &sealed).is_err());
     }
 
-    #[test]
-    fn a_link_reply_opens_only_with_its_secret() {
-        let reply = LinkReply {
+    fn grant(
+        pin: u8,
+        registration: bool,
+        enrollment: bool,
+    ) -> GatewayGrant {
+        GatewayGrant {
+            endpoint: format!("gw{pin}.test:7443"),
+            pin: Fixed([pin; 32]),
+            name: format!("gw{pin}.test"),
+            registration: registration.then(|| Fixed([pin + 1; 32])),
+            enrollment: enrollment.then(|| Fixed([pin + 2; 32])),
+        }
+    }
+
+    fn reply(gateways: Vec<GatewayGrant>) -> LinkReply {
+        LinkReply {
             log: LogRef {
                 log: Fixed([6; 32]),
                 read: Fixed([7; 32]),
                 write: Fixed([8; 32]),
             },
-            enrollment: Fixed([9; 32]),
+            gateways,
             welcome: vec![3; 50],
-        };
+        }
+    }
+
+    #[test]
+    fn a_link_reply_opens_only_with_its_secret() {
+        let reply = reply(vec![grant(20, false, true)]);
         let (private, public) = new_reply_key().unwrap();
         let leaf = MemberId(Fixed([11; 32]));
         let sealed =
@@ -445,7 +499,7 @@ mod tests {
             open_link_reply(&[4; 32], &sealed, &private, &leaf).unwrap();
         assert_eq!(back.log.read, Fixed([7; 32]));
         assert_eq!(back.log.write, Fixed([8; 32]));
-        assert_eq!(back.enrollment, Fixed([9; 32]));
+        assert_eq!(back.gateways[0].enrollment, Some(Fixed([22; 32])));
         assert_eq!(back.welcome, vec![3; 50]);
         assert!(
             open_link_reply(&[5; 32], &sealed, &private, &leaf).is_err()
@@ -460,6 +514,51 @@ mod tests {
         );
         // A request key does not open a reply.
         assert!(open_link_request(&[4; 32], &sealed).is_err());
+    }
+
+    #[test]
+    fn a_link_reply_carries_the_gateways() {
+        let gateways = vec![
+            grant(20, true, true),
+            grant(30, true, false),
+            grant(40, false, true),
+        ];
+        let (private, public) = new_reply_key().unwrap();
+        let leaf = MemberId(Fixed([11; 32]));
+        let sealed =
+            seal_link_reply(&[4; 32], &reply(gateways), &public, &leaf)
+                .unwrap();
+        let back =
+            open_link_reply(&[4; 32], &sealed, &private, &leaf).unwrap();
+        // the order stays: the first entry is the first gateway
+        let pins: Vec<u8> =
+            back.gateways.iter().map(|g| g.pin.0[0]).collect();
+        assert_eq!(pins, [20, 30, 40]);
+        let first = &back.gateways[0];
+        assert_eq!(first.endpoint, "gw20.test:7443");
+        assert_eq!(first.name, "gw20.test");
+        assert_eq!(first.registration, Some(Fixed([21; 32])));
+        assert_eq!(first.enrollment, Some(Fixed([22; 32])));
+        assert_eq!(back.gateways[1].enrollment, None);
+        assert_eq!(back.gateways[2].registration, None);
+        // the welcome follows the list
+        assert_eq!(back.welcome, vec![3; 50]);
+        assert_eq!(back.log.log, Fixed([6; 32]));
+    }
+
+    #[test]
+    fn a_link_reply_with_too_many_grants_is_refused() {
+        let gateways =
+            (0..400).map(|i| grant((i % 200) as u8, true, true));
+        let too_big = reply(gateways.collect());
+        let (_, public) = new_reply_key().unwrap();
+        let leaf = MemberId(Fixed([11; 32]));
+        assert!(
+            seal_link_reply(&[4; 32], &too_big, &public, &leaf).is_err()
+        );
+        // a reply with no gateway has no first gateway
+        let none = reply(Vec::new());
+        assert!(seal_link_reply(&[4; 32], &none, &public, &leaf).is_err());
     }
 
     #[test]
@@ -524,5 +623,25 @@ mod tests {
         let text = code().encode().unwrap();
         let err = ContactCode::read(&text).err().unwrap();
         assert!(err.downcast_ref::<UnsupportedCode>().is_some());
+    }
+
+    #[test]
+    fn an_imlnk002_code_is_refused_as_unsupported() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(b"IMLNK002");
+        bytes.extend_from_slice(&(1_000 + LINK_LIFETIME).to_be_bytes());
+        bytes.extend_from_slice(&[7; 32 * 6]);
+        bytes.extend_from_slice(&5u16.to_be_bytes());
+        bytes.extend_from_slice(b"a:700");
+        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        assert!(!is_link_code(&text));
+        let error = LinkCode::decode(&text, 1_000).err().unwrap();
+        assert_eq!(error.to_string(), "invalid link code");
+        let error = ContactCode::read(&text).err().unwrap();
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
+        // the current code starts with the new prefix
+        let current = code().encode().unwrap();
+        assert!(current.starts_with("im:SU1MTkswMDM"));
+        assert!(is_link_code(&current));
     }
 }

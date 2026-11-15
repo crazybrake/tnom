@@ -2,10 +2,10 @@ mod common;
 
 use anyhow::Result;
 use common::devices::{
-    contact, events, group_of, link, once, only_chat, settle, sync_all,
-    texts,
+    contact, events, from_link, group_of, link, once, only_chat, settle,
+    stock_of, sync_all, texts,
 };
-use common::Fixture;
+use common::{Fixture, PASSWORD};
 use im_core::client::{Client, Verification};
 use im_core::group::Role;
 use std::time::Duration;
@@ -515,5 +515,79 @@ fn a_chat_left_before_the_adopt_ends_the_adopt() -> Result<()> {
     assert_eq!(alice.arrivals()?, 0);
     assert_eq!(phone.adopts()?, 0);
     assert!(!alice.holds_root_key(&root)?);
+    Ok(())
+}
+
+/// Links a profile made from the code to `first` and settles.
+fn linked(
+    fixture: &Fixture,
+    first: &mut Client,
+    name: &str,
+) -> Result<Client> {
+    let code = first.link_device(PASSWORD)?;
+    let (mut device, _) = from_link(fixture, name, &code)?;
+    first.sync()?;
+    first.confirm_link(true)?;
+    sync_all(&mut [first, &mut device])?;
+    Ok(device)
+}
+
+#[test]
+fn a_chat_on_the_second_gateway_moves_to_a_new_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    // alice has A and the enrollment of B; bob lives on B
+    drop(fixture.client("a")?);
+    fixture.edit_state("a", |state| b.add_to(state, 1, true))?;
+    let mut alice = fixture.reopen("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    let mut bob = fixture.client_on("b", &b)?;
+    let code = bob.create_contact()?;
+    let a_chat = alice.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let b_chat = only_chat(&bob)?;
+    let mut phone = linked(&fixture, &mut alice, "a2")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_chat = only_chat(&phone)?;
+    let snapshot = phone.snapshot()?;
+    assert_eq!(snapshot.gateways.len(), 2);
+    assert_eq!(snapshot.chats[0].gateway, b.name());
+    // D2 reads and writes the chat through gateway B
+    let on_a = fixture.shared.requests();
+    bob.send(b_chat.clone(), "to both")?;
+    phone.send(p_chat.clone(), "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let got = ("to both".to_owned(), false);
+    assert!(texts(&phone, &p_chat)?.contains(&got));
+    assert!(texts(&alice, &a_chat)?.contains(&got));
+    let seen = ("from the phone".to_owned(), false);
+    assert!(texts(&bob, &b_chat)?.contains(&seen));
+    assert!(fixture.shared.requests() > on_a);
+    Ok(())
+}
+
+#[test]
+fn a_redeem_on_one_device_reaches_the_other() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut phone = linked(&fixture, &mut alice, "a2")?;
+    assert_eq!(phone.snapshot()?.gateways.len(), 1);
+    assert_eq!(alice.redeem(&b.voucher())?, 1);
+    settle(&mut [&mut alice, &mut phone])?;
+    let seen = phone.snapshot()?.gateways;
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].endpoint, b.connection.endpoint);
+    assert!(seen[1].registered);
+    // no token travels: the stock of the other device is empty
+    assert_eq!(seen[1].chat_tokens, 0);
+    drop((alice, phone));
+    let (one, two) = (fixture.read_state("a")?, fixture.read_state("a2")?);
+    assert!(one["gateways"][1]["registration"].is_string());
+    assert_eq!(
+        one["gateways"][1]["registration"],
+        two["gateways"][1]["registration"]
+    );
+    assert!(stock_of(&fixture, "a2", 1).is_empty());
     Ok(())
 }

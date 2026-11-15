@@ -4,6 +4,7 @@ use super::{Fixture, PASSWORD};
 use anyhow::Result;
 use im_core::client::{Client, InviteOptions};
 use im_core::group::InviteKind;
+use im_core::vault::Vault;
 
 pub fn sync_all(clients: &mut [&mut Client]) -> Result<()> {
     for _ in 0..3 {
@@ -109,4 +110,27 @@ pub fn only_chat(client: &Client) -> Result<String> {
     let chats = client.snapshot()?.chats;
     assert_eq!(chats.len(), 1);
     Ok(chats[0].id.clone())
+}
+
+/// A profile with no enrollment, made from a link code.
+pub fn from_link(
+    fixture: &Fixture,
+    name: &str,
+    code: &str,
+) -> Result<(Client, String)> {
+    let vault = Vault::create(&fixture.root.path().join(name), PASSWORD)?;
+    Client::initialize_from_link(vault, fixture.connector(), code, "Phone")
+}
+
+/// The chat tokens of a closed profile, one text for each token.
+pub fn stock_of(
+    fixture: &Fixture,
+    name: &str,
+    gateway: usize,
+) -> Vec<String> {
+    let state = fixture.read_state(name).unwrap();
+    state["gateways"][gateway]["chat"]
+        .as_array()
+        .map(|list| list.iter().map(|token| token.to_string()).collect())
+        .unwrap_or_default()
 }

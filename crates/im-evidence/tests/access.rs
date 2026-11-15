@@ -5,7 +5,9 @@ mod common;
 use anyhow::Result;
 use common::devices::{once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
-use im_core::client::{Client, GatewayProblem, Problem, RedeemProblem};
+use im_core::client::{
+    Client, GatewayProblem, JoinProblem, Problem, RedeemProblem,
+};
 use im_core::vault::Vault;
 use im_server::access::AccessSettings;
 use im_wire::{Operation, Reply};
@@ -774,6 +776,44 @@ fn a_halted_gateway_gives_no_refund() -> Result<()> {
     assert!(alice.snapshot()?.chats.is_empty());
     assert_eq!(stock(&alice), before);
     assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_used_direct_code_costs_no_place() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let code = bob.create_contact()?;
+    carol.join(&code)?;
+    // The creator answers one request and closes the box of the code.
+    common::pump(&mut bob, &mut carol)?;
+    let mut alice = registered(&fixture)?;
+    let logs = seen(&fixture, "create_log").len();
+    let error = alice.join(&code).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<JoinProblem>().copied(),
+        Some(JoinProblem::Used)
+    );
+    // The log that a token paid is deleted, and the token is back.
+    assert_eq!(seen(&fixture, "create_log").len(), logs + 1);
+    let deleted = seen(&fixture, "delete_log");
+    assert_eq!(deleted.len(), 1);
+    // The refill gave 50 tokens, and the refund gave the one back.
+    assert_eq!(stock(&alice), 50);
+    assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_unavailable_join_box_costs_no_place() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    fixture.fault(Fault::CreateJoinBoxUnavailable);
+    alice.create_contact().unwrap_err();
+    assert_eq!(stock(&alice), 50);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    assert!(alice.snapshot()?.chats.is_empty());
     Ok(())
 }
 

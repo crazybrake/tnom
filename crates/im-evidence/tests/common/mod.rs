@@ -66,6 +66,8 @@ pub enum Fault {
     LoseCreateLogReply,
     /// Each delete of a log gets `unavailable`, and nothing is deleted.
     DeleteLogUnavailable,
+    /// Each new join box gets `unavailable`, and nothing is made.
+    CreateJoinBoxUnavailable,
 }
 
 #[derive(Clone)]
@@ -309,6 +311,11 @@ impl Mailbox for Direct {
         }
         if (fault == Fault::PostUnavailable && post)
             || (fault == Fault::CreateLogUnavailable && create)
+        {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::CreateJoinBoxUnavailable
+            && matches!(operation, Operation::CreateJoinBox { .. })
         {
             return Err(ServiceError(im_wire::Code::Unavailable).into());
         }

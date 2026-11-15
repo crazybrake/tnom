@@ -456,11 +456,6 @@ impl Client {
         else {
             return Ok(false);
         };
-        let state = self.state()?;
-        let entry = state.gateway(chat.gateway)?;
-        if entry.registration.is_none() || entry.halted.is_some() {
-            return Ok(false);
-        }
         let alone = match (&chat.group_state, chat.kind) {
             (Some(group), kind) if kind != GroupKind::Direct => {
                 group.roles.keys().all(|member| *member == chat.own)
@@ -473,9 +468,26 @@ impl Client {
         if !alone || chat.devices_of(&chat.own) > 1 {
             return Ok(false);
         }
+        self.delete_log(chat.gateway, log, manage)
+    }
+
+    /// Deletes a log and puts the token that the gateway gives back
+    /// into the stock. Gives false, with no request, when the gateway
+    /// has no registration or is halted: the log lives on then.
+    fn delete_log(
+        &mut self,
+        gateway: GatewayId,
+        log: &LogRef,
+        manage: &Token,
+    ) -> Result<bool> {
+        let state = self.state()?;
+        let entry = state.gateway(gateway)?;
+        if entry.registration.is_none() || entry.halted.is_some() {
+            return Ok(false);
+        }
         let (mut blinded, states) = blinds(1)?;
         let reply = self.ask(
-            chat.gateway,
+            gateway,
             Operation::DeleteLog {
                 log: log.log.clone(),
                 manage: manage.clone(),
@@ -485,15 +497,32 @@ impl Client {
         let Reply::Refunded { evaluated, proof, key } = reply else {
             return Err(unexpected());
         };
-        let mut public = self.current_public(chat.gateway, key)?;
+        let mut public = self.current_public(gateway, key)?;
         if public.is_none() {
-            self.refresh_keys(chat.gateway)?;
-            public = self.current_public(chat.gateway, key)?;
+            self.refresh_keys(gateway)?;
+            public = self.current_public(gateway, key)?;
         }
         let public = public.ok_or_else(invalid)?;
         let fresh = open(states, &[evaluated], &proof, &public, key)?;
-        self.update(chat.gateway, |entry| entry.chat.extend(fresh))?;
+        self.update(gateway, |entry| entry.chat.extend(fresh))?;
         Ok(true)
+    }
+
+    /// Takes back a log that a token paid and that no chat holds,
+    /// because the request after it failed. It is best effort: the
+    /// error of the request stays the error of the caller, and a
+    /// failure here changes nothing. A crash before this point still
+    /// loses the place.
+    pub(super) fn drop_new_log(
+        &mut self,
+        gateway: GatewayId,
+        log: &LogRef,
+        manage: &Token,
+        paid: bool,
+    ) {
+        if paid {
+            let _ = self.delete_log(gateway, log, manage);
+        }
     }
 
     /// Refreshes the key list of each registered gateway whose current

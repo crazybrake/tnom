@@ -26,8 +26,8 @@ use crate::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
             UnsupportedCode, LIFETIME,
         },
-        new_identity, GroupKind, GroupState, InviteKind, MemberId, Rights,
-        Role,
+        new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
+        Rights, Role,
     },
     mailbox::ServiceError,
     vault::Vault,
@@ -641,17 +641,27 @@ impl Client {
             ClientProblem(Problem::ProfileFull)
         );
         let (log, manage, paid) = self.create_log(gateway)?;
-        let Reply::JoinBox { join_box, write } = self
-            .mailboxes
-            .get(&state, gateway)?
-            .request(Operation::CreateJoinBox {
-                enrollment: tokens::box_payment(&state, gateway, paid)?,
-                token: None,
-                log: log.log.clone(),
-                manage: manage.clone(),
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
+        let made = tokens::box_payment(&state, gateway, paid).and_then(
+            |enrollment| {
+                self.mailboxes.get(&state, gateway)?.request(
+                    Operation::CreateJoinBox {
+                        enrollment,
+                        token: None,
+                        log: log.log.clone(),
+                        manage: manage.clone(),
+                    },
+                )
+            },
+        );
+        let (join_box, write) = match made {
+            Ok(Reply::JoinBox { join_box, write }) => (join_box, write),
+            other => {
+                // No chat holds the log: take back the place.
+                self.drop_new_log(gateway, &log, &manage, paid);
+                return Err(other.err().unwrap_or_else(|| {
+                    anyhow!("unexpected service response")
+                }));
+            }
         };
         let secret = token()?;
         let expires_at = now()? + LIFETIME;
@@ -744,32 +754,13 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
-        let (reply, _, _) = self.create_log(gateway)?;
-        let request = seal_request(
-            &code.secret,
-            &JoinRequest { key_package: package, reply: reply.clone() },
-        )?;
-        let posted = self.mailboxes.get(&state, gateway)?.request(
-            Operation::PostJoin {
-                join_box: code.join_box.clone(),
-                write: code.write.clone(),
-                request: Blob::new(request)?,
-            },
-        );
-        match posted {
-            Ok(Reply::Posted { .. }) => {}
-            Ok(_) => return Err(anyhow!("unexpected service response")),
-            Err(error) => {
-                return Err(match error.downcast_ref::<ServiceError>() {
-                    Some(ServiceError(Code::Closed)) => {
-                        JoinProblem::Used.into()
-                    }
-                    Some(ServiceError(Code::Unauthorized)) => {
-                        JoinProblem::Invalid.into()
-                    }
-                    _ => error,
-                });
-            }
+        let (reply, manage, paid) = self.create_log(gateway)?;
+        let posted =
+            self.post_join(&state, gateway, &code, package, &reply);
+        if let Err(error) = posted {
+            // No chat holds the log: take back the place.
+            self.drop_new_log(gateway, &reply, &manage, paid);
+            return Err(error);
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -788,6 +779,44 @@ impl Client {
             state.save(conn)?;
             Ok(id)
         })
+    }
+
+    /// Posts a join request with the reply log. The refusals of the
+    /// box become the problems of a join.
+    fn post_join(
+        &mut self,
+        state: &State,
+        gateway: GatewayId,
+        code: &ContactCode,
+        package: Vec<u8>,
+        reply: &LogRef,
+    ) -> Result<()> {
+        let request = seal_request(
+            &code.secret,
+            &JoinRequest { key_package: package, reply: reply.clone() },
+        )?;
+        let posted = self.mailboxes.get(state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: code.join_box.clone(),
+                write: code.write.clone(),
+                request: Blob::new(request)?,
+            },
+        );
+        match posted {
+            Ok(Reply::Posted { .. }) => Ok(()),
+            Ok(_) => Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                Err(match error.downcast_ref::<ServiceError>() {
+                    Some(ServiceError(Code::Closed)) => {
+                        JoinProblem::Used.into()
+                    }
+                    Some(ServiceError(Code::Unauthorized)) => {
+                        JoinProblem::Invalid.into()
+                    }
+                    _ => error,
+                })
+            }
+        }
     }
 
     /// The gateway of a code. A new pin adds a gateway with no way to

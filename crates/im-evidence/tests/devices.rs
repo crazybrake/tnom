@@ -1,6 +1,7 @@
 mod common;
 
 use anyhow::Result;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use common::devices::{
     contact, events, from_link, group_of, link, once, only_chat,
     request_of, settle, stock_of, sync_all, texts,
@@ -803,6 +804,26 @@ fn a_damaged_link_code_is_refused() -> Result<()> {
         "Phone",
     );
     assert!(result.is_err());
+    Ok(())
+}
+
+#[test]
+fn a_newer_link_code_says_newer_version() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let mut second = fixture.client("d2")?;
+    let code = first.link_device(PASSWORD)?;
+    // Make the magic IMLNK009 with the same bytes after it.
+    let body = code.strip_prefix("im:").unwrap();
+    let mut bytes = URL_SAFE_NO_PAD.decode(body)?;
+    bytes[..8].copy_from_slice(b"IMLNK009");
+    let newer = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
+    let error = second.join_device(&newer, "Phone").unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::Newer));
+    assert_eq!(
+        DeviceProblem::Newer.description(),
+        "This code is from a newer version; update the app"
+    );
     Ok(())
 }
 

@@ -37,6 +37,24 @@ fn a_chat_made_after_the_link_reaches_the_device() -> Result<()> {
 }
 
 #[test]
+fn the_primary_sees_the_caps_the_peer_named_in_a_chat_of_the_phone(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, _) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let a_chat = only_chat(&alice)?;
+    assert!(phone.chat_has(&p_chat, "access-v1")?);
+    assert!(alice.chat_has(&a_chat, "access-v1")?);
+    assert!(alice.chat_has(&a_chat, "devices-v1")?);
+    Ok(())
+}
+
+#[test]
 fn a_group_made_after_the_link_reaches_the_device() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;

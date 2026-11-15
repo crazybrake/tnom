@@ -103,8 +103,10 @@ change. the state is of 2026-11-09.
 - codes with an unknown magic: `codes::check_magic` (`codes.rs`) tells
   older, newer, or unknown; the join shows `JoinProblem::Newer` ("This code
   is from a newer version; update the app") or `JoinProblem::Unsupported`
-  ("This code is from an older version; ask for a new code"). test:
-  `a_higher_magic_of_a_known_stem_is_newer`.
+  ("This code is from an older version; ask for a new code"). tests:
+  `a_higher_magic_of_a_known_stem_is_newer`,
+  `a_contact_reader_calls_a_higher_link_magic_newer`,
+  `a_newer_link_code_says_newer_version` (`DeviceProblem::Newer`).
 - a contact code (`group/contact.rs`, magic `IMINV003`) holds the endpoint,
   pin, join box, write token, and secret; it lives 24 hours.
 - setup: `Client::create_contact` and `Client::join` (`client.rs`),
@@ -420,6 +422,8 @@ change. the state is of 2026-11-09.
   tests: `stored_peer_caps_load_as_devices`,
   `a_feature_is_on_when_each_writer_named_it` in `client/state.rs`,
   `access_needs_the_caps_of_the_peer` in `im-evidence/tests/caps.rs`,
+  `the_primary_sees_the_caps_the_peer_named_in_a_chat_of_the_phone` in
+  `im-evidence/tests/devices_sync.rs` (the `welcome` event carries `caps`),
   `queue_caps` in `client/sync.rs`, caps again after an add in
   `client/group.rs`. a group reader sends no caps; only its leaf
   capabilities count.

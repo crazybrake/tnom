@@ -173,7 +173,14 @@ impl ContactCode {
         }
         let current = magic == GROUP_MAGIC;
         if !current && magic != MAGIC {
-            return Err(match check_magic(magic, &[MAGIC, GROUP_MAGIC]) {
+            let known = [
+                MAGIC,
+                GROUP_MAGIC,
+                LINK_MAGICS[0],
+                LINK_MAGICS[1],
+                LINK_MAGICS[2],
+            ];
+            return Err(match check_magic(magic, &known) {
                 Err(CodeAge::Newer) => NewerCode.into(),
                 Err(CodeAge::Older) => UnsupportedCode.into(),
                 _ => invalid(),

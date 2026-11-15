@@ -706,6 +706,17 @@ mod tests {
     }
 
     #[test]
+    fn a_contact_reader_calls_a_higher_link_magic_newer() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(b"IMLNK009");
+        bytes.extend_from_slice(&[7; 32 * 6 + 8]);
+        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        assert!(!is_link_code(&text));
+        let error = ContactCode::read(&text).err().unwrap();
+        assert!(error.downcast_ref::<NewerCode>().is_some());
+    }
+
+    #[test]
     fn a_contact_code_reader_refuses_a_link_code() {
         let text = code().encode().unwrap();
         let err = ContactCode::read(&text).err().unwrap();

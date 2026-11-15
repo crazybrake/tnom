@@ -814,7 +814,12 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    signed by the root.
 1. `package`, from D2: `gid` and `package`, the key package of the leaf.
 1. `welcome`, from D1: `to`, `gid`, `payload` (the welcome as a reply log
-   record), and `access` (the current write and manage tokens).
+   record), `access` (the current write and manage tokens), and `caps` (the
+   names that each other person gave in its caps record, as a list of pairs
+   of person and names; it is missing when empty). the new device cannot
+   read the old caps records, so it takes these names; a person with no
+   entry gets `devices-v1`. an old build drops a `welcome` that has `caps`,
+   as it drops an `offer` with a `gateway`.
 1. `root`, from a device that made a chat and is not the primary: `chat`
    (the same fields as in `offer`) and `secret` (the private key of the
    root signer of the chat). it goes to the primary.

@@ -3949,6 +3949,7 @@ name = "im-evidence"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "im-app",
  "im-core",
  "im-net",

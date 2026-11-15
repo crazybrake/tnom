@@ -23,6 +23,7 @@ use im_wire::{Blob, Code, Fixed, Operation, Reply, Token};
 use openmls::prelude::{BasicCredential, CredentialWithKey};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::time::Duration;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
@@ -57,6 +58,11 @@ pub(super) enum SelfApp {
         payload: Blob,
         #[serde(default)]
         access: Option<WelcomeAccess>,
+        /// The names that each other person gave in its caps record.
+        /// The new device cannot read the old records. An old welcome
+        /// has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caps: Vec<(MemberId, BTreeSet<String>)>,
     },
     /// A device that made a chat gives its root to the primary.
     Root { version: u16, chat: Box<ChatOffer>, secret: Secret },
@@ -358,14 +364,14 @@ pub(super) fn receive(
         SelfApp::Package { gid, package, .. } => {
             packaged(state, gid.data(), from, package)
         }
-        SelfApp::Welcome { gid, payload, access, .. } => {
+        SelfApp::Welcome { gid, payload, access, caps, .. } => {
             let maker = is_primary.then_some(from);
             welcomed(
                 conn,
                 state,
                 (gid.data(), maker),
                 payload.data(),
-                access,
+                (access, &caps),
             )
         }
         SelfApp::Root { chat, secret, .. } => {
@@ -729,7 +735,10 @@ fn welcomed(
     state: &mut State,
     (gid, maker): (&[u8], Option<&MemberId>),
     payload: &[u8],
-    access: Option<WelcomeAccess>,
+    (access, told): (
+        Option<WelcomeAccess>,
+        &[(MemberId, BTreeSet<String>)],
+    ),
 ) -> Result<()> {
     let own = state.own.as_ref().ok_or_else(invalid)?;
     // The welcome of a maker fits only the arrival that it made.
@@ -762,8 +771,8 @@ fn welcomed(
             join_group_chat(conn, state, arrival, gid, payload, gateway)?
         }
     };
-    if maker.is_some() {
-        known_caps(&mut chat);
+    if maker.is_some() || !told.is_empty() {
+        known_caps(&mut chat, told);
     }
     state.chats.push(chat);
     if let Some(own) = state.own.as_mut() {
@@ -781,7 +790,7 @@ fn welcomed(
 
 /// The maker added the primary only when each person of the chat had
 /// sent caps, and the primary cannot read those old records.
-fn known_caps(chat: &mut Chat) {
+fn known_caps(chat: &mut Chat, told: &[(MemberId, BTreeSet<String>)]) {
     let group = chat.group_state.as_ref();
     let people = group.map_or_else(
         || chat.peer.iter().cloned().collect(),
@@ -791,7 +800,14 @@ fn known_caps(chat: &mut Chat) {
         .into_iter()
         .filter(|p| *p != chat.own)
         .map(|p| {
-            (p, std::collections::BTreeSet::from([DEVICES_V1.to_owned()]))
+            // A person with no entry named `devices-v1`: the sender
+            // was ready for devices.
+            let names =
+                told.iter().find(|(member, _)| *member == p).map_or_else(
+                    || BTreeSet::from([DEVICES_V1.to_owned()]),
+                    |(_, names)| names.clone(),
+                );
+            (p, names)
         })
         .collect();
 }
@@ -943,6 +959,11 @@ pub(super) fn added(
         gid: Blob::new(gid)?,
         payload: Blob::new(payload)?,
         access,
+        caps: chat
+            .caps
+            .iter()
+            .map(|(member, names)| (member.clone(), names.clone()))
+            .collect(),
     });
     Ok(())
 }
@@ -1336,6 +1357,7 @@ impl Client {
                         )?,
                         payload: Blob::new(payload)?,
                         access: None,
+                        caps: Vec::new(),
                     });
                 }
             }
@@ -1523,6 +1545,7 @@ mod tests {
             gid: gid(),
             payload: Blob::new(vec![4; 8]).unwrap(),
             access: None,
+            caps: Vec::new(),
         }
     }
 

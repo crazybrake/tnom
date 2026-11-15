@@ -14,6 +14,7 @@ use crate::{
         self_group::{self, SelfOpened},
     },
     group::{
+        contact::NewerCode,
         device::MAX_DEVICES,
         extension::valid_own_name,
         link_code::{
@@ -49,6 +50,8 @@ pub enum DeviceProblem {
     NotLinked,
     /// Only the primary device makes link codes.
     NotPrimary,
+    /// The link code is from a newer version.
+    Newer,
 }
 
 impl DeviceProblem {
@@ -70,6 +73,9 @@ impl DeviceProblem {
                 "This device is not linked. Use a new link code."
             }
             Self::NotPrimary => "Link a new device on your primary device",
+            Self::Newer => {
+                "This code is from a newer version; update the app"
+            }
         }
     }
 }
@@ -106,6 +112,8 @@ fn decode_link(text: &str) -> Result<LinkCode> {
     LinkCode::decode(text.trim(), now()?).map_err(|error| {
         if error.is::<ExpiredLink>() {
             DeviceProblem::Expired.into()
+        } else if error.is::<NewerCode>() {
+            DeviceProblem::Newer.into()
         } else {
             error
         }

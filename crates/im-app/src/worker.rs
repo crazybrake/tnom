@@ -446,6 +446,7 @@ fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
         DeviceProblem::Used => "This code was used",
         DeviceProblem::Expired => "This code expired",
         DeviceProblem::OtherService => "This code is for another server",
+        DeviceProblem::Newer => DeviceProblem::Newer.description(),
         DeviceProblem::Busy => DeviceProblem::Busy.description(),
         DeviceProblem::NotLinked => DeviceProblem::NotLinked.description(),
         DeviceProblem::NotPrimary => {

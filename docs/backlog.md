@@ -516,8 +516,36 @@ each new code gets a row in the same change.
   way (`initialize` with a server code, `initialize_from_link`) over a half
   voucher state drops the pending secret, and the voucher is lost with it.
   a `take_grant` that sets a registration does not clear a `pending` secret
-  of the same gateway; it does no harm, because a registered gateway
-  refuses a second redeem.
+  of the same gateway; the stale secret is never sent, because a registered
+  gateway refuses a second redeem, but if the server used that try, its
+  voucher is lost. at the first start of `im`, `Lost` shows as "Unlock or
+  setup failed" or "Setup failed; unlock to retry", so the person is not
+  told to try the same code again, and may choose a link or a server code,
+  which drops `pending`. to do: show the `Lost` text on the first-start
+  form; say in the README that the sentence about a server that did not
+  answer holds for a profile (`Command::Redeem`) only; make the text of
+  `Lost` say that the code is kept.
+- a narrow race can drop `pending` while the server still commits: a reply
+  is lost by a timeout while the first `Redeem` still waits in the server,
+  the probe gets `Unauthorized`, and the retry of `Redeem` gets
+  `Unauthorized` (a damaged right) or `Quota`, so `pending` is cleared;
+  then the first `Redeem` commits a registration that nobody holds. it
+  needs a server slower than the client deadline. to do: keep `pending`
+  after such a refusal when the try began with a probe `Unauthorized` that
+  followed a lost reply.
+- a resumed first start (`initialize_with_voucher`) compares only the pin
+  and keeps the endpoint of the stored state, so a code with the same pin
+  and a new endpoint (a moved server) goes to the old endpoint and gives
+  `Lost` each time. to do: take the endpoint of the code when the pins
+  match; the pin is the trust anchor.
+- `initialize` and `initialize_from_link` overwrite a finished profile,
+  because `has_foreign_records` is false whenever a state exists. this goes
+  against `docs/storage.md`. the callers run setup only after
+  `Client::connection` gives none. to do: the `unfinished` guard that
+  `initialize_with_voucher` has.
+- `post_join` fails on `self.mailboxes.get(...)` before the request, so the
+  post was surely not sent, but `join` keeps the log and loses the place.
+  to do: map that error to a form that `join` treats as a refusal.
 - a pending log for a new chat: `create_log` spends the token before the
   chat is saved. a failed request after it is taken back (`drop_new_log`),
   but a crash or a lost connection between `settle` and the save still
@@ -556,6 +584,17 @@ each new code gets a row in the same change.
   lost) so that the welcome of the creator is not refused.
 - `halts()` reads each `NoAccess` as a halt. the callers skip gateways with
   no registration, so no case is wrong today.
+- tests of the voucher redeem (stage B, task 11): the `Unauthorized` branch
+  of the probe before a held `pending` (a crash or a lost request between
+  the save of `pending` and the server; no fault drops `Redeem` before the
+  server today): one `issue`, one `redeem`, `registered`, the stored
+  registration is the injected secret, `pending` is null. the refused save
+  after a good reply (`finish` gets `ProfileFull`): `pending` stays,
+  `redeem` ran once, and a retry after space is freed gives `registered`
+  with no second `redeem`. the test
+  `a_lost_join_post_reply_keeps_the_reply_log`: a second assert that alice
+  took the request, so that `problem == None` does not pass when alice
+  never read it.
 - tests: the root path on a device B and `find_or_add` from an offer; a
   `Refunded` reply with a key that is not current; `log_is_read` checks
   `!Ok` and not the reason; a halt inside `refill` with an enrollment that

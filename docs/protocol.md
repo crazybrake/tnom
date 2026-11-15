@@ -295,10 +295,11 @@ finds the registration with the probe, also after a crash of the client.
 what stays: the first batch of the lost `registered` reply is lost, and the
 probe takes a second batch from the budget; a start by another way
 (`initialize` with a server code or a link) over a half voucher state drops
-the pending secret; the secret is on one device. on this path a bad key
-list of the gateway gives `Problem::Invalid` and no halt, because the check
-runs on a copy of the gateway entry (a new one, or the entry of an enrolled
-profile) and the found split is not kept.
+the pending secret, and so does a first start with a voucher of another
+pin: a voucher that the server used is then lost; the secret is on one
+device. on this path a bad key list of the gateway gives `Problem::Invalid`
+and no halt, because the check runs on a copy of the gateway entry (a new
+one, or the entry of an enrolled profile) and the found split is not kept.
 
 the server checks a token in this order, all in the transaction of the
 operation:

@@ -37,9 +37,14 @@ server do not each need to run one.
 
 ## starting a conversation
 
-in the current version, first get a server code from the person who runs
-your server. enter it when you set up im and choose a profile password. the
-server code contains a secret, so share it only through a trusted channel.
+in the current version, first get a code from the person who runs your
+server. there are two kinds. a server code (it starts with `ims1:`) is the
+same for everyone on that server. it contains a secret, so share it only
+through a trusted channel. a voucher (it starts with `imv1:`) is made for
+one person and works once. today only the terminal app accepts a voucher at
+setup; the Mac app accepts a server code. enter the code when you set up im
+and choose a profile password. if setup with a voucher stops because the
+server did not answer, enter the same voucher again: it is not lost.
 
 to start a personal chat:
 

@@ -1,6 +1,7 @@
 pub mod brand;
 pub(crate) mod chat_crypto;
 pub mod client;
+pub mod codes;
 pub mod group;
 pub mod identity;
 pub mod logging;

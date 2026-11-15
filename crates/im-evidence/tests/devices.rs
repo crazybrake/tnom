@@ -296,7 +296,7 @@ fn a_peer_with_an_old_client_keeps_the_chat_waiting() -> Result<()> {
     // An old client of bob sent no caps.
     drop(alice);
     fixture.edit_state("a", |state| {
-        state["chats"][0]["peer_caps"] = serde_json::json!([]);
+        state["chats"][0]["caps"] = serde_json::json!([]);
     })?;
     let mut alice = fixture.reopen("a")?;
     let mut bob = bob;
@@ -394,7 +394,7 @@ fn a_closed_chat_ends_its_transfer() -> Result<()> {
     // An old client of bob sent no caps.
     drop(alice);
     fixture.edit_state("a", |state| {
-        state["chats"][0]["peer_caps"] = serde_json::json!([]);
+        state["chats"][0]["caps"] = serde_json::json!([]);
     })?;
     let mut alice = fixture.reopen("a")?;
     let mut phone = fixture.client("a2")?;
@@ -472,7 +472,7 @@ fn a_device_skips_primary_events_from_another_device() -> Result<()> {
     // The primary now sees bob as old, so it offers nothing more.
     drop(alice);
     fixture.edit_state("a", |state| {
-        state["chats"][0]["peer_caps"] = serde_json::json!([]);
+        state["chats"][0]["caps"] = serde_json::json!([]);
     })?;
     let mut alice = fixture.reopen("a")?;
     link(&mut alice, &mut tablet, &mut [&mut phone, &mut bob], "Tablet")?;

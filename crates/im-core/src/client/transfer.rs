@@ -787,8 +787,13 @@ fn known_caps(chat: &mut Chat) {
         || chat.peer.iter().cloned().collect(),
         |group| group.roles.keys().cloned().collect::<Vec<_>>(),
     );
-    chat.peer_caps =
-        people.into_iter().filter(|p| *p != chat.own).collect();
+    chat.caps = people
+        .into_iter()
+        .filter(|p| *p != chat.own)
+        .map(|p| {
+            (p, std::collections::BTreeSet::from([DEVICES_V1.to_owned()]))
+        })
+        .collect();
 }
 
 /// The direct chat of a new device; it starts at the add.

@@ -360,11 +360,15 @@ the text is `im:` and the canonical base64url form of:
 reject a code that is not canonical, has trailing data, is expired, or has
 a title that does not match its kind. a group code with the magic
 `IMINV003` is from an older version and has no group ID: the client refuses
-it with "This group code is from an older version" and never joins with it.
-all codes of one group name the same group ID, so a client can find its
-chat or its join attempt for that group. a joiner accepts only a welcome
-for that group ID. the sealed part keeps the group name out of a code that
-someone sees over a shoulder or in a log.
+it with "This code is from an older version; ask for a new code" and never
+joins with it. a magic of the stem `IMINV` with a number above each magic
+that the reader knows is from a newer version: the client refuses it with
+"This code is from a newer version; update the app". any other magic is
+invalid. all readers share one check (`codes::check_magic`) that returns
+older, newer, or unknown. all codes of one group name the same group ID, so
+a client can find its chat or its join attempt for that group. a joiner
+accepts only a welcome for that group ID. the sealed part keeps the group
+name out of a code that someone sees over a shoulder or in a log.
 
 the endpoint and the server pin of a code are those of the gateway of its
 chat. a joiner finds the gateway by the pin; a new pin adds a gateway with
@@ -728,8 +732,10 @@ a code lives 10 minutes. a reader refuses an expired code, a code that
 expires later than 10 minutes plus 5 minutes of clock skew, and a code with
 bytes left over. a code with an old magic (`IMLNK001` or `IMLNK002`) is
 invalid as a link code. the contact code reader refuses each link magic as
-unsupported. an older build does not know `IMLNK003`: it refuses such a
-code as invalid.
+unsupported (older). a link magic of the stem `IMLNK` with a number above
+`IMLNK003` is from a newer version: the reader refuses it with "This code
+is from a newer version; update the app". an older build does not know
+`IMLNK003`: it refuses such a code as invalid.
 
 D1 makes the reply log when it makes the code, and pays it with a chat
 token of its stock (or with its enrollment secret, when it has no
@@ -934,10 +940,17 @@ list or a held `told` list, the record names no chat.
 ### caps record
 
 an updated client sends one `App` record to each ready chat:
-`{"kind":"caps","version":1,"caps":["devices-v1"]}`. an old client skips
-it, as it skips `left`. a client skips a record with a version other than
-1, more than 16 names, or a name over 32 bytes. caps from the own root are
-ignored.
+`{"kind":"caps","version":1,"caps":["devices-v1","access-v1"]}`. an old
+client skips it, as it skips `left`. a client skips a record with a version
+other than 1, more than 16 names, or a name over 32 bytes. caps from the
+own root are ignored.
+
+one rule serves each chat feature: a feature is on in a chat when each
+other writer of the chat named it in its caps record (`chat_has`). a client
+keeps the names of each person and does not drop a name that it does not
+know. the names of this version are `devices-v1` and `access-v1`. a feature
+that needs more (`devices-v1` also needs the leaf capability below) states
+it.
 
 the record goes again after a commit adds a new person to a group, because
 a new member cannot read older epochs. a chat is ready for devices when

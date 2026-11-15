@@ -17,7 +17,7 @@ use anyhow::{anyhow, Result};
 use im_wire::{Blob, Fixed, LogId, SignedKeyList, Token};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
@@ -575,9 +575,11 @@ pub(super) struct Chat {
     /// last. Zero: none.
     #[serde(default)]
     pub keys_sent: u64,
-    /// Persons (roots) that said that their client supports devices.
-    #[serde(default)]
-    pub peer_caps: BTreeSet<MemberId>,
+    /// The features that each person (root) named in its caps record.
+    /// A person with no record is not in the map. A stored `peer_caps`
+    /// set loads as `devices-v1` for each member.
+    #[serde(default, alias = "peer_caps", with = "caps_form")]
+    pub caps: BTreeMap<MemberId, BTreeSet<String>>,
     /// The leaves of a person, when more than one. It follows the
     /// device changes of the commits that this device merged.
     #[serde(default)]
@@ -691,25 +693,71 @@ pub(super) enum App {
 
 /// The name that says that a client adds devices to chats.
 pub(super) const DEVICES_V1: &str = "devices-v1";
+/// The name that says that a client takes part in access grants.
+pub(super) const ACCESS_V1: &str = "access-v1";
+
+/// The stored form of `Chat.caps`: a list of pairs, because a JSON map
+/// needs text keys. The old form, a list of persons, loads as
+/// `devices-v1` for each person.
+mod caps_form {
+    use super::{BTreeMap, BTreeSet, MemberId, DEVICES_V1};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Features(Vec<(MemberId, BTreeSet<String>)>),
+        Devices(Vec<MemberId>),
+    }
+
+    pub fn serialize<S: Serializer>(
+        caps: &BTreeMap<MemberId, BTreeSet<String>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        caps.iter().collect::<Vec<_>>().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<MemberId, BTreeSet<String>>, D::Error> {
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Features(list) => list.into_iter().collect(),
+            Stored::Devices(list) => list
+                .into_iter()
+                .map(|member| {
+                    (member, BTreeSet::from([DEVICES_V1.to_owned()]))
+                })
+                .collect(),
+        })
+    }
+}
 const MAX_CAPS: usize = 16;
 const MAX_CAP_NAME: usize = 32;
 
-/// Checks a caps record: `None` when it breaks the limits, else
-/// whether it names `devices-v1`.
-pub(super) fn caps_support(version: u16, caps: &[String]) -> Option<bool> {
+/// Checks a caps record: `None` when it breaks the limits, else the
+/// names in it.
+pub(super) fn caps_support(
+    version: u16,
+    caps: &[String],
+) -> Option<BTreeSet<String>> {
     let fits = version == 1
         && caps.len() <= MAX_CAPS
         && caps.iter().all(|name| name.len() <= MAX_CAP_NAME);
-    fits.then(|| caps.iter().any(|name| name == DEVICES_V1))
+    fits.then(|| caps.iter().cloned().collect())
 }
 
-/// The other persons of the chat whose client is not ready for
-/// devices: a writer that sent no caps, or a leaf with no devices. A
-/// reader sends no caps, so only its leaf counts.
-pub(crate) fn unready_members(
+/// The other persons of the chat whose client is not ready for a
+/// feature: a writer whose caps do not name it. For `devices-v1` also
+/// a leaf with no devices. A reader sends no caps, so only its leaf
+/// counts.
+fn unready_for(
     conn: &Connection,
     chat: &Chat,
+    feature: &str,
 ) -> Result<Vec<MemberId>> {
+    let named = |member: &MemberId| {
+        chat.caps.get(member).is_some_and(|set| set.contains(feature))
+    };
     let Some(gid) = &chat.group else {
         return Ok(Vec::new());
     };
@@ -720,16 +768,42 @@ pub(crate) fn unready_members(
                 .keys()
                 .filter(|member| **member != chat.own)
                 .filter(|member| super::group::tokens(group, member).0)
-                .filter(|member| !chat.peer_caps.contains(*member))
+                .filter(|member| !named(member))
                 .cloned()
                 .collect(),
-            (None, Some(peer)) if !chat.peer_caps.contains(peer) => {
+            (None, Some(peer)) if !named(peer) => {
                 BTreeSet::from([peer.clone()])
             }
             _ => BTreeSet::new(),
         };
-    late.extend(chat_crypto::old_leaf_roots(conn, gid)?);
+    if feature == DEVICES_V1 {
+        late.extend(chat_crypto::old_leaf_roots(conn, gid)?);
+    }
     Ok(late.into_iter().collect())
+}
+
+/// The other persons of the chat whose client is not ready for
+/// devices.
+pub(crate) fn unready_members(
+    conn: &Connection,
+    chat: &Chat,
+) -> Result<Vec<MemberId>> {
+    unready_for(conn, chat, DEVICES_V1)
+}
+
+/// True when each other writer of the chat named the feature in its
+/// caps record. For `devices-v1` also each leaf lists `im.device.v1`.
+pub(crate) fn chat_has(
+    conn: &Connection,
+    chat: &Chat,
+    feature: &str,
+) -> Result<bool> {
+    if chat.group.is_none()
+        || (chat.group_state.is_none() && chat.peer.is_none())
+    {
+        return Ok(false);
+    }
+    Ok(unready_for(conn, chat, feature)?.is_empty())
 }
 
 /// True when each other writer of the chat sent caps with devices and
@@ -739,12 +813,7 @@ pub(crate) fn devices_ready(
     conn: &Connection,
     chat: &Chat,
 ) -> Result<bool> {
-    if chat.group.is_none()
-        || (chat.group_state.is_none() && chat.peer.is_none())
-    {
-        return Ok(false);
-    }
-    Ok(unready_members(conn, chat)?.is_empty())
+    chat_has(conn, chat, DEVICES_V1)
 }
 
 /// True when the vault holds data but no client state of this format.
@@ -912,7 +981,7 @@ impl Chat {
             pending_join: None,
             caps_sent: false,
             keys_sent: 0,
-            peer_caps: BTreeSet::new(),
+            caps: BTreeMap::new(),
             device_counts: Vec::new(),
             maker: None,
         })
@@ -955,9 +1024,13 @@ impl Chat {
     }
 
     /// Takes a caps record of a person; an own device adds nothing.
-    pub fn note_caps(&mut self, from: &MemberId, support: Option<bool>) {
-        if support == Some(true) && *from != self.own {
-            self.peer_caps.insert(from.clone());
+    pub fn note_caps(
+        &mut self,
+        from: &MemberId,
+        support: Option<BTreeSet<String>>,
+    ) {
+        if let Some(names) = support.filter(|_| *from != self.own) {
+            self.caps.insert(from.clone(), names);
         }
     }
 
@@ -1052,6 +1125,42 @@ mod tests {
 
     fn bare_chat() -> Chat {
         Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap()
+    }
+
+    #[test]
+    fn stored_peer_caps_load_as_devices() {
+        let mut value = serde_json::to_value(bare_chat()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("caps");
+        let peer = MemberId(Fixed([7; 32]));
+        object.insert(
+            "peer_caps".to_owned(),
+            serde_json::to_value(vec![peer.clone()]).unwrap(),
+        );
+        let chat: Chat = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            chat.caps.get(&peer),
+            Some(&BTreeSet::from([DEVICES_V1.to_owned()]))
+        );
+        // The new form stores and loads again.
+        let again: Chat =
+            serde_json::from_value(serde_json::to_value(&chat).unwrap())
+                .unwrap();
+        assert_eq!(again.caps, chat.caps);
+    }
+
+    #[test]
+    fn a_feature_is_on_when_each_writer_named_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        let peer = MemberId(Fixed([7; 32]));
+        let mut chat = bare_chat();
+        chat.group = Some(vec![9; 32]);
+        chat.peer = Some(peer.clone());
+        assert!(!chat_has(&conn, &chat, ACCESS_V1).unwrap());
+        chat.note_caps(&peer, caps_support(1, &[DEVICES_V1.to_owned()]));
+        assert!(!chat_has(&conn, &chat, ACCESS_V1).unwrap());
+        chat.note_caps(&peer, caps_support(1, &[ACCESS_V1.to_owned()]));
+        assert!(chat_has(&conn, &chat, ACCESS_V1).unwrap());
     }
 
     #[test]

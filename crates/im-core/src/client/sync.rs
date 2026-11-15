@@ -227,7 +227,7 @@ impl Client {
             }
             let caps = App::Caps {
                 version: 1,
-                caps: vec![DEVICES_V1.to_owned()],
+                caps: vec![DEVICES_V1.to_owned(), ACCESS_V1.to_owned()],
             };
             // A stored proposal stops a seal until its commit; a later
             // sync tries again.
@@ -987,11 +987,14 @@ mod tests {
     #[test]
     fn caps_with_too_many_names_are_skipped() {
         let names = |n: usize| vec!["devices-v1".to_owned(); n];
-        assert_eq!(caps_support(1, &names(16)), Some(true));
+        assert!(caps_support(1, &names(16)).is_some());
         assert_eq!(caps_support(1, &names(17)), None);
         assert_eq!(caps_support(1, &["x".repeat(33)]), None);
         assert_eq!(caps_support(2, &names(1)), None);
-        assert_eq!(caps_support(1, &["other".to_owned()]), Some(false));
+        assert_eq!(
+            caps_support(1, &["other".to_owned()]),
+            Some(["other".to_owned()].into())
+        );
     }
 
     #[test]

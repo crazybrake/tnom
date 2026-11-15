@@ -179,3 +179,23 @@ fn chat(client: &Client, id: &str) -> ChatView {
         .find(|chat| chat.id == id)
         .expect("chat")
 }
+
+#[test]
+fn access_needs_the_caps_of_the_peer() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a, _) = fixture.pair()?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(alice.chat_has(&a, "access-v1")?);
+    assert!(alice.chat_has(&a, "devices-v1")?);
+    drop(alice);
+    // The peer named devices only, as an older client of this stage.
+    fixture.edit_state("a", |state| {
+        for pair in state["chats"][0]["caps"].as_array_mut().unwrap() {
+            pair[1] = serde_json::json!(["devices-v1"]);
+        }
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    assert!(!alice.chat_has(&a, "access-v1")?);
+    assert!(alice.chat_has(&a, "devices-v1")?);
+    Ok(())
+}

@@ -24,7 +24,7 @@ use crate::{
     group::{
         contact::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
-            UnsupportedCode, LIFETIME,
+            NewerCode, UnsupportedCode, LIFETIME,
         },
         new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
         Rights, Role,
@@ -155,6 +155,9 @@ impl Problem {
 fn code_problem(error: anyhow::Error) -> anyhow::Error {
     if error.is::<UnsupportedCode>() {
         return JoinProblem::Unsupported.into();
+    }
+    if error.is::<NewerCode>() {
+        return JoinProblem::Newer.into();
     }
     match error.downcast_ref::<ExpiredCode>() {
         Some(ExpiredCode { kind: GroupKind::Group }) => {
@@ -305,8 +308,10 @@ pub enum JoinProblem {
     OwnInvitation,
     Used,
     Expired,
-    /// A group code of an older format, with no group ID.
+    /// A code of an older format.
     Unsupported,
+    /// A code of a newer version.
+    Newer,
 }
 
 impl JoinProblem {
@@ -321,8 +326,10 @@ impl JoinProblem {
             Self::Used => "This invitation was already used",
             Self::Expired => "This invitation is used up or expired",
             Self::Unsupported => {
-                "This group code is from an older version; ask for a new \
-                 code"
+                "This code is from an older version; ask for a new code"
+            }
+            Self::Newer => {
+                "This code is from a newer version; update the app"
             }
         }
     }
@@ -635,8 +642,6 @@ impl Client {
         self.create_contact_on(gateway)
     }
 
-    /// Creates a code for a new direct chat on a gateway. The chat
-    /// waits for one join request in its join box.
     /// The features that the server of a gateway names in its
     /// `hello`. One `hello` for each connection.
     pub fn server_features(
@@ -647,6 +652,8 @@ impl Client {
         Ok(self.mailboxes.features(&state, gateway)?.clone())
     }
 
+    /// Creates a code for a new direct chat on a gateway. The chat
+    /// waits for one join request in its join box.
     pub fn create_contact_on(
         &mut self,
         gateway: GatewayId,
@@ -890,6 +897,14 @@ impl Client {
             .vault
             .transaction(|conn| state::devices_ready(conn, chat))?;
         Ok((chat.caps_sent, ready))
+    }
+
+    /// Whether each other writer of a chat named a feature.
+    #[cfg(feature = "test-hooks")]
+    pub fn chat_has(&mut self, id: &str, feature: &str) -> Result<bool> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        self.vault.transaction(|conn| state::chat_has(conn, chat, feature))
     }
 
     /// Whether each leaf of a chat lists `im.device.v1`.

@@ -100,6 +100,11 @@ change. the state is of 2026-11-09.
 
 ## direct chats
 
+- codes with an unknown magic: `codes::check_magic` (`codes.rs`) tells
+  older, newer, or unknown; the join shows `JoinProblem::Newer` ("This code
+  is from a newer version; update the app") or `JoinProblem::Unsupported`
+  ("This code is from an older version; ask for a new code"). test:
+  `a_higher_magic_of_a_known_stem_is_newer`.
 - a contact code (`group/contact.rs`, magic `IMINV003`) holds the endpoint,
   pin, join box, write token, and secret; it lives 24 hours.
 - setup: `Client::create_contact` and `Client::join` (`client.rs`),
@@ -409,9 +414,14 @@ change. the state is of 2026-11-09.
   `chat_crypto/group.rs` (commit, open, welcome); the first device adds
   `0xF0A4` to `RequiredCapabilities` (`extension::context_extensions`). a
   bad link on any leaf refuses the commit or welcome.
-- caps record: `App::Caps` in `client/state.rs` (`caps_support`,
-  `devices_ready`), `queue_caps` in `client/sync.rs`, caps again after an
-  add in `client/group.rs`. a group reader sends no caps; only its leaf
+- caps record: `App::Caps` in `client/state.rs` (`caps_support`, `chat_has`
+  is the one rule for each chat feature, `devices_ready`; `Chat.caps` holds
+  the names of each person; `access-v1` is named from this version on).
+  tests: `stored_peer_caps_load_as_devices`,
+  `a_feature_is_on_when_each_writer_named_it` in `client/state.rs`,
+  `access_needs_the_caps_of_the_peer` in `im-evidence/tests/caps.rs`,
+  `queue_caps` in `client/sync.rs`, caps again after an add in
+  `client/group.rs`. a group reader sends no caps; only its leaf
   capabilities count.
 - old leaves: an own leaf with no `0xF0A4` sends a capabilities-only update
   next to its caps record (`update_capabilities`,

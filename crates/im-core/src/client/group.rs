@@ -1068,7 +1068,7 @@ fn merged(
         chat.caps_sent = false;
         chat.keys_sent = 0;
     }
-    chat.peer_caps.retain(|member| group.roles.contains_key(member));
+    chat.caps.retain(|member, _| group.roles.contains_key(member));
     chat.group_state = Some(group.clone());
     chat.name_members()?;
     let chat_id = chat.id.clone();

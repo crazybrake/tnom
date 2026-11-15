@@ -2,6 +2,7 @@
 //! allows.
 
 use super::{valid_title, GroupKind, InviteKind, LogRef};
+use crate::codes::{check_magic, CodeAge};
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
@@ -65,6 +66,18 @@ impl std::fmt::Display for UnsupportedCode {
 }
 
 impl std::error::Error for UnsupportedCode {}
+
+/// A code of a newer version than this reader knows.
+#[derive(Debug)]
+pub struct NewerCode;
+
+impl std::fmt::Display for NewerCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("code from a newer version")
+    }
+}
+
+impl std::error::Error for NewerCode {}
 
 /// A code that is past its expiry.
 #[derive(Debug)]
@@ -159,7 +172,13 @@ impl ContactCode {
             return Err(UnsupportedCode.into());
         }
         let current = magic == GROUP_MAGIC;
-        ensure!(current || magic == MAGIC, "invalid code");
+        if !current && magic != MAGIC {
+            return Err(match check_magic(magic, &[MAGIC, GROUP_MAGIC]) {
+                Err(CodeAge::Newer) => NewerCode.into(),
+                Err(CodeAge::Older) => UnsupportedCode.into(),
+                _ => invalid(),
+            });
+        }
         let kind = match (take(1)?[0], current) {
             (0, false) => GroupKind::Direct,
             (1, true) => GroupKind::Group,

@@ -1,7 +1,9 @@
 //! The code that links a new device, the sealed request of that
 //! device, and the short string that a user compares on both devices.
 
+use super::contact::NewerCode;
 use super::{extension::valid_own_name, LogRef, MemberId};
+use crate::codes::{check_magic, CodeAge};
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
@@ -145,7 +147,11 @@ impl LinkCode {
             input = tail;
             Ok(head)
         };
-        ensure!(take(8)? == MAGIC, "invalid link code");
+        let magic = take(8)?;
+        if let Err(CodeAge::Newer) = check_magic(magic, &[MAGIC]) {
+            return Err(NewerCode.into());
+        }
+        ensure!(magic == MAGIC, "invalid link code");
         let expires_at = u64::from_be_bytes(take(8)?.try_into()?);
         let pin = Fixed(take(32)?.try_into()?);
         let join_box = Fixed(take(32)?.try_into()?);
@@ -687,6 +693,16 @@ mod tests {
         assert_eq!(error.to_string(), "invalid link code");
         let error = ContactCode::read(&text).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
+    }
+
+    #[test]
+    fn an_imlnk009_code_is_from_a_newer_version() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(b"IMLNK009");
+        bytes.extend_from_slice(&[7; 32 * 6 + 8]);
+        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        let error = LinkCode::decode(&text, 1_000).err().unwrap();
+        assert!(error.downcast_ref::<NewerCode>().is_some());
     }
 
     #[test]

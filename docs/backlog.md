@@ -176,8 +176,6 @@ from the final review of gateways stage A.
 - stage B: add a test of the refusal of an identity key.
 - stage C: an invite token becomes a right, because no operation spends
   invite tokens yet.
-- stage C: a `redeem` retry after a lost reply gets `conflict`. the client
-  keeps the secret, then sends `issue`; the first batch is lost.
 - stage C: the final voucher format (`imv1:` is a stopgap) and a QR output
   of vouchers.
 
@@ -512,8 +510,56 @@ each new code gets a row in the same change.
   makes a new list for each person in turn is not found today.
 - helper logs (join and link) cost a chat token and get no refund until
   stage C.
-- a lost reply of `Redeem` wastes the voucher until stage C; a retry gets
-  `conflict`.
+- a lost reply of `Redeem` (or a crash before the save) wastes the voucher
+  until stage C; a retry gets `conflict`. the text now says that the code
+  may be used (`RedeemProblem::Lost`). the full fix: the client saves the
+  secret before the request (a pending field that `Client::connection`
+  treats as unfinished), and on `conflict` or a network error with a
+  pending secret it sends `issue` with it; a good reply proves the
+  registration. the first batch is lost. a separate task.
+- a pending log for a new chat: `create_log` spends the token before the
+  chat is saved. a failed request after it is taken back (`drop_new_log`),
+  but a crash or a lost connection between `settle` and the save still
+  loses the place. to do: save the log, the manage token, and `paid` as a
+  pending log in the transaction that removes the token, and delete it at
+  the next sync. the reply logs of a link (`devices.rs`) pay by a token and
+  keep no `paid` flag; look at them with this item.
+- unlinkability by connection (threat model a4): `pay` sends `issue` and
+  then `create_log` on one TLS connection, so an operator links a refill to
+  the next new log. to do: a separate connection for `issue`, `redeem`, and
+  `exchange`, and a refill that does not run just before a spend.
+- each pasted code with a new pin adds a gateway to the profile for good,
+  also with no access (`gateway_of`). junk codes grow `gateways` with no
+  limit. to do: add the gateway only after a request succeeds, or keep at
+  most N gateways that have no secret.
+- the halt of a voucher path is not kept: the check runs on a copy, so for
+  an enrolled profile that redeems the person sees `Invalid` and no proof
+  is kept. to do: copy `halted` into the real entry when it exists.
+- two devices that redeem different vouchers on one gateway at the same
+  time keep two registrations of one person (`take_grant` never replaces a
+  held registration). nothing breaks, but it goes against one registration
+  for each profile on each gateway.
+- `Redeemed::apply` replaces the stock `chat` of the gateway. to do: extend
+  it, after a check that this is right for an enrolled profile.
+- a client clock that is ahead of the server sends `token_keys` in each
+  pass for each gateway (`refresh_due`): one request for each pass and each
+  gateway.
+- a test of `stored_list` after a certificate change (the change of the
+  certificate also changes the pin, so the path is rare).
+- `Client::create_self` after a voucher start drops its error with no log
+  line; a later link makes the group. `im-core` has no log facility, so the
+  same holds for the error of a refund and of `drop_new_log`.
+- `halts()` reads each `NoAccess` as a halt. the callers skip gateways with
+  no registration, so no case is wrong today.
+- tests: the root path on a device B and `find_or_add` from an offer; a
+  `Refunded` reply with a key that is not current; `log_is_read` checks
+  `!Ok` and not the reason; a halt inside `refill` with an enrollment that
+  pays (`pay`); the new-device paths that skip a reply with a bad first
+  grant (`await_link_welcome`) and the reject of a link without a secret
+  (`confirm_link`).
+- the key-check block is copied in `refill` and `delete_log`: one function.
+- `flush_self` blocks between the local delete and the return (from before
+  stage B).
 - if the server deletes a log for `DeleteLog` and the reply is lost, the
   place is lost for good: the chat is deleted already and a retry gets
   `unauthorized`.

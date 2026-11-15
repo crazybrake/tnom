@@ -325,10 +325,14 @@ registered people.
   a peer cannot stop a gateway or change a held list with a lie. a list
   that the gateway shows with a bad signature, or with a public key that
   does not hash to its ID, halts it with `BadKey`. a halted gateway ignores
-  a told list. on the path of a voucher no gateway entry holds the result
-  yet, so a bad list gives `Problem::Invalid` and no halt. a person lifts a
-  halt with `Client::resume_gateway`.
+  a told list. on the path of a voucher the check runs on a copy of the
+  gateway entry (a new one, or the entry of an enrolled profile that
+  redeems), so a bad list gives `Problem::Invalid`, no halt, and the found
+  split is not kept. a person lifts a halt with `Client::resume_gateway`.
 - limit: a person with no peer on the gateway cannot compare.
+- limit: a `keys` record tells each peer of a chat that the sender has a
+  registration on that gateway (not only an enrollment), and the time of
+  each refresh, which is a change of the counter.
 - limit: an operator that makes a new list (a higher counter) for each
   person in turn keeps two persons on different keys. it shows as key
   changes with no turnover, and the client does not find it.
@@ -340,8 +344,13 @@ registered people.
 - attack: the operator sees that the requests of different chats of a
   person come on one TLS connection or from one address, and so links the
   chats. the blind tokens do not hide the network path.
-- control: none in stage A.
-- limit: open until the traffic goes through Tor.
+- control: stage B has none. a refill sends `issue` and the next
+  `create_log` on one TLS connection, one after the other, so an operator
+  that logs connections links the registration of a refill to the next new
+  log. this holds for each refill under ten tokens.
+- limit: open until the traffic goes through Tor. a separate connection for
+  `issue`, `redeem`, and `exchange`, and a refill that does not run just
+  before a spend, are in the backlog.
 
 ### a5: the turnover of the token key
 

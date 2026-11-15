@@ -132,7 +132,11 @@ application tables, all inside the encrypted database, represent:
   devices, so a linked device gets the registration secret and issues its
   own stock. a token leaves the stock when the server answers. the blind
   states of an `issue` stay in memory only: a lost reply loses that batch,
-  and the server counts it in the budget.
+  and the server counts it in the budget. the same holds for `exchange`: a
+  lost reply, or a crash after it, loses the new tokens, and the old tokens
+  are dropped later with `conflict`. a new chat pays its log before the
+  chat is saved, and no pending log is stored, so a crash between the spend
+  and the save loses the place; a failed request is taken back at once.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
 - a group join attempt has the stage "preparing" until its reply log

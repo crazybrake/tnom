@@ -86,9 +86,12 @@ box IDs and all tokens are random 32-byte values.
 
 a chat token pays for a new log. the tokens are VOPRF tokens (RFC 9497,
 VOPRF mode, `ristretto255-SHA512`); see [standards](standards.md). the
-server evaluates blinded elements, so it cannot link an issue to a spend.
-each token kind, `chat` and `invite`, has its own key, so a token of one
-kind does not pay for the other.
+server evaluates blinded elements. the blinding hides the token: the server
+cannot link an issue to a spend by the token. the connection and the time
+of a request do not hide, so an operator that logs connections can link
+them (see [a4](threat-model.md#a4-links-by-one-tls-connection)). each token
+kind, `chat` and `invite`, has its own key, so a token of one kind does not
+pay for the other.
 
 wire forms:
 
@@ -148,21 +151,30 @@ operations:
   then. if the gateway removes the log and the reply is lost, the place is
   lost for good, because a retry gets `unauthorized` (the client sends no
   retry). a device that learns of the delete from another own device sends
-  no `delete_log`.
+  no `delete_log`. the client also sends `delete_log` for a log that a
+  token paid when the next request of a new direct chat fails (the join box
+  of `create_contact`, or the join post of `join`, for example a code that
+  was used), and puts the token back by the same rules. the error of that
+  request stays the error of the person, and a failure of the clean-up is
+  not shown. limit: the chat is saved after that request, so a crash or a
+  lost connection between the spend of the token and the save leaves a log
+  that no chat holds, and the place is lost. a saved "pending log" is in
+  the backlog.
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
   verifies and gives the same count of tokens with the current key. the
   counts must match and be 1 to the batch size, else `invalid`.
 
 the signed key list. the gateway signs its list of token keys with its TLS
-key. so the gateway cannot give one person a key of its own without the
-proof of a split: two lists of one counter with other keys. the keys rise
-strictly by (kind, `starts_at`), `chat` before `invite`: one order, so that
-equal sets are equal lists. if the list of today is not the stored list,
-the counter goes up by 1 (the first list is 1), and the gateway signs and
-stores the new list in the transaction of the request. so a turnover, a
+key. so the gateway cannot give one person a key of its own with one
+counter without the proof of a split: two lists of one counter with other
+keys. the client finds it only when two persons compare lists (see
+[a3](threat-model.md#a3-a-hostile-operator-splits-the-token-key)). the keys
+rise strictly by (kind, `starts_at`), `chat` before `invite`: one order, so
+that equal sets are equal lists. if the list of today is not the stored
+list, the counter goes up by 1 (the first list is 1), and the gateway signs
+and stores the new list in the transaction of the request. so a turnover, a
 rotation, and an old key that leaves each make a new counter, and the
-counter never goes down. two lists of one counter with other keys prove a
-split. the signed bytes are, in this order:
+counter never goes down. the signed bytes are, in this order:
 
 | bytes | value |
 | --- | --- |
@@ -263,10 +275,15 @@ elements (`batch` plus one when the gateway is the first one and the
 profile has no self group). it keeps the secret and the tokens only after
 the reply. `unauthorized` is a damaged or unknown code, `conflict` a used
 code, and `quota` a day with no free place; a refused `redeem` leaves the
-right unused only for `quota`. a lost reply wastes the right until stage C.
-on this path a bad key list of the gateway gives `Problem::Invalid` and no
-halt, because the check runs on a copy and no gateway entry holds the
-result yet.
+right unused only for `quota`. when the reply does not come (a network
+error or a timeout), the server may have used the right. the client then
+says that the server did not answer and that the code may be used; a new
+try gets `conflict` if it was, and then the person asks for a new code. the
+secret is kept in memory only, so the registration of that try is lost
+until stage C. on this path a bad key list of the gateway gives
+`Problem::Invalid` and no halt, because the check runs on a copy of the
+gateway entry (a new one, or the entry of an enrolled profile) and the
+found split is not kept.
 
 the server checks a token in this order, all in the transaction of the
 operation:

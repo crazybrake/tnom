@@ -72,9 +72,14 @@ change. the state is of 2026-11-09.
   each gateway, and a test with one mailbox uses `single`. a request of a
   chat goes to the gateway of the chat; the self group, a device link, and
   the reply logs of a link use the first gateway (the lowest ID). a
-  deadline reaches each open mailbox and each later one. tests:
-  `gateways.rs` (`each_gateway_gets_its_own_mailbox`,
-  `a_deadline_reaches_open_and_later_mailboxes`).
+  deadline reaches each open mailbox and each later one. a mailbox whose
+  endpoint or pin differs from the gateway that asks is dropped and
+  connected again; `redeem` forgets the mailbox of a new gateway on each
+  error, also on a refused save. tests: `gateways.rs`
+  (`each_gateway_gets_its_own_mailbox`,
+  `a_deadline_reaches_open_and_later_mailboxes`,
+  `a_mailbox_of_another_pin_is_not_used_for_the_same_id` (unit),
+  `a_refused_save_leaves_no_mailbox_for_the_next_gateway`).
 - MLS state lives in the openmls SQLite tables of the same vault. a deleted
   chat deletes its MLS group (`chat_crypto::forget`), unless a rejoined
   chat uses the same group ID.
@@ -205,9 +210,18 @@ change. the state is of 2026-11-09.
   `a_key_that_does_not_hash_to_its_id_is_refused`,
   `a_list_with_a_bad_signature_is_refused`,
   `a_gateway_with_only_enrollment_still_works`,
-  `a_linked_device_invites_to_a_group_that_a_token_paid`); unit tests in
-  `tokens.rs`. the test module has `Fault::LoseCreateLogReply`,
-  `Fixture::register`, and `Fixture::reopen_tampered`.
+  `a_linked_device_invites_to_a_group_that_a_token_paid`,
+  `an_unavailable_create_keeps_the_token`,
+  `an_exchange_with_one_spent_token_keeps_the_rest`,
+  `four_dead_tokens_end_a_new_chat_with_a_clear_problem`,
+  `a_failed_refill_leaves_a_small_stock_in_use`,
+  `a_lost_redeem_reply_says_that_the_code_may_be_used`); unit tests in
+  `tokens.rs`. a failed refill uses the stock when it has tokens; a halt in
+  the refill gives the enrollment, else `NoAccess`; four refused tokens
+  give `Problem::Invalid`; a `Redeem` with no reply gives
+  `RedeemProblem::Lost`. the test module has `Fault::LoseCreateLogReply`,
+  `Fault::IssueUnavailable`, `Fault::LoseRedeemReply`, `Fixture::register`,
+  and `Fixture::reopen_tampered`.
 - refund: `Client::refund` (`tokens.rs`), called by `delete_and_tell` in
   `client/group.rs` when a person deletes a chat. it sends `delete_log`
   with the manage token and one blinded element, and the finalized token
@@ -230,6 +244,12 @@ change. the state is of 2026-11-09.
   `a_halted_gateway_gives_no_refund`,
   `the_chat_is_deleted_before_the_refund_request`);
   `Fault::DeleteLogUnavailable`.
+- a new chat whose next request fails: `Client::drop_new_log`
+  (`tokens.rs`), called by `create_contact_on` and `join` (`client.rs`),
+  shares `delete_log` with `refund`. tests: `tests/access.rs`
+  (`a_used_direct_code_costs_no_place`,
+  `an_unavailable_join_box_costs_no_place`);
+  `Fault::CreateJoinBoxUnavailable`.
 
 ## key consistency (client)
 

@@ -27,22 +27,23 @@ code (`imv1:`) in the first-start form of `im`, as it starts from a server
 code (`ims1:`) or a link code. the client library keeps a stock of chat
 tokens for each gateway, refills it, and pays each new log with a token. a
 profile can hold several gateways: a chat lives on the gateway of its log,
-a code of another gateway adds that gateway, one gateway down does not stop
-the others, and the gateways of a profile reach its linked devices. the
-client checks the signed key list of a gateway against the pin and against
-the lists that its peers tell, and stops the use of a gateway that shows
-other keys to other people (`GatewayProblem::KeySplit`). when a person
-deletes a chat that nobody else reads, and this device paid its log with a
-token, the gateway gives the token back. a profile with an enrollment
-secret keeps working on that path.
+a code of another gateway adds that gateway (a chat there needs access on
+that gateway), one gateway down does not stop the others, and the gateways
+of a profile reach its linked devices. the client checks the signed key
+list of a gateway against the pin and against the lists that its peers
+tell, and stops the use of a gateway that shows other keys to other people
+(`GatewayProblem::KeySplit`). when a person deletes a chat that nobody else
+reads, and this device paid its log with a token, the gateway gives the
+token back. a profile with an enrollment secret keeps working on that path.
 
 what waits. the helper logs of a join and of a link cost a token with no
-refund, and a lost reply of a voucher wastes it, until stage C. no screen
-or command adds a second gateway by a voucher, shows a halted gateway or
-lifts its halt, or shows the texts of a refused voucher at the first start
-(the first-start form of `im-gui` takes no voucher); the worker has the
-commands, and the screens come in stage E. access invitations and the group
-join name come in stages C and D. client and server accept TLS 1.3 only.
+refund, and a lost reply of a voucher wastes it (the text then says that
+the code may be used), until stage C. no screen or command adds a second
+gateway by a voucher, shows a halted gateway or lifts its halt, or shows
+the texts of a refused voucher at the first start (the first-start form of
+`im-gui` takes no voucher); the worker has the commands, and the screens
+come in stage E. access invitations and the group join name come in stages
+C and D. client and server accept TLS 1.3 only.
 [docs/standards.md](docs/standards.md) names the standard behind each
 design choice.
 

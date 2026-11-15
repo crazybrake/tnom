@@ -776,3 +776,53 @@ fn a_halted_gateway_gives_no_refund() -> Result<()> {
     assert!(seen(&fixture, "delete_log").is_empty());
     Ok(())
 }
+
+/// A mailbox that tells how many chats the stored profile has when a
+/// `DeleteLog` arrives.
+struct Probe {
+    inner: Box<dyn im_core::mailbox::Mailbox>,
+    path: std::path::PathBuf,
+    chats: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+}
+
+impl im_core::mailbox::Mailbox for Probe {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        if matches!(operation, Operation::DeleteLog { .. }) {
+            let mut vault =
+                Vault::open_read_only(&self.path, common::PASSWORD)?;
+            let state: Value = vault.transaction(|conn| {
+                Ok(im_core::vault::record_get(conn, "client-state-v2")?
+                    .unwrap())
+            })?;
+            let count = state["chats"].as_array().unwrap().len();
+            self.chats.lock().unwrap().push(count);
+        }
+        self.inner.request(operation)
+    }
+}
+
+#[test]
+fn the_chat_is_deleted_before_the_refund_request() -> Result<()> {
+    let fixture = Fixture::new()?;
+    drop(registered(&fixture)?);
+    let path = fixture.root.path().join("a");
+    let chats = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut inner = fixture.connector();
+    let probe = chats.clone();
+    let connector = move |connection: &im_core::client::ConnectionInfo| {
+        Ok(Box::new(Probe {
+            inner: inner.connect(connection)?,
+            path: path.clone(),
+            chats: probe.clone(),
+        }) as Box<dyn im_core::mailbox::Mailbox>)
+    };
+    let mut client = Client::open(
+        Vault::open(&fixture.root.path().join("a"), common::PASSWORD)?,
+        Box::new(connector),
+    )?;
+    client.create_contact()?;
+    client.leave(first_chat(&client))?;
+    assert_eq!(*chats.lock().unwrap(), [0]);
+    assert_eq!(stock(&client), 50);
+    Ok(())
+}

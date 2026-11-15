@@ -141,10 +141,10 @@ operations:
   that the peer left, or a group with no other member and no other own
   device. a halted gateway gets no `delete_log`, because a refund is a new
   token under its key. a `refunded` with a key that is not the current chat
-  key of the held list is refused. a failed request does not stop the
-  delete of the chat on this device, and the place does not return then. a
-  device that learns of the delete from another own device sends no
-  `delete_log`.
+  key of the held list is refused. the chat is deleted on this device
+  first, and a failed request does not stop the delete of the chat on this
+  device, and the place does not return then. a device that learns of the
+  delete from another own device sends no `delete_log`.
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
   verifies and gives the same count of tokens with the current key. the
   counts must match and be 1 to the batch size, else `invalid`.

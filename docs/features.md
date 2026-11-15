@@ -216,8 +216,9 @@ change. the state is of 2026-11-09.
   the profile has one device in the chat, and nobody else reads the log: a
   direct chat in `Stage::Creating` or with `Problem::PeerLeft`, or a group
   with no other member. a `refunded` with a key that is not the current
-  chat key is refused. a failed refund does not stop the delete. a device
-  that learns of the delete from another own device sends no `delete_log`.
+  chat key is refused. the chat is deleted on this device first and the
+  refund follows; a failed refund does not stop the delete. a device that
+  learns of the delete from another own device sends no `delete_log`.
   tests: `im-evidence/tests/access.rs`
   (`deleting_an_unused_contact_gives_the_token_back`,
   `deleting_a_chat_after_the_peer_left_refunds`,
@@ -226,7 +227,9 @@ change. the state is of 2026-11-09.
   `deleting_a_group_with_no_other_member_refunds`,
   `a_chat_paid_by_enrollment_is_deleted_with_no_refund`,
   `a_failed_refund_still_deletes_the_chat`,
-  `a_halted_gateway_gives_no_refund`); `Fault::DeleteLogUnavailable`.
+  `a_halted_gateway_gives_no_refund`,
+  `the_chat_is_deleted_before_the_refund_request`);
+  `Fault::DeleteLogUnavailable`.
 
 ## key consistency (client)
 

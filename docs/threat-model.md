@@ -7,8 +7,8 @@ and required evidence, not proof that an implementation is secure.
 
 the current goal covers design, the encrypted storage experiment, direct
 chats, and groups with roles through terminal clients and a conventional
-server. fault campaigns are later steps. no Tor anonymity claim is made
-for this goal.
+server. fault campaigns are later steps. no Tor anonymity claim is made for
+this goal.
 
 use STRIDE to cover impersonation, tampering, disputed state, disclosure,
 resource exhaustion, and permission escalation. the test names below are
@@ -16,8 +16,8 @@ required behaviors for the implementation plan, not existing tests.
 
 ## assets and trust boundaries
 
-- private client identity keys, MLS secrets, and history belong only to
-  the endpoint vault and unlocked client memory.
+- private client identity keys, MLS secrets, and history belong only to the
+  endpoint vault and unlocked client memory.
 - server TLS keys, enrollment secrets, and queue rights belong to the
   separately unlocked server vault and service memory.
 - an invitation gives limited setup access. its creation and use express
@@ -28,13 +28,13 @@ required behaviors for the implementation plan, not existing tests.
   headers cross parsing boundaries and need bounds before expensive work.
 - the OS, terminal, compiler, cryptographic libraries, and unlocked device
   are trusted within the stated deployment limits.
-- an independent trusted channel is needed for manual key comparison.
-  the unverified chat cannot supply its own independent trust anchor.
+- an independent trusted channel is needed for manual key comparison. the
+  unverified chat cannot supply its own independent trust anchor.
 
-an honest service enforces queue capabilities for access control and
-abuse limits. a malicious service can ignore these capabilities. endpoint
-MLS and identity validation must still protect message confidentiality
-and sender authenticity in that case.
+an honest service enforces queue capabilities for access control and abuse
+limits. a malicious service can ignore these capabilities. endpoint MLS and
+identity validation must still protect message confidentiality and sender
+authenticity in that case.
 
 ## impersonation threats
 
@@ -43,8 +43,8 @@ and sender authenticity in that case.
 - attack: the service presents a different key under a known name, or
   inserts a new credential into an existing conversation.
 - control: pin identity-to-signing-key bindings, validate staged MLS
-  credentials, compare a full verification value independently, and do
-  not trust server assertions as identity updates.
+  credentials, compare a full verification value independently, and do not
+  trust server assertions as identity updates.
 - evidence: `reject_wrong_credential_binding` and
   `server_cannot_mark_peer_verified` must exercise the real core.
 - evidence: `authenticated_key_change_blocks_old_chat` and
@@ -56,10 +56,9 @@ and sender authenticity in that case.
 - attack: someone forwards or steals an unused invitation and uses it
   before the intended recipient.
 - control: a contact code with a join secret and expiry, a join box that
-  closes after the first valid request, and independent peer
-  verification.
-- limit: possession before first use can let a different person establish
-  a contact. invitation possession alone must not produce verified status.
+  closes after the first valid request, and independent peer verification.
+- limit: possession before first use can let a different person establish a
+  contact. invitation possession alone must not produce verified status.
 - evidence: `completed_invitation_rejects_second_identity`,
   `retry_setup_creates_one_chat`, and `setup_does_not_verify_peer`.
 
@@ -79,8 +78,8 @@ and sender authenticity in that case.
 
 ### t2: crash leaves MLS and history out of sync
 
-- attack: process termination or a database failure occurs after some
-  MLS writes but before history or outbox writes become durable.
+- attack: process termination or a database failure occurs after some MLS
+  writes but before history or outbox writes become durable.
 - control: one real database transaction, no network side effects before
   commit, and discard mutated in-memory groups after rollback.
 - evidence: `real_mls_application_rollback_is_atomic`,
@@ -94,17 +93,16 @@ and sender authenticity in that case.
 - attack: replay setup or messages, deliver future epochs before commits,
   or show different valid commits to different members.
 - control: authenticated message IDs, durable deduplication, and staged
-  epoch checks. the server keeps no epoch rule: each member takes the
-  first valid commit of an epoch in log order and refuses a commit that
-  breaks a rule. members keep a hash chain over the log and compare chain
-  points in group texts, so a server that hides, adds, or changes a
-  record for some members gives them "group history differs between
-  members". a record that the server shows as deleted must be named by
-  a deletion record, so the server cannot hide a record that way. the
-  server can still refuse to deliver or delay; members see it but cannot
-  force delivery.
-- limits: a claim older than the last 1024 chain points is not checked,
-  and a member with missed history cannot check claims at all.
+  epoch checks. the server keeps no epoch rule: each member takes the first
+  valid commit of an epoch in log order and refuses a commit that breaks a
+  rule. members keep a hash chain over the log and compare chain points in
+  group texts, so a server that hides, adds, or changes a record for some
+  members gives them "group history differs between members". a record that
+  the server shows as deleted must be named by a deletion record, so the
+  server cannot hide a record that way. the server can still refuse to
+  deliver or delay; members see it but cannot force delivery.
+- limits: a claim older than the last 1024 chain points is not checked, and
+  a member with missed history cannot check claims at all.
 - evidence in the first chat: `replayed_setup_is_idempotent` and
   `replayed_message_is_displayed_once` across client restart.
 - later group evidence: missing-commit catch-up and authenticated fork
@@ -117,8 +115,8 @@ and sender authenticity in that case.
 - attack: an accepted queue write is shown as receipt by the peer, or a
   server response is shown as successful manual verification.
 - control: distinct server-accepted, recipient-received, and verified-key
-  states. only authenticated peer receipts and local comparison actions
-  can set their respective states.
+  states. only authenticated peer receipts and local comparison actions can
+  set their respective states.
 - evidence: `server_acceptance_is_not_recipient_receipt`,
   `receipt_is_bound_to_message_and_peer`, and
   `stale_verification_display_cannot_confirm_new_key`.
@@ -130,8 +128,8 @@ and sender authenticity in that case.
 
 ### i1: database, journal, temporary file, or log disclosure
 
-- attack: an offline reader finds message text, identities, credentials,
-  or keys in an application file, crash report, or terminal recording.
+- attack: an offline reader finds message text, identities, credentials, or
+  keys in an application file, crash report, or terminal recording.
 - control: SQLCipher with no plaintext fallback, encrypted key wrappers,
   memory-only temporary stores, secret-free errors, protected file modes,
   encrypted backups, and disabled application plaintext exports.
@@ -150,20 +148,20 @@ and sender authenticity in that case.
   when a profile does not open. it exists only after `--log-file`, has mode
   0600, and contains no user data. its hashes use a new key in each
   process. evidence: `log_has_no_user_data` and `disk_has_no_user_data`.
-- text that starts as a slash command can hold an invitation code, so it
-  is never stored as a draft. evidence: `slash_text_is_not_stored`.
+- text that starts as a slash command can hold an invitation code, so it is
+  never stored as a draft. evidence: `slash_text_is_not_stored`.
 
 ### i2: unlocked memory reaches OS-managed storage
 
 - attack: swap, dumps, hibernation, or terminal recording stores plaintext
   from an otherwise encrypted application.
-- control: deployment requirements for protected volumes and swap,
-  disabled dumps and recording, bounded secret lifetime, and memory
-  locking with explicit failure handling.
+- control: deployment requirements for protected volumes and swap, disabled
+  dumps and recording, bounded secret lifetime, and memory locking with
+  explicit failure handling.
 - observed: the macOS host reported FileVault enabled and encrypted swap.
   this does not prove every OS or terminal persistence path is protected.
-- completion must name the checked host properties and remaining limits.
-  do not replace the owner's disk requirement with a database-only claim.
+- completion must name the checked host properties and remaining limits. do
+  not replace the owner's disk requirement with a database-only claim.
 
 ### i3: exposed metadata or forwarded plaintext
 
@@ -181,8 +179,8 @@ and sender authenticity in that case.
 - control: keep titles, message text, return delivery credentials, and
   identity secrets out of service metadata. show the verification state.
 - limit: standard MLS headers, queue linkage, sizes, timing, and network
-  addresses are allowed only under the proposed design's stated scope.
-  the metadata proposal still needs owner approval.
+  addresses are allowed only under the proposed design's stated scope. the
+  metadata proposal still needs owner approval.
 - limit: encryption cannot prevent an authorized member from disclosing
   plaintext they can read. no endpoint DRM or screenshot claim is made.
 - evidence: `service_records_only_allowed_fields` inspects decoded wire
@@ -192,8 +190,8 @@ and sender authenticity in that case.
 
 ### d1: oversized input or password-wrapper parameters
 
-- attack: a large frame, deeply nested encoding, message, invitation,
-  or altered KDF header consumes unbounded memory or CPU.
+- attack: a large frame, deeply nested encoding, message, invitation, or
+  altered KDF header consumes unbounded memory or CPU.
 - control: enforce frame, payload, text, decoding depth, KDF parameter,
   password, and concurrent-work limits before allocation or derivation.
 - evidence: `reject_oversized_frame_before_body_read`,
@@ -206,19 +204,35 @@ and sender authenticity in that case.
   offline so commits cannot proceed.
 - control: durable retry and deduplication, timeouts, quotas, visible
   failures, and explicit creator-offline behavior.
+- control: a profile with several gateways skips a gateway that is down (a
+  network error or `Unavailable`) for the rest of a sync pass, so one dead
+  or hostile gateway does not stop the chats on the others. the snapshot
+  shows the problem of each gateway.
+- control: the enrollment secret of a gateway goes only to that gateway; a
+  code of another gateway never gets it.
+- control: a chat on a gateway other than the first goes to a linked device
+  through the self group on the first gateway. the offer holds the log
+  tokens and the pin and endpoint of the gateway, sealed end-to-end among
+  the own devices. the first gateway sees ciphertext and gets no request
+  for the log. a gateway that a device does not know is added by its pin.
+- control: the registration secret and the enrollment secret of a gateway
+  go to a linked device only inside the sealed link reply, and later inside
+  a `gateway` record of the self group. a chat token never goes to another
+  device: each device issues its own stock. a device never replaces a
+  registration that it holds.
 - limit: an untrusted service can refuse delivery. the client cannot
   promise eventual delivery against permanent censorship or expired
   retention.
-- first-chat evidence: a basic restart and repeat-submission scenario.
-  the larger disconnect and ACK-loss campaign remains step four.
+- first-chat evidence: a basic restart and repeat-submission scenario. the
+  larger disconnect and ACK-loss campaign remains step four.
 
 ### d3: a writer fills the log
 
 - attack: a member with send appends at the rate limit, or a removed
   manager uses the old manage token before the rotation.
-- control: each log takes at most 300 appends and 16 MiB in each
-  minute. a removal rotates the tokens first, so a flood cannot block it,
-  and the old manage token stops at the rotation.
+- control: each log takes at most 300 appends and 16 MiB in each minute. a
+  removal rotates the tokens first, so a flood cannot block it, and the old
+  manage token stops at the rotation.
 - limit: a writer can fill the log at the rate limit until a manager
   removes it, and the oldest records go first. a person cannot be blocked
   for all time: a manager can always rotate and remove.
@@ -227,10 +241,10 @@ and sender authenticity in that case.
 
 ### e1: a writer reads or manages a log
 
-- attack: a write token is used to read a log, to read join requests, or
-  to close a join box.
-- control: separate read, write, and manage tokens for each log, stored
-  as hashes. the enrollment token creates logs but cannot read one.
+- attack: a write token is used to read a log, to read join requests, or to
+  close a join box.
+- control: separate read, write, and manage tokens for each log, stored as
+  hashes. the enrollment token creates logs but cannot read one.
 - evidence: `wrong_tokens_are_unauthorized`,
   `fetch_joins_needs_the_manage_token_of_its_log`, and
   `tokens_are_stored_only_as_hashes`.
@@ -250,9 +264,9 @@ and sender authenticity in that case.
 
 - attack: a reader or a removed member writes to the group log.
 - control: a group state holds no write token. a member gets the write
-  token only in an access record, which an honest client accepts only
-  from a manager and only for its own rights. when a member loses a
-  token, the write and manage tokens change before the commit.
+  token only in an access record, which an honest client accepts only from
+  a manager and only for its own rights. when a member loses a token, the
+  write and manage tokens change before the commit.
 - limit: the read token stays, so a removed member can still fetch the
   ciphertext and sizes of new records, but it cannot decrypt them.
 - evidence: `a_reader_has_no_write_token` and
@@ -260,77 +274,112 @@ and sender authenticity in that case.
 
 ## access threats
 
-these threats come with the access control of gateways (stage A of
-the gateways design). the gateway is a server that issues one-use
-tokens to registered people.
+these threats come with the access control of gateways (stage A of the
+gateways design). the gateway is a server that issues one-use tokens to
+registered people.
 
 ### a1: a leaked invitation or voucher
 
-- attack: an access invitation or an operator voucher is copied, posted
-  in public, or sold. whoever redeems it first gets a registration.
-- control: the right is one use, and the gateway refuses a second
-  redeem with `Code::Conflict`. an invited registration waits 7 days
-  before it can invite, and the invitation budget refills slowly.
-- limit: a leak before the first redeem gives the registration to the
-  wrong person. the inviter cannot take it back after the redeem.
+- attack: an access invitation or an operator voucher is copied, posted in
+  public, or sold. whoever redeems it first gets a registration.
+- control: the right is one use, and the gateway refuses a second redeem
+  with `Code::Conflict`. an invited registration waits 7 days before it can
+  invite, and the invitation budget refills slowly.
+- limit: a leak before the first redeem gives the registration to the wrong
+  person. the inviter cannot take it back after the redeem.
+- the pending secret: the client saves the secret of a `redeem` before the
+  request, so a lost reply does not lose the voucher. it is at rest in the
+  encrypted vault, as the registration secret is, and has the same
+  protection: whoever reads the vault can use the registration. it is on
+  one device and never in a grant, a link reply, or a log.
 
 ### a2: a hostile registrant
 
-- attack: a person with a registration spends chat tokens for junk
-  logs, or invites many accomplices.
+- attack: a person with a registration spends chat tokens for junk logs, or
+  invites many accomplices.
 - control: the budgets bound the live logs (1000) and the invitations
   (start 3, refill 1 each 7 days, maximum 20). the ceiling of new
   registrations for each day (200) bounds the growth. a refusal gives
   `Code::Quota` and a counter in the statistics, with no data about a
   person.
-- limit: a determined person with a few registrations can still use
-  their budgets. the operator can turn the token key at once with
+- limit: a determined person with a few registrations can still use their
+  budgets. the operator can turn the token key at once with
   `imd --rotate-token-keys`.
 
 ### a3: a hostile operator splits the token key
 
 - attack: the operator gives one person a token key of its own, so the
-  tokens of that person are the only ones that use this key. the use
-  of a token then links to its person.
-- control: the key consistency check of stage B. an invitation and the
-  encrypted chats carry both key IDs of each gateway (chat and
-  invite), and a client compares them per kind and per period
-  (`starts_at`). a client that sees another ID of a kind stops
-  spending tokens and shows a warning.
-- limit: stage A has no check, so the split is not found yet. a person
-  with no peer on the gateway cannot compare.
+  tokens of that person are the only ones that use this key. the use of a
+  token then links to its person.
+- control: the key consistency check of stage B. the gateway signs the list
+  of its token keys with its TLS key, with a counter, and the pin is
+  SHA-256 of the certificate in the list. a client takes a key only from
+  such a list. a client with a registration on a gateway sends its held
+  list in each ready chat on that gateway (`App::Keys`), once for each
+  counter. a receiver with a registration there compares it with its own
+  list: two lists with good signatures, one counter, and other keys prove
+  that the gateway shows different keys to different people. a lower
+  counter than a list that the client held or was told is the same proof.
+  the client then stops spending tokens on that gateway only (`pay` gives
+  `NoAccess`; refill and exchange stop; reads, sends, and other gateways go
+  on), shows `GatewayProblem::KeySplit`, and keeps both lists. the halt
+  names the chat of the peer when a list that a peer told found the split;
+  when the list of the gateway found it against a held list or a held told
+  list, it names no chat. a list of a peer with a bad signature or another
+  pin is ignored, and a list that the gateway did not sign changes nothing:
+  a peer cannot stop a gateway or change a held list with a lie. a list
+  that the gateway shows with a bad signature, or with a public key that
+  does not hash to its ID, halts it with `BadKey`. a halted gateway ignores
+  a told list. on the path of a voucher the check runs on a copy of the
+  gateway entry (a new one, or the entry of an enrolled profile that
+  redeems), so a bad list gives `Problem::Invalid`, no halt, and the found
+  split is not kept. a person lifts a halt with `Client::resume_gateway`.
+- limit: a person with no peer on the gateway cannot compare.
+- limit: a `keys` record tells each peer of a chat that the sender has a
+  registration on that gateway (not only an enrollment), and the time of
+  each refresh, which is a change of the counter.
+- limit: an operator that makes a new list (a higher counter) for each
+  person in turn keeps two persons on different keys. it shows as key
+  changes with no turnover, and the client does not find it.
+- limit: a gateway that comes back from a backup shows a counter that went
+  down, which looks like a split. the person resumes the gateway.
 
 ### a4: links by one TLS connection
 
 - attack: the operator sees that the requests of different chats of a
-  person come on one TLS connection or from one address, and so links
-  the chats. the blind tokens do not hide the network path.
-- control: none in stage A.
-- limit: open until the traffic goes through Tor.
+  person come on one TLS connection or from one address, and so links the
+  chats. the blind tokens do not hide the network path.
+- control: stage B has none. a refill sends `issue` and the next
+  `create_log` on one TLS connection, one after the other, so an operator
+  that logs connections links the registration of a refill to the next new
+  log. this holds for each refill under ten tokens.
+- limit: open until the traffic goes through Tor. a separate connection for
+  `issue`, `redeem`, and `exchange`, and a refill that does not run just
+  before a spend, are in the backlog.
 
 ### a5: the turnover of the token key
 
 - attack: a token of an old key is used after the key has gone, or a
-  turnover makes valid tokens fail, or a turnover is used to find who
-  holds tokens of a given period.
-- control: the key turns each period (30 days). old tokens stay valid
-  for one more period, then the gateway refuses them with
-  `Code::Expired`. a spent token is kept in a spent set for each key.
-- limit: the turnover time can link a token to a period of its issue.
-  an emergency turn (`imd --rotate-token-keys`) makes unspent tokens
-  invalid at once, and the people have to ask for new ones.
-- limit: a seized database shows three small facts. an invited
-  registration shows by `invite_refill_at` equal to `created_at` plus
-  the delay. an exchange shows the stock size of one holder. the WAL
-  can pair the right update of a recent redeem with its registration
-  insert until a checkpoint.
+  turnover makes valid tokens fail, or a turnover is used to find who holds
+  tokens of a given period.
+- control: the key turns each period (30 days). old tokens stay valid for
+  one more period, then the gateway refuses them with `Code::Expired`. a
+  spent token is kept in a spent set for each key.
+- limit: the turnover time can link a token to a period of its issue. an
+  emergency turn (`imd --rotate-token-keys`) makes unspent tokens invalid
+  at once, and the people have to ask for new ones.
+- limit: a seized database shows three small facts. an invited registration
+  shows by `invite_refill_at` equal to `created_at` plus the delay. an
+  exchange shows the stock size of one holder. the WAL can pair the right
+  update of a recent redeem with its registration insert until a
+  checkpoint.
 
 ## explicit limits and review points
 
 the first-chat design still needs owner approval for sending before manual
 verification, identity replacement handling, SQLCipher, and visible
-standard MLS header metadata. group rights depend on honest clients, and
-an access record uses the member signature key for X25519 as well.
+standard MLS header metadata. group rights depend on honest clients, and an
+access record uses the member signature key for X25519 as well.
 
 password loss, device loss, safe backup restore, and full profile rollback
 need a recovery policy before backup features ship. authenticated database
@@ -340,64 +389,61 @@ in the current version. do not describe ordinary crash recovery as
 protection against hostile rollback of a valid whole-profile snapshot.
 
 a development build of `im-gui` that `cargo run` starts is signed with a
-local self-signed certificate (`scripts/sign-gui.sh`), so that the
-Keychain keeps "Always Allow" across builds. the private key of that
-certificate is in the login keychain, and `codesign` may use it with no
-prompt. a program of the same user can thus sign another binary as
-`im-gui` and pass the Keychain access rule of the saved password with no
-prompt. this is a trade-off of a developer machine; a release build needs
-a real signing identity, and `IM_NO_SIGN=1` turns the local signature
-off.
+local self-signed certificate (`scripts/sign-gui.sh`), so that the Keychain
+keeps "Always Allow" across builds. the private key of that certificate is
+in the login keychain, and `codesign` may use it with no prompt. a program
+of the same user can thus sign another binary as `im-gui` and pass the
+Keychain access rule of the saved password with no prompt. this is a
+trade-off of a developer machine; a release build needs a real signing
+identity, and `IM_NO_SIGN=1` turns the local signature off.
 
 the profile directory holds one plain text file, `gui.json`, with the
-window place and two switches of `im-gui`. it holds no chat ID or name,
-so a person who reads the files sees how the window was, not with whom.
-the file names, sizes, and times of the profile files are not hidden.
+window place and two switches of `im-gui`. it holds no chat ID or name, so
+a person who reads the files sees how the window was, not with whom. the
+file names, sizes, and times of the profile files are not hidden.
 
 the macOS GUI keeps an optional copy of the profile password in the
-Keychain (plan B). the item is a plain generic password that belongs to
-the app. the Touch ID check is made by the code of the app, not by the
-OS, because the biometry access control (plan A) fails with `-34018`
-for an app with an ad-hoc signature. a program that runs as the same
-user and passes the Keychain access rule can read the password with no
-Touch ID. the opt-in covers a stolen unlocked screen less than a
-sealed item would. a user who does not accept this limit answers "No"
-to the Touch ID offer and types the password at each start.
+Keychain (plan B). the item is a plain generic password that belongs to the
+app. the Touch ID check is made by the code of the app, not by the OS,
+because the biometry access control (plan A) fails with `-34018` for an app
+with an ad-hoc signature. a program that runs as the same user and passes
+the Keychain access rule can read the password with no Touch ID. the opt-in
+covers a stolen unlocked screen less than a sealed item would. a user who
+does not accept this limit answers "No" to the Touch ID offer and types the
+password at each start.
 
-the Devices window of the GUI shows a device link code as text and as
-a QR code. the toolkit needs a string that is not zeroized for the
-text, so the GUI copies the shown code into one. the copy can stay in
-freed memory. the terminal has the same limit, because the strings
-of ratatui are not zeroized. the code lives at most 10 minutes and
-works one time.
+the Devices window of the GUI shows a device link code as text and as a QR
+code. the toolkit needs a string that is not zeroized for the text, so the
+GUI copies the shown code into one. the copy can stay in freed memory. the
+terminal has the same limit, because the strings of ratatui are not
+zeroized. the code lives at most 10 minutes and works one time.
 
-a link code also names a reply log of the first device and holds its
-read token. a person who sees the code can read that log, and has the
-link secret too. the reply in the log is also sealed with HPKE to a
-one-time key that the new device makes and keeps, so a seen code gives
-only the ciphertext: no log tokens and no enrollment secret. a seen code
-gives the same as before (the stranger can request a link, and the SAS,
-which covers that key, and the approval on the first device stop it). a
-code that is not seen gives nothing. the new device needs no enrollment
-secret of its own, so a person with only the first device can start a
-new profile.
+a link code also names a reply log of the first device and holds its read
+token. a person who sees the code can read that log, and has the link
+secret too. the reply in the log is also sealed with HPKE to a one-time key
+that the new device makes and keeps, so a seen code gives only the
+ciphertext: no log tokens and no enrollment secret. a seen code gives the
+same as before (the stranger can request a link, and the SAS, which covers
+that key, and the approval on the first device stop it). a code that is not
+seen gives nothing. the new device needs no enrollment secret of its own,
+so a person with only the first device can start a new profile.
 
 the profile lock (`profile.lock`, an advisory `flock`) stops two honest
-clients from writing one profile. it does not stop a hostile program of
-the same user, which can read the files or ignore the lock. it also
-needs a local file system.
+clients from writing one profile. it does not stop a hostile program of the
+same user, which can read the files or ignore the lock. it also needs a
+local file system.
 
 deletion cannot remove text that a person already read, and a changed
-client can ignore a deletion. the server removes the ciphertext, but an
-old copy can stay when a retried append stored a text twice, or when the
-manage token changed before the removal. erased text can stay in free
-pages of the database until SQLite reuses them.
+client can ignore a deletion. the server removes the ciphertext, but an old
+copy can stay when a retried append stored a text twice, or when the manage
+token changed before the removal. erased text can stay in free pages of the
+database until SQLite reuses them.
 
-an own name is chosen by its owner, so it never selects a member and
-shows only as a hint. the same own name in two groups links the groups
-for members of both; the client warns about it. any member with send
-can make rename commits; each must change the name, and the rate limit
-of the log applies.
+an own name is chosen by its owner, so it never selects a member and shows
+only as a hint. the same own name in two groups links the groups for
+members of both; the client warns about it. any member with send can make
+rename commits; each must change the name, and the rate limit of the log
+applies.
 
 compromised unlocked endpoints, malicious terminal hosts, and substituted
 build tools are outside the protection of this design. list these limits

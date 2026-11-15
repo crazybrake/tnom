@@ -2,14 +2,20 @@ mod adopt;
 mod chain;
 mod delete;
 mod devices;
+mod gateway;
+mod gateways;
 mod group;
 mod join;
+mod keycheck;
 mod names;
 mod state;
 mod sync;
+mod tokens;
 mod transfer;
 
 pub use devices::{DeviceProblem, DeviceView, LinkView};
+pub use gateway::{GatewayId, GatewayProblem};
+pub use gateways::{single, Connector};
 pub use group::{GroupProblem, InviteOptions};
 pub use transfer::{TransferState, TransferView};
 
@@ -23,17 +29,23 @@ use crate::{
         new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
         Rights, Role,
     },
-    mailbox::{Mailbox, ServiceError},
+    mailbox::ServiceError,
     vault::Vault,
 };
 use anyhow::{anyhow, ensure, Result};
+use gateway::Gateway;
+use gateways::Mailboxes;
 use im_wire::{
-    Blob, Code, Fixed, Hash, Operation, Reply, Token, MAX_TEXT,
+    voucher::VoucherCode, Blob, Code, Fixed, Hash, Operation, Reply,
+    Token, MAX_TEXT,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use state::*;
-use std::fmt;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
@@ -87,6 +99,10 @@ pub enum Problem {
     EnrollmentRejected,
     /// The peer deleted this direct chat.
     PeerLeft,
+    /// The profile has no way to pay for a new log on this gateway.
+    NoAccess,
+    /// The server refuses more tokens for new chats.
+    ChatLimit,
 }
 
 impl Problem {
@@ -105,6 +121,10 @@ impl Problem {
             Self::Changed => "The group changed; try again",
             Self::Removed => "You are no longer in this group",
             Self::PeerLeft => "The other person left this chat",
+            Self::NoAccess => {
+                "You have no access to this server; ask for an invitation"
+            }
+            Self::ChatLimit => "Chat limit of this server reached",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -232,13 +252,34 @@ pub struct ChatView {
     pub history_differs: bool,
     /// The own name in this group, if one is set.
     pub own_name: Option<String>,
+    /// The shown name of the gateway of the chat.
+    pub gateway: String,
+}
+
+/// One server of the profile, as the screens show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayView {
+    pub id: GatewayId,
+    pub name: String,
+    pub endpoint: String,
+    pub registered: bool,
+    pub chat_tokens: usize,
+    /// The last network problem of a sync; none after a good pass.
+    pub problem: Option<Problem>,
+    /// Why new chats on this gateway are stopped.
+    pub halted: Option<GatewayProblem>,
+    /// The chat whose record showed the other key.
+    pub halted_chat: Option<ChatId>,
 }
 
 #[derive(Clone)]
 pub struct Snapshot {
     pub chats: Vec<ChatView>,
     pub own_label: String,
+    /// The endpoint of the first gateway.
     pub server: String,
+    /// The gateways of the profile, by ID.
+    pub gateways: Vec<GatewayView>,
     /// The chat of the main window at the last close, if it is there.
     pub last_chat: Option<ChatId>,
     /// The devices of this person; empty with no self group.
@@ -258,7 +299,6 @@ pub const MAX_LABEL: usize = 64;
 pub enum JoinProblem {
     Invalid,
     OwnInvitation,
-    OtherService,
     Used,
     Expired,
     /// A group code of an older format, with no group ID.
@@ -280,10 +320,6 @@ impl JoinProblem {
                 "This group code is from an older version; ask for a new \
                  code"
             }
-            Self::OtherService => {
-                "Invitation is for another endpoint or pin; \
-                 both clients must use the same values"
-            }
         }
     }
 }
@@ -295,6 +331,45 @@ impl std::fmt::Display for JoinProblem {
 }
 
 impl std::error::Error for JoinProblem {}
+
+/// Why a voucher cannot be used. A person can act on each reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedeemProblem {
+    /// The code is damaged or the gateway does not know it.
+    Invalid,
+    Used,
+    /// The gateway is at its daily number of new people.
+    Full,
+    /// This profile has a registration on this gateway.
+    Registered,
+    /// The reply did not come. The same code can be tried again.
+    Lost,
+}
+
+impl RedeemProblem {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Invalid => "This code is damaged; ask for a new code",
+            Self::Used => "This code was used; ask for another",
+            Self::Full => {
+                "This server takes no new people today; try again tomorrow"
+            }
+            Self::Registered => "You already have access to this server",
+            Self::Lost => {
+                "The server did not answer; try the same code again \
+                 in a while"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for RedeemProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for RedeemProblem {}
 
 // Characters that can change how a terminal or a list shows nearby text.
 pub fn unsafe_display_char(character: char) -> bool {
@@ -312,7 +387,14 @@ pub fn unsafe_display_char(character: char) -> bool {
 
 pub struct Client {
     vault: Vault,
-    mailbox: Box<dyn Mailbox>,
+    mailboxes: Mailboxes,
+    /// The problem of each gateway that was down in the last sync.
+    status: BTreeMap<GatewayId, Problem>,
+    /// The gateways that refused the smallest batch of tokens. They
+    /// get no more `Issue` in this process.
+    dry: BTreeSet<GatewayId>,
+    /// The gateways whose key list this process checked.
+    keyed: BTreeSet<GatewayId>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -347,38 +429,23 @@ fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Creates a server log. The client keeps the tokens and the server keeps
-/// only their hashes.
-fn create_log(
-    mailbox: &mut dyn Mailbox,
-    enrollment: &Token,
-) -> Result<(LogRef, Token)> {
-    let read = token()?;
-    let write = token()?;
-    let manage = token()?;
-    let reply = mailbox
-        .request(Operation::CreateLog {
-            enrollment: Some(enrollment.clone()),
-            token: None,
-            read_hash: hash(&read),
-            write_hash: hash(&write),
-            manage_hash: hash(&manage),
-        })
-        .map_err(enrollment_error)?;
-    let Reply::Log { log } = reply else {
-        return Err(anyhow!("unexpected service response"));
-    };
-    Ok((LogRef { log, read, write }, manage))
-}
-
 impl Client {
     pub fn connection(vault: &Vault) -> Result<Option<ConnectionInfo>> {
-        Ok(vault.get::<State>(STATE)?.map(|state| state.connection))
+        let Some(state) = vault.get::<State>(STATE)? else {
+            return Ok(None);
+        };
+        let first = state.first_gateway()?;
+        // A first link or a voucher that did not finish leaves this
+        // state. It is no profile: setup resumes.
+        if state.unfinished()? {
+            return Ok(None);
+        }
+        Ok(Some(first.connection.clone()))
     }
 
     pub fn initialize(
         mut vault: Vault,
-        mut mailbox: Box<dyn Mailbox>,
+        connector: Box<dyn Connector>,
         connection: ConnectionInfo,
         enrollment: Token,
     ) -> Result<Self> {
@@ -386,27 +453,34 @@ impl Client {
             !vault.transaction(state::has_foreign_records)?,
             "profile could not open"
         );
-        let reply = mailbox.request(Operation::CheckEnrollment {
-            enrollment: enrollment.clone(),
-        })?;
+        let mut gateway = Gateway::new(0, connection);
+        gateway.enrollment = Some(enrollment.clone());
+        let state = State {
+            gateways: vec![gateway],
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+        };
+        let mut mailboxes = Mailboxes::new(connector);
+        let reply = mailboxes
+            .get(&state, 0)?
+            .request(Operation::CheckEnrollment { enrollment })?;
         ensure!(
             matches!(reply, Reply::Done),
             "unexpected service response"
         );
-        vault.transaction(|conn| {
-            State {
-                connection,
-                enrollment: Some(enrollment),
-                chats: Vec::new(),
-                outbox: Vec::new(),
-                last_chat: None,
-                own: None,
-            }
-            .save(conn)
-        })?;
-        Ok(Self {
+        vault.transaction(|conn| state.save(conn))?;
+        Ok(Self::from_parts(vault, mailboxes))
+    }
+
+    fn from_parts(vault: Vault, mailboxes: Mailboxes) -> Self {
+        Self {
             vault,
-            mailbox,
+            mailboxes,
+            status: BTreeMap::new(),
+            dry: BTreeSet::new(),
+            keyed: BTreeSet::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -417,35 +491,118 @@ impl Client {
             stop_after_rekey: false,
             #[cfg(feature = "test-hooks")]
             fail_departure: None,
-        })
+        }
+    }
+
+    /// Makes a new profile whose first gateway comes from a voucher.
+    /// The state with the secret of the registration is saved before
+    /// the request. A try that got no answer is resumed by the same
+    /// code. A refused code leaves a state that is no profile.
+    pub fn initialize_with_voucher(
+        mut vault: Vault,
+        connector: Box<dyn Connector>,
+        code: &str,
+    ) -> Result<Self> {
+        let code = VoucherCode::decode(code)
+            .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
+        let connection =
+            ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
+        let stored = vault.get::<State>(STATE)?;
+        let state = match stored {
+            Some(old) => {
+                ensure!(old.unfinished()?, "profile could not open");
+                // A state of another gateway is dropped with its secret.
+                if old.first_gateway()?.connection.pin == connection.pin {
+                    old
+                } else {
+                    Self::voucher_state(connection)
+                }
+            }
+            None => {
+                ensure!(
+                    !vault.transaction(state::has_foreign_records)?,
+                    "profile could not open"
+                );
+                Self::voucher_state(connection)
+            }
+        };
+        vault.transaction(|conn| state.save(conn))?;
+        let mut client =
+            Self::from_parts(vault, Mailboxes::new(connector));
+        let id = state.first_gateway()?.id;
+        client.redeem_voucher(&state, id, code.right, true)?;
+        client.keyed.insert(id);
+        // The token for the self group is in the stock. A failure here
+        // does not undo the registration: a later link makes the group.
+        let _ = client.create_self();
+        Ok(client)
+    }
+
+    fn voucher_state(connection: ConnectionInfo) -> State {
+        State {
+            gateways: vec![Gateway::new(0, connection)],
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+        }
+    }
+
+    /// Uses a voucher on a gateway of this profile, or adds the gateway.
+    /// A gateway takes one registration for each profile. A new gateway
+    /// stays in the profile when the voucher fails after the request
+    /// was prepared: it holds the secret of the try.
+    pub fn redeem(&mut self, code: &str) -> Result<GatewayId> {
+        let code = VoucherCode::decode(code)
+            .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
+        let connection =
+            ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
+        let mut state = self.state()?;
+        let known = state.gateway_by_pin(&connection.pin);
+        if let Some(id) = known {
+            ensure!(
+                state.gateway(id)?.registration.is_none(),
+                RedeemProblem::Registered
+            );
+        }
+        let id = state.add_gateway(connection.clone());
+        let first = state.first_gateway()?.id == id;
+        let extra = first && state.own.is_none();
+        let result = self.redeem_voucher(&state, id, code.right, extra);
+        if known.is_none() && result.is_err() {
+            // A mailbox stays only for a gateway that the state holds.
+            let held = self.state().is_ok_and(|now| {
+                now.gateway_by_pin(&connection.pin) == Some(id)
+            });
+            if !held {
+                self.mailboxes.forget(id);
+            }
+        }
+        result?;
+        self.keyed.insert(id);
+        self.dry.remove(&id);
+        if extra {
+            // A failure does not undo the registration.
+            let _ = self.create_self();
+        }
+        Ok(id)
     }
 
     pub fn open(
         mut vault: Vault,
-        mailbox: Box<dyn Mailbox>,
+        connector: Box<dyn Connector>,
     ) -> Result<Self> {
         vault.transaction(|conn| State::load(conn).map(|_| ()))?;
-        Ok(Self {
-            vault,
-            mailbox,
-            link_pause: transfer::MAX_PAUSE,
-            link_pause_min: transfer::MIN_PAUSE,
-            #[cfg(feature = "test-hooks")]
-            refuse_append: None,
-            #[cfg(feature = "test-hooks")]
-            hold_rekey: false,
-            #[cfg(feature = "test-hooks")]
-            stop_after_rekey: false,
-            #[cfg(feature = "test-hooks")]
-            fail_departure: None,
-        })
+        Ok(Self::from_parts(vault, Mailboxes::new(connector)))
     }
 
     /// Replaces the enrollment secret after the service got a new one.
     /// The service checks it first, so a wrong value changes nothing.
     pub fn set_enrollment(&mut self, enrollment: Token) -> Result<()> {
+        let state = self.state()?;
         let reply = self
-            .mailbox
+            .mailboxes
+            .get(&state, state.first_gateway()?.id)?
             .request(Operation::CheckEnrollment {
                 enrollment: enrollment.clone(),
             })
@@ -456,7 +613,8 @@ impl Client {
         );
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            state.enrollment = Some(enrollment.clone());
+            let id = state.first_gateway()?.id;
+            state.gateway_mut(id)?.enrollment = Some(enrollment.clone());
             state.save(conn)
         })
     }
@@ -467,31 +625,52 @@ impl Client {
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 
-    /// Creates a code for a new direct chat. The chat waits for one join
-    /// request in its join box.
+    /// Creates a code for a new direct chat on the first gateway.
     pub fn create_contact(&mut self) -> Result<String> {
+        let gateway = self.state()?.first_gateway()?.id;
+        self.create_contact_on(gateway)
+    }
+
+    /// Creates a code for a new direct chat on a gateway. The chat
+    /// waits for one join request in its join box.
+    pub fn create_contact_on(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<String> {
         let state = self.state()?;
         ensure!(
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
-        let (log, manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
-        let Reply::JoinBox { join_box, write } =
-            self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment()?.clone()),
-                token: None,
-                log: log.log.clone(),
-                manage: manage.clone(),
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
+        let (log, manage, paid) = self.create_log(gateway)?;
+        let made = tokens::box_payment(&state, gateway, paid).and_then(
+            |enrollment| {
+                self.mailboxes.get(&state, gateway)?.request(
+                    Operation::CreateJoinBox {
+                        enrollment,
+                        token: None,
+                        log: log.log.clone(),
+                        manage: manage.clone(),
+                    },
+                )
+            },
+        );
+        let (join_box, write) = match made {
+            Ok(Reply::JoinBox { join_box, write }) => (join_box, write),
+            other => {
+                // No chat holds the log: take back the place.
+                self.drop_new_log(gateway, &log, &manage, paid);
+                return Err(other.err().unwrap_or_else(|| {
+                    anyhow!("unexpected service response")
+                }));
+            }
         };
         let secret = token()?;
         let expires_at = now()? + LIFETIME;
+        let connection = &state.gateway(gateway)?.connection;
         let code = ContactCode {
-            endpoint: state.connection.endpoint.clone(),
-            pin: state.connection.pin.clone(),
+            endpoint: connection.endpoint.clone(),
+            pin: connection.pin.clone(),
             join_box: join_box.clone(),
             write,
             secret: Zeroizing::new(secret.0),
@@ -524,9 +703,11 @@ impl Client {
                     after: 0,
                     pending: None,
                 },
+                gateway,
             )?;
             chat.group = Some(gid);
             chat.creator = Some(own);
+            chat.paid = paid;
             chat.log = Some(log.clone());
             chat.manage = Some(manage.clone());
             state.chats.push(chat);
@@ -547,11 +728,6 @@ impl Client {
                 if *join_box == code.join_box)
         });
         ensure!(!own_box, JoinProblem::OwnInvitation);
-        ensure!(
-            code.endpoint == state.connection.endpoint
-                && code.pin == state.connection.pin,
-            JoinProblem::OtherService
-        );
         if let Some(admission) = &code.admission {
             if let Some(id) = join::existing(&state, &admission.group_id) {
                 self.resume_join(&id)?;
@@ -563,8 +739,11 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
+        let (state, gateway) = self.gateway_of(&code)?;
+        // A gateway with no way to pay gets no request and no chat.
+        state.access(gateway)?;
         if code.admission.is_some() {
-            return self.start_group_join(&code);
+            return self.start_group_join(&code, gateway);
         }
         let (own, package) = self.vault.transaction(|conn| {
             let (signer, credential, own) = new_identity(conn)?;
@@ -577,31 +756,19 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
-        let (reply, _) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
-        let request = seal_request(
-            &code.secret,
-            &JoinRequest { key_package: package, reply: reply.clone() },
-        )?;
-        let posted = self.mailbox.request(Operation::PostJoin {
-            join_box: code.join_box.clone(),
-            write: code.write.clone(),
-            request: Blob::new(request)?,
-        });
-        match posted {
-            Ok(Reply::Posted { .. }) => {}
-            Ok(_) => return Err(anyhow!("unexpected service response")),
-            Err(error) => {
-                return Err(match error.downcast_ref::<ServiceError>() {
-                    Some(ServiceError(Code::Closed)) => {
-                        JoinProblem::Used.into()
-                    }
-                    Some(ServiceError(Code::Unauthorized)) => {
-                        JoinProblem::Invalid.into()
-                    }
-                    _ => error,
-                });
+        let (reply, manage, paid) = self.create_log(gateway)?;
+        let posted =
+            self.post_join(&state, gateway, &code, package, &reply);
+        if let Err(error) = posted {
+            // A refusal shows that the server holds no post: take back
+            // the place. After a network error it may hold the post, and
+            // the creator writes its welcome to this log, so it stays.
+            let refused = error.is::<JoinProblem>()
+                || error.downcast_ref::<ServiceError>().is_some();
+            if refused {
+                self.drop_new_log(gateway, &reply, &manage, paid);
             }
+            return Err(error);
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -613,11 +780,71 @@ impl Client {
                     group: false,
                     expected: None,
                 },
+                gateway,
             )?;
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
             Ok(id)
+        })
+    }
+
+    /// Posts a join request with the reply log. The refusals of the
+    /// box become the problems of a join.
+    fn post_join(
+        &mut self,
+        state: &State,
+        gateway: GatewayId,
+        code: &ContactCode,
+        package: Vec<u8>,
+        reply: &LogRef,
+    ) -> Result<()> {
+        let request = seal_request(
+            &code.secret,
+            &JoinRequest { key_package: package, reply: reply.clone() },
+        )?;
+        let posted = self.mailboxes.get(state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: code.join_box.clone(),
+                write: code.write.clone(),
+                request: Blob::new(request)?,
+            },
+        );
+        match posted {
+            Ok(Reply::Posted { .. }) => Ok(()),
+            Ok(_) => Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                Err(match error.downcast_ref::<ServiceError>() {
+                    Some(ServiceError(Code::Closed)) => {
+                        JoinProblem::Used.into()
+                    }
+                    Some(ServiceError(Code::Unauthorized)) => {
+                        JoinProblem::Invalid.into()
+                    }
+                    _ => error,
+                })
+            }
+        }
+    }
+
+    /// The gateway of a code. A new pin adds a gateway with no way to
+    /// pay; it stays in the profile also when the join fails.
+    fn gateway_of(
+        &mut self,
+        code: &ContactCode,
+    ) -> Result<(State, GatewayId)> {
+        let state = self.state()?;
+        if let Some(id) = state.gateway_by_pin(&code.pin) {
+            return Ok((state, id));
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let id = state.add_gateway(ConnectionInfo {
+                endpoint: code.endpoint.clone(),
+                pin: code.pin.clone(),
+            });
+            state.save(conn)?;
+            Ok((state, id))
         })
     }
 
@@ -936,6 +1163,28 @@ impl Client {
         })
     }
 
+    fn gateway_views(&self, state: &State) -> Vec<GatewayView> {
+        let mut views: Vec<GatewayView> = state
+            .gateways
+            .iter()
+            .map(|gateway| GatewayView {
+                id: gateway.id,
+                name: gateway.name.clone(),
+                endpoint: gateway.connection.endpoint.clone(),
+                registered: gateway.registration.is_some(),
+                chat_tokens: gateway.chat.len(),
+                problem: self.status.get(&gateway.id).copied(),
+                halted: gateway.halted.as_ref().map(|h| h.problem),
+                halted_chat: gateway
+                    .halted
+                    .as_ref()
+                    .and_then(|halt| halt.chat.clone()),
+            })
+            .collect();
+        views.sort_by_key(|view| view.id);
+        views
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
         let mut chats = Vec::new();
@@ -1012,6 +1261,7 @@ impl Client {
                 history_differs: chat.history_differs,
                 own_name: names::own_name(chat, &chat.own)
                     .map(str::to_owned),
+                gateway: state.gateway(chat.gateway)?.name.clone(),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),
@@ -1097,7 +1347,8 @@ impl Client {
             link_sas,
             transfers: transfer::views(&state),
             own_label: "no name".to_owned(),
-            server: state.connection.endpoint.clone(),
+            server: state.first_gateway()?.connection.endpoint.clone(),
+            gateways: self.gateway_views(&state),
             last_chat: state
                 .last_chat
                 .clone()

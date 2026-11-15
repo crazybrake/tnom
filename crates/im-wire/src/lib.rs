@@ -1,6 +1,13 @@
+pub mod keylist;
+pub mod voucher;
+
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use im_token::{Blinded, Evaluated, KeyId, Proof, PublicKey};
+pub use keylist::{
+    key_list_message, KeyListError, ListedKey, SignedKeyList,
+    MAX_LISTED_KEYS,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
@@ -63,7 +70,7 @@ impl<'de, const N: usize> Deserialize<'de> for Fixed<N> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Blob(Vec<u8>);
 
 impl Blob {
@@ -131,17 +138,6 @@ pub struct AccessToken {
 pub enum TokenKind {
     Chat,
     Invite,
-}
-
-/// A token key of the server and the time in which it issues.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TokenKey {
-    pub kind: TokenKind,
-    pub id: KeyId,
-    pub public: PublicKey,
-    pub starts_at: u64,
-    pub ends_at: u64,
 }
 
 pub const PROTOCOL_VERSION: u16 = 3;
@@ -278,16 +274,48 @@ pub struct JoinEntry {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Done,
-    Log { log: LogId },
-    Appended { seq: u64 },
-    Records { records: Vec<Record>, oldest: u64 },
-    JoinBox { join_box: LogId, write: Token },
-    Posted { number: u64 },
-    Joins { requests: Vec<JoinEntry> },
-    TokenKeys { keys: Vec<TokenKey> },
-    Registered { evaluated: Vec<Evaluated>, proof: Proof, key: KeyId },
-    Issued { evaluated: Vec<Evaluated>, proof: Proof, key: KeyId },
-    Refunded { evaluated: Evaluated, proof: Proof, key: KeyId },
+    Log {
+        log: LogId,
+    },
+    Appended {
+        seq: u64,
+    },
+    Records {
+        records: Vec<Record>,
+        oldest: u64,
+    },
+    JoinBox {
+        join_box: LogId,
+        write: Token,
+    },
+    Posted {
+        number: u64,
+    },
+    Joins {
+        requests: Vec<JoinEntry>,
+    },
+    /// `publics[i]` is the public key of `list.keys[i]`; `batch` is
+    /// the count of tokens in one batch of this gateway.
+    TokenKeys {
+        list: SignedKeyList,
+        publics: Vec<PublicKey>,
+        batch: u32,
+    },
+    Registered {
+        evaluated: Vec<Evaluated>,
+        proof: Proof,
+        key: KeyId,
+    },
+    Issued {
+        evaluated: Vec<Evaluated>,
+        proof: Proof,
+        key: KeyId,
+    },
+    Refunded {
+        evaluated: Evaluated,
+        proof: Proof,
+        key: KeyId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

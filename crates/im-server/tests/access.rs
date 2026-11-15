@@ -10,6 +10,7 @@ use im_wire::{
     LogId, Operation, Outcome, Proof, PublicKey, Reply, Request, Token,
     TokenKind, PROTOCOL_VERSION,
 };
+use im_wire::{KeyListError, SignedKeyList};
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -17,6 +18,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 use tracing_subscriber::fmt::MakeWriter;
+use zeroize::Zeroizing;
 
 const PASSWORD: &[u8] = b"access test password";
 const ENROLLMENT: Token = Fixed([1; 32]);
@@ -44,6 +46,14 @@ fn service() -> (TempDir, QueueService) {
 }
 
 fn service_with(settings: AccessSettings) -> (TempDir, QueueService) {
+    let (dir, mut service) = bare(settings);
+    let (certificate, private_key) = identity();
+    service.set_identity(certificate, private_key).unwrap();
+    (dir, service)
+}
+
+// A service with no TLS identity.
+fn bare(settings: AccessSettings) -> (TempDir, QueueService) {
     let dir = tempfile::tempdir().unwrap();
     let vault =
         Vault::create(&dir.path().join("profile"), PASSWORD).unwrap();
@@ -51,6 +61,28 @@ fn service_with(settings: AccessSettings) -> (TempDir, QueueService) {
     service.set_clock(clock);
     service.set_access_settings(settings);
     (dir, service)
+}
+
+// A TLS identity as `imd` makes it: the certificate and its key.
+fn identity() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
+    let made =
+        rcgen::generate_simple_self_signed(vec!["localhost".into()])
+            .unwrap();
+    let key = Zeroizing::new(made.signing_key.serialize_der());
+    (made.cert.der().to_vec(), key)
+}
+
+fn pin_of(certificate: &[u8]) -> Token {
+    Fixed(Sha256::digest(certificate).into())
+}
+
+fn listed(service: &mut QueueService) -> (SignedKeyList, Vec<PublicKey>) {
+    let Reply::TokenKeys { list, publics, .. } =
+        ok(service, Operation::TokenKeys {})
+    else {
+        panic!("expected token keys")
+    };
+    (list, publics)
 }
 
 fn call(service: &mut QueueService, operation: Operation) -> Outcome {
@@ -86,13 +118,11 @@ fn blinds(count: usize) -> (Vec<Blinded>, Vec<BlindState>) {
 }
 
 fn public(service: &mut QueueService, id: &KeyId) -> PublicKey {
-    let Reply::TokenKeys { keys } = ok(service, Operation::TokenKeys {})
-    else {
-        panic!("expected token keys")
-    };
-    let key = keys.into_iter().find(|key| key.id == *id).unwrap();
-    assert_eq!(key.public.id(), *id, "the ID is the hash of the key");
-    key.public
+    let (list, publics) = listed(service);
+    let at = list.keys.iter().position(|key| key.id == *id).unwrap();
+    let public = publics[at].clone();
+    assert_eq!(public.id(), *id, "the ID is the hash of the key");
+    public
 }
 
 fn unblind(
@@ -359,11 +389,7 @@ fn an_old_key_token_is_refused() {
     );
     // three periods on, the key and its spent set are gone
     at(START + 3 * PERIOD);
-    let Reply::TokenKeys { keys } =
-        ok(&mut service, Operation::TokenKeys {})
-    else {
-        panic!("expected token keys")
-    };
+    let keys = listed(&mut service).0.keys;
     assert!(keys.iter().all(|key| key.id != old));
     assert!(keys.iter().any(|key| key.kind == TokenKind::Chat));
     assert!(keys.iter().any(|key| key.kind == TokenKind::Invite));
@@ -894,11 +920,7 @@ fn a_rotation_holds_under_a_longer_period() {
         create_log(None, Some(tokens[0].clone())),
         Code::Expired,
     );
-    let Reply::TokenKeys { keys } =
-        ok(&mut service, Operation::TokenKeys {})
-    else {
-        panic!("expected keys");
-    };
+    let keys = listed(&mut service).0.keys;
     assert_eq!(keys.len(), 2);
     assert!(keys.iter().all(|key| key.id != old));
 }
@@ -916,11 +938,7 @@ fn a_rotation_ends_the_keys_and_the_old_tokens() {
         Code::Expired,
     );
     // the listing has new keys of both kinds, not the old key
-    let Reply::TokenKeys { keys } =
-        ok(&mut service, Operation::TokenKeys {})
-    else {
-        panic!("expected keys");
-    };
+    let keys = listed(&mut service).0.keys;
     assert_eq!(keys.len(), 2);
     assert!(keys.iter().all(|key| key.id != old));
     // a new issue works with a new key
@@ -932,4 +950,93 @@ fn a_rotation_ends_the_keys_and_the_old_tokens() {
     let fresh = issued(&mut service, reply, states);
     assert_ne!(fresh[0].key, old);
     let _ = paid_log(&mut service, fresh[0].clone());
+}
+
+#[test]
+fn token_keys_come_in_a_signed_list() {
+    let (_dir, mut service) = bare(AccessSettings {
+        key_period: PERIOD,
+        batch_size: 7,
+        ..Default::default()
+    });
+    let (certificate, private_key) = identity();
+    let pin = pin_of(&certificate);
+    service.set_identity(certificate, private_key).unwrap();
+    let Reply::TokenKeys { list, publics, batch } =
+        ok(&mut service, Operation::TokenKeys {})
+    else {
+        panic!("expected token keys")
+    };
+    assert_eq!(list.verify(&pin), Ok(()));
+    assert_eq!(list.counter, 1);
+    assert_eq!(list.keys.len(), 2);
+    assert_eq!(publics.len(), list.keys.len());
+    for (key, public) in list.keys.iter().zip(&publics) {
+        assert_eq!(public.id(), key.id);
+    }
+    assert_eq!(batch, 7);
+    // the list of another gateway does not pass under this pin
+    assert_eq!(list.verify(&pin_of(b"other")), Err(KeyListError::Pin));
+}
+
+#[test]
+fn the_counter_stays_while_the_keys_stay() {
+    let (dir, mut service) = service();
+    let (certificate, private_key) = identity();
+    service
+        .set_identity(certificate.clone(), private_key.clone())
+        .unwrap();
+    let (first, _) = listed(&mut service);
+    at(START + PERIOD / 2);
+    let (second, _) = listed(&mut service);
+    assert_eq!(first, second);
+    // a restart keeps the stored list
+    drop(service);
+    let vault =
+        Vault::open(&dir.path().join("profile"), PASSWORD).unwrap();
+    let mut service = QueueService::new(vault, Some(ENROLLMENT)).unwrap();
+    service.set_clock(clock);
+    service.set_access_settings(AccessSettings {
+        key_period: PERIOD,
+        ..Default::default()
+    });
+    service.set_identity(certificate, private_key).unwrap();
+    let (third, _) = listed(&mut service);
+    assert_eq!(first, third);
+}
+
+#[test]
+fn a_turnover_and_a_rotation_raise_the_counter() {
+    let (_dir, mut service) = service();
+    let (first, _) = listed(&mut service);
+    // the next period: a new key of each kind, the old keys stay
+    at(START + PERIOD);
+    let (turned, _) = listed(&mut service);
+    assert_eq!(turned.counter, first.counter + 1);
+    assert_eq!(turned.keys.len(), 4);
+    assert!(!turned.same_keys(&first));
+    service.rotate_token_keys().unwrap();
+    let (rotated, _) = listed(&mut service);
+    assert_eq!(rotated.counter, turned.counter + 1);
+    assert_eq!(rotated.keys.len(), 2);
+    // the next turnover adds a key, and then the old key leaves
+    at(START + 2 * PERIOD + PERIOD / 2);
+    let (later, _) = listed(&mut service);
+    assert_eq!(later.counter, rotated.counter + 1);
+    assert_eq!(later.keys.len(), 4);
+    at(START + 3 * PERIOD);
+    let (left, _) = listed(&mut service);
+    assert_eq!(left.counter, later.counter + 1);
+    assert_eq!(left.keys.len(), 2);
+}
+
+#[test]
+fn token_keys_need_an_identity() {
+    let (_dir, mut service) = bare(AccessSettings::default());
+    denied(&mut service, Operation::TokenKeys {}, Code::Unavailable);
+    // a key that is not the key of the certificate is refused
+    let (certificate, _) = identity();
+    let (_, other) = identity();
+    assert!(service.set_identity(certificate, other).is_err());
+    denied(&mut service, Operation::TokenKeys {}, Code::Unavailable);
 }

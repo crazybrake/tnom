@@ -23,7 +23,7 @@ fn setup_with_a_wrong_enrollment_token_fails_and_stores_nothing(
     let vault = Vault::create(&path, common::PASSWORD)?;
     let result = Client::initialize(
         vault,
-        fixture.mailbox(),
+        im_core::client::single(fixture.mailbox()),
         fixture.connection(),
         Fixed([7; 32]),
     );
@@ -41,11 +41,15 @@ fn unknown_vault_content_does_not_open() -> Result<()> {
     vault.transaction(|conn| record_put(conn, "client-state-v1", &1))?;
     drop(vault);
     let vault = Vault::open(&path, common::PASSWORD)?;
-    assert!(Client::open(vault, fixture.mailbox()).is_err());
+    assert!(Client::open(
+        vault,
+        im_core::client::single(fixture.mailbox())
+    )
+    .is_err());
     let vault = Vault::open(&path, common::PASSWORD)?;
     let setup = Client::initialize(
         vault,
-        fixture.mailbox(),
+        im_core::client::single(fixture.mailbox()),
         fixture.connection(),
         fixture.enrollment.clone(),
     );

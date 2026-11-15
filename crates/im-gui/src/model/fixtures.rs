@@ -30,6 +30,7 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         admin_rights: Rights(0),
         history_differs: false,
         own_name: None,
+        gateway: String::new(),
     }
 }
 
@@ -64,6 +65,7 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
         chats,
         own_label: String::new(),
         server: String::new(),
+        gateways: Vec::new(),
         last_chat: None,
         devices: Vec::new(),
         link: None,

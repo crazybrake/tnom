@@ -1,5 +1,6 @@
 use super::{
     chain::ChainPoint,
+    gateway::{Gateway, GatewayId},
     transfer::{ChatOffer, SelfApp},
     ClientProblem, ConnectionInfo, Delivery, Problem,
 };
@@ -13,7 +14,7 @@ use crate::{
     vault::{random_bytes, record_get, record_put},
 };
 use anyhow::{anyhow, Result};
-use im_wire::{Blob, Fixed, LogId, Token};
+use im_wire::{Blob, Fixed, LogId, SignedKeyList, Token};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -27,13 +28,11 @@ const MAX_OWN_RECORDS: usize = 1024;
 const MAX_STATE: usize = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "StoredState")]
 pub(super) struct State {
-    pub connection: ConnectionInfo,
-    /// None for a device that waits for a link: it gets the secret
-    /// in the sealed reply of the first device.
-    #[serde(default)]
-    pub enrollment: Option<Token>,
+    /// The servers of this profile. A device that waits for a link
+    /// has a gateway without an enrollment and a registration.
+    pub gateways: Vec<Gateway>,
     pub chats: Vec<Chat>,
     pub outbox: Vec<Outgoing>,
     /// The chat of the main window at the last close. It stays in the
@@ -45,6 +44,43 @@ pub(super) struct State {
     pub own: Option<OwnDevices>,
 }
 
+/// The stored form of `State`: it reads the old single connection
+/// as gateway 0. The next save writes the new form.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredState {
+    #[serde(default)]
+    gateways: Vec<Gateway>,
+    #[serde(default)]
+    connection: Option<ConnectionInfo>,
+    #[serde(default)]
+    enrollment: Option<Token>,
+    chats: Vec<Chat>,
+    outbox: Vec<Outgoing>,
+    #[serde(default)]
+    last_chat: Option<String>,
+    #[serde(default)]
+    own: Option<OwnDevices>,
+}
+
+impl From<StoredState> for State {
+    fn from(old: StoredState) -> Self {
+        let mut gateways = old.gateways;
+        if let Some(connection) = old.connection {
+            let mut gateway = Gateway::new(0, connection);
+            gateway.enrollment = old.enrollment;
+            gateways.insert(0, gateway);
+        }
+        Self {
+            gateways,
+            chats: old.chats,
+            outbox: old.outbox,
+            last_chat: old.last_chat,
+            own: old.own,
+        }
+    }
+}
+
 /// This device in the self group of the person.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +90,9 @@ pub(super) struct OwnDevices {
     pub leaf: MemberId,
     pub log: Option<LogRef>,
     pub manage: Option<Token>,
+    /// The log was paid with a token.
+    #[serde(default)]
+    pub paid: bool,
     pub cursor: u64,
     pub devices: Option<crate::group::SelfState>,
     /// The primary: a link code that is open.
@@ -461,6 +500,12 @@ pub(super) struct Chat {
     pub problem: Option<Problem>,
     #[serde(default = "direct_kind")]
     pub kind: GroupKind,
+    /// The gateway of this chat log.
+    #[serde(default)]
+    pub gateway: GatewayId,
+    /// The log was paid with a token.
+    #[serde(default)]
+    pub paid: bool,
     /// False until a group member gets the write token of its rights.
     #[serde(default = "yes")]
     pub writable: bool,
@@ -526,6 +571,10 @@ pub(super) struct Chat {
     /// This client told the chat that it supports devices.
     #[serde(default)]
     pub caps_sent: bool,
+    /// The counter of the key list that this client told the chat
+    /// last. Zero: none.
+    #[serde(default)]
+    pub keys_sent: u64,
     /// Persons (roots) that said that their client supports devices.
     #[serde(default)]
     pub peer_caps: BTreeSet<MemberId>,
@@ -563,6 +612,8 @@ pub(super) enum Purpose {
     Delete,
     /// A caps record.
     Caps,
+    /// A key list record.
+    Keys,
     /// Removes one record on the server; it appends nothing.
     Erase {
         seq: u64,
@@ -629,6 +680,12 @@ pub(super) enum App {
     Caps {
         version: u16,
         caps: Vec<String>,
+    },
+    /// The signed key list that the sender holds for the gateway of
+    /// the chat. The receiver compares it with its own list.
+    Keys {
+        version: u16,
+        list: SignedKeyList,
     },
 }
 
@@ -704,12 +761,16 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
 }
 
 impl State {
-    /// The enrollment secret, or a typed error for a device that
-    /// has no link yet.
-    pub fn enrollment(&self) -> Result<&Token> {
-        self.enrollment
-            .as_ref()
-            .ok_or_else(|| super::DeviceProblem::NotLinked.into())
+    /// A first link or a voucher that did not finish leaves a state
+    /// that is no profile: setup resumes. A `pending` secret alone
+    /// does not make a profile.
+    pub fn unfinished(&self) -> Result<bool> {
+        let first = self.first_gateway()?;
+        Ok(first.enrollment.is_none()
+            && first.registration.is_none()
+            && self.own.is_none()
+            && self.chats.is_empty()
+            && self.outbox.is_empty())
     }
 
     pub fn load(conn: &Connection) -> Result<Self> {
@@ -801,7 +862,11 @@ impl Chat {
         }
     }
 
-    pub fn new(own: MemberId, stage: Stage) -> Result<Self> {
+    pub fn new(
+        own: MemberId,
+        stage: Stage,
+        gateway: GatewayId,
+    ) -> Result<Self> {
         Ok(Self {
             id: hex::encode(random_bytes::<16>()?),
             group: None,
@@ -822,6 +887,8 @@ impl Chat {
             read_count: Some(0),
             problem: None,
             kind: GroupKind::Direct,
+            gateway,
+            paid: false,
             writable: true,
             group_state: None,
             requests: Vec::new(),
@@ -844,6 +911,7 @@ impl Chat {
             aliases: Vec::new(),
             pending_join: None,
             caps_sent: false,
+            keys_sent: 0,
             peer_caps: BTreeSet::new(),
             device_counts: Vec::new(),
             maker: None,
@@ -983,7 +1051,7 @@ mod tests {
     use super::*;
 
     fn bare_chat() -> Chat {
-        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap()
+        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap()
     }
 
     #[test]
@@ -1021,6 +1089,7 @@ mod tests {
             leaf: MemberId(Fixed([2; 32])),
             log: None,
             manage: None,
+            paid: false,
             cursor: 3,
             devices: None,
             offer: None,

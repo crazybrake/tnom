@@ -181,16 +181,21 @@ impl Client {
     /// or a token that no longer counts, ends the removal.
     pub(super) fn erase(
         &mut self,
+        state: &State,
         position: usize,
         log: &LogId,
         seq: u64,
         token: &Token,
     ) -> Result<()> {
-        let result = self.mailbox.request(Operation::DeleteRecord {
-            log: log.clone(),
-            seq,
-            token: token.clone(),
-        });
+        let chat = state.chat_index(&state.outbox[position].chat)?;
+        let gateway = state.chats[chat].gateway;
+        let result = self.mailboxes.get(state, gateway)?.request(
+            Operation::DeleteRecord {
+                log: log.clone(),
+                seq,
+                token: token.clone(),
+            },
+        );
         match result {
             Ok(Reply::Done) => {}
             Ok(_) => return Err(anyhow!("unexpected service response")),

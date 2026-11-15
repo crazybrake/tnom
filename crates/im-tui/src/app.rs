@@ -799,6 +799,7 @@ mod tests {
             admin_rights: im_core::group::Rights(0),
             history_differs: false,
             own_name: None,
+            gateway: String::new(),
         }
     }
 
@@ -809,6 +810,7 @@ mod tests {
             chats: vec![chat("a", "mine"), chat("b", "bee")],
             own_label: String::new(),
             server: String::new(),
+            gateways: Vec::new(),
             last_chat: None,
             devices: Vec::new(),
             link: None,
@@ -979,6 +981,7 @@ mod tests {
                 chats: vec![first, chat("b", "bee")],
                 own_label: String::new(),
                 server: String::new(),
+                gateways: Vec::new(),
                 last_chat: None,
                 devices: Vec::new(),
                 link: None,

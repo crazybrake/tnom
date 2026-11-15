@@ -19,12 +19,13 @@ use rusqlite::Connection;
 /// The event that gives the root key of a chat to the primary.
 pub(super) fn root_event(
     conn: &Connection,
+    state: &State,
     chat: &Chat,
 ) -> Result<SelfApp> {
     let signer = load_signer(conn, &chat.own)?;
     Ok(SelfApp::Root {
         version: EVENT_VERSION,
-        chat: Box::new(chat_offer(chat)?),
+        chat: Box::new(chat_offer(state, chat)?),
         secret: Secret::new(chat_crypto::raw_private(&signer)?),
     })
 }
@@ -50,7 +51,7 @@ pub(super) fn queue_roots(
         {
             continue;
         }
-        events.push(root_event(conn, chat)?);
+        events.push(root_event(conn, state, chat)?);
         adopts.push(Adopt {
             gid,
             step: AdoptStep::RootSent,

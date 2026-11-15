@@ -5,21 +5,26 @@
 tasks that have no plan yet. each task gets a spec and a plan before work
 starts. the order is not a priority.
 
+read this file again and again, not only when a task is added: at the start
+of each stage or plan, and before each merge to `master`. at each read,
+remove the done items, and name to the owner each item that is a defect or
+that the current work touches. an item that nobody reads is lost.
+
 ## gateways and invitation onboarding
 
-the [gateway design][gateways] records the owner discussion of
-2026-11-13: full access by invitation, independent gateways in one
-client, a server-enforced limit of 1000 chats per user per gateway,
-temporary contact from groups, and trust boundaries. recovery proposals
-and unresolved access and quota mechanisms are marked separately.
+the [gateway design][gateways] records the owner discussion of 2026-11-13:
+full access by invitation, independent gateways in one client, a
+server-enforced limit of 1000 chats per user per gateway, temporary contact
+from groups, and trust boundaries. recovery proposals and unresolved access
+and quota mechanisms are marked separately.
 
-this is future work, not implemented behavior or an execution plan.
-the full-access decision supersedes the earlier join-only proposal.
-a later server code must not be required to create chats.
-a profile that starts from an invitation alone is part of this work:
-the inviter makes the logs of the joiner, as the device link does.
-the anonymous-token idea below remains a candidate;
-its registration and quota policy must follow the new design.
+this is future work, not implemented behavior or an execution plan. the
+full-access decision supersedes the earlier join-only proposal. a later
+server code must not be required to create chats. a profile that starts
+from an invitation alone is part of this work: the inviter makes the logs
+of the joiner, as the device link does. the anonymous-token idea below
+remains a candidate; its registration and quota policy must follow the new
+design.
 
 [gateways]: superpowers/specs/2026-11-13-gateways-design.md
 
@@ -32,10 +37,10 @@ secret is one for all clients, so an operator must give it to each person
 through a trusted channel. a leaked secret lets anyone create logs until
 the operator rotates it, and then each client needs the new secret.
 
-a personal code for each person, given at the first registration, would
-fix this, but the client would show it at each new log. then the server
-can link all chats of one person, which breaks the separate identity of
-each chat ([ADR 0004](adr/0004-identity-and-log-for-each-chat.md)).
+a personal code for each person, given at the first registration, would fix
+this, but the client would show it at each new log. then the server can
+link all chats of one person, which breaks the separate identity of each
+chat ([ADR 0004](adr/0004-identity-and-log-for-each-chat.md)).
 
 ### idea
 
@@ -44,8 +49,8 @@ Privacy Pass:
 
 1. a person registers once: by an invitation of the operator, or openly
    with a limit for each address or a proof of work.
-2. the client gets a batch of tokens that it blinds before the server
-   signs them.
+2. the client gets a batch of tokens that it blinds before the server signs
+   them.
 3. each new log uses one token. the server checks its own signature and
    that the token is not used, but it cannot link the token to the
    registration.
@@ -59,8 +64,8 @@ Privacy Pass:
 
 ### open points
 
-- which blind signature scheme (for example RSA blind signatures, RFC
-  9474, or a VOPRF, RFC 9497) and which Rust crate.
+- which blind signature scheme (for example RSA blind signatures, RFC 9474,
+  or a VOPRF, RFC 9497) and which Rust crate.
 - how many tokens in a batch, how a client gets more, and how the server
   stores used tokens.
 - how an operator invites a person, and how an open server limits
@@ -69,34 +74,48 @@ Privacy Pass:
 
 ## reply to a message
 
-the owner asked on 2026-11-09 for a reply: a message that names an
-earlier message and shows a short quote of it. the reference goes
-inside the encrypted text, so it is a protocol change; it needs a spec
-for the record format, a deleted or unknown target, and both clients.
+the owner asked on 2026-11-09 for a reply: a message that names an earlier
+message and shows a short quote of it. the reference goes inside the
+encrypted text, so it is a protocol change; it needs a spec for the record
+format, a deleted or unknown target, and both clients.
+
+the owner decided on 2026-11-14: the reply with a quote goes into stage E
+of the gateways work (the stage of the GUI and terminal screens). the code
+has no reply record yet, so stage E first adds the record format to
+`im-core`.
+
+- GUI: the reply action and the quote in the message list.
+- terminal client: it shows the quote as one cut line above the text of the
+  reply (`┃ alice: the start of the text…`), because a reply from a GUI
+  peer has no sense with no quote.
+- terminal client, send: the design that the owner accepted is the
+  selection mode that deletion uses, the key `r`, and one grey line with
+  the quote above the input; Enter sends, Esc removes the quote. it is a
+  separate small task after the display. a jump to the first message is not
+  in the first version.
 
 ## rights for one member
 
-the owner asked on 2026-11-09 for rights that an admin gives to one
-member: invite and approve join requests. today the admin rights are
-one set for the role, and only an owner or admin approves a link
-request. it changes the group state format and the commit rules, so it
-needs its own spec after the group admission plan.
+the owner asked on 2026-11-09 for rights that an admin gives to one member:
+invite and approve join requests. today the admin rights are one set for
+the role, and only an owner or admin approves a link request. it changes
+the group state format and the commit rules, so it needs its own spec after
+the group admission plan.
 
 ## anonymous direct contact from a group
 
 ### problem of contact
 
-groups are anonymous: a member knows the others only by a local name.
-a member who wants to talk to another member alone has no way to do it
+groups are anonymous: a member knows the others only by a local name. a
+member who wants to talk to another member alone has no way to do it
 without a contact code from outside, which shows who the person is.
 
 ### idea for contact
 
-a member sends a contact request to another member inside the group,
-sealed to that member. the receiver accepts or ignores it. on accept, a
-new direct chat starts with new keys, so that the direct chat does not
-link to the group identity on the server. the owner asked for this on
-2026-11-08.
+a member sends a contact request to another member inside the group, sealed
+to that member. the receiver accepts or ignores it. on accept, a new direct
+chat starts with new keys, so that the direct chat does not link to the
+group identity on the server. the owner asked for this on 2026-11-08.
 
 ### open points for contact
 
@@ -110,8 +129,8 @@ design: `docs/superpowers/specs/2026-11-10-multi-device-design.md`.
 ### problem of one device
 
 each profile is one device with its own MLS keys. a person cannot use one
-account on a Mac and a phone, and settings cannot show the active
-sessions of an account.
+account on a Mac and a phone, and settings cannot show the active sessions
+of an account.
 
 ### idea for devices
 
@@ -124,9 +143,28 @@ sessions of an account.
 
 - how the members of a group see that two leaves are one person.
 - how the verification code covers more devices.
-- how a new device gets the history: an old device sends it, see the
-  spec, section 8.
+- how a new device gets the history: an old device sends it, see the spec,
+  section 8.
 - the change to the protocol and the threat model.
+
+## a failed first link
+
+found on 2026-11-14 on the iPhone by the session of the iOS client; the
+defect is in the shared Rust code.
+
+- fixed in task 4a of gateways stage B: `Client::connection` returns none
+  for the state of a failed first link. the branch `feat/ios-client` has
+  the same rule on the old form of the state; the two must meet at the
+  merge (same test names).
+- open: the cause of the failed first `PostJoin` on the phone is not known
+  (same Wi-Fi, local network access allowed).
+- open: the worker drops the real link error (`UnlockFailure::Other`), so
+  the screen always says "use a new link code". the branch
+  `feat/ios-client` adds safe error categories in `im-app` and `im-gui`.
+- open (stage E): the first-start form shows one general text, "Unlock or
+  setup failed", for each refused voucher. the typed `RedeemProblem` texts
+  must reach the form together with the startup-error categories of
+  `feat/ios-client`.
 
 ## gateways stage A follow-ups
 
@@ -135,24 +173,20 @@ from the final review of gateways stage A.
 - statistics: count quota refusals by kind and show the share of the
   ceiling.
 - the TLS tests assert any error, not the `ProtocolVersion` alert.
-- stage B: the client checks that a `PublicKey` hashes to the `KeyId`.
-  the key consistency check compares two key IDs per kind and
-  `starts_at`. add a test of the refusal of an identity key.
-- stage C: an invite token becomes a right, because no operation
-  spends invite tokens yet.
-- stage C: a `redeem` retry after a lost reply gets `conflict`. the
-  client keeps the secret, then sends `issue`; the first batch is lost.
-- stage C: the final voucher format (`imv1:` is a stopgap) and a QR
-  output of vouchers.
+- stage B: add a test of the refusal of an identity key.
+- stage C: an invite token becomes a right, because no operation spends
+  invite tokens yet.
+- stage C: the final voucher format (`imv1:` is a stopgap) and a QR output
+  of vouchers.
 
 ## devices stage 2 follow-ups
 
-from the final review of stage 2. raise the priority of the first item
-for the stage of device removal.
+from the final review of stage 2. raise the priority of the first item for
+the stage of device removal.
 
-- the sender index of a past epoch: a leaf index of an old epoch can
-  point at another device after a removal. needs a check before the
-  removal stage.
+- the sender index of a past epoch: a leaf index of an old epoch can point
+  at another device after a removal. needs a check before the removal
+  stage.
 - the ghost device on D1 when D2 retries after D1 confirmed. tie to the
   device removal stage.
 - `sync_self` skips the trailing `flush()` after an error
@@ -160,79 +194,73 @@ for the stage of device removal.
   `tracing::warn`; do not put it in `first`.
 - D2 shows the SAS about a day after a reject or an expiry
   (`devices.rs:150,504`).
-- a lost Leaf or Package, or a failed `join_device`: the transfer
-  stops with no re-send, and D1 marks it Done. `commit_add` maps
-  non-db errors to `Ok(false)`, so the transfer is dropped for good
-  (`transfer.rs:526,608`).
-- own text from another device has no `record_token`, so this device
-  cannot erase its server copy.
-- a direct chat shows no peer device count (`MemberView` only for
-  groups).
-- both owner devices run the departed-manager rotation: one wasted
-  request, it converges, untested (`group.rs:903,1404`).
-- a device add holds the pending-commit slot: a user group change gets
-  Busy with no reason.
-- demotion is not checked at the Offered step (tokens are dead after
-  the rotation, no leak).
-- a pre-upgrade `Access{to: root}` outbox entry is dropped if the root
-  leaf went before the flush (`client/group.rs:1070`); `queue_access`
-  skips a role holder with no leaf, untested (`client/group.rs:1041`).
+- a lost Leaf or Package, or a failed `join_device`: the transfer stops
+  with no re-send, and D1 marks it Done. `commit_add` maps non-db errors to
+  `Ok(false)`, so the transfer is dropped for good (`transfer.rs:526,608`).
+- own text from another device has no `record_token`, so this device cannot
+  erase its server copy.
+- a direct chat shows no peer device count (`MemberView` only for groups).
+- both owner devices run the departed-manager rotation: one wasted request,
+  it converges, untested (`group.rs:903,1404`).
+- a device add holds the pending-commit slot: a user group change gets Busy
+  with no reason.
+- demotion is not checked at the Offered step (tokens are dead after the
+  rotation, no leak).
+- a pre-upgrade `Access{to: root}` outbox entry is dropped if the root leaf
+  went before the flush (`client/group.rs:1070`); `queue_access` skips a
+  role holder with no leaf, untested (`client/group.rs:1041`).
 - `join_self` compares leaf-key sets; add member count == list length
   (`self_group.rs:414`). `load_psks` and build storage errors map to
-  invalid (`self_group.rs:357`). no tests for primary change,
-  Remove or Update proposal, path leaf change
-  (`self_group.rs:470,474,492`). `to_extension` does not validate; add
-  a comment (`self_state.rs:917`).
+  invalid (`self_group.rs:357`). no tests for primary change, Remove or
+  Update proposal, path leaf change (`self_group.rs:470,474,492`).
+  `to_extension` does not validate; add a comment (`self_state.rs:917`).
 - `await_link_welcome`: a fetch error skips the `WELCOME_WAIT` cleanup
   (`devices.rs:443`). the self log and the reply log are made before a
   transaction that can fail; the reply log manage token is dropped
   (`devices.rs:225,318`).
 - the `LinkReply` AEAD has no AAD and the header has no version
-  (`link_code.rs:201-245`). `decode` allows 300 s skew past the 10 min
-  life (`link_code.rs:86,167`). error text "invalid code" against
-  "invalid link code" (`link_code.rs:137`). `FIXED_SAS` sits after its
-  use (`link_code.rs:362`).
+  (`link_code.rs:201-245`). `decode` allows 300 s skew past the 10 min life
+  (`link_code.rs:86,167`). error text "invalid code" against "invalid link
+  code" (`link_code.rs:137`). `FIXED_SAS` sits after its use
+  (`link_code.rs:362`).
 - a forged Welcome has a junk payload; only the forged Offer proves the
-  primary check. the welcome payload chain hash is unused and the
-  comment disagrees (`transfer.rs:377,428`). the test helper `offer()`
-  builds a Link (`transfer.rs:742`). the D2 chat is Unverified (stage
-  3b).
+  primary check. the welcome payload chain hash is unused and the comment
+  disagrees (`transfer.rs:377,428`). the test helper `offer()` builds a
+  Link (`transfer.rs:742`). the D2 chat is Unverified (stage 3b).
 - a direct append failure skips `read_log` in that sync (`sync.rs:850`).
-  `start_update` hides non-SQLite errors with no log line
-  (`sync.rs:917`). `own_leaf_ready` loads the MLS group at each sync
-  (`sync.rs:908`).
-- the sender leaf goes through `root_of` twice for a commit
-  (`mod.rs:436`, `group.rs:411`). Capabilities are compared by `==`,
-  which depends on order (`mod.rs:410,441`). the lost-commit evidence
-  test does not assert the loss (`caps.rs:1042`). `device_chat` builds
-  `GroupState` twice (`client/group.rs:1499`).
+  `start_update` hides non-SQLite errors with no log line (`sync.rs:917`).
+  `own_leaf_ready` loads the MLS group at each sync (`sync.rs:908`).
+- the sender leaf goes through `root_of` twice for a commit (`mod.rs:436`,
+  `group.rs:411`). Capabilities are compared by `==`, which depends on
+  order (`mod.rs:410,441`). the lost-commit evidence test does not assert
+  the loss (`caps.rs:1042`). `device_chat` builds `GroupState` twice
+  (`client/group.rs:1499`).
 - no tests for own Left ignored, own Caps skip, removal line and count
   down, `MemberView.devices` through `Client`. the comment of
   `device_counts` has a poor wording.
-- `/device` subcommands are case-sensitive but `device_join_rest` is
-  not. the `LinkSas` and `LinkCode` event payloads are unused. the
-  worker mapping of `LinkDevice`, `JoinDevice`, `ConfirmLink` is
-  untested. an unreachable `None` arm in `parse_device_join`. the
-  comment of `Event::Imported` sits above the new arm (`state.rs:617`).
-- the GUI Devices window: `sync` runs from `render()` and changes
-  fields (`devices.rs:355,383`), an unused `TransferView` line (797), an
-  unused `clock` field, an expiry seen only on the 15 s tick, tests
-  check presence and not the SAS text, a tempdir leak in tests, the
-  empty-feed button takes two steps. `panels.rs:513` calls `now()`
-  with no link.
-- `LinkJoin.join_box` is required under `deny_unknown_fields`: fine
-  while stage 2 is unshipped.
-- the tolerant reader of `own.offer` and `own.joining` drops any
-  value that does not parse, not only the old shape
-  (`state.rs:93-101`); no round-trip test of a current `LinkJoin`.
-  the reply HPKE uses ChaCha20-Poly1305, the MLS suite uses AES-128-GCM
-  (documented). `reply_key` is not checked when the request comes.
-- `link_device`: a join box stays if `create_log` fails after it; the
-  reply logs of expired or rejected offers are never closed. a failed
-  `initialize_from_link` leaves one unused identity leaf. no notice
-  "this device is not linked" after the wait ends, only on an action.
-- a transfer that starts has an empty `late` list, so a group shows
-  its title until the first step; the "and N more" text is untested.
+- `/device` subcommands are case-sensitive but `device_join_rest` is not.
+  the `LinkSas` and `LinkCode` event payloads are unused. the worker
+  mapping of `LinkDevice`, `JoinDevice`, `ConfirmLink` is untested. an
+  unreachable `None` arm in `parse_device_join`. the comment of
+  `Event::Imported` sits above the new arm (`state.rs:617`).
+- the GUI Devices window: `sync` runs from `render()` and changes fields
+  (`devices.rs:355,383`), an unused `TransferView` line (797), an unused
+  `clock` field, an expiry seen only on the 15 s tick, tests check presence
+  and not the SAS text, a tempdir leak in tests, the empty-feed button
+  takes two steps. `panels.rs:513` calls `now()` with no link.
+- `LinkJoin.join_box` is required under `deny_unknown_fields`: fine while
+  stage 2 is unshipped.
+- the tolerant reader of `own.offer` and `own.joining` drops any value that
+  does not parse, not only the old shape (`state.rs:93-101`); no round-trip
+  test of a current `LinkJoin`. the reply HPKE uses ChaCha20-Poly1305, the
+  MLS suite uses AES-128-GCM (documented). `reply_key` is not checked when
+  the request comes.
+- `link_device`: a join box stays if `create_log` fails after it; the reply
+  logs of expired or rejected offers are never closed. a failed
+  `initialize_from_link` leaves one unused identity leaf. no notice "this
+  device is not linked" after the wait ends, only on an action.
+- a transfer that starts has an empty `late` list, so a group shows its
+  title until the first step; the "and N more" text is untested.
 - `imd`: a read-only open of a profile that needs WAL recovery after a
   crash fails with the general text; start the server once to recover.
 - the first device is named "device 1"; there is no rename of a device.
@@ -249,63 +277,90 @@ release beyond the devices of the owner.
 - task 1: `drop_refused_add` has no `tracing::warn`; test clutter.
 - task 2: `advance_transfers` loads and saves `State` on each sync of a
   primary that has other devices.
-- task 4: no test of the `open_devices` output; no test of the refusal
-  with devices off; a KeyChange of a bound leaf maps to `invalid()`;
-  the doc of `rekey_leaf` omits `devices_on`; a plain string error.
-- task 5: `known_caps` counts readers; the Committing step loop is
-  copied 3 times; no test of the welcomed-maker arrival match; an
-  orphan signer stays when `key_package` fails in `rooted_offer`;
-  RootSent stays forever when the primary skips a root (`MAX_CHATS`,
-  peerless chat, reader). it needs a visible state.
-- task 6: `commit_rekey` maps non-rusqlite errors to wait with no log;
-  an unused signer stays after a lost rekey; the root stays when the
-  maker became a reader or the chat closed.
-- task 7: a reader's departing chat waits forever; a group with one
-  person gets no proposals; `delete_and_tell` drops the `flush_self`
-  error (log it); `unwrap_or(false)` in the filter; a partial append in
-  leave is untested.
-- a failed user action resumes any open terminal form: it must resume
-  only a working form when no action is pending, else it clears typed
-  text or allows a second submit (`app.rs` `sync`).
-- a rotated waiting commit with no `seq` is dropped at `left`, and the
-  new write token never reaches the others (as before stage 3a).
+- task 4: no test of the `open_devices` output; no test of the refusal with
+  devices off; a KeyChange of a bound leaf maps to `invalid()`; the doc of
+  `rekey_leaf` omits `devices_on`; a plain string error.
+- task 5: `known_caps` counts readers; the Committing step loop is copied 3
+  times; no test of the welcomed-maker arrival match; an orphan signer
+  stays when `key_package` fails in `rooted_offer`; RootSent stays forever
+  when the primary skips a root (`MAX_CHATS`, peerless chat, reader). it
+  needs a visible state.
+- task 6: `commit_rekey` maps non-rusqlite errors to wait with no log; an
+  unused signer stays after a lost rekey; the root stays when the maker
+  became a reader or the chat closed.
+- task 7: a reader's departing chat waits forever; a group with one person
+  gets no proposals; `delete_and_tell` drops the `flush_self` error (log
+  it); `unwrap_or(false)` in the filter; a partial append in leave is
+  untested.
+- a failed user action resumes any open terminal form: it must resume only
+  a working form when no action is pending, else it clears typed text or
+  allows a second submit (`app.rs` `sync`).
+- a rotated waiting commit with no `seq` is dropped at `left`, and the new
+  write token never reaches the others (as before stage 3a).
 
 ## group join name and request code
 
 owner decision 2026-11-13. a join request must let the approver decide:
 
-- the joiner types an own name for this group, kept in `im.member.v1`
-  of the key package leaf. the field is empty each time: no default
-  name and no prefill of the last name, because one name links chats.
-- the joiner sees a request code: a hash of the request key and the
-  group ID (64 to 80 bits) in the symbols of `identity/`, and tells it
-  on another channel. the approver sees "says: NAME" and the same code
-  next to the request. the 4-byte short ID is not enough: a 32-bit
-  prefix can be ground.
-- part of the design of gateways step 1 (the invitation flow). owner
-  order of 2026-11-13: gateways design, gateways code, devices stages
-  3b and 3c; the iOS client later. a simplification pass was tried and
-  stopped the same day: the core had little duplication.
+- the joiner types an own name for this group, kept in `im.member.v1` of
+  the key package leaf. the field is empty each time: no default name and
+  no prefill of the last name, because one name links chats.
+- the joiner sees a request code: a hash of the request key and the group
+  ID (64 to 80 bits) in the symbols of `identity/`, and tells it on another
+  channel. the approver sees "says: NAME" and the same code next to the
+  request. the 4-byte short ID is not enough: a 32-bit prefix can be
+  ground.
+- part of the design of gateways step 1 (the invitation flow). owner order
+  of 2026-11-13: gateways design, gateways code, devices stages 3b and 3c;
+  the iOS client later. a simplification pass was tried and stopped the
+  same day: the core had little duplication.
 
 ## slow tests
 
-the `im-core` lib tests take about 3 minutes of awake time. Argon2id
-(64 MiB, 3 passes) runs unoptimized in debug builds, and SQLCipher with
-`cipher_memory_security=ON` calls mlock for each allocation. idea:
-`[profile.dev.package.*] opt-level = 3` for argon2, libsqlite3-sys, and
-the crypto crates. the macOS machine sleeps in long runs: use
-`caffeinate -i`.
+done in part on 2026-11-14: `Cargo.toml` gives `argon2`, `blake2`, and
+`libsqlite3-sys` the optimization level 3 in dev builds. the device tests
+of `im-evidence` went from 112 s to 12 s. open: the MLS and other crypto
+crates are still not optimized in dev builds; measure a full workspace run
+before a change there.
+
+found on 2026-11-15: a new test binary waits 1.5 to 2 minutes at its first
+start while `syspolicyd` and `XprotectService` are busy (the process stands
+at `_dyld_start` with no CPU use). this looks like the macOS check of new
+programs; it is not proven. a full run with many new test binaries takes
+much longer for this reason. the owner can put the terminal into "Developer
+Tools" (Privacy & Security); that is the owner's choice, and it lowers a
+protection.
+
+## native UI for the iOS client
+
+the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
+that the input does not behave as a native field:
+
+- the interface does not look like iOS.
+- the focus is wrong.
+- the cursor does not move in the text as in a normal input field.
+- there is no autocorrection.
+
+question: is it better to write the iOS UI with the native kit (UIKit or
+SwiftUI) and keep the Rust core (`im-core`, `im-app`) behind a binding? a
+decision comes before the work on the iOS client goes on. points to check:
+
+- which of the four defects the toolkit can fix, and at what cost.
+- the binding between the Swift UI and the Rust code (UniFFI or a C API),
+  and the size of `im-app` that the UI must call.
+- the cost of a second UI to keep, next to the desktop GUI and the terminal
+  client.
 
 ## remove this device and sign out
 
-the owner asked on 2026-11-12 for an action "remove this device" (sign
-out of this device). before the profile data goes, the device removes
-its leaf from the self group and from each chat, so no dead leaf stays
-and the slot of 5 devices is free. a primary hands the primary role to
-another device first, or the action warns that no device can link a new
-one. today a deleted profile leaves its leaves in all chats, and a
-deleted primary leaves the other devices with no primary. it belongs to
-stage 4 (removal and recovery) of the devices spec.
+the owner asked on 2026-11-12 for an action "remove this device" (sign out
+of this device). before the profile data goes, the device removes its leaf
+from the self group and from each chat, so no dead leaf stays and the slot
+of 5 devices is free. a primary hands the primary role to another device
+first, or the action warns that no device can link a new one. today a
+deleted profile leaves its leaves in all chats, and a deleted primary
+leaves the other devices with no primary. it belongs to stage 4 (removal
+and recovery) of the devices spec.
 
 ## product name
 
@@ -315,12 +370,256 @@ still "im-gui" and must come from `DISPLAY_NAME`.
 
 ## documents for users
 
-the owner asked on 2026-11-10 for documents for users, for the site and
-for GitHub. they go into `docs/user/` as Markdown, so the text changes
-with the code in one commit; a site can come from the same files later.
-first: install, the first chat, the comparison of the verification code,
-"the key of the peer changed", groups and invitations. devices come after
-stage 2 of the devices spec, when the link flow exists.
+the owner asked on 2026-11-10 for documents for users, for the site and for
+GitHub. they go into `docs/user/` as Markdown, so the text changes with the
+code in one commit; a site can come from the same files later. first:
+install, the first chat, the comparison of the verification code, "the key
+of the peer changed", groups and invitations. devices come after stage 2 of
+the devices spec, when the link flow exists.
+
+the owner asked on 2026-11-14 for a page on servers and access, in plain
+words. the answer that the owner got in the session is the base of it. the
+page must say:
+
+- how people get onto a server: the operator sets up and starts the server,
+  makes voucher codes (`imd --voucher N`), and gives one code to each
+  person; the person puts the code into the client and gets a registration
+  and tokens. what "redeem a voucher" means, step by step, and that a used
+  code works for nobody else.
+- the difference between the codes that a person sees: `ims1:` (one shared
+  secret, as many uses as you like, goes away in stage E), `imv1:` (one
+  use, one person), and `im:` (a contact, a group, a device link). see the
+  item "one list of the codes".
+- who can invite: until stage C a contact code or a group code brings a
+  person into a chat but gives no access to the server; each person needs a
+  voucher from the operator. from stage C an invitation holds the right,
+  and a person has a budget of invitations.
+- servers do not sync and do not know each other. the client holds a list
+  of servers, connects to each one, and shows the chats of all of them in
+  one list. each chat is on one server; the Info of a chat names it.
+- a person who is on one server already and gets a voucher of a second one:
+  the same profile gets the second server; no new identity, no move of
+  chats. the registrations and the limits are separate for each server. a
+  chat with a person is on a server that both can use, and a group is on
+  one server that each member can use.
+- one server down stops only its chats. a move of chats between servers
+  does not exist yet.
+- what a server can see: two servers cannot tell from their registration
+  records that one person uses both; each server sees the network address
+  until the Tor transport exists.
+
+write the page when stage E gives the screens (the "+" menu for a second
+server), and keep it true to the code of that time.
+
+## a pasted contact code can go out as a message
+
+found on 2026-11-14 by a read of the code; no test shows it yet. this is a
+defect, not a wish.
+
+a contact code and a group code start with `im:` (`PREFIX` in
+`crates/im-core/src/group/contact.rs`). the guard against a code that goes
+out as a message looks for a line that starts with `im1:` (`CODE_PREFIX` in
+`crates/im-app/src/commands.rs`, used by `secret_kind`, `code_from`, and
+`parse`). no real code starts with `im1:`, so a contact code or a group
+code that a person pastes into the composer with no `/join` is sent to the
+open chat and can stay as a draft. a link code is safe: `has_link_line`
+reads its magic. the tests of the guard use the text `im1:abc`, which is
+not a real code, so they pass.
+
+the cause: `im1:` was the prefix of the invitation code (magic `IMINV001`)
+from 2026-10-30 to 2026-11-03. the commit b6b7020 changed the code to `im:`
+with `IMINV003` and did not change the guard, its tests, or the texts.
+`im1:` was never a server code. the GUI still shows the placeholder
+`im1:...` in the field of a new chat
+(`crates/im-gui/src/views/new_chat.rs`), and the GUI specs name `im1:`.
+
+to do: a test first, with a real code from `ContactCode::encode`, bare and
+in a copied frame; then make the guard read the magic of the code
+(`IMINV003`, `IMINV004`), as `is_link_code` does for a link code; then
+correct `README.md`, section "commands", which names `im1:`. check the GUI
+composer (`crates/im-gui/src/model/composer.rs`) in the same change.
+
+## chats with the same name
+
+found by the owner on 2026-11-14 (GUI): a profile can hold two chats with
+the same shown name, and the list shows no difference. a person can write a
+message into the wrong chat. this is a risk for the person, not only a
+comfort problem.
+
+two sources of an equal name: the person gives an existing name to a new
+chat or in a rename; or the name comes from outside, because the owner of a
+group sets its title and can use the name of a chat that the person has
+already, by chance or to deceive.
+
+owner decision 2026-11-14: the shown name of each chat is different from
+the others in one profile. the chat that came into the list of the client
+first keeps the name with no mark. each later chat with an equal name gets
+a mark, for example "Name (2)". the order is the order in which the chats
+came into this profile, not a time that another person states.
+
+owner decision 2026-11-14: a name that the person types and that exists
+already is refused ("a chat with this name exists already"), in a new chat
+and in a rename. the mark is only for a name that comes from outside. the
+button "Create" of the GUI is not active for such a name.
+
+proposals, not decided:
+
+- the rule is in the core (`client/names.rs`), so that `im-gui` and `im`
+  show the same names; the real title of a group stays in its Info.
+- two names are equal after a fold of the case, a trim and a merge of white
+  space, and Unicode normalization. letters of different scripts that look
+  the same (Latin "a", Cyrillic "а") are a later step.
+- a warning at the moment when a chat with an equal name comes into the
+  list.
+- a sign of the kind of a chat in the list. today each row has a circle
+  with the initials of the name, and its color comes from the chat ID (8
+  colors); a direct chat and a group look the same. proposal: a circle for
+  a direct chat and a square with round corners for a group in `im-gui`; a
+  first character in `im`.
+
+this work needs a spec before a plan.
+
+## one list of the codes
+
+the owner asked on 2026-11-14 where the codes are described together. no
+document has them in one place: `ims1:` (server code), `imv1:` (voucher),
+and the three kinds of `im:` (contact, group, link) with the magics
+`IMINV003`, `IMINV004`, and `IMLNK003`. to do: a section "codes" in
+`docs/protocol.md` with one table (the text, who makes it, what it holds,
+how long it lives, where it is used), and a link to it from `README.md`.
+each new code gets a row in the same change.
+
+## gateways stage B follow-ups
+
+- a `gateway` event goes only after a redeem. an enrollment secret that
+  `set_enrollment` replaces on one device does not reach the others. to do:
+  send the same event there.
+- a chat that a linked device joins has `paid` off, so the device sends its
+  enrollment (when it holds one) for the join box of a log that a token
+  paid. the server accepts it. to do: put `paid` in the offer.
+- a device with an old build ignores the `gateway` event. it also drops the
+  offer of a chat on a second gateway, because the parse of the offer
+  fails, and the primary sends an offer only once, so after the upgrade the
+  chat never comes. to do: a re-offer, and show the reason in the transfer
+  list of the primary. second case: a new device that is not the primary
+  sends `root` for its own chat on a second gateway to an old primary; the
+  old primary drops it, and the adopt stays at `RootSent`.
+- a way to export the two lists of a split as a proof that a person can
+  show to others.
+- a rule against key changes before the end of a period: a gateway that
+  makes a new list for each person in turn is not found today.
+- helper logs (join and link) cost a chat token and get no refund until
+  stage C.
+- a lost reply of `Redeem` keeps the voucher (the pending secret), but the
+  first batch of tokens of that reply is lost: the probe `Issue` gives a
+  new batch, and the server counts both in the budget. a start by another
+  way (`initialize` with a server code, `initialize_from_link`) over a half
+  voucher state drops the pending secret, and the voucher is lost with it.
+  a `take_grant` that sets a registration does not clear a `pending` secret
+  of the same gateway; the stale secret is never sent, because a registered
+  gateway refuses a second redeem, but if the server used that try, its
+  voucher is lost. at the first start of `im`, `Lost` shows as "Unlock or
+  setup failed" or "Setup failed; unlock to retry", so the person is not
+  told to try the same code again, and may choose a link or a server code,
+  which drops `pending`. to do: show the `Lost` text on the first-start
+  form; say in the README that the sentence about a server that did not
+  answer holds for a profile (`Command::Redeem`) only; make the text of
+  `Lost` say that the code is kept.
+- a narrow race can drop `pending` while the server still commits: a reply
+  is lost by a timeout while the first `Redeem` still waits in the server,
+  the probe gets `Unauthorized`, and the retry of `Redeem` gets
+  `Unauthorized` (a damaged right) or `Quota`, so `pending` is cleared;
+  then the first `Redeem` commits a registration that nobody holds. it
+  needs a server slower than the client deadline. to do: keep `pending`
+  after such a refusal when the try began with a probe `Unauthorized` that
+  followed a lost reply.
+- a resumed first start (`initialize_with_voucher`) compares only the pin
+  and keeps the endpoint of the stored state, so a code with the same pin
+  and a new endpoint (a moved server) goes to the old endpoint and gives
+  `Lost` each time. to do: take the endpoint of the code when the pins
+  match; the pin is the trust anchor.
+- `initialize` and `initialize_from_link` overwrite a finished profile,
+  because `has_foreign_records` is false whenever a state exists. this goes
+  against `docs/storage.md`. the callers run setup only after
+  `Client::connection` gives none. to do: the `unfinished` guard that
+  `initialize_with_voucher` has.
+- `post_join` fails on `self.mailboxes.get(...)` before the request, so the
+  post was surely not sent, but `join` keeps the log and loses the place.
+  to do: map that error to a form that `join` treats as a refusal.
+- a pending log for a new chat: `create_log` spends the token before the
+  chat is saved. a failed request after it is taken back (`drop_new_log`),
+  but a crash or a lost connection between `settle` and the save still
+  loses the place. to do: save the log, the manage token, and `paid` as a
+  pending log in the transaction that removes the token, and delete it at
+  the next sync. the reply logs of a link (`devices.rs`) pay by a token and
+  keep no `paid` flag; look at them with this item.
+- unlinkability by connection (threat model a4): `pay` sends `issue` and
+  then `create_log` on one TLS connection, so an operator links a refill to
+  the next new log. to do: a separate connection for `issue`, `redeem`, and
+  `exchange`, and a refill that does not run just before a spend.
+- each pasted code with a new pin adds a gateway to the profile for good,
+  also with no access (`gateway_of`). junk codes grow `gateways` with no
+  limit. to do: add the gateway only after a request succeeds, or keep at
+  most N gateways that have no secret.
+- the halt of a voucher path is not kept: the check runs on a copy, so for
+  an enrolled profile that redeems the person sees `Invalid` and no proof
+  is kept. to do: copy `halted` into the real entry when it exists.
+- two devices that redeem different vouchers on one gateway at the same
+  time keep two registrations of one person (`take_grant` never replaces a
+  held registration). nothing breaks, but it goes against one registration
+  for each profile on each gateway.
+- `Redeemed::apply` replaces the stock `chat` of the gateway. to do: extend
+  it, after a check that this is right for an enrolled profile.
+- a client clock that is ahead of the server sends `token_keys` in each
+  pass for each gateway (`refresh_due`): one request for each pass and each
+  gateway.
+- a test of `stored_list` after a certificate change (the change of the
+  certificate also changes the pin, so the path is rare).
+- `Client::create_self` after a voucher start drops its error with no log
+  line; a later link makes the group. `im-core` has no log facility, so the
+  same holds for the error of a refund and of `drop_new_log`.
+- after a timeout of `CreateJoinBox` the clean-up sends `DeleteLog` with
+  its own deadline, so the person can wait two deadlines before the error
+  shows. a join whose post got no reply keeps its reply log (the place is
+  lost) so that the welcome of the creator is not refused.
+- `halts()` reads each `NoAccess` as a halt. the callers skip gateways with
+  no registration, so no case is wrong today.
+- tests of the voucher redeem (stage B, task 11): the `Unauthorized` branch
+  of the probe before a held `pending` (a crash or a lost request between
+  the save of `pending` and the server; no fault drops `Redeem` before the
+  server today): one `issue`, one `redeem`, `registered`, the stored
+  registration is the injected secret, `pending` is null. the refused save
+  after a good reply (`finish` gets `ProfileFull`): `pending` stays,
+  `redeem` ran once, and a retry after space is freed gives `registered`
+  with no second `redeem`. the test
+  `a_lost_join_post_reply_keeps_the_reply_log`: a second assert that alice
+  took the request, so that `problem == None` does not pass when alice
+  never read it.
+- tests: the root path on a device B and `find_or_add` from an offer; a
+  `Refunded` reply with a key that is not current; `log_is_read` checks
+  `!Ok` and not the reason; a halt inside `refill` with an enrollment that
+  pays (`pay`); the new-device paths that skip a reply with a bad first
+  grant (`await_link_welcome`) and the reject of a link without a secret
+  (`confirm_link`).
+- the key-check block is copied in `refill` and `delete_log`: one function.
+- `flush_self` blocks between the local delete and the return (from before
+  stage B).
+- if the server deletes a log for `DeleteLog` and the reply is lost, the
+  place is lost for good: the chat is deleted already and a retry gets
+  `unauthorized`.
+- a device with a registration and no enrollment cannot make a join box for
+  a log that an enrollment paid: the server refuses a free box for a log
+  that no token paid, and `box_payment` gives none. it cannot happen while
+  the link grant carries the enrollment; it becomes real when the
+  enrollments go (stage E).
+- a `DeleteLog` for a direct chat still in `Stage::Creating`, or for a
+  group of one, ends the join of a person who holds the code already or
+  whose request waits in the join box, with no word to that person.
+- the screen of a halted gateway, with the resume action
+  (`Command::ResumeGateway`): stage E.
+- a test that injects a keys record of a peer, to show in one test that a
+  list with a bad signature in a chat changes nothing (the unit test
+  `a_told_list_with_a_bad_signature_is_ignored` covers the check).
 
 ## links and references
 

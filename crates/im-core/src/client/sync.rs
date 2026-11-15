@@ -1,4 +1,5 @@
 use super::state::*;
+use super::{gateway::GatewayId, gateways::is_down};
 use super::{Client, Delivery, Problem};
 use crate::{
     chat_crypto::{self, KeyChange},
@@ -6,7 +7,10 @@ use crate::{
     mailbox::ServiceError,
 };
 use anyhow::{anyhow, Result};
-use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH, MAX_TEXT};
+use im_wire::{
+    Blob, Code, Fixed, Operation, Reply, SignedKeyList, MAX_FETCH,
+    MAX_TEXT,
+};
 use openmls::prelude::*;
 use openmls_rust_crypto::RustCrypto;
 use tls_codec::Deserialize as TlsDeserialize;
@@ -26,21 +30,26 @@ pub(super) fn valid_package(bytes: &[u8]) -> Result<KeyPackage> {
 
 impl Client {
     /// Sends the waiting records in order. A network failure stops the
-    /// flush and leaves the rest for the next call.
+    /// flush on that gateway and leaves its records for the next call;
+    /// the first such error is the result.
     pub(super) fn flush(&mut self) -> Result<()> {
         // Group chats that wait for new tokens in this flush.
         let mut blocked: Vec<String> = Vec::new();
+        let mut down: Vec<GatewayId> = Vec::new();
+        let mut first: Option<anyhow::Error> = None;
         loop {
             let state = self.state()?;
             // A chat with a changed peer key sends nothing.
             let position = state.outbox.iter().position(|item| {
                 !blocked.contains(&item.chat)
                     && state.chat_index(&item.chat).is_ok_and(|index| {
-                        state.chats[index].candidate.is_none()
+                        let chat = &state.chats[index];
+                        chat.candidate.is_none()
+                            && !down.contains(&chat.gateway)
                     })
             });
             let Some(position) = position else {
-                return Ok(());
+                return first.map_or(Ok(()), Err);
             };
             let mut next = state.outbox[position].clone();
             let index = state.chat_index(&next.chat)?;
@@ -68,8 +77,17 @@ impl Client {
                     state.chats[index].log.clone().ok_or_else(invalid)?
                 }
             };
+            let gateway = state.chats[index].gateway;
             if let Purpose::Erase { seq, token } = &next.purpose {
-                self.erase(position, &log.log, *seq, token)?;
+                let erased =
+                    self.erase(&state, position, &log.log, *seq, token);
+                match erased {
+                    Err(error) if is_down(&error) => {
+                        down.push(gateway);
+                        first.get_or_insert(error);
+                    }
+                    erased => erased?,
+                }
                 continue;
             }
             if !next.attempted {
@@ -79,12 +97,15 @@ impl Client {
                     state.save(conn)
                 })?;
             }
-            let result = self.mailbox.request(Operation::Append {
-                log: log.log,
-                write: log.write,
-                record: next.payload.clone(),
-                record_hash: next.record_hash.clone(),
-            });
+            let result =
+                self.mailboxes.get(&state, gateway).and_then(|mailbox| {
+                    mailbox.request(Operation::Append {
+                        log: log.log,
+                        write: log.write,
+                        record: next.payload.clone(),
+                        record_hash: next.record_hash.clone(),
+                    })
+                });
             let seq = match result {
                 Ok(Reply::Appended { seq }) => Some(seq),
                 Ok(_) => {
@@ -94,7 +115,10 @@ impl Client {
                     let Some(problem) = Problem::from_error(&error)
                         .filter(|_| error.is::<ServiceError>())
                     else {
-                        return Err(error);
+                        // A network error: the other gateways go on.
+                        down.push(gateway);
+                        first.get_or_insert(error);
+                        continue;
                     };
                     // In a group, new tokens can come in an access record
                     // after a rotation, so a refusal waits for them.
@@ -124,6 +148,11 @@ impl Client {
                     })?;
                     if waits {
                         blocked.push(next.chat.clone());
+                        continue;
+                    }
+                    if is_down(&error) {
+                        down.push(gateway);
+                        first.get_or_insert(error);
                         continue;
                     }
                     if !permanent {
@@ -222,11 +251,80 @@ impl Client {
         })
     }
 
+    /// Queues the held key list for a ready chat that did not get this
+    /// counter yet. The counter and the record change in the same
+    /// transaction.
+    fn queue_keys(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        if wants_keys(&state, state.chat_index(id)?).is_none() {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let Some(list) = wants_keys(&state, index) else {
+                return Ok(());
+            };
+            let counter = list.counter;
+            let keys = App::Keys { version: 1, list };
+            let payload = match seal(conn, &state.chats[index], &keys) {
+                Ok(payload) => payload,
+                Err(error) if error.is::<rusqlite::Error>() => {
+                    return Err(error);
+                }
+                Err(_) => return Ok(()),
+            };
+            state.outbox.push(Outgoing {
+                chat: id.to_owned(),
+                payload,
+                purpose: Purpose::Keys,
+                log: None,
+                record_hash: None,
+                attempted: false,
+            });
+            state.chats[index].keys_sent = counter;
+            state.save(conn)
+        })
+    }
+
+    /// Reads the key list of each gateway for which a peer told a
+    /// newer one, once in a pass. A gateway that the list halts is no
+    /// error of the pass: the halt is the result.
+    fn refresh_told(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let mut first = None;
+        for entry in &state.gateways {
+            if entry.told.is_none()
+                || entry.halted.is_some()
+                || entry.registration.is_none()
+            {
+                continue;
+            }
+            if let Err(error) = self.refresh_keys(entry.id) {
+                if !super::tokens::halts(&error) {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
     /// Sends waiting records and reads each chat log. The first network
-    /// error is the result; the other chats still get their turn.
+    /// error is the result; the other chats still get their turn. A
+    /// gateway that is down gets no more requests in this pass.
     pub fn sync(&mut self) -> Result<()> {
+        self.mailboxes.start_pass();
+        let result = self.pass();
+        self.status = self.mailboxes.end_pass();
+        result
+    }
+
+    fn pass(&mut self) -> Result<()> {
         // A self group that fails stops no chat.
-        let mut first = self.sync_self().err();
+        let mut first = self.refresh_due().err();
+        if let Err(error) = self.sync_self() {
+            first.get_or_insert(error);
+        }
         if let Err(error) = self.flush() {
             first.get_or_insert(error);
         }
@@ -262,9 +360,16 @@ impl Client {
             if let Err(error) = self.queue_caps(&id) {
                 first.get_or_insert(error);
             }
+            if let Err(error) = self.queue_keys(&id) {
+                first.get_or_insert(error);
+            }
             if let Err(error) = self.depart(&id) {
                 first.get_or_insert(error);
             }
+        }
+        // A peer told a newer list: the gateway shows its own now.
+        if let Err(error) = self.refresh_told() {
+            first.get_or_insert(error);
         }
         // The welcomes of the adds in this sync.
         if let Err(error) = self.flush_self() {
@@ -297,16 +402,21 @@ impl Client {
         let manage = chat.manage.clone().ok_or_else(invalid)?;
         // The creator enforces the expiry, because a changed joiner can
         // skip its own check.
+        let gateway = chat.gateway;
         if expires_at <= now()? {
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
-                log: log.log.clone(),
-                manage,
-                join_box,
-            });
+            if let Ok(mailbox) = self.mailboxes.get(&state, gateway) {
+                let _ = mailbox.request(Operation::CloseJoinBox {
+                    log: log.log.clone(),
+                    manage,
+                    join_box,
+                });
+            }
             return self.close(index, None);
         }
-        let Reply::Joins { requests } =
-            self.mailbox.request(Operation::FetchJoins {
+        let Reply::Joins { requests } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::FetchJoins {
                 log: log.log.clone(),
                 manage,
                 join_box,
@@ -372,7 +482,8 @@ impl Client {
         let index = state.chat_index(id)?;
         let chat = state.chats[index].clone();
         let log = chat.log.clone().ok_or_else(invalid)?;
-        let appended = self.mailbox.request(Operation::Append {
+        let mailbox = self.mailboxes.get(&state, chat.gateway)?;
+        let appended = mailbox.request(Operation::Append {
             log: log.log.clone(),
             write: log.write.clone(),
             record: add.commit.clone(),
@@ -385,7 +496,7 @@ impl Client {
             Ok(_) => return Err(anyhow!("unexpected service response")),
             Err(error) => return Err(error),
         };
-        let welcome = self.mailbox.request(Operation::Append {
+        let welcome = mailbox.request(Operation::Append {
             log: add.reply.log.clone(),
             write: add.reply.write.clone(),
             record: add.welcome.clone(),
@@ -404,7 +515,7 @@ impl Client {
         {
             // A closed box stops later requests. A failure here only
             // leaves requests that no client will add.
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
+            let _ = mailbox.request(Operation::CloseJoinBox {
                 log: log.log.clone(),
                 manage: manage.clone(),
                 join_box: join_box.clone(),
@@ -445,8 +556,12 @@ impl Client {
         reply: &LogRef,
         expires_at: u64,
     ) -> Result<()> {
-        let Reply::Records { records, .. } =
-            self.mailbox.request(Operation::Fetch {
+        let state = self.state()?;
+        let gateway = state.chats[state.chat_index(id)?].gateway;
+        let Reply::Records { records, .. } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::Fetch {
                 log: reply.log.clone(),
                 read: reply.read.clone(),
                 after: 0,
@@ -523,8 +638,10 @@ impl Client {
             let chat = &state.chats[index];
             let log = chat.log.clone().ok_or_else(invalid)?;
             let cursor = chat.cursor;
-            let Reply::Records { records, oldest } =
-                self.mailbox.request(Operation::Fetch {
+            let Reply::Records { records, oldest } = self
+                .mailboxes
+                .get(&state, chat.gateway)?
+                .request(Operation::Fetch {
                     log: log.log,
                     read: log.read,
                     after: cursor,
@@ -569,6 +686,19 @@ impl Client {
 }
 
 use super::join::WELCOME_WAIT;
+
+// The list that a chat should get now: the gateway of the chat is
+// registered, and its list has a counter that the chat did not get.
+fn wants_keys(state: &State, index: usize) -> Option<SignedKeyList> {
+    let chat = &state.chats[index];
+    let gateway = state.gateway(chat.gateway).ok()?;
+    let list = gateway.list.as_ref()?;
+    (may_send(chat)
+        && gateway.registration.is_some()
+        && list.counter > chat.keys_sent
+        && state.outbox.len() < MAX_OUTBOX)
+        .then(|| list.clone())
+}
 
 // Whether a writer can send to a chat now.
 fn may_send(chat: &Chat) -> bool {
@@ -805,8 +935,19 @@ fn receive(
                 chat.note_caps(&sender, caps_support(version, &caps));
             }
         }
+        Ok(App::Keys { version: 1, list }) if !mine => {
+            let (chat_id, gateway) = (chat.id.clone(), chat.gateway);
+            if let Some(entry) =
+                state.gateways.iter_mut().find(|g| g.id == gateway)
+            {
+                super::keycheck::tell(entry, &chat_id, list);
+            }
+        }
         Ok(
-            App::Access { .. } | App::Left { .. } | App::Receipt { .. },
+            App::Access { .. }
+            | App::Left { .. }
+            | App::Receipt { .. }
+            | App::Keys { .. },
         )
         | Err(_) => {}
     }

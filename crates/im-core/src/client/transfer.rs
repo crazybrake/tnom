@@ -2,16 +2,18 @@
 //! devices talk by self group events: offer, leaf, link, key package,
 //! and welcome. The adds come one by one with pauses.
 
+use super::gateway::{Gateway, GatewayId};
 use super::state::*;
 use super::sync::valid_package;
-use super::Client;
+use super::{Client, ConnectionInfo};
 use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
         device::{sign_link, verify_link, DeviceChange, DeviceLink},
         extension::member_extensions,
-        forget_signer, load_signer, new_identity, GroupKind, LogRef,
-        MemberId,
+        forget_signer,
+        link_code::GatewayGrant,
+        load_signer, new_identity, GroupKind, LogRef, MemberId,
     },
     mailbox::ServiceError,
 };
@@ -64,6 +66,9 @@ pub(super) enum SelfApp {
     Rooted { version: u16, to: MemberId, gid: Blob },
     /// An own device left the chat as a person.
     Left { version: u16, gid: Blob },
+    /// An own device redeemed a voucher or added a gateway: the other
+    /// devices add it and take the secrets that they do not hold.
+    Gateway { version: u16, grant: GatewayGrant },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -128,6 +133,10 @@ pub(super) struct ChatOffer {
     pub creator: Option<MemberId>,
     pub label: Option<String>,
     pub own_name: Option<String>,
+    /// The gateway of the chat log. None is the first gateway, and an
+    /// old device reads such an offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<ConnectionInfo>,
 }
 
 /// Why a new device does not join a chat yet.
@@ -159,7 +168,8 @@ impl SelfApp {
             | Self::Root { version, .. }
             | Self::Adopt { version, .. }
             | Self::Rooted { version, .. }
-            | Self::Left { version, .. } => *version,
+            | Self::Left { version, .. }
+            | Self::Gateway { version, .. } => *version,
         }
     }
 }
@@ -191,12 +201,13 @@ fn accepts(
         SelfApp::Adopt { to, .. } | SelfApp::Rooted { to, .. } => {
             from == primary && to == own && own != primary
         }
-        SelfApp::Left { .. } => from != own,
+        SelfApp::Left { .. } | SelfApp::Gateway { .. } => from != own,
     }
 }
 
-/// The chats that a new device can join: ready direct chats and
-/// groups. A departing chat is hidden and goes to no device.
+/// A chat that a new device can join: a ready direct chat or group,
+/// on any gateway (the offer names a gateway that is not the first).
+/// A departing chat is hidden and goes to no device.
 pub(super) fn transferable(chat: &Chat) -> bool {
     if chat.departing {
         return false;
@@ -365,7 +376,95 @@ pub(super) fn receive(
         }
         SelfApp::Rooted { gid, .. } => confirmed(state, gid.data()),
         SelfApp::Left { gid, .. } => left(conn, state, gid.data()),
+        SelfApp::Gateway { grant, .. } => {
+            take_grant(state, &grant).map(|_| ())
+        }
     })
+}
+
+/// The longest endpoint that a grant or an offer can name.
+const MAX_ENDPOINT: usize = 1024;
+/// The longest shown name of a gateway.
+const MAX_GATEWAY_NAME: usize = 100;
+
+/// The gateway with this pin; a new one when this device has none.
+/// An endpoint that cannot be right gives an error.
+fn endpoint_ok(endpoint: &str) -> bool {
+    !endpoint.is_empty() && endpoint.len() <= MAX_ENDPOINT
+}
+
+/// Whether `take_grant` can take this grant.
+pub(super) fn grant_ok(grant: &GatewayGrant) -> bool {
+    endpoint_ok(&grant.endpoint)
+}
+
+fn find_or_add(
+    state: &mut State,
+    connection: &ConnectionInfo,
+) -> Result<GatewayId> {
+    if !endpoint_ok(&connection.endpoint) {
+        return Err(invalid());
+    }
+    Ok(state.add_gateway(connection.clone()))
+}
+
+/// Takes a grant of an own device: the gateway, and each secret that
+/// this device does not hold. A held registration or enrollment never
+/// changes.
+pub(super) fn take_grant(
+    state: &mut State,
+    grant: &GatewayGrant,
+) -> Result<GatewayId> {
+    let known = state.gateway_by_pin(&grant.pin).is_some();
+    let id = find_or_add(
+        state,
+        &ConnectionInfo {
+            endpoint: grant.endpoint.clone(),
+            pin: grant.pin.clone(),
+        },
+    )?;
+    let gateway = state.gateway_mut(id)?;
+    let name = grant.name.trim();
+    if !known
+        && !name.is_empty()
+        && name.len() <= MAX_GATEWAY_NAME
+        && !name.chars().any(char::is_control)
+    {
+        gateway.name = name.to_owned();
+    }
+    if gateway.registration.is_none() {
+        gateway.registration = grant.registration.clone();
+    }
+    if gateway.enrollment.is_none() {
+        gateway.enrollment = grant.enrollment.clone();
+    }
+    Ok(id)
+}
+
+/// What the other devices need to use a gateway of this profile.
+pub(super) fn grant_of(gateway: &Gateway) -> GatewayGrant {
+    GatewayGrant {
+        endpoint: gateway.connection.endpoint.clone(),
+        pin: gateway.connection.pin.clone(),
+        name: gateway.name.clone(),
+        registration: gateway.registration.clone(),
+        enrollment: gateway.enrollment.clone(),
+    }
+}
+
+/// Queues the `gateway` event for the other own devices after this
+/// device redeemed a voucher on a gateway.
+pub(super) fn queue_gateway(
+    state: &mut State,
+    gateway: GatewayId,
+) -> Result<()> {
+    let grant = grant_of(state.gateway(gateway)?);
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    if own.devices.as_ref().is_none_or(|list| list.leaves().len() < 2) {
+        return Ok(());
+    }
+    own.outbox.push(SelfApp::Gateway { version: EVENT_VERSION, grant });
+    Ok(())
 }
 
 /// The primary takes the root of a chat that a device made. It joins
@@ -650,10 +749,17 @@ fn welcomed(
         arrival.offer.log.write = access.write;
         arrival.offer.manage = access.manage;
     }
+    // An offer without a gateway is a chat on the first one.
+    let gateway = match &arrival.offer.gateway {
+        Some(connection) => find_or_add(state, connection)?,
+        None => state.first_gateway()?.id,
+    };
     let mut chat = match arrival.offer.kind {
-        GroupKind::Direct => join_direct(conn, arrival, gid, payload)?,
+        GroupKind::Direct => {
+            join_direct(conn, arrival, gid, payload, gateway)?
+        }
         GroupKind::Group => {
-            join_group_chat(conn, state, arrival, gid, payload)?
+            join_group_chat(conn, state, arrival, gid, payload, gateway)?
         }
     };
     if maker.is_some() {
@@ -691,6 +797,7 @@ fn join_direct(
     arrival: Arrival,
     gid: &[u8],
     payload: &[u8],
+    gateway: GatewayId,
 ) -> Result<Chat> {
     let offer = arrival.offer;
     let peer = offer.peer.clone().ok_or_else(invalid)?;
@@ -712,7 +819,7 @@ fn join_direct(
         chat_crypto::forget(conn, &joined)?;
         return Err(invalid());
     }
-    let mut chat = Chat::new(offer.root, Stage::Ready)?;
+    let mut chat = Chat::new(offer.root, Stage::Ready, gateway)?;
     chat.group = Some(joined);
     chat.maker = arrival.maker;
     chat.leaf = Some(arrival.leaf);
@@ -735,6 +842,7 @@ fn join_group_chat(
     arrival: Arrival,
     gid: &[u8],
     payload: &[u8],
+    gateway: GatewayId,
 ) -> Result<Chat> {
     let offer = arrival.offer;
     let active: Vec<Vec<u8>> = state
@@ -744,7 +852,7 @@ fn join_group_chat(
         .filter_map(|chat| chat.group.clone())
         .collect();
     let expected: Token = Fixed(gid.try_into()?);
-    let mut chat = Chat::new(offer.root.clone(), Stage::Ready)?;
+    let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
     chat.maker = arrival.maker.clone();
     chat.leaf = Some(arrival.leaf.clone());
     let joined = super::group::join_from_welcome(
@@ -857,8 +965,13 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
 }
 
 /// What a new device needs to use one chat.
-pub(super) fn chat_offer(chat: &Chat) -> Result<ChatOffer> {
+pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
+    let gateway = if state.first_gateway()?.id == chat.gateway {
+        None
+    } else {
+        Some(state.gateway(chat.gateway)?.connection.clone())
+    };
     Ok(ChatOffer {
         gid: Blob::new(gid)?,
         kind: chat.kind,
@@ -870,15 +983,16 @@ pub(super) fn chat_offer(chat: &Chat) -> Result<ChatOffer> {
         label: chat.label.clone(),
         own_name: super::names::own_name(chat, &chat.own)
             .map(str::to_owned),
+        gateway,
     })
 }
 
 /// The offer of one chat for a new device.
-fn offer_of(chat: &Chat, to: &MemberId) -> Result<SelfApp> {
+fn offer_of(state: &State, chat: &Chat, to: &MemberId) -> Result<SelfApp> {
     Ok(SelfApp::Offer {
         version: EVENT_VERSION,
         to: to.clone(),
-        chat: Box::new(chat_offer(chat)?),
+        chat: Box::new(chat_offer(state, chat)?),
     })
 }
 
@@ -1014,7 +1128,7 @@ fn advance(
                     transfer.step = Step::Linked;
                 } else {
                     transfer.step = Step::Offered;
-                    outbox.push(offer_of(chat, &transfer.device)?);
+                    outbox.push(offer_of(state, chat, &transfer.device)?);
                 }
             }
             Step::Waiting(WaitReason::OldPeer) => {
@@ -1113,7 +1227,8 @@ impl Client {
     /// stops the flush and leaves the rest for the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
         loop {
-            let Some(own) = self.state()?.own else { return Ok(()) };
+            let state = self.state()?;
+            let Some(own) = state.own.clone() else { return Ok(()) };
             let (Some(gid), Some(log), Some(next)) =
                 (own.gid, own.log, own.outbox.first().cloned())
             else {
@@ -1143,12 +1258,15 @@ impl Client {
                 }
                 Sealed::Ready(bytes) => Blob::new(bytes)?,
             };
-            let appended = self.mailbox.request(Operation::Append {
-                log: log.log,
-                write: log.write,
-                record,
-                record_hash: None,
-            });
+            let gateway = state.first_gateway()?.id;
+            let appended = self.mailboxes.get(&state, gateway)?.request(
+                Operation::Append {
+                    log: log.log,
+                    write: log.write,
+                    record,
+                    record_hash: None,
+                },
+            );
             match appended {
                 Ok(Reply::Appended { .. }) => self.drop_self_event()?,
                 Ok(_) => {
@@ -1202,7 +1320,7 @@ impl Client {
                 }
                 for chat in state.chats.iter().filter(|c| transferable(c))
                 {
-                    forged.push(offer_of(chat, &device)?);
+                    forged.push(offer_of(&state, chat, &device)?);
                     let mut payload = WELCOME_MAGIC.to_vec();
                     payload.extend_from_slice(&[0; 40]);
                     forged.push(SelfApp::Welcome {
@@ -1229,7 +1347,7 @@ impl Client {
             let mut state = State::load(conn)?;
             let mut forged = Vec::new();
             for chat in state.chats.iter().filter(|c| transferable(c)) {
-                forged.push(super::adopt::root_event(conn, chat)?);
+                forged.push(super::adopt::root_event(conn, &state, chat)?);
             }
             let own = state.own.as_mut().ok_or_else(invalid)?;
             own.outbox.extend(forged);
@@ -1322,6 +1440,7 @@ mod tests {
                 creator: None,
                 label: None,
                 own_name: None,
+                gateway: None,
             }),
             secret: Secret::new(Zeroizing::new(vec![7; 32])),
         }
@@ -1421,6 +1540,7 @@ mod tests {
             leaf: primary.clone(),
             log: None,
             manage: None,
+            paid: false,
             cursor: 0,
             devices: None,
             offer: None,
@@ -1432,11 +1552,13 @@ mod tests {
             adopts: Vec::new(),
         };
         State {
-            connection: crate::client::ConnectionInfo {
-                endpoint: "127.0.0.1:1".to_owned(),
-                pin: Fixed([0; 32]),
-            },
-            enrollment: None,
+            gateways: vec![crate::client::gateway::Gateway::new(
+                0,
+                crate::client::ConnectionInfo {
+                    endpoint: "127.0.0.1:1".to_owned(),
+                    pin: Fixed([0; 32]),
+                },
+            )],
             chats: Vec::new(),
             outbox: Vec::new(),
             last_chat: None,
@@ -1469,6 +1591,7 @@ mod tests {
                 creator: None,
                 label: None,
                 own_name: None,
+                gateway: None,
             };
             Ok((primary_state(&id(1)), offer, secret))
         })
@@ -1514,7 +1637,7 @@ mod tests {
     fn a_root_of_a_chat_that_the_primary_has_is_skipped() -> Result<()> {
         let (_dir, mut vault) = vault();
         let (mut state, offer, secret) = root_case(&mut vault, false)?;
-        let mut chat = Chat::new(id(9), Stage::Ready)?;
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
         chat.group = Some(offer.gid.data().to_vec());
         state.chats.push(chat);
         vault.transaction(|conn| {

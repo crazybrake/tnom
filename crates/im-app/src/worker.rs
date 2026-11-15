@@ -1,8 +1,9 @@
 use anyhow::{anyhow, Result};
 use im_core::{
     client::{
-        ChatId, Client, ConnectionInfo, DeviceProblem, GroupProblem,
-        InviteOptions, JoinProblem, Problem, Snapshot,
+        ChatId, Client, ConnectionInfo, Connector, DeviceProblem,
+        GatewayId, GroupProblem, InviteOptions, JoinProblem, Problem,
+        RedeemProblem, Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -32,12 +33,21 @@ pub struct LinkInput {
     pub name: String,
 }
 
+/// A voucher code of a gateway. The code holds a right, so it is a
+/// secret.
+#[derive(Clone)]
+pub struct VoucherInput {
+    pub code: Zeroizing<String>,
+}
+
 /// How a new profile gets its service: a server code with the
-/// enrollment secret, or a link code of the first device.
+/// enrollment secret, a link code of the first device, or a voucher
+/// code of a gateway.
 #[derive(Clone)]
 pub enum Start {
     Server(SetupInput),
     Link(LinkInput),
+    Voucher(VoucherInput),
 }
 
 impl From<SetupInput> for Start {
@@ -50,24 +60,24 @@ impl Start {
     /// Makes the client of a new profile.
     fn begin(self, vault: Vault) -> Result<Client> {
         match self {
-            Self::Server(setup) => {
-                let mailbox =
-                    Box::new(LazyMailbox::new(setup.connection.clone()));
-                Client::initialize(
-                    vault,
-                    mailbox,
-                    setup.connection,
-                    setup.enrollment,
-                )
-            }
-            Self::Link(link) => {
-                let connection = Client::link_connection(&link.code)?;
-                let mailbox = Box::new(LazyMailbox::new(connection));
-                Client::initialize_from_link(
-                    vault, mailbox, &link.code, &link.name,
-                )
-                .map(|(client, _)| client)
-            }
+            Self::Server(setup) => Client::initialize(
+                vault,
+                connector(),
+                setup.connection,
+                setup.enrollment,
+            ),
+            Self::Link(link) => Client::initialize_from_link(
+                vault,
+                connector(),
+                &link.code,
+                &link.name,
+            )
+            .map(|(client, _)| client),
+            Self::Voucher(voucher) => Client::initialize_with_voucher(
+                vault,
+                connector(),
+                &voucher.code,
+            ),
         }
     }
 }
@@ -100,6 +110,14 @@ pub enum Command {
     Leave(ChatId),
     VerifyMember(ChatId, MemberId, String),
     Enroll(Token),
+    /// Uses a voucher code on a gateway of this profile.
+    Redeem {
+        code: Zeroizing<String>,
+    },
+    /// Lifts the halt of a gateway after a key split or a bad key.
+    ResumeGateway {
+        id: GatewayId,
+    },
     SetName(ChatId, Option<String>),
     Alias(ChatId, MemberId, Option<String>),
     Title(ChatId, String),
@@ -151,13 +169,21 @@ pub enum UnlockFailure {
     Other,
 }
 
-type Connector = Box<
+type Dial = Box<
     dyn FnMut(&ConnectionInfo, Instant) -> Result<Box<dyn Mailbox>> + Send,
 >;
 
+/// The connector of the client: one `LazyMailbox` for each gateway.
+fn connector() -> Box<dyn Connector> {
+    Box::new(|connection: &ConnectionInfo| {
+        Ok(Box::new(LazyMailbox::new(connection.clone()))
+            as Box<dyn Mailbox>)
+    })
+}
+
 struct LazyMailbox {
     connection: ConnectionInfo,
-    connect: Connector,
+    connect: Dial,
     remote: Option<Box<dyn Mailbox>>,
     deadline: Option<Instant>,
 }
@@ -182,10 +208,7 @@ impl LazyMailbox {
         )
     }
 
-    fn with_connector(
-        connection: ConnectionInfo,
-        connect: Connector,
-    ) -> Self {
+    fn with_connector(connection: ConnectionInfo, connect: Dial) -> Self {
         Self { connection, connect, remote: None, deadline: None }
     }
 
@@ -260,11 +283,10 @@ fn unlock(
     match setup {
         Some(start) => start.begin(vault).map(Unlocked::Client),
         None => {
-            let Some(connection) = Client::connection(&vault)? else {
+            if Client::connection(&vault)?.is_none() {
                 return Ok(Unlocked::NeedsSetup(vault));
-            };
-            Client::open(vault, Box::new(LazyMailbox::new(connection)))
-                .map(Unlocked::Client)
+            }
+            Client::open(vault, connector()).map(Unlocked::Client)
         }
     }
 }
@@ -377,6 +399,17 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_enrollment(token)?;
             Event::Changed("Enrollment secret updated", client.snapshot()?)
         }
+        Command::Redeem { code } => {
+            client.redeem(&code)?;
+            Event::Changed(
+                "Access to the server added",
+                client.snapshot()?,
+            )
+        }
+        Command::ResumeGateway { id } => {
+            client.resume_gateway(id)?;
+            Event::Changed("Server resumed", client.snapshot()?)
+        }
         Command::LinkDevice(password) => {
             let text =
                 Zeroizing::new(client.link_device(password.as_bytes())?);
@@ -426,6 +459,9 @@ fn action_failure_message(error: &anyhow::Error) -> &'static str {
         return text;
     }
     if let Some(problem) = error.downcast_ref::<JoinProblem>() {
+        return problem.description();
+    }
+    if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
         return problem.description();
     }
     if let Some(problem) = error.downcast_ref::<GroupProblem>() {
@@ -609,7 +645,10 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use im_core::{client::Problem, mailbox::ServiceError};
+    use im_core::{
+        client::{single, Problem},
+        mailbox::ServiceError,
+    };
     use im_server::QueueService;
     use im_wire::{Code, Fixed, Outcome, Request};
     use std::sync::{Arc, Mutex};
@@ -643,7 +682,7 @@ mod tests {
         let client = |name: &str| {
             Client::initialize(
                 Vault::create(&root.path().join(name), PASSWORD).unwrap(),
-                Box::new(Direct(service.clone())),
+                single(Box::new(Direct(service.clone()))),
                 ConnectionInfo {
                     endpoint: "127.0.0.1:1".into(),
                     pin: Fixed([9; 32]),

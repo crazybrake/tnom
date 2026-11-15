@@ -3,6 +3,7 @@
 use super::receive;
 use crate::chat_crypto::group_tests::{self as trio, Trio};
 use crate::chat_crypto::tests::{self as direct, Pair};
+use crate::client::gateway::Gateway;
 use crate::client::state::*;
 use crate::client::{names, ConnectionInfo, Delivery};
 use crate::group::{GroupKind, MemberId};
@@ -12,11 +13,17 @@ use im_wire::{Blob, Fixed, Record, Token};
 
 fn state(chat: Chat) -> State {
     State {
-        connection: ConnectionInfo {
-            endpoint: "test".into(),
-            pin: Fixed([0; 32]),
-        },
-        enrollment: Some(Fixed([0; 32])),
+        gateways: vec![{
+            let mut gateway = Gateway::new(
+                0,
+                ConnectionInfo {
+                    endpoint: "test".into(),
+                    pin: Fixed([0; 32]),
+                },
+            );
+            gateway.enrollment = Some(Fixed([0; 32]));
+            gateway
+        }],
         chats: vec![chat],
         outbox: Vec::new(),
         last_chat: None,
@@ -59,7 +66,7 @@ fn hello(id: u8, text: &str) -> App {
 /// The chat of the first person of a direct pair, with its device.
 fn direct_chat(pair: &Pair) -> Chat {
     let mut chat =
-        Chat::new(MemberId(pair.a_key.clone()), Stage::Ready).unwrap();
+        Chat::new(MemberId(pair.a_key.clone()), Stage::Ready, 0).unwrap();
     chat.group = Some(pair.gid.clone());
     chat.peer = Some(MemberId(pair.b_key.clone()));
     chat.creator = Some(MemberId(pair.a_key.clone()));
@@ -69,7 +76,7 @@ fn direct_chat(pair: &Pair) -> Chat {
 /// The chat of the first person of a group, which has a device.
 fn group_chat(t: &mut Trio) -> Result<Chat> {
     let gid = t.gid.clone();
-    let mut chat = Chat::new(t.a.id.clone(), Stage::Ready)?;
+    let mut chat = Chat::new(t.a.id.clone(), Stage::Ready, 0)?;
     chat.kind = GroupKind::Group;
     chat.group_state = Some(
         t.a.vault
@@ -222,7 +229,8 @@ fn a_new_device_of_a_member_gives_a_line_in_a_group() -> Result<()> {
 
 #[test]
 fn device_lines_name_the_person() {
-    let chat = Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap();
+    let chat =
+        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap();
     let line = |root: &MemberId, added| {
         let event = GroupEvent::Device { root: root.clone(), added };
         names::event_line(&chat, &event)
@@ -238,7 +246,7 @@ fn device_lines_name_the_person() {
 #[test]
 fn a_device_line_of_a_direct_chat_uses_the_chat_name() {
     let mut chat =
-        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready).unwrap();
+        Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap();
     let peer = MemberId(Fixed([2; 32]));
     chat.peer = Some(peer.clone());
     let event = GroupEvent::Device { root: peer, added: true };
@@ -333,7 +341,7 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
     data.extend_from_slice(&3u64.to_be_bytes());
     data.extend_from_slice(&[0; 32]);
     data.extend_from_slice(&welcome);
-    let mut chat = Chat::new(d_id.clone(), Stage::Ready)?;
+    let mut chat = Chat::new(d_id.clone(), Stage::Ready, 0)?;
     let expected: Token = Fixed(gid.as_slice().try_into()?);
     let joined = d.transaction(|conn| {
         crate::client::group::join_from_welcome(

@@ -111,8 +111,10 @@ fn joining_a_damaged_invitation_names_the_reason() -> Result<()> {
     Ok(())
 }
 
+/// The pin names the gateway: a code with another endpoint of a known
+/// pin joins on that gateway and adds none.
 #[test]
-fn joining_with_another_endpoint_names_the_reason() -> Result<()> {
+fn a_code_with_a_known_pin_uses_that_gateway() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let vault =
@@ -121,13 +123,15 @@ fn joining_with_another_endpoint_names_the_reason() -> Result<()> {
     connection.endpoint = "localhost:1".into();
     let mut bob = im_core::client::Client::initialize(
         vault,
-        fixture.mailbox(),
+        im_core::client::single(fixture.mailbox()),
         connection,
         fixture.enrollment.clone(),
     )?;
     let code = alice.create_contact()?;
-    let error = bob.join(&code).unwrap_err();
-    assert_eq!(join_problem(error), Some(JoinProblem::OtherService));
+    bob.join(&code)?;
+    let seen = bob.snapshot()?;
+    assert_eq!(seen.gateways.len(), 1);
+    assert_eq!(seen.chats[0].gateway, "localhost");
     Ok(())
 }
 

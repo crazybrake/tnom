@@ -1,0 +1,1153 @@
+//! Chat tokens: the stock, paid logs, refill, and the signed key list.
+
+mod common;
+
+use anyhow::Result;
+use common::devices::{once, only_chat, settle};
+use common::{advance_server_clock, Fault, Fixture};
+use im_core::client::{
+    Client, GatewayProblem, JoinProblem, Problem, RedeemProblem,
+};
+use im_core::vault::Vault;
+use im_server::access::AccessSettings;
+use im_wire::{Operation, Reply};
+use serde_json::Value;
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// A profile `a` that has a registration and no enrollment.
+fn registered(fixture: &Fixture) -> Result<Client> {
+    drop(fixture.client("a")?);
+    fixture.register("a")?;
+    fixture.reopen("a")
+}
+
+fn settings(fixture: &Fixture, settings: AccessSettings) {
+    let mut service = fixture.shared.service.lock().unwrap();
+    service.set_access_settings(settings);
+}
+
+/// The requests of one operation that the service saw, as JSON.
+fn seen(fixture: &Fixture, op: &str) -> Vec<Value> {
+    let marker = format!("\"op\":\"{op}\"");
+    let all = fixture.shared.seen.lock().unwrap();
+    all.iter()
+        .filter(|request| request.contains(&marker))
+        .map(|request| serde_json::from_str(request).unwrap())
+        .collect()
+}
+
+fn stock(client: &Client) -> usize {
+    client.snapshot().unwrap().gateways[0].chat_tokens
+}
+
+/// The key IDs of the stock in a closed profile.
+fn stock_keys(fixture: &Fixture, name: &str) -> Vec<Value> {
+    let state = fixture.read_state(name).unwrap();
+    let chat = state["gateways"][0]["chat"].as_array().unwrap();
+    chat.iter().map(|token| token["key"].clone()).collect()
+}
+
+/// The ID of the current chat key of the service.
+fn server_key(fixture: &Fixture) -> Value {
+    let mut service = fixture.shared.service.lock().unwrap();
+    let response = service.handle(im_wire::Request {
+        version: im_wire::PROTOCOL_VERSION,
+        request_id: 1,
+        operation: Operation::TokenKeys {},
+    });
+    let im_wire::Outcome::Ok(Reply::TokenKeys { list, .. }) =
+        response.outcome
+    else {
+        panic!("no key list");
+    };
+    let key = list
+        .keys
+        .iter()
+        .filter(|key| key.kind == im_wire::TokenKind::Chat)
+        .max_by_key(|key| key.starts_at)
+        .unwrap();
+    serde_json::to_value(key.id).unwrap()
+}
+
+#[test]
+fn a_registered_gateway_pays_a_new_chat_with_a_token() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0]["token"]["key"].is_string());
+    assert!(logs[0].get("enrollment").is_none());
+    let boxes = seen(&fixture, "create_join_box");
+    assert_eq!(boxes.len(), 1);
+    assert!(boxes[0].get("token").is_none());
+    assert!(boxes[0].get("enrollment").is_none());
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn a_lost_create_reply_does_not_spend_twice() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    fixture.fault(Fault::LoseCreateLogReply);
+    client.create_contact().unwrap_err();
+    assert_eq!(stock(&client), 50);
+    assert!(client.snapshot()?.chats.is_empty());
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs[0]["token"], logs[1]["token"]);
+    assert_ne!(logs[1]["token"], logs[2]["token"]);
+    assert_eq!(client.snapshot()?.chats.len(), 1);
+    assert_eq!(stock(&client), 48);
+    Ok(())
+}
+
+#[test]
+fn an_empty_budget_stops_new_chats_with_a_clear_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { chat_budget: 1, ..Default::default() },
+    );
+    let mut client = registered(&fixture)?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::ChatLimit));
+    assert_eq!(error.to_string(), "Chat limit of this server reached");
+    assert!(client.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&client), 0);
+    let issued = seen(&fixture, "issue").len();
+    assert!(issued > 0);
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::ChatLimit));
+    assert_eq!(seen(&fixture, "issue").len(), issued);
+    assert!(seen(&fixture, "create_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_rest_of_a_budget_is_used_with_smaller_batches() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { chat_budget: 31, ..Default::default() },
+    );
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    let sizes: Vec<usize> = seen(&fixture, "issue")
+        .iter()
+        .map(|request| request["blinded"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [50, 25]);
+    // the refill gave 25 tokens, and the chat spent one
+    assert_eq!(stock(&client), 24);
+    Ok(())
+}
+
+#[test]
+fn the_client_uses_the_batch_size_of_the_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { batch_size: 20, ..Default::default() },
+    );
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    let issues = seen(&fixture, "issue");
+    assert_eq!(issues[0]["blinded"].as_array().unwrap().len(), 20);
+    assert_eq!(stock(&client), 19);
+    Ok(())
+}
+
+#[test]
+fn the_stock_refills_under_ten() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        chat.truncate(9);
+    })?;
+    let mut client = fixture.reopen("a")?;
+    assert_eq!(stock(&client), 9);
+    client.create_contact()?;
+    assert_eq!(seen(&fixture, "issue").len(), 2);
+    assert_eq!(stock(&client), 58);
+    Ok(())
+}
+
+#[test]
+fn tokens_of_an_old_key_are_exchanged() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    let before = stock_keys(&fixture, "a");
+    assert_eq!(before.len(), 49);
+    let mut client = fixture.reopen("a")?;
+    advance_server_clock(30 * DAY + 10);
+    Client::advance_clock(30 * DAY + 10);
+    client.sync()?;
+    assert_eq!(stock(&client), 49);
+    assert_eq!(seen(&fixture, "exchange").len(), 1);
+    drop(client);
+    let current = server_key(&fixture);
+    assert_ne!(current, before[0]);
+    assert!(stock_keys(&fixture, "a").iter().all(|key| *key == current));
+    Ok(())
+}
+
+#[test]
+fn tokens_of_a_rotated_key_are_dropped_and_issued_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    fixture.shared.service.lock().unwrap().rotate_token_keys()?;
+    client.create_contact()?;
+    assert_eq!(client.snapshot()?.chats.len(), 2);
+    assert_eq!(seen(&fixture, "issue").len(), 2);
+    // the old token got `expired`: three log requests in all
+    assert_eq!(seen(&fixture, "create_log").len(), 3);
+    assert_eq!(stock(&client), 49);
+    drop(client);
+    let current = server_key(&fixture);
+    assert!(stock_keys(&fixture, "a").iter().all(|key| *key == current));
+    Ok(())
+}
+
+fn refused_with_no_issue(
+    fixture: &Fixture,
+    change: fn(&mut Reply),
+) -> Result<()> {
+    drop(fixture.client("a")?);
+    fixture.register("a")?;
+    let mut client = fixture.reopen_tampered("a", change)?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
+    assert_eq!(
+        client.snapshot()?.gateways[0].halted,
+        Some(GatewayProblem::BadKey)
+    );
+    assert!(seen(fixture, "issue").is_empty());
+    assert!(seen(fixture, "create_log").is_empty());
+    assert_eq!(stock(&client), 0);
+    assert!(client.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_key_that_does_not_hash_to_its_id_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    refused_with_no_issue(&fixture, |reply| {
+        if let Reply::TokenKeys { publics, .. } = reply {
+            publics.swap(0, 1);
+        }
+    })
+}
+
+#[test]
+fn a_list_with_a_bad_signature_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    refused_with_no_issue(&fixture, |reply| {
+        if let Reply::TokenKeys { list, .. } = reply {
+            list.counter += 1;
+        }
+    })
+}
+
+#[test]
+fn a_gateway_with_only_enrollment_still_works() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0]["enrollment"].is_string());
+    assert!(logs[0].get("token").is_none());
+    assert_eq!(seen(&fixture, "create_join_box").len(), 1);
+    assert!(seen(&fixture, "issue").is_empty());
+    assert!(seen(&fixture, "token_keys").is_empty());
+    assert_eq!(stock(&client), 0);
+    Ok(())
+}
+
+#[test]
+fn a_linked_device_invites_to_a_group_that_a_token_paid() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    alice.create_group("Club")?;
+    // the link reply gives the registration: the phone has no other
+    // secret, and the log of the group is paid by a token
+    let code = alice.link_device(common::PASSWORD)?;
+    let vault =
+        Vault::create(&fixture.root.path().join("a2"), common::PASSWORD)?;
+    let (mut phone, _) = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    settle(&mut [&mut alice, &mut phone])?;
+    let chat = only_chat(&phone)?;
+    drop(phone);
+    let state = fixture.read_state("a2")?;
+    assert!(state["gateways"][0]["registration"].is_string());
+    assert!(state["gateways"][0]["enrollment"].is_null());
+    let mut phone = fixture.reopen("a2")?;
+    let code = phone.create_invite(chat, once())?;
+    assert!(!code.is_empty());
+    // a token paid each log, and no enrollment was sent
+    let logs = seen(&fixture, "create_log");
+    assert!(!logs.is_empty());
+    assert!(logs.iter().all(|log| log["token"]["key"].is_string()));
+    assert!(logs.iter().all(|log| log.get("enrollment").is_none()));
+    Ok(())
+}
+
+fn redeem_problem(error: &anyhow::Error) -> Option<RedeemProblem> {
+    error.downcast_ref::<RedeemProblem>().copied()
+}
+
+fn texts(client: &Client, chat: &str) -> Vec<String> {
+    let snapshot = client.snapshot().unwrap();
+    let chat = snapshot.chats.iter().find(|c| c.id == chat).unwrap();
+    let mut texts: Vec<String> =
+        chat.messages.iter().map(|m| m.text.clone()).collect();
+    texts.sort();
+    texts
+}
+
+#[test]
+fn a_voucher_makes_a_profile_that_can_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let alice_chat = alice.snapshot()?.chats[0].id.clone();
+    alice.send(alice_chat.clone(), "hello")?;
+    bob.send(bob_chat.clone(), "hi")?;
+    common::pump(&mut alice, &mut bob)?;
+    assert_eq!(texts(&bob, &bob_chat), ["hello", "hi"]);
+    assert_eq!(texts(&alice, &alice_chat), ["hello", "hi"]);
+    assert!(alice.snapshot()?.gateways[0].registered);
+    assert!(bob.snapshot()?.gateways[0].registered);
+    let all = fixture.shared.seen.lock().unwrap();
+    assert!(all
+        .iter()
+        .any(|request| request.contains("\"op\":\"redeem\"")));
+    assert!(all.iter().all(|request| !request.contains("enrollment")));
+    Ok(())
+}
+
+#[test]
+fn a_used_voucher_leaves_no_registration() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let code = fixture.voucher();
+    drop(fixture.client_from_voucher("a", &code)?);
+    // a new profile: no registration, not a profile
+    let error = fixture.client_from_voucher("b", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
+    let vault =
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    drop(vault);
+    // a profile with an enrollment: no registration, no stock
+    let mut enrolled = fixture.client("c")?;
+    let error = enrolled.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
+    let state = enrolled.snapshot()?;
+    assert!(!state.gateways[0].registered);
+    assert_eq!(stock(&enrolled), 0);
+    drop(enrolled);
+    let state = fixture.read_state("c")?;
+    assert!(state["gateways"][0]["registration"].is_null());
+    assert_eq!(state["gateways"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_full_day_shows_try_again_tomorrow() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { daily_registrations: 1, ..Default::default() },
+    );
+    drop(fixture.voucher_client("a")?);
+    let code = fixture.voucher();
+    let error = fixture.client_from_voucher("b", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Full));
+    assert_eq!(
+        error.to_string(),
+        "This server takes no new people today; try again tomorrow"
+    );
+    advance_server_clock(DAY + 10);
+    let client = fixture.client_from_voucher("b2", &code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+#[test]
+fn the_self_group_costs_no_chat_token_of_the_batch() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let client = fixture.voucher_client("a")?;
+    assert!(!client.snapshot()?.devices.is_empty());
+    assert_eq!(stock(&client), 50);
+    assert_eq!(seen(&fixture, "create_log").len(), 1);
+    let redeems = seen(&fixture, "redeem");
+    assert_eq!(redeems[0]["blinded"].as_array().unwrap().len(), 51);
+    Ok(())
+}
+
+#[test]
+fn a_second_redeem_on_one_gateway_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.voucher_client("a")?;
+    let second = fixture.voucher();
+    let error = client.redeem(&second).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Registered));
+    assert_eq!(
+        error.to_string(),
+        "You already have access to this server"
+    );
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    assert_eq!(stock(&client), 50);
+    // the second voucher is not spent
+    let other = fixture.client_from_voucher("b", &second)?;
+    assert!(other.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+#[test]
+fn an_enrolled_profile_gets_a_registration_by_a_voucher() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    assert!(!client.snapshot()?.gateways[0].registered);
+    let id = client.redeem(&fixture.voucher())?;
+    assert_eq!(id, 0);
+    assert!(client.snapshot()?.gateways[0].registered);
+    client.create_contact()?;
+    let logs = seen(&fixture, "create_log");
+    assert_eq!(logs.len(), 2);
+    for log in &logs {
+        assert!(log["token"]["key"].is_string());
+        assert!(log.get("enrollment").is_none());
+    }
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_code_is_invalid() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let error = client.redeem("imv1:damaged").unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Invalid));
+    assert!(seen(&fixture, "redeem").is_empty());
+    Ok(())
+}
+
+/// The key list of the service with another invite key, signed by the
+/// service: what a gateway shows to one person and not to another.
+fn other_invite_key(
+    fixture: &Fixture,
+) -> impl Fn(&mut Reply) + Send + Sync + 'static {
+    let shared = fixture.shared.clone();
+    let other =
+        im_token::IssuerKey::generate(&mut rand::rngs::OsRng).public();
+    move |reply| {
+        let Reply::TokenKeys { list, publics, .. } = reply else {
+            return;
+        };
+        let at = list
+            .keys
+            .iter()
+            .position(|key| key.kind == im_wire::TokenKind::Invite)
+            .unwrap();
+        let mut keys = list.keys.clone();
+        keys[at].id = other.id();
+        publics[at] = other.clone();
+        *list = shared.sign_key_list(list.counter, keys);
+    }
+}
+
+/// The code of a new voucher of gateway `b`.
+fn voucher_of(b: &common::Service) -> String {
+    let right = b.shared.service.lock().unwrap().add_voucher().unwrap();
+    im_wire::voucher::VoucherCode {
+        endpoint: b.connection.endpoint.clone(),
+        pin: b.connection.pin.clone(),
+        right,
+    }
+    .encode()
+}
+
+/// Alice and bob with a chat; bob's first gateway shows other keys.
+fn split_pair(
+    fixture: &Fixture,
+    b: &common::Service,
+) -> Result<(Client, Client, String, String)> {
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture
+        .voucher_client_replacing("b", other_invite_key(fixture))?;
+    assert_eq!(bob.redeem(&voucher_of(b))?, 1);
+    let code = alice.create_contact()?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let alice_chat = alice.snapshot()?.chats[0].id.clone();
+    alice.send(alice_chat.clone(), "look")?;
+    common::pump(&mut alice, &mut bob)?;
+    Ok((alice, bob, alice_chat, bob_chat))
+}
+
+#[test]
+fn peers_tell_their_list_in_the_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    drop((alice, bob));
+    for name in ["a", "b"] {
+        let state = fixture.read_state(name)?;
+        let gateway = &state["gateways"][0];
+        let counter = gateway["list"]["counter"].as_u64().unwrap();
+        assert!(counter > 0);
+        assert!(gateway["halted"].is_null());
+        let chats = state["chats"].as_array().unwrap();
+        let sent: Vec<u64> = chats
+            .iter()
+            .filter_map(|chat| chat["keys_sent"].as_u64())
+            .collect();
+        assert_eq!(sent.len(), chats.len());
+        assert!(sent.contains(&counter));
+        assert!(sent.iter().all(|sent| *sent == counter || *sent == 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_key_halts_only_its_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let (mut alice, mut bob, alice_chat, bob_chat) =
+        split_pair(&fixture, &b)?;
+    let view = bob.snapshot()?;
+    assert_eq!(view.gateways[0].halted, Some(GatewayProblem::KeySplit));
+    assert_eq!(view.gateways[0].halted_chat, Some(bob_chat.clone()));
+    assert_eq!(view.gateways[1].halted, None);
+    let error = bob.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
+    // reads and sends go on
+    bob.send(bob_chat.clone(), "still here")?;
+    common::pump(&mut alice, &mut bob)?;
+    assert_eq!(texts(&alice, &alice_chat), ["look", "still here"]);
+    // another gateway works
+    assert!(!bob.create_contact_on(1)?.is_empty());
+    // bob told his list too, so alice finds the split as well
+    assert_eq!(
+        alice.snapshot()?.gateways[0].halted,
+        Some(GatewayProblem::KeySplit)
+    );
+    drop((alice, bob));
+    let state = fixture.read_state("b")?;
+    assert_eq!(
+        state["gateways"][0]["halted"]["lists"].as_array().unwrap().len(),
+        2
+    );
+    assert!(state["gateways"][1]["halted"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a_person_can_resume_a_halted_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let (_alice, mut bob, _, _) = split_pair(&fixture, &b)?;
+    assert!(bob.create_contact().is_err());
+    bob.resume_gateway(0)?;
+    assert_eq!(bob.snapshot()?.gateways[0].halted, None);
+    assert!(!bob.create_contact()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_turnover_makes_a_new_keys_record() -> Result<()> {
+    // An emergency turnover raises the counter with no change of the
+    // clock, so bob's own refresh is not due: only the record of alice
+    // can make him read the list.
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    drop((alice, bob));
+    let before = fixture.read_state("a")?["gateways"][0]["list"]
+        ["counter"]
+        .as_u64()
+        .unwrap();
+    let mut alice = fixture.reopen("a")?;
+    let mut bob = fixture.reopen("b")?;
+    fixture.shared.service.lock().unwrap().rotate_token_keys()?;
+    // her payment fails on the old key, so she reads the new list
+    alice.create_contact()?;
+    alice.sync()?;
+    let asked = seen(&fixture, "token_keys").len();
+    bob.sync()?;
+    assert_eq!(seen(&fixture, "token_keys").len(), asked + 1);
+    drop((alice, bob));
+    let mut counters = Vec::new();
+    for name in ["a", "b"] {
+        let state = fixture.read_state(name)?;
+        let gateway = &state["gateways"][0];
+        let counter = gateway["list"]["counter"].as_u64().unwrap();
+        assert!(counter > before);
+        assert!(gateway["halted"].is_null());
+        assert!(gateway["told"].is_null());
+        if name == "a" {
+            let chats = state["chats"].as_array().unwrap();
+            assert!(chats.iter().any(|chat| chat["keys_sent"] == counter));
+        }
+        counters.push(counter);
+    }
+    assert_eq!(counters[0], counters[1]);
+    Ok(())
+}
+
+/// The log of the only chat of a closed profile, as JSON.
+fn log_of(fixture: &Fixture, name: &str) -> Value {
+    fixture.read_state(name).unwrap()["chats"][0]["log"].clone()
+}
+
+/// Whether the service still takes the read token of `log`.
+fn log_is_read(fixture: &Fixture, log: &Value) -> bool {
+    let mut service = fixture.shared.service.lock().unwrap();
+    let response = service.handle(im_wire::Request {
+        version: im_wire::PROTOCOL_VERSION,
+        request_id: 1,
+        operation: Operation::Fetch {
+            log: serde_json::from_value(log["log"].clone()).unwrap(),
+            read: serde_json::from_value(log["read"].clone()).unwrap(),
+            after: 0,
+            limit: 10,
+        },
+    });
+    matches!(response.outcome, im_wire::Outcome::Ok(_))
+}
+
+fn first_chat(client: &Client) -> String {
+    client.snapshot().unwrap().chats[0].id.clone()
+}
+
+#[test]
+fn deleting_an_unused_contact_gives_the_token_back() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    assert_eq!(stock(&client), 49);
+    drop(client);
+    let log = log_of(&fixture, "a");
+    let mut client = fixture.reopen("a")?;
+    assert!(log_is_read(&fixture, &log));
+    client.leave(first_chat(&client))?;
+    assert!(client.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&client), 50);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    assert!(!log_is_read(&fixture, &log));
+    // the new token pays a new log
+    client.create_contact()?;
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn deleting_a_chat_after_the_peer_left_refunds() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact()?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let chat = first_chat(&alice);
+    // the peer is still here: the log lives on
+    assert_eq!(stock(&alice), 49);
+    bob.leave(bob_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    alice.leave(chat)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), 50);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn deleting_a_chat_while_the_peer_reads_refunds_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, _) = {
+        let mut alice = registered(&fixture)?;
+        let mut bob = fixture.client("b")?;
+        let code = alice.create_contact()?;
+        let bob_chat = bob.join(&code)?;
+        common::pump(&mut alice, &mut bob)?;
+        let chat = first_chat(&alice);
+        (alice, bob, chat, bob_chat)
+    };
+    alice.leave(alice_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    assert_eq!(stock(&alice), 49);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn leaving_a_live_group_keeps_the_log_and_refunds_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Club")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let view = alice.snapshot()?;
+    let members = &view.chats[0].members;
+    let bob_id = members.iter().find(|m| !m.own).unwrap().id.clone();
+    alice.set_role(group.clone(), &bob_id, im_core::group::Role::Owner)?;
+    common::pump(&mut alice, &mut bob)?;
+    let before = stock(&alice);
+    alice.leave(group)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), before);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn deleting_a_group_with_no_other_member_refunds() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let group = alice.create_group("Club")?;
+    let before = stock(&alice);
+    alice.leave(group)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), before + 1);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_chat_paid_by_enrollment_is_deleted_with_no_refund() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    client.create_contact()?;
+    client.leave(first_chat(&client))?;
+    assert!(client.snapshot()?.chats.is_empty());
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_failed_refund_still_deletes_the_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    fixture.fault(Fault::DeleteLogUnavailable);
+    client.leave(first_chat(&client))?;
+    assert!(client.snapshot()?.chats.is_empty());
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    // no token came back
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn a_halted_gateway_gives_no_refund() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let b = fixture.second()?;
+    let (mut alice, mut bob, alice_chat, bob_chat) =
+        split_pair(&fixture, &b)?;
+    assert!(alice.snapshot()?.gateways[0].halted.is_some());
+    bob.leave(bob_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    // the refund would run: the peer left, and alice has a registration
+    let view = alice.snapshot()?;
+    assert_eq!(view.chats[0].problem, Some(Problem::PeerLeft));
+    assert!(view.gateways[0].registered);
+    let before = stock(&alice);
+    alice.leave(alice_chat)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(stock(&alice), before);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_used_direct_code_costs_no_place() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let code = bob.create_contact()?;
+    carol.join(&code)?;
+    // The creator answers one request and closes the box of the code.
+    common::pump(&mut bob, &mut carol)?;
+    let mut alice = registered(&fixture)?;
+    let logs = seen(&fixture, "create_log").len();
+    let error = alice.join(&code).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<JoinProblem>().copied(),
+        Some(JoinProblem::Used)
+    );
+    // The log that a token paid is deleted, and the token is back.
+    assert_eq!(seen(&fixture, "create_log").len(), logs + 1);
+    let deleted = seen(&fixture, "delete_log");
+    assert_eq!(deleted.len(), 1);
+    // The refill gave 50 tokens, and the refund gave the one back.
+    assert_eq!(stock(&alice), 50);
+    assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_unavailable_join_box_costs_no_place() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    fixture.fault(Fault::CreateJoinBoxUnavailable);
+    alice.create_contact().unwrap_err();
+    assert_eq!(stock(&alice), 50);
+    assert_eq!(seen(&fixture, "delete_log").len(), 1);
+    assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+/// The stored chat tokens of a closed profile, as JSON.
+fn stored_stock(fixture: &Fixture, name: &str) -> Vec<Value> {
+    let state = fixture.read_state(name).unwrap();
+    state["gateways"][0]["chat"].as_array().unwrap().clone()
+}
+
+#[test]
+fn an_unavailable_create_keeps_the_token() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    fixture.fault(Fault::CreateLogUnavailable);
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
+    assert_eq!(stock(&client), 50);
+    fixture.fault(Fault::None);
+    client.create_contact()?;
+    // one token paid the one chat
+    assert_eq!(stock(&client), 49);
+    Ok(())
+}
+
+#[test]
+fn an_exchange_with_one_spent_token_keeps_the_rest() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    // put the token that the server spent back in the stock
+    let spent = seen(&fixture, "create_log")[0]["token"].clone();
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        chat.insert(0, spent);
+    })?;
+    assert_eq!(stored_stock(&fixture, "a").len(), 50);
+    let mut client = fixture.reopen("a")?;
+    advance_server_clock(30 * DAY + 10);
+    Client::advance_clock(30 * DAY + 10);
+    client.sync()?;
+    // the whole batch failed, then each token alone: 49 are exchanged
+    assert_eq!(stock(&client), 49);
+    assert!(seen(&fixture, "exchange").len() > 2);
+    drop(client);
+    let current = server_key(&fixture);
+    assert!(stock_keys(&fixture, "a").iter().all(|key| *key == current));
+    Ok(())
+}
+
+#[test]
+fn four_dead_tokens_end_a_new_chat_with_a_clear_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    for _ in 0..4 {
+        client.create_contact()?;
+    }
+    drop(client);
+    let spent: Vec<Value> = seen(&fixture, "create_log")
+        .iter()
+        .map(|request| request["token"].clone())
+        .collect();
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        for token in spent {
+            chat.insert(0, token);
+        }
+    })?;
+    let mut client = fixture.reopen("a")?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Invalid));
+    assert_eq!(client.snapshot()?.chats.len(), 4);
+    assert_eq!(stock(&client), 46);
+    Ok(())
+}
+
+#[test]
+fn a_failed_refill_leaves_a_small_stock_in_use() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = registered(&fixture)?;
+    client.create_contact()?;
+    drop(client);
+    fixture.edit_state("a", |state| {
+        let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
+        chat.truncate(9);
+    })?;
+    let mut client = fixture.reopen("a")?;
+    fixture.fault(Fault::IssueUnavailable);
+    client.create_contact()?;
+    assert_eq!(stock(&client), 8);
+    // with no stock the error of the refill is the error of the chat
+    drop(client);
+    fixture.edit_state("a", |state| {
+        state["gateways"][0]["chat"] = Value::Array(Vec::new());
+    })?;
+    let mut client = fixture.reopen("a")?;
+    let error = client.create_contact().unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
+    Ok(())
+}
+
+#[test]
+fn a_lost_redeem_reply_says_to_try_the_same_code() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = client.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    assert!(error.to_string().contains("same code"));
+    assert!(!error.to_string().contains("was used"));
+    assert!(!client.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+/// Starts a profile from `code` in the vault `name`, which may exist.
+fn start_from(
+    fixture: &Fixture,
+    name: &str,
+    code: &str,
+) -> Result<Client> {
+    let path = fixture.root.path().join(name);
+    let vault = if path.exists() {
+        Vault::open(&path, common::PASSWORD)?
+    } else {
+        Vault::create(&path, common::PASSWORD)?
+    };
+    Client::initialize_with_voucher(vault, fixture.connector(), code)
+}
+
+#[test]
+fn a_lost_redeem_reply_keeps_the_voucher_at_first_start() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = start_from(&fixture, "a", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    let vault =
+        Vault::open(&fixture.root.path().join("a"), common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    drop(vault);
+    fixture.fault(Fault::None);
+    let mut client = start_from(&fixture, "a", &code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert!(stock(&client) > 0);
+    client.create_contact()?;
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    assert_eq!(seen(&fixture, "issue").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_lost_redeem_reply_keeps_the_voucher_of_a_profile() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = client.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    // the crash case: nothing of the client stays in memory
+    drop(client);
+    fixture.fault(Fault::None);
+    let mut client = fixture.reopen("a")?;
+    assert!(!client.snapshot()?.gateways[0].registered);
+    client.redeem(&code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert!(stock(&client) > 0);
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_pending_registration_is_taken_before_a_new_voucher_is_used(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    fixture.fault(Fault::LoseRedeemReply);
+    let first = fixture.voucher();
+    let error = client.redeem(&first).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    fixture.fault(Fault::None);
+    let second = fixture.voucher();
+    client.redeem(&second)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    // the second voucher is not used
+    let other = fixture.client_from_voucher("b", &second)?;
+    assert!(other.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+/// The stored gateway 0 of a closed profile has no sign of a redeem.
+fn assert_no_pending(fixture: &Fixture, name: &str) {
+    let state = fixture.read_state(name).unwrap();
+    let gateway = &state["gateways"][0];
+    assert!(gateway["pending"].is_null());
+    assert!(gateway["registration"].is_null());
+}
+
+#[test]
+fn a_refused_voucher_leaves_no_pending_secret() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let used = fixture.voucher();
+    drop(fixture.client_from_voucher("a", &used)?);
+    let unknown = im_wire::voucher::VoucherCode {
+        endpoint: fixture.connection().endpoint,
+        pin: fixture.connection().pin,
+        right: im_wire::Fixed([9; 32]),
+    }
+    .encode();
+    for (name, code, problem) in [
+        ("b", &used, RedeemProblem::Used),
+        ("c", &unknown, RedeemProblem::Invalid),
+    ] {
+        let error = start_from(&fixture, name, code).err().unwrap();
+        assert_eq!(redeem_problem(&error), Some(problem));
+        assert_no_pending(&fixture, name);
+        let vault = Vault::open(
+            &fixture.root.path().join(name),
+            common::PASSWORD,
+        )?;
+        assert!(Client::connection(&vault)?.is_none());
+    }
+    for (name, code, problem) in [
+        ("d", &used, RedeemProblem::Used),
+        ("e", &unknown, RedeemProblem::Invalid),
+    ] {
+        let mut client = fixture.client(name)?;
+        let error = client.redeem(code).unwrap_err();
+        assert_eq!(redeem_problem(&error), Some(problem));
+        drop(client);
+        assert_no_pending(&fixture, name);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lost_redeem_reply_with_no_budget_left_keeps_the_registration(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { chat_budget: 50, ..Default::default() },
+    );
+    let mut client = fixture.client("a")?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = client.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    fixture.fault(Fault::None);
+    // the first batch used the whole budget: the probe gets `Quota`
+    client.redeem(&code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert_eq!(stock(&client), 0);
+    drop(client);
+    let state = fixture.read_state("a")?;
+    assert!(state["gateways"][0]["pending"].is_null());
+    assert!(state["gateways"][0]["registration"].is_string());
+    Ok(())
+}
+
+#[test]
+fn a_lost_join_post_reply_keeps_the_reply_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    fixture.fault(Fault::LosePostReply);
+    assert!(bob.join(&code).is_err());
+    fixture.fault(Fault::None);
+    // the server may hold the post: its reply log stays
+    assert!(seen(&fixture, "delete_log").is_empty());
+    common::pump(&mut alice, &mut bob)?;
+    let chat = &alice.snapshot()?.chats[0];
+    assert_eq!(chat.problem, None);
+    Ok(())
+}
+
+/// A mailbox that tells how many chats the stored profile has when a
+/// `DeleteLog` arrives.
+struct Probe {
+    inner: Box<dyn im_core::mailbox::Mailbox>,
+    path: std::path::PathBuf,
+    chats: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+}
+
+impl im_core::mailbox::Mailbox for Probe {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        if matches!(operation, Operation::DeleteLog { .. }) {
+            let mut vault =
+                Vault::open_read_only(&self.path, common::PASSWORD)?;
+            let state: Value = vault.transaction(|conn| {
+                Ok(im_core::vault::record_get(conn, "client-state-v2")?
+                    .unwrap())
+            })?;
+            let count = state["chats"].as_array().unwrap().len();
+            self.chats.lock().unwrap().push(count);
+        }
+        self.inner.request(operation)
+    }
+}
+
+#[test]
+fn the_chat_is_deleted_before_the_refund_request() -> Result<()> {
+    let fixture = Fixture::new()?;
+    drop(registered(&fixture)?);
+    let path = fixture.root.path().join("a");
+    let chats = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut inner = fixture.connector();
+    let probe = chats.clone();
+    let connector = move |connection: &im_core::client::ConnectionInfo| {
+        Ok(Box::new(Probe {
+            inner: inner.connect(connection)?,
+            path: path.clone(),
+            chats: probe.clone(),
+        }) as Box<dyn im_core::mailbox::Mailbox>)
+    };
+    let mut client = Client::open(
+        Vault::open(&fixture.root.path().join("a"), common::PASSWORD)?,
+        Box::new(connector),
+    )?;
+    client.create_contact()?;
+    client.leave(first_chat(&client))?;
+    assert_eq!(*chats.lock().unwrap(), [0]);
+    assert_eq!(stock(&client), 50);
+    Ok(())
+}

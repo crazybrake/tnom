@@ -2,10 +2,12 @@
 //! a link code, a sealed request, the SAS on both screens, and a
 //! welcome from the primary.
 
+use super::gateway::Gateway;
 use super::join::WELCOME_WAIT;
 use super::state::*;
 use super::sync::{member, valid_package};
-use super::{create_log, state, transfer, Client, ConnectionInfo};
+use super::tokens;
+use super::{state, transfer, Client, ConnectionInfo, Connector};
 use crate::{
     chat_crypto::{
         self,
@@ -118,10 +120,11 @@ fn link_code(
     state: &State,
     own: &OwnDevices,
     offer: &LinkOffer,
-) -> LinkCode {
-    LinkCode {
-        endpoint: state.connection.endpoint.clone(),
-        pin: state.connection.pin.clone(),
+) -> Result<LinkCode> {
+    let connection = &state.first_gateway()?.connection;
+    Ok(LinkCode {
+        endpoint: connection.endpoint.clone(),
+        pin: connection.pin.clone(),
         join_box: offer.join_box.clone(),
         write: offer.write.clone(),
         secret: Zeroizing::new(offer.secret.0),
@@ -129,7 +132,7 @@ fn link_code(
         primary: own.leaf.clone(),
         reply_log: offer.reply.log.clone(),
         reply_read: offer.reply.read.clone(),
-    }
+    })
 }
 
 /// The device views of a snapshot: the devices, the open link of the
@@ -159,7 +162,7 @@ pub(super) fn views(
         Some(offer) if offer.expires_at > now => Some(LinkView {
             code: match &offer.request {
                 Some(_) => None,
-                None => Some(link_code(state, own, offer).encode()?),
+                None => Some(link_code(state, own, offer)?.encode()?),
             },
             request: offer.request.as_ref().map(|waiting| {
                 (waiting.name.clone(), waiting.sas.clone())
@@ -218,7 +221,7 @@ impl Client {
                 if offer.expires_at > now()? {
                     ensure!(offer.request.is_none(), DeviceProblem::Busy);
                     let state = self.state()?;
-                    let text = link_code(&state, &own, offer).encode()?;
+                    let text = link_code(&state, &own, offer)?.encode()?;
                     return Ok(text.to_string());
                 }
                 self.close_offer()?;
@@ -230,9 +233,14 @@ impl Client {
         let own = state.own.clone().ok_or_else(invalid)?;
         let log = own.log.clone().ok_or_else(invalid)?;
         let manage = own.manage.clone().ok_or_else(invalid)?;
-        let Reply::JoinBox { join_box, write } =
-            self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment()?.clone()),
+        let gateway = state.first_gateway()?.id;
+        let Reply::JoinBox { join_box, write } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::CreateJoinBox {
+                enrollment: tokens::box_payment(
+                    &state, gateway, own.paid,
+                )?,
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -242,8 +250,7 @@ impl Client {
         };
         // The new device has no enrollment: this device makes the
         // reply log, and the code holds its read token.
-        let (reply, reply_manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let (reply, reply_manage, _) = self.create_log(gateway)?;
         let offer = LinkOffer {
             join_box,
             write,
@@ -254,7 +261,7 @@ impl Client {
             reply_manage,
             request: None,
         };
-        let text = link_code(&state, &own, &offer).encode()?;
+        let text = link_code(&state, &own, &offer)?.encode()?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let own = state.own.as_mut().ok_or_else(invalid)?;
@@ -264,12 +271,20 @@ impl Client {
         Ok(text.to_string())
     }
 
+    /// The mailbox of the first gateway: it holds the self group, the
+    /// join box of a link, and the reply logs of a link.
+    fn first_mailbox(&mut self) -> Result<&mut dyn Mailbox> {
+        let state = self.state()?;
+        let id = state.first_gateway()?.id;
+        self.mailboxes.get(&state, id)
+    }
+
     /// Makes the self group and its log, with this device as the one
     /// device and the primary.
-    fn create_self(&mut self) -> Result<()> {
+    pub(super) fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
-        let (log, manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let gateway = state.first_gateway()?.id;
+        let (log, manage, paid) = self.create_log(gateway)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(state.own.is_none(), DeviceProblem::Busy);
@@ -290,6 +305,7 @@ impl Client {
                 leaf,
                 log: Some(log.clone()),
                 manage: Some(manage.clone()),
+                paid,
                 cursor: 0,
                 devices: Some(devices),
                 offer: None,
@@ -313,11 +329,13 @@ impl Client {
         if let (Some(offer), Some(log), Some(manage)) =
             (&own.offer, &own.log, &own.manage)
         {
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
-                log: log.log.clone(),
-                manage: manage.clone(),
-                join_box: offer.join_box.clone(),
-            });
+            if let Ok(mailbox) = self.first_mailbox() {
+                let _ = mailbox.request(Operation::CloseJoinBox {
+                    log: log.log.clone(),
+                    manage: manage.clone(),
+                    join_box: offer.join_box.clone(),
+                });
+            }
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -339,8 +357,8 @@ impl Client {
         ensure!(may_join(&state), DeviceProblem::NotEmpty);
         let code = decode_link(text)?;
         ensure!(
-            code.endpoint == state.connection.endpoint
-                && code.pin == state.connection.pin,
+            code.endpoint == state.first_gateway()?.connection.endpoint
+                && code.pin == state.first_gateway()?.connection.pin,
             DeviceProblem::OtherService
         );
         self.post_link_request(&code, name)
@@ -355,10 +373,9 @@ impl Client {
 
     /// Starts a new profile from a link code of the first device. The
     /// profile has no enrollment secret until the reply brings one.
-    /// The mailbox must be for `link_connection(text)`.
     pub fn initialize_from_link(
         mut vault: Vault,
-        mailbox: Box<dyn Mailbox>,
+        connector: Box<dyn Connector>,
         text: &str,
         name: &str,
     ) -> Result<(Self, String)> {
@@ -368,12 +385,12 @@ impl Client {
             "profile could not open"
         );
         vault.transaction(|conn| {
+            let connection = ConnectionInfo {
+                endpoint: code.endpoint.clone(),
+                pin: code.pin.clone(),
+            };
             State {
-                connection: ConnectionInfo {
-                    endpoint: code.endpoint.clone(),
-                    pin: code.pin.clone(),
-                },
-                enrollment: None,
+                gateways: vec![Gateway::new(0, connection)],
                 chats: Vec::new(),
                 outbox: Vec::new(),
                 last_chat: None,
@@ -381,7 +398,7 @@ impl Client {
             }
             .save(conn)
         })?;
-        let mut client = Self::open(vault, mailbox)?;
+        let mut client = Self::open(vault, connector)?;
         let shown = client.post_link_request(&code, name)?;
         Ok((client, shown))
     }
@@ -416,11 +433,14 @@ impl Client {
                 reply_key: reply_key.clone(),
             },
         )?;
-        let posted = self.mailbox.request(Operation::PostJoin {
-            join_box: code.join_box.clone(),
-            write: code.write.clone(),
-            request: Blob::new(request)?,
-        });
+        let gateway = state.first_gateway()?.id;
+        let posted = self.mailboxes.get(&state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: code.join_box.clone(),
+                write: code.write.clone(),
+                request: Blob::new(request)?,
+            },
+        );
         match posted {
             Ok(Reply::Posted { .. }) => {}
             Ok(_) => return Err(anyhow!("unexpected service response")),
@@ -444,6 +464,7 @@ impl Client {
                 leaf: leaf.clone(),
                 log: None,
                 manage: None,
+                paid: false,
                 cursor: 0,
                 devices: None,
                 offer: None,
@@ -473,7 +494,22 @@ impl Client {
     pub fn confirm_link(&mut self, accept: bool) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let enrollment = state.enrollment.clone();
+            // The first entry is the first gateway. A gateway with no
+            // secret gives a new device nothing, so it stays out.
+            let first = state.first_gateway()?.id;
+            let can_pay = state.access(first).is_ok();
+            let mut held: Vec<&Gateway> = state
+                .gateways
+                .iter()
+                .filter(|gateway| {
+                    gateway.id == first
+                        || gateway.registration.is_some()
+                        || gateway.enrollment.is_some()
+                })
+                .collect();
+            held.sort_by_key(|gateway| gateway.id);
+            let gateways: Vec<_> =
+                held.into_iter().map(transfer::grant_of).collect();
             let own = state.own.as_mut().ok_or_else(no_request)?;
             let offer = own.offer.clone().ok_or_else(no_request)?;
             let waiting = offer.request.clone().ok_or_else(no_request)?;
@@ -481,6 +517,8 @@ impl Client {
                 own.offer = None;
                 return state.save(conn);
             }
+            // A reject needs no secret: only an accept does.
+            ensure!(can_pay, DeviceProblem::NotLinked);
             ensure!(own.pending.is_none(), DeviceProblem::Busy);
             ensure!(offer.expires_at > now()?, DeviceProblem::Expired);
             let gid = own.gid.clone().ok_or_else(invalid)?;
@@ -499,12 +537,7 @@ impl Client {
             )?;
             let reply = seal_link_reply(
                 &offer.secret.0,
-                &LinkReply {
-                    log,
-                    enrollment: enrollment
-                        .ok_or(DeviceProblem::NotLinked)?,
-                    welcome,
-                },
+                &LinkReply { log, gateways, welcome },
                 &waiting.reply_key,
                 &waiting.leaf,
             )?;
@@ -550,7 +583,7 @@ impl Client {
             return Ok(());
         };
         let Reply::Records { records, .. } =
-            self.mailbox.request(Operation::Fetch {
+            self.first_mailbox()?.request(Operation::Fetch {
                 log: joining.reply_log.clone(),
                 read: joining.reply_read.clone(),
                 after: 0,
@@ -569,6 +602,7 @@ impl Client {
                 }
                 return state.save(conn);
             }
+            let first_pin = state.first_gateway()?.connection.pin.clone();
             let own = state.own.as_mut().ok_or_else(invalid)?;
             for record in &records {
                 let Some(payload) = &record.payload else { continue };
@@ -580,6 +614,14 @@ impl Client {
                 ) else {
                     continue;
                 };
+                // The first entry is the gateway of the code. A reply
+                // whose first grant cannot be right gives this device no
+                // secret, so another reply may come.
+                if reply.gateways[0].pin != first_pin
+                    || !transfer::grant_ok(&reply.gateways[0])
+                {
+                    continue;
+                }
                 let Ok((gid, devices)) = self_group::join_self(
                     conn,
                     &reply.welcome,
@@ -593,7 +635,10 @@ impl Client {
                 own.log = Some(reply.log);
                 own.cursor = 0;
                 own.joining = None;
-                state.enrollment.get_or_insert(reply.enrollment);
+                for grant in &reply.gateways {
+                    // A grant that cannot be right leaves the gateway out.
+                    let _ = transfer::take_grant(&mut state, grant);
+                }
                 return state.save(conn);
             }
             // The primary can answer until the code expires. After one
@@ -630,7 +675,7 @@ impl Client {
                 .and_then(|own| own.offer)
                 .map_or(offer.after, |offer| offer.after);
             let Reply::Joins { requests } =
-                self.mailbox.request(Operation::FetchJoins {
+                self.first_mailbox()?.request(Operation::FetchJoins {
                     log: log.log.clone(),
                     manage: manage.clone(),
                     join_box: offer.join_box.clone(),
@@ -693,11 +738,13 @@ impl Client {
             })?;
             if found {
                 // A failed close only leaves requests that nobody reads.
-                let _ = self.mailbox.request(Operation::CloseJoinBox {
-                    log: log.log.clone(),
-                    manage: manage.clone(),
-                    join_box: offer.join_box.clone(),
-                });
+                if let Ok(mailbox) = self.first_mailbox() {
+                    let _ = mailbox.request(Operation::CloseJoinBox {
+                        log: log.log.clone(),
+                        manage: manage.clone(),
+                        join_box: offer.join_box.clone(),
+                    });
+                }
                 return Ok(());
             }
             if requests.len() < MAX_FETCH as usize {
@@ -718,7 +765,7 @@ impl Client {
         }
         let log = own.log.clone().ok_or_else(invalid)?;
         let gid = own.gid.clone().ok_or_else(invalid)?;
-        let appended = self.mailbox.request(Operation::Append {
+        let appended = self.first_mailbox()?.request(Operation::Append {
             log: log.log,
             write: log.write,
             record: pending.commit.clone(),
@@ -772,7 +819,7 @@ impl Client {
                 return Ok(());
             };
             let Reply::Records { records, .. } =
-                self.mailbox.request(Operation::Fetch {
+                self.first_mailbox()?.request(Operation::Fetch {
                     log: log.log,
                     read: log.read,
                     after: own.cursor,
@@ -853,12 +900,13 @@ impl Client {
         }
         if let Some(welcome) = &pending.welcome {
             for reply in &pending.replies {
-                let sent = self.mailbox.request(Operation::Append {
-                    log: reply.log.clone(),
-                    write: reply.write.clone(),
-                    record: welcome.clone(),
-                    record_hash: None,
-                });
+                let sent =
+                    self.first_mailbox()?.request(Operation::Append {
+                        log: reply.log.clone(),
+                        write: reply.write.clone(),
+                        record: welcome.clone(),
+                        record_hash: None,
+                    });
                 // A refused reply log is final: a retry would repeat
                 // for ever.
                 if let Err(error) = sent {

@@ -8,9 +8,14 @@ rust-version.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 im-token = { path = "../im-token" }
+rustls-pki-types.workspace = true
+rustls-webpki.workspace = true
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 rand.workspace = true
+rcgen.workspace = true
+rustls = { workspace = true, features = ["ring", "std"] }

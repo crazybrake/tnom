@@ -2,15 +2,21 @@
 
 use anyhow::{anyhow, Result};
 use im_core::{
-    client::{Client, ConnectionInfo},
+    client::{Client, ConnectionInfo, Connector},
     mailbox::{Mailbox, ServiceError},
     vault::{random_bytes, Vault},
 };
 use im_server::QueueService;
-use im_wire::{Blob, Fixed, Operation, Outcome, Reply, Request, Token};
+use im_wire::voucher::VoucherCode;
+use im_wire::{
+    Blob, Fixed, ListedKey, Operation, Outcome, Reply, Request,
+    SignedKeyList, Token,
+};
+use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use tempfile::{tempdir, TempDir};
+use zeroize::Zeroizing;
 
 pub const PASSWORD: &[u8] = b"synthetic integration password";
 
@@ -53,6 +59,19 @@ pub enum Fault {
     PostUnavailable,
     /// The server stores each join post, and the client sees an error.
     LosePostReply,
+    /// Each request gets `unavailable`.
+    Down,
+    /// The server makes the next new log, and the client sees an
+    /// error. The fault ends after that request.
+    LoseCreateLogReply,
+    /// Each delete of a log gets `unavailable`, and nothing is deleted.
+    DeleteLogUnavailable,
+    /// Each new join box gets `unavailable`, and nothing is made.
+    CreateJoinBoxUnavailable,
+    /// Each issue gets `unavailable`, and nothing is made.
+    IssueUnavailable,
+    /// The server uses the next voucher, and the client sees an error.
+    LoseRedeemReply,
 }
 
 #[derive(Clone)]
@@ -64,6 +83,153 @@ pub struct Shared {
     pub refused: Arc<Mutex<usize>>,
     /// Token rotations that the service accepted.
     pub rotations: Arc<Mutex<usize>>,
+    /// The requests that reached this service, faults included.
+    pub requests: Arc<Mutex<usize>>,
+    /// Each request that the service handled, as JSON.
+    pub seen: Arc<Mutex<Vec<String>>>,
+    /// The ID of each log that this service made, as base64url.
+    pub logs: Arc<Mutex<Vec<String>>>,
+    /// The TLS identity of the service, as `imd` has it.
+    identity: Arc<Identity>,
+}
+
+struct Identity {
+    certificate: Vec<u8>,
+    private_key: Zeroizing<Vec<u8>>,
+}
+
+impl Shared {
+    // The service gets its own TLS identity from rcgen.
+    fn new(mut service: QueueService) -> Result<Self> {
+        let made =
+            rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+        let identity = Identity {
+            certificate: made.cert.der().to_vec(),
+            private_key: Zeroizing::new(made.signing_key.serialize_der()),
+        };
+        service.set_identity(
+            identity.certificate.clone(),
+            identity.private_key.clone(),
+        )?;
+        Ok(Self {
+            service: Arc::new(Mutex::new(service)),
+            fault: Arc::new(Mutex::new(Fault::None)),
+            appends: Arc::new(Mutex::new(Vec::new())),
+            refused: Arc::new(Mutex::new(0)),
+            rotations: Arc::new(Mutex::new(0)),
+            requests: Arc::new(Mutex::new(0)),
+            seen: Arc::default(),
+            logs: Arc::default(),
+            identity: Arc::new(identity),
+        })
+    }
+
+    /// SHA-256 of the certificate of this service.
+    pub fn pin(&self) -> Token {
+        Fixed(Sha256::digest(&self.identity.certificate).into())
+    }
+
+    /// A key list signed with the TLS key of this service.
+    pub fn sign_key_list(
+        &self,
+        counter: u64,
+        keys: Vec<ListedKey>,
+    ) -> SignedKeyList {
+        im_server::sign_key_list(
+            &self.identity.certificate,
+            &self.identity.private_key,
+            counter,
+            keys,
+        )
+        .unwrap()
+    }
+
+    pub fn fault(&self, fault: Fault) {
+        *self.fault.lock().unwrap() = fault;
+    }
+
+    pub fn requests(&self) -> usize {
+        *self.requests.lock().unwrap()
+    }
+
+    /// The number of handled requests of one operation.
+    #[allow(dead_code)]
+    pub fn count(&self, op: &str) -> usize {
+        let marker = format!("\"op\":\"{op}\"");
+        let all = self.seen.lock().unwrap();
+        all.iter().filter(|request| request.contains(&marker)).count()
+    }
+
+    /// This service got a request that names a log of `other`.
+    pub fn saw_a_log_of(&self, other: &Shared) -> bool {
+        let logs = other.logs.lock().unwrap();
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| logs.iter().any(|log| request.contains(log)))
+    }
+}
+
+/// One more in-process service, with its own pin and secret.
+pub struct Service {
+    pub shared: Shared,
+    pub enrollment: Token,
+    pub connection: ConnectionInfo,
+}
+
+impl Service {
+    /// Adds this service as gateway `id` to a state, with its
+    /// enrollment secret if `paid`.
+    pub fn add_to(
+        &self,
+        state: &mut serde_json::Value,
+        id: u32,
+        paid: bool,
+    ) {
+        let entry = serde_json::json!({
+            "id": id,
+            "connection": {
+                "endpoint": self.connection.endpoint,
+                "pin": serde_json::to_value(&self.connection.pin).unwrap(),
+            },
+            "name": self.name(),
+        });
+        state["gateways"].as_array_mut().unwrap().push(entry);
+        if paid {
+            self.pay(state, id);
+        }
+    }
+
+    /// Puts the enrollment secret of this service in gateway `id`.
+    pub fn pay(&self, state: &mut serde_json::Value, id: u32) {
+        let gateway = state["gateways"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|gateway| gateway["id"] == id)
+            .unwrap();
+        gateway["enrollment"] =
+            serde_json::to_value(&self.enrollment).unwrap();
+    }
+
+    /// The code of a new voucher of this service.
+    #[allow(dead_code)]
+    pub fn voucher(&self) -> String {
+        let right = self.shared.service.lock().unwrap().add_voucher();
+        VoucherCode {
+            endpoint: self.connection.endpoint.clone(),
+            pin: self.connection.pin.clone(),
+            right: right.unwrap(),
+        }
+        .encode()
+    }
+
+    /// The shown name of the gateway.
+    pub fn name(&self) -> String {
+        let (host, _) = self.connection.endpoint.rsplit_once(':').unwrap();
+        host.to_owned()
+    }
 }
 
 pub struct Direct(pub Shared);
@@ -72,6 +238,11 @@ impl Direct {
     fn call(&self, operation: Operation) -> Result<Reply> {
         let append = matches!(operation, Operation::Append { .. });
         let rotate = matches!(operation, Operation::RotateTokens { .. });
+        self.0
+            .seen
+            .lock()
+            .unwrap()
+            .push(serde_json::to_string(&operation)?);
         let response = self.0.service.lock().unwrap().handle(Request {
             version: im_wire::PROTOCOL_VERSION,
             request_id: 1,
@@ -88,6 +259,9 @@ impl Direct {
         {
             *self.0.refused.lock().unwrap() += 1;
         }
+        if let Outcome::Ok(Reply::Log { log }) = &response.outcome {
+            self.0.logs.lock().unwrap().push(log.encode());
+        }
         match response.outcome {
             Outcome::Ok(reply) => Ok(reply),
             Outcome::Error(code) => Err(ServiceError(code).into()),
@@ -97,7 +271,11 @@ impl Direct {
 
 impl Mailbox for Direct {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
+        *self.0.requests.lock().unwrap() += 1;
         let fault = *self.0.fault.lock().unwrap();
+        if fault == Fault::Down {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
         if let Operation::Append { .. } = &operation {
             if fault == Fault::Unavailable {
                 return Err(
@@ -130,9 +308,40 @@ impl Mailbox for Direct {
         }
         let post = matches!(operation, Operation::PostJoin { .. });
         let create = matches!(operation, Operation::CreateLog { .. });
+        if fault == Fault::LoseCreateLogReply && create {
+            *self.0.fault.lock().unwrap() = Fault::None;
+            self.call(operation)?;
+            return Err(anyhow!("connection lost"));
+        }
         if (fault == Fault::PostUnavailable && post)
             || (fault == Fault::CreateLogUnavailable && create)
         {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::IssueUnavailable
+            && matches!(operation, Operation::Issue { .. })
+        {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::LoseRedeemReply
+            && matches!(operation, Operation::Redeem { .. })
+        {
+            self.call(operation)?;
+            return Err(anyhow!("connection lost"));
+        }
+        if fault == Fault::CreateJoinBoxUnavailable
+            && matches!(operation, Operation::CreateJoinBox { .. })
+        {
+            return Err(ServiceError(im_wire::Code::Unavailable).into());
+        }
+        if fault == Fault::DeleteLogUnavailable
+            && matches!(operation, Operation::DeleteLog { .. })
+        {
+            self.0
+                .seen
+                .lock()
+                .unwrap()
+                .push(serde_json::to_string(&operation)?);
             return Err(ServiceError(im_wire::Code::Unavailable).into());
         }
         if fault == Fault::LosePostReply && post {
@@ -207,35 +416,120 @@ impl Mailbox for Lying {
     }
 }
 
+/// A server whose reply to `TokenKeys` is changed by `change`.
+pub struct Tampering {
+    inner: Direct,
+    change: fn(&mut Reply),
+}
+
+impl Mailbox for Tampering {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let keys = matches!(operation, Operation::TokenKeys {});
+        let mut reply = self.inner.request(operation)?;
+        if keys {
+            (self.change)(&mut reply);
+        }
+        Ok(reply)
+    }
+}
+
+/// A server whose reply to `TokenKeys` is changed by a closure.
+pub struct Replacing {
+    inner: Box<dyn Mailbox>,
+    change: Arc<dyn Fn(&mut Reply) + Send + Sync>,
+}
+
+impl Mailbox for Replacing {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let keys = matches!(operation, Operation::TokenKeys {});
+        let mut reply = self.inner.request(operation)?;
+        if keys {
+            (self.change)(&mut reply);
+        }
+        Ok(reply)
+    }
+}
+
 pub struct Fixture {
     pub root: TempDir,
     pub shared: Shared,
     pub enrollment: Token,
+    /// The services after the first one, by pin.
+    others: Arc<Mutex<Vec<(Token, Shared)>>>,
+}
+
+fn new_service(path: &std::path::Path) -> Result<(Shared, Token)> {
+    let enrollment = Fixed(random_bytes()?);
+    let vault = Vault::create(path, PASSWORD)?;
+    let mut service = QueueService::new(vault, Some(enrollment.clone()))?;
+    service.set_clock(clock);
+    Ok((Shared::new(service)?, enrollment))
 }
 
 impl Fixture {
     pub fn new() -> Result<Self> {
         let root = tempdir()?;
-        let enrollment = Fixed(random_bytes()?);
-        let vault = Vault::create(&root.path().join("s"), PASSWORD)?;
-        let mut service =
-            QueueService::new(vault, Some(enrollment.clone()))?;
-        service.set_clock(clock);
-        Ok(Self {
-            root,
-            shared: Shared {
-                service: Arc::new(Mutex::new(service)),
-                fault: Arc::new(Mutex::new(Fault::None)),
-                appends: Arc::new(Mutex::new(Vec::new())),
-                refused: Arc::new(Mutex::new(0)),
-                rotations: Arc::new(Mutex::new(0)),
-            },
-            enrollment,
-        })
+        let (shared, enrollment) = new_service(&root.path().join("s"))?;
+        Ok(Self { root, shared, enrollment, others: Arc::default() })
     }
 
     pub fn fault(&self, fault: Fault) {
-        *self.shared.fault.lock().unwrap() = fault;
+        self.shared.fault(fault);
+    }
+
+    /// Makes one more service with its own pin. The connector of
+    /// each client of this fixture finds it by its pin.
+    pub fn second(&self) -> Result<Service> {
+        let mut others = self.others.lock().unwrap();
+        let number = others.len() + 2;
+        let path = self.root.path().join(format!("s{number}"));
+        let (shared, enrollment) = new_service(&path)?;
+        let pin = shared.pin();
+        others.push((pin.clone(), shared.clone()));
+        Ok(Service {
+            shared,
+            enrollment,
+            connection: ConnectionInfo {
+                endpoint: format!("127.0.0.{number}:1"),
+                pin,
+            },
+        })
+    }
+
+    /// A connector that maps each pin to its service.
+    pub fn connector(&self) -> Box<dyn Connector> {
+        let first = self.shared.clone();
+        let pin = self.connection().pin;
+        let others = self.others.clone();
+        Box::new(move |connection: &ConnectionInfo| {
+            let shared = if connection.pin == pin {
+                first.clone()
+            } else {
+                others
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(known, _)| *known == connection.pin)
+                    .map(|(_, shared)| shared.clone())
+                    .ok_or_else(|| anyhow!("connection refused"))?
+            };
+            Ok(Box::new(Direct(shared)) as Box<dyn Mailbox>)
+        })
+    }
+
+    /// A new client whose first gateway is `service`.
+    pub fn client_on(
+        &self,
+        name: &str,
+        service: &Service,
+    ) -> Result<Client> {
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize(
+            vault,
+            self.connector(),
+            service.connection.clone(),
+            service.enrollment.clone(),
+        )
     }
 
     /// Gives the service a new enrollment secret, as `imd --setup` does.
@@ -263,7 +557,7 @@ impl Fixture {
     pub fn connection(&self) -> ConnectionInfo {
         ConnectionInfo {
             endpoint: "127.0.0.1:1".into(),
-            pin: Fixed([9; 32]),
+            pin: self.shared.pin(),
         }
     }
 
@@ -271,7 +565,7 @@ impl Fixture {
         let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
         Client::initialize(
             vault,
-            self.mailbox(),
+            self.connector(),
             self.connection(),
             self.enrollment.clone(),
         )
@@ -297,7 +591,7 @@ impl Fixture {
     pub fn reopen(&self, name: &str) -> Result<Client> {
         Client::open(
             Vault::open(&self.root.path().join(name), PASSWORD)?,
-            self.mailbox(),
+            self.connector(),
         )
     }
 
@@ -306,12 +600,122 @@ impl Fixture {
     pub fn reopen_lying(&self, name: &str, lie: Lie) -> Result<Client> {
         Client::open(
             Vault::open(&self.root.path().join(name), PASSWORD)?,
-            Box::new(Lying {
+            im_core::client::single(Box::new(Lying {
                 inner: Direct(self.shared.clone()),
                 lie,
                 hidden: false,
-            }),
+            })),
         )
+    }
+
+    /// Reopens a client whose server changes each key list.
+    pub fn reopen_tampered(
+        &self,
+        name: &str,
+        change: fn(&mut Reply),
+    ) -> Result<Client> {
+        Client::open(
+            Vault::open(&self.root.path().join(name), PASSWORD)?,
+            im_core::client::single(Box::new(Tampering {
+                inner: Direct(self.shared.clone()),
+                change,
+            })),
+        )
+    }
+
+    /// Gives a closed profile a registration on the first service, as
+    /// a voucher gives it, in place of the enrollment secret.
+    pub fn register(&self, name: &str) -> Result<()> {
+        let secret: Token = Fixed(random_bytes()?);
+        let (blinded, _state) = im_token::blind(&mut rand::rngs::OsRng)?;
+        let mut service = self.shared.service.lock().unwrap();
+        let right = service.add_voucher()?;
+        let response = service.handle(Request {
+            version: im_wire::PROTOCOL_VERSION,
+            request_id: 1,
+            operation: Operation::Redeem {
+                right,
+                secret: secret.clone(),
+                blinded: vec![blinded],
+            },
+        });
+        drop(service);
+        assert!(matches!(response.outcome, Outcome::Ok(_)));
+        self.edit_state(name, |state| {
+            let gateway = state["gateways"][0].as_object_mut().unwrap();
+            gateway.remove("enrollment");
+            gateway.insert(
+                "registration".into(),
+                serde_json::to_value(&secret).unwrap(),
+            );
+        })
+    }
+
+    /// A new voucher code of the first service. The code is good for
+    /// one use.
+    pub fn voucher(&self) -> String {
+        let right = self.shared.service.lock().unwrap().add_voucher();
+        VoucherCode {
+            endpoint: self.connection().endpoint,
+            pin: self.shared.pin(),
+            right: right.unwrap(),
+        }
+        .encode()
+    }
+
+    /// A new profile whose first gateway comes from a new voucher.
+    pub fn voucher_client(&self, name: &str) -> Result<Client> {
+        self.client_from_voucher(name, &self.voucher())
+    }
+
+    /// A new profile whose first gateway comes from `code`.
+    pub fn client_from_voucher(
+        &self,
+        name: &str,
+        code: &str,
+    ) -> Result<Client> {
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize_with_voucher(vault, self.connector(), code)
+    }
+
+    /// A new profile from a new voucher, whose first service shows it
+    /// the key lists that `change` makes.
+    pub fn voucher_client_replacing(
+        &self,
+        name: &str,
+        change: impl Fn(&mut Reply) + Send + Sync + 'static,
+    ) -> Result<Client> {
+        let change: Arc<dyn Fn(&mut Reply) + Send + Sync> =
+            Arc::new(change);
+        let mut inner = self.connector();
+        let pin = self.shared.pin();
+        let connector = move |connection: &ConnectionInfo| {
+            let mailbox = inner.connect(connection)?;
+            Ok(if connection.pin == pin {
+                Box::new(Replacing {
+                    inner: mailbox,
+                    change: change.clone(),
+                }) as Box<dyn Mailbox>
+            } else {
+                mailbox
+            })
+        };
+        let vault = Vault::create(&self.root.path().join(name), PASSWORD)?;
+        Client::initialize_with_voucher(
+            vault,
+            Box::new(connector),
+            &self.voucher(),
+        )
+    }
+
+    /// The stored client state of a closed profile.
+    pub fn read_state(&self, name: &str) -> Result<serde_json::Value> {
+        let mut vault =
+            Vault::open(&self.root.path().join(name), PASSWORD)?;
+        vault.transaction(|conn| {
+            Ok(im_core::vault::record_get(conn, "client-state-v2")?
+                .unwrap())
+        })
     }
 
     /// The record of the last append.

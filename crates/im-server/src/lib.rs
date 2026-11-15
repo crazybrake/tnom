@@ -2,7 +2,8 @@ pub mod access;
 pub mod stats;
 pub mod voucher;
 
-use access::{AccessSettings, RightKind};
+pub use access::sign_key_list;
+use access::{AccessSettings, Identity, RightKind};
 use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
@@ -17,6 +18,7 @@ use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
+use zeroize::Zeroizing;
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -40,6 +42,7 @@ pub struct QueueService {
     log_limit: u64,
     total_limit: u64,
     access: AccessSettings,
+    identity: Option<Identity>,
     warned: Warned,
 }
 
@@ -203,6 +206,7 @@ impl QueueService {
             log_limit: LOG_BYTES,
             total_limit: TOTAL_BYTES,
             access: AccessSettings::default(),
+            identity: None,
             warned: Warned::default(),
         })
     }
@@ -225,6 +229,19 @@ impl QueueService {
     /// Replaces the settings of access. `imd` sets them at start.
     pub fn set_access_settings(&mut self, settings: AccessSettings) {
         self.access = settings;
+    }
+
+    /// Gives the TLS identity that signs the list of token keys. `imd`
+    /// sets it at start. A key that is not the ECDSA P-256 key of the
+    /// certificate is an error.
+    pub fn set_identity(
+        &mut self,
+        certificate: Vec<u8>,
+        private_key: Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        sign_key_list(&certificate, &private_key, 0, Vec::new())?;
+        self.identity = Some(Identity { certificate, private_key });
+        Ok(())
     }
 
     /// Ends the current token keys now and makes old tokens invalid.
@@ -386,8 +403,9 @@ impl QueueService {
             Outcome::Error(Code::Invalid)
         } else {
             let settings = &self.access;
+            let identity = self.identity.as_ref();
             let result = self.vault.transaction(|conn| {
-                dispatch(conn, operation, &limits, settings)
+                dispatch(conn, operation, &limits, settings, identity)
             });
             match result {
                 Ok(reply) => Outcome::Ok(reply),
@@ -734,6 +752,7 @@ fn dispatch(
     operation: Operation,
     limits: &Limits,
     settings: &AccessSettings,
+    identity: Option<&Identity>,
 ) -> Result<Reply> {
     let now = limits.now;
     match operation {
@@ -978,7 +997,9 @@ fn dispatch(
             )?;
             Ok(Reply::Done)
         }
-        Operation::TokenKeys {} => access::token_keys(conn, settings, now),
+        Operation::TokenKeys {} => {
+            access::token_keys(conn, settings, identity, now)
+        }
         Operation::Redeem { right, secret, blinded } => {
             access::redeem(conn, settings, now, &right, &secret, &blinded)
         }

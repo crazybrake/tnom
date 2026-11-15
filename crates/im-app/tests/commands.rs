@@ -486,7 +486,7 @@ fn device_join_line_is_secret() {
     assert!(!is_secret_text("/devices"));
 }
 
-const LINK: &str = "im:SU1MTkswMDIAAAAA";
+const LINK: &str = "im:SU1MTkswMDMAAAAA";
 
 #[test]
 fn multi_line_device_join_is_never_text() {
@@ -503,7 +503,7 @@ fn multi_line_device_join_is_never_text() {
 
 #[test]
 fn a_bare_link_code_is_a_secret_and_never_text() {
-    for input in [LINK, "│ im:SU1MTkswMDIAAA │"] {
+    for input in [LINK, "│ im:SU1MTkswMDMAAA │"] {
         assert!(is_secret_text(input), "{input}");
         assert_eq!(secret_kind(input), Some(SecretKind::LinkCode));
         assert!(matches!(parse(input), Parsed::Refused(_)));

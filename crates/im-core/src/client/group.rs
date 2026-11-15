@@ -1,7 +1,8 @@
 //! Groups: create, invite, approve, and the group part of sync.
 
 use super::state::*;
-use super::{create_log, hash, ChatId, Client, Problem};
+use super::tokens;
+use super::{hash, ChatId, Client, Problem};
 use crate::group::device::DeviceChange;
 use crate::mailbox::ServiceError;
 use crate::{
@@ -210,8 +211,8 @@ impl Client {
             super::ClientProblem(Problem::ProfileFull)
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
-        let (log, manage) =
-            create_log(self.mailbox.as_mut(), state.enrollment()?)?;
+        let gateway = state.first_gateway()?.id;
+        let (log, manage, paid) = self.create_log(gateway)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let (signer, credential, own) = new_identity(conn)?;
@@ -227,8 +228,9 @@ impl Client {
                 credential,
                 &group_state,
             )?;
-            let mut chat = Chat::new(own.clone(), Stage::Ready)?;
+            let mut chat = Chat::new(own.clone(), Stage::Ready, gateway)?;
             chat.kind = GroupKind::Group;
+            chat.paid = paid;
             chat.group = Some(gid);
             chat.creator = Some(own);
             chat.log = Some(log.clone());
@@ -279,9 +281,14 @@ impl Client {
             .ok_or_else(invalid)?;
         let group_id =
             Fixed(chat.group.as_deref().ok_or_else(invalid)?.try_into()?);
-        let Reply::JoinBox { join_box, write } =
-            self.mailbox.request(Operation::CreateJoinBox {
-                enrollment: Some(state.enrollment()?.clone()),
+        let gateway = chat.gateway;
+        let Reply::JoinBox { join_box, write } = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::CreateJoinBox {
+                enrollment: tokens::box_payment(
+                    &state, gateway, chat.paid,
+                )?,
                 token: None,
                 log: log.log.clone(),
                 manage,
@@ -292,9 +299,10 @@ impl Client {
         let invite = token()?;
         let secret = invite_secret(&invite);
         let expires_at = now()? + life.min(MAX_LINK_LIFE);
+        let connection = &state.gateway(gateway)?.connection;
         let code = ContactCode {
-            endpoint: state.connection.endpoint.clone(),
-            pin: state.connection.pin.clone(),
+            endpoint: connection.endpoint.clone(),
+            pin: connection.pin.clone(),
             join_box: join_box.clone(),
             write,
             secret: Zeroizing::new(secret.0),
@@ -485,6 +493,7 @@ impl Client {
             return Ok(());
         }
         let log = chat.log.clone().ok_or_else(invalid)?;
+        let gateway = chat.gateway;
         #[cfg(feature = "test-hooks")]
         let hook = pending
             .device
@@ -495,12 +504,14 @@ impl Client {
         let hook: Option<Code> = None;
         let sent = match hook {
             Some(code) => Err(ServiceError(code).into()),
-            None => self.mailbox.request(Operation::Append {
-                log: log.log,
-                write: log.write,
-                record: pending.commit.clone(),
-                record_hash: None,
-            }),
+            None => self.mailboxes.get(&state, gateway)?.request(
+                Operation::Append {
+                    log: log.log,
+                    write: log.write,
+                    record: pending.commit.clone(),
+                    record_hash: None,
+                },
+            ),
         };
         let refused = pending.device.is_some()
             && sent.as_ref().is_err_and(|error| {
@@ -591,8 +602,10 @@ impl Client {
                 .find(|(invite, _)| *invite == record.id)
                 .map_or(0, |(_, after)| *after);
             loop {
-                let Reply::Joins { requests } =
-                    self.mailbox.request(Operation::FetchJoins {
+                let Reply::Joins { requests } = self
+                    .mailboxes
+                    .get(&state, chat.gateway)?
+                    .request(Operation::FetchJoins {
                         log: log.log.clone(),
                         manage: manage.clone(),
                         join_box: record.join_box.clone(),
@@ -721,8 +734,12 @@ impl Client {
             .collect();
         boxes.extend(chat.closing.iter().cloned());
         // A failure only leaves a box that no manager reads.
+        let gateway = chat.gateway;
         for join_box in boxes {
-            let _ = self.mailbox.request(Operation::CloseJoinBox {
+            let Ok(mailbox) = self.mailboxes.get(&state, gateway) else {
+                break;
+            };
+            let _ = mailbox.request(Operation::CloseJoinBox {
                 log: log.log.clone(),
                 manage: manage.clone(),
                 join_box,
@@ -892,6 +909,20 @@ pub(super) fn receive_group(
                 }
                 Ok(())
             }
+            Ok(App::Keys { version: 1, list }) if from != chat.own => {
+                let member = chat
+                    .group_state
+                    .as_ref()
+                    .is_some_and(|group| group.roles.contains_key(&from));
+                let (chat_id, gateway) = (chat.id.clone(), chat.gateway);
+                if let (true, Some(entry)) = (
+                    member,
+                    state.gateways.iter_mut().find(|g| g.id == gateway),
+                ) {
+                    super::keycheck::tell(entry, &chat_id, list);
+                }
+                Ok(())
+            }
             _ => Ok(()),
         },
         Ok(Opened::Commit(info)) => {
@@ -1035,6 +1066,7 @@ fn merged(
         group.roles.keys().any(|member| !old.roles.contains_key(member))
     }) {
         chat.caps_sent = false;
+        chat.keys_sent = 0;
     }
     chat.peer_caps.retain(|member| group.roles.contains_key(member));
     chat.group_state = Some(group.clone());
@@ -1342,12 +1374,14 @@ impl Client {
                     chat_crypto::leave_all(conn, gid, &signer)
                 })?;
                 for proposal in proposals {
-                    self.mailbox.request(Operation::Append {
-                        log: log.log.clone(),
-                        write: log.write.clone(),
-                        record: Blob::new(proposal)?,
-                        record_hash: None,
-                    })?;
+                    self.mailboxes.get(&state, chat.gateway)?.request(
+                        Operation::Append {
+                            log: log.log.clone(),
+                            write: log.write.clone(),
+                            record: Blob::new(proposal)?,
+                            record_hash: None,
+                        },
+                    )?;
                 }
             }
         }
@@ -1362,18 +1396,25 @@ impl Client {
             let record = self.vault.transaction(|conn| {
                 seal(conn, chat, &App::Left { version: 1 })
             })?;
-            self.mailbox.request(Operation::Append {
-                log: log.log.clone(),
-                write: log.write.clone(),
-                record,
-                record_hash: None,
-            })?;
+            let state = self.state()?;
+            self.mailboxes.get(&state, chat.gateway)?.request(
+                Operation::Append {
+                    log: log.log.clone(),
+                    write: log.write.clone(),
+                    record,
+                    record_hash: None,
+                },
+            )?;
         }
         self.delete_and_tell(chat)
     }
 
     /// Deletes the chat and queues the `left` event for the other own
-    /// devices. A failed send of the event stays in the outbox.
+    /// devices. A failed send of the event stays in the outbox. The
+    /// local delete is saved first. Then a log that nobody else reads
+    /// is deleted on the gateway, which gives its place back; the
+    /// refund reads only `chat`, and its failure or delay does not
+    /// touch the delete.
     fn delete_and_tell(&mut self, chat: &Chat) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -1384,6 +1425,7 @@ impl Client {
             state.save(conn)
         })?;
         let _ = self.flush_self();
+        let _ = self.refund(chat);
         Ok(())
     }
 
@@ -1447,7 +1489,7 @@ impl Client {
             chat_crypto::Departure::Waiting => Ok(()),
             chat_crypto::Departure::Propose(proposals) => {
                 for proposal in proposals {
-                    self.append_departure(id, log, proposal)?;
+                    self.append_departure(&state, id, log, proposal)?;
                 }
                 Ok(())
             }
@@ -1458,6 +1500,7 @@ impl Client {
     /// append takes it out of the unsent proposals.
     fn append_departure(
         &mut self,
+        state: &State,
         id: &str,
         log: &LogRef,
         proposal: Vec<u8>,
@@ -1470,12 +1513,15 @@ impl Client {
         if hook == Some(false) {
             return Err(ServiceError(Code::Unavailable).into());
         }
-        let reply = self.mailbox.request(Operation::Append {
-            log: log.log.clone(),
-            write: log.write.clone(),
-            record: record.clone(),
-            record_hash: None,
-        })?;
+        let gateway = state.chats[state.chat_index(id)?].gateway;
+        let reply = self.mailboxes.get(state, gateway)?.request(
+            Operation::Append {
+                log: log.log.clone(),
+                write: log.write.clone(),
+                record: record.clone(),
+                record_hash: None,
+            },
+        )?;
         if hook == Some(true) {
             return Err(ServiceError(Code::Unavailable).into());
         }
@@ -1620,9 +1666,11 @@ impl Client {
         };
         // A lost reply leaves the service with the new tokens, which the
         // second request proves.
-        let first = self.mailbox.request(operation(&rotation.old_manage));
+        let gateway = chat.gateway;
+        let mailbox = self.mailboxes.get(&state, gateway)?;
+        let first = mailbox.request(operation(&rotation.old_manage));
         if let Err(first) = first {
-            let second = self.mailbox.request(operation(&rotation.manage));
+            let second = mailbox.request(operation(&rotation.manage));
             if let Err(second) = second {
                 let refused = first.is::<ServiceError>()
                     && second.is::<ServiceError>();
@@ -1747,7 +1795,7 @@ mod tests {
             })
             .unwrap();
         let mut chat =
-            Chat::new(own, super::super::state::Stage::Ready).unwrap();
+            Chat::new(own, super::super::state::Stage::Ready, 0).unwrap();
         chat.leaf = Some(leaf);
         chat.writable = false;
         chat.log = Some(LogRef {
@@ -1807,7 +1855,7 @@ mod tests {
                     dev_credential,
                     member_extensions(None, Some(&link))?,
                 )?;
-                let mut chat = Chat::new(own, Stage::Ready)?;
+                let mut chat = Chat::new(own, Stage::Ready, 0)?;
                 chat.group = Some(gid.clone());
                 chat.group_state = Some(group.clone());
                 let plan = Plan {
@@ -1827,11 +1875,18 @@ mod tests {
                 )?;
                 chat_crypto::merge_pending(conn, &gid)?;
                 let state = State {
-                    connection: super::super::ConnectionInfo {
-                        endpoint: String::new(),
-                        pin: Fixed([0; 32]),
-                    },
-                    enrollment: Some(Fixed([0; 32])),
+                    gateways: vec![{
+                        let mut gateway =
+                            crate::client::gateway::Gateway::new(
+                                0,
+                                super::super::ConnectionInfo {
+                                    endpoint: String::new(),
+                                    pin: Fixed([0; 32]),
+                                },
+                            );
+                        gateway.enrollment = Some(Fixed([0; 32]));
+                        gateway
+                    }],
                     chats: vec![chat],
                     outbox: Vec::new(),
                     last_chat: None,

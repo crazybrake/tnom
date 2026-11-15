@@ -143,6 +143,7 @@ impl AppState {
                 chats: Vec::new(),
                 own_label: String::new(),
                 server: String::new(),
+                gateways: Vec::new(),
                 last_chat: None,
                 devices: Vec::new(),
                 link: None,

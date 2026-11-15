@@ -16,16 +16,38 @@ independent trusted channel before marking a peer verified.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
-trust. stage A of five is in: the server has anonymous access with VOPRF
-tokens (RFC 9497, `crates/im-token`), registration by an operator voucher
-(`imd --voucher`) or an invitation right, chat and invitation tokens with
-budgets and a daily ceiling of new registrations, an emergency key turnover
-(`imd --rotate-token-keys`), and statistics (`imd --stats`). the clients
-still use the enrollment path until stages B and E; a profile with several
-gateways, access invitations, and the group join name come in stages B to
-D. client and server accept TLS 1.3 only.
-[docs/standards.md](docs/standards.md) names the standard behind each
-design choice.
+trust. stages A and B of five are in.
+
+stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
+`crates/im-token`), registration by an operator voucher (`imd --voucher`)
+or an invitation right, chat and invitation tokens with budgets and a daily
+ceiling of new registrations, an emergency key turnover
+(`imd --rotate-token-keys`), and statistics (`imd --stats`).
+
+stage B, the client side of access: a new profile starts from a voucher
+code (`imv1:`) in the first-start form of `im`, as it starts from a server
+code (`ims1:`) or a link code. the client library keeps a stock of chat
+tokens for each gateway, refills it, and pays each new log with a token. a
+profile can hold several gateways: a chat lives on the gateway of its log,
+a code of another gateway adds that gateway (a chat there needs access on
+that gateway), one gateway down does not stop the others, and the gateways
+of a profile reach its linked devices. the client checks the signed key
+list of a gateway against the pin and against the lists that its peers
+tell, and stops the use of a gateway that shows other keys to other people
+(`GatewayProblem::KeySplit`). when a person deletes a chat that nobody else
+reads, and this device paid its log with a token, the gateway gives the
+token back. a profile with an enrollment secret keeps working on that path.
+
+what waits. the helper logs of a join and of a link cost a token with no
+refund until stage C. a voucher survives a lost reply: when the text says
+that the server did not answer, the person tries the same code again. no
+screen or command adds a second gateway by a voucher, shows a halted
+gateway or lifts its halt, or shows the texts of a refused voucher at the
+first start (the first-start form of `im-gui` takes no voucher); the worker
+has the commands, and the screens come in stage E. access invitations and
+the group join name come in stages C and D. client and server accept TLS
+1.3 only. [docs/standards.md](docs/standards.md) names the standard behind
+each design choice.
 
 group admission follows the [group admission plan][admission]: a one-time
 code admits once, each link request waits for an owner or an admin with
@@ -35,13 +57,16 @@ retries and restarts reuse that attempt.
 stages 1 to 3a of more devices for one person are in: a leaf binds to a
 person with `im.device.v1`, and `/device link` (or "Devices..." in the GUI)
 links a new device with a link code and a 6-digit compare. a new profile
-can start from the link code alone, with no server code. the new device
-then joins each direct chat and group one by one after a random pause. a
-chat that a device makes after the link reaches the other devices; the
-device that made it gives the person key to the primary and then changes
-its leaf key. a leave or a delete of a chat goes to all own devices, and
-the confirmation says so. names, saved messages, history, removal, and
-recovery come in later stages.
+can start from the link code alone, with no server code. the link gives the
+gateways of the profile with their registration and enrollment secrets (no
+chat token: each device issues its own), and a voucher that one device
+redeems later reaches the others. the new device then joins each direct
+chat and group, on any gateway, one by one after a random pause. a chat
+that a device makes after the link reaches the other devices; the device
+that made it gives the person key to the primary and then changes its leaf
+key. a leave or a delete of a chat goes to all own devices, and the
+confirmation says so. names, saved messages, history, removal, and recovery
+come in later stages.
 
 this project is under development. the design has owner approval. encrypted
 storage, real MLS persistence, the log service, and pinned TLS have
@@ -256,9 +281,27 @@ with no options, `im` uses the profile `~/.local/share/im/default`, or
 `$XDG_DATA_HOME/im/default` when that variable is set. missing parent
 directories get mode 0700. the first start opens a form that asks for a
 password, and then the server code from `imd`. paste the `ims1:` code at
-the prompt `Server code, or endpoint host:port`; the field is hidden while
-it holds a code. to type the values by hand, enter the endpoint, the TLS
-pin, and the enrollment value instead.
+the prompt `Server code, voucher, link code, or endpoint host:port`; the
+field is hidden while it holds a code. to type the values by hand, enter
+the endpoint, the TLS pin, and the enrollment value instead.
+
+to start with a voucher, paste an `imv1:` code (from `imd --voucher N`) at
+the same prompt. the code holds the endpoint and the pin, so the form asks
+for nothing more. the client uses the code once, and the server gives the
+profile a registration and a first batch of chat tokens. the profile has no
+enrollment secret.
+
+```text
+Server code, voucher, link code, or endpoint host:port
+imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+```
+
+a voucher code works once, for one person. a server at its daily number of
+new people refuses new codes for that day, and the same code works on the
+next day. today a refused code at the first start shows the general text
+"Unlock or setup failed". the form comes back with no profile data saved,
+and the person can paste the code again. the exact reasons (a used code, a
+damaged code, a full day) show from stage E.
 
 use `-p NAME` for another profile, such as a second client on one machine.
 a value with `/` is a path. the name stays visible on disk, so do not use a

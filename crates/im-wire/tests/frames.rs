@@ -249,13 +249,19 @@ fn each_reply_round_trips() -> Result<()> {
             }],
         },
         Reply::TokenKeys {
-            keys: vec![TokenKey {
-                kind: TokenKind::Chat,
-                id: public.id(),
-                public: public.clone(),
-                starts_at: 1,
-                ends_at: 2,
-            }],
+            list: SignedKeyList {
+                counter: 3,
+                keys: vec![ListedKey {
+                    kind: TokenKind::Chat,
+                    id: public.id(),
+                    starts_at: 1,
+                    ends_at: 2,
+                }],
+                certificate: Blob::new(vec![4; 300])?,
+                signature: Blob::new(vec![5; 72])?,
+            },
+            publics: vec![public.clone()],
+            batch: 50,
         },
         Reply::Registered {
             evaluated: vec![evaluated.clone()],

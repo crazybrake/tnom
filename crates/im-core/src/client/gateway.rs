@@ -26,6 +26,10 @@ pub(super) struct Gateway {
     /// The secret of the registration of this profile on the server.
     #[serde(default)]
     pub registration: Option<Token>,
+    /// The secret of a `Redeem` whose result is not known. It is saved
+    /// before the request and never leaves this device.
+    #[serde(default)]
+    pub pending: Option<Token>,
     /// None for a device that waits for a link.
     #[serde(default)]
     pub enrollment: Option<Token>,
@@ -102,6 +106,7 @@ impl Gateway {
             connection,
             name,
             registration: None,
+            pending: None,
             enrollment: None,
             chat: Vec::new(),
             batch: default_batch(),
@@ -185,6 +190,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::Client;
     use im_wire::Fixed;
 
     fn connection(pin: u8) -> ConnectionInfo {
@@ -281,5 +287,46 @@ mod tests {
         state.add_gateway(connection(2));
         state.gateways.reverse();
         assert_eq!(state.first_gateway().unwrap().id, 0);
+    }
+
+    #[test]
+    fn a_pending_secret_is_saved_and_loaded() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        state.gateways[0].pending = Some(Fixed([5; 32]));
+        let text = serde_json::to_string(&state).unwrap();
+        let back: State = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.gateways[0].pending, Some(Fixed([5; 32])));
+        assert!(back.gateways[0].registration.is_none());
+    }
+
+    #[test]
+    fn a_state_with_no_pending_field_loads() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        let mut value = serde_json::to_value(&state).unwrap();
+        let gateway = &mut value["gateways"][0];
+        gateway.as_object_mut().unwrap().remove("pending");
+        let back: State = serde_json::from_value(value).unwrap();
+        assert_eq!(back.gateways[0].pending, None);
+    }
+
+    #[test]
+    fn a_pending_secret_alone_is_no_profile() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        state.gateways[0].pending = Some(Fixed([5; 32]));
+        assert!(state.unfinished().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = crate::vault::Vault::create(
+            &dir.path().join("p"),
+            b"test password",
+        )
+        .unwrap();
+        vault.transaction(|conn| state.save(conn)).unwrap();
+        assert!(Client::connection(&vault).unwrap().is_none());
+        state.gateways[0].registration = Some(Fixed([6; 32]));
+        vault.transaction(|conn| state.save(conn)).unwrap();
+        assert!(Client::connection(&vault).unwrap().is_some());
     }
 }

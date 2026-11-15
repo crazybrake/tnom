@@ -168,12 +168,13 @@ fn a_code_of_an_unknown_gateway_with_no_access_adds_no_chat() -> Result<()>
 }
 
 /// Makes the stored state of a closed profile almost 16 MiB, so that the
-/// save of one more gateway is refused with `ProfileFull`.
+/// save of one more gateway (even with no tokens) is refused with
+/// `ProfileFull`.
 fn fill_state(fixture: &Fixture, name: &str) -> Result<()> {
     fixture.edit_state(name, |state| {
         state["gateways"][0]["name"] = "".into();
         let size = serde_json::to_vec(state).unwrap().len();
-        let pad = 16 * 1024 * 1024 - size - 1000;
+        let pad = 16 * 1024 * 1024 - size - 50;
         state["gateways"][0]["name"] = "x".repeat(pad).into();
     })
 }
@@ -185,15 +186,16 @@ fn a_refused_save_leaves_no_mailbox_for_the_next_gateway() -> Result<()> {
     drop(fixture.client("a")?);
     fill_state(&fixture, "a")?;
     let mut alice = fixture.reopen("a")?;
-    // The reply is good, and the save of the new gateway is refused.
+    // The save of the new gateway, before the request, is refused:
+    // no voucher is used.
     let error = alice.redeem(&b.voucher()).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::ProfileFull));
     assert_eq!(alice.snapshot()?.gateways.len(), 1);
     // The next gateway gets the same number. Its requests must go to
     // its own server.
     alice.redeem(&c.voucher()).unwrap_err();
-    assert_eq!(b.shared.count("redeem"), 1);
-    assert_eq!(c.shared.count("redeem"), 1);
+    assert_eq!(b.shared.count("redeem"), 0);
+    assert_eq!(c.shared.count("redeem"), 0);
     assert_eq!(b.shared.count("token_keys"), 1);
     assert_eq!(c.shared.count("token_keys"), 1);
     Ok(())

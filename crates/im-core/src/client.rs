@@ -342,7 +342,7 @@ pub enum RedeemProblem {
     Full,
     /// This profile has a registration on this gateway.
     Registered,
-    /// The reply did not come. The server may have used the code.
+    /// The reply did not come. The same code can be tried again.
     Lost,
 }
 
@@ -356,9 +356,8 @@ impl RedeemProblem {
             }
             Self::Registered => "You already have access to this server",
             Self::Lost => {
-                "The server did not answer, and the code may be used \
-                 now; try the same code again, and if it says the code \
-                 was used, ask for a new code"
+                "The server did not answer; try the same code again \
+                 in a while"
             }
         }
     }
@@ -436,14 +435,9 @@ impl Client {
             return Ok(None);
         };
         let first = state.first_gateway()?;
-        // A first link that failed before its request reached the
-        // server leaves this state. It is no profile: setup resumes.
-        let unfinished = first.enrollment.is_none()
-            && first.registration.is_none()
-            && state.own.is_none()
-            && state.chats.is_empty()
-            && state.outbox.is_empty();
-        if unfinished {
+        // A first link or a voucher that did not finish leaves this
+        // state. It is no profile: setup resumes.
+        if state.unfinished()? {
             return Ok(None);
         }
         Ok(Some(first.connection.clone()))
@@ -501,8 +495,9 @@ impl Client {
     }
 
     /// Makes a new profile whose first gateway comes from a voucher.
-    /// The profile is saved after the gateway answers; a refused code
-    /// leaves no state.
+    /// The state with the secret of the registration is saved before
+    /// the request. A try that got no answer is resumed by the same
+    /// code. A refused code leaves a state that is no profile.
     pub fn initialize_with_voucher(
         mut vault: Vault,
         connector: Box<dyn Connector>,
@@ -510,39 +505,53 @@ impl Client {
     ) -> Result<Self> {
         let code = VoucherCode::decode(code)
             .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
-        ensure!(
-            !vault.transaction(state::has_foreign_records)?,
-            "profile could not open"
-        );
         let connection =
             ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
-        let mut state = State {
-            gateways: vec![Gateway::new(0, connection)],
-            chats: Vec::new(),
-            outbox: Vec::new(),
-            last_chat: None,
-            own: None,
+        let stored = vault.get::<State>(STATE)?;
+        let state = match stored {
+            Some(old) => {
+                ensure!(old.unfinished()?, "profile could not open");
+                // A state of another gateway is dropped with its secret.
+                if old.first_gateway()?.connection.pin == connection.pin {
+                    old
+                } else {
+                    Self::voucher_state(connection)
+                }
+            }
+            None => {
+                ensure!(
+                    !vault.transaction(state::has_foreign_records)?,
+                    "profile could not open"
+                );
+                Self::voucher_state(connection)
+            }
         };
-        let mut mailboxes = Mailboxes::new(connector);
-        let redeemed = tokens::redeem_right(
-            &mut mailboxes,
-            &state,
-            0,
-            code.right,
-            true,
-        )?;
-        redeemed.apply(state.gateway_mut(0)?);
         vault.transaction(|conn| state.save(conn))?;
-        let mut client = Self::from_parts(vault, mailboxes);
-        client.keyed.insert(0);
+        let mut client =
+            Self::from_parts(vault, Mailboxes::new(connector));
+        let id = state.first_gateway()?.id;
+        client.redeem_voucher(&state, id, code.right, true)?;
+        client.keyed.insert(id);
         // The token for the self group is in the stock. A failure here
         // does not undo the registration: a later link makes the group.
         let _ = client.create_self();
         Ok(client)
     }
 
+    fn voucher_state(connection: ConnectionInfo) -> State {
+        State {
+            gateways: vec![Gateway::new(0, connection)],
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+        }
+    }
+
     /// Uses a voucher on a gateway of this profile, or adds the gateway.
-    /// A gateway takes one registration for each profile.
+    /// A gateway takes one registration for each profile. A new gateway
+    /// stays in the profile when the voucher fails after the request
+    /// was prepared: it holds the secret of the try.
     pub fn redeem(&mut self, code: &str) -> Result<GatewayId> {
         let code = VoucherCode::decode(code)
             .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
@@ -559,29 +568,15 @@ impl Client {
         let id = state.add_gateway(connection.clone());
         let first = state.first_gateway()?.id == id;
         let extra = first && state.own.is_none();
-        let result = tokens::redeem_right(
-            &mut self.mailboxes,
-            &state,
-            id,
-            code.right,
-            extra,
-        )
-        .and_then(|redeemed| {
-            self.vault.transaction(|conn| {
-                let mut state = State::load(conn)?;
-                ensure!(
-                    state.add_gateway(connection) == id,
-                    "gateway changed"
-                );
-                redeemed.apply(state.gateway_mut(id)?);
-                // The other devices take the gateway and the registration.
-                transfer::queue_gateway(&mut state, id)?;
-                state.save(conn)
-            })
-        });
+        let result = self.redeem_voucher(&state, id, code.right, extra);
         if known.is_none() && result.is_err() {
-            // The gateway is not saved: its number may be used again.
-            self.mailboxes.forget(id);
+            // A mailbox stays only for a gateway that the state holds.
+            let held = self.state().is_ok_and(|now| {
+                now.gateway_by_pin(&connection.pin) == Some(id)
+            });
+            if !held {
+                self.mailboxes.forget(id);
+            }
         }
         result?;
         self.keyed.insert(id);

@@ -287,6 +287,11 @@ registered people.
   invite, and the invitation budget refills slowly.
 - limit: a leak before the first redeem gives the registration to the wrong
   person. the inviter cannot take it back after the redeem.
+- the pending secret: the client saves the secret of a `redeem` before the
+  request, so a lost reply does not lose the voucher. it is at rest in the
+  encrypted vault, as the registration secret is, and has the same
+  protection: whoever reads the vault can use the registration. it is on
+  one device and never in a grant, a link reply, or a log.
 
 ### a2: a hostile registrant
 

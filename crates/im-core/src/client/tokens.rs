@@ -2,20 +2,19 @@
 //! and the signed key list. The server is the guard of one use: a token
 //! leaves the stock only after the server answers.
 
-use super::gateways::Mailboxes;
 use super::{
     enrollment_error,
     gateway::{Gateway, GatewayId, SeenKey},
     hash,
     keycheck::check_list,
     state::{now, token, Chat, Stage, State},
-    Client, ClientProblem, Problem, RedeemProblem,
+    transfer, Client, ClientProblem, Problem, RedeemProblem,
 };
 use crate::{
     group::{GroupKind, LogRef},
     mailbox::ServiceError,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use im_token::{blind, finalize_batch, BlindState};
 use im_wire::{
     AccessToken, Blinded, Code, Evaluated, KeyId, Operation, Proof,
@@ -586,7 +585,7 @@ fn read_keys(reply: Reply, gateway: &mut Gateway) -> Result<u32> {
 
 /// What a gateway gave for a voucher. It holds the secret of the
 /// registration, so it has no `Debug`.
-pub(super) struct Redeemed {
+struct Redeemed {
     secret: Token,
     /// The gateway after `check_list` took the list.
     checked: Gateway,
@@ -596,13 +595,37 @@ pub(super) struct Redeemed {
 
 impl Redeemed {
     /// Puts the registration, the keys, and the stock in a gateway.
-    pub(super) fn apply(self, gateway: &mut Gateway) {
+    /// The secret is no longer pending.
+    fn apply(self, gateway: &mut Gateway) {
         gateway.registration = Some(self.secret);
+        gateway.pending = None;
         gateway.chat = self.tokens;
         gateway.list = self.checked.list;
         gateway.told = self.checked.told;
         gateway.keys = self.checked.keys;
         gateway.batch = self.batch;
+    }
+}
+
+/// The key list of a gateway, read on a copy before a right is used.
+struct Keys {
+    checked: Gateway,
+    batch: u32,
+    public: SeenKey,
+}
+
+impl Keys {
+    fn redeemed(
+        &self,
+        secret: Token,
+        tokens: Vec<AccessToken>,
+    ) -> Redeemed {
+        Redeemed {
+            secret,
+            checked: self.checked.clone(),
+            batch: self.batch,
+            tokens,
+        }
     }
 }
 
@@ -618,49 +641,201 @@ fn redeem_error(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Reads the keys of a gateway and uses a right on it. It reads and
-/// writes no stored state: the caller saves the result after the
-/// reply. `extra` asks for one more token, for the self group.
-pub(super) fn redeem_right(
-    mailboxes: &mut Mailboxes,
-    state: &State,
-    gateway: GatewayId,
-    right: Token,
-    extra: bool,
-) -> Result<Redeemed> {
-    // The check runs on a copy: with no gateway entry yet, or before a
-    // right is spent, a bad list leaves no halt and no state, and the
-    // person sees `Invalid`.
-    let mut checked = state.gateway(gateway)?.clone();
-    let mailbox = mailboxes.get(state, gateway)?;
-    let batch =
-        read_keys(mailbox.request(Operation::TokenKeys {})?, &mut checked)
-            .map_err(|error| {
-                if checked.halted.is_some() {
-                    invalid()
-                } else {
-                    error
+impl Client {
+    /// Uses a voucher right on the gateway `id` of `state`. The state
+    /// may hold the gateway only in memory. The secret of the
+    /// registration is saved as `pending` before `Redeem` leaves, so a
+    /// lost reply keeps the registration: the next try proves it with
+    /// `Issue` and does not send the right. `extra` asks for one more
+    /// token, for the self group.
+    pub(super) fn redeem_voucher(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        right: Token,
+        extra: bool,
+    ) -> Result<()> {
+        let keys = self.redeem_keys(state, id)?;
+        let secret = match keys.checked.pending.clone() {
+            Some(pending) => {
+                if let Some(done) =
+                    self.probe(state, id, &keys, &pending)?
+                {
+                    return self.finish(state, id, done);
                 }
-            })?;
-    let public = current(&checked.keys).ok_or_else(invalid)?.clone();
-    let secret = token()?;
-    let count = batch as usize + usize::from(extra);
-    let (blinded, states) = blinds(count)?;
-    let reply = mailbox
-        .request(Operation::Redeem {
-            right,
-            secret: secret.clone(),
-            blinded,
-        })
-        .map_err(redeem_error)?;
-    let Reply::Registered { evaluated, proof, key } = reply else {
-        return Err(unexpected());
-    };
-    if public.id != key {
-        return Err(invalid());
+                // The server does not know it: it is no registration.
+                pending
+            }
+            None => {
+                let secret = token()?;
+                self.set_pending(state, id, Some(secret.clone()))?;
+                secret
+            }
+        };
+        let count = keys.batch as usize + usize::from(extra);
+        let (blinded, states) = blinds(count)?;
+        let reply =
+            self.mailboxes.get(state, id)?.request(Operation::Redeem {
+                right,
+                secret: secret.clone(),
+                blinded,
+            });
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => {
+                return self
+                    .redeem_refused(state, id, &keys, secret, error)
+            }
+        };
+        let Reply::Registered { evaluated, proof, key } = reply else {
+            return Err(unexpected());
+        };
+        // From here the registration exists: a failure keeps `pending`.
+        if keys.public.id != key {
+            return Err(invalid());
+        }
+        let tokens =
+            open(states, &evaluated, &proof, &keys.public.public, key)?;
+        self.finish(state, id, keys.redeemed(secret, tokens))
     }
-    let tokens = open(states, &evaluated, &proof, &public.public, key)?;
-    Ok(Redeemed { secret, checked, batch, tokens })
+
+    /// Reads and checks the key list on a copy. With no gateway entry
+    /// yet, or before a right is spent, a bad list leaves no halt and
+    /// no state, and the person sees `Invalid`.
+    fn redeem_keys(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+    ) -> Result<Keys> {
+        let mut checked = state.gateway(id)?.clone();
+        let mailbox = self.mailboxes.get(state, id)?;
+        let batch = read_keys(
+            mailbox.request(Operation::TokenKeys {})?,
+            &mut checked,
+        )
+        .map_err(|error| {
+            if checked.halted.is_some() {
+                invalid()
+            } else {
+                error
+            }
+        })?;
+        let public = current(&checked.keys).ok_or_else(invalid)?.clone();
+        Ok(Keys { checked, batch, public })
+    }
+
+    /// Asks whether `secret` is a registration of the server, with an
+    /// `Issue`. A good reply or `Quota` says yes: the result holds the
+    /// batch, or no tokens when the budget is used. `Unauthorized`
+    /// says no. Another error stops with its problem.
+    fn probe(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        keys: &Keys,
+        secret: &Token,
+    ) -> Result<Option<Redeemed>> {
+        let (blinded, states) = blinds(keys.batch as usize)?;
+        let reply =
+            self.mailboxes.get(state, id)?.request(Operation::Issue {
+                secret: secret.clone(),
+                kind: TokenKind::Chat,
+                blinded,
+            });
+        match reply {
+            Ok(Reply::Issued { evaluated, proof, key }) => {
+                if keys.public.id != key {
+                    return Err(invalid());
+                }
+                let tokens = open(
+                    states,
+                    &evaluated,
+                    &proof,
+                    &keys.public.public,
+                    key,
+                )?;
+                Ok(Some(keys.redeemed(secret.clone(), tokens)))
+            }
+            Ok(_) => Err(unexpected()),
+            Err(error) => match code_of(&error) {
+                Some(Code::Quota) => {
+                    Ok(Some(keys.redeemed(secret.clone(), Vec::new())))
+                }
+                Some(Code::Unauthorized) => Ok(None),
+                _ => Err(redeem_error(error)),
+            },
+        }
+    }
+
+    /// The error of `Redeem`. `Conflict` may be our own earlier try.
+    /// `Unauthorized` and `Quota` show that the server took nothing.
+    fn redeem_refused(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        keys: &Keys,
+        secret: Token,
+        error: anyhow::Error,
+    ) -> Result<()> {
+        match code_of(&error) {
+            Some(Code::Conflict) => {
+                match self.probe(state, id, keys, &secret)? {
+                    Some(done) => self.finish(state, id, done),
+                    None => {
+                        self.set_pending(state, id, None)?;
+                        Err(RedeemProblem::Used.into())
+                    }
+                }
+            }
+            Some(Code::Unauthorized | Code::Quota) => {
+                // Without this save the next try only asks once more.
+                let _ = self.set_pending(state, id, None);
+                Err(redeem_error(error))
+            }
+            _ => Err(redeem_error(error)),
+        }
+    }
+
+    /// Saves `pending` of a gateway, and the gateway if it is new.
+    fn set_pending(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        pending: Option<Token>,
+    ) -> Result<()> {
+        let connection = state.gateway(id)?.connection.clone();
+        self.vault.transaction(|conn| {
+            let mut stored = State::load(conn)?;
+            ensure!(
+                stored.add_gateway(connection) == id,
+                "gateway changed"
+            );
+            stored.gateway_mut(id)?.pending = pending;
+            stored.save(conn)
+        })
+    }
+
+    /// Saves the registration, the tokens, the keys, and the end of
+    /// `pending` in one transaction.
+    fn finish(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        redeemed: Redeemed,
+    ) -> Result<()> {
+        let pin = state.gateway(id)?.connection.pin.clone();
+        self.vault.transaction(|conn| {
+            let mut stored = State::load(conn)?;
+            ensure!(
+                stored.gateway_by_pin(&pin) == Some(id),
+                "gateway changed"
+            );
+            redeemed.apply(stored.gateway_mut(id)?);
+            // The other devices take the gateway and the registration.
+            transfer::queue_gateway(&mut stored, id)?;
+            stored.save(conn)
+        })
+    }
 }
 
 /// Checks the proof of a batch and gives the tokens of `key`.

@@ -352,12 +352,11 @@ fn a_used_voucher_leaves_no_registration() -> Result<()> {
     let fixture = Fixture::new()?;
     let code = fixture.voucher();
     drop(fixture.client_from_voucher("a", &code)?);
-    // a new profile: nothing is saved
+    // a new profile: no registration, not a profile
     let error = fixture.client_from_voucher("b", &code).err().unwrap();
     assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
     let vault =
         Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
-    assert!(vault.get::<Value>("client-state-v2")?.is_none());
     assert!(Client::connection(&vault)?.is_none());
     drop(vault);
     // a profile with an enrollment: no registration, no stock
@@ -927,19 +926,162 @@ fn a_failed_refill_leaves_a_small_stock_in_use() -> Result<()> {
 }
 
 #[test]
-fn a_lost_redeem_reply_says_that_the_code_may_be_used() -> Result<()> {
+fn a_lost_redeem_reply_says_to_try_the_same_code() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = fixture.client("a")?;
     let code = fixture.voucher();
     fixture.fault(Fault::LoseRedeemReply);
     let error = client.redeem(&code).unwrap_err();
     assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
-    assert!(error.to_string().contains("may be used"));
+    assert!(error.to_string().contains("same code"));
+    assert!(!error.to_string().contains("was used"));
     assert!(!client.snapshot()?.gateways[0].registered);
-    // the server used the right: a second try says so
+    Ok(())
+}
+
+/// Starts a profile from `code` in the vault `name`, which may exist.
+fn start_from(
+    fixture: &Fixture,
+    name: &str,
+    code: &str,
+) -> Result<Client> {
+    let path = fixture.root.path().join(name);
+    let vault = if path.exists() {
+        Vault::open(&path, common::PASSWORD)?
+    } else {
+        Vault::create(&path, common::PASSWORD)?
+    };
+    Client::initialize_with_voucher(vault, fixture.connector(), code)
+}
+
+#[test]
+fn a_lost_redeem_reply_keeps_the_voucher_at_first_start() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = start_from(&fixture, "a", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    let vault =
+        Vault::open(&fixture.root.path().join("a"), common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    drop(vault);
     fixture.fault(Fault::None);
+    let mut client = start_from(&fixture, "a", &code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert!(stock(&client) > 0);
+    client.create_contact()?;
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    assert_eq!(seen(&fixture, "issue").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_lost_redeem_reply_keeps_the_voucher_of_a_profile() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
     let error = client.redeem(&code).unwrap_err();
-    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    // the crash case: nothing of the client stays in memory
+    drop(client);
+    fixture.fault(Fault::None);
+    let mut client = fixture.reopen("a")?;
+    assert!(!client.snapshot()?.gateways[0].registered);
+    client.redeem(&code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert!(stock(&client) > 0);
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_pending_registration_is_taken_before_a_new_voucher_is_used(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    fixture.fault(Fault::LoseRedeemReply);
+    let first = fixture.voucher();
+    let error = client.redeem(&first).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    fixture.fault(Fault::None);
+    let second = fixture.voucher();
+    client.redeem(&second)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert_eq!(seen(&fixture, "redeem").len(), 1);
+    // the second voucher is not used
+    let other = fixture.client_from_voucher("b", &second)?;
+    assert!(other.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+/// The stored gateway 0 of a closed profile has no sign of a redeem.
+fn assert_no_pending(fixture: &Fixture, name: &str) {
+    let state = fixture.read_state(name).unwrap();
+    let gateway = &state["gateways"][0];
+    assert!(gateway["pending"].is_null());
+    assert!(gateway["registration"].is_null());
+}
+
+#[test]
+fn a_refused_voucher_leaves_no_pending_secret() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let used = fixture.voucher();
+    drop(fixture.client_from_voucher("a", &used)?);
+    let unknown = im_wire::voucher::VoucherCode {
+        endpoint: fixture.connection().endpoint,
+        pin: fixture.connection().pin,
+        right: im_wire::Fixed([9; 32]),
+    }
+    .encode();
+    for (name, code, problem) in [
+        ("b", &used, RedeemProblem::Used),
+        ("c", &unknown, RedeemProblem::Invalid),
+    ] {
+        let error = start_from(&fixture, name, code).err().unwrap();
+        assert_eq!(redeem_problem(&error), Some(problem));
+        assert_no_pending(&fixture, name);
+        let vault = Vault::open(
+            &fixture.root.path().join(name),
+            common::PASSWORD,
+        )?;
+        assert!(Client::connection(&vault)?.is_none());
+    }
+    for (name, code, problem) in [
+        ("d", &used, RedeemProblem::Used),
+        ("e", &unknown, RedeemProblem::Invalid),
+    ] {
+        let mut client = fixture.client(name)?;
+        let error = client.redeem(code).unwrap_err();
+        assert_eq!(redeem_problem(&error), Some(problem));
+        drop(client);
+        assert_no_pending(&fixture, name);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lost_redeem_reply_with_no_budget_left_keeps_the_registration(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { chat_budget: 50, ..Default::default() },
+    );
+    let mut client = fixture.client("a")?;
+    let code = fixture.voucher();
+    fixture.fault(Fault::LoseRedeemReply);
+    let error = client.redeem(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Lost));
+    fixture.fault(Fault::None);
+    // the first batch used the whole budget: the probe gets `Quota`
+    client.redeem(&code)?;
+    assert!(client.snapshot()?.gateways[0].registered);
+    assert_eq!(stock(&client), 0);
+    drop(client);
+    let state = fixture.read_state("a")?;
+    assert!(state["gateways"][0]["pending"].is_null());
+    assert!(state["gateways"][0]["registration"].is_string());
     Ok(())
 }
 

@@ -510,13 +510,14 @@ each new code gets a row in the same change.
   makes a new list for each person in turn is not found today.
 - helper logs (join and link) cost a chat token and get no refund until
   stage C.
-- a lost reply of `Redeem` (or a crash before the save) wastes the voucher
-  until stage C; a retry gets `conflict`. the text now says that the code
-  may be used (`RedeemProblem::Lost`). the full fix: the client saves the
-  secret before the request (a pending field that `Client::connection`
-  treats as unfinished), and on `conflict` or a network error with a
-  pending secret it sends `issue` with it; a good reply proves the
-  registration. the first batch is lost. a separate task.
+- a lost reply of `Redeem` keeps the voucher (the pending secret), but the
+  first batch of tokens of that reply is lost: the probe `Issue` gives a
+  new batch, and the server counts both in the budget. a start by another
+  way (`initialize` with a server code, `initialize_from_link`) over a half
+  voucher state drops the pending secret, and the voucher is lost with it.
+  a `take_grant` that sets a registration does not clear a `pending` secret
+  of the same gateway; it does no harm, because a registered gateway
+  refuses a second redeem.
 - a pending log for a new chat: `create_log` spends the token before the
   chat is saved. a failed request after it is taken back (`drop_new_log`),
   but a crash or a lost connection between `settle` and the save still

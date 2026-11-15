@@ -37,15 +37,15 @@ reads, and this device paid its log with a token, the gateway gives the
 token back. a profile with an enrollment secret keeps working on that path.
 
 what waits. the helper logs of a join and of a link cost a token with no
-refund, and a lost reply of a voucher wastes it (the text then says that
-the code may be used), until stage C. no screen or command adds a second
-gateway by a voucher, shows a halted gateway or lifts its halt, or shows
-the texts of a refused voucher at the first start (the first-start form of
-`im-gui` takes no voucher); the worker has the commands, and the screens
-come in stage E. access invitations and the group join name come in stages
-C and D. client and server accept TLS 1.3 only.
-[docs/standards.md](docs/standards.md) names the standard behind each
-design choice.
+refund until stage C. a voucher survives a lost reply: when the text says
+that the server did not answer, the person tries the same code again. no
+screen or command adds a second gateway by a voucher, shows a halted
+gateway or lifts its halt, or shows the texts of a refused voucher at the
+first start (the first-start form of `im-gui` takes no voucher); the worker
+has the commands, and the screens come in stage E. access invitations and
+the group join name come in stages C and D. client and server accept TLS
+1.3 only. [docs/standards.md](docs/standards.md) names the standard behind
+each design choice.
 
 group admission follows the [group admission plan][admission]: a one-time
 code admits once, each link request waits for an owner or an admin with

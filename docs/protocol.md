@@ -269,21 +269,36 @@ right (32 bytes), and the first 4 bytes of the SHA-256 of all before. the
 client sends the right in `redeem`. this form is for stage A; a later stage
 can replace it with a new version.
 
-the client redeems a code as follows: it reads and checks `token_keys`,
-makes a random 32-byte secret, and sends `redeem` with `batch` blinded
+the client redeems a code as follows. it reads and checks `token_keys`. if
+the gateway holds a pending secret (`Gateway.pending`, see
+[storage](storage.md)) from an earlier try, it sends `issue` with that
+secret and `batch` blinded elements, and the right of the code is not sent.
+a good reply, or `quota` (the server checks the registration before the
+budget), shows that the registration is the pending secret: the client
+keeps it, with the tokens of a good reply, and the redeem ends with
+success. `unauthorized` shows that it is no registration, and the client
+goes on with the same secret. with no pending secret the client makes a
+random 32-byte secret and saves it as pending, with the gateway if it is
+new, before the request. then it sends `redeem` with `batch` blinded
 elements (`batch` plus one when the gateway is the first one and the
-profile has no self group). it keeps the secret and the tokens only after
-the reply. `unauthorized` is a damaged or unknown code, `conflict` a used
-code, and `quota` a day with no free place; a refused `redeem` leaves the
-right unused only for `quota`. when the reply does not come (a network
-error or a timeout), the server may have used the right. the client then
-says that the server did not answer and that the code may be used; a new
-try gets `conflict` if it was, and then the person asks for a new code. the
-secret is kept in memory only, so the registration of that try is lost
-until stage C. on this path a bad key list of the gateway gives
-`Problem::Invalid` and no halt, because the check runs on a copy of the
-gateway entry (a new one, or the entry of an enrolled profile) and the
-found split is not kept.
+profile has no self group). a `registered` reply is saved with the
+registration, the keys, and the tokens, and `pending` is cleared, in one
+transaction. `conflict` may be the earlier try of this client, so the
+client sends the `issue` probe once with the secret of the request: a good
+reply or `quota` proves the registration, `unauthorized` gives `Used`.
+`unauthorized` is a damaged or unknown code, and `quota` a day with no free
+place; for both the server took nothing and the client clears `pending`.
+when the reply does not come (a network error or a timeout), the server may
+have used the right. the client keeps `pending` and says that the server
+did not answer and that the same code must be tried again; the next try
+finds the registration with the probe, also after a crash of the client.
+what stays: the first batch of the lost `registered` reply is lost, and the
+probe takes a second batch from the budget; a start by another way
+(`initialize` with a server code or a link) over a half voucher state drops
+the pending secret; the secret is on one device. on this path a bad key
+list of the gateway gives `Problem::Invalid` and no halt, because the check
+runs on a copy of the gateway entry (a new one, or the entry of an enrolled
+profile) and the found split is not kept.
 
 the server checks a token in this order, all in the transaction of the
 operation:

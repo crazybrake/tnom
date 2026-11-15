@@ -109,12 +109,18 @@ application tables, all inside the encrypted database, represent:
   form, and a new link on the same vault and password replaces the state. a
   waiting link (`own` is set), a registration, a chat, or an outbox item
   keeps the connection. no data is deleted.
-- a voucher start: `Client::initialize_with_voucher` keeps the state in
-  memory and saves it after the reply to `Redeem`, in one transaction, with
-  the registration secret, the key list, and the first stock. a refused or
-  lost request saves nothing. `Client::redeem` on a running profile saves
-  the registration, the keys, and the stock of the gateway in one
-  transaction after the reply, and adds the gateway at that time.
+- a voucher: `Gateway.pending` (default none) is the secret of a `Redeem`
+  whose result is not known. it is a secret of the kind of `registration`:
+  it is never in a grant, a link reply, or a log, and it has no `Debug`.
+  both `Client::initialize_with_voucher` and `Client::redeem` save it, and
+  the gateway if it is new, in one transaction before `Redeem` leaves. the
+  reply is saved in one transaction: the registration, the keys, the stock,
+  and `pending` none. a refusal that shows that the server took nothing
+  (`unauthorized`, `quota`, or `conflict` with no registration) saves
+  `pending` none. a lost reply keeps it. a state of the first start that
+  has `pending` and nothing else is no profile (see the rule of
+  `Client::connection` above), and the same code resumes it. a state of an
+  older build has no `pending` and loads with none.
 - `keys_sent` of a chat: the counter of the key list that this client told
   the chat last (default 0).
 - chats: a local chat ID, the MLS group ID, the own signature key of this

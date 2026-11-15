@@ -215,13 +215,22 @@ change. the state is of 2026-11-09.
   `an_exchange_with_one_spent_token_keeps_the_rest`,
   `four_dead_tokens_end_a_new_chat_with_a_clear_problem`,
   `a_failed_refill_leaves_a_small_stock_in_use`,
-  `a_lost_redeem_reply_says_that_the_code_may_be_used`); unit tests in
-  `tokens.rs`. a failed refill uses the stock when it has tokens; a halt in
-  the refill gives the enrollment, else `NoAccess`; four refused tokens
-  give `Problem::Invalid`; a `Redeem` with no reply gives
-  `RedeemProblem::Lost`. the test module has `Fault::LoseCreateLogReply`,
-  `Fault::IssueUnavailable`, `Fault::LoseRedeemReply`, `Fixture::register`,
-  and `Fixture::reopen_tampered`.
+  `a_lost_redeem_reply_says_to_try_the_same_code`,
+  `a_lost_redeem_reply_keeps_the_voucher_at_first_start`,
+  `a_lost_redeem_reply_keeps_the_voucher_of_a_profile`,
+  `a_pending_registration_is_taken_before_a_new_voucher_is_used`,
+  `a_refused_voucher_leaves_no_pending_secret`,
+  `a_lost_redeem_reply_with_no_budget_left_keeps_the_registration`); unit
+  tests in `tokens.rs` and `gateway.rs`
+  (`a_pending_secret_is_saved_and_loaded`,
+  `a_state_with_no_pending_field_loads`,
+  `a_pending_secret_alone_is_no_profile`). a failed refill uses the stock
+  when it has tokens; a halt in the refill gives the enrollment, else
+  `NoAccess`; four refused tokens give `Problem::Invalid`; a `Redeem` with
+  no reply gives `RedeemProblem::Lost`. the test module has
+  `Fault::LoseCreateLogReply`, `Fault::IssueUnavailable`,
+  `Fault::LoseRedeemReply`, `Fixture::register`, and
+  `Fixture::reopen_tampered`.
 - refund: `Client::refund` (`tokens.rs`), called by `delete_and_tell` in
   `client/group.rs` when a person deletes a chat. it sends `delete_log`
   with the manage token and one blinded element, and the finalized token
@@ -258,8 +267,8 @@ change. the state is of 2026-11-09.
   list: signature with the pin, one public key for each listed key that
   hashes to its ID (`BadKey`), the held list and `told` (`KeySplit`).
   `read_keys` in `client/tokens.rs` only reads the reply and the batch
-  size. a bad list in a voucher path leaves no halt: `redeem_right` checks
-  a copy of the gateway and gives `Problem::Invalid`.
+  size. a bad list in a voucher path leaves no halt: `redeem_voucher`
+  checks a copy of the gateway and gives `Problem::Invalid`.
 - `Gateway.told`, `Halt.lists` (`client/gateway.rs`), `Chat.keys_sent` and
   `App::Keys` (`client/state.rs`). the record is queued in `queue_keys` and
   read in `receive` (`client/sync.rs`) and `receive_group`
@@ -284,23 +293,33 @@ change. the state is of 2026-11-09.
   (`im_wire::voucher::VoucherCode`) on the gateway with the pin of the
   code, or adds the gateway. it refuses a gateway with a registration
   (`RedeemProblem::Registered`) before any request. the work is
-  `redeem_right` in `client/tokens.rs`: it reads the key list with the same
-  checks as `refresh_keys` (`read_keys`, `check_list`), makes a random
-  32-byte secret, blinds `batch` elements (one more for the self group when
-  the gateway is the first one and `own` is none), sends `Redeem`, and
-  checks the proof. the registration, the keys, and the stock are saved in
-  one transaction after the reply; nothing is saved before it. the extra
-  token pays the self group (`create_self`, `client/devices.rs`); a failure
-  of that step does not fail the redeem.
+  `Client::redeem_voucher` in `client/tokens.rs`: it reads the key list
+  with the same checks as `refresh_keys` (`read_keys`, `check_list`), makes
+  a random 32-byte secret, blinds `batch` elements (one more for the self
+  group when the gateway is the first one and `own` is none), sends
+  `Redeem`, and checks the proof. before `Redeem` leaves, the secret is
+  saved as `Gateway.pending` (with the gateway, if it is new); the
+  registration, the keys, and the stock are saved with `pending` none in
+  one transaction after the reply. a gateway with `pending` gets an `Issue`
+  probe with it first (a good reply or `Quota`: the registration is ours;
+  the right is not sent); `Conflict` gets one probe with the secret of the
+  request; a refusal that shows that the server took nothing clears
+  `pending`; a lost reply keeps it and gives `RedeemProblem::Lost`. the
+  extra token pays the self group (`create_self`, `client/devices.rs`); a
+  failure of that step does not fail the redeem.
 - `Client::initialize_with_voucher(vault, connector, code)` makes a new
-  profile from a voucher. it keeps the state in memory and saves it after
-  the reply, so a refused code leaves no state in the vault (this closes
-  the open point of "a failed first link" for this path).
-  `Client::connection` still reads the state of a failed first link as no
-  profile.
-- `RedeemProblem` (`Invalid`, `Used`, `Full`, `Registered`): a text that
-  does not decode and `unauthorized` are `Invalid`, `conflict` is `Used`,
-  `quota` is `Full`. a lost reply wastes the voucher until stage C.
+  profile from a voucher with the same `redeem_voucher`. it saves the state
+  with `pending` before the request. a vault that holds an unfinished state
+  (`State::unfinished`) with the pin of the code goes on from it, with the
+  probe; one with another pin starts again and drops the old `pending`; a
+  profile is refused. a refused code leaves a state with no `pending` and
+  no registration, which `Client::connection` reads as no profile. a start
+  by another way over a half voucher state drops `pending` (no code for
+  it).
+- `RedeemProblem` (`Invalid`, `Used`, `Full`, `Registered`, `Lost`): a text
+  that does not decode and `unauthorized` are `Invalid`, `conflict` is
+  `Used`, `quota` is `Full`, and no reply is `Lost` (the same code can be
+  tried again).
 - `im-app`: `Start::Voucher(VoucherInput)`, `Command::Redeem { code }`;
   `onboard::{is_voucher_code, check_voucher_code}`. the first-start form of
   `im` (`im-tui/src/setup.rs`) takes `imv1:` as it takes `ims1:`. the

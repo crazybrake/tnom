@@ -761,6 +761,18 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
 }
 
 impl State {
+    /// A first link or a voucher that did not finish leaves a state
+    /// that is no profile: setup resumes. A `pending` secret alone
+    /// does not make a profile.
+    pub fn unfinished(&self) -> Result<bool> {
+        let first = self.first_gateway()?;
+        Ok(first.enrollment.is_none()
+            && first.registration.is_none()
+            && self.own.is_none()
+            && self.chats.is_empty()
+            && self.outbox.is_empty())
+    }
+
     pub fn load(conn: &Connection) -> Result<Self> {
         record_get(conn, STATE)?
             .ok_or_else(|| anyhow!("stored client missing"))

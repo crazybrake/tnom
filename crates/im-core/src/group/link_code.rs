@@ -603,8 +603,10 @@ mod tests {
         // a length longer than the text
         assert!(!opens(&plain(length + 1, &good, b"")));
         // a length over the limit
-        let big = (MAX_GRANTS + 1) as u32;
-        assert!(!opens(&plain(big, &vec![b' '; MAX_GRANTS + 1], b"")));
+        let mut padded = good.clone();
+        padded.resize(MAX_GRANTS + 1, b' ');
+        let big = padded.len() as u32;
+        assert!(!opens(&plain(big, &padded, b"")));
         // grants that are not a list of grants
         assert!(!opens(&plain(2, b"{}", b"welcome")));
         assert!(!opens(&plain(4, b"nope", b"welcome")));

@@ -760,8 +760,14 @@ impl Client {
         let posted =
             self.post_join(&state, gateway, &code, package, &reply);
         if let Err(error) = posted {
-            // No chat holds the log: take back the place.
-            self.drop_new_log(gateway, &reply, &manage, paid);
+            // A refusal shows that the server holds no post: take back
+            // the place. After a network error it may hold the post, and
+            // the creator writes its welcome to this log, so it stays.
+            let refused = error.is::<JoinProblem>()
+                || error.downcast_ref::<ServiceError>().is_some();
+            if refused {
+                self.drop_new_log(gateway, &reply, &manage, paid);
+            }
             return Err(error);
         }
         self.vault.transaction(|conn| {

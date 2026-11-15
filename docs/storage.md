@@ -142,7 +142,10 @@ application tables, all inside the encrypted database, represent:
   lost reply, or a crash after it, loses the new tokens, and the old tokens
   are dropped later with `conflict`. a new chat pays its log before the
   chat is saved, and no pending log is stored, so a crash between the spend
-  and the save loses the place; a failed request is taken back at once.
+  and the save loses the place; after a refused request the client tries to
+  take the log back (best effort; `create_contact` and `join` only). after
+  a network error of the join post it keeps the log, because the server may
+  hold the post.
 - a creating chat also holds its join box, join secret, expiry, request
   cursor, and a pending add with its commit, welcome, and reply log.
 - a group join attempt has the stage "preparing" until its reply log

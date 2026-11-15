@@ -1085,6 +1085,23 @@ fn a_lost_redeem_reply_with_no_budget_left_keeps_the_registration(
     Ok(())
 }
 
+#[test]
+fn a_lost_join_post_reply_keeps_the_reply_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact()?;
+    fixture.fault(Fault::LosePostReply);
+    assert!(bob.join(&code).is_err());
+    fixture.fault(Fault::None);
+    // the server may hold the post: its reply log stays
+    assert!(seen(&fixture, "delete_log").is_empty());
+    common::pump(&mut alice, &mut bob)?;
+    let chat = &alice.snapshot()?.chats[0];
+    assert_eq!(chat.problem, None);
+    Ok(())
+}
+
 /// A mailbox that tells how many chats the stored profile has when a
 /// `DeleteLog` arrives.
 struct Probe {

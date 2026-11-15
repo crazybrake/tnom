@@ -550,6 +550,10 @@ each new code gets a row in the same change.
 - `Client::create_self` after a voucher start drops its error with no log
   line; a later link makes the group. `im-core` has no log facility, so the
   same holds for the error of a refund and of `drop_new_log`.
+- after a timeout of `CreateJoinBox` the clean-up sends `DeleteLog` with
+  its own deadline, so the person can wait two deadlines before the error
+  shows. a join whose post got no reply keeps its reply log (the place is
+  lost) so that the welcome of the creator is not refused.
 - `halts()` reads each `NoAccess` as a halt. the callers skip gateways with
   no registration, so no case is wrong today.
 - tests: the root path on a device B and `find_or_add` from an offer; a

@@ -257,7 +257,9 @@ change. the state is of 2026-11-09.
   (`tokens.rs`), called by `create_contact_on` and `join` (`client.rs`),
   shares `delete_log` with `refund`. tests: `tests/access.rs`
   (`a_used_direct_code_costs_no_place`,
-  `an_unavailable_join_box_costs_no_place`);
+  `an_unavailable_join_box_costs_no_place`,
+  `a_lost_join_post_reply_keeps_the_reply_log`); `join` calls it only for a
+  refusal of the server, not for a network error;
   `Fault::CreateJoinBoxUnavailable`.
 
 ## key consistency (client)

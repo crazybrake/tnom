@@ -109,9 +109,10 @@ operations:
 - `token_keys {}` gives each key that still verifies, with a current key of
   each kind, in one signed list: `token_keys {list, publics, batch}`.
   `publics[i]` is the public key of `list.keys[i]`, and `batch` is the
-  batch size of the gateway (`--token-batch`). the client checks the list
-  (below) and that each public key hashes to its `id`. a gateway with no
-  TLS identity gets `unavailable`.
+  batch size of the gateway (`--token-batch`). the client refuses a `batch`
+  of 0 or over 500 (`Problem::Invalid`), checks the list (below), and
+  checks that each public key hashes to its `id`. a gateway with no TLS
+  identity gets `unavailable`.
 - `redeem {right, secret, blinded}` uses a registration right once. a used
   right gets `conflict`, an unknown right `unauthorized`. `secret` is a
   random 32-byte value of the client; the server keeps its SHA-256 only,
@@ -138,26 +139,30 @@ operations:
   chat, and only when this device paid the log with a token and holds its
   manage token, the gateway has a registration and is not halted, and
   nobody else reads the log: a direct chat that the peer did not join or
-  that the peer left, or a group with no other member and no other own
-  device. a halted gateway gets no `delete_log`, because a refund is a new
-  token under its key. a `refunded` with a key that is not the current chat
-  key of the held list is refused. the chat is deleted on this device
-  first, and a failed request does not stop the delete of the chat on this
-  device, and the place does not return then. a device that learns of the
-  delete from another own device sends no `delete_log`.
+  that the peer left, or a group with no other member; in both cases the
+  profile has no other own device in the chat. a halted gateway gets no
+  `delete_log`, because a refund is a new token under its key. a `refunded`
+  with a key that is not the current chat key of the held list is refused.
+  the chat is deleted on this device first, and a failed request does not
+  stop the delete of the chat on this device, and the place does not return
+  then. if the gateway removes the log and the reply is lost, the place is
+  lost for good, because a retry gets `unauthorized` (the client sends no
+  retry). a device that learns of the delete from another own device sends
+  no `delete_log`.
 - `exchange {kind, tokens, blinded}` spends tokens of a key that still
   verifies and gives the same count of tokens with the current key. the
   counts must match and be 1 to the batch size, else `invalid`.
 
 the signed key list. the gateway signs its list of token keys with its TLS
-key, so that one person cannot get a key of its own without a proof. the
-keys rise strictly by (kind, `starts_at`), `chat` before `invite`: one
-order, so that equal sets are equal lists. if the list of today is not the
-stored list, the counter goes up by 1 (the first list is 1), and the
-gateway signs and stores the new list in the transaction of the request. so
-a turnover, a rotation, and an old key that leaves each make a new counter,
-and the counter never goes down. two lists of one counter with other keys
-prove a split. the signed bytes are, in this order:
+key. so the gateway cannot give one person a key of its own without the
+proof of a split: two lists of one counter with other keys. the keys rise
+strictly by (kind, `starts_at`), `chat` before `invite`: one order, so that
+equal sets are equal lists. if the list of today is not the stored list,
+the counter goes up by 1 (the first list is 1), and the gateway signs and
+stores the new list in the transaction of the request. so a turnover, a
+rotation, and an old key that leaves each make a new counter, and the
+counter never goes down. two lists of one counter with other keys prove a
+split. the signed bytes are, in this order:
 
 | bytes | value |
 | --- | --- |
@@ -181,9 +186,11 @@ so a list that a peer passes on is as good as a list from the gateway.
 
 how the client pays. a gateway with a registration pays each new log with
 the first chat token of its stock; a gateway with an enrollment secret and
-no registration pays with the enrollment. the helper logs of a join and of
-a link cost one chat token too and get no refund. a log that a token paid
-has its join boxes with `create_join_box` and no payment.
+no registration pays with the enrollment. a halted gateway takes no token,
+but its enrollment secret still pays when the profile holds one; with no
+enrollment a new log there fails with `NoAccess`. the helper logs of a join
+and of a link cost one chat token too and get no refund. a log that a token
+paid has its join boxes with `create_join_box` and no payment.
 
 - stock: when the stock is under 10, the client sends `issue` with the
   batch size that `token_keys` named (never a constant) before the log. on
@@ -257,6 +264,9 @@ profile has no self group). it keeps the secret and the tokens only after
 the reply. `unauthorized` is a damaged or unknown code, `conflict` a used
 code, and `quota` a day with no free place; a refused `redeem` leaves the
 right unused only for `quota`. a lost reply wastes the right until stage C.
+on this path a bad key list of the gateway gives `Problem::Invalid` and no
+halt, because the check runs on a copy and no gateway entry holds the
+result yet.
 
 the server checks a token in this order, all in the transaction of the
 operation:
@@ -765,8 +775,7 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    `grant` (the grant of the link reply). each other device adds the
    gateway and takes the registration and the enrollment secret that it
    does not hold. it goes only when the person has two or more devices. an
-   old build ignores this kind (and an offer with a `gateway` field),
-   because it cannot read the event.
+   old build ignores this kind, because it cannot read the event.
 
 the order for one chat is `offer`, `leaf`, `link`, `package`, then the Add
 commit, then `welcome`. the link of a leaf needs the leaf key first, so D2
@@ -797,6 +806,15 @@ order. M is the maker.
 1. M changes the signature key of its own leaf (see below) and erases the
    root after the merge of that commit. a person stays in the chat while
    any leaf of its root is there.
+
+version skew. an old build reads no `offer` or `root` that has a `gateway`
+field: the parse fails and the build drops the event. so an old linked
+device never gets the offer of a chat on a second gateway. the primary
+sends an offer once, so after the device upgrades the chat does not come
+until the offer is sent again (there is no re-offer yet). a new device M
+that is not the primary and makes a chat on a second gateway sends `root`
+to an old primary; the primary drops it, and the adopt stays at the step
+`RootSent`.
 
 if M deletes or leaves the chat before the primary joined, the primary
 drops the arrival and the root and makes no leaf.
@@ -861,7 +879,10 @@ with these rules; another receiver ignores it:
    goes; a counter lower than `told`, or the same counter with other keys,
    is a split.
 
-a split keeps both lists, the problem, and the chat in the halt record.
+a halted gateway ignores a told list. a split keeps both lists and the
+problem in the halt record. the record names the chat when a told list
+found the split. when the list of the gateway found it, against the held
+list or a held `told` list, the record names no chat.
 
 ### caps record
 

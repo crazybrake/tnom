@@ -317,13 +317,17 @@ registered people.
   counter than a list that the client held or was told is the same proof.
   the client then stops spending tokens on that gateway only (`pay` gives
   `NoAccess`; refill and exchange stop; reads, sends, and other gateways go
-  on), shows `GatewayProblem::KeySplit` with the chat of the peer, and
-  keeps both lists. a list of a peer with a bad signature or another pin is
-  ignored, and a list that the gateway did not sign changes nothing: a peer
-  cannot stop a gateway or change a held list with a lie. a list that the
-  gateway shows with a bad signature, or with a public key that does not
-  hash to its ID, halts it with `BadKey`. a person lifts a halt with
-  `Client::resume_gateway`.
+  on), shows `GatewayProblem::KeySplit`, and keeps both lists. the halt
+  names the chat of the peer when a list that a peer told found the split;
+  when the list of the gateway found it against a held list or a held told
+  list, it names no chat. a list of a peer with a bad signature or another
+  pin is ignored, and a list that the gateway did not sign changes nothing:
+  a peer cannot stop a gateway or change a held list with a lie. a list
+  that the gateway shows with a bad signature, or with a public key that
+  does not hash to its ID, halts it with `BadKey`. a halted gateway ignores
+  a told list. on the path of a voucher no gateway entry holds the result
+  yet, so a bad list gives `Problem::Invalid` and no halt. a person lifts a
+  halt with `Client::resume_gateway`.
 - limit: a person with no peer on the gateway cannot compare.
 - limit: an operator that makes a new list (a higher counter) for each
   person in turn keeps two persons on different keys. it shows as key

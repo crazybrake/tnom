@@ -90,15 +90,17 @@ application tables, all inside the encrypted database, represent:
   state. each has an ID (the first is 0), the endpoint, the pinned
   certificate, a shown name (the host of the endpoint), the registration
   secret, the enrollment secret, the stock of chat tokens, the batch size
-  (default 50), the token keys seen, and the reason that new chats are
-  stopped, the last key list that passed the checks (`list`), and the list
-  with the highest counter that a peer told and the gateway did not show
-  yet (`told`). the reason that new chats are stopped (`halted`) holds the
-  problem (`KeySplit` or `BadKey`), the chat of the peer that told the
-  other list, and `lists`: the two lists that do not agree. a device that
-  waits for a link has a gateway with no secret. the state of an older
-  version has one `connection` and one `enrollment`: the load reads them as
-  gateway 0 and the next save writes `gateways`.
+  (default 50; the client takes 1 to 500 from `token_keys` and refuses
+  other values with `Problem::Invalid`), the token keys seen, and the
+  reason that new chats are stopped, the last key list that passed the
+  checks (`list`), and the list with the highest counter that a peer told
+  and the gateway did not show yet (`told`). the reason that new chats are
+  stopped (`halted`) holds the problem (`KeySplit` or `BadKey`), the chat
+  of the peer (only when a told list found the split), and `lists`: the two
+  lists that do not agree. a device that waits for a link has a gateway
+  with no secret. the state of an older version has one `connection` and
+  one `enrollment`: the load reads them as gateway 0 and the next save
+  writes `gateways`.
 - an unfinished first link: `Client::initialize_from_link` saves the state
   before its first `PostJoin`. when that request fails, the state holds
   gateway 0 with a connection and nothing else: no enrollment, no

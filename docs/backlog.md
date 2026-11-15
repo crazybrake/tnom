@@ -325,6 +325,14 @@ of `im-evidence` went from 112 s to 12 s. open: the MLS and other crypto
 crates are still not optimized in dev builds; measure a full workspace run
 before a change there.
 
+found on 2026-11-15: a new test binary waits 1.5 to 2 minutes at its first
+start while `syspolicyd` and `XprotectService` are busy (the process stands
+at `_dyld_start` with no CPU use). this looks like the macOS check of new
+programs; it is not proven. a full run with many new test binaries takes
+much longer for this reason. the owner can put the terminal into "Developer
+Tools" (Privacy & Security); that is the owner's choice, and it lowers a
+protection.
+
 ## native UI for the iOS client
 
 the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
@@ -491,14 +499,32 @@ each new code gets a row in the same change.
 - a chat that a linked device joins has `paid` off, so the device sends its
   enrollment (when it holds one) for the join box of a log that a token
   paid. the server accepts it. to do: put `paid` in the offer.
-- a device with an old build ignores the `gateway` event and an offer of a
-  chat on another gateway, and the chat does not appear there until the
-  build is new. to do: show that reason in the transfer list of the
-  primary.
+- a device with an old build ignores the `gateway` event. it also drops the
+  offer of a chat on a second gateway, because the parse of the offer
+  fails, and the primary sends an offer only once, so after the upgrade the
+  chat never comes. to do: a re-offer, and show the reason in the transfer
+  list of the primary. second case: a new device that is not the primary
+  sends `root` for its own chat on a second gateway to an old primary; the
+  old primary drops it, and the adopt stays at `RootSent`.
 - a way to export the two lists of a split as a proof that a person can
   show to others.
 - a rule against key changes before the end of a period: a gateway that
   makes a new list for each person in turn is not found today.
+- helper logs (join and link) cost a chat token and get no refund until
+  stage C.
+- a lost reply of `Redeem` wastes the voucher until stage C; a retry gets
+  `conflict`.
+- if the server deletes a log for `DeleteLog` and the reply is lost, the
+  place is lost for good: the chat is deleted already and a retry gets
+  `unauthorized`.
+- a device with a registration and no enrollment cannot make a join box for
+  a log that an enrollment paid: the server refuses a free box for a log
+  that no token paid, and `box_payment` gives none. it cannot happen while
+  the link grant carries the enrollment; it becomes real when the
+  enrollments go (stage E).
+- a `DeleteLog` for a direct chat still in `Stage::Creating`, or for a
+  group of one, ends the join of a person who holds the code already or
+  whose request waits in the join box, with no word to that person.
 - the screen of a halted gateway, with the resume action
   (`Command::ResumeGateway`): stage E.
 - a test that injects a keys record of a peer, to show in one test that a

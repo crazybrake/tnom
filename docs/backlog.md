@@ -668,6 +668,12 @@ each new code gets a row in the same change.
   `Answer` to a down gateway must not stop the outbox of other gateways);
   no fault helper drops only `Answer` today.
 
+- a v3 pending commit with a `Target::Log` welcome is cleared (the welcome
+  has no place), but the merged commit leaves the leaf of the new device in
+  the self group of D1. that device never joins and counts toward
+  `MAX_DEVICES`. to do: remove such a leaf, or let D1 show it as a device
+  that never joined.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

@@ -5,8 +5,9 @@
 use super::gateway::Gateway;
 use super::join::WELCOME_WAIT;
 use super::state::*;
-use super::sync::{member, valid_package};
+use super::sync::{member, valid_package, Given};
 use super::tokens;
+use super::Problem;
 use super::{state, transfer, Client, ConnectionInfo, Connector};
 use crate::group::AnswerRef;
 use crate::{
@@ -487,15 +488,22 @@ impl Client {
             state.save(conn)
         })?;
         if let Err(error) = self.post_link() {
-            // The caller sees the error, so the attempt ends: the state
-            // is as before this call. (Only a stop between the save and
-            // the post leaves the attempt; the next sync posts the same
-            // request again.)
-            self.vault.transaction(|conn| {
-                let mut state = State::load(conn)?;
-                state.own = previous;
-                state.save(conn)
-            })?;
+            // Only a refusal that stored nothing ends the attempt (an
+            // answer of the server, or a final `closed`): the state is
+            // as before this call. A lost reply or a broken connection
+            // leaves the attempt, with its request and read token,
+            // because the server may have the post: the next sync posts
+            // the same bytes and the same hash, and gets the first
+            // number.
+            let refused = error.is::<ServiceError>()
+                || self.state()?.own.and_then(|own| own.joining).is_none();
+            if refused {
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    state.own = previous;
+                    state.save(conn)
+                })?;
+            }
             return Err(error);
         }
         Ok(shown)
@@ -1010,28 +1018,27 @@ impl Client {
                 };
                 let state = self.state()?;
                 let gateway = state.first_gateway()?.id;
-                self.need_answers(&state, gateway)?;
-                let sent =
-                    self.first_mailbox()?.request(Operation::Answer {
-                        log: log.log.clone(),
-                        manage: manage.clone(),
-                        join_box: join_box.clone(),
-                        number: *number,
-                        answer: welcome.clone(),
-                    });
-                // A refused answer is final (`conflict`: answered
-                // before; `unauthorized`: the request is gone): a retry
-                // would repeat for ever.
-                if let Err(error) = sent {
-                    let retry = match error.downcast_ref::<ServiceError>()
-                    {
-                        Some(ServiceError(code)) => {
-                            matches!(code, Code::Unavailable | Code::Quota)
-                        }
-                        None => true,
-                    };
-                    if retry {
-                        return Err(error);
+                let given = self.give_answer(
+                    &state, gateway, &log.log, manage, join_box, *number,
+                    welcome,
+                )?;
+                match given {
+                    Given::Done | Given::Final(_) => {}
+                    Given::Retry(error) => return Err(error),
+                    Given::Upgrade => {
+                        // The welcome cannot go: end the commit step, so
+                        // that sync does not fail for ever.
+                        self.vault.transaction(|conn| {
+                            let mut state = State::load(conn)?;
+                            if let Some(own) = state.own.as_mut() {
+                                own.pending = None;
+                            }
+                            state.save(conn)
+                        })?;
+                        return Err(super::ClientProblem(
+                            Problem::Upgrade,
+                        )
+                        .into());
                     }
                 }
             }

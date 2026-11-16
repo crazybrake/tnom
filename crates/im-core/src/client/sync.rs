@@ -8,12 +8,23 @@ use crate::{
 };
 use anyhow::{anyhow, Result};
 use im_wire::{
-    Blob, Code, Fixed, Operation, Reply, SignedKeyList, MAX_FETCH,
+    Blob, Code, Fixed, Operation, Reply, SignedKeyList, Token, MAX_FETCH,
     MAX_TEXT,
 };
 use openmls::prelude::*;
 use openmls_rust_crypto::RustCrypto;
 use tls_codec::Deserialize as TlsDeserialize;
+
+/// The result of one `Answer`; see `give_answer`.
+pub(super) enum Given {
+    Done,
+    /// The server does not name the feature `answers`.
+    Upgrade,
+    /// The server refused for good.
+    Final(anyhow::Error),
+    /// A later sync sends it again.
+    Retry(anyhow::Error),
+}
 
 pub(super) fn member(key: &[u8]) -> Result<MemberId> {
     Ok(MemberId(Fixed(key.try_into().map_err(|_| invalid())?)))
@@ -234,31 +245,62 @@ impl Client {
             // This member lost the manage token: nobody here can answer.
             return self.drop_item(position);
         };
-        self.need_answers(state, chat.gateway)?;
-        let sent = self.mailboxes.get(state, chat.gateway)?.request(
+        let given = self.give_answer(
+            state,
+            chat.gateway,
+            &log.log,
+            manage,
+            join_box,
+            number,
+            &item.payload,
+        )?;
+        match given {
+            Given::Done | Given::Final(_) => self.drop_item(position),
+            Given::Upgrade => {
+                Err(super::ClientProblem(Problem::Upgrade).into())
+            }
+            Given::Retry(error) => Err(error),
+        }
+    }
+
+    /// The one place that sends an `Answer` and sorts its result. A
+    /// refusal of the server is final (`conflict`: answered before;
+    /// `unauthorized`: the request is gone), a missing feature is
+    /// `Upgrade`, and `Unavailable`, `Quota`, or a network error is
+    /// a retry for the next sync.
+    pub(super) fn give_answer(
+        &mut self,
+        state: &State,
+        gateway: GatewayId,
+        log: &im_wire::LogId,
+        manage: &Token,
+        join_box: &im_wire::LogId,
+        number: u64,
+        answer: &Blob,
+    ) -> Result<Given> {
+        if let Err(error) = self.need_answers(state, gateway) {
+            return match error.downcast_ref::<super::ClientProblem>() {
+                Some(p) if p.0 == Problem::Upgrade => Ok(Given::Upgrade),
+                _ => Ok(Given::Retry(error)),
+            };
+        }
+        let sent = self.mailboxes.get(state, gateway)?.request(
             Operation::Answer {
-                log: log.log.clone(),
+                log: log.clone(),
                 manage: manage.clone(),
                 join_box: join_box.clone(),
                 number,
-                answer: item.payload.clone(),
+                answer: answer.clone(),
             },
         );
-        match sent {
-            Ok(_) => self.drop_item(position),
-            Err(error) => {
-                if error.is::<ServiceError>()
-                    && !is_down(&error)
-                    && !matches!(
-                        error.downcast_ref::<ServiceError>(),
-                        Some(ServiceError(Code::Quota))
-                    )
-                {
-                    return self.drop_item(position);
-                }
-                Err(error)
-            }
-        }
+        Ok(match sent {
+            Ok(_) => Given::Done,
+            Err(error) => match error.downcast_ref::<ServiceError>() {
+                Some(ServiceError(Code::Unavailable | Code::Quota))
+                | None => Given::Retry(error),
+                Some(_) => Given::Final(error),
+            },
+        })
     }
 
     fn set_problem(
@@ -593,31 +635,47 @@ impl Client {
             Err(error) => return Err(error),
         };
         let welcome = match &add.reply {
-            Target::Log(reply) => mailbox.request(Operation::Append {
-                log: reply.log.clone(),
-                write: reply.write.clone(),
-                record: add.welcome.clone(),
-                record_hash: None,
-            }),
+            Target::Log(reply) => mailbox
+                .request(Operation::Append {
+                    log: reply.log.clone(),
+                    write: reply.write.clone(),
+                    record: add.welcome.clone(),
+                    record_hash: None,
+                })
+                .map(|_| ()),
             Target::Answer { join_box, number } => {
                 let manage = chat.manage.clone().ok_or_else(invalid)?;
-                mailbox.request(Operation::Answer {
-                    log: log.log.clone(),
-                    manage,
-                    join_box: join_box.clone(),
-                    number: *number,
-                    answer: add.welcome.clone(),
-                })
+                match self.give_answer(
+                    &state,
+                    chat.gateway,
+                    &log.log,
+                    &manage,
+                    join_box,
+                    *number,
+                    &add.welcome,
+                )? {
+                    Given::Done => Ok(()),
+                    Given::Upgrade => {
+                        return self.close(index, Some(Problem::Upgrade));
+                    }
+                    Given::Final(error) => {
+                        // The joiner cannot get the welcome, and a
+                        // retry would repeat for ever.
+                        return self
+                            .close(index, Problem::from_error(&error));
+                    }
+                    Given::Retry(error) => return Err(error),
+                }
             }
         };
         if let Err(error) = welcome {
-            // A refused answer is final: the joiner cannot get the
-            // welcome, and a retry would repeat for ever.
+            // A refused reply log is final.
             if !error.is::<ServiceError>() {
                 return Err(error);
             }
             return self.close(index, Problem::from_error(&error));
         }
+        let mailbox = self.mailboxes.get(&state, chat.gateway)?;
         if let (Stage::Creating { join_box, .. }, Some(manage)) =
             (&chat.stage, &chat.manage)
         {

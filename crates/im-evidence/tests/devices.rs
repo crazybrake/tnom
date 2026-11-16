@@ -874,18 +874,52 @@ fn a_code_holder_cannot_read_the_reply() -> Result<()> {
     phone.join_device(&code, "Phone")?;
     first.sync()?;
     first.confirm_link(true)?;
-    // The reply is in the slot, but the read token is random on D2: the
-    // code does not hold it.
-    let fetched = fixture.mailbox().request(Operation::FetchAnswer {
-        join_box: seen.join_box.clone(),
-        number: 1,
-        read: seen.pin.clone(),
-    });
-    let error = fetched.err().unwrap();
+    // The reply is written to the slot by the next sync of D1.
+    first.sync()?;
+    // The box holds the one request of D2: number 1. The code holds no
+    // read token; the pin and the write token are the values of it that
+    // a holder could try.
+    let fetch = |read: Fixed<32>| {
+        fixture.mailbox().request(Operation::FetchAnswer {
+            join_box: seen.join_box.clone(),
+            number: 1,
+            read,
+        })
+    };
+    let error = fetch(seen.write.clone()).err().unwrap();
     assert!(matches!(
         error.downcast_ref::<ServiceError>(),
         Some(ServiceError(Code::Unauthorized))
     ));
+    // The answer is there: D2 reads it with its own token.
+    sync_all(&mut [&mut first, &mut phone])?;
+    assert_eq!(phone.snapshot()?.devices.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_lost_post_reply_on_a_link_posts_again_and_links() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let code = first.link_device(PASSWORD)?;
+    let vault = Vault::create(&fixture.root.path().join("d2"), PASSWORD)?;
+    fixture.fault(Fault::LosePostReply);
+    let failed = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    );
+    assert!(failed.is_err());
+    fixture.fault(Fault::None);
+    // The attempt stays: the next start posts the same request again and
+    // gets the first number back.
+    let mut phone = fixture.reopen("d2")?;
+    phone.sync()?;
+    let sas = phone.snapshot()?.link_sas.unwrap();
+    first.sync()?;
+    assert_eq!(request_of(&first), Some(("Phone".to_owned(), sas)));
+    first.confirm_link(true)?;
     sync_all(&mut [&mut first, &mut phone])?;
     assert_eq!(phone.snapshot()?.devices.len(), 2);
     Ok(())

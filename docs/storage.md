@@ -115,15 +115,18 @@ application tables, all inside the encrypted database, represent:
   the profile opens. a stored pending commit with a reply log target sends
   no welcome and ends.
 - an unfinished first link: `Client::initialize_from_link` saves the state
-  before its first `PostJoin`. when that request fails (the call returns an
-  error), the state holds gateway 0 with a connection and nothing else: no
-  enrollment, no registration, no `own`, no chats, no outbox. a stop
-  between the save of the waiting link and the post keeps the link; the
-  next sync posts the same request again. `Client::connection` reads this
-  state as no profile and returns none, so the client shows the setup form,
-  and a new link on the same vault and password replaces the state. a
-  waiting link (`own` is set), a registration, a chat, or an outbox item
-  keeps the connection. no data is deleted.
+  before its first `PostJoin`. when the server refuses that request (an
+  answer with an error code), the call returns the error and the state
+  holds gateway 0 with a connection and nothing else: no enrollment, no
+  registration, no `own`, no chats, no outbox. when the outcome is not
+  known (a lost reply, a broken connection) or the process stops, the
+  waiting link stays with its request and read token, and the next start or
+  sync posts the same bytes and the same hash and gets the first number.
+  `Client::connection` reads the refused state as no profile and returns
+  none, so the client shows the setup form, and a new link on the same
+  vault and password replaces the state. a waiting link (`own` is set), a
+  registration, a chat, or an outbox item keeps the connection. no data is
+  deleted.
 - a voucher: `Gateway.pending` (default none) is the secret of a `Redeem`
   whose result is not known. it is a secret of the kind of `registration`:
   it is never in a grant, a link reply, or a log, and it has no `Debug`.

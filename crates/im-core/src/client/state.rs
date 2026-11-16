@@ -90,6 +90,11 @@ pub(super) struct OwnDevices {
     /// None while a new device waits for its welcome.
     pub gid: Option<Vec<u8>>,
     pub leaf: MemberId,
+    /// The gateway of the self group. It is set when the group is made
+    /// (or when a new device starts to link) and never moves. A state
+    /// of before this field has the first gateway, which was the rule.
+    #[serde(default)]
+    pub gateway: GatewayId,
     pub log: Option<LogRef>,
     pub manage: Option<Token>,
     /// The log was paid with a token.
@@ -1319,6 +1324,7 @@ mod tests {
         let own = OwnDevices {
             gid: Some(vec![1; 16]),
             leaf: MemberId(Fixed([2; 32])),
+            gateway: 0,
             log: None,
             manage: None,
             paid: false,
@@ -1354,6 +1360,14 @@ mod tests {
             "reply": old_log(), "reply_manage": tok(9),
             "request": if request { waiting } else { serde_json::Value::Null },
         })
+    }
+
+    #[test]
+    fn an_own_record_with_no_gateway_loads_on_the_first_gateway() {
+        let mut value = own_value();
+        value.as_object_mut().unwrap().remove("gateway");
+        let own: OwnDevices = serde_json::from_value(value).unwrap();
+        assert_eq!(own.gateway, 0);
     }
 
     #[test]

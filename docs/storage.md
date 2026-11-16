@@ -152,15 +152,22 @@ application tables, all inside the encrypted database, represent:
   records, and the stage: creating, joining, ready, or closed. a chat holds
   the ID of its gateway (0 for an older chat) and whether its log was paid
   with a token. the self group holds the same flag for its log.
-- the self group lives on the gateway with the lowest `GatewayId` that has
-  a registration or an enrollment (`State::self_gateway`). before this rule
-  it lived on the lowest `GatewayId`; the two are the same for each profile
-  that started from a server code, a voucher, or a link. a profile that
-  started from a contact code or a group code has a first gateway with no
-  secret, a chat, and no self group (`own` is empty, `unfinished` is false
-  because of the chat). the self group is made after a voucher or an
-  enrollment gives a gateway access (`Client::ensure_self`). no stored
-  field changed, so older profiles load as before.
+- the self group lives on one gateway, stored as `own.gateway` when the
+  group is made (a new device stores its first gateway when it starts to
+  link). the gateway is chosen then: the lowest `GatewayId` that has a
+  registration or an enrollment (`State::self_gateway`). after that it
+  never moves, also when a lower gateway gets a registration later
+  (`State::home` reads the stored value). an older profile has no field; it
+  loads with the first gateway (ID 0), which was the old rule. a profile
+  that started from a contact code or a group code has a first gateway with
+  no secret, a chat, and no self group (`own` is empty, `unfinished` is
+  false because of the chat). the self group is made after a voucher or an
+  enrollment gives a gateway access (`Client::ensure_self`, after each
+  redeem). a voucher also sets `self_wanted` on its gateway (default false,
+  so older profiles load unmarked). `from_code` marks the first gateway of
+  a profile that started from a code (default false): with no secret it
+  gives the no-access text, not "not linked"; each sync tries to make the
+  self group while the mark is set and the group is missing.
 - the outbox of the self group can hold a `gateway` event with the
   registration and the enrollment secret of a gateway, and the arrival of
   an offered chat holds the pin and endpoint of its gateway. both stay in

@@ -291,8 +291,9 @@ impl Client {
         Ok(text.to_string())
     }
 
-    /// The mailbox of the first gateway: it holds the self group, the
-    /// join box of a link, and the reply logs of a link.
+    /// The mailbox of the gateway of the self group (`State::home`): it
+    /// holds the self group, the join box of a link, and the reply logs
+    /// of a link.
     fn first_mailbox(&mut self) -> Result<&mut dyn Mailbox> {
         let state = self.state()?;
         let id = state.home()?.id;
@@ -303,6 +304,8 @@ impl Client {
     /// device and the primary.
     pub(super) fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
+        // Before the log: a device that links makes no log.
+        ensure!(state.own.is_none(), DeviceProblem::Busy);
         let gateway =
             state.self_gateway().ok_or(AccessProblem::NoAccess)?;
         let (log, manage, paid) = self.create_log(gateway)?;
@@ -324,6 +327,7 @@ impl Client {
             state.own = Some(OwnDevices {
                 gid: Some(gid),
                 leaf,
+                gateway,
                 log: Some(log.clone()),
                 manage: Some(manage.clone()),
                 paid,
@@ -470,6 +474,7 @@ impl Client {
             state.own = Some(OwnDevices {
                 gid: None,
                 leaf: leaf.clone(),
+                gateway: state.first_gateway()?.id,
                 log: None,
                 manage: None,
                 paid: false,
@@ -587,7 +592,7 @@ impl Client {
     pub fn confirm_link(&mut self, accept: bool) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            // The first entry is the first gateway. A gateway with no
+            // The home gateway goes first in the grant. A gateway with no
             // secret gives a new device nothing, so it stays out.
             let first = state.home()?.id;
             let can_pay = state.access(first).is_ok();

@@ -1387,3 +1387,74 @@ fn a_finished_profile_is_not_overwritten_by_a_code() -> Result<()> {
     assert_eq!(fixture.read_state("b")?, before);
     Ok(())
 }
+
+#[test]
+fn the_self_group_stays_on_its_gateway_after_a_voucher_on_a_lower_one(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let t = fixture.second()?;
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    let code = alice.create_contact()?;
+    // S has id 0 and no secret
+    let (mut bob, _) = from_code(&fixture, "b", &code)?;
+    // a voucher on T (id 1) makes the self group there
+    assert_eq!(bob.redeem(&t.voucher())?, 1);
+    assert!(bob.snapshot()?.has_self);
+    // a voucher on S (id 0) must not move the self group
+    assert_eq!(bob.redeem(&fixture.voucher())?, 0);
+    drop(bob);
+    assert_eq!(fixture.read_state("b")?["own"]["gateway"], 1);
+    let mut bob = fixture.reopen("b")?;
+    // the link works on the gateway of the self group
+    let link = bob.link_device(common::PASSWORD)?;
+    assert!(!link.is_empty());
+    assert_eq!(t.shared.count("create_join_box"), 1);
+    assert_eq!(fixture.shared.count("create_join_box"), 1);
+    bob.sync()?;
+    Ok(())
+}
+
+#[test]
+fn a_voucher_on_another_gateway_lets_a_code_start_make_logs() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let t = fixture.second()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact()?;
+    let (mut bob, _) = from_code(&fixture, "b", &code)?;
+    bob.redeem(&t.voucher())?;
+    assert!(!bob.create_contact()?.is_empty());
+    bob.create_group("Mine")?;
+    // both logs are on T
+    assert_eq!(t.shared.count("create_log"), 3);
+    Ok(())
+}
+
+#[test]
+fn a_sync_makes_the_self_group_that_a_first_try_missed() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact()?;
+    let (mut bob, _) = from_code(&fixture, "b", &code)?;
+    fixture.fault(Fault::CreateLogUnavailable);
+    bob.redeem(&fixture.voucher())?;
+    assert!(!bob.snapshot()?.has_self);
+    fixture.fault(Fault::None);
+    bob.sync()?;
+    assert!(bob.snapshot()?.has_self);
+    Ok(())
+}
+
+#[test]
+fn a_code_start_that_leaves_its_only_chat_has_no_access() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact()?;
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    bob.leave(chat)?;
+    let error = bob.create_contact().unwrap_err();
+    assert_no_access(&error);
+    Ok(())
+}

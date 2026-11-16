@@ -556,8 +556,9 @@ impl Client {
         let id = state.first_gateway()?.id;
         client.redeem_voucher(&state, id, code.right, true)?;
         client.keyed.insert(id);
+        client.want_self(id)?;
         // The token for the self group is in the stock. A failure here
-        // does not undo the registration: a later link makes the group.
+        // does not undo the registration: a later sync or link makes the group.
         let _ = client.create_self();
         Ok(client)
     }
@@ -607,9 +608,35 @@ impl Client {
         result?;
         self.keyed.insert(id);
         self.dry.remove(&id);
-        // A failure does not undo the registration.
+        if extra {
+            self.want_self(id)?;
+        }
+        // A failure does not undo the registration; each sync tries
+        // again.
         let _ = self.ensure_self();
         Ok(id)
+    }
+
+    /// Marks that the self group of this gateway is still to be made.
+    fn want_self(&mut self, id: GatewayId) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            state.gateway_mut(id)?.self_wanted = true;
+            state.save(conn)
+        })
+    }
+
+    /// The retry of a self group that a voucher did not make: it runs
+    /// in each sync, and only for a gateway marked by a voucher.
+    pub(super) fn retry_self(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let wanted = state.self_gateway().is_some_and(|id| {
+            state.gateway(id).is_ok_and(|gateway| gateway.self_wanted)
+        });
+        if wanted {
+            self.ensure_self()?;
+        }
+        Ok(())
     }
 
     /// Makes the self group when it is missing and a gateway gives
@@ -617,7 +644,7 @@ impl Client {
     /// until a voucher or an enrollment gives it a gateway.
     pub fn ensure_self(&mut self) -> Result<()> {
         let state = self.state()?;
-        if state.own.is_some() || state.self_gateway().is_none() {
+        if state.has_self() || state.self_gateway().is_none() {
             return Ok(());
         }
         self.create_self()
@@ -668,6 +695,10 @@ impl Client {
                 Self::voucher_state(connection)
             }
         };
+        let mut state = state;
+        // The mark is stored: a profile that leaves its only chat is
+        // still no device that waits for a link.
+        state.gateway_mut(state.first_gateway()?.id)?.from_code = true;
         vault.transaction(|conn| state.save(conn))?;
         let mut client =
             Self::from_parts(vault, Mailboxes::new(connector));
@@ -731,7 +762,7 @@ impl Client {
 
     /// Creates a code for a new direct chat on the first gateway.
     pub fn create_contact(&mut self) -> Result<String> {
-        let gateway = self.state()?.first_gateway()?.id;
+        let gateway = self.state()?.home()?.id;
         self.create_contact_on(gateway)
     }
 
@@ -1475,10 +1506,7 @@ impl Client {
         let (devices, link, link_sas) = devices::views(&state)?;
         Ok(Snapshot {
             chats,
-            has_self: state
-                .own
-                .as_ref()
-                .is_some_and(|own| own.gid.is_some()),
+            has_self: state.has_self(),
             devices,
             link,
             link_sas,

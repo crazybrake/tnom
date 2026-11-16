@@ -211,7 +211,7 @@ impl Client {
             super::ClientProblem(Problem::ProfileFull)
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
-        let gateway = state.first_gateway()?.id;
+        let gateway = state.home()?.id;
         let (log, manage, paid) = self.create_log(gateway)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;

@@ -54,6 +54,15 @@ pub(super) struct Gateway {
     /// None for a device that waits for a link.
     #[serde(default)]
     pub enrollment: Option<Token>,
+    /// The profile started from a contact code or a group code on this
+    /// gateway: with no secret it has no access, and it waits for no
+    /// link.
+    #[serde(default)]
+    pub from_code: bool,
+    /// A voucher made the registration here and the self group is not
+    /// made yet: each sync tries again until it is.
+    #[serde(default)]
+    pub self_wanted: bool,
     /// The stock of chat tokens.
     #[serde(default)]
     pub chat: Vec<AccessToken>,
@@ -129,6 +138,8 @@ impl Gateway {
             registration: None,
             pending: None,
             enrollment: None,
+            self_wanted: false,
+            from_code: false,
             chat: Vec::new(),
             batch: default_batch(),
             keys: Vec::new(),
@@ -161,7 +172,9 @@ impl State {
 
     /// The secret that pays for a new log or join box on a gateway.
     /// A first gateway with no secret and no registration is a device
-    /// that waits for a link; another one gives no access.
+    /// that waits for a link (`NotLinked`), unless the profile started
+    /// from a code there (`from_code`); any other gateway with no secret
+    /// gives no access.
     pub fn enrollment(&self, id: GatewayId) -> Result<&Token> {
         let gateway = self.gateway(id)?;
         if let Some(enrollment) = &gateway.enrollment {
@@ -169,23 +182,22 @@ impl State {
         }
         if gateway.registration.is_none()
             && self.first_gateway()?.id == id
-            && self.waits_for_link()
+            && !gateway.from_code
         {
             return Err(DeviceProblem::NotLinked.into());
         }
         Err(AccessProblem::NoAccess.into())
     }
 
-    /// True for a new device that has no chat and waits for a link
-    /// reply. A profile that started from a code has a chat: it has no
-    /// access, but it does not wait.
-    fn waits_for_link(&self) -> bool {
-        self.chats.is_empty()
-            && self.own.as_ref().is_none_or(|own| own.joining.is_some())
+    /// True when this profile has a self group.
+    pub fn has_self(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| own.gid.is_some())
     }
 
-    /// The gateway of the self group: the lowest ID that has a
-    /// registration or an enrollment.
+    /// The gateway where a new self group is made: the lowest ID that
+    /// has a registration or an enrollment. Once the group exists, its
+    /// gateway is stored in `own.gateway` and never moves; `home` reads
+    /// that.
     pub fn self_gateway(&self) -> Option<GatewayId> {
         self.gateways
             .iter()
@@ -197,16 +209,20 @@ impl State {
             .min()
     }
 
-    /// The gateway that holds the self group, or the first gateway
-    /// when no gateway gives access (a device that waits for a link).
+    /// The gateway of the self group (the stored one). With no self
+    /// record it is the gateway where a group would be made, or the
+    /// first gateway when no gateway gives access.
     pub fn home(&self) -> Result<&Gateway> {
+        if let Some(own) = &self.own {
+            return self.gateway(own.gateway);
+        }
         match self.self_gateway() {
             Some(id) => self.gateway(id),
             None => self.first_gateway(),
         }
     }
 
-    /// The gateway with the lowest ID: it holds the self group.
+    /// The gateway with the lowest ID.
     pub fn first_gateway(&self) -> Result<&Gateway> {
         self.gateways
             .iter()
@@ -355,6 +371,29 @@ mod tests {
         state.gateways[1].registration = Some(Fixed([8; 32]));
         assert_eq!(state.self_gateway(), Some(1));
         assert_eq!(state.home().unwrap().id, 1);
+    }
+
+    #[test]
+    fn a_gateway_with_no_self_mark_loads_unmarked() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["gateways"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("self_wanted");
+        let back: State = serde_json::from_value(value).unwrap();
+        assert!(!back.gateways[0].self_wanted);
+    }
+
+    #[test]
+    fn a_gateway_with_no_code_mark_loads_unmarked() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["gateways"][0].as_object_mut().unwrap().remove("from_code");
+        let back: State = serde_json::from_value(value).unwrap();
+        assert!(!back.gateways[0].from_code);
     }
 
     #[test]

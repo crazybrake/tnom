@@ -452,7 +452,10 @@ impl Client {
     }
 
     fn pass(&mut self) -> Result<()> {
-        // A self group that fails stops no chat.
+        // A self group that fails stops no chat. A profile that has
+        // access and no self group makes it now (a failed first try
+        // gets another).
+        let _ = self.retry_self();
         let mut first = self.refresh_due().err();
         if let Err(error) = self.sync_self() {
             first.get_or_insert(error);

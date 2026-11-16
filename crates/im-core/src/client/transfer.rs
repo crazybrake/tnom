@@ -1566,6 +1566,7 @@ mod tests {
         let own = OwnDevices {
             gid: Some(vec![1; 16]),
             leaf: primary.clone(),
+            gateway: 0,
             log: None,
             manage: None,
             paid: false,

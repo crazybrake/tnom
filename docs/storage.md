@@ -152,6 +152,15 @@ application tables, all inside the encrypted database, represent:
   records, and the stage: creating, joining, ready, or closed. a chat holds
   the ID of its gateway (0 for an older chat) and whether its log was paid
   with a token. the self group holds the same flag for its log.
+- the self group lives on the gateway with the lowest `GatewayId` that has
+  a registration or an enrollment (`State::self_gateway`). before this rule
+  it lived on the lowest `GatewayId`; the two are the same for each profile
+  that started from a server code, a voucher, or a link. a profile that
+  started from a contact code or a group code has a first gateway with no
+  secret, a chat, and no self group (`own` is empty, `unfinished` is false
+  because of the chat). the self group is made after a voucher or an
+  enrollment gives a gateway access (`Client::ensure_self`). no stored
+  field changed, so older profiles load as before.
 - the outbox of the self group can hold a `gateway` event with the
   registration and the enrollment secret of a gateway, and the arrival of
   an offered chat holds the pin and endpoint of its gateway. both stay in

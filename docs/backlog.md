@@ -166,6 +166,20 @@ defect is in the shared Rust code.
   must reach the form together with the startup-error categories of
   `feat/ios-client`.
 
+## first start by a code follow-ups
+
+found in task 6 of gateways stage C.
+
+- open: a direct contact code saves its chat only after the join post gets
+  its number. a lost reply of that first post leaves no chat and no
+  attempt, and the post may be in the box: the next try with the same code
+  posts a new request. a group join saves the attempt first and does not
+  have this gap. the direct join could save its attempt before the post, as
+  the group join does.
+- open: `Problem::NoAccess` (library, text of the no-access rule) and
+  `AccessProblem::NoAccess` are two types for one case; `halts` reads the
+  first one. merge them when a screen needs the typed value.
+
 ## gateways stage A follow-ups
 
 from the final review of gateways stage A.

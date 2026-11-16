@@ -795,6 +795,7 @@ mod tests {
             role: None,
             requests: Vec::new(),
             invites: Vec::new(),
+            can_create: true,
             rights: im_core::group::Rights(0),
             admin_rights: im_core::group::Rights(0),
             history_differs: false,
@@ -807,6 +808,7 @@ mod tests {
         let path = root.path().join("p");
         let mut session = Session::new(path, false).unwrap();
         session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
             chats: vec![chat("a", "mine"), chat("b", "bee")],
             own_label: String::new(),
             server: String::new(),
@@ -978,6 +980,7 @@ mod tests {
         first.messages = messages;
         app.session.state.apply(Event::Update(
             Snapshot {
+                has_self: true,
                 chats: vec![first, chat("b", "bee")],
                 own_label: String::new(),
                 server: String::new(),

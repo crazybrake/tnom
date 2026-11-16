@@ -600,6 +600,7 @@ mod tests {
 
     fn snapshot(devices: Vec<DeviceView>) -> Snapshot {
         Snapshot {
+            has_self: true,
             chats: Vec::new(),
             own_label: String::new(),
             server: String::new(),

@@ -1041,6 +1041,7 @@ mod tests {
         let mut alpha = chat("a", "Alpha");
         alpha.messages = vec![message("m1", "hi", true)];
         bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1096,6 +1097,7 @@ mod tests {
         let mut alpha = chat("a", "Alpha");
         alpha.messages = vec![message("m1", "hi", true)];
         bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1133,6 +1135,7 @@ mod tests {
         let mut alpha = chat("a", "Alpha");
         alpha.messages = messages;
         bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1239,6 +1242,7 @@ mod tests {
             })
             .collect();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1352,6 +1356,7 @@ mod tests {
         three.timestamp = 1_700_000_020;
         alpha.messages = vec![one, two, three];
         bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),

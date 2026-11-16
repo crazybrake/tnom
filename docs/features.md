@@ -302,6 +302,35 @@ change. the state is of 2026-11-09.
   `Fault::CreateJoinBoxUnavailable`. a joiner makes no log, so `join` never
   calls it.
 
+## first start by a code (client)
+
+- `im-core/src/client.rs`: `Client::initialize_from_code`,
+  `Client::ensure_self`, `Snapshot.has_self`, `ChatView.can_create`;
+  `im-core/src/client/gateway.rs`: `State::{self_gateway, home}`,
+  `AccessProblem`. a contact code or a group code starts a profile with the
+  gateway of the code, no secret, and no self group. `join` runs at once. a
+  link code or a voucher gives `JoinProblem::Invalid`.
+- rules: the self group lives on the gateway with the lowest `GatewayId`
+  that has a registration or an enrollment. `create_self` fails with the
+  no-access text when there is none; each action that makes a log (new
+  contact, new group, invitation or link, device link) fails the same way,
+  and an approval in an existing box works. `redeem` calls `ensure_self`. a
+  definite refusal (an answer of the server, a `JoinProblem`, a client
+  problem) removes the chat of the try, so the vault is no profile and
+  setup resumes; a try with no answer keeps the attempt (a group join is a
+  chat); a finished profile is not overwritten.
+- tests: `im-evidence/tests/access.rs`
+  (`a_profile_starts_from_a_group_link_alone`,
+  `a_profile_starts_from_a_contact_code_alone`,
+  `a_later_voucher_makes_the_self_group`,
+  `a_code_of_another_type_starts_nothing`,
+  `a_refused_code_leaves_no_profile_and_a_good_code_then_works`,
+  `a_server_refusal_of_a_group_post_leaves_no_profile`,
+  `a_lost_group_post_reply_keeps_the_attempt`,
+  `a_finished_profile_is_not_overwritten_by_a_code`),
+  `im-evidence/tests/groups.rs`
+  (`an_admin_with_no_access_approves_but_makes_no_link`).
+
 ## key consistency (client)
 
 - `client/keycheck.rs`: `check_list` for a list from the gateway and

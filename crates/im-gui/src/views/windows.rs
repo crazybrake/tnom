@@ -128,6 +128,7 @@ mod tests {
 
     fn snapshot(ids: &[&str]) -> Snapshot {
         Snapshot {
+            has_self: true,
             chats: ids.iter().map(|id| chat(id, id)).collect(),
             own_label: String::new(),
             server: String::new(),

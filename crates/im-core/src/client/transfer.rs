@@ -993,7 +993,7 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
 /// What a new device needs to use one chat.
 pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
-    let gateway = if state.first_gateway()?.id == chat.gateway {
+    let gateway = if state.home()?.id == chat.gateway {
         None
     } else {
         Some(state.gateway(chat.gateway)?.connection.clone())
@@ -1284,7 +1284,7 @@ impl Client {
                 }
                 Sealed::Ready(bytes) => Blob::new(bytes)?,
             };
-            let gateway = state.first_gateway()?.id;
+            let gateway = state.home()?.id;
             let appended = self.mailboxes.get(&state, gateway)?.request(
                 Operation::Append {
                     log: log.log,

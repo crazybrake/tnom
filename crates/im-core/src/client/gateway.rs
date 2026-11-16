@@ -1,8 +1,6 @@
 //! The gateways of a profile: the servers where its logs live.
 
-use super::{
-    state::State, ClientProblem, ConnectionInfo, DeviceProblem, Problem,
-};
+use super::{state::State, ConnectionInfo, DeviceProblem};
 use anyhow::{anyhow, Result};
 use im_wire::{
     AccessToken, KeyId, PublicKey, SignedKeyList, Token, TokenKind,
@@ -10,6 +8,29 @@ use im_wire::{
 use serde::{Deserialize, Serialize};
 
 pub type GatewayId = u32;
+
+/// The profile has no way to pay for a new log on a gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessProblem {
+    NoAccess,
+}
+
+pub const NO_ACCESS_TEXT: &str =
+    "You have no access to this server. Ask a member for access.";
+
+impl AccessProblem {
+    pub fn description(self) -> &'static str {
+        NO_ACCESS_TEXT
+    }
+}
+
+impl std::fmt::Display for AccessProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for AccessProblem {}
 
 fn default_batch() -> u32 {
     50
@@ -146,11 +167,43 @@ impl State {
         if let Some(enrollment) = &gateway.enrollment {
             return Ok(enrollment);
         }
-        if gateway.registration.is_none() && self.first_gateway()?.id == id
+        if gateway.registration.is_none()
+            && self.first_gateway()?.id == id
+            && self.waits_for_link()
         {
             return Err(DeviceProblem::NotLinked.into());
         }
-        Err(ClientProblem(Problem::NoAccess).into())
+        Err(AccessProblem::NoAccess.into())
+    }
+
+    /// True for a new device that has no chat and waits for a link
+    /// reply. A profile that started from a code has a chat: it has no
+    /// access, but it does not wait.
+    fn waits_for_link(&self) -> bool {
+        self.chats.is_empty()
+            && self.own.as_ref().is_none_or(|own| own.joining.is_some())
+    }
+
+    /// The gateway of the self group: the lowest ID that has a
+    /// registration or an enrollment.
+    pub fn self_gateway(&self) -> Option<GatewayId> {
+        self.gateways
+            .iter()
+            .filter(|gateway| {
+                gateway.registration.is_some()
+                    || gateway.enrollment.is_some()
+            })
+            .map(|gateway| gateway.id)
+            .min()
+    }
+
+    /// The gateway that holds the self group, or the first gateway
+    /// when no gateway gives access (a device that waits for a link).
+    pub fn home(&self) -> Result<&Gateway> {
+        match self.self_gateway() {
+            Some(id) => self.gateway(id),
+            None => self.first_gateway(),
+        }
     }
 
     /// The gateway with the lowest ID: it holds the self group.
@@ -287,6 +340,21 @@ mod tests {
         state.add_gateway(connection(2));
         state.gateways.reverse();
         assert_eq!(state.first_gateway().unwrap().id, 0);
+    }
+
+    #[test]
+    fn the_self_gateway_is_the_lowest_one_with_access() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        state.add_gateway(connection(2));
+        state.add_gateway(connection(3));
+        assert_eq!(state.self_gateway(), None);
+        assert_eq!(state.home().unwrap().id, 0);
+        state.gateways[2].enrollment = Some(Fixed([9; 32]));
+        assert_eq!(state.self_gateway(), Some(2));
+        state.gateways[1].registration = Some(Fixed([8; 32]));
+        assert_eq!(state.self_gateway(), Some(1));
+        assert_eq!(state.home().unwrap().id, 1);
     }
 
     #[test]

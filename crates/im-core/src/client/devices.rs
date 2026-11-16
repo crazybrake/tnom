@@ -2,6 +2,7 @@
 //! a link code, a sealed request, the SAS on both screens, and a
 //! welcome from the primary.
 
+use super::gateway::AccessProblem;
 use super::gateway::Gateway;
 use super::join::WELCOME_WAIT;
 use super::state::*;
@@ -138,7 +139,7 @@ fn link_code(
     own: &OwnDevices,
     offer: &LinkOffer,
 ) -> Result<LinkCode> {
-    let connection = &state.first_gateway()?.connection;
+    let connection = &state.home()?.connection;
     Ok(LinkCode {
         endpoint: connection.endpoint.clone(),
         pin: connection.pin.clone(),
@@ -257,7 +258,7 @@ impl Client {
         let own = state.own.clone().ok_or_else(invalid)?;
         let log = own.log.clone().ok_or_else(invalid)?;
         let manage = own.manage.clone().ok_or_else(invalid)?;
-        let gateway = state.first_gateway()?.id;
+        let gateway = state.home()?.id;
         let Reply::JoinBox { join_box, write } = self
             .mailboxes
             .get(&state, gateway)?
@@ -294,7 +295,7 @@ impl Client {
     /// join box of a link, and the reply logs of a link.
     fn first_mailbox(&mut self) -> Result<&mut dyn Mailbox> {
         let state = self.state()?;
-        let id = state.first_gateway()?.id;
+        let id = state.home()?.id;
         self.mailboxes.get(&state, id)
     }
 
@@ -302,7 +303,8 @@ impl Client {
     /// device and the primary.
     pub(super) fn create_self(&mut self) -> Result<()> {
         let state = self.state()?;
-        let gateway = state.first_gateway()?.id;
+        let gateway =
+            state.self_gateway().ok_or(AccessProblem::NoAccess)?;
         let (log, manage, paid) = self.create_log(gateway)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -587,7 +589,7 @@ impl Client {
             let mut state = State::load(conn)?;
             // The first entry is the first gateway. A gateway with no
             // secret gives a new device nothing, so it stays out.
-            let first = state.first_gateway()?.id;
+            let first = state.home()?.id;
             let can_pay = state.access(first).is_ok();
             let mut held: Vec<&Gateway> = state
                 .gateways
@@ -1026,7 +1028,7 @@ impl Client {
                     continue;
                 };
                 let state = self.state()?;
-                let gateway = state.first_gateway()?.id;
+                let gateway = state.home()?.id;
                 let given = self.give_answer(
                     &state, gateway, &log.log, manage, join_box, *number,
                     welcome,

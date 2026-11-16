@@ -38,6 +38,13 @@ tell, and stops the use of a gateway that shows other keys to other people
 reads, and this device paid its log with a token, the gateway gives the
 token back. a profile with an enrollment secret keeps working on that path.
 
+first start by a code (library): a profile can start from a contact code or
+a group code alone (`Client::initialize_from_code`). it has the gateway of
+the code, no secret, and no self group; it chats, and an action that makes
+a log shows "You have no access to this server. Ask a member for access." A
+voucher later gives access and makes the self group. No flag changed; the
+screens come in task 7 of stage C.
+
 what waits. a voucher survives a lost reply: when the text says that the
 server did not answer, the person tries the same code again. no screen or
 command adds a second gateway by a voucher, shows a halted gateway or lifts

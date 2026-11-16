@@ -28,6 +28,7 @@ fn chat(id: &str, label: &str) -> ChatView {
         role: None,
         requests: Vec::new(),
         invites: Vec::new(),
+        can_create: true,
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,
@@ -63,6 +64,7 @@ fn unread(id: &str) -> ChatView {
 
 fn snapshot(chats: Vec<ChatView>) -> Snapshot {
     Snapshot {
+        has_self: true,
         chats,
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),

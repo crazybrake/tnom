@@ -26,6 +26,7 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         role: None,
         requests: Vec::new(),
         invites: Vec::new(),
+        can_create: true,
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,
@@ -62,6 +63,7 @@ pub fn message(id: &str, text: &str, outgoing: bool) -> MessageView {
 pub fn state(chats: Vec<ChatView>) -> AppState {
     let mut state = AppState::new(false, PathBuf::from("/p"), false);
     state.apply(Event::Ready(Snapshot {
+        has_self: true,
         chats,
         own_label: String::new(),
         server: String::new(),

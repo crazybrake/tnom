@@ -14,7 +14,7 @@ mod tokens;
 mod transfer;
 
 pub use devices::{DeviceProblem, DeviceView, LinkView};
-pub use gateway::{GatewayId, GatewayProblem};
+pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};
 pub use group::{GroupProblem, InviteOptions};
 pub use transfer::{TransferState, TransferView};
@@ -123,9 +123,7 @@ impl Problem {
             Self::Changed => "The group changed; try again",
             Self::Removed => "You are no longer in this group",
             Self::PeerLeft => "The other person left this chat",
-            Self::NoAccess => {
-                "You have no access to this server; ask for an invitation"
-            }
+            Self::NoAccess => gateway::NO_ACCESS_TEXT,
             Self::ChatLimit => "Chat limit of this server reached",
             Self::Upgrade => "Update the app to use this server",
             Self::EnrollmentRejected => {
@@ -137,6 +135,9 @@ impl Problem {
     pub fn from_error(error: &anyhow::Error) -> Option<Self> {
         if let Some(ClientProblem(problem)) = error.downcast_ref() {
             return Some(*problem);
+        }
+        if error.is::<AccessProblem>() {
+            return Some(Self::NoAccess);
         }
         error.downcast_ref::<ServiceError>().map(|error| match &error.0 {
             im_wire::Code::Unauthorized => Self::Unauthorized,
@@ -261,6 +262,9 @@ pub struct ChatView {
     pub own_name: Option<String>,
     /// The shown name of the gateway of the chat.
     pub gateway: String,
+    /// The profile has access on the gateway of the chat: it can make
+    /// a log there (an invitation, a link).
+    pub can_create: bool,
 }
 
 /// One server of the profile, as the screens show it.
@@ -291,6 +295,9 @@ pub struct Snapshot {
     pub last_chat: Option<ChatId>,
     /// The devices of this person; empty with no self group.
     pub devices: Vec<DeviceView>,
+    /// The profile has a self group. A profile that started from a code
+    /// has none until it gets access.
+    pub has_self: bool,
     /// The open link code of the primary.
     pub link: Option<LinkView>,
     /// The SAS of a new device while it waits for the primary.
@@ -583,8 +590,10 @@ impl Client {
             );
         }
         let id = state.add_gateway(connection.clone());
-        let first = state.first_gateway()?.id == id;
-        let extra = first && state.own.is_none();
+        // The token for the self group is asked on the gateway that
+        // will hold it: the lowest one with access.
+        let extra = state.own.is_none()
+            && state.self_gateway().is_none_or(|lowest| id <= lowest);
         let result = self.redeem_voucher(&state, id, code.right, extra);
         if known.is_none() && result.is_err() {
             // A mailbox stays only for a gateway that the state holds.
@@ -598,11 +607,89 @@ impl Client {
         result?;
         self.keyed.insert(id);
         self.dry.remove(&id);
-        if extra {
-            // A failure does not undo the registration.
-            let _ = self.create_self();
-        }
+        // A failure does not undo the registration.
+        let _ = self.ensure_self();
         Ok(id)
+    }
+
+    /// Makes the self group when it is missing and a gateway gives
+    /// access. A profile that started from a code has no self group
+    /// until a voucher or an enrollment gives it a gateway.
+    pub fn ensure_self(&mut self) -> Result<()> {
+        let state = self.state()?;
+        if state.own.is_some() || state.self_gateway().is_none() {
+            return Ok(());
+        }
+        self.create_self()
+    }
+
+    /// Makes a new profile that has one chat and no secret: the first
+    /// gateway is the one of a contact code or a group code. A joiner
+    /// makes nothing on the server, so a person with no registration
+    /// can start here. The profile has no self group and no access
+    /// until a voucher or an enrollment gives it a gateway.
+    ///
+    /// The state with the gateway is saved before the join. A refusal
+    /// of the code or of the server, also a refusal that came as an
+    /// answer, removes the chat that the try made: the state is no
+    /// profile and setup resumes. A try with no answer (the
+    /// connection broke) keeps the chat of the attempt: the next sync
+    /// goes on with it. A finished profile is never overwritten.
+    pub fn initialize_from_code(
+        mut vault: Vault,
+        connector: Box<dyn Connector>,
+        code: &str,
+    ) -> Result<(Self, ChatId)> {
+        // A link code starts a device, not a chat: it is no code here.
+        if Self::link_connection(code.trim()).is_ok() {
+            return Err(JoinProblem::Invalid.into());
+        }
+        let parsed =
+            ContactCode::read(code.trim()).map_err(code_problem)?;
+        let connection = ConnectionInfo {
+            endpoint: parsed.endpoint.clone(),
+            pin: parsed.pin.clone(),
+        };
+        let state = match vault.get::<State>(STATE)? {
+            Some(old) => {
+                ensure!(old.unfinished()?, "profile could not open");
+                // A state of another gateway is dropped.
+                if old.first_gateway()?.connection.pin == connection.pin {
+                    old
+                } else {
+                    Self::voucher_state(connection)
+                }
+            }
+            None => {
+                ensure!(
+                    !vault.transaction(state::has_foreign_records)?,
+                    "profile could not open"
+                );
+                Self::voucher_state(connection)
+            }
+        };
+        vault.transaction(|conn| state.save(conn))?;
+        let mut client =
+            Self::from_parts(vault, Mailboxes::new(connector));
+        match client.join(code) {
+            Ok(id) => Ok((client, id)),
+            Err(error) => {
+                // An answer of the server or of the client ends the
+                // try. No answer leaves the attempt.
+                let ended = error.is::<ServiceError>()
+                    || error.is::<JoinProblem>()
+                    || error.is::<ClientProblem>()
+                    || error.is::<AccessProblem>();
+                if ended {
+                    client.vault.transaction(|conn| {
+                        let mut state = State::load(conn)?;
+                        state.chats.clear();
+                        state.save(conn)
+                    })?;
+                }
+                Err(error)
+            }
+        }
     }
 
     pub fn open(
@@ -1307,6 +1394,7 @@ impl Client {
                 own_name: names::own_name(chat, &chat.own)
                     .map(str::to_owned),
                 gateway: state.gateway(chat.gateway)?.name.clone(),
+                can_create: state.access(chat.gateway).is_ok(),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),
@@ -1387,6 +1475,10 @@ impl Client {
         let (devices, link, link_sas) = devices::views(&state)?;
         Ok(Snapshot {
             chats,
+            has_self: state
+                .own
+                .as_ref()
+                .is_some_and(|own| own.gid.is_some()),
             devices,
             link,
             link_sas,

@@ -407,6 +407,13 @@ log there and pays nothing. the join needs the server feature `answers`
 (`hello`); with a server that does not name it, the join stops with "Update
 the app to use this server" before any post, and adds no chat.
 
+a profile may start from such a code alone: it has the gateway of the code,
+no secret, and no self group. a joiner needs no access. each action that
+makes a log on a gateway with no access (a new contact, a new group, an
+invitation or a link, a device link) is refused on the client with "You
+have no access to this server. Ask a member for access." no request leaves
+the client. a link code or a voucher is no start code here.
+
 ## direct chat setup
 
 1. the creator makes a new identity, an MLS group with only this member, a

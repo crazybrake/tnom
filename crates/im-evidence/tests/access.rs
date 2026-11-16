@@ -6,8 +6,10 @@ use anyhow::Result;
 use common::devices::{once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
 use im_core::client::{
-    Client, GatewayProblem, JoinProblem, Problem, RedeemProblem,
+    Client, GatewayProblem, InviteOptions, JoinProblem, Problem,
+    RedeemProblem, Setup,
 };
+use im_core::group::InviteKind;
 use im_core::vault::Vault;
 use im_server::access::AccessSettings;
 use im_wire::{Operation, Reply};
@@ -1148,5 +1150,240 @@ fn the_chat_is_deleted_before_the_refund_request() -> Result<()> {
     client.leave(first_chat(&client))?;
     assert_eq!(*chats.lock().unwrap(), [0]);
     assert_eq!(stock(&client), 50);
+    Ok(())
+}
+
+const NO_ACCESS: &str =
+    "You have no access to this server. Ask a member for access.";
+
+/// Starts a profile from `code` in the new vault `name`.
+fn from_code(
+    fixture: &Fixture,
+    name: &str,
+    code: &str,
+) -> Result<(Client, String)> {
+    let vault =
+        Vault::create(&fixture.root.path().join(name), common::PASSWORD)?;
+    Client::initialize_from_code(vault, fixture.connector(), code)
+}
+
+fn assert_no_access(error: &anyhow::Error) {
+    assert_eq!(Problem::from_error(error), Some(Problem::NoAccess));
+    assert_eq!(error.to_string(), NO_ACCESS);
+}
+
+fn invite(kind: InviteKind, uses: u32, approval: bool) -> InviteOptions {
+    InviteOptions { kind, uses, days: 7, approval }
+}
+
+fn setup_of(client: &Client, id: &str) -> Setup {
+    client
+        .snapshot()
+        .unwrap()
+        .chats
+        .into_iter()
+        .find(|chat| chat.id == id)
+        .unwrap()
+        .setup
+}
+
+#[test]
+fn a_profile_starts_from_a_group_link_alone() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let group = alice.create_group("Team")?;
+    let code = alice
+        .create_invite(group.clone(), invite(InviteKind::Link, 3, true))?;
+    let logs = fixture.shared.count("create_log");
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    alice.approve(group, 1)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    // the joiner made no log, and holds no secret
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    let snapshot = bob.snapshot()?;
+    assert!(!snapshot.has_self);
+    assert!(!snapshot.chats[0].can_create);
+    assert!(snapshot.devices.is_empty());
+    assert!(!snapshot.gateways[0].registered);
+    drop(bob);
+    let state = fixture.read_state("b")?;
+    assert!(state["gateways"][0]["registration"].is_null());
+    assert!(state["gateways"][0]["enrollment"].is_null());
+    assert!(state["own"].is_null());
+    // the profile opens as a profile, not as an empty client
+    let vault =
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_some());
+    drop(vault);
+    // each action that makes a log is refused with one text
+    let mut bob = fixture.reopen("b")?;
+    assert_no_access(&bob.create_contact().unwrap_err());
+    assert_no_access(&bob.create_group("Mine").unwrap_err());
+    assert_no_access(&bob.link_device(common::PASSWORD).unwrap_err());
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    // the group works
+    bob.send(chat.clone(), "hi")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    Ok(())
+}
+
+#[test]
+fn a_profile_starts_from_a_contact_code_alone() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact()?;
+    let logs = fixture.shared.count("create_log");
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    let a_chat = only_chat(&alice)?;
+    bob.send(chat.clone(), "hi")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert!(common::devices::texts(&alice, &a_chat)?
+        .contains(&("hi".to_owned(), false)));
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    let snapshot = bob.snapshot()?;
+    assert!(!snapshot.has_self);
+    assert!(!snapshot.chats[0].can_create);
+    assert_no_access(&bob.create_contact().unwrap_err());
+    Ok(())
+}
+
+#[test]
+fn a_later_voucher_makes_the_self_group() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact()?;
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert!(!bob.snapshot()?.has_self);
+    let id = bob.redeem(&fixture.voucher())?;
+    assert_eq!(id, 0);
+    let snapshot = bob.snapshot()?;
+    assert!(snapshot.has_self);
+    assert!(snapshot.gateways[0].registered);
+    assert!(snapshot.chats[0].can_create);
+    // the chat survives, and the profile makes logs now
+    assert_eq!(snapshot.chats[0].id, chat);
+    bob.create_contact()?;
+    bob.create_group("Mine")?;
+    Ok(())
+}
+
+#[test]
+fn a_code_of_another_type_starts_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    let link = alice.link_device(common::PASSWORD)?;
+    for code in [fixture.voucher(), link, "im:junk".to_owned()] {
+        let error = from_code(&fixture, "b", &code).err().unwrap();
+        assert_eq!(
+            error.downcast_ref::<JoinProblem>().copied(),
+            Some(JoinProblem::Invalid),
+            "{}",
+            &code[..12]
+        );
+        let path = fixture.root.path().join("b");
+        let vault = Vault::open(&path, common::PASSWORD)?;
+        assert!(Client::connection(&vault)?.is_none());
+        drop(vault);
+        std::fs::remove_dir_all(&path).ok();
+        std::fs::remove_file(&path).ok();
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_code_leaves_no_profile_and_a_good_code_then_works(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut carol = fixture.client("c")?;
+    let group = alice.create_group("Team")?;
+    let used = alice.create_invite(
+        group.clone(),
+        invite(InviteKind::Once, 1, false),
+    )?;
+    carol.join(&used)?;
+    settle(&mut [&mut alice, &mut carol])?;
+    // a definite refusal of the server
+    let error = from_code(&fixture, "b", &used).err().unwrap();
+    assert!(error.downcast_ref::<JoinProblem>().is_some());
+    let path = fixture.root.path().join("b");
+    let vault = Vault::open(&path, common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    // a new code starts on the same vault
+    let good = alice.create_contact()?;
+    let (mut bob, chat) =
+        Client::initialize_from_code(vault, fixture.connector(), &good)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    Ok(())
+}
+
+#[test]
+fn a_server_refusal_of_a_group_post_leaves_no_profile() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let group = alice.create_group("Team")?;
+    let code =
+        alice.create_invite(group, invite(InviteKind::Link, 3, true))?;
+    fixture.fault(Fault::PostUnavailable);
+    let error = from_code(&fixture, "b", &code).err().unwrap();
+    assert!(error
+        .downcast_ref::<im_core::mailbox::ServiceError>()
+        .is_some());
+    fixture.fault(Fault::None);
+    let vault =
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_lost_group_post_reply_keeps_the_attempt() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let group = alice.create_group("Team")?;
+    let code = alice
+        .create_invite(group.clone(), invite(InviteKind::Link, 3, true))?;
+    fixture.fault(Fault::LosePostReply);
+    let error = from_code(&fixture, "b", &code).err().unwrap();
+    assert!(error
+        .downcast_ref::<im_core::mailbox::ServiceError>()
+        .is_none());
+    fixture.fault(Fault::None);
+    // the attempt is a chat: the profile opens and goes on
+    let mut bob = fixture.reopen("b")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    alice.approve(group, 1)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let chat = only_chat(&bob)?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    Ok(())
+}
+
+#[test]
+fn a_finished_profile_is_not_overwritten_by_a_code() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    drop(bob);
+    let before = fixture.read_state("b")?;
+    let other = alice.create_contact()?;
+    let vault =
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
+    let error =
+        Client::initialize_from_code(vault, fixture.connector(), &other)
+            .err()
+            .unwrap();
+    assert!(error.to_string().contains("profile could not open"));
+    assert_eq!(fixture.read_state("b")?, before);
     Ok(())
 }

@@ -146,6 +146,7 @@ impl AppState {
                 gateways: Vec::new(),
                 last_chat: None,
                 devices: Vec::new(),
+                has_self: false,
                 link: None,
                 link_sas: None,
                 transfers: Vec::new(),

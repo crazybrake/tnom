@@ -1842,3 +1842,50 @@ fn admission_policy_a_former_member_needs_a_new_admission() -> Result<()> {
     assert_eq!(view(&bob, &again).setup, Setup::Ready);
     Ok(())
 }
+
+#[test]
+fn an_admin_with_no_access_approves_but_makes_no_link() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut carol = fixture.client("c")?;
+    let group = alice.create_group("Team")?;
+    let first = alice.create_invite(group.clone(), once())?;
+    let vault = im_core::vault::Vault::create(
+        &fixture.root.path().join("b"),
+        common::PASSWORD,
+    )?;
+    let (mut bob, bob_group) =
+        Client::initialize_from_code(vault, fixture.connector(), &first)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    // the box of a link exists before bob is an admin
+    let code = alice.create_invite(group.clone(), link(5, true))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &bob_group);
+    alice.set_role(group.clone(), &bob_id, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(role_of(&bob, &bob_group, &bob_id), Some(Role::Admin));
+    assert!(!bob.snapshot()?.has_self);
+    // an approval in an existing box works
+    let carol_group = carol.join(&code)?;
+    sync_all(&mut [&mut bob, &mut carol])?;
+    assert_eq!(view(&bob, &bob_group).requests.len(), 1);
+    let logs = fixture.shared.count("create_log");
+    let boxes = fixture.shared.count("create_join_box");
+    bob.approve(bob_group.clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(view(&carol, &carol_group).setup, Setup::Ready);
+    // actions that make a log or a box stay off
+    for options in [once(), link(5, true)] {
+        let error =
+            bob.create_invite(bob_group.clone(), options).unwrap_err();
+        assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
+        assert_eq!(
+            error.to_string(),
+            "You have no access to this server. Ask a member for access."
+        );
+    }
+    assert!(!view(&bob, &bob_group).can_create);
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    assert_eq!(fixture.shared.count("create_join_box"), boxes);
+    Ok(())
+}

@@ -57,6 +57,10 @@ authenticity in that case.
   before the intended recipient.
 - control: a contact code with a join secret and expiry, a join box that
   closes after the first valid request, and independent peer verification.
+- control: a profile that started from a code alone holds no secret of the
+  server and makes no log; each action that makes a log is refused on the
+  client, so a code gives no free log. a link code or a voucher is not
+  accepted as a start code.
 - control: an answer in a join box is at most 131072 bytes. the records,
   the requests, and the answers of a log together stay under 64 MiB (and
   under the total limit of the server), also in closed boxes. a sweep

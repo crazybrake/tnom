@@ -104,6 +104,66 @@ fn create_a_group_and_join_by_a_one_time_code() -> Result<()> {
 }
 
 #[test]
+fn a_group_joiner_makes_no_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let logs = fixture.shared.count("create_log");
+    let id = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &id).setup, Setup::Ready);
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    assert_eq!(fixture.shared.count("answer"), 1);
+    Ok(())
+}
+
+#[test]
+fn a_one_time_code_joiner_reads_its_welcome_after_the_close() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let id = bob.join(&code)?;
+    // The creator adds bob and closes the box before bob reads.
+    sync_all(&mut [&mut alice])?;
+    sync_all(&mut [&mut alice])?;
+    let late = carol.join(&code).unwrap_err();
+    assert_eq!(join_problem(late), Some(JoinProblem::Expired));
+    assert_eq!(view(&bob, &id).setup, Setup::Pending);
+    sync_all(&mut [&mut bob])?;
+    assert_eq!(view(&bob, &id).setup, Setup::Ready);
+    assert_eq!(view(&bob, &id).members.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn an_old_contact_code_says_older_version() -> Result<()> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    for text in
+        [alice.create_contact()?, alice.create_invite(group, once())?]
+    {
+        let mut bytes = URL_SAFE_NO_PAD
+            .decode(text.strip_prefix("im:").unwrap())
+            .unwrap();
+        let old = if bytes[7] == b'5' { b"IMINV003" } else { b"IMINV004" };
+        bytes[..8].copy_from_slice(old);
+        let code = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
+        let error = bob.join(&code).unwrap_err();
+        assert_eq!(join_problem(error), Some(JoinProblem::Unsupported));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_link_adds_several_people_until_used_up() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
@@ -1572,21 +1632,6 @@ fn join_attempt_survives_a_lost_post_reply() -> Result<()> {
     let again = bob.join(&code)?;
     assert_eq!(bob.snapshot()?.chats.len(), 1);
     approve_one(&mut alice, &mut bob, &group, &again)
-}
-
-#[test]
-fn join_attempt_survives_a_failed_log() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
-    fixture.fault(Fault::CreateLogUnavailable);
-    assert!(bob.join(&code).is_err());
-    let waiting = bob.snapshot()?.chats;
-    assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[0].setup, Setup::Pending);
-    fixture.fault(Fault::None);
-    drop(bob);
-    let mut bob = fixture.reopen("b")?;
-    approve_one(&mut alice, &mut bob, &group, &waiting[0].id)
 }
 
 #[test]

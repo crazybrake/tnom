@@ -49,6 +49,8 @@ pub enum Fault {
     Unavailable,
     /// Each append after the first stored one gets `unauthorized`.
     RejectPlainAppends,
+    /// Each `Answer` is refused as `unauthorized`.
+    RejectAnswers,
     /// The server changes the tokens, and the client sees an error.
     LoseRotateReply,
     /// Each fetch gets `unavailable`.
@@ -301,8 +303,16 @@ impl Mailbox for Direct {
             let _ = self.call(operation);
             return Err(anyhow!("connection lost"));
         }
+        if fault == Fault::RejectAnswers
+            && matches!(operation, Operation::Answer { .. })
+        {
+            return Err(ServiceError(im_wire::Code::Unauthorized).into());
+        }
         if fault == Fault::FetchUnavailable
-            && matches!(operation, Operation::Fetch { .. })
+            && matches!(
+                operation,
+                Operation::Fetch { .. } | Operation::FetchAnswer { .. }
+            )
         {
             return Err(ServiceError(im_wire::Code::Unavailable).into());
         }

@@ -26,11 +26,11 @@ use crate::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
             NewerCode, UnsupportedCode, LIFETIME,
         },
-        new_identity, GroupKind, GroupState, InviteKind, LogRef, MemberId,
-        Rights, Role,
+        new_identity, AnswerRef, GroupKind, GroupState, InviteKind,
+        MemberId, Rights, Role,
     },
     mailbox::ServiceError,
-    vault::Vault,
+    vault::{random_bytes, Vault},
 };
 use anyhow::{anyhow, ensure, Result};
 use gateway::Gateway;
@@ -429,14 +429,20 @@ fn hash(token: &Token) -> Hash {
     Fixed(Sha256::digest(token.0).into())
 }
 
-/// The `answer_hash` of a post until the answer slots are in use (task
-/// 4). It depends only on the request, so that a post sent again gets
-/// the first number and not a conflict.
+/// The `answer_hash` of a device link post until task 5 moves the link
+/// to answer slots. It depends only on the request, so that a post sent
+/// again gets the first number and not a conflict.
 pub(crate) fn placeholder_answer_hash(request: &[u8]) -> Hash {
     let mut sha = Sha256::new();
     sha.update(b"im answer placeholder");
     sha.update(request);
     Fixed(sha.finalize().into())
+}
+
+/// A random read token for the answer of a join post. The post names
+/// its hash, the same hash that the server checks in `FetchAnswer`.
+pub(crate) fn new_read() -> Result<Token> {
+    Ok(Fixed(random_bytes::<32>()?))
 }
 
 /// Only the enrollment secret can be wrong when a new log is refused.
@@ -748,7 +754,8 @@ impl Client {
     }
 
     /// Sends a join request for a contact code. The chat is ready when the
-    /// creator answers in the reply log of this chat. A code for a group
+    /// creator answers in the slot of the post. The joiner makes nothing
+    /// on the server. A code for a group
     /// that the profile is in, or waits for, opens that chat: it posts no
     /// request, also when the code is expired.
     pub fn join(&mut self, text: &str) -> Result<ChatId> {
@@ -771,8 +778,7 @@ impl Client {
             ClientProblem(Problem::ProfileFull)
         );
         let (state, gateway) = self.gateway_of(&code)?;
-        // A gateway with no way to pay gets no request and no chat.
-        state.access(gateway)?;
+        self.need_answers(&state, gateway)?;
         if code.admission.is_some() {
             return self.start_group_join(&code, gateway);
         }
@@ -787,26 +793,19 @@ impl Client {
             .tls_serialize_detached()?;
             Ok((own, package))
         })?;
-        let (reply, manage, paid) = self.create_log(gateway)?;
-        let posted =
-            self.post_join(&state, gateway, &code, package, &reply);
-        if let Err(error) = posted {
-            // A refusal shows that the server holds no post: take back
-            // the place. After a network error it may hold the post, and
-            // the creator writes its welcome to this log, so it stays.
-            let refused = error.is::<JoinProblem>()
-                || error.downcast_ref::<ServiceError>().is_some();
-            if refused {
-                self.drop_new_log(gateway, &reply, &manage, paid);
-            }
-            return Err(error);
-        }
+        let read = new_read()?;
+        let number =
+            self.post_join(&state, gateway, &code, package, &read)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let chat = Chat::new(
                 own.clone(),
                 Stage::Joining {
-                    reply: reply.clone(),
+                    answer: AnswerRef {
+                        join_box: code.join_box.clone(),
+                        number,
+                        read: read.clone(),
+                    },
                     expires_at: code.expires_at,
                     group: false,
                     expected: None,
@@ -820,30 +819,45 @@ impl Client {
         })
     }
 
-    /// Posts a join request with the reply log. The refusals of the
-    /// box become the problems of a join.
+    /// The gateway names `answers`, or the app is too old for it.
+    fn need_answers(
+        &mut self,
+        state: &State,
+        gateway: GatewayId,
+    ) -> Result<()> {
+        let named = self
+            .mailboxes
+            .features(state, gateway)?
+            .contains(im_wire::features::ANSWERS);
+        ensure!(named, ClientProblem(Problem::Upgrade));
+        Ok(())
+    }
+
+    /// Posts a join request that names the hash of the read token. The
+    /// refusals of the box become the problems of a join. Gives the
+    /// number of the post.
     fn post_join(
         &mut self,
         state: &State,
         gateway: GatewayId,
         code: &ContactCode,
         package: Vec<u8>,
-        reply: &LogRef,
-    ) -> Result<()> {
+        read: &Token,
+    ) -> Result<u64> {
         let request = seal_request(
             &code.secret,
-            &JoinRequest { key_package: package, reply: reply.clone() },
+            &JoinRequest { key_package: package },
         )?;
         let posted = self.mailboxes.get(state, gateway)?.request(
             Operation::PostJoin {
                 join_box: code.join_box.clone(),
                 write: code.write.clone(),
-                answer_hash: placeholder_answer_hash(&request),
+                answer_hash: hash(read),
                 request: Blob::new(request)?,
             },
         );
         match posted {
-            Ok(Reply::Posted { .. }) => Ok(()),
+            Ok(Reply::Posted { number }) => Ok(number),
             Ok(_) => Err(anyhow!("unexpected service response")),
             Err(error) => {
                 Err(match error.downcast_ref::<ServiceError>() {
@@ -1088,7 +1102,7 @@ impl Client {
                 chat: id.clone(),
                 payload,
                 purpose: Purpose::Text { message: message.clone() },
-                log: None,
+                to: None,
                 record_hash: Some(record_hash),
                 attempted: false,
             });

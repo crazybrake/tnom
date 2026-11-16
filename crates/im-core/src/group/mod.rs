@@ -20,6 +20,17 @@ pub use self_state::{DeviceEntry, SelfState, SELF_EXTENSION_TYPE};
 use im_wire::{LogId, Token};
 use serde::{Deserialize, Serialize};
 
+/// The place of an answer in a join box: the box, the number of the
+/// post, and the read token that hashes to the `answer_hash` of the
+/// post. The number is 0 until the server took the post.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerRef {
+    pub join_box: LogId,
+    pub number: u64,
+    pub read: Token,
+}
+
 /// The address and tokens of one server log.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

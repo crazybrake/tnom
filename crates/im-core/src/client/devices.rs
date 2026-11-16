@@ -555,7 +555,7 @@ impl Client {
                 commit: Blob::new(commit)?,
                 seq: None,
                 welcome: Some(Blob::new(reply)?),
-                replies: vec![offer.reply],
+                replies: vec![Target::Log(offer.reply)],
                 access: Vec::new(),
                 close: Vec::new(),
                 user: true,
@@ -909,6 +909,8 @@ impl Client {
         }
         if let Some(welcome) = &pending.welcome {
             for reply in &pending.replies {
+                // A link answers in a reply log until task 5.
+                let Target::Log(reply) = reply else { continue };
                 let sent =
                     self.first_mailbox()?.request(Operation::Append {
                         log: reply.log.clone(),

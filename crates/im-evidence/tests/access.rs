@@ -790,7 +790,7 @@ fn a_halted_gateway_gives_no_refund() -> Result<()> {
 }
 
 #[test]
-fn a_used_direct_code_costs_no_place() -> Result<()> {
+fn a_used_direct_code_costs_no_token() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut bob = fixture.client("b")?;
     let mut carol = fixture.client("c")?;
@@ -805,12 +805,11 @@ fn a_used_direct_code_costs_no_place() -> Result<()> {
         error.downcast_ref::<JoinProblem>().copied(),
         Some(JoinProblem::Used)
     );
-    // The log that a token paid is deleted, and the token is back.
-    assert_eq!(seen(&fixture, "create_log").len(), logs + 1);
-    let deleted = seen(&fixture, "delete_log");
-    assert_eq!(deleted.len(), 1);
-    // The refill gave 50 tokens, and the refund gave the one back.
-    assert_eq!(stock(&alice), 50);
+    // The joiner makes no log, so no token is spent and nothing is
+    // taken back.
+    assert_eq!(seen(&fixture, "create_log").len(), logs);
+    assert!(seen(&fixture, "delete_log").is_empty());
+    assert_eq!(stock(&alice), 0);
     assert!(alice.snapshot()?.chats.is_empty());
     Ok(())
 }
@@ -1086,7 +1085,7 @@ fn a_lost_redeem_reply_with_no_budget_left_keeps_the_registration(
 }
 
 #[test]
-fn a_lost_join_post_reply_keeps_the_reply_log() -> Result<()> {
+fn a_lost_join_post_reply_leaves_no_log_to_take_back() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
@@ -1094,7 +1093,7 @@ fn a_lost_join_post_reply_keeps_the_reply_log() -> Result<()> {
     fixture.fault(Fault::LosePostReply);
     assert!(bob.join(&code).is_err());
     fixture.fault(Fault::None);
-    // the server may hold the post: its reply log stays
+    // the joiner made no log, so there is none to take back
     assert!(seen(&fixture, "delete_log").is_empty());
     common::pump(&mut alice, &mut bob)?;
     let chat = &alice.snapshot()?.chats[0];

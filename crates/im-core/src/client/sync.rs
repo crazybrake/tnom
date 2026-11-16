@@ -71,13 +71,18 @@ impl Client {
                 };
                 next.payload = payload;
             }
-            let log = match &next.log {
-                Some(log) => log.clone(),
-                None => {
-                    state.chats[index].log.clone().ok_or_else(invalid)?
-                }
-            };
             let gateway = state.chats[index].gateway;
+            // A welcome for an answer slot goes with `Answer`.
+            if let Some(Target::Answer { join_box, number }) = &next.to {
+                self.send_answer(
+                    &state, position, &next, join_box, *number,
+                )?;
+                continue;
+            }
+            let log = match &next.to {
+                Some(Target::Log(log)) => log.clone(),
+                _ => state.chats[index].log.clone().ok_or_else(invalid)?,
+            };
             if let Purpose::Erase { seq, token } = &next.purpose {
                 let erased =
                     self.erase(&state, position, &log.log, *seq, token);
@@ -122,7 +127,7 @@ impl Client {
                     };
                     // In a group, new tokens can come in an access record
                     // after a rotation, so a refusal waits for them.
-                    let waits = next.log.is_none()
+                    let waits = next.to.is_none()
                         && state.chats[index].kind
                             == crate::group::GroupKind::Group
                         && matches!(
@@ -191,6 +196,59 @@ impl Client {
         }
     }
 
+    /// Gives the welcome of an approved request to its answer slot and
+    /// takes the item out of the outbox. A refused answer is final
+    /// (`conflict`: answered before; `unauthorized`: the request is
+    /// gone). A network failure keeps the item for the next sync.
+    fn send_answer(
+        &mut self,
+        state: &State,
+        position: usize,
+        item: &Outgoing,
+        join_box: &im_wire::LogId,
+        number: u64,
+    ) -> Result<()> {
+        let index = state.chat_index(&item.chat)?;
+        let chat = &state.chats[index];
+        let (Some(log), Some(manage)) = (&chat.log, &chat.manage) else {
+            // This member lost the manage token: nobody here can answer.
+            return self.drop_item(position);
+        };
+        self.need_answers(state, chat.gateway)?;
+        let sent = self.mailboxes.get(state, chat.gateway)?.request(
+            Operation::Answer {
+                log: log.log.clone(),
+                manage: manage.clone(),
+                join_box: join_box.clone(),
+                number,
+                answer: item.payload.clone(),
+            },
+        );
+        match sent {
+            Ok(_) => self.drop_item(position),
+            Err(error) => {
+                if error.is::<ServiceError>()
+                    && !is_down(&error)
+                    && !matches!(
+                        error.downcast_ref::<ServiceError>(),
+                        Some(ServiceError(Code::Quota))
+                    )
+                {
+                    return self.drop_item(position);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn drop_item(&mut self, position: usize) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            state.outbox.remove(position);
+            state.save(conn)
+        })
+    }
+
     /// Queues one caps record for a ready chat that has sent none. The
     /// flag and the record change in the same transaction. An own leaf
     /// with old capabilities also gets an update next to the record.
@@ -242,7 +300,7 @@ impl Client {
                 chat: id.to_owned(),
                 payload,
                 purpose: Purpose::Caps,
-                log: None,
+                to: None,
                 record_hash: None,
                 attempted: false,
             });
@@ -278,7 +336,7 @@ impl Client {
                 chat: id.to_owned(),
                 payload,
                 purpose: Purpose::Keys,
-                log: None,
+                to: None,
                 record_hash: None,
                 attempted: false,
             });
@@ -338,11 +396,9 @@ impl Client {
                 Stage::PreparingGroupJoin { .. } => self.resume_join(&id),
                 // A group attempt posts its saved request first, if the
                 // server may not have it yet.
-                Stage::Joining { reply, expires_at, .. } => {
-                    self.resume_join(&id).and_then(|()| {
-                        self.await_welcome(&id, &reply, expires_at)
-                    })
-                }
+                Stage::Joining { expires_at, .. } => self
+                    .resume_join(&id)
+                    .and_then(|()| self.await_welcome(&id, expires_at)),
                 Stage::Ready
                     if state.chats[index].kind
                         == crate::group::GroupKind::Group =>
@@ -419,7 +475,7 @@ impl Client {
             .request(Operation::FetchJoins {
                 log: log.log.clone(),
                 manage,
-                join_box,
+                join_box: join_box.clone(),
                 after,
             })?
         else {
@@ -441,9 +497,9 @@ impl Client {
                 let found = request.ok().and_then(|request| {
                     valid_package(&request.key_package)
                         .ok()
-                        .map(|package| (request.reply, package))
+                        .map(|package| (package, entry.number))
                 });
-                let Some((reply, package)) = found else {
+                let Some((package, number)) = found else {
                     state.save(conn)?;
                     return Ok(None);
                 };
@@ -461,7 +517,10 @@ impl Client {
                 let add = PendingAdd {
                     commit: Blob::new(commit)?,
                     welcome: Blob::new(welcome)?,
-                    reply,
+                    reply: Target::Answer {
+                        join_box: join_box.clone(),
+                        number,
+                    },
                     peer,
                 };
                 *pending = Some(add.clone());
@@ -496,14 +555,26 @@ impl Client {
             Ok(_) => return Err(anyhow!("unexpected service response")),
             Err(error) => return Err(error),
         };
-        let welcome = mailbox.request(Operation::Append {
-            log: add.reply.log.clone(),
-            write: add.reply.write.clone(),
-            record: add.welcome.clone(),
-            record_hash: None,
-        });
+        let welcome = match &add.reply {
+            Target::Log(reply) => mailbox.request(Operation::Append {
+                log: reply.log.clone(),
+                write: reply.write.clone(),
+                record: add.welcome.clone(),
+                record_hash: None,
+            }),
+            Target::Answer { join_box, number } => {
+                let manage = chat.manage.clone().ok_or_else(invalid)?;
+                mailbox.request(Operation::Answer {
+                    log: log.log.clone(),
+                    manage,
+                    join_box: join_box.clone(),
+                    number: *number,
+                    answer: add.welcome.clone(),
+                })
+            }
+        };
         if let Err(error) = welcome {
-            // A refused reply log is final: the joiner cannot get the
+            // A refused answer is final: the joiner cannot get the
             // welcome, and a retry would repeat for ever.
             if !error.is::<ServiceError>() {
                 return Err(error);
@@ -550,25 +621,39 @@ impl Client {
         })
     }
 
-    fn await_welcome(
-        &mut self,
-        id: &str,
-        reply: &LogRef,
-        expires_at: u64,
-    ) -> Result<()> {
+    fn await_welcome(&mut self, id: &str, expires_at: u64) -> Result<()> {
         let state = self.state()?;
-        let gateway = state.chats[state.chat_index(id)?].gateway;
-        let Reply::Records { records, .. } = self
-            .mailboxes
-            .get(&state, gateway)?
-            .request(Operation::Fetch {
-                log: reply.log.clone(),
-                read: reply.read.clone(),
-                after: 0,
-                limit: MAX_FETCH,
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
+        let chat = &state.chats[state.chat_index(id)?];
+        let gateway = chat.gateway;
+        let Stage::Joining { answer, .. } = &chat.stage else {
+            return Ok(());
+        };
+        // No number: the post is not stored yet.
+        if answer.number == 0 {
+            return Ok(());
+        }
+        let fetched = self.mailboxes.get(&state, gateway)?.request(
+            Operation::FetchAnswer {
+                join_box: answer.join_box.clone(),
+                number: answer.number,
+                read: answer.read.clone(),
+            },
+        );
+        // An unknown number or a wrong token gets `unauthorized`: the
+        // server dropped the request, so no answer will come. The
+        // expiry below ends the wait.
+        let records: Vec<Blob> = match fetched {
+            Ok(Reply::Answer { answer }) => answer.into_iter().collect(),
+            Ok(_) => return Err(anyhow!("unexpected service response")),
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<ServiceError>(),
+                    Some(ServiceError(Code::Unauthorized))
+                ) =>
+            {
+                Vec::new()
+            }
+            Err(error) => return Err(error),
         };
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -587,8 +672,7 @@ impl Client {
                 Stage::Joining { expected, .. } => expected.clone(),
                 _ => None,
             };
-            for record in &records {
-                let Some(payload) = &record.payload else { continue };
+            for payload in &records {
                 if group {
                     let own = chat.own.clone();
                     if super::group::join_from_welcome(
@@ -883,7 +967,7 @@ fn receive(
                     chat: chat_id,
                     payload: receipt,
                     purpose: Purpose::Receipt,
-                    log: None,
+                    to: None,
                     record_hash: None,
                     attempted: false,
                 });

@@ -7,8 +7,8 @@ use super::{
 use crate::{
     chat_crypto,
     group::{
-        device::DeviceChange, load_signer, GroupKind, GroupState,
-        InviteKind, LogRef, MemberId, Role,
+        device::DeviceChange, load_signer, AnswerRef, GroupKind,
+        GroupState, InviteKind, LogRef, MemberId, Role,
     },
     identity::{verification_code, SYMBOLS},
     vault::{random_bytes, record_get, record_put},
@@ -253,6 +253,17 @@ pub(super) struct Arrival {
     pub maker: Option<MemberId>,
 }
 
+/// Where a welcome goes. A stored `LogRef` loads as `Log`; the two
+/// forms have different fields, so no tag is stored.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Target {
+    /// A log that the joiner made: the reply log of a device link.
+    Log(LogRef),
+    /// The answer slot of a request in a join box.
+    Answer { join_box: LogId, number: u64 },
+}
+
 /// A commit that waits for the server log. It is saved with the pending
 /// MLS commit, so that a stop before the reply cannot lose it.
 #[derive(Clone, Serialize, Deserialize)]
@@ -260,7 +271,7 @@ pub(super) struct Arrival {
 pub(super) struct PendingAdd {
     pub commit: Blob,
     pub welcome: Blob,
-    pub reply: LogRef,
+    pub reply: Target,
     pub peer: MemberId,
 }
 
@@ -271,7 +282,7 @@ pub(super) struct PendingAdd {
 pub(super) struct StoredRequest {
     pub invite: Token,
     pub package: Blob,
-    pub reply: LogRef,
+    pub reply: Target,
     pub member: MemberId,
     pub auto: bool,
 }
@@ -293,7 +304,7 @@ pub(super) struct PendingCommit {
     pub commit: Blob,
     pub seq: Option<u64>,
     pub welcome: Option<Blob>,
-    pub replies: Vec<LogRef>,
+    pub replies: Vec<Target>,
     pub access: Vec<MemberId>,
     pub close: Vec<LogId>,
     /// A person asked for this change, so a lost race shows a notice.
@@ -340,7 +351,9 @@ pub(super) enum Stage {
         pending: Option<PendingAdd>,
     },
     Joining {
-        reply: LogRef,
+        /// Where the welcome comes: the slot of the post in the join
+        /// box. `number` is 0 until the server took the post.
+        answer: AnswerRef,
         expires_at: u64,
         #[serde(default)]
         group: bool,
@@ -379,9 +392,12 @@ pub(super) struct PendingJoin {
     pub kind: InviteKind,
     pub join_box: LogId,
     pub write: Token,
-    /// The invitation secret, to seal the request once the reply log
-    /// exists.
+    /// The invitation secret, to seal the request.
     pub secret: Token,
+    /// The random read token of the answer; the post names its hash.
+    /// It is saved before the first post, so that a post sent again
+    /// has the same bytes and the same hash.
+    pub read: Token,
     pub package: Blob,
     /// The exact sealed request; a retry posts the same bytes.
     pub request: Option<Blob>,
@@ -629,9 +645,11 @@ pub(super) struct Outgoing {
     pub chat: String,
     pub payload: Blob,
     pub purpose: Purpose,
-    /// Another log, such as the reply log of a joiner.
-    #[serde(default)]
-    pub log: Option<LogRef>,
+    /// Another place than the log of the chat: the reply log of a
+    /// device link, or the answer slot of a joiner. A stored `log`
+    /// loads as a log.
+    #[serde(default, alias = "log")]
+    pub to: Option<Target>,
     /// The hash of the record token of an own text.
     #[serde(default)]
     pub record_hash: Option<im_wire::Hash>,
@@ -1147,6 +1165,27 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&chat).unwrap())
                 .unwrap();
         assert_eq!(again.caps, chat.caps);
+    }
+
+    #[test]
+    fn a_stored_log_target_loads_as_a_log() {
+        let log = serde_json::json!({
+            "log": tok(1), "read": tok(2), "write": tok(3)
+        });
+        let old = serde_json::json!({
+            "chat": "c", "payload": serde_json::to_value(
+                Blob::new(vec![1]).unwrap()).unwrap(),
+            "purpose": {"kind": "welcome"}, "log": log,
+        });
+        let item: Outgoing = serde_json::from_value(old).unwrap();
+        assert!(matches!(item.to, Some(Target::Log(_))));
+        let slot = serde_json::to_value(Target::Answer {
+            join_box: Fixed([4; 32]),
+            number: 7,
+        })
+        .unwrap();
+        let again: Target = serde_json::from_value(slot).unwrap();
+        assert!(matches!(again, Target::Answer { number: 7, .. }));
     }
 
     #[test]

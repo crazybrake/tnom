@@ -40,9 +40,15 @@ change. the state is of 2026-11-09.
   `client/gateway.rs`; task 5 of stage B replaces it with tokens).
 - `join` finds the gateway of a code by its pin (`Client::gateway_of` in
   `client.rs`). a new pin adds a gateway with no secret; with no way to pay
-  there, the join fails with `Problem::NoAccess` before any request, adds
-  no chat, and keeps the new gateway. the chat and its reply log of a
-  direct or group join are on the gateway of the code.
+  there, the join needs no payment: a joiner makes no log. a server that
+  does not name `answers` gives `Problem::Upgrade` before the post
+  (`Client::need_answers`). the chat of a direct or group join is on the
+  gateway of the code, and the creator writes the welcome with
+  `Operation::Answer` (`finish_add` and `send_answer` in `client/sync.rs`);
+  the joiner reads it with `FetchAnswer` (`await_welcome`). tests:
+  `a_joiner_makes_no_log`, `a_group_joiner_makes_no_log`,
+  `a_one_time_code_joiner_reads_its_welcome_after_the_close`,
+  `an_old_contact_code_says_older_version`.
 - one dead gateway does not stop the others: in a `sync()` pass, a gateway
   whose connect or request fails with a network error or `Unavailable` gets
   no more requests (`Mailboxes::start_pass`, `end_pass`), and `flush` sends
@@ -108,7 +114,7 @@ change. the state is of 2026-11-09.
   `a_higher_magic_of_a_known_stem_is_newer`,
   `a_contact_reader_calls_a_higher_link_magic_newer`,
   `a_newer_link_code_says_newer_version` (`DeviceProblem::Newer`).
-- a contact code (`group/contact.rs`, magic `IMINV003`) holds the endpoint,
+- a contact code (`group/contact.rs`, magic `IMINV005`) holds the endpoint,
   pin, join box, write token, and secret; it lives 24 hours.
 - setup: `Client::create_contact` and `Client::join` (`client.rs`),
   `accept_join` and `await_welcome` (`client/sync.rs`).
@@ -139,17 +145,18 @@ change. the state is of 2026-11-09.
 
 ## invitations and admission
 
-- a group code (`IMINV004`) seals the MLS group ID, the invitation kind,
-  and the title. an old `IMINV003` group code is refused
+- a group code (`IMINV006`) seals the MLS group ID, the invitation kind,
+  and the title. an old `IMINV003` or `IMINV004` code is refused
   (`UnsupportedCode`, `JoinProblem::Unsupported`).
 - a one-time code admits once with no approval (its creator adds the
   request). each link request waits for `may_approve`; `create_invite`
   refuses other options. `auto_admits` in `client/group.rs`.
 - one attempt per group: `client/join.rs`. `existing` finds an open chat or
   attempt by the MLS ID of the code; `PendingJoin` keeps the key package,
-  the secret, and the exact sealed request; a retry posts the same bytes.
-  the server returns the first number for a repeated post
-  (`im-server/src/lib.rs`, `PostJoin`).
+  the secret, the read token of the answer, and the exact sealed request; a
+  retry posts the same bytes and the same `answer_hash`. the server returns
+  the first number for a repeated post (`im-server/src/lib.rs`,
+  `PostJoin`).
 - answer slots (stage C, part 1): `PostJoin.answer_hash`,
   `Operation::Answer`, `Operation::FetchAnswer`, `Reply::Answer`
   (`im-wire`); table `join_requests` with `answer_hash`, `answer`,
@@ -284,13 +291,12 @@ change. the state is of 2026-11-09.
   `the_chat_is_deleted_before_the_refund_request`);
   `Fault::DeleteLogUnavailable`.
 - a new chat whose next request fails: `Client::drop_new_log`
-  (`tokens.rs`), called by `create_contact_on` and `join` (`client.rs`),
-  shares `delete_log` with `refund`. tests: `tests/access.rs`
-  (`a_used_direct_code_costs_no_place`,
-  `an_unavailable_join_box_costs_no_place`,
-  `a_lost_join_post_reply_keeps_the_reply_log`); `join` calls it only for a
-  refusal of the server, not for a network error;
-  `Fault::CreateJoinBoxUnavailable`.
+  (`tokens.rs`), called by `create_contact_on` (`client.rs`), shares
+  `delete_log` with `refund`. tests: `tests/access.rs`
+  (`an_unavailable_join_box_costs_no_place`,
+  `a_lost_join_post_reply_leaves_no_log_to_take_back`);
+  `Fault::CreateJoinBoxUnavailable`. a joiner makes no log, so `join` never
+  calls it.
 
 ## key consistency (client)
 

@@ -159,7 +159,7 @@ impl Client {
                 chat: id.clone(),
                 payload,
                 purpose: Purpose::Delete,
-                log: None,
+                to: None,
                 record_hash: None,
                 attempted: false,
             });
@@ -168,7 +168,7 @@ impl Client {
                     chat: id.clone(),
                     payload: Blob::new(Vec::new())?,
                     purpose: Purpose::Erase { seq, token },
-                    log: None,
+                    to: None,
                     record_hash: None,
                     attempted: false,
                 });

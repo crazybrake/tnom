@@ -372,7 +372,7 @@ reply never holds token bytes.
 
 the text is `im:` and the canonical base64url form of:
 
-1. the magic: `IMINV003` for a direct code, `IMINV004` for a group code.
+1. the magic: `IMINV005` for a direct code, `IMINV006` for a group code.
 2. the kind, 1 byte: 0 for a direct chat, 1 for a group.
 3. the expiry, 8 bytes. a direct code and a one-time group code live 24
    hours. a group link lives at most 30 days.
@@ -385,24 +385,25 @@ the text is `im:` and the canonical base64url form of:
    zero byte, and the join secret. a random 24-byte nonce comes first.
 
 reject a code that is not canonical, has trailing data, is expired, or has
-a title that does not match its kind. a group code with the magic
-`IMINV003` is from an older version and has no group ID: the client refuses
-it with "This code is from an older version; ask for a new code" and never
-joins with it. a magic of the stem `IMINV` with a number above each magic
-that the reader knows is from a newer version: the client refuses it with
-"This code is from a newer version; update the app". any other magic is
-invalid. all readers share one check (`codes::check_magic`) that returns
-older, newer, or unknown. all codes of one group name the same group ID, so
-a client can find its chat or its join attempt for that group. a joiner
-accepts only a welcome for that group ID. the sealed part keeps the group
-name out of a code that someone sees over a shoulder or in a log.
+a title that does not match its kind. a code with the magic `IMINV003` or
+`IMINV004` is from an older version (the join request named a reply log):
+the client refuses it with "This code is from an older version; ask for a
+new code" and never joins with it. a magic of the stem `IMINV` with a
+number above each magic that the reader knows is from a newer version: the
+client refuses it with "This code is from a newer version; update the app".
+any other magic is invalid. all readers share one check
+(`codes::check_magic`) that returns older, newer, or unknown. all codes of
+one group name the same group ID, so a client can find its chat or its join
+attempt for that group. a joiner accepts only a welcome for that group ID.
+the sealed part keeps the group name out of a code that someone sees over a
+shoulder or in a log.
 
 the endpoint and the server pin of a code are those of the gateway of its
 chat. a joiner finds the gateway by the pin; a new pin adds a gateway with
-no secret. the reply log and the chat of the joiner are on that gateway.
-with no way to pay for a new log there, the join stops with "You have no
-access to this server; ask for an invitation" before any request, and adds
-no chat.
+no secret. the chat of the joiner is on that gateway. the joiner makes no
+log there and pays nothing. the join needs the server feature `answers`
+(`hello`); with a server that does not name it, the join stops with "Update
+the app to use this server" before any post, and adds no chat.
 
 ## direct chat setup
 
@@ -411,18 +412,20 @@ no chat.
    (type `0xF0A2`) with the kind `direct`, the log ID, and the read and
    write tokens. the creator keeps the manage token.
 2. the joiner makes a new identity, an MLS key package that lists the
-   extension type, and a reply log.
-3. the joiner posts the join request to the box. the request is JSON with
-   the key package and the reply log, sealed with XChaCha20-Poly1305. the
-   key is SHA-256 over `im-join-request-v1`, one zero byte, and the join
-   secret. a random 24-byte nonce comes first.
+   extension type, and a random 32-byte read token.
+3. the joiner posts the join request to the box with `answer_hash`, the
+   SHA-256 of the read token. the request is JSON with the key package
+   only, sealed with XChaCha20-Poly1305. the key is SHA-256 over
+   `im-join-request-v1`, one zero byte, and the join secret. a random
+   24-byte nonce comes first.
 4. the creator opens the first valid request, adds the key package, and
    appends the commit. it saves the pending commit and the welcome before
    the append, so that a stop repeats only the missing steps.
-5. the creator appends the welcome to the reply log and closes the box.
-   (From stage C the creator sends the reply with `answer` into the join
-   box, and the joiner reads it with `fetch_answer`; the joiner makes no
-   log on the server. The client uses this from task 4.)
+5. the creator sends the welcome with `answer` into the slot of the request
+   (the join box and the number of the request) and closes the box. the
+   joiner reads it with `fetch_answer` and its read token. a closed box
+   keeps its answers, so a joiner can read after the close. a second
+   `answer` gets `conflict`.
 6. the joiner reads the welcome, joins, and reads the log ID and tokens
    from the group state.
 
@@ -564,11 +567,14 @@ invitation is used up or expired".
 one profile has at most one open chat or join attempt for a group. a code
 of a group that the profile is in, or waits for, opens that chat and posts
 nothing, also when the code is expired. the attempt keeps its member key,
-reply log, and exact sealed request across retries and restarts; a post of
-the same bytes into the same box gets the first number from the server and
-is not stored twice.
+read token, and exact sealed request across retries and restarts; a post of
+the same bytes and the same `answer_hash` into the same box gets the first
+number from the server and is not stored twice (another hash gets
+`conflict`). a manager that approves a request answers in its slot; the box
+cursors of the client keep a request from a second approval, also in a
+closed box.
 
-the welcome goes to the reply log of the joiner as `IMW2`, the log number
+the welcome goes to the answer slot of the joiner as `IMW2`, the log number
 of the add commit (8 bytes), the chain hash at that number (32 bytes), and
 the MLS welcome. the joiner reads the group log from that number and starts
 its hash chain there.

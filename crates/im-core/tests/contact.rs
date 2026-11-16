@@ -3,7 +3,7 @@ use im_core::group::contact::{
     open_request, seal_request, ContactCode, GroupAdmission, JoinRequest,
     UnsupportedCode, LIFETIME,
 };
-use im_core::group::{GroupKind, InviteKind, LogRef};
+use im_core::group::{GroupKind, InviteKind};
 use im_wire::Fixed;
 use zeroize::Zeroizing;
 
@@ -45,14 +45,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 fn request(size: usize) -> JoinRequest {
-    JoinRequest {
-        key_package: vec![7; size],
-        reply: LogRef {
-            log: Fixed([5; 32]),
-            read: Fixed([6; 32]),
-            write: Fixed([8; 32]),
-        },
-    }
+    JoinRequest { key_package: vec![7; size] }
 }
 
 #[test]
@@ -225,7 +218,7 @@ fn a_one_time_code_lives_one_day() {
 
 #[test]
 fn an_old_group_code_is_unsupported() {
-    // The format before the group ID: IMINV003 with kind 1.
+    // The format before the group ID: a direct magic with kind 1.
     let mut bytes = raw(&code().encode().unwrap());
     bytes[8] = 1;
     bytes.extend_from_slice(&[0; 40]);
@@ -244,4 +237,16 @@ fn an_expired_code_still_names_its_group() {
     assert!(admission(&read).0 == Fixed([9; 32]));
     assert!(read.check_expiry(late).is_err());
     assert!(read.check_expiry(NOW).is_ok());
+}
+
+#[test]
+fn the_first_contact_formats_say_older_version() {
+    for old in [b"IMINV003", b"IMINV004"] {
+        let mut bytes = raw(&code().encode().unwrap());
+        bytes[..8].copy_from_slice(old);
+        let Err(error) = ContactCode::decode(&text(&bytes), NOW) else {
+            panic!("an old code must fail");
+        };
+        assert!(error.is::<UnsupportedCode>(), "{error}");
+    }
 }

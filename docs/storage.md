@@ -148,15 +148,19 @@ application tables, all inside the encrypted database, represent:
   are dropped later with `conflict`. a new chat pays its log before the
   chat is saved, and no pending log is stored, so a crash between the spend
   and the save loses the place; after a refused request the client tries to
-  take the log back (best effort; `create_contact` and `join` only). after
-  a network error of the join post it keeps the log, because the server may
-  hold the post.
+  take the log back (best effort; `create_contact` only). a joiner makes no
+  log.
 - a creating chat also holds its join box, join secret, expiry, request
-  cursor, and a pending add with its commit, welcome, and reply log.
-- a group join attempt has the stage "preparing" until its reply log
-  exists, then "joining". it holds the expected MLS group ID, the
-  invitation kind, the join box with its write token, the invitation
-  secret, the key package, the exact sealed request, and whether the post
+  cursor, and a pending add with its commit, welcome, and the target of the
+  welcome: an answer slot (join box and number), or a reply log in a stored
+  form of before stage C. the same type `Target` is in a stored request of
+  a group and in the outbox (`to`, which loads a stored `log`).
+- a group join attempt has the stage "preparing" until its request is
+  sealed, then "joining" with an answer reference (join box, number of the
+  post, read token; the number is 0 until the server took the post). it
+  holds the expected MLS group ID, the invitation kind, the join box with
+  its write token, the invitation secret, the random read token of the
+  answer, the key package, the exact sealed request, and whether the post
   is not tried, unknown, or stored. the welcome removes these.
 - a group chat also holds the group state of the last merged epoch, waiting
   join requests, a read cursor for each join box, a pending commit with its
@@ -286,13 +290,15 @@ an application success receipt.
 
 a group join attempt saves each step before the next network call:
 
-1. the member key, the key package, and the code data, before the reply log
-   is made. a restart makes the log for this key, never a new key.
-2. the reply log and the sealed request, before the first post.
+1. the member key, the key package, the read token, and the code data,
+   before the request is sealed. a restart goes on with this key and this
+   token, never new ones.
+2. the sealed request, before the first post.
 3. "unknown" before each post, and "stored" after the reply. a retry posts
    the same bytes; the server gives the first number again and stores
-   nothing twice. a refused first post deletes the attempt; a refused later
-   post waits for the welcome, because an earlier post may be stored.
+   nothing twice. a refused first post deletes the attempt. a closed box
+   after an unknown post ends the attempt too: the number of a stored
+   request is lost, and a closed box does not give it back.
 4. the joined MLS group and the ready chat, in one transaction.
 
 when any operation fails, roll back and discard every mutated in-memory

@@ -1,12 +1,12 @@
 //! One durable attempt to join a group. Each step is saved before the
 //! next network call, so a retry, a restart, or another code of the
-//! same group goes on with the same member key, reply log, and request.
+//! same group goes on with the same member key, read token, and request.
 
 use super::state::*;
 use super::{ChatId, Client, GatewayId, JoinProblem};
 use crate::chat_crypto;
 use crate::group::contact::{seal_request, ContactCode, JoinRequest};
-use crate::group::{new_identity, GroupKind};
+use crate::group::{new_identity, AnswerRef, GroupKind};
 use crate::mailbox::ServiceError;
 use anyhow::{anyhow, Result};
 use im_wire::{Blob, Code, Fixed, Operation, Reply, Token};
@@ -30,7 +30,7 @@ pub(super) fn existing(state: &State, group_id: &Token) -> Option<ChatId> {
 }
 
 /// A creator answers until its code expires; after one more day, a
-/// joiner stops waiting. An attempt with no reply log yet stops at the
+/// joiner stops waiting. An attempt with no request yet stops at the
 /// expiry of its code.
 pub(super) const WELCOME_WAIT: u64 = 24 * 60 * 60;
 
@@ -84,6 +84,7 @@ impl Client {
                 join_box: code.join_box.clone(),
                 write: code.write.clone(),
                 secret: Fixed(*code.secret),
+                read: super::new_read()?,
                 package: Blob::new(package)?,
                 request: None,
                 posted: Posted::No,
@@ -97,8 +98,7 @@ impl Client {
         Ok(id)
     }
 
-    /// Makes the reply log and the request, if they are missing, and
-    /// posts the saved request until the server has it. A network error
+    /// Makes the request, if it is missing, and posts the saved request until the server has it. A network error
     /// keeps the attempt for the next sync.
     pub(super) fn resume_join(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
@@ -113,12 +113,11 @@ impl Client {
             return self.end_join(id, None);
         }
         if let Stage::PreparingGroupJoin { expires_at } = chat.stage {
-            let (reply, _, _) = self.create_log(chat.gateway)?;
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let index = state.chat_index(id)?;
                 let chat = &mut state.chats[index];
-                // Another call may have made the log first.
+                // Another call may have made the request first.
                 if !matches!(chat.stage, Stage::PreparingGroupJoin { .. })
                 {
                     return Ok(());
@@ -129,12 +128,15 @@ impl Client {
                     &pending.secret.0,
                     &JoinRequest {
                         key_package: pending.package.data().to_vec(),
-                        reply: reply.clone(),
                     },
                 )?;
                 pending.request = Some(Blob::new(request)?);
                 chat.stage = Stage::Joining {
-                    reply,
+                    answer: AnswerRef {
+                        join_box: pending.join_box.clone(),
+                        number: 0,
+                        read: pending.read.clone(),
+                    },
                     expires_at,
                     group: true,
                     expected: Some(pending.group_id.clone()),
@@ -153,21 +155,23 @@ impl Client {
         if pending.posted == Posted::Yes {
             return Ok(());
         }
-        // A stop during the post leaves "unknown": the server may have
-        // the request, and a closed box then does not end the attempt.
-        self.set_posted(id, Posted::Unknown)?;
         let gateway = state.chats[index].gateway;
+        self.need_answers(&state, gateway)?;
+        // A stop during the post leaves "unknown": the server may have
+        // the request. The same bytes and the same hash then get the
+        // first number back.
+        self.set_unknown(id)?;
         let posted = self.mailboxes.get(&state, gateway)?.request(
             Operation::PostJoin {
                 join_box: pending.join_box.clone(),
                 write: pending.write.clone(),
-                answer_hash: super::placeholder_answer_hash(request.data()),
+                answer_hash: super::hash(&pending.read),
                 request,
             },
         );
         let code = match &posted {
-            Ok(Reply::Posted { .. }) => {
-                return self.set_posted(id, Posted::Yes)
+            Ok(Reply::Posted { number }) => {
+                return self.set_posted(id, *number)
             }
             Ok(_) => return Err(anyhow!("unexpected service response")),
             Err(error) => {
@@ -179,22 +183,37 @@ impl Client {
             Some(Code::Unauthorized) => JoinProblem::Invalid,
             _ => return posted.map(|_| ()),
         };
-        if pending.posted == Posted::No {
-            // The first post was refused, so the server has nothing.
-            return self.end_join(id, Some(refused));
-        }
-        // An earlier post may be stored: wait for the welcome until the
-        // code expires.
-        self.set_posted(id, Posted::Yes)
+        // A refused post stores nothing. After an unknown earlier post,
+        // the number of a stored request is lost: a closed box does not
+        // give it back, so the attempt ends.
+        self.end_join(id, Some(refused))
     }
 
-    fn set_posted(&mut self, id: &str, posted: Posted) -> Result<()> {
+    /// Saves the state "unknown" before a post.
+    fn set_unknown(&mut self, id: &str) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(id)?;
             if let Some(pending) = state.chats[index].pending_join.as_mut()
             {
-                pending.posted = posted;
+                pending.posted = Posted::Unknown;
+            }
+            state.save(conn)
+        })
+    }
+
+    /// Saves the number of the stored post in the attempt and in the
+    /// stage, in one step.
+    fn set_posted(&mut self, id: &str, number: u64) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let chat = &mut state.chats[index];
+            if let Some(pending) = chat.pending_join.as_mut() {
+                pending.posted = Posted::Yes;
+            }
+            if let Stage::Joining { answer, .. } = &mut chat.stage {
+                answer.number = number;
             }
             state.save(conn)
         })
@@ -224,20 +243,20 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::group::{InviteKind, LogRef, MemberId};
+    use crate::group::{InviteKind, MemberId};
 
-    fn reply() -> LogRef {
-        LogRef {
-            log: Fixed([1; 32]),
+    fn answer() -> AnswerRef {
+        AnswerRef {
+            join_box: Fixed([1; 32]),
+            number: 1,
             read: Fixed([2; 32]),
-            write: Fixed([3; 32]),
         }
     }
 
     #[test]
     fn a_waiting_attempt_ends_after_its_wait_also_with_no_post() {
         let joining = Stage::Joining {
-            reply: reply(),
+            answer: answer(),
             expires_at: 100,
             group: true,
             expected: None,
@@ -263,6 +282,7 @@ mod tests {
             join_box: Fixed([6; 32]),
             write: Fixed([7; 32]),
             secret: Fixed([8; 32]),
+            read: Fixed([10; 32]),
             package: Blob::new(vec![9])?,
             request: None,
             posted: Posted::Unknown,

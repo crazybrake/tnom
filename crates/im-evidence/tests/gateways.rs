@@ -73,13 +73,7 @@ fn a_chat_on_the_second_gateway_works() -> Result<()> {
     let code = bob.create_contact_on(B)?;
     let on_a = fixture.shared.requests();
     let on_b = b.shared.requests();
-    let refused = alice.join(&code).unwrap_err();
-    assert_eq!(Problem::from_error(&refused), Some(Problem::NoAccess));
-    assert_eq!(b.shared.requests(), on_b);
-    assert!(alice.snapshot()?.chats.is_empty());
-    drop(alice);
-    fixture.edit_state("a", |state| b.pay(state, B))?;
-    let mut alice = fixture.reopen("a")?;
+    // A joiner pays nothing, so it needs no access on the gateway.
     let alice_chat = alice.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let bob_chat = bob.snapshot()?.chats[0].id.clone();
@@ -140,30 +134,20 @@ fn one_gateway_down_leaves_the_others_working() -> Result<()> {
 }
 
 #[test]
-fn a_code_of_an_unknown_gateway_with_no_access_adds_no_chat() -> Result<()>
-{
+fn a_code_of_an_unknown_gateway_joins_with_no_access() -> Result<()> {
     let (fixture, b) = two()?;
     let (mut alice, _bob, _, _) = fixture.pair()?;
     let mut carol = client(&fixture, &b, "c", true)?;
     let before = alice.snapshot()?;
     assert_eq!(before.gateways.len(), 1);
     let code = carol.create_contact_on(B)?;
-    let error = alice.join(&code).unwrap_err();
-    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
-    assert_eq!(
-        error.to_string(),
-        "You have no access to this server; ask for an invitation"
-    );
+    // The joiner makes no log, so it needs no access to join.
+    let id = alice.join(&code)?;
     let after = alice.snapshot()?;
-    let ids = |s: &Snapshot| {
-        s.chats.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
-    };
-    assert_eq!(ids(&after), ids(&before));
+    assert_eq!(after.chats.len(), before.chats.len() + 1);
     assert_eq!(after.gateways.len(), 2);
     assert_eq!(view(&after, B).endpoint, b.connection.endpoint);
-    // A second try finds the same gateway.
-    alice.join(&code).unwrap_err();
-    assert_eq!(alice.snapshot()?.gateways.len(), 2);
+    assert_eq!(gateway_of(&after, &id), b.name());
     Ok(())
 }
 
@@ -215,12 +199,6 @@ fn a_group_code_of_another_gateway_joins_there() -> Result<()> {
     };
     let code = bob.create_invite(group, options)?;
     pump(&mut alice, &mut bob)?;
-    let refused = alice.join(&code).unwrap_err();
-    assert_eq!(Problem::from_error(&refused), Some(Problem::NoAccess));
-    assert!(alice.snapshot()?.chats.is_empty());
-    drop(alice);
-    fixture.edit_state("a", |state| b.pay(state, B))?;
-    let mut alice = fixture.reopen("a")?;
     let on_a = fixture.shared.requests();
     let id = alice.join(&code)?;
     pump(&mut alice, &mut bob)?;

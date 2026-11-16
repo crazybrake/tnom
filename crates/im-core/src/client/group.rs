@@ -133,7 +133,7 @@ pub(super) fn start_commit(
     conn: &Connection,
     chat: &mut Chat,
     plan: Plan,
-    replies: Vec<LogRef>,
+    replies: Vec<Target>,
     close: Vec<LogId>,
     user: bool,
 ) -> Result<()> {
@@ -649,7 +649,10 @@ impl Client {
                             chat.requests.push(StoredRequest {
                                 invite: record.id.clone(),
                                 package: Blob::new(request.key_package)?,
-                                reply: request.reply,
+                                reply: Target::Answer {
+                                    join_box: record.join_box.clone(),
+                                    number: entry.number,
+                                },
                                 member,
                                 auto: auto_admits(record),
                             });
@@ -1119,7 +1122,7 @@ fn merged(
                 chat: chat_id.clone(),
                 payload: Blob::new(payload)?,
                 purpose: Purpose::Welcome,
-                log: Some(reply.clone()),
+                to: Some(reply.clone()),
                 record_hash: None,
                 attempted: false,
             });
@@ -1186,7 +1189,7 @@ fn queue_access(
                 chat: chat_id.clone(),
                 payload: Blob::new(vec![0])?,
                 purpose: Purpose::Access { to: leaf.clone() },
-                log: None,
+                to: None,
                 record_hash: None,
                 attempted: false,
             });

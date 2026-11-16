@@ -28,6 +28,26 @@ fn contact_join_sync_gives_two_ready_chats() -> Result<()> {
 }
 
 #[test]
+fn a_joiner_makes_no_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact()?;
+    bob.join(&code)?;
+    pump(&mut alice, &mut bob)?;
+    for client in [&alice, &bob] {
+        assert_eq!(client.snapshot()?.chats[0].setup, Setup::Ready);
+    }
+    // Only the chat log of the creator; the joiner asked for no log
+    // and for no payment.
+    assert_eq!(fixture.shared.count("create_log"), 1);
+    assert_eq!(fixture.shared.count("post_join"), 1);
+    assert_eq!(fixture.shared.count("answer"), 1);
+    assert!(fixture.shared.count("fetch_answer") >= 1);
+    Ok(())
+}
+
+#[test]
 fn the_same_request_twice_adds_the_person_once() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
@@ -246,20 +266,20 @@ fn an_expired_code_adds_nobody() -> Result<()> {
 }
 
 #[test]
-fn a_bad_reply_log_closes_the_chat_once() -> Result<()> {
+fn a_refused_answer_closes_the_chat_once() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
     let code = alice.create_contact()?;
     bob.join(&code)?;
-    fixture.fault(Fault::RejectPlainAppends);
+    fixture.fault(Fault::RejectAnswers);
     let _ = alice.sync();
     let chat = &alice.snapshot()?.chats[0];
     assert_eq!(chat.setup, Setup::Expired);
     assert!(chat.problem.is_some());
-    let count = fixture.shared.appends.lock().unwrap().len();
+    let count = fixture.shared.count("answer");
     alice.sync()?;
-    assert_eq!(fixture.shared.appends.lock().unwrap().len(), count);
+    assert_eq!(fixture.shared.count("answer"), count);
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 //! The invitation code for a chat or a group, and the join request it
 //! allows.
 
-use super::{valid_title, GroupKind, InviteKind, LogRef};
+use super::{valid_title, GroupKind, InviteKind};
 use crate::codes::{check_magic, CodeAge};
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -19,9 +19,9 @@ pub const LIFETIME: u64 = 24 * 60 * 60;
 /// The longest life of a group link: 30 days.
 pub const MAX_LINK_LIFE: u64 = 30 * LIFETIME;
 /// A direct code. A group code of this format had no group ID.
-const MAGIC: &[u8; 8] = b"IMINV003";
+const MAGIC: &[u8; 8] = b"IMINV005";
 /// A group code with the sealed group ID and invitation kind.
-const GROUP_MAGIC: &[u8; 8] = b"IMINV004";
+const GROUP_MAGIC: &[u8; 8] = b"IMINV006";
 /// A device link code: not a contact code.
 const LINK_MAGICS: [&[u8; 8]; 3] = [b"IMLNK001", b"IMLNK002", b"IMLNK003"];
 const MAX_ENDPOINT: usize = 1024;
@@ -310,7 +310,6 @@ fn open_group(
 #[serde(deny_unknown_fields)]
 pub struct JoinRequest {
     pub key_package: Vec<u8>,
-    pub reply: LogRef,
 }
 
 fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {

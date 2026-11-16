@@ -135,6 +135,11 @@ impl Mailbox for RemoteMailbox {
                             Operation::Exchange { .. },
                             Reply::Issued { .. }
                         )
+                        | (Operation::MakeRight { .. }, Reply::Done)
+                        | (
+                            Operation::Balance { .. },
+                            Reply::Balance { .. }
+                        )
                         | (
                             Operation::DeleteLog { .. },
                             Reply::Refunded { .. }

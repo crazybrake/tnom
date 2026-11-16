@@ -6,7 +6,7 @@ use anyhow::{anyhow, Result};
 use im_token::{IssuerKey, KeyId};
 use im_wire::{
     key_list_message, AccessToken, Blinded, Blob, Code, Evaluated, Fixed,
-    ListedKey, Proof, Reply, SignedKeyList, Token, TokenKind,
+    Hash, ListedKey, Proof, Reply, SignedKeyList, Token, TokenKind,
 };
 use rand::rngs::OsRng;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -134,7 +134,8 @@ pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS rights (
             hash BLOB PRIMARY KEY NOT NULL,
             kind TEXT NOT NULL CHECK (kind IN ('voucher', 'invite')),
-            spent INTEGER NOT NULL DEFAULT 0
+            spent INTEGER NOT NULL DEFAULT 0,
+            expires_at INTEGER
         );
         CREATE TABLE IF NOT EXISTS registrations (
             hash BLOB PRIMARY KEY NOT NULL,
@@ -339,29 +340,40 @@ impl RightKind {
     }
 }
 
+/// Stores a right. A voucher right has no end (`expires_at` is none).
 pub(crate) fn add_right(
     conn: &Connection,
     hash: &[u8; 32],
     kind: RightKind,
+    expires_at: Option<u64>,
 ) -> Result<()> {
     conn.execute(
-        "INSERT INTO rights (hash, kind) VALUES (?1, ?2)",
-        params![hash.as_slice(), kind.name()],
+        "INSERT INTO rights (hash, kind, expires_at)
+         VALUES (?1, ?2, ?3)",
+        params![
+            hash.as_slice(),
+            kind.name(),
+            expires_at.map(|end| end as i64)
+        ],
     )?;
     Ok(())
 }
 
-/// Uses a right once. Returns its kind, or none if it is unknown or
-/// used. A used right changes nothing.
+/// Uses a right once. Returns its kind, or none if it is unknown,
+/// used, or ended (a right is good while `now` is under `expires_at`).
+/// A refused right changes nothing.
 pub(crate) fn use_right(
     conn: &Connection,
     hash: &[u8; 32],
+    now: u64,
 ) -> Result<Option<RightKind>> {
     let kind: Option<String> = conn
         .query_row(
             "UPDATE rights SET spent = 1
-             WHERE hash = ?1 AND spent = 0 RETURNING kind",
-            [hash.as_slice()],
+             WHERE hash = ?1 AND spent = 0
+               AND (expires_at IS NULL OR ?2 < expires_at)
+             RETURNING kind",
+            params![hash.as_slice(), now as i64],
             |row| row.get(0),
         )
         .optional()?;
@@ -718,16 +730,18 @@ pub(crate) fn redeem(
     let right = hash(&right.0);
     let day = counted(conn, now, Counter::Registrations)?;
     let full = day >= settings.daily_registrations;
-    let Some(kind) = use_right(conn, &right)? else {
-        let known: i64 = conn.query_row(
-            "SELECT count(*) FROM rights WHERE hash = ?1",
-            [right.as_slice()],
-            |row| row.get(0),
-        )?;
-        return reject(if known > 0 {
-            Code::Conflict
-        } else {
-            Code::Unauthorized
+    let Some(kind) = use_right(conn, &right, now)? else {
+        let known: Option<(i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT spent, expires_at FROM rights WHERE hash = ?1",
+                [right.as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        return reject(match known {
+            None => Code::Unauthorized,
+            Some((0, _)) => Code::Expired,
+            Some(_) => Code::Conflict,
         });
     };
     if full {
@@ -754,6 +768,72 @@ pub(crate) fn redeem(
     )?;
     count(conn, now, Counter::IssuedChat, blinded.len() as u32)?;
     Ok(Reply::Registered { evaluated, proof, key: key.id() })
+}
+
+/// The longest life of a right that `MakeRight` takes.
+pub const RIGHT_LIFE: u64 = 30 * DAY;
+
+/// Spends one invite token and stores a one-time right of kind
+/// `invite` under `right_hash`. The caller runs this in the
+/// transaction of the operation: a refusal spends nothing.
+pub(crate) fn make_right(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    paid: &AccessToken,
+    right_hash: &Hash,
+    expires_at: u64,
+) -> Result<Reply> {
+    if expires_at <= now || expires_at > now.saturating_add(RIGHT_LIFE) {
+        return reject(Code::Invalid);
+    }
+    let known: i64 = conn.query_row(
+        "SELECT count(*) FROM rights WHERE hash = ?1",
+        [right_hash.0.as_slice()],
+        |row| row.get(0),
+    )?;
+    if known > 0 {
+        return reject(Code::Conflict);
+    }
+    pay(conn, settings, TokenKind::Invite, paid, now)?;
+    add_right(conn, &right_hash.0, RightKind::Invite, Some(expires_at))?;
+    Ok(Reply::Done)
+}
+
+/// The invitation budget of a registration after the refill, and the
+/// time of the next refill. In the delay of an invited person the
+/// balance is 0 and the time is the end of the delay. A full balance
+/// has no next refill (0). It changes nothing.
+pub(crate) fn balance(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    secret: &Token,
+) -> Result<Reply> {
+    let Some(reg) = registration(conn, &hash(&secret.0))? else {
+        return reject(Code::Unauthorized);
+    };
+    Ok(match refilled(settings, &reg, now) {
+        None => Reply::Balance { invite: 0, next_at: reg.invite_refill_at },
+        Some((invite, from)) => Reply::Balance {
+            invite,
+            next_at: if invite >= settings.invite_max {
+                0
+            } else {
+                from + settings.invite_refill.max(1)
+            },
+        },
+    })
+}
+
+/// Deletes the rights that ended before they were used.
+pub(crate) fn sweep_rights(conn: &Connection, now: u64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM rights
+         WHERE spent = 0 AND expires_at IS NOT NULL AND expires_at <= ?1",
+        [now as i64],
+    )?;
+    Ok(())
 }
 
 /// Refills the invitation balance from the time that passed. Returns
@@ -1003,13 +1083,13 @@ mod tests {
     #[test]
     fn a_right_is_used_once() {
         let conn = db();
-        add_right(&conn, &[3; 32], RightKind::Invite).unwrap();
+        add_right(&conn, &[3; 32], RightKind::Invite, None).unwrap();
         assert_eq!(
-            use_right(&conn, &[3; 32]).unwrap(),
+            use_right(&conn, &[3; 32], 10).unwrap(),
             Some(RightKind::Invite)
         );
-        assert_eq!(use_right(&conn, &[3; 32]).unwrap(), None);
-        assert_eq!(use_right(&conn, &[4; 32]).unwrap(), None);
+        assert_eq!(use_right(&conn, &[3; 32], 10).unwrap(), None);
+        assert_eq!(use_right(&conn, &[4; 32], 10).unwrap(), None);
     }
 
     #[test]

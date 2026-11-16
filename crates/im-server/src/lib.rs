@@ -20,9 +20,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-/// The names of the features of this server, sorted. Task 8 adds
-/// `balance` and `make_right`.
-pub const FEATURES: &[&str] = &["answers"];
+/// The names of the features of this server, sorted.
+pub const FEATURES: &[&str] = &["answers", "balance", "make_right"];
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -263,7 +262,7 @@ impl QueueService {
         let right: Token = Fixed(random_bytes()?);
         let digest = hash(&right.0);
         self.vault.transaction(|conn| {
-            access::add_right(conn, &digest, RightKind::Voucher)
+            access::add_right(conn, &digest, RightKind::Voucher, None)
         })?;
         Ok(right)
     }
@@ -277,7 +276,7 @@ impl QueueService {
         self.vault.transaction(|conn| {
             for right in &rights {
                 let digest = hash(&right.0);
-                access::add_right(conn, &digest, RightKind::Voucher)?;
+                access::add_right(conn, &digest, RightKind::Voucher, None)?;
             }
             Ok(())
         })?;
@@ -380,7 +379,7 @@ impl QueueService {
         let right: Token = Fixed(random_bytes()?);
         let digest = hash(&right.0);
         self.vault.transaction(|conn| {
-            access::add_right(conn, &digest, RightKind::Invite)
+            access::add_right(conn, &digest, RightKind::Invite, None)
         })?;
         Ok(right)
     }
@@ -934,6 +933,7 @@ fn dispatch(
             };
             remove_idle_logs(conn, limits)?;
             sweep_requests(conn, limits)?;
+            access::sweep_rights(conn, now)?;
             let count: i64 =
                 conn.query_row("SELECT count(*) FROM logs", [], |row| {
                     row.get(0)
@@ -1244,6 +1244,14 @@ fn dispatch(
         }
         Operation::Exchange { kind, tokens, blinded } => {
             access::exchange(conn, settings, now, kind, &tokens, &blinded)
+        }
+        Operation::MakeRight { token, right_hash, expires_at } => {
+            access::make_right(
+                conn, settings, now, &token, &right_hash, expires_at,
+            )
+        }
+        Operation::Balance { secret } => {
+            access::balance(conn, settings, now, &secret)
         }
         Operation::DeleteLog { log, manage, blinded } => {
             authorize(conn, &log, &manage, Access::Manage)?;

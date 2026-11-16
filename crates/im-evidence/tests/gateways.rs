@@ -272,12 +272,12 @@ fn a_client_learns_the_features_of_a_gateway() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("alice")?;
     let features = alice.server_features(0)?;
-    assert!(features.iter().all(|name| [
-        "answers",
-        "balance",
-        "make_right"
-    ]
-    .contains(&name.as_str())));
+    let exact: std::collections::BTreeSet<String> =
+        ["answers", "balance", "make_right"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+    assert_eq!(features, exact);
     alice.server_features(0)?;
     assert_eq!(fixture.shared.count("hello"), 1);
     Ok(())

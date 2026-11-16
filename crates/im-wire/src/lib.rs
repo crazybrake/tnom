@@ -277,6 +277,19 @@ pub enum Operation {
         tokens: Vec<AccessToken>,
         blinded: Vec<Blinded>,
     },
+    /// Spends one token of kind `invite` and stores a one-time right
+    /// under `right_hash`. The right ends at `expires_at`, at most 30
+    /// days from now.
+    MakeRight {
+        token: AccessToken,
+        right_hash: Hash,
+        expires_at: u64,
+    },
+    /// Asks for the invitation budget of a registration. Changes
+    /// nothing.
+    Balance {
+        secret: Token,
+    },
     /// Removes a log made with a token and gives one chat token back.
     DeleteLog {
         log: LogId,
@@ -359,6 +372,13 @@ pub enum Reply {
         evaluated: Evaluated,
         proof: Proof,
         key: KeyId,
+    },
+    /// The invitation budget: `invite` tokens now, and `next_at`, the
+    /// time of the next refill or the end of the delay (0 at the
+    /// maximum).
+    Balance {
+        invite: u32,
+        next_at: u64,
     },
 }
 
@@ -469,6 +489,8 @@ impl Operation {
             Self::Redeem { .. } => "redeem",
             Self::Issue { .. } => "issue",
             Self::Exchange { .. } => "exchange",
+            Self::MakeRight { .. } => "make_right",
+            Self::Balance { .. } => "balance",
             Self::DeleteLog { .. } => "delete_log",
         }
     }

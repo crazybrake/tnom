@@ -861,7 +861,6 @@ fn an_old_database_gets_the_new_columns() {
 }
 
 #[test]
-#[ignore = "the list of features is complete in task 8"]
 fn hello_names_the_range_and_the_features() {
     let (_dir, mut service) = service();
     let Reply::Hello { min, max, features } =

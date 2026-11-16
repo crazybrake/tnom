@@ -300,6 +300,16 @@ registered people.
   invite, and the invitation budget refills slowly.
 - limit: a leak before the first redeem gives the registration to the wrong
   person. the inviter cannot take it back after the redeem.
+- the life of an invitation right: `make_right` stores the hash of the
+  right with an end (at most 30 days; 24 hours for a personal code, 7 days
+  for a grant in a chat). a `redeem` after the end gets `expired`. the
+  gateway deletes an unspent right past its end when a log is made. the
+  hash and the end stay in the database until then; a spent right stays as
+  a spent row.
+- the lost budget: a right that nobody redeems before its end is lost, and
+  the invite token that made it is spent. the balance does not come back,
+  because a refund would link the token to the right. `balance` shows the
+  budget, and the refill goes on with the clock.
 - the pending secret: the client saves the secret of a `redeem` before the
   request, so a lost reply does not lose the voucher. it is at rest in the
   encrypted vault, as the registration secret is, and has the same

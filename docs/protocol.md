@@ -160,17 +160,36 @@ operations:
   checks that each public key hashes to its `id`. a gateway with no TLS
   identity gets `unavailable`.
 - `redeem {right, secret, blinded}` uses a registration right once. a used
-  right gets `conflict`, an unknown right `unauthorized`. `secret` is a
-  random 32-byte value of the client; the server keeps its SHA-256 only,
-  and a known secret gets `conflict`. `blinded` has 1 to the batch size
-  (default 50) plus one elements: the first batch of chat tokens and one
-  token for the self group. the reply is
-  `registered {evaluated, proof, key}`, with one proof for the batch.
+  right gets `conflict`, an unknown right `unauthorized`, a right past its
+  `expires_at` `expired`. a voucher right has no end. `secret` is a random
+  32-byte value of the client; the server keeps its SHA-256 only, and a
+  known secret gets `conflict`. `blinded` has 1 to the batch size (default
+  50) plus one elements: the first batch of chat tokens and one token for
+      the self group. the reply is `registered {evaluated, proof, key}`,
+      with one proof for the batch.
 - `issue {secret, kind, blinded}` gives a batch of `kind` (`chat` or
   `invite`) tokens to the registration of `secret`. an unknown secret gets
   `unauthorized`. `blinded` has 1 to the batch size elements. the reply is
   `issued {evaluated, proof, key}`. the budgets below bound a batch; a
   batch over a budget gets `quota` and changes nothing.
+- `make_right {token, right_hash, expires_at}` spends one `invite` token
+  and stores a one-time right of kind `invite` under `right_hash` (the
+  SHA-256 of a 32-byte right that the client keeps). the reply is `done`.
+  the spend and the insert are one transaction, so a refusal spends
+  nothing. `expires_at` (seconds, server clock) must be after now and at
+  most 30 days from now, else `invalid`. a `right_hash` that the gateway
+  knows gets `conflict`. a token of the wrong kind or a forged token gets
+  `unauthorized`, a spent token `conflict`, a token of an ended key
+  `expired`. the gateway names no inviter and no invited person: the right
+  and the token are not linked, and `redeem` of the right makes a
+  registration with the delay of an invited person. the feature name is
+  `make_right`.
+- `balance {secret}` gives `balance {invite, next_at}` for the registration
+  of `secret`: the invitation budget after the refill, and the time of the
+  next refill. in the delay of an invited registration `invite` is 0 and
+  `next_at` is the end of the delay. at the maximum `next_at` is 0. an
+  unknown secret gets `unauthorized`. it changes nothing. the feature name
+  is `balance`.
 - `create_log` takes `enrollment` or `token` (a chat token), not both and
   not none, else `invalid`. a log made with a token is paid.
 - `create_join_box` takes `enrollment`, `token`, or none of them. with

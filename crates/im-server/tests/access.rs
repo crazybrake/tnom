@@ -715,6 +715,221 @@ fn the_invite_balance_refills_to_its_maximum() {
     denied(&mut service, invite(1), Code::Quota);
 }
 
+// `count` invite tokens of a registration.
+fn invite_tokens(
+    service: &mut QueueService,
+    secret: &Token,
+    count: usize,
+) -> Vec<AccessToken> {
+    let (blinded, states) = blinds(count);
+    let reply = ok(
+        service,
+        Operation::Issue {
+            secret: secret.clone(),
+            kind: TokenKind::Invite,
+            blinded,
+        },
+    );
+    issued(service, reply, states)
+}
+
+fn make_right(
+    token: &AccessToken,
+    right: &Token,
+    expires_at: u64,
+) -> Operation {
+    Operation::MakeRight {
+        token: token.clone(),
+        right_hash: hash(right),
+        expires_at,
+    }
+}
+
+fn balance_of(service: &mut QueueService, secret: &Token) -> (u32, u64) {
+    let Reply::Balance { invite, next_at } =
+        ok(service, Operation::Balance { secret: secret.clone() })
+    else {
+        panic!("expected a balance")
+    };
+    (invite, next_at)
+}
+
+#[test]
+fn an_invite_token_makes_a_right_once() {
+    let (_dir, mut service) = service();
+    let (secret, _) = register(&mut service, 1);
+    let tokens = invite_tokens(&mut service, &secret, 2);
+    let right: Token = Fixed(rand::random());
+    let end = START + DAY;
+    assert!(matches!(
+        ok(&mut service, make_right(&tokens[0], &right, end)),
+        Reply::Done
+    ));
+    // the token is spent
+    let other: Token = Fixed(rand::random());
+    denied(
+        &mut service,
+        make_right(&tokens[0], &other, end),
+        Code::Conflict,
+    );
+    // a known hash is a conflict, and the second token stays good
+    denied(
+        &mut service,
+        make_right(&tokens[1], &right, end),
+        Code::Conflict,
+    );
+    assert!(matches!(
+        ok(&mut service, make_right(&tokens[1], &other, end)),
+        Reply::Done
+    ));
+    // a chat token does not make a right
+    let (_, chat) = register(&mut service, 1);
+    denied(
+        &mut service,
+        make_right(&chat[0], &Fixed(rand::random()), end),
+        Code::Unauthorized,
+    );
+    // the right registers once
+    let (_, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    let (_, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Error(Code::Conflict)));
+}
+
+#[test]
+fn a_right_of_an_invite_registers_with_the_delay() {
+    let (_dir, mut service) = service();
+    let (secret, _) = register(&mut service, 1);
+    let tokens = invite_tokens(&mut service, &secret, 1);
+    let right: Token = Fixed(rand::random());
+    let _ = ok(&mut service, make_right(&tokens[0], &right, START + DAY));
+    let (invited, outcome) = redeem_with(&mut service, &right);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    denied(
+        &mut service,
+        issue_op(&invited, TokenKind::Invite, 1),
+        Code::Quota,
+    );
+    let _ = ok(&mut service, issue_op(&invited, TokenKind::Chat, 1));
+    at(START + 7 * DAY);
+    let _ = ok(&mut service, issue_op(&invited, TokenKind::Invite, 1));
+}
+
+#[test]
+fn an_expired_right_is_refused_and_deleted() {
+    let (dir, mut service) = service();
+    let (secret, _) = register(&mut service, 1);
+    let tokens = invite_tokens(&mut service, &secret, 2);
+    let (first, second): (Token, Token) =
+        (Fixed(rand::random()), Fixed(rand::random()));
+    let _ = ok(&mut service, make_right(&tokens[0], &first, START + 100));
+    let _ = ok(&mut service, make_right(&tokens[1], &second, START + 100));
+    // used in time, a right stays after its end
+    let (_, outcome) = redeem_with(&mut service, &second);
+    assert!(matches!(outcome, Outcome::Ok(_)));
+    at(START + 99);
+    let rights = |service: &mut QueueService| {
+        // a log with the enrollment runs the cleanup pass
+        let _ = call(service, create_log(Some(ENROLLMENT), None));
+    };
+    rights(&mut service);
+    at(START + 100);
+    let (_, outcome) = redeem_with(&mut service, &first);
+    assert!(matches!(outcome, Outcome::Error(Code::Expired)));
+    rights(&mut service);
+    drop(service);
+    let mut vault =
+        Vault::open(&dir.path().join("profile"), PASSWORD).unwrap();
+    let left: i64 = vault
+        .transaction(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM rights WHERE hash = ?1",
+                [hash(&first).0.as_slice()],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(left, 0, "the unspent right is deleted");
+    let kept: i64 = vault
+        .transaction(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM rights WHERE hash = ?1",
+                [hash(&second).0.as_slice()],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(kept, 1, "the spent right stays");
+}
+
+#[test]
+fn a_right_over_thirty_days_is_invalid() {
+    let (_dir, mut service) = service();
+    let (secret, _) = register(&mut service, 1);
+    let tokens = invite_tokens(&mut service, &secret, 1);
+    let right: Token = Fixed(rand::random());
+    for end in [START + 30 * DAY + 1, START, START - 1] {
+        denied(
+            &mut service,
+            make_right(&tokens[0], &right, end),
+            Code::Invalid,
+        );
+    }
+    // the refusals spent nothing; 30 days is the limit
+    assert!(matches!(
+        ok(&mut service, make_right(&tokens[0], &right, START + 30 * DAY)),
+        Reply::Done
+    ));
+}
+
+#[test]
+fn balance_shows_the_refill_and_the_delay() {
+    let (_dir, mut service) = service_with(AccessSettings::default());
+    let (secret, _) = register(&mut service, 1);
+    assert_eq!(balance_of(&mut service, &secret), (3, START + 7 * DAY));
+    let _ = invite_tokens(&mut service, &secret, 2);
+    assert_eq!(balance_of(&mut service, &secret), (1, START + 7 * DAY));
+    at(START + 7 * DAY);
+    assert_eq!(balance_of(&mut service, &secret), (2, START + 14 * DAY));
+    at(START + 400 * DAY);
+    assert_eq!(balance_of(&mut service, &secret), (20, 0));
+    // an invited registration
+    let right = service.add_invite().unwrap();
+    let (invited, _) = redeem_with(&mut service, &right);
+    let end = START + 407 * DAY;
+    assert_eq!(balance_of(&mut service, &invited), (0, end));
+    at(end);
+    assert_eq!(balance_of(&mut service, &invited), (3, end + 7 * DAY));
+    denied(
+        &mut service,
+        Operation::Balance { secret: Fixed([9; 32]) },
+        Code::Unauthorized,
+    );
+}
+
+#[test]
+fn balance_changes_nothing() {
+    let (dir, mut service) = service_with(AccessSettings::default());
+    let (secret, _) = register(&mut service, 1);
+    at(START + 20 * DAY);
+    let first = balance_of(&mut service, &secret);
+    assert_eq!(balance_of(&mut service, &secret), first);
+    drop(service);
+    let mut vault =
+        Vault::open(&dir.path().join("profile"), PASSWORD).unwrap();
+    let row: (u32, i64) = vault
+        .transaction(|conn| {
+            Ok(conn.query_row(
+                "SELECT invite_balance, invite_refill_at
+                 FROM registrations WHERE hash = ?1",
+                [hash(&secret).0.as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(row, (3, START as i64));
+}
+
 #[test]
 fn the_daily_ceiling_refuses_and_resets() {
     let (dir, mut service) = service_with(AccessSettings {

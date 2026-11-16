@@ -195,6 +195,9 @@ pub(super) fn receive(
     let own = chat.own.clone();
     match app {
         App::AccessAsk { version: 1, id, to, pin, reply_key } => {
+            // An old ask of the same person that ended by time or a
+            // leave must not hide the new one.
+            tidy(chat, at);
             let known = chat.asks.iter().any(|ask| {
                 ask.id == id
                     || (!ask.offer
@@ -1163,6 +1166,27 @@ mod tests {
         assert!(chat.asks.iter().any(|ask| ask.id == Fixed([200; 32])));
         assert!(chat.asks.iter().any(|ask| ask.id == Fixed([201; 32])));
         assert!(chat.asks.iter().any(|ask| ask.id == Fixed([119; 32])));
+    }
+
+    #[test]
+    fn a_new_ask_after_an_unseen_expiry_is_kept() {
+        let (_, key) = new_reply_key().unwrap();
+        let mut chat = chat();
+        let first = ask_record(1, member(1), &key);
+        receive(&mut chat, &member(2), &member(9), first, 5).unwrap();
+        // no sync ran between: the first ask is still open here
+        assert!(chat.asks[0].end.is_none());
+        let second = ask_record(2, member(1), &key);
+        receive(&mut chat, &member(2), &member(9), second, 5 + ASK_LIFE)
+            .unwrap();
+        assert_eq!(chat.asks.len(), 2);
+        assert_eq!(chat.asks[0].end, Some(AskEnd::Expired));
+        assert!(chat.asks[1].end.is_none());
+        // before the end, a second ask of the same person is skipped
+        let third = ask_record(3, member(1), &key);
+        receive(&mut chat, &member(2), &member(9), third, 6 + ASK_LIFE)
+            .unwrap();
+        assert_eq!(chat.asks.len(), 2);
     }
 
     #[test]

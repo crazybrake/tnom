@@ -2239,3 +2239,29 @@ fn a_refused_make_right_opens_the_ask_again() -> Result<()> {
     assert!(bob.snapshot()?.gateways[0].registered);
     Ok(())
 }
+
+#[test]
+fn a_new_ask_after_an_unseen_expiry_reaches_the_asked_person() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    advance_server_clock(GRANT_LIFE + 60);
+    Client::advance_clock(GRANT_LIFE + 60);
+    // only bob syncs and asks again; alice reads the new ask in the
+    // first sync that sees the end of the old one
+    let _ = bob.sync();
+    bob.ask_access(&chat, &to, None)?;
+    let _ = bob.sync();
+    let _ = alice.sync();
+    let asked = asks(&alice, &group);
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0].end, Some(AskEnd::Expired));
+    assert!(asked[1].end.is_none());
+    assert_eq!(asked[1].id, asks(&bob, &chat)[1].id);
+    Ok(())
+}

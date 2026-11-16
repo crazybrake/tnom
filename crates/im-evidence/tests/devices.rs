@@ -17,7 +17,7 @@ use im_core::group::link_code::{
 use im_core::group::{MemberId, Role};
 use im_core::mailbox::ServiceError;
 use im_core::vault::Vault;
-use im_wire::{Blob, Code, Operation, Reply, MAX_FETCH};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn problem(error: &anyhow::Error) -> Option<DeviceProblem> {
@@ -104,6 +104,7 @@ fn an_expired_link_closes_its_box() -> Result<()> {
         join_box: read.join_box.clone(),
         write: read.write.clone(),
         request: Blob::new(vec![1; 64])?,
+        answer_hash: Fixed([7; 32]),
     });
     let error = posted.unwrap_err();
     assert!(matches!(

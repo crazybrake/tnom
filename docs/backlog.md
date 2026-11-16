@@ -179,6 +179,8 @@ found in task 6 of gateways stage C.
 - open: `Problem::NoAccess` (library, text of the no-access rule) and
   `AccessProblem::NoAccess` are two types for one case; `halts` reads the
   first one. merge them when a screen needs the typed value.
+- open: `Start::begin` drops the `ChatId` that `initialize_from_code`
+  returns, so the client does not open the joined chat first.
 
 ## gateways stage A follow-ups
 

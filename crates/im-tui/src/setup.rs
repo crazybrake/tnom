@@ -171,8 +171,7 @@ impl Wizard {
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
             Stage::Endpoint => {
-                "Server code, voucher, link code, contact or group code, \
-                 or endpoint host:port"
+                "Server, voucher, link or chat code, or host:port"
             }
             Stage::LinkName => "Name of this device:",
             Stage::Pin => "TLS pin:",
@@ -489,8 +488,7 @@ mod tests {
         }
         assert_eq!(
             wizard.label(),
-            "Server code, voucher, link code, contact or group code, \
-             or endpoint host:port"
+            "Server, voucher, link or chat code, or host:port"
         );
         wizard.input.push_str(&code());
         let Ok(Some(Action::Unlock { setup: Some(s), .. })) =
@@ -649,6 +647,23 @@ mod tests {
         };
         assert_eq!(chat.code.as_str(), text.as_str());
         assert!(wizard.input.is_empty());
+    }
+
+    #[test]
+    fn an_older_or_newer_chat_code_is_hidden_and_sent() {
+        for text in [
+            "im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            let mut wizard = Wizard::incomplete();
+            wizard.input.push_str(text);
+            assert!(wizard.masked());
+            // The worker gives the text of the age of the code.
+            assert!(matches!(
+                wizard.submit(),
+                Ok(Some(Action::Setup(Start::Code(_))))
+            ));
+        }
     }
 
     #[test]

@@ -45,7 +45,7 @@ impl Banner {
 }
 
 /// The banners of a chat, the most important first.
-pub fn banners(chat: &ChatView) -> Vec<Banner> {
+pub fn banners(chat: &ChatView, has_self: bool) -> Vec<Banner> {
     let mut out = Vec::new();
     let direct = chat.kind == GroupKind::Direct;
     if chat.verification == Verification::KeyChanged {
@@ -73,9 +73,15 @@ pub fn banners(chat: &ChatView) -> Vec<Banner> {
     {
         out.push(Banner::ReadOnly);
     }
-    // The text shows once: a chat problem with the same text is it.
+    // Only a profile with no self group has no access as its state. A
+    // chat on a foreign gateway of a normal profile shows the text
+    // where an action would be. The text shows once: a chat problem
+    // with the same text is it.
     let text = AccessProblem::NoAccess.description();
-    if !chat.can_create && !out.iter().any(|b| b.text() == text) {
+    if !has_self
+        && !chat.can_create
+        && !out.iter().any(|b| b.text() == text)
+    {
         out.push(Banner::NoAccess);
     }
     out
@@ -90,32 +96,40 @@ mod tests {
 
     #[test]
     fn a_reader_sees_read_only() {
-        assert_eq!(banners(&group("g", "Team", 0)), [Banner::ReadOnly]);
+        assert_eq!(banners(&group("g", "Team", 0), true), [Banner::ReadOnly]);
         let member = group("g", "Team", Rights::SEND);
-        assert!(banners(&member).is_empty());
+        assert!(banners(&member, true).is_empty());
     }
 
     #[test]
     fn the_no_access_banner_shows_once() {
         let mut team = group("g", "Team", Rights::SEND);
         team.can_create = false;
-        assert_eq!(banners(&team), [Banner::NoAccess]);
+        assert_eq!(banners(&team, false), [Banner::NoAccess]);
         assert_eq!(
             Banner::NoAccess.text(),
             "You have no access to this server. Ask a member for access."
         );
         // The same text as a chat problem is not repeated.
         team.problem = Some(Problem::NoAccess);
-        assert_eq!(banners(&team).len(), 1);
-        assert!(!banners(&team).contains(&Banner::NoAccess));
-        assert!(banners(&group("g", "Team", Rights::SEND)).is_empty());
+        assert_eq!(banners(&team, false).len(), 1);
+        assert!(!banners(&team, false).contains(&Banner::NoAccess));
+        assert!(banners(&group("g", "Team", Rights::SEND), false)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_normal_profile_shows_no_banner_on_a_foreign_gateway() {
+        let mut team = group("g", "Team", Rights::SEND);
+        team.can_create = false;
+        assert!(banners(&team, true).is_empty());
     }
 
     #[test]
     fn history_differs_shows_a_banner() {
         let mut team = group("g", "Team", Rights::SEND);
         team.history_differs = true;
-        assert_eq!(banners(&team), [Banner::HistoryDiffers]);
+        assert_eq!(banners(&team, true), [Banner::HistoryDiffers]);
     }
 
     #[test]
@@ -123,7 +137,7 @@ mod tests {
         let mut alpha = chat("a", "Alpha");
         alpha.problem = Some(Problem::Quota);
         assert_eq!(
-            banners(&alpha),
+            banners(&alpha, true),
             [Banner::Problem("Service quota reached")]
         );
     }
@@ -132,20 +146,20 @@ mod tests {
     fn a_direct_chat_shows_its_verification_and_setup() {
         let mut alpha = chat("a", "Alpha");
         alpha.verification = Verification::Unverified;
-        assert_eq!(banners(&alpha), [Banner::Unverified]);
+        assert_eq!(banners(&alpha, true), [Banner::Unverified]);
         alpha.verification = Verification::KeyChanged;
-        assert_eq!(banners(&alpha), [Banner::KeyChanged]);
+        assert_eq!(banners(&alpha, true), [Banner::KeyChanged]);
         let mut bob = chat("b", "Bob");
         bob.setup = Setup::Pending;
         bob.verification = Verification::Unverified;
-        assert_eq!(banners(&bob), [Banner::SetupPending]);
+        assert_eq!(banners(&bob, true), [Banner::SetupPending]);
     }
 
     #[test]
     fn a_pending_group_waits_for_approval() {
         let mut team = crate::model::fixtures::group("g", "Team", 0);
         team.setup = Setup::Pending;
-        assert_eq!(banners(&team), [Banner::WaitingForApproval]);
+        assert_eq!(banners(&team, true), [Banner::WaitingForApproval]);
         assert_eq!(
             Banner::WaitingForApproval.text(),
             "Waiting to join; a link needs approval by an owner or admin"

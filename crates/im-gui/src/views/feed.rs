@@ -170,7 +170,7 @@ impl Feed {
         };
         let id = chat.id.clone();
         let rows = feed_rows_at(chat, state.view_in(self.view).new_marker);
-        self.banners = banners(chat);
+        self.banners = banners(chat, state.snapshot.has_self);
         self.empty = if chat.setup == Setup::Pending
             && chat.kind == im_core::group::GroupKind::Group
         {

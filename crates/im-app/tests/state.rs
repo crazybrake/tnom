@@ -1134,3 +1134,40 @@ fn a_confirmed_link_names_the_device() {
     state.apply(Event::LinkDone(false, "Phone".into(), snapshot(vec![])));
     assert!(notice(&state).contains("Phone was not linked"));
 }
+
+#[test]
+fn a_profile_with_no_self_group_answers_the_no_access_text() {
+    let text = "You have no access to this server. Ask a member for access.";
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Update(
+        Snapshot { has_self: false, ..snapshot(vec![chat("a", "ann")]) },
+        false,
+    ));
+    for action in [
+        Action::Contact,
+        Action::CreateGroup("Team".into()),
+        Action::StartLink,
+    ] {
+        state.notice = None;
+        assert!(state.dispatch(action).is_empty());
+        assert_eq!(notice(&state), text);
+    }
+    assert!(!matches!(state.view().panel, Panel::LinkPassword));
+}
+
+#[test]
+fn a_chat_with_no_access_answers_the_no_access_text_on_invite() {
+    let text = "You have no access to this server. Ask a member for access.";
+    let mut team = chat("g", "Team");
+    team.kind = GroupKind::Group;
+    team.role = Some(Role::Owner);
+    team.rights = Rights(Rights::ALL);
+    team.can_create = false;
+    let mut state = open(vec![team]);
+    state.dispatch(Action::SelectChat("g".into()));
+    assert!(state.dispatch(Action::Invite).is_empty());
+    assert_eq!(notice(&state), text);
+    state.notice = None;
+    assert!(state.dispatch(Action::Link { uses: 1, days: 1 }).is_empty());
+    assert_eq!(notice(&state), text);
+}

@@ -337,7 +337,13 @@ change. the state is of 2026-11-09.
   `setup::the_first_start_takes_a_group_code`,
   `unlock::a_group_code_starts_a_profile_with_one_chat`,
   `banners::the_no_access_banner_shows_once`,
-  `members::a_chat_with_no_access_has_no_invite_action`.
+  `members::a_chat_with_no_access_has_no_invite_action`,
+  `new_chat::with_no_self_group_new_contact_and_group_are_off`,
+  `worker::a_refused_chat_code_reports_its_reason`,
+  `contact::chat_code_tests`,
+  `state::a_profile_with_no_self_group_answers_the_no_access_text`. a
+  refused chat code reaches the form as `UnlockFailure::Code`; the banner
+  shows only with no self group.
 - tests: `im-evidence/tests/access.rs`
   (`a_profile_starts_from_a_group_link_alone`,
   `a_profile_starts_from_a_contact_code_alone`,

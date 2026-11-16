@@ -5,6 +5,7 @@ use crate::text::clean_text;
 use crate::view::{ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
+    AccessProblem,
     ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
@@ -540,6 +541,26 @@ impl AppState {
         self.notice = Some(Notice { text: text.into(), error: false });
     }
 
+    /// A profile with no self group has no access: an action that
+    /// makes a log answers with the no-access text and sends nothing.
+    fn no_access(&mut self) -> bool {
+        if self.snapshot.has_self {
+            return false;
+        }
+        self.fail(AccessProblem::NoAccess.description());
+        true
+    }
+
+    /// The active chat has no access on its gateway: an invitation
+    /// would make a log.
+    fn no_chat_access(&mut self) -> bool {
+        if self.active_chat().is_none_or(|chat| chat.can_create) {
+            return false;
+        }
+        self.fail(AccessProblem::NoAccess.description());
+        true
+    }
+
     fn fail(&mut self, text: impl Into<String>) {
         self.notice = Some(Notice { text: text.into(), error: true });
     }
@@ -785,6 +806,7 @@ impl AppState {
             Event::UnlockFailed(failure) => {
                 let message = match failure {
                     UnlockFailure::Busy => BUSY_TEXT,
+                    UnlockFailure::Code(text) => text,
                     UnlockFailure::Password | UnlockFailure::Other => {
                         "Unlock or setup failed"
                     }
@@ -935,6 +957,9 @@ impl AppState {
                 self.cur_mut().panel = Panel::None;
             }
             Action::Contact => {
+                if self.no_access() {
+                    return Vec::new();
+                }
                 self.action_pending = true;
                 return vec![Command::CreateContact];
             }
@@ -986,10 +1011,16 @@ impl AppState {
                 }
             }
             Action::CreateGroup(name) => {
+                if self.no_access() {
+                    return Vec::new();
+                }
                 self.action_pending = true;
                 return vec![Command::CreateGroup(name)];
             }
             Action::Invite => {
+                if self.no_chat_access() {
+                    return Vec::new();
+                }
                 return self.group_command(Rights::INVITE, |_, chat| {
                     Some(Command::CreateInvite(
                         chat.id,
@@ -1003,6 +1034,9 @@ impl AppState {
                 });
             }
             Action::Link { uses, days } => {
+                if self.no_chat_access() {
+                    return Vec::new();
+                }
                 return self.group_command(Rights::INVITE, |_, chat| {
                     Some(Command::CreateInvite(
                         chat.id,
@@ -1105,6 +1139,9 @@ impl AppState {
             Action::ShowEnroll => self.cur_mut().panel = Panel::Enroll,
             Action::ShowDevices => self.cur_mut().panel = Panel::Devices,
             Action::StartLink => {
+                if self.no_access() {
+                    return Vec::new();
+                }
                 self.cur_mut().panel = Panel::LinkPassword
             }
             Action::LinkPassword(password) => {

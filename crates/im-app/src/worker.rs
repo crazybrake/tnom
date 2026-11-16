@@ -180,7 +180,24 @@ pub enum UnlockFailure {
     Busy,
     /// The password is wrong.
     Password,
+    /// A contact or group code was refused; the text names the reason
+    /// (a damaged, an older, or a newer code) and has no secret.
+    Code(&'static str),
     Other,
+}
+
+/// Why a start failed. The reason of a refused code reaches the form;
+/// any other error stays the general failure.
+fn failure_of(error: &anyhow::Error) -> UnlockFailure {
+    if error.is::<ProfileBusy>() {
+        UnlockFailure::Busy
+    } else if error.is::<WrongPassword>() {
+        UnlockFailure::Password
+    } else if let Some(problem) = error.downcast_ref::<JoinProblem>() {
+        UnlockFailure::Code(problem.description())
+    } else {
+        UnlockFailure::Other
+    }
 }
 
 type Dial = Box<
@@ -545,13 +562,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                         }
                     }
                     Err(error) => {
-                        let failure = if error.is::<ProfileBusy>() {
-                            UnlockFailure::Busy
-                        } else if error.is::<WrongPassword>() {
-                            UnlockFailure::Password
-                        } else {
-                            UnlockFailure::Other
-                        };
+                        let failure = failure_of(&error);
                         let _ = events.send(Event::UnlockFailed(failure));
                     }
                 }
@@ -573,11 +584,17 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                                 ));
                             }
                         },
-                        Err(_) => {
-                            let _ = events.send(Event::Failed(
-                                true,
-                                "Setup failed; unlock to retry",
-                            ));
+                        Err(error) => {
+                            let event = match failure_of(&error) {
+                                failure @ UnlockFailure::Code(_) => {
+                                    Event::UnlockFailed(failure)
+                                }
+                                _ => Event::Failed(
+                                    true,
+                                    "Setup failed; unlock to retry",
+                                ),
+                            };
+                            let _ = events.send(event);
                         }
                     }
                 }
@@ -899,6 +916,47 @@ mod tests {
         assert!(matches!(
             event,
             Event::UnlockFailed(UnlockFailure::Password)
+        ));
+    }
+
+    // A magic of 8 bytes and 20 zero bytes, in the code form.
+    const OLDER: &str = "im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const NEWER: &str = "im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn code_of(text: &str) -> Zeroizing<String> {
+        Zeroizing::new(text.to_owned())
+    }
+
+    fn start_with(code: Zeroizing<String>) -> Event {
+        let root = tempfile::tempdir().unwrap();
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path: root.path().join("p"),
+                password: Zeroizing::new(
+                    "synthetic worker password".into(),
+                ),
+                setup: Some(Start::Code(CodeInput { code })),
+            })
+            .unwrap();
+        events.recv_timeout(Duration::from_secs(30)).unwrap()
+    }
+
+    #[test]
+    fn a_refused_chat_code_reports_its_reason() {
+        let older = start_with(code_of(OLDER));
+        assert!(matches!(
+            older,
+            Event::UnlockFailed(UnlockFailure::Code(
+                "This code is from an older version; ask for a new code"
+            ))
+        ));
+        let newer = start_with(code_of(NEWER));
+        assert!(matches!(
+            newer,
+            Event::UnlockFailed(UnlockFailure::Code(
+                "This code is from a newer version; update the app"
+            ))
         ));
     }
 }

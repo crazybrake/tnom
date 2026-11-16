@@ -287,10 +287,9 @@ with no options, `im` uses the profile `~/.local/share/im/default`, or
 `$XDG_DATA_HOME/im/default` when that variable is set. missing parent
 directories get mode 0700. the first start opens a form that asks for a
 password, and then the server code from `imd`. paste the `ims1:` code at
-the prompt
-`Server code, voucher, link code, contact or group code, or endpoint host:port`;
-the field is hidden while it holds a code. to type the values by hand,
-enter the endpoint, the TLS pin, and the enrollment value instead.
+the prompt `Server, voucher, link or chat code, or host:port`; the field is
+hidden while it holds a code. to type the values by hand, enter the
+endpoint, the TLS pin, and the enrollment value instead.
 
 to start with a voucher, paste an `imv1:` code (from `imd --voucher N`) at
 the same prompt. the code holds the endpoint and the pin, so the form asks
@@ -299,7 +298,7 @@ profile a registration and a first batch of chat tokens. the profile has no
 enrollment secret.
 
 ```text
-Server code, voucher, link code, contact or group code, or endpoint host:port
+Server, voucher, link or chat code, or host:port
 imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
 ```
 
@@ -314,7 +313,7 @@ access." a voucher later gives access. the first-start form of `im-gui`
 takes the same code in its field "Paste the server code or a chat code".
 
 ```text
-Server code, voucher, link code, contact or group code, or endpoint host:port
+Server, voucher, link or chat code, or host:port
 im:SU1JTlYwMDYB...
 ```
 
@@ -323,7 +322,9 @@ new people refuses new codes for that day, and the same code works on the
 next day. today a refused code at the first start shows the general text
 "Unlock or setup failed". the form comes back with no profile data saved,
 and the person can paste the code again. the exact reasons (a used code, a
-damaged code, a full day) show from stage E.
+damaged code, a full day) show from stage E. a refused contact or group
+code is different: a damaged, an older, or a newer code shows its own
+reason ("This code is from an older version; ask for a new code").
 
 use `-p NAME` for another profile, such as a second client on one machine.
 a value with `/` is a path. the name stays visible on disk, so do not use a

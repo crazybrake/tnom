@@ -98,11 +98,31 @@ fn invalid() -> anyhow::Error {
     anyhow!("invalid contact code")
 }
 
-/// The text is a contact code or a group code that `ContactCode::read`
-/// accepts, by the magic that it reads. A link code, a voucher, and
-/// any other text give false.
+/// The text is a contact code or a group code, read by its magic
+/// only: the current magics, and an older or newer number of the
+/// contact family (`IMINV`). `ContactCode::read` then gives the text
+/// for an older or a newer code. A link code, a voucher, and any other
+/// text give false. The rest of the code is not checked here.
 pub fn is_chat_code(text: &str) -> bool {
-    ContactCode::read(text.trim()).is_ok()
+    let text = text.trim();
+    if text.len() > MAX_CODE || !text.is_ascii() {
+        return false;
+    }
+    let Some(body) = text.strip_prefix(PREFIX) else {
+        return false;
+    };
+    // 12 characters are 9 bytes: the magic and one more.
+    let Some(head) = body.get(..12) else {
+        return false;
+    };
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(head) else {
+        return false;
+    };
+    let chat: [&[u8; 8]; 2] = [MAGIC, GROUP_MAGIC];
+    matches!(
+        check_magic(&bytes, &chat),
+        Ok(()) | Err(CodeAge::Older | CodeAge::Newer)
+    )
 }
 
 impl ContactCode {
@@ -366,4 +386,30 @@ pub fn open_request(
     );
     serde_json::from_slice(&plaintext)
         .map_err(|_| anyhow!("invalid join request"))
+}
+
+#[cfg(test)]
+mod chat_code_tests {
+    use super::*;
+
+    fn text(magic: &[u8; 8]) -> String {
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&[0; 20]);
+        format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    #[test]
+    fn a_chat_code_is_read_by_its_magic_only() {
+        for magic in [b"IMINV005", b"IMINV006", b"IMINV004", b"IMINV003"] {
+            assert!(is_chat_code(&text(magic)));
+        }
+        // A newer number of the family.
+        assert!(is_chat_code(&text(b"IMINV099")));
+        for magic in [b"IMLNK004", b"IMLNK003", b"IMVCH001", b"XXXXXXXX"] {
+            assert!(!is_chat_code(&text(magic)));
+        }
+        assert!(!is_chat_code("im:"));
+        assert!(!is_chat_code("im:SU1JTlY"));
+        assert!(!is_chat_code("hello"));
+    }
 }

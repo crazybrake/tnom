@@ -21,6 +21,7 @@ use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
 use im_app::view::ViewId;
+use im_core::client::AccessProblem;
 use im_core::group::valid_title;
 use std::rc::Rc;
 use zeroize::Zeroizing;
@@ -128,29 +129,48 @@ impl NewChat {
     ) {
         let this = cx.weak_entity();
         let (invite, enter, group) = (this.clone(), this.clone(), this);
-        let entries = vec![
-            MenuEntry::Item(
-                "Invite a person",
-                Rc::new(move |_, cx| {
-                    let _ = invite.update(cx, |n, cx| n.invite(cx));
-                }),
-            ),
-            MenuEntry::Item(
-                "Enter a code",
-                Rc::new(move |window, cx| {
-                    let _ = enter.update(cx, |n, cx| {
-                        n.enter_code(None, window, cx)
-                    });
-                }),
-            ),
-            MenuEntry::Item(
-                "New group…",
-                Rc::new(move |window, cx| {
-                    let _ =
-                        group.update(cx, |n, cx| n.new_group(window, cx));
-                }),
-            ),
-        ];
+        // No self group: a new contact and a new group make a log, so
+        // they are off and the no-access text shows in their place.
+        let has_self = self.bridge.read(cx).session.state.snapshot.has_self;
+        let mut entries = Vec::new();
+        for item in new_items(has_self) {
+            entries.push(match item {
+                NewItem::Invite => MenuEntry::Item(
+                    "Invite a person",
+                    Rc::new({
+                        let invite = invite.clone();
+                        move |_, cx| {
+                            let _ = invite.update(cx, |n, cx| n.invite(cx));
+                        }
+                    }),
+                ),
+                NewItem::NoAccess => MenuEntry::Label(
+                    AccessProblem::NoAccess.description().to_owned(),
+                ),
+                NewItem::EnterCode => MenuEntry::Item(
+                    "Enter a code",
+                    Rc::new({
+                        let enter = enter.clone();
+                        move |window, cx| {
+                            let _ = enter.update(cx, |n, cx| {
+                                n.enter_code(None, window, cx)
+                            });
+                        }
+                    }),
+                ),
+                NewItem::Group => MenuEntry::Item(
+                    "New group…",
+                    Rc::new({
+                        let group = group.clone();
+                        move |window, cx| {
+                            let _ = group.update(cx, |n, cx| {
+                                n.new_group(window, cx)
+                            });
+                        }
+                    }),
+                ),
+            });
+        }
         let menu = popup(entries, window, cx);
         self._subscriptions.push(cx.subscribe(
             &menu,
@@ -419,6 +439,25 @@ impl NewChat {
 
 // The modules are drawn as rectangles, black on white, so that a camera
 // reads them in a dark theme too.
+/// The items of the New menu. With no self group a new contact and a
+/// new group make a log, so they are off and the no-access text takes
+/// the place of the first. A code is only joined, so it stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewItem {
+    Invite,
+    NoAccess,
+    EnterCode,
+    Group,
+}
+
+fn new_items(has_self: bool) -> Vec<NewItem> {
+    if has_self {
+        vec![NewItem::Invite, NewItem::EnterCode, NewItem::Group]
+    } else {
+        vec![NewItem::NoAccess, NewItem::EnterCode]
+    }
+}
+
 pub(super) fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
     let side = qr.side as f32 * MODULE;
     let qr = qr.clone();
@@ -490,11 +529,23 @@ impl Render for NewChat {
 
 #[cfg(test)]
 mod tests {
-    use super::NewChat;
+    use super::{new_items, NewChat, NewItem};
     use crate::bridge::Bridge;
     use gpui::{AppContext, TestAppContext};
     use im_app::view::ViewId;
     use zeroize::Zeroizing;
+
+    #[test]
+    fn with_no_self_group_new_contact_and_group_are_off() {
+        assert_eq!(
+            new_items(true),
+            [NewItem::Invite, NewItem::EnterCode, NewItem::Group]
+        );
+        assert_eq!(
+            new_items(false),
+            [NewItem::NoAccess, NewItem::EnterCode]
+        );
+    }
 
     #[gpui::test]
     fn accept_in_the_join_sheet_performs_join(cx: &mut TestAppContext) {

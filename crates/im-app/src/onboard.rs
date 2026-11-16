@@ -106,6 +106,11 @@ mod tests {
         .unwrap();
         assert!(is_chat_code(&code));
         assert!(is_chat_code(&format!("  {}\n", code.as_str())));
+        // An older and a newer magic are chat codes too: the start then
+        // gives the text of their age.
+        assert!(is_chat_code("im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+        assert!(is_chat_code("im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+        assert!(!is_chat_code("im:SU1MTkswMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         assert!(!is_chat_code("hello"));
         assert!(!is_chat_code("imv1:AAAA"));
         // The magic of a link code: no chat code.

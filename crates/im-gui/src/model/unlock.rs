@@ -303,7 +303,10 @@ impl UnlockFlow {
             return Step::None;
         }
         if self.first {
-            if failure == UnlockFailure::Password {
+            if let UnlockFailure::Code(text) = failure {
+                // The reason of a refused chat code.
+                self.show(Screen::ServerCode, Some(text));
+            } else if failure == UnlockFailure::Password {
                 self.first = false;
                 self.setup = None;
                 self.pending = None;

@@ -48,11 +48,17 @@ impl Client {
         let mut blocked: Vec<String> = Vec::new();
         let mut down: Vec<GatewayId> = Vec::new();
         let mut first: Option<anyhow::Error> = None;
+        // Grants whose right cannot be made in this flush; the other
+        // records of their chat still go.
+        let mut held: Vec<Token> = Vec::new();
         loop {
             let state = self.state()?;
             // A chat with a changed peer key sends nothing.
             let position = state.outbox.iter().position(|item| {
-                !blocked.contains(&item.chat)
+                let waits = matches!(&item.purpose,
+                    Purpose::AccessGrant { ask, .. } if held.contains(ask));
+                !waits
+                    && !blocked.contains(&item.chat)
                     && state.chat_index(&item.chat).is_ok_and(|index| {
                         let chat = &state.chats[index];
                         chat.candidate.is_none()
@@ -93,9 +99,14 @@ impl Client {
                         self.drop_item(position)?;
                         continue;
                     }
+                    // A later sync tries again; this is no error of the
+                    // flush, so that it stops no other record.
+                    Err(error) if super::asks::transient(&error) => {
+                        held.push(ask.clone());
+                        continue;
+                    }
                     Err(error) => {
-                        blocked.push(next.chat.clone());
-                        first.get_or_insert(error);
+                        self.fail_grant(&next.chat, ask, &error)?;
                         continue;
                     }
                 }
@@ -104,7 +115,7 @@ impl Client {
                         super::asks::seal_grant_item(conn, position)
                     })?;
                     if !sealed {
-                        blocked.push(next.chat.clone());
+                        held.push(ask.clone());
                     }
                     continue;
                 }
@@ -250,6 +261,11 @@ impl Client {
                     }
                 }
                 let chat = &mut state.chats[index];
+                if let Purpose::AccessAsk { ask: Some(ask) } =
+                    &sent.purpose
+                {
+                    super::asks::sent(chat, ask, seq);
+                }
                 if let Purpose::Text { message } = sent.purpose {
                     if let Some(entry) =
                         chat.messages.iter_mut().find(|m| m.id == message)
@@ -538,10 +554,6 @@ impl Client {
                 first.get_or_insert(error);
             }
         }
-        // Asks end by time or a leave; a grant to this device redeems.
-        if let Err(error) = self.sync_asks() {
-            first.get_or_insert(error);
-        }
         // A peer told a newer list: the gateway shows its own now.
         if let Err(error) = self.refresh_told() {
             first.get_or_insert(error);
@@ -552,6 +564,12 @@ impl Client {
         }
         if first.is_none() {
             first = self.flush().err();
+        }
+        // Asks end by time or a leave; a grant to this device redeems.
+        // It runs after the flush, so that a grant that cannot be
+        // redeemed stops no record.
+        if let Err(error) = self.sync_asks() {
+            first.get_or_insert(error);
         }
         first.map_or(Ok(()), Err)
     }
@@ -1008,6 +1026,7 @@ fn receive(
     }
     // An own commit merges only as the first valid commit of its epoch.
     if chat.own_records.contains(&record.seq) {
+        super::asks::own_record(chat, record.seq, record.stored_at);
         let own = chat
             .pending_commit
             .as_ref()

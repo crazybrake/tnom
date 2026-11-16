@@ -1826,6 +1826,11 @@ fn a_member_with_no_access_asks_and_gets_access() -> Result<()> {
     assert!(view.has_self);
     assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Granted));
     assert_eq!(asks(&alice, &group)[0].end, Some(AskEnd::Granted));
+    // both sides count the 7 days from the time of the record in the log
+    assert_eq!(
+        asks(&bob, &chat)[0].made_at,
+        asks(&alice, &group)[0].made_at
+    );
     assert_eq!(seen(&fixture, "make_right").len(), 1);
     // bob can now make logs on the gateway of the group
     assert!(!bob.create_contact()?.is_empty());
@@ -2117,5 +2122,120 @@ fn an_offer_in_a_direct_chat_names_another_gateway() -> Result<()> {
     assert_eq!(view.gateways.len(), 2);
     assert_eq!(view.gateways[1].endpoint, other.connection.endpoint);
     assert!(view.gateways[1].registered);
+    Ok(())
+}
+
+/// Syncs each client a few times; errors of a gateway that is down do
+/// not stop the rounds.
+fn rounds(clients: &mut [&mut Client]) {
+    for _ in 0..4 {
+        for client in clients.iter_mut() {
+            let _ = client.sync();
+        }
+    }
+}
+
+#[test]
+fn a_grant_that_cannot_be_redeemed_stops_no_record() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    // bob is in a second group too
+    let second = alice.create_group("Club")?;
+    let code = alice.create_invite(second.clone(), once())?;
+    let bob_second = bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    // alice offers her second gateway, which is down when bob redeems
+    let other = fixture.second()?;
+    assert_eq!(alice.redeem(&voucher_of(&other))?, 1);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, Some(other.connection.pin.clone()))?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    alice.answer_ask(&group, &id, true)?;
+    other.shared.fault(Fault::Down);
+    rounds(&mut [&mut alice, &mut bob]);
+    assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Granted));
+    // bob still writes in both chats
+    bob.send(chat.clone(), "in the team")?;
+    bob.send(bob_second.clone(), "in the club")?;
+    rounds(&mut [&mut alice, &mut bob]);
+    assert!(texts(&alice, &group).contains(&"in the team".to_owned()));
+    assert!(texts(&alice, &second).contains(&"in the club".to_owned()));
+    drop(bob);
+    assert!(fixture.read_state("b")?["chats"][0]["asks"][0]["grant"]
+        .is_string());
+    // after the end of the right the grant goes
+    let mut bob = fixture.reopen("b")?;
+    advance_server_clock(GRANT_LIFE + 60);
+    Client::advance_clock(GRANT_LIFE + 60);
+    let _ = bob.sync();
+    drop(bob);
+    let state = fixture.read_state("b")?;
+    let ask = &state["chats"][0]["asks"][0];
+    assert!(ask["grant"].is_null());
+    assert!(ask["mine"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a_grant_with_no_invitation_left_is_refused_at_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { invite_start: 0, ..AccessSettings::default() },
+    );
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    let error = alice.answer_ask(&group, &id, true).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "You have no invitations left on this server now"
+    );
+    assert!(seen(&fixture, "make_right").is_empty());
+    assert!(asks(&alice, &group)[0].end.is_none());
+    // nothing waits, and the chat still sends
+    alice.send(group.clone(), "still here")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert!(texts(&bob, &chat).contains(&"still here".to_owned()));
+    drop(alice);
+    let state = fixture.read_state("a")?;
+    assert!(state["outbox"].as_array().unwrap().is_empty());
+    assert!(state["gateways"][0]["rights"].as_array().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_refused_make_right_opens_the_ask_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    fixture.fault(Fault::RefuseMakeRight);
+    assert!(alice.answer_ask(&group, &id, true).is_err());
+    fixture.fault(Fault::None);
+    assert!(asks(&alice, &group)[0].end.is_none());
+    let view = alice.snapshot()?;
+    let chat_view = view.chats.iter().find(|c| c.id == group).unwrap();
+    assert_eq!(chat_view.problem, Some(Problem::Invalid));
+    drop(alice);
+    let state = fixture.read_state("a")?;
+    assert!(state["outbox"].as_array().unwrap().is_empty());
+    assert!(state["gateways"][0]["rights"].as_array().unwrap().is_empty());
+    // the ask is open: a second yes gives access
+    let mut alice = fixture.reopen("a")?;
+    alice.answer_ask(&group, &id, true)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert!(bob.snapshot()?.gateways[0].registered);
     Ok(())
 }

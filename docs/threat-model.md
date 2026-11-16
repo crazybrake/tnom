@@ -417,6 +417,11 @@ registered people.
   to the asker, a cancel only from the asker, and a record for an ask that
   this device did not make or keep is skipped. the asker checks that the
   right names the gateway of the ask before the redeem.
+- attack: the asked member grants a right with the right pin and an
+  endpoint that never answers, to stop the asker's client.
+- control: the redeem runs after the outbox in each sync, so it stops no
+  record. the grant is tried again only after a network failure, and only
+  until the end of the right, at most 14 days after the ask; then it goes.
 - control: one ask gets at most one counted answer: the first grant or
   refuse in the log ends it on each device. a device of the asked person
   drops its own answer that did not go out when it sees the answer of
@@ -424,6 +429,9 @@ registered people.
   `make_right`, so a restart neither loses the right nor sends two grants.
 - limit: two devices of the asked person that answer before they read each
   other both send a grant; the second right is lost, with its budget.
+- control: a grant with no invitation left is refused before anything is
+  saved; a grant whose `make_right` fails for good leaves the outbox, and
+  only the grant, not its chat, waits after a network failure.
 - limit (time link): the gateway sees `make_right` of the asked person and,
   soon after, the `redeem` of the asker. both go on connections of their
   own (a4), but the time between them can link an ask to the registration

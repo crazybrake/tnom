@@ -16,6 +16,8 @@ pub enum AccessProblem {
     NoAccess,
     /// The asked member named no `access-v1` in the chat.
     OldPeer,
+    /// The gateway has no invitation left for this person now.
+    NoBudget,
 }
 
 pub const NO_ACCESS_TEXT: &str =
@@ -26,6 +28,9 @@ impl AccessProblem {
         match self {
             Self::NoAccess => NO_ACCESS_TEXT,
             Self::OldPeer => "This member's app cannot give access yet",
+            Self::NoBudget => {
+                "You have no invitations left on this server now"
+            }
         }
     }
 }

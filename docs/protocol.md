@@ -1102,7 +1102,10 @@ rules of a receiver:
 1. a record of a sender that is not a person of the chat is skipped. a
    client keeps an ask only when it asked (its own root) or when it is
    asked; the asks of other persons are skipped. an ask with a known `id`,
-   to the sender itself, or to a person who is not in the chat is skipped.
+   to the sender itself, to a person who is not in the chat, or of a person
+   who holds an open ask in the chat is skipped. a chat keeps at most 64
+   asks; the oldest ended one goes first, and an own ask with its key or a
+   grant that waits never goes.
 2. an offer counts only to this person, and only one open offer of each
    person is kept.
 3. a grant or a refuse counts only from the asked person (`to` of the ask)
@@ -1112,11 +1115,16 @@ rules of a receiver:
 4. a grant is opened only on the device that holds the key of the ask. the
    device checks that the right names the gateway that the ask named, then
    redeems it, and the key goes. another device, also another device of the
-   asker, ends the ask and keeps nothing of the grant.
+   asker, ends the ask and keeps nothing of the grant. the redeem runs
+   after the outbox in a sync, so a grant that fails stops no record. a
+   lost reply or a gateway that is down keeps the grant for the next sync,
+   until the end of the right, and at most 14 days after the ask; each
+   other failure, and that end, drops the grant and the key.
 5. an ask ends with a grant, a refuse, a cancel, 7 days (`ASK_LIFE`) after
-   it was made (the time of the record on a receiver), or when the asker or
-   the asked person is no longer a person of the chat. a person holds one
-   open ask in a chat; after its end it can ask again, also another member.
+   it was made (the time of the record in the log, on each side: the asker
+   takes it when it reads its own record), or when the asker or the asked
+   person is no longer a person of the chat. a person holds one open ask in
+   a chat; after its end it can ask again, also another member.
 
 two devices of one person: each device of the asked person keeps the ask,
 because the ask names the root. a device knows that another own device
@@ -1136,6 +1144,14 @@ kept, so each try sends the same bytes. the right leaves the profile in the
 transaction that takes the sent grant out of the outbox. a grant reuses a
 kept right of the grant life only when at least half of its life is left;
 else it makes a new right.
+
+a grant spends one invitation. with no invite token in the stock and a
+`balance` of 0, a yes is refused at once ("You have no invitations left on
+this server now") and nothing waits in the outbox. a `make_right` that
+fails for good (a refusal other than `unavailable`, or a client problem)
+drops the grant and its right, opens the ask again, and shows the problem
+in the chat. a network failure keeps the grant for the next sync; only the
+grant waits, and the other records of the chat go.
 
 ## links and references
 

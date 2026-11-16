@@ -72,6 +72,10 @@ pub(super) struct Ask {
     /// only with `mine`; both go after the redeem.
     #[serde(default)]
     pub grant: Option<Blob>,
+    /// The log number of the own ask record, until the device reads
+    /// the time of that record (`made_at`).
+    #[serde(default)]
+    pub seq: Option<u64>,
 }
 
 /// One ask or offer, as the screens show it.
@@ -139,13 +143,40 @@ pub(super) fn tidy(chat: &mut Chat, at: u64) {
         };
         finish(&mut chat.asks[index], end);
     }
+    // An own ask with its key and a grant that waits are never
+    // removed; the oldest ended ask goes first, then the oldest open.
     while chat.asks.len() > MAX_ASKS {
-        let first = chat
+        let free = |ask: &Ask| ask.mine.is_none() && ask.grant.is_none();
+        let Some(first) = chat
             .asks
             .iter()
-            .position(|ask| ask.end.is_some() && ask.grant.is_none())
-            .unwrap_or(0);
+            .position(|ask| ask.end.is_some() && free(ask))
+            .or_else(|| chat.asks.iter().position(free))
+        else {
+            break;
+        };
         chat.asks.remove(first);
+    }
+}
+
+/// The device read its own record at `seq`: an own ask takes the time
+/// of the log, as each receiver does.
+pub(super) fn own_record(chat: &mut Chat, seq: u64, stored_at: u64) {
+    for ask in &mut chat.asks {
+        if ask.seq == Some(seq) {
+            ask.made_at = stored_at;
+            ask.seq = None;
+        }
+    }
+}
+
+/// The own ask record `id` is in the log at `seq`.
+pub(super) fn sent(chat: &mut Chat, id: &Token, seq: u64) {
+    let own = chat.own.clone();
+    if let Some(ask) = chat.asks.iter_mut().find(|ask| {
+        ask.id == *id && !ask.offer && ask.from == own && ask.end.is_none()
+    }) {
+        ask.seq = Some(seq);
     }
 }
 
@@ -164,7 +195,13 @@ pub(super) fn receive(
     let own = chat.own.clone();
     match app {
         App::AccessAsk { version: 1, id, to, pin, reply_key } => {
-            let known = chat.asks.iter().any(|ask| ask.id == id);
+            let known = chat.asks.iter().any(|ask| {
+                ask.id == id
+                    || (!ask.offer
+                        && ask.end.is_none()
+                        && ask.from == *from)
+            });
+            // One open ask for each asker in a chat.
             if known
                 || *from == to
                 || !person(chat, &to)
@@ -190,6 +227,7 @@ pub(super) fn receive(
                 leaf: Some(leaf.clone()),
                 offer: false,
                 grant: None,
+                seq: None,
             });
             tidy(chat, at);
             Ok(None)
@@ -213,6 +251,7 @@ pub(super) fn receive(
                 leaf: None,
                 offer: true,
                 grant: None,
+                seq: None,
             });
             tidy(chat, at);
             Ok(None)
@@ -361,6 +400,20 @@ fn open_right(
     (right.pin == pin).then_some(right)
 }
 
+/// An error of the network or of a gateway that is down: the same
+/// step can go again later. Each other error is final.
+pub(super) fn transient(error: &anyhow::Error) -> bool {
+    if error.is::<ClientProblem>() || error.is::<AccessProblem>() {
+        return false;
+    }
+    match error.downcast_ref::<crate::mailbox::ServiceError>() {
+        Some(crate::mailbox::ServiceError(code)) => {
+            *code == Code::Unavailable
+        }
+        None => true,
+    }
+}
+
 /// A redeem error after which the same right can be tried again.
 fn retry(error: &anyhow::Error) -> bool {
     if let Some(problem) = error.downcast_ref::<super::RedeemProblem>() {
@@ -455,6 +508,7 @@ impl Client {
                 leaf: Some(entry.own_leaf().clone()),
                 offer: false,
                 grant: None,
+                seq: None,
             });
             tidy(entry, at);
             push(&mut state, chat, payload, Some(id));
@@ -556,6 +610,13 @@ impl Client {
             });
         }
         let gateway = own_gateway(&state, index, entry.pin.as_ref())?;
+        // A grant spends one invitation: with none left, it is refused
+        // now and nothing waits in the outbox.
+        state.access(gateway)?;
+        if state.gateway(gateway)?.invite.is_empty() {
+            let (left, _) = self.balance(gateway)?;
+            ensure!(left > 0, AccessProblem::NoBudget);
+        }
         let (Some(reply_key), Some(leaf)) =
             (&entry.reply_key, &entry.leaf)
         else {
@@ -588,7 +649,48 @@ impl Client {
             Ok(())
         })?;
         // The next sync sends the grant; a lost reply waits for it.
-        self.settle_grant(gateway, ask).map(drop)
+        match self.settle_grant(gateway, ask) {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                if !transient(&error) {
+                    self.fail_grant(chat, ask, &error)?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// `MakeRight` of a grant failed for good: the grant and its right
+    /// go, the ask is open again, and the chat shows the problem.
+    pub(super) fn fail_grant(
+        &mut self,
+        chat: &str,
+        ask: &Token,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            state.outbox.retain(|item| {
+                !(item.chat == chat
+                    && matches!(&item.purpose,
+                        Purpose::AccessGrant { ask: one, .. } if one == ask))
+            });
+            for entry in &mut state.gateways {
+                entry.rights.retain(|made| made.ask.as_ref() != Some(ask));
+            }
+            let index = state.chat_index(chat)?;
+            let entry = &mut state.chats[index];
+            if let Some(open) = entry
+                .asks
+                .iter_mut()
+                .find(|one| one.id == *ask && !one.offer)
+            {
+                open.end = None;
+            }
+            entry.problem =
+                Some(Problem::from_error(error).unwrap_or(Problem::Invalid));
+            state.save(conn)
+        })
     }
 
     /// Ends an open own ask.
@@ -651,7 +753,11 @@ impl Client {
         let mut first = None;
         for chat in &state.chats {
             for ask in chat.asks.iter().filter(|ask| ask.grant.is_some()) {
-                let right = open_right(&state, chat, ask);
+                // A grant is tried until its right ends, and at most
+                // until the last end that an honest grant can have.
+                let last = ask.made_at.saturating_add(2 * ASK_LIFE);
+                let right = open_right(&state, chat, ask)
+                    .filter(|right| at < right.expires_at.min(last));
                 let result = match &right {
                     Some(right) => self.redeem_right(right).map(drop),
                     None => Ok(()),
@@ -911,6 +1017,7 @@ mod tests {
             leaf: Some(member(1)),
             offer: false,
             grant: None,
+            seq: None,
         });
         let grant = App::AccessGrant {
             version: 1,
@@ -982,6 +1089,7 @@ mod tests {
             leaf: None,
             offer: false,
             grant: None,
+            seq: None,
         });
         let text = serde_json::to_string(&chat).unwrap();
         let back: Chat = serde_json::from_str(&text).unwrap();
@@ -995,6 +1103,92 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(item.purpose, Purpose::Caps));
+    }
+
+    #[test]
+    fn a_flood_of_asks_keeps_the_own_ask_and_a_waiting_grant() {
+        let (private, public) = new_reply_key().unwrap();
+        let mut chat = chat();
+        let own = |id: u8, grant: Option<Blob>| Ask {
+            id: Fixed([id; 32]),
+            from: member(1),
+            to: member(2),
+            pin: None,
+            made_at: 1,
+            mine: Some(AskSecret(private.clone())),
+            end: grant.as_ref().map(|_| AskEnd::Granted),
+            reply_key: Some(public.clone()),
+            leaf: None,
+            offer: false,
+            grant,
+            seq: None,
+        };
+        chat.asks.push(own(200, Some(Blob::new(vec![1; 40]).unwrap())));
+        chat.asks.push(own(201, None));
+        // the peer may hold one open ask: a second one is skipped
+        receive(
+            &mut chat,
+            &member(2),
+            &member(9),
+            ask_record(1, member(1), &public),
+            5,
+        )
+        .unwrap();
+        receive(
+            &mut chat,
+            &member(2),
+            &member(9),
+            ask_record(2, member(1), &public),
+            5,
+        )
+        .unwrap();
+        assert_eq!(chat.asks.len(), 3);
+        // ask, cancel, ask again: many times
+        for id in 3..120u8 {
+            let cancel = App::AccessCancel {
+                version: 1,
+                ask: chat.asks.last().unwrap().id.clone(),
+            };
+            receive(&mut chat, &member(2), &member(9), cancel, 6).unwrap();
+            receive(
+                &mut chat,
+                &member(2),
+                &member(9),
+                ask_record(id, member(1), &public),
+                6,
+            )
+            .unwrap();
+        }
+        assert_eq!(chat.asks.len(), MAX_ASKS);
+        assert!(chat.asks.iter().any(|ask| ask.id == Fixed([200; 32])));
+        assert!(chat.asks.iter().any(|ask| ask.id == Fixed([201; 32])));
+        assert!(chat.asks.iter().any(|ask| ask.id == Fixed([119; 32])));
+    }
+
+    #[test]
+    fn an_own_ask_takes_the_time_of_its_record() {
+        let (private, public) = new_reply_key().unwrap();
+        let mut chat = chat();
+        chat.asks.push(Ask {
+            id: Fixed([1; 32]),
+            from: member(1),
+            to: member(2),
+            pin: None,
+            made_at: 1000,
+            mine: Some(AskSecret(private)),
+            end: None,
+            reply_key: Some(public),
+            leaf: None,
+            offer: false,
+            grant: None,
+            seq: None,
+        });
+        sent(&mut chat, &Fixed([1; 32]), 7);
+        own_record(&mut chat, 6, 5);
+        assert_eq!(chat.asks[0].made_at, 1000);
+        own_record(&mut chat, 7, 990);
+        assert_eq!(chat.asks[0].made_at, 990);
+        assert_eq!(chat.asks[0].seq, None);
     }
 
     #[test]

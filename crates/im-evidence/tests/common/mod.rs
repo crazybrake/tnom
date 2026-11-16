@@ -77,6 +77,8 @@ pub enum Fault {
     /// The server stores the next right, and the client sees an error.
     /// The fault ends after that request.
     LoseMakeRightReply,
+    /// Each `MakeRight` gets `invalid`, and nothing is stored.
+    RefuseMakeRight,
 }
 
 #[derive(Clone)]
@@ -348,6 +350,11 @@ impl Mailbox for Direct {
             *self.0.fault.lock().unwrap() = Fault::None;
             self.call(operation)?;
             return Err(anyhow!("connection lost"));
+        }
+        if fault == Fault::RefuseMakeRight
+            && matches!(operation, Operation::MakeRight { .. })
+        {
+            return Err(ServiceError(im_wire::Code::Invalid).into());
         }
         if fault == Fault::CreateJoinBoxUnavailable
             && matches!(operation, Operation::CreateJoinBox { .. })

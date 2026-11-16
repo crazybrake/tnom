@@ -169,10 +169,13 @@ application tables, all inside the encrypted database, represent:
   the asking device, and `offer`. `mine` holds the private key of an ask of
   this device (`AskSecret`); it is only on the asking device, has no
   `Debug`, zeroizes on drop, and goes when the ask ends or its grant is
-  redeemed. `grant` holds a sealed grant that waits for its redeem. a chat
-  keeps at most 64 asks; the oldest ended ones go first. no device
-  transfer, welcome, or chat offer carries the asks. a state of an older
-  build has no `asks` and loads with none.
+  redeemed. `grant` holds a sealed grant that waits for its redeem; it goes
+  at the end of its right, at most 14 days after the ask. `seq` (default
+  none) is the log number of an own ask record until the device reads that
+  record and takes its time as `made_at`. a chat keeps at most 64 asks; the
+  oldest ended ones go first, and an own ask with `mine` or a waiting
+  `grant` never goes. no device transfer, welcome, or chat offer carries
+  the asks. a state of an older build has no `asks` and loads with none.
 - `caps` of a chat: the names that each person (root) of the chat gave in
   its caps record, for example `devices-v1` and `access-v1`. a person with
   no record has no entry. it is stored as a list of pairs. a state with the
@@ -366,7 +369,8 @@ the outbox in one transaction, before `make_right` leaves. the next sync
 sends `make_right` again for a right with no answer, seals the grant record
 once, and removes the right in the transaction that takes the sent grant
 out of the outbox. a restart at any step sends one right and one grant
-record.
+record. a `make_right` that fails for good removes the grant and the right
+in one transaction and opens the ask again.
 
 a group join attempt saves each step before the next network call:
 

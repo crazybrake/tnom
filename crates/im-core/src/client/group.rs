@@ -800,6 +800,7 @@ pub(super) fn receive_group(
         return Ok(());
     };
     if chat.own_records.contains(&record.seq) {
+        super::asks::own_record(chat, record.seq, record.stored_at);
         let own = chat
             .pending_commit
             .as_ref()

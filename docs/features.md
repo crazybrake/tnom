@@ -513,8 +513,11 @@ change. the state is of 2026-11-09.
   `an_ask_ends_when_the_asked_person_leaves`,
   `one_ask_gets_one_grant_from_two_devices`,
   `a_grant_survives_a_restart_before_its_send`,
-  `an_offer_in_a_direct_chat_names_another_gateway`). the screens are task
-  11.
+  `an_offer_in_a_direct_chat_names_another_gateway`,
+  `a_grant_that_cannot_be_redeemed_stops_no_record`,
+  `a_grant_with_no_invitation_left_is_refused_at_once`,
+  `a_refused_make_right_opens_the_ask_again`); `Fault::RefuseMakeRight`. no
+  invitation left gives `AccessProblem::NoBudget`. the screens are task 11.
 - the `im-token` crate: VOPRF tokens (blind, issue with a proof, finalize,
   verify): `crates/im-token/src/lib.rs`.
 - the access operations `token_keys`, `redeem`, `issue`, `exchange`, and

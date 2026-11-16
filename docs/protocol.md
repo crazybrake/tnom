@@ -64,6 +64,8 @@ box IDs and all tokens are random 32-byte values.
 | `fetch` | read token | `records` and the oldest number |
 | `create_join_box` | see below, and manage token | box ID, write token |
 | `post_join` | box write token | `posted` with the request number |
+| `answer` | manage token of the box log | `done` |
+| `fetch_answer` | read token of the answer | `answer`, with the bytes or none |
 | `fetch_joins` | manage token of the box log | open requests |
 | `close_join_box` | manage token of the box log | `done` |
 | `rotate_tokens` | manage token | `done` |
@@ -91,6 +93,23 @@ box IDs and all tokens are random 32-byte values.
 - an append above the rate gets `quota`.
 - `post_join` to a closed box gets `closed`. a request above the limit gets
   `invalid`, and a full box gets `quota`.
+- `post_join` carries `answer_hash`, the SHA-256 of a read token that the
+  joiner keeps. the same bytes with the same hash get the first number; the
+  same bytes with another hash get `conflict`.
+- `answer` takes `log`, `manage`, `join_box`, `number`, and `answer` (at
+  most 131072 bytes). it stores one answer for a request. a second answer
+  gets `conflict`, an unknown number gets `invalid`, and an answer that
+  takes the payload of the log over 64 MiB gets `quota`. the payload of a
+  log counts its records and its answers.
+- `fetch_answer` takes `join_box`, `number`, and `read`. it gives
+  `answer {answer}`, with `answer: null` before the manager answers. a
+  token that does not match the hash, an unknown number, and an expired
+  answer get `unauthorized`. the box can be closed.
+- a closed box keeps its requests and answers. they go with their log, and
+  14 days after the answer (after the post, when there is no answer).
+- the feature name `answers` in `hello` tells that a server takes
+  `answer_hash`, `answer`, and `fetch_answer`. the server database of
+  version 3 is not kept; there is no migration of old join requests.
 - the server knows no members, names, or links between logs.
 
 ### access tokens
@@ -393,6 +412,9 @@ no chat.
    appends the commit. it saves the pending commit and the welcome before
    the append, so that a stop repeats only the missing steps.
 5. the creator appends the welcome to the reply log and closes the box.
+   (From stage C the creator sends the reply with `answer` into the join
+   box, and the joiner reads it with `fetch_answer`; the joiner makes no
+   log on the server. The client uses this from task 4.)
 6. the joiner reads the welcome, joins, and reads the log ID and tokens
    from the group state.
 

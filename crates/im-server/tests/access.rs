@@ -446,6 +446,7 @@ fn a_delete_refunds_once() {
         join_box: id.clone(),
         write: write.clone(),
         request: Blob::new(vec![request; 16]).unwrap(),
+        answer_hash: Fixed([7; 32]),
     };
     let _ = ok(&mut service, post(1));
 

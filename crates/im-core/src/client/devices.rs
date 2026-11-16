@@ -446,6 +446,7 @@ impl Client {
             Operation::PostJoin {
                 join_box: code.join_box.clone(),
                 write: code.write.clone(),
+                answer_hash: super::placeholder_answer_hash(&request),
                 request: Blob::new(request)?,
             },
         );

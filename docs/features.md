@@ -20,11 +20,12 @@ change. the state is of 2026-11-09.
   `gateway.rs` (`a_v2_state_loads_into_one_gateway`).
 - protocol version 4 (`im-wire`: `PROTOCOL_VERSION`, `MIN_VERSION`):
   `Operation::Hello` and `Reply::Hello` name the version range and the
-  features (`im_wire::features`; `im-server` `FEATURES`, empty until tasks
-  3 and 8 of stage C). a version under `MIN_VERSION` gets `Code::Upgrade`
-  (`QueueService::handle_frame`; `Problem::Upgrade`). the client asks once
-  for each connection (`Mailboxes::features`, `Client::server_features`).
-  `ListedKey.suite` is signed in the key list. tests: `im-wire` lib
+  features (`im_wire::features`; `im-server` `FEATURES`: `answers`, and
+  `balance` and `make_right` after task 8 of stage C). a version under
+  `MIN_VERSION` gets `Code::Upgrade` (`QueueService::handle_frame`;
+  `Problem::Upgrade`). the client asks once for each connection
+  (`Mailboxes::features`, `Client::server_features`). `ListedKey.suite` is
+  signed in the key list. tests: `im-wire` lib
   (`a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`
   (`an_old_version_gets_upgrade`, `hello_names_the_range_and_the_features`,
   ignored until task 8), `tests/access.rs`
@@ -149,6 +150,16 @@ change. the state is of 2026-11-09.
   the secret, and the exact sealed request; a retry posts the same bytes.
   the server returns the first number for a repeated post
   (`im-server/src/lib.rs`, `PostJoin`).
+- answer slots (stage C, part 1): `PostJoin.answer_hash`,
+  `Operation::Answer`, `Operation::FetchAnswer`, `Reply::Answer`
+  (`im-wire`); table `join_requests` with `answer_hash`, `answer`,
+  `answered_at`; `purge_requests` (`im-server/src/lib.rs`). the client uses
+  them from task 4; until then it posts a placeholder hash of the request.
+  tests in `im-server/tests/logs.rs`: `a_manager_answers_a_request_once`,
+  `the_joiner_reads_its_answer_with_its_token`,
+  `a_closed_box_keeps_its_answer`, `a_repeated_post_gets_its_first_number`,
+  `an_answer_counts_in_the_log_limit`,
+  `an_answer_goes_after_fourteen_days`.
 - a joiner accepts only a welcome with the expected group ID
   (`chat_crypto::join_group`).
 - tests: `join_attempt_*`, `admission_policy_*` in

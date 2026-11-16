@@ -671,7 +671,8 @@ dumps, terminal recordings, hibernation, or hostile profile rollback.
 each chat has its own identity and its own log on the server, so members of
 one chat cannot recognize a person in another chat. the server can see that
 one network address reads several logs. profiles and codes of the earlier
-format do not open.
+format do not open. the server database of protocol version 3 is not kept
+and not migrated.
 
 the current resource limits include 128 chats and 1000 waiting outgoing
 records. a contact code lives 24 hours. the server keeps records for 14

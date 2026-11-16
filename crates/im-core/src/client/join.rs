@@ -161,6 +161,7 @@ impl Client {
             Operation::PostJoin {
                 join_box: pending.join_box.clone(),
                 write: pending.write.clone(),
+                answer_hash: super::placeholder_answer_hash(request.data()),
                 request,
             },
         );

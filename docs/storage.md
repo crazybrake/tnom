@@ -190,9 +190,12 @@ the encrypted server store contains its TLS private key and certificate,
 the enrollment hash, logs with the hashes of their read, write, and manage
 tokens, the next number and the last append time of each log, records with
 their time, the hash of their record token, and the digest of a deleted
-record, join boxes with the hash of their write token, and join requests. a
-post of the same bytes into the same open box gives the first number and
-stores no second row. the server keeps no epochs.
+record, join boxes with the hash of their write token, and join requests.
+each request holds the hash of the read token of its answer, the answer,
+and the time of the answer. a closed box keeps them. a post of the same
+bytes with the same answer hash into the same open box gives the first
+number and stores no second row. the server database of version 3 is not
+kept; no code moves its join requests. the server keeps no epochs.
 
 the server store also holds the data of access. `token_keys` keeps the
 secret of each token key with its start and end. the key in force turns

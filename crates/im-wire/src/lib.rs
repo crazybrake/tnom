@@ -153,6 +153,8 @@ pub mod features {
     pub const BALANCE: &str = "balance";
 }
 pub const MAX_JOIN_REQUEST: usize = 8192;
+/// The most bytes of an answer in a join box.
+pub const MAX_ANSWER: usize = MAX_ENVELOPE;
 pub const MAX_FETCH: u32 = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -211,6 +213,25 @@ pub enum Operation {
         join_box: LogId,
         write: Token,
         request: Blob,
+        /// SHA-256 of the read token of the answer. The joiner keeps
+        /// the token; the server keeps only the hash.
+        answer_hash: Hash,
+    },
+    /// The manager of a join box answers one request, once. The answer
+    /// is at most `MAX_ANSWER` bytes.
+    Answer {
+        log: LogId,
+        manage: Token,
+        join_box: LogId,
+        number: u64,
+        answer: Blob,
+    },
+    /// The joiner reads its answer with the token that hashes to the
+    /// `answer_hash` of its post. Works also after the box closed.
+    FetchAnswer {
+        join_box: LogId,
+        number: u64,
+        read: Token,
     },
     FetchJoins {
         log: LogId,
@@ -292,6 +313,10 @@ pub enum Reply {
         min: u16,
         max: u16,
         features: Vec<String>,
+    },
+    /// The answer to a request; `None` before the manager answers.
+    Answer {
+        answer: Option<Blob>,
     },
     Log {
         log: LogId,
@@ -434,6 +459,8 @@ impl Operation {
             Self::Fetch { .. } => "fetch",
             Self::CreateJoinBox { .. } => "create_join_box",
             Self::PostJoin { .. } => "post_join",
+            Self::Answer { .. } => "answer",
+            Self::FetchAnswer { .. } => "fetch_answer",
             Self::FetchJoins { .. } => "fetch_joins",
             Self::CloseJoinBox { .. } => "close_join_box",
             Self::RotateTokens { .. } => "rotate_tokens",

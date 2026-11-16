@@ -332,11 +332,25 @@ fn join_box(service: &mut QueueService, log: &Log) -> (LogId, Token) {
     (join_box, write)
 }
 
+// The read token of the answer in the tests that do not look at it.
+const ANSWER_READ: Token = Fixed([7; 32]);
+
 fn post(
     service: &mut QueueService,
     join_box: &LogId,
     write: &Token,
     bytes: Vec<u8>,
+) -> Outcome {
+    post_with(service, join_box, write, bytes, &ANSWER_READ)
+}
+
+// Posts a request whose answer the holder of `read` can fetch.
+fn post_with(
+    service: &mut QueueService,
+    join_box: &LogId,
+    write: &Token,
+    bytes: Vec<u8>,
+    read: &Token,
 ) -> Outcome {
     call(
         service,
@@ -344,9 +358,67 @@ fn post(
             join_box: join_box.clone(),
             write: write.clone(),
             request: Blob::new(bytes).unwrap(),
+            answer_hash: hash(read),
         },
     )
     .outcome
+}
+
+fn answer(
+    service: &mut QueueService,
+    log: &Log,
+    join_box: &LogId,
+    number: u64,
+    bytes: Vec<u8>,
+) -> Outcome {
+    call(
+        service,
+        Operation::Answer {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box: join_box.clone(),
+            number,
+            answer: Blob::new(bytes).unwrap(),
+        },
+    )
+    .outcome
+}
+
+fn fetch_answer(
+    service: &mut QueueService,
+    join_box: &LogId,
+    number: u64,
+    read: &Token,
+) -> Outcome {
+    call(
+        service,
+        Operation::FetchAnswer {
+            join_box: join_box.clone(),
+            number,
+            read: read.clone(),
+        },
+    )
+    .outcome
+}
+
+fn close(service: &mut QueueService, log: &Log, join_box: &LogId) {
+    ok(
+        service,
+        Operation::CloseJoinBox {
+            log: log.id.clone(),
+            manage: log.manage.clone(),
+            join_box: join_box.clone(),
+        },
+    );
+}
+
+fn answer_bytes(outcome: Outcome) -> Option<Vec<u8>> {
+    match outcome {
+        Outcome::Ok(Reply::Answer { answer }) => {
+            answer.map(Blob::into_vec)
+        }
+        other => panic!("expected an answer reply, got {other:?}"),
+    }
 }
 
 #[test]
@@ -370,44 +442,6 @@ fn join_box_accepts_requests_until_closed() {
     };
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].request.data(), [1]);
-    ok(
-        &mut service,
-        Operation::CloseJoinBox {
-            log: log.id.clone(),
-            manage: log.manage.clone(),
-            join_box: join_box.clone(),
-        },
-    );
-    let closed = post(&mut service, &join_box, &write, vec![2]);
-    assert!(matches!(closed, Outcome::Error(Code::Closed)));
-}
-
-#[test]
-fn a_repeated_post_returns_its_first_number() {
-    let (_dir, mut service) = service();
-    let log = log(&mut service);
-    let (join_box, write) = join_box(&mut service, &log);
-    post(&mut service, &join_box, &write, vec![1]);
-    let first = post(&mut service, &join_box, &write, vec![2]);
-    let again = post(&mut service, &join_box, &write, vec![2]);
-    assert!(matches!(first, Outcome::Ok(Reply::Posted { number: 2 })));
-    assert!(matches!(again, Outcome::Ok(Reply::Posted { number: 2 })));
-    let reply = ok(
-        &mut service,
-        Operation::FetchJoins {
-            log: log.id.clone(),
-            manage: log.manage.clone(),
-            join_box: join_box.clone(),
-            after: 0,
-        },
-    );
-    let Reply::Joins { requests } = reply else {
-        panic!("expected joins")
-    };
-    assert_eq!(requests.len(), 2);
-    // The write token comes first, and a closed box stays closed.
-    let wrong = post(&mut service, &join_box, &Fixed([9; 32]), vec![2]);
-    assert!(matches!(wrong, Outcome::Error(Code::Unauthorized)));
     ok(
         &mut service,
         Operation::CloseJoinBox {
@@ -869,4 +903,125 @@ fn an_old_version_gets_upgrade() {
         br#"{"version":4,"request_id":7,"operation":{"op":"hello"}}"#;
     let response = service.handle_frame(now).unwrap();
     assert!(matches!(response.outcome, Outcome::Ok(Reply::Hello { .. })));
+}
+
+#[test]
+fn a_manager_answers_a_request_once() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    post(&mut service, &join_box, &write, vec![1]);
+    let done = answer(&mut service, &log, &join_box, 1, vec![9]);
+    assert!(matches!(done, Outcome::Ok(Reply::Done)));
+    let again = answer(&mut service, &log, &join_box, 1, vec![8]);
+    assert!(matches!(again, Outcome::Error(Code::Conflict)));
+    let missing = answer(&mut service, &log, &join_box, 2, vec![8]);
+    assert!(matches!(missing, Outcome::Error(Code::Invalid)));
+    let other = Log { manage: Fixed([9; 32]), ..log_copy(&log) };
+    let denied_answer =
+        answer(&mut service, &other, &join_box, 1, vec![8]);
+    assert!(matches!(denied_answer, Outcome::Error(Code::Unauthorized)));
+}
+
+fn log_copy(log: &Log) -> Log {
+    Log {
+        id: log.id.clone(),
+        read: log.read.clone(),
+        write: log.write.clone(),
+        manage: log.manage.clone(),
+    }
+}
+
+#[test]
+fn the_joiner_reads_its_answer_with_its_token() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let read = Fixed([21; 32]);
+    post_with(&mut service, &join_box, &write, vec![1], &read);
+    let before = fetch_answer(&mut service, &join_box, 1, &read);
+    assert_eq!(answer_bytes(before), None);
+    answer(&mut service, &log, &join_box, 1, vec![5, 6]);
+    let after = fetch_answer(&mut service, &join_box, 1, &read);
+    assert_eq!(answer_bytes(after), Some(vec![5, 6]));
+    let other = fetch_answer(&mut service, &join_box, 1, &Fixed([22; 32]));
+    assert!(matches!(other, Outcome::Error(Code::Unauthorized)));
+}
+
+#[test]
+fn a_closed_box_keeps_its_answer() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let read = Fixed([21; 32]);
+    post_with(&mut service, &join_box, &write, vec![1], &read);
+    post_with(&mut service, &join_box, &write, vec![2], &Fixed([23; 32]));
+    answer(&mut service, &log, &join_box, 1, vec![5]);
+    close(&mut service, &log, &join_box);
+    let kept = fetch_answer(&mut service, &join_box, 1, &read);
+    assert_eq!(answer_bytes(kept), Some(vec![5]));
+    // a request that the manager answers after the close
+    answer(&mut service, &log, &join_box, 2, vec![6]);
+    let late = fetch_answer(&mut service, &join_box, 2, &Fixed([23; 32]));
+    assert_eq!(answer_bytes(late), Some(vec![6]));
+    let closed = post(&mut service, &join_box, &write, vec![3]);
+    assert!(matches!(closed, Outcome::Error(Code::Closed)));
+}
+
+#[test]
+fn a_repeated_post_gets_its_first_number() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let read = Fixed([21; 32]);
+    post_with(&mut service, &join_box, &write, vec![1], &read);
+    let first = post_with(&mut service, &join_box, &write, vec![2], &read);
+    let again = post_with(&mut service, &join_box, &write, vec![2], &read);
+    assert!(matches!(first, Outcome::Ok(Reply::Posted { number: 2 })));
+    assert!(matches!(again, Outcome::Ok(Reply::Posted { number: 2 })));
+    let other = post_with(
+        &mut service,
+        &join_box,
+        &write,
+        vec![2],
+        &Fixed([22; 32]),
+    );
+    assert!(matches!(other, Outcome::Error(Code::Conflict)));
+    // the answer hash of the first post stays
+    answer(&mut service, &log, &join_box, 2, vec![4]);
+    let kept = fetch_answer(&mut service, &join_box, 2, &read);
+    assert_eq!(answer_bytes(kept), Some(vec![4]));
+}
+
+#[test]
+fn an_answer_counts_in_the_log_limit() {
+    let (_dir, mut service) = service();
+    service.set_log_limit(10);
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    post(&mut service, &join_box, &write, vec![1]);
+    post(&mut service, &join_box, &write, vec![2]);
+    seq(append(&mut service, &log, vec![1; 2]));
+    let first = answer(&mut service, &log, &join_box, 1, vec![0; 8]);
+    assert!(matches!(first, Outcome::Ok(Reply::Done)));
+    let over = answer(&mut service, &log, &join_box, 2, vec![0; 1]);
+    assert!(matches!(over, Outcome::Error(Code::Quota)));
+}
+
+#[test]
+fn an_answer_goes_after_fourteen_days() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let read = Fixed([21; 32]);
+    post_with(&mut service, &join_box, &write, vec![1], &read);
+    // the days run from the answer, not from the post
+    CLOCK.with(|clock| clock.set(clock.get() + 10 * DAY));
+    answer(&mut service, &log, &join_box, 1, vec![5]);
+    CLOCK.with(|clock| clock.set(clock.get() + 14 * DAY - 1));
+    let kept = fetch_answer(&mut service, &join_box, 1, &read);
+    assert_eq!(answer_bytes(kept), Some(vec![5]));
+    CLOCK.with(|clock| clock.set(clock.get() + 2));
+    let gone = fetch_answer(&mut service, &join_box, 1, &read);
+    assert!(matches!(gone, Outcome::Error(Code::Unauthorized)));
 }

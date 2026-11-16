@@ -8,8 +8,8 @@ use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
     Blob, Code, Fixed, Hash, JoinEntry, LogId, Operation, Outcome, Record,
-    Reply, Request, RequestHead, Response, Token, TokenKind, MAX_FETCH,
-    MAX_FRAME, MAX_JOIN_REQUEST, MIN_VERSION, PROTOCOL_VERSION,
+    Reply, Request, RequestHead, Response, Token, TokenKind, MAX_ANSWER,
+    MAX_FETCH, MAX_FRAME, MAX_JOIN_REQUEST, MIN_VERSION, PROTOCOL_VERSION,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -20,9 +20,9 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-/// The names of the features of this server, sorted. Tasks 3 and 8
-/// add `answers`, `balance`, and `make_right`.
-pub const FEATURES: &[&str] = &[];
+/// The names of the features of this server, sorted. Task 8 adds
+/// `balance` and `make_right`.
+pub const FEATURES: &[&str] = &["answers"];
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -149,6 +149,9 @@ impl QueueService {
                         number INTEGER NOT NULL,
                         stored_at INTEGER NOT NULL,
                         payload BLOB NOT NULL,
+                        answer_hash BLOB NOT NULL,
+                        answer BLOB,
+                        answered_at INTEGER,
                         PRIMARY KEY(box_id, number)
                     );",
                 )?;
@@ -759,6 +762,22 @@ fn paid(conn: &Connection, log: &LogId) -> Result<bool> {
         .unwrap_or(false))
 }
 
+// Removes the requests of a join box that are past retention: 14 days
+// after the answer, or after the post when there is no answer.
+fn purge_requests(
+    conn: &Connection,
+    box_id: &LogId,
+    limits: &Limits,
+) -> Result<()> {
+    let cutoff = limits.now.saturating_sub(RETENTION) as i64;
+    conn.execute(
+        "DELETE FROM join_requests
+         WHERE box_id=?1 AND coalesce(answered_at,stored_at)<?2",
+        params![box_id.0.as_slice(), cutoff],
+    )?;
+    Ok(())
+}
+
 // Removes a log with its records, join boxes, and join requests.
 fn delete_log(conn: &Connection, log: &LogId) -> Result<()> {
     let id = log.0.as_slice();
@@ -912,7 +931,12 @@ fn dispatch(
             )?;
             Ok(Reply::JoinBox { join_box: id, write })
         }
-        Operation::PostJoin { join_box: id, write, request } => {
+        Operation::PostJoin {
+            join_box: id,
+            write,
+            request,
+            answer_hash,
+        } => {
             if request.data().len() > MAX_JOIN_REQUEST {
                 return reject(Code::Invalid);
             }
@@ -935,20 +959,25 @@ fn dispatch(
             }
             let cutoff = limits.now.saturating_sub(RETENTION) as i64;
             conn.execute(
-                "DELETE FROM join_requests WHERE box_id=?1 AND stored_at<?2",
+                "DELETE FROM join_requests
+                 WHERE box_id=?1 AND coalesce(answered_at,stored_at)<?2",
                 params![id.0.as_slice(), cutoff],
             )?;
             // A client that lost the reply posts the same bytes again;
             // it gets the first number, and nothing is stored twice.
-            let stored: Option<i64> = conn
+            // The same bytes with another answer hash are a conflict.
+            let stored: Option<(i64, Vec<u8>)> = conn
                 .query_row(
-                    "SELECT number FROM join_requests
+                    "SELECT number, answer_hash FROM join_requests
                      WHERE box_id=?1 AND payload=?2",
                     params![id.0.as_slice(), request.data()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            if let Some(number) = stored {
+            if let Some((number, stored_hash)) = stored {
+                if stored_hash != answer_hash.0.as_slice() {
+                    return reject(Code::Conflict);
+                }
                 return Ok(Reply::Posted { number: number as u64 });
             }
             let count: i64 = conn.query_row(
@@ -960,13 +989,15 @@ fn dispatch(
                 return reject(Code::Quota);
             }
             conn.execute(
-                "INSERT INTO join_requests(box_id,number,stored_at,payload)
-                 VALUES (?1,?2,?3,?4)",
+                "INSERT INTO join_requests
+                 (box_id,number,stored_at,payload,answer_hash)
+                 VALUES (?1,?2,?3,?4,?5)",
                 params![
                     id.0.as_slice(),
                     number,
                     limits.now as i64,
-                    request.data()
+                    request.data(),
+                    answer_hash.0.as_slice()
                 ],
             )?;
             conn.execute(
@@ -974,6 +1005,83 @@ fn dispatch(
                 [id.0.as_slice()],
             )?;
             Ok(Reply::Posted { number: number as u64 })
+        }
+        Operation::Answer {
+            log,
+            manage,
+            join_box: id,
+            number,
+            answer,
+        } => {
+            if answer.data().len() > MAX_ANSWER {
+                return reject(Code::Invalid);
+            }
+            authorize(conn, &log, &manage, Access::Manage)?;
+            touch(conn, &log, limits)?;
+            join_box(conn, &log, &id)?;
+            purge_requests(conn, &id, limits)?;
+            let found: Option<bool> = conn
+                .query_row(
+                    "SELECT answer IS NOT NULL FROM join_requests
+                     WHERE box_id=?1 AND number=?2",
+                    params![id.0.as_slice(), number as i64],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match found {
+                None => return reject(Code::Invalid),
+                Some(true) => return reject(Code::Conflict),
+                Some(false) => {}
+            }
+            // an answer counts in the payload of its log, as a record
+            let used: i64 = conn.query_row(
+                "SELECT
+                   (SELECT coalesce(sum(length(payload)),0) FROM records
+                    WHERE log_id=?1)
+                 + (SELECT coalesce(sum(length(r.answer)),0)
+                    FROM join_requests r JOIN join_boxes b
+                    ON r.box_id=b.id WHERE b.log_id=?1)",
+                [log.0.as_slice()],
+                |row| row.get(0),
+            )?;
+            if used as u64 + answer.data().len() as u64 > limits.log_bytes
+            {
+                return reject(Code::Quota);
+            }
+            conn.execute(
+                "UPDATE join_requests SET answer=?3, answered_at=?4
+                 WHERE box_id=?1 AND number=?2",
+                params![
+                    id.0.as_slice(),
+                    number as i64,
+                    answer.data(),
+                    limits.now as i64
+                ],
+            )?;
+            Ok(Reply::Done)
+        }
+        Operation::FetchAnswer { join_box: id, number, read } => {
+            purge_requests(conn, &id, limits)?;
+            let found: Option<(Vec<u8>, Option<Vec<u8>>)> = conn
+                .query_row(
+                    "SELECT answer_hash, answer FROM join_requests
+                     WHERE box_id=?1 AND number=?2",
+                    params![id.0.as_slice(), number as i64],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            // a missing request gets the same code as a wrong token
+            let Some((stored, answer)) = found else {
+                return reject(Code::Unauthorized);
+            };
+            if stored != hash(&read.0) {
+                return reject(Code::Unauthorized);
+            }
+            let answer = match answer {
+                Some(bytes) => Some(Blob::new(bytes)?),
+                None => None,
+            };
+            Ok(Reply::Answer { answer })
         }
         Operation::FetchJoins { log, manage, join_box: id, after } => {
             authorize(conn, &log, &manage, Access::Manage)?;
@@ -1062,10 +1170,9 @@ fn dispatch(
                 "UPDATE join_boxes SET open=0 WHERE id=?1",
                 [id.0.as_slice()],
             )?;
-            conn.execute(
-                "DELETE FROM join_requests WHERE box_id=?1",
-                [id.0.as_slice()],
-            )?;
+            // the requests and the answers stay: a joiner of a one-time
+            // code reads its answer after the close. They go with the
+            // log, and 14 days after the answer.
             Ok(Reply::Done)
         }
     }

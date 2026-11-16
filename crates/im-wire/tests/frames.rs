@@ -131,6 +131,19 @@ fn operations() -> Vec<Operation> {
             join_box: token(9),
             write: token(10),
             request: blob(),
+            answer_hash: token(11),
+        },
+        Operation::Answer {
+            log: token(5),
+            manage: token(8),
+            join_box: token(9),
+            number: 1,
+            answer: blob(),
+        },
+        Operation::FetchAnswer {
+            join_box: token(9),
+            number: 1,
+            read: token(12),
         },
         Operation::FetchJoins {
             log: token(5),

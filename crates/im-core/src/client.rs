@@ -429,6 +429,16 @@ fn hash(token: &Token) -> Hash {
     Fixed(Sha256::digest(token.0).into())
 }
 
+/// The `answer_hash` of a post until the answer slots are in use (task
+/// 4). It depends only on the request, so that a post sent again gets
+/// the first number and not a conflict.
+pub(crate) fn placeholder_answer_hash(request: &[u8]) -> Hash {
+    let mut sha = Sha256::new();
+    sha.update(b"im answer placeholder");
+    sha.update(request);
+    Fixed(sha.finalize().into())
+}
+
 /// Only the enrollment secret can be wrong when a new log is refused.
 /// `imd --setup` makes a new one, so the person needs a clear way out.
 fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
@@ -828,6 +838,7 @@ impl Client {
             Operation::PostJoin {
                 join_box: code.join_box.clone(),
                 write: code.write.clone(),
+                answer_hash: placeholder_answer_hash(&request),
                 request: Blob::new(request)?,
             },
         );

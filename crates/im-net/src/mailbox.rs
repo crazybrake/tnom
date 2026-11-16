@@ -110,6 +110,11 @@ impl Mailbox for RemoteMailbox {
                             Operation::PostJoin { .. },
                             Reply::Posted { .. }
                         )
+                        | (Operation::Answer { .. }, Reply::Done)
+                        | (
+                            Operation::FetchAnswer { .. },
+                            Reply::Answer { .. }
+                        )
                         | (
                             Operation::FetchJoins { .. },
                             Reply::Joins { .. }

@@ -61,16 +61,22 @@ pub fn member_rows(chat: &ChatView) -> Vec<MemberRow> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sections {
     pub invite: bool,
+    /// The invite actions are off for lack of access: the view shows
+    /// the no-access text in their place.
+    pub no_access: bool,
     pub requests: bool,
     pub title: bool,
     pub admin_rights: bool,
 }
 
 pub fn sections(chat: &ChatView) -> Sections {
-    let invite = chat.rights.has(Rights::INVITE);
+    let right = chat.rights.has(Rights::INVITE);
+    // An invitation makes a log, so it needs access. A request in an
+    // existing box is decided with no access.
     Sections {
-        invite,
-        requests: invite,
+        invite: right && chat.can_create,
+        no_access: right && !chat.can_create,
+        requests: right,
         title: chat.rights.has(Rights::EDIT),
         admin_rights: chat.role == Some(Role::Owner),
     }
@@ -206,11 +212,25 @@ mod tests {
             shown,
             Sections {
                 invite: false,
+                no_access: false,
                 requests: false,
                 title: false,
                 admin_rights: false
             }
         );
+    }
+
+    #[test]
+    fn a_chat_with_no_access_has_no_invite_action() {
+        let mut chat = team(Role::Owner, Rights::ALL);
+        chat.can_create = false;
+        let shown = sections(&chat);
+        assert!(!shown.invite && shown.no_access);
+        // Approvals in an existing box still work.
+        assert!(shown.requests && shown.title && shown.admin_rights);
+        let mut reader = team(Role::Reader, 0);
+        reader.can_create = false;
+        assert!(!sections(&reader).no_access);
     }
 
     #[test]

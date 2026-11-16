@@ -1,5 +1,5 @@
 //! The banners above the feed.
-use im_core::client::{ChatView, Setup, Verification};
+use im_core::client::{AccessProblem, ChatView, Setup, Verification};
 use im_core::group::{GroupKind, Rights};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub enum Banner {
     /// welcome of a one-time code.
     WaitingForApproval,
     ReadOnly,
+    /// The profile has no access on the gateway of the chat.
+    NoAccess,
 }
 
 impl Banner {
@@ -32,6 +34,7 @@ impl Banner {
                 "Waiting to join; a link needs approval by an owner or admin"
             }
             Self::ReadOnly => "Read only",
+            Self::NoAccess => AccessProblem::NoAccess.description(),
         }
     }
 
@@ -70,6 +73,11 @@ pub fn banners(chat: &ChatView) -> Vec<Banner> {
     {
         out.push(Banner::ReadOnly);
     }
+    // The text shows once: a chat problem with the same text is it.
+    let text = AccessProblem::NoAccess.description();
+    if !chat.can_create && !out.iter().any(|b| b.text() == text) {
+        out.push(Banner::NoAccess);
+    }
     out
 }
 
@@ -85,6 +93,22 @@ mod tests {
         assert_eq!(banners(&group("g", "Team", 0)), [Banner::ReadOnly]);
         let member = group("g", "Team", Rights::SEND);
         assert!(banners(&member).is_empty());
+    }
+
+    #[test]
+    fn the_no_access_banner_shows_once() {
+        let mut team = group("g", "Team", Rights::SEND);
+        team.can_create = false;
+        assert_eq!(banners(&team), [Banner::NoAccess]);
+        assert_eq!(
+            Banner::NoAccess.text(),
+            "You have no access to this server. Ask a member for access."
+        );
+        // The same text as a chat problem is not repeated.
+        team.problem = Some(Problem::NoAccess);
+        assert_eq!(banners(&team).len(), 1);
+        assert!(!banners(&team).contains(&Banner::NoAccess));
+        assert!(banners(&group("g", "Team", Rights::SEND)).is_empty());
     }
 
     #[test]

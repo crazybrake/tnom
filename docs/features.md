@@ -323,6 +323,21 @@ change. the state is of 2026-11-09.
   so the vault is no profile and setup resumes; a try with no answer keeps
   the attempt (a group join is a chat); a finished profile is not
   overwritten.
+- screens: `im-app/src/worker.rs` (`Start::Code`, `CodeInput`),
+  `im-app/src/onboard.rs` (`is_chat_code`, `NO_SELF_DEVICES`;
+  `im-core/src/group/contact.rs` `is_chat_code` reads the magic with
+  `ContactCode::read`, so it takes each contact or group form that the
+  reader takes), `im-tui/src/setup.rs` (the first-start form takes the code
+  and hides it), `im-gui/src/model/unlock.rs` and `views/onboarding.rs`
+  (the field takes the code), `model/banners.rs` (`Banner::NoAccess`,
+  once), `model/members.rs` (`Sections.no_access`: the invite section is
+  off, the requests stay), `views/group_info.rs`, `views/devices.rs` (no
+  self group: the devices text, no link button). tests:
+  `onboard::a_chat_code_is_found_by_its_magic`,
+  `setup::the_first_start_takes_a_group_code`,
+  `unlock::a_group_code_starts_a_profile_with_one_chat`,
+  `banners::the_no_access_banner_shows_once`,
+  `members::a_chat_with_no_access_has_no_invite_action`.
 - tests: `im-evidence/tests/access.rs`
   (`a_profile_starts_from_a_group_link_alone`,
   `a_profile_starts_from_a_contact_code_alone`,

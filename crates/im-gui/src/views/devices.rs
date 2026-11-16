@@ -539,6 +539,17 @@ impl DevicesSheet {
                     })),
             );
         }
+        // No self group: no device list to link to, and no access.
+        let no_self = !snapshot.has_self && !new_profile;
+        if no_self {
+            card = card.child(
+                div()
+                    .debug_selector(|| "no-self-group".into())
+                    .text_sm()
+                    .text_color(muted)
+                    .child(onboard::NO_SELF_DEVICES),
+            );
+        }
         let elsewhere = onboard::link_elsewhere(&snapshot.devices);
         if let Some(text) = &elsewhere {
             card = card.child(
@@ -549,7 +560,7 @@ impl DevicesSheet {
                     .child(clean_text(text)),
             );
         }
-        if !busy && elsewhere.is_none() {
+        if !busy && elsewhere.is_none() && !no_self {
             row = row.child(
                 Button::new("devices-link")
                     .debug_selector(|| "devices-link".into())

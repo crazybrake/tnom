@@ -287,9 +287,10 @@ with no options, `im` uses the profile `~/.local/share/im/default`, or
 `$XDG_DATA_HOME/im/default` when that variable is set. missing parent
 directories get mode 0700. the first start opens a form that asks for a
 password, and then the server code from `imd`. paste the `ims1:` code at
-the prompt `Server code, voucher, link code, or endpoint host:port`; the
-field is hidden while it holds a code. to type the values by hand, enter
-the endpoint, the TLS pin, and the enrollment value instead.
+the prompt
+`Server code, voucher, link code, contact or group code, or endpoint host:port`;
+the field is hidden while it holds a code. to type the values by hand,
+enter the endpoint, the TLS pin, and the enrollment value instead.
 
 to start with a voucher, paste an `imv1:` code (from `imd --voucher N`) at
 the same prompt. the code holds the endpoint and the pin, so the form asks
@@ -298,8 +299,23 @@ profile a registration and a first batch of chat tokens. the profile has no
 enrollment secret.
 
 ```text
-Server code, voucher, link code, or endpoint host:port
+Server code, voucher, link code, contact or group code, or endpoint host:port
 imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+```
+
+to start with one chat and no server of your own, paste a contact code or a
+group code (the `im:` code that a member sends) at the same prompt. the
+code names the gateway, so the form asks for nothing more. the new profile
+joins that chat. it has no self group and no access: it cannot make a new
+contact, a group, an invitation, or a device link, and each such action
+shows "You have no access to this server. Ask a member for access." the
+Devices view says "Other devices need access to a server. Ask a member for
+access." a voucher later gives access. the first-start form of `im-gui`
+takes the same code in its field "Paste the server code or a chat code".
+
+```text
+Server code, voucher, link code, contact or group code, or endpoint host:port
+im:SU1JTlYwMDYB...
 ```
 
 a voucher code works once, for one person. a server at its daily number of

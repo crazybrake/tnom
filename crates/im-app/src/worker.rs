@@ -40,14 +40,22 @@ pub struct VoucherInput {
     pub code: Zeroizing<String>,
 }
 
+/// A contact code or a group code. The code holds a secret.
+#[derive(Clone)]
+pub struct CodeInput {
+    pub code: Zeroizing<String>,
+}
+
 /// How a new profile gets its service: a server code with the
-/// enrollment secret, a link code of the first device, or a voucher
-/// code of a gateway.
+/// enrollment secret, a link code of the first device, a voucher
+/// code of a gateway, or a contact or group code (one chat, no
+/// access).
 #[derive(Clone)]
 pub enum Start {
     Server(SetupInput),
     Link(LinkInput),
     Voucher(VoucherInput),
+    Code(CodeInput),
 }
 
 impl From<SetupInput> for Start {
@@ -78,6 +86,12 @@ impl Start {
                 connector(),
                 &voucher.code,
             ),
+            Self::Code(chat) => Client::initialize_from_code(
+                vault,
+                connector(),
+                &chat.code,
+            )
+            .map(|(client, _)| client),
         }
     }
 }

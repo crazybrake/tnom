@@ -98,6 +98,13 @@ fn invalid() -> anyhow::Error {
     anyhow!("invalid contact code")
 }
 
+/// The text is a contact code or a group code that `ContactCode::read`
+/// accepts, by the magic that it reads. A link code, a voucher, and
+/// any other text give false.
+pub fn is_chat_code(text: &str) -> bool {
+    ContactCode::read(text.trim()).is_ok()
+}
+
 impl ContactCode {
     pub fn encode(&self) -> Result<Zeroizing<String>> {
         ensure!(

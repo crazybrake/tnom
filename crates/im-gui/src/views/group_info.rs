@@ -28,7 +28,7 @@ use im_app::commands::{
 };
 use im_app::text::clean_text;
 use im_app::time::day;
-use im_core::client::ChatView;
+use im_core::client::{AccessProblem, ChatView};
 use im_core::group::{GroupKind, InviteKind};
 use im_core::group::{MemberId, Rights, Role};
 
@@ -489,7 +489,18 @@ impl InfoPanel {
         let Some(chat) = self.group_chat(cx) else {
             return panel;
         };
-        if !sections(chat).invite {
+        let shown = sections(chat);
+        if shown.no_access {
+            let muted = cx.theme().muted_foreground;
+            return panel.child(
+                div()
+                    .debug_selector(|| "invite-no-access".into())
+                    .text_sm()
+                    .text_color(muted)
+                    .child(AccessProblem::NoAccess.description()),
+            );
+        }
+        if !shown.invite {
             return panel;
         }
         let invites: Vec<(usize, String)> = chat

@@ -1,6 +1,8 @@
 use im_app::action::Action;
 use im_app::onboard;
-use im_app::worker::{LinkInput, SetupInput, Start, VoucherInput};
+use im_app::worker::{
+    CodeInput, LinkInput, SetupInput, Start, VoucherInput,
+};
 use im_core::client::ConnectionInfo;
 use im_core::group::link_code::is_link_code;
 use im_core::server_code::{is_server_code, ServerCode};
@@ -169,7 +171,8 @@ impl Wizard {
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
             Stage::Endpoint => {
-                "Server code, voucher, link code, or endpoint host:port"
+                "Server code, voucher, link code, contact or group code, \
+                 or endpoint host:port"
             }
             Stage::LinkName => "Name of this device:",
             Stage::Pin => "TLS pin:",
@@ -189,7 +192,8 @@ impl Wizard {
         ) || (matches!(self.stage, Stage::Endpoint)
             && (is_server_code(&self.input)
                 || is_link_code(self.input.trim())
-                || onboard::is_voucher_code(&self.input)))
+                || onboard::is_voucher_code(&self.input)
+                || onboard::is_chat_code(&self.input)))
     }
 
     /// Sends the current step. After an action the form waits and
@@ -298,6 +302,13 @@ impl Wizard {
                     let code = Zeroizing::new(taken.trim().to_owned());
                     let voucher = VoucherInput { code };
                     return Ok(Some(self.start(Start::Voucher(voucher))));
+                }
+                if onboard::is_chat_code(&self.input) {
+                    let taken =
+                        Zeroizing::new(std::mem::take(&mut *self.input));
+                    let code = Zeroizing::new(taken.trim().to_owned());
+                    let chat = CodeInput { code };
+                    return Ok(Some(self.start(Start::Code(chat))));
                 }
                 if is_server_code(&self.input) {
                     let code = self.decode()?;
@@ -478,7 +489,8 @@ mod tests {
         }
         assert_eq!(
             wizard.label(),
-            "Server code, voucher, link code, or endpoint host:port"
+            "Server code, voucher, link code, contact or group code, \
+             or endpoint host:port"
         );
         wizard.input.push_str(&code());
         let Ok(Some(Action::Unlock { setup: Some(s), .. })) =
@@ -595,6 +607,47 @@ mod tests {
             panic!("expected a voucher start");
         };
         assert_eq!(voucher.code.as_str(), text);
+        assert!(wizard.input.is_empty());
+    }
+
+    #[test]
+    fn the_first_start_takes_a_group_code() {
+        use im_core::group::contact::{ContactCode, GroupAdmission};
+        use im_core::group::{GroupKind, InviteKind};
+        use im_wire::Fixed;
+        let text = ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 1,
+            kind: GroupKind::Group,
+            title: Some("Team".into()),
+            admission: Some(GroupAdmission {
+                group_id: Fixed([5; 32]),
+                kind: InviteKind::Link,
+            }),
+        }
+        .encode()
+        .unwrap();
+        let mut wizard = Wizard::new(true);
+        for password in ["long password 1", "long password 1"] {
+            wizard.input.push_str(password);
+            assert!(matches!(wizard.submit(), Ok(None)));
+        }
+        wizard.input.push_str(&text);
+        assert!(wizard.masked());
+        let Ok(Some(Action::Unlock { setup: Some(start), password })) =
+            wizard.submit()
+        else {
+            panic!("expected an unlock with a code start");
+        };
+        assert_eq!(password.as_str(), "long password 1");
+        let Start::Code(chat) = start else {
+            panic!("expected a code start");
+        };
+        assert_eq!(chat.code.as_str(), text.as_str());
         assert!(wizard.input.is_empty());
     }
 

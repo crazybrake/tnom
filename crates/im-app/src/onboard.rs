@@ -5,6 +5,9 @@ use im_core::client::{Client, DeviceProblem, DeviceView, RedeemProblem};
 use im_core::group::extension::valid_own_name;
 use im_wire::voucher::{VoucherCode, VOUCHER_PREFIX};
 
+/// The devices view of a profile with no self group.
+pub const NO_SELF_DEVICES: &str =
+    "Other devices need access to a server. Ask a member for access.";
 pub const LINK_START: &str = "Link to my other device";
 pub const LINK_CODE: &str = "Paste the link code from your other device";
 pub const LINK_NAME: &str = "Name of this device";
@@ -29,6 +32,12 @@ pub fn check_link_code(text: &str) -> Result<(), &'static str> {
 /// The text is a voucher code, by its prefix.
 pub fn is_voucher_code(text: &str) -> bool {
     text.trim().starts_with(VOUCHER_PREFIX)
+}
+
+/// The text is a contact code or a group code, by its magic. A link
+/// code and a voucher are no chat code.
+pub fn is_chat_code(text: &str) -> bool {
+    im_core::group::contact::is_chat_code(text)
 }
 
 /// Checks a voucher code without a network call. The text is a
@@ -74,6 +83,33 @@ mod tests {
 
     fn device(name: &str, this: bool, primary: bool) -> DeviceView {
         DeviceView { name: name.into(), this, primary }
+    }
+
+    #[test]
+    fn a_chat_code_is_found_by_its_magic() {
+        use im_core::group::contact::ContactCode;
+        use im_core::group::GroupKind;
+        use im_wire::Fixed;
+        use zeroize::Zeroizing;
+        let code = ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 1,
+            kind: GroupKind::Direct,
+            title: None,
+            admission: None,
+        }
+        .encode()
+        .unwrap();
+        assert!(is_chat_code(&code));
+        assert!(is_chat_code(&format!("  {}\n", code.as_str())));
+        assert!(!is_chat_code("hello"));
+        assert!(!is_chat_code("imv1:AAAA"));
+        // The magic of a link code: no chat code.
+        assert!(!is_chat_code("im:SU1MTkswMDQAAAAA"));
     }
 
     #[test]

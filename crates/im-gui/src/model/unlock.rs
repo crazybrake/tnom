@@ -4,7 +4,9 @@ use crate::model::settings::GuiSettings;
 use crate::platform::KeychainError;
 use im_app::action::Action;
 use im_app::onboard;
-use im_app::worker::{LinkInput, SetupInput, Start, UnlockFailure};
+use im_app::worker::{
+    CodeInput, LinkInput, SetupInput, Start, UnlockFailure,
+};
 use im_core::client::ConnectionInfo;
 use im_core::server_code::ServerCode;
 use im_wire::Token;
@@ -162,6 +164,12 @@ impl UnlockFlow {
     /// The field of the current screen is sent.
     pub fn submit(&mut self, input: Zeroizing<String>) -> Step {
         match self.screen {
+            Screen::ServerCode if onboard::is_chat_code(&input) => {
+                // A contact or group code starts a profile with one
+                // chat and no access.
+                let code = Zeroizing::new(input.trim().to_owned());
+                self.use_start(Start::Code(CodeInput { code }))
+            }
             Screen::ServerCode => match ServerCode::decode(&input) {
                 Ok(code) => {
                     self.use_code(code.connection, code.enrollment)
@@ -575,6 +583,35 @@ mod tests {
         assert!(matches!(flow.submit(text("other password")), Step::None));
         assert_eq!(flow.error, Some("Passwords do not match"));
         assert_eq!(flow.screen, Screen::NewPassword);
+    }
+
+    #[test]
+    fn a_group_code_starts_a_profile_with_one_chat() {
+        use im_core::group::contact::{ContactCode, GroupAdmission};
+        use im_core::group::{GroupKind, InviteKind};
+        use im_wire::Fixed;
+        let group = ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 1,
+            kind: GroupKind::Group,
+            title: Some("Team".into()),
+            admission: Some(GroupAdmission {
+                group_id: Fixed([5; 32]),
+                kind: InviteKind::Link,
+            }),
+        }
+        .encode()
+        .unwrap();
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        assert!(matches!(flow.submit(group.clone()), Step::None));
+        assert_eq!(flow.error, None);
+        assert_eq!(flow.screen, Screen::NewPassword);
+        assert!(matches!(flow.setup, Some(Start::Code(_))));
     }
 
     #[test]

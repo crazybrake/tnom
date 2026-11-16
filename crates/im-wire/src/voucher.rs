@@ -80,17 +80,25 @@ pub struct AccessRight {
     /// The chat key and the invite key that the maker saw.
     pub chat_key: KeyId,
     pub invite_key: KeyId,
+    /// The period starts of those two keys. A key of the same kind and
+    /// start with another ID is a split; a missing start is none.
+    pub chat_start: u64,
+    pub invite_start: u64,
 }
+
+/// The bytes after the endpoint: pin, right, end, two IDs, two starts.
+const FIXED: usize = 32 + 32 + 8 + 32 + 32 + 8 + 8;
 
 impl AccessRight {
     /// The fixed layout: the endpoint length (u16, big endian), the
     /// endpoint (UTF-8, 1 to 1024 bytes), the pin (32), the right (32),
     /// `expires_at` (u64, big endian), the chat key ID (32), the invite
-    /// key ID (32).
+    /// key ID (32), the chat key start (u64, big endian), the invite key
+    /// start (u64, big endian).
     pub fn encode_bytes(&self) -> Vec<u8> {
         let endpoint = self.endpoint.as_bytes();
         debug_assert!((1..=MAX_ENDPOINT).contains(&endpoint.len()));
-        let mut bytes = Vec::with_capacity(2 + endpoint.len() + 136);
+        let mut bytes = Vec::with_capacity(2 + endpoint.len() + FIXED);
         bytes.extend_from_slice(&(endpoint.len() as u16).to_be_bytes());
         bytes.extend_from_slice(endpoint);
         bytes.extend_from_slice(&self.pin.0);
@@ -98,6 +106,8 @@ impl AccessRight {
         bytes.extend_from_slice(&self.expires_at.to_be_bytes());
         bytes.extend_from_slice(&self.chat_key.0);
         bytes.extend_from_slice(&self.invite_key.0);
+        bytes.extend_from_slice(&self.chat_start.to_be_bytes());
+        bytes.extend_from_slice(&self.invite_start.to_be_bytes());
         bytes
     }
 
@@ -109,7 +119,7 @@ impl AccessRight {
         ]));
         if length == 0
             || length > MAX_ENDPOINT
-            || bytes.len() != 2 + length + 136
+            || bytes.len() != 2 + length + FIXED
         {
             return None;
         }
@@ -120,15 +130,20 @@ impl AccessRight {
             out.copy_from_slice(&rest[at..at + 32]);
             out
         };
-        let mut expires = [0u8; 8];
-        expires.copy_from_slice(&rest[64..72]);
+        let number = |at: usize| -> u64 {
+            let mut out = [0u8; 8];
+            out.copy_from_slice(&rest[at..at + 8]);
+            u64::from_be_bytes(out)
+        };
         Some(Self {
             endpoint: endpoint.to_owned(),
             pin: Fixed(field(0)),
             right: Fixed(field(32)),
-            expires_at: u64::from_be_bytes(expires),
+            expires_at: number(64),
             chat_key: KeyId(field(72)),
             invite_key: KeyId(field(104)),
+            chat_start: number(136),
+            invite_start: number(144),
         })
     }
 }
@@ -172,13 +187,15 @@ mod tests {
             expires_at: 0x0102_0304_0506_0708,
             chat_key: KeyId([3; 32]),
             invite_key: KeyId([4; 32]),
+            chat_start: 0x1112_1314_1516_1718,
+            invite_start: 0x2122_2324_2526_2728,
         }
     }
 
     #[test]
     fn a_right_reads_back_in_the_fixed_layout() {
         let bytes = right().encode_bytes();
-        assert_eq!(bytes.len(), 2 + 12 + 136);
+        assert_eq!(bytes.len(), 2 + 12 + 152);
         assert_eq!(&bytes[..2], &[0, 12]);
         assert_eq!(&bytes[2..14], b"gw.test:7443");
         assert_eq!(&bytes[14..46], &[1; 32]);
@@ -186,6 +203,14 @@ mod tests {
         assert_eq!(&bytes[78..86], &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(&bytes[86..118], &[3; 32]);
         assert_eq!(&bytes[118..150], &[4; 32]);
+        assert_eq!(
+            &bytes[150..158],
+            &[0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]
+        );
+        assert_eq!(
+            &bytes[158..166],
+            &[0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28]
+        );
         assert_eq!(AccessRight::decode_bytes(&bytes), Some(right()));
     }
 

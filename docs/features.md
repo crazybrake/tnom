@@ -461,27 +461,35 @@ change. the state is of 2026-11-09.
   `im_wire::AccessRight` (`encode_bytes`, `decode_bytes`), in
   `im-wire/src/voucher.rs`. `Client::make_right(gateway, life)` issues one
   `invite` token when the stock `Gateway.invite` is empty (on a connection
-  of its own, `Mailboxes::apart`), saves the secret and the end in
-  `Gateway.making`, then sends `MakeRight`; `Client::balance` and
-  `Client::refresh_balance` read `Balance` (kept in memory, read again
-  after an hour); `GatewayView.invite_balance` shows it;
-  `Client::redeem_right` finds or adds the gateway by the pin, checks the
-  key IDs of the right (`keycheck::check_named`: a named key that the list
-  lacks is a split and halts the gateway; a newer key beside the named one
-  is none), then runs the redeem of a voucher (`Client::redeem_on`). both
-  need the features `make_right` and `balance` (`Client::need_feature`,
-  else `Problem::Upgrade`). `PERSONAL_LIFE` is 24 hours and `GRANT_LIFE` is
-  7 days (`client/tokens.rs`). tests: `im-wire` lib
+  of its own, `Mailboxes::apart`), saves the secret, the end, and the life
+  in `Gateway.rights`, then sends `MakeRight` on a connection of its own
+  (no connection carries it and a request with the registration secret); a
+  right of another life that an earlier call left is settled first and kept
+  for a call of its life; `Client::balance` and `Client::refresh_balance`
+  read `Balance` (kept in memory, read again after an hour);
+  `GatewayView.invite_balance` shows it; `Client::redeem_right` finds or
+  adds the gateway by the pin, checks the key IDs of the right
+  (`keycheck::named_split`: a key of the same kind and period start with
+  another ID is a split and stops this redeem with `RedeemProblem::Split`,
+  with no halt saved; a named key that left the list, or a newer key, is
+  none), then runs the redeem of a voucher (`Client::redeem_on`). both need
+  the features `make_right` and `balance` (`Client::need_feature`, else
+  `Problem::Upgrade`). `PERSONAL_LIFE` is 24 hours and `GRANT_LIFE` is 7
+  days (`client/tokens.rs`). tests: `im-wire` lib
   (`a_right_reads_back_in_the_fixed_layout`), `client/keycheck.rs`
   (`a_newer_key_beside_the_named_one_is_no_split`,
-  `another_key_for_a_named_kind_is_a_split`), `client/gateway.rs`
+  `a_named_key_that_left_the_list_is_no_split`,
+  `another_key_of_the_same_period_is_a_split`), `client/gateway.rs`
   (`a_state_with_no_invite_fields_loads`), `im-evidence/tests/access.rs`
   (`a_right_registers_a_new_profile_on_a_second_gateway`,
   `a_right_with_a_split_key_is_not_redeemed`,
   `a_newer_key_than_the_right_names_is_not_a_split`,
   `a_restart_before_make_right_sends_the_same_hash`,
   `the_balance_comes_from_the_gateway`,
-  `a_gateway_without_the_feature_needs_an_upgrade`).
+  `a_gateway_without_the_feature_needs_an_upgrade`,
+  `a_right_after_a_turnover_of_keys_is_redeemed`,
+  `a_lost_right_of_one_life_is_kept_for_a_call_of_that_life`,
+  `make_right_never_shares_a_connection_with_the_secret`).
 - the `im-token` crate: VOPRF tokens (blind, issue with a proof, finalize,
   verify): `crates/im-token/src/lib.rs`.
 - the access operations `token_keys`, `redeem`, `issue`, `exchange`, and

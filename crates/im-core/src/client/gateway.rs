@@ -69,11 +69,12 @@ pub(super) struct Gateway {
     /// The stock of invitation tokens.
     #[serde(default)]
     pub invite: Vec<AccessToken>,
-    /// A right that `MakeRight` is about to make or has made with no
-    /// answer yet. It is saved before the request, so a restart sends
-    /// the same hash.
+    /// The rights that `MakeRight` is about to make, has made with no
+    /// answer yet, or has made and the caller did not get. Each is
+    /// saved before the request, so a restart sends the same hash. A
+    /// stored right is never dropped before its end.
     #[serde(default)]
-    pub making: Option<MakingRight>,
+    pub rights: Vec<MakingRight>,
     /// The batch size that the server named.
     #[serde(default = "default_batch")]
     pub batch: u32,
@@ -91,12 +92,17 @@ pub(super) struct Gateway {
     pub halted: Option<Halt>,
 }
 
-/// The secret of a right that is being made, and its end.
+/// The secret of a right that is being made, its end, and its life.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MakingRight {
     pub secret: Token,
     pub expires_at: u64,
+    /// The life that the caller asked for.
+    pub life: u64,
+    /// The server answered: it holds the hash.
+    #[serde(default)]
+    pub stored: bool,
 }
 
 /// A token key of a server.
@@ -158,7 +164,7 @@ impl Gateway {
             from_code: false,
             chat: Vec::new(),
             invite: Vec::new(),
-            making: None,
+            rights: Vec::new(),
             batch: default_batch(),
             keys: Vec::new(),
             list: None,
@@ -440,21 +446,23 @@ mod tests {
     fn a_state_with_no_invite_fields_loads() {
         let mut state = empty();
         state.add_gateway(connection(1));
-        state.gateways[0].making =
-            Some(MakingRight { secret: Fixed([6; 32]), expires_at: 9 });
+        state.gateways[0].rights.push(MakingRight {
+            secret: Fixed([6; 32]),
+            expires_at: 9,
+            life: 5,
+            stored: true,
+        });
         let text = serde_json::to_string(&state).unwrap();
         let back: State = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            back.gateways[0].making.as_ref().unwrap().expires_at,
-            9
-        );
+        assert_eq!(back.gateways[0].rights[0].expires_at, 9);
+        assert!(back.gateways[0].rights[0].stored);
         let mut value = serde_json::to_value(&state).unwrap();
         let gateway = value["gateways"][0].as_object_mut().unwrap();
         gateway.remove("invite");
-        gateway.remove("making");
+        gateway.remove("rights");
         let back: State = serde_json::from_value(value).unwrap();
         assert!(back.gateways[0].invite.is_empty());
-        assert!(back.gateways[0].making.is_none());
+        assert!(back.gateways[0].rights.is_empty());
     }
 
     #[test]

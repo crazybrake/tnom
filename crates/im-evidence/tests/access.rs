@@ -5,14 +5,15 @@ mod common;
 use anyhow::Result;
 use common::devices::{once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
-use im_core::client::PERSONAL_LIFE;
 use im_core::client::{
     Client, GatewayProblem, InviteOptions, JoinProblem, Problem,
     RedeemProblem, Setup,
 };
+use im_core::client::{GRANT_LIFE, PERSONAL_LIFE};
 use im_core::group::InviteKind;
 use im_core::vault::Vault;
 use im_server::access::AccessSettings;
+use im_wire::AccessRight;
 use im_wire::{Operation, Reply};
 use serde_json::Value;
 
@@ -1533,17 +1534,46 @@ fn a_right_registers_a_new_profile_on_a_second_gateway() -> Result<()> {
 fn a_right_with_a_split_key_is_not_redeemed() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, _other) = inviter_and_guest(&fixture)?;
-    let mut right = alice.make_right(0, PERSONAL_LIFE)?;
-    right.invite_key = im_wire::KeyId([9; 32]);
-    let redeems = seen(&fixture, "redeem").len();
-    let error = bob.redeem_right(&right).unwrap_err();
-    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
-    assert_eq!(seen(&fixture, "redeem").len(), redeems);
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    // a code that names another key for the same period
+    for forged in [
+        AccessRight {
+            invite_key: im_wire::KeyId([9; 32]),
+            ..right.clone()
+        },
+        AccessRight { chat_key: im_wire::KeyId([9; 32]), ..right.clone() },
+    ] {
+        let redeems = seen(&fixture, "redeem").len();
+        let error = bob.redeem_right(&forged).unwrap_err();
+        assert_eq!(redeem_problem(&error), Some(RedeemProblem::Split));
+        assert_eq!(seen(&fixture, "redeem").len(), redeems);
+        // the code is unsigned: nothing is halted or saved
+        let view = bob.snapshot()?;
+        assert_eq!(view.gateways.len(), 1);
+        assert_eq!(view.gateways[0].halted, None);
+    }
+    // the true code still works
+    assert_eq!(bob.redeem_right(&right)?, 1);
+    assert_eq!(bob.snapshot()?.gateways[1].halted, None);
+    Ok(())
+}
+
+#[test]
+fn a_right_after_a_turnover_of_keys_is_redeemed() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { key_period: 100, ..AccessSettings::default() },
+    );
+    let (mut alice, mut bob, _other) = inviter_and_guest(&fixture)?;
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    // two periods later the named keys have left the list
+    advance_server_clock(350);
+    Client::advance_clock(350);
+    assert_eq!(bob.redeem_right(&right)?, 1);
     let view = bob.snapshot()?;
-    assert_eq!(view.gateways[1].halted, Some(GatewayProblem::KeySplit));
-    assert!(!view.gateways[1].registered);
-    // the first gateway of bob is not touched
-    assert_eq!(view.gateways[0].halted, None);
+    assert_eq!(view.gateways[1].halted, None);
+    assert!(view.gateways[1].registered);
     Ok(())
 }
 
@@ -1643,5 +1673,98 @@ fn a_gateway_without_the_feature_needs_an_upgrade() -> Result<()> {
     assert_eq!(Problem::from_error(&error), Some(Problem::Upgrade));
     assert!(seen(&fixture, "make_right").is_empty());
     assert!(seen(&fixture, "balance").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_lost_right_of_one_life_is_kept_for_a_call_of_that_life() -> Result<()>
+{
+    for (first, second) in
+        [(GRANT_LIFE, PERSONAL_LIFE), (PERSONAL_LIFE, GRANT_LIFE)]
+    {
+        let fixture = Fixture::new()?;
+        let mut alice = fixture.voucher_client("a")?;
+        fixture.fault(Fault::LoseMakeRightReply);
+        assert!(alice.make_right(0, first).is_err());
+        // a call of another life settles the first right, then makes
+        // its own
+        let other = alice.make_right(0, second)?;
+        let sent = seen(&fixture, "make_right");
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0]["right_hash"], sent[1]["right_hash"]);
+        assert_ne!(sent[0]["right_hash"], sent[2]["right_hash"]);
+        // the first right is stored and comes to a call of its life
+        let kept = alice.make_right(0, first)?;
+        assert_eq!(seen(&fixture, "make_right").len(), 3);
+        assert_ne!(kept.right, other.right);
+        // two budget units, two tokens
+        assert_eq!(seen(&fixture, "issue").len(), 2);
+        let service = fixture.second()?;
+        let mut guest = fixture.client_on("b", &service)?;
+        assert_eq!(guest.redeem_right(&kept)?, 1);
+        let service = fixture.second()?;
+        let mut guest = fixture.client_on("c", &service)?;
+        assert_eq!(guest.redeem_right(&other)?, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn make_right_never_shares_a_connection_with_the_secret() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    struct Spy {
+        inner: common::Direct,
+        id: usize,
+        log: Arc<Mutex<Vec<(usize, String)>>>,
+    }
+    impl im_core::mailbox::Mailbox for Spy {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            let name = serde_json::to_value(&operation)?["op"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            self.log.lock().unwrap().push((self.id, name));
+            self.inner.request(operation)
+        }
+    }
+    let fixture = Fixture::new()?;
+    let shared = fixture.shared.clone();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen_log = log.clone();
+    let mut count = 0;
+    let connector = move |_: &im_core::client::ConnectionInfo| {
+        count += 1;
+        Ok(Box::new(Spy {
+            inner: common::Direct(shared.clone()),
+            id: count,
+            log: seen_log.clone(),
+        }) as Box<dyn im_core::mailbox::Mailbox>)
+    };
+    let vault =
+        Vault::create(&fixture.root.path().join("a"), common::PASSWORD)?;
+    let mut alice = Client::initialize_with_voucher(
+        vault,
+        Box::new(connector),
+        &fixture.voucher(),
+    )?;
+    alice.balance(0)?;
+    alice.make_right(0, PERSONAL_LIFE)?;
+    alice.balance(0)?;
+    alice.make_right(0, GRANT_LIFE)?;
+    let log = log.lock().unwrap();
+    let made: Vec<usize> = log
+        .iter()
+        .filter(|(_, name)| name == "make_right")
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(made.len(), 2);
+    for id in made {
+        let names: Vec<&str> = log
+            .iter()
+            .filter(|(one, _)| *one == id)
+            .map(|(_, name)| name.as_str())
+            .collect();
+        assert_eq!(names, ["make_right"], "connection {id}");
+    }
     Ok(())
 }

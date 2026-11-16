@@ -325,19 +325,24 @@ settings of the server", has the table and more examples:
   `exchange` counts in `exchanged`, not in `spent_chat` or `spent_invite`.
 
 access right (library form, stage C): `AccessRight` holds the endpoint, the
-pin, a right made by `make_right`, its end, and the two key IDs that the
-maker saw. `encode_bytes` writes, in this order: the endpoint length (2
-bytes, big endian), the UTF-8 endpoint (1 to 1024 bytes), the pin (32
-bytes), the right (32 bytes), `expires_at` (8 bytes, big endian, seconds),
-the chat key ID (32 bytes), and the invite key ID (32 bytes). there is no
-version byte and no check sum; the code that holds it has a magic. any
-other length is refused. the holder reads `token_keys` of the gateway and
-checks the list as for a voucher. each named key ID must be in the list. a
-newer key beside it is no split. a list without a named key shows other
-keys to the holder than to the maker: the gateway is halted as a key split
-and no `redeem` is sent. then the client does the redeem below; a right
-ended by its `expires_at` gets `expired` (`unauthorized` after the gateway
-deleted it), and the client says that the code has ended.
+pin, a right made by `make_right`, its end, the two key IDs that the maker
+saw, and the period start of each of those keys. `encode_bytes` writes, in
+this order: the endpoint length (2 bytes, big endian), the UTF-8 endpoint
+(1 to 1024 bytes), the pin (32 bytes), the right (32 bytes), `expires_at`
+(8 bytes, big endian, seconds), the chat key ID (32 bytes), the invite key
+ID (32 bytes), the chat key start (8 bytes, big endian, seconds), and the
+invite key start (8 bytes, big endian, seconds). the total is 2 plus the
+endpoint length plus 152 bytes. there is no version byte and no check sum;
+the code that holds it has a magic. any other length is refused. the holder
+reads `token_keys` of the gateway and checks the list as for a voucher. a
+split is a key of the same kind and the same period start with another ID
+than the named one. then no `redeem` is sent and the client says so. the
+code is unsigned, so the client halts nothing and saves nothing for it. a
+named key that the list lacks, with no key of its kind and start, is a
+turnover or the end of a period and no split; a newer key beside it is no
+split. the gateway decides on the right. then the client does the redeem
+below; a right ended by its `expires_at` gets `expired` (`unauthorized`
+after the gateway deleted it), and the client says that the code has ended.
 
 voucher code: `imd --voucher N` (for example `imd --voucher 5`) prints N
 codes, one on each line. a code is `imv1:` and the base64url form, with no

@@ -134,23 +134,29 @@ application tables, all inside the encrypted database, represent:
   the gateway if it is new, in one transaction before `Redeem` leaves. the
   reply is saved in one transaction: the registration, the keys, the stock,
   and `pending` none. a refusal that shows that the server took nothing
-  (`unauthorized`, `quota`, or `conflict` with no registration) saves
-  `pending` none. a lost reply keeps it. a state of the first start that
-  has `pending` and nothing else is no profile (see the rule of
+  (`unauthorized`, `quota`, `expired`, or `conflict` with no registration)
+  saves `pending` none. a lost reply keeps it. a state of the first start
+  that has `pending` and nothing else is no profile (see the rule of
   `Client::connection` above), and the same code resumes it. a state of an
   older build has no `pending` and loads with none.
 - invitation rights: `Gateway.invite` (default empty) is the stock of
   `invite` tokens, kept as the stock of chat tokens: a token stays until
   the server answers, and a token of a key that the list lacks leaves.
-  `Gateway.making` (default none) holds the secret and the end of a right
-  that `make_right` is about to make or made with no answer. it is saved
+  `Gateway.rights` (default empty) is a list of rights that `make_right` is
+  about to make, made with no answer, or made and not yet given to a
+  caller. each entry has the secret, the end, the life that the caller
+  asked for, and `stored` (default false: the server answered). it is saved
   before `MakeRight` leaves, so a restart sends the same hash and the same
-  token, and a `conflict` of that resend is read as the earlier success. it
+  token, and a `conflict` of that resend is read as the earlier success. a
+  call with another life first settles each entry with no answer, and keeps
+  it as `stored`; a stored right is never dropped before its end and goes
+  to the next call of its own life, which removes it. there is no second
+  spend for a right whose reply was lost. an entry past its end leaves. it
   has the care of `registration`: it is never in a log, and it has no
-  `Debug`. it is none after the answer. the last `Balance` reply is kept in
-  memory only (`GatewayView.invite_balance`). a state of an older build has
-  none of these fields and loads with them empty. the invite stock and
-  `making` do not move to other devices.
+  `Debug`. the last `Balance` reply is kept in memory only
+  (`GatewayView.invite_balance`). a state of an older build has none of
+  these fields and loads with them empty. the invite stock and `rights` do
+  not move to other devices.
 - `caps` of a chat: the names that each person (root) of the chat gave in
   its caps record, for example `devices-v1` and `access-v1`. a person with
   no record has no entry. it is stored as a list of pairs. a state with the

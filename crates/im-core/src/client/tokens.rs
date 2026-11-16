@@ -6,7 +6,7 @@ use super::{
     enrollment_error,
     gateway::{Gateway, GatewayId, MakingRight, SeenKey},
     hash,
-    keycheck::{check_list, check_named},
+    keycheck::{check_list, named_split},
     state::{now, token, Chat, Stage, State},
     transfer, Client, ClientProblem, ConnectionInfo, Problem,
     RedeemProblem,
@@ -51,6 +51,8 @@ pub(super) struct Balance {
 pub(super) struct Named {
     pub chat: KeyId,
     pub invite: KeyId,
+    pub chat_start: u64,
+    pub invite_start: u64,
 }
 
 /// What pays for one new log.
@@ -692,15 +694,24 @@ impl Client {
         extra: bool,
         named: Option<&Named>,
     ) -> Result<()> {
-        let mut keys = self.redeem_keys(state, id)?;
+        let keys = self.redeem_keys(state, id)?;
         if let Some(named) = named {
-            // A right names the keys its maker saw. Another key of a
-            // kind is a split: the gateway halts and no `Redeem` leaves.
-            if check_named(&mut keys.checked, named.chat, named.invite)
-                .is_err()
-            {
-                self.save_halt(state, id, &keys.checked)?;
-                return Err(halted());
+            // A right names the keys its maker saw. Another key of the
+            // same kind and period is a split. The right is unsigned:
+            // this stops the redeem and halts nothing.
+            let split = named_split(
+                &keys.checked,
+                TokenKind::Chat,
+                named.chat,
+                named.chat_start,
+            ) || named_split(
+                &keys.checked,
+                TokenKind::Invite,
+                named.invite,
+                named.invite_start,
+            );
+            if split {
+                return Err(RedeemProblem::Split.into());
             }
         }
         let secret = match keys.checked.pending.clone() {
@@ -834,35 +845,13 @@ impl Client {
                     }
                 }
             }
-            Some(Code::Unauthorized | Code::Quota) => {
+            Some(Code::Unauthorized | Code::Quota | Code::Expired) => {
                 // Without this save the next try only asks once more.
                 let _ = self.set_pending(state, id, None);
                 Err(redeem_error(error))
             }
             _ => Err(redeem_error(error)),
         }
-    }
-
-    /// Saves the halt of a checked copy, and the gateway if it is new.
-    fn save_halt(
-        &mut self,
-        state: &State,
-        id: GatewayId,
-        checked: &Gateway,
-    ) -> Result<()> {
-        let connection = state.gateway(id)?.connection.clone();
-        self.vault.transaction(|conn| {
-            let mut stored = State::load(conn)?;
-            ensure!(
-                stored.add_gateway(connection) == id,
-                "gateway changed"
-            );
-            let entry = stored.gateway_mut(id)?;
-            entry.halted = checked.halted.clone();
-            entry.list = checked.list.clone();
-            entry.keys = checked.keys.clone();
-            stored.save(conn)
-        })
     }
 
     /// Saves `pending` of a gateway, and the gateway if it is new.
@@ -933,31 +922,93 @@ impl Client {
             self.refresh_keys(gateway)?;
         }
         let at = now()?;
-        let mut resumed = true;
-        let making = match entry.making.clone().filter(|making| {
-            making.expires_at > at && making.expires_at <= at + life
-        }) {
-            Some(making) => making,
+        // A right that ended is of no use to anyone: the server may
+        // have deleted it.
+        self.update(gateway, |entry| {
+            entry.rights.retain(|made| made.expires_at > at)
+        })?;
+        let rights = self.state()?.gateway(gateway)?.rights.clone();
+        // The right of the same life that an earlier call left: it is
+        // settled first, then given out. A right of another life stays
+        // until its own call, and is settled too, so that the budget of
+        // an unknown reply is not spent twice.
+        let mut own = None;
+        for made in rights {
+            let mut made = made;
+            if !made.stored {
+                self.send_right(gateway, &made, true)?;
+                made.stored = true;
+                let secret = made.secret.clone();
+                self.update(gateway, |entry| {
+                    for kept in &mut entry.rights {
+                        if kept.secret == secret {
+                            kept.stored = true;
+                        }
+                    }
+                })?;
+            }
+            if own.is_none() && made.life == life {
+                own = Some(made);
+            }
+        }
+        let made = match own {
+            Some(made) => made,
             None => {
-                resumed = false;
-                let making = MakingRight {
+                let made = MakingRight {
                     secret: token()?,
                     expires_at: at + life,
+                    life,
+                    stored: false,
                 };
-                let saved = making.clone();
-                self.update(gateway, |entry| entry.making = Some(saved))?;
-                making
+                let saved = made.clone();
+                self.update(gateway, |entry| entry.rights.push(saved))?;
+                self.send_right(gateway, &made, false)?;
+                made
             }
         };
+        let secret = made.secret.clone();
+        self.update(gateway, |entry| {
+            entry.rights.retain(|kept| kept.secret != secret)
+        })?;
+        // The balance changed.
+        self.balances.remove(&gateway);
+        let state = self.state()?;
+        let entry = state.gateway(gateway)?;
+        let chat = current(&entry.keys).ok_or_else(invalid)?;
+        let invite = current_of(&entry.keys, TokenKind::Invite)
+            .ok_or_else(invalid)?;
+        Ok(AccessRight {
+            endpoint: entry.connection.endpoint.clone(),
+            pin: entry.connection.pin.clone(),
+            right: made.secret,
+            expires_at: made.expires_at,
+            chat_key: chat.id,
+            invite_key: invite.id,
+            chat_start: chat.starts_at,
+            invite_start: invite.starts_at,
+        })
+    }
+
+    /// Sends `MakeRight` for a saved right until the server holds it.
+    /// `resumed` is true when an earlier try may have reached the
+    /// server: a `conflict` then shows our own right. Each try is on a
+    /// connection of its own, so that no connection carries both a
+    /// request with the registration secret and the hash of the right.
+    fn send_right(
+        &mut self,
+        gateway: GatewayId,
+        made: &MakingRight,
+        mut resumed: bool,
+    ) -> Result<()> {
         let mut round = 0;
         loop {
             let paid = self.invite_token(gateway)?;
-            let result = self.ask(
-                gateway,
+            let state = self.state()?;
+            let result = self.mailboxes.apart(&state, gateway)?.request(
                 Operation::MakeRight {
                     token: paid.clone(),
-                    right_hash: hash(&making.secret),
-                    expires_at: making.expires_at,
+                    right_hash: hash(&made.secret),
+                    expires_at: made.expires_at,
                 },
             );
             // A token stays in the stock until the server answers.
@@ -982,12 +1033,9 @@ impl Client {
             let expired = code == Some(Code::Expired);
             self.update(gateway, |entry| {
                 entry.invite.retain(|token| !same(token, &paid));
-                if done {
-                    entry.making = None;
-                }
             })?;
             if done {
-                break;
+                return Ok(());
             }
             resumed = false;
             if expired {
@@ -996,22 +1044,6 @@ impl Client {
             round += 1;
             ensure!(round <= MORE_ROUNDS, invalid());
         }
-        // The balance changed.
-        self.balances.remove(&gateway);
-        let state = self.state()?;
-        let entry = state.gateway(gateway)?;
-        let chat = current(&entry.keys).ok_or_else(invalid)?.id;
-        let invite = current_of(&entry.keys, TokenKind::Invite)
-            .ok_or_else(invalid)?
-            .id;
-        Ok(AccessRight {
-            endpoint: entry.connection.endpoint.clone(),
-            pin: entry.connection.pin.clone(),
-            right: making.secret,
-            expires_at: making.expires_at,
-            chat_key: chat,
-            invite_key: invite,
-        })
     }
 
     /// The first invitation token of the stock. With an empty stock it
@@ -1100,8 +1132,12 @@ impl Client {
             endpoint: right.endpoint.clone(),
             pin: right.pin.clone(),
         };
-        let named =
-            Named { chat: right.chat_key, invite: right.invite_key };
+        let named = Named {
+            chat: right.chat_key,
+            invite: right.invite_key,
+            chat_start: right.chat_start,
+            invite_start: right.invite_start,
+        };
         self.redeem_on(connection, right.right.clone(), Some(named))
     }
 }

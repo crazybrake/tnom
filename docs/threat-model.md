@@ -376,6 +376,13 @@ registered people.
   `create_log` on one TLS connection, one after the other, so an operator
   that logs connections links the registration of a refill to the next new
   log. this holds for each refill under ten tokens.
+- control (invitations): `make_right` sends `MakeRight` on a new connection
+  that carries no other request, and the `issue` of an `invite` token is on
+  a connection of its own too. so an operator cannot link the `right_hash`
+  to the registration by a connection, even when the person read the
+  balance just before. the later `redeem` of the invitee comes from another
+  person on another connection. the address still links them: see the limit
+  below.
 - limit: open until the traffic goes through Tor. a separate connection for
   `issue`, `redeem`, and `exchange`, and a refill that does not run just
   before a spend, are in the backlog.

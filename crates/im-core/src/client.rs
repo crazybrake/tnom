@@ -369,6 +369,9 @@ pub enum RedeemProblem {
     Lost,
     /// The right of the code ended.
     Ended,
+    /// The gateway shows another key than the code names for the same
+    /// period. Nothing is used and nothing is stopped.
+    Split,
 }
 
 impl RedeemProblem {
@@ -381,6 +384,10 @@ impl RedeemProblem {
             }
             Self::Registered => "You already have access to this server",
             Self::Ended => "This code has ended; ask for a new code",
+            Self::Split => {
+                "This server showed you a different token key than \
+                 the code names; the code was not used"
+            }
             Self::Lost => {
                 "The server did not answer; try the same code again \
                  in a while"

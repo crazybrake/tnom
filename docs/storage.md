@@ -297,8 +297,11 @@ a group join attempt saves each step before the next network call:
 3. "unknown" before each post, and "stored" after the reply. a retry posts
    the same bytes; the server gives the first number again and stores
    nothing twice. a refused first post deletes the attempt. a closed box
-   after an unknown post ends the attempt too: the number of a stored
-   request is lost, and a closed box does not give it back.
+   gives the first number back for the same bytes and the same hash, so a
+   retry after a lost reply finds its answer; `closed` for a request that
+   is not stored ends the attempt. a stored state of before the answer
+   slots (a waiting join with a reply log, no read token) loads and its
+   chat is closed at load.
 4. the joined MLS group and the ready chat, in one transaction.
 
 when any operation fails, roll back and discard every mutated in-memory

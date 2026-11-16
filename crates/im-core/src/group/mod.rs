@@ -31,6 +31,18 @@ pub struct AnswerRef {
     pub read: Token,
 }
 
+impl Default for AnswerRef {
+    /// All zero: the form that a stored join of before the answer slots
+    /// loads as. A zero read token is never a real one.
+    fn default() -> Self {
+        Self {
+            join_box: im_wire::Fixed([0; 32]),
+            number: 0,
+            read: im_wire::Fixed([0; 32]),
+        }
+    }
+}
+
 /// The address and tokens of one server log.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

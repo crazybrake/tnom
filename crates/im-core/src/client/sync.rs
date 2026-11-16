@@ -74,9 +74,29 @@ impl Client {
             let gateway = state.chats[index].gateway;
             // A welcome for an answer slot goes with `Answer`.
             if let Some(Target::Answer { join_box, number }) = &next.to {
-                self.send_answer(
+                let sent = self.send_answer(
                     &state, position, &next, join_box, *number,
-                )?;
+                );
+                let Err(error) = sent else { continue };
+                if error
+                    .downcast_ref::<super::ClientProblem>()
+                    .is_some_and(|p| p.0 == Problem::Upgrade)
+                {
+                    // The server lost the feature: the welcome cannot
+                    // go. The person sees the problem.
+                    self.drop_item(position)?;
+                    self.set_problem(index, Problem::Upgrade)?;
+                } else if matches!(
+                    error.downcast_ref::<ServiceError>(),
+                    Some(ServiceError(Code::Quota))
+                ) {
+                    blocked.push(next.chat.clone());
+                } else {
+                    // A network error or `Unavailable`: the other
+                    // gateways go on.
+                    down.push(gateway);
+                    first.get_or_insert(error);
+                }
                 continue;
             }
             let log = match &next.to {
@@ -239,6 +259,18 @@ impl Client {
                 Err(error)
             }
         }
+    }
+
+    fn set_problem(
+        &mut self,
+        index: usize,
+        problem: Problem,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            state.chats[index].problem = Some(problem);
+            state.save(conn)
+        })
     }
 
     fn drop_item(&mut self, position: usize) -> Result<()> {
@@ -541,6 +573,11 @@ impl Client {
         let index = state.chat_index(id)?;
         let chat = state.chats[index].clone();
         let log = chat.log.clone().ok_or_else(invalid)?;
+        // Before the commit goes out: an old server cannot take the
+        // answer, and the add stays pending.
+        if matches!(add.reply, Target::Answer { .. }) {
+            self.need_answers(&state, chat.gateway)?;
+        }
         let mailbox = self.mailboxes.get(&state, chat.gateway)?;
         let appended = mailbox.request(Operation::Append {
             log: log.log.clone(),
@@ -632,13 +669,13 @@ impl Client {
         if answer.number == 0 {
             return Ok(());
         }
-        let fetched = self.mailboxes.get(&state, gateway)?.request(
-            Operation::FetchAnswer {
-                join_box: answer.join_box.clone(),
-                number: answer.number,
-                read: answer.read.clone(),
-            },
-        );
+        let (join_box, number, read) =
+            (answer.join_box.clone(), answer.number, answer.read.clone());
+        self.need_answers(&state, gateway)?;
+        let fetched = self
+            .mailboxes
+            .get(&state, gateway)?
+            .request(Operation::FetchAnswer { join_box, number, read });
         // An unknown number or a wrong token gets `unauthorized`: the
         // server dropped the request, so no answer will come. The
         // expiry below ends the wait.

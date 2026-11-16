@@ -663,6 +663,16 @@ each new code gets a row in the same change.
   list with a bad signature in a chat changes nothing (the unit test
   `a_told_list_with_a_bad_signature_is_ignored` covers the check).
 
+## gateways stage C follow-ups
+
+- direct join: the read token and the request are not saved before the post
+  (`client.rs`, `join`). after a lost reply the creator adds an orphan
+  request, the code is used, and the retry of the joiner gets `Used`. a
+  saved attempt as in the group join would fix it.
+- a test for the flush with a down gateway and a waiting welcome (an
+  `Answer` to a down gateway must not stop the outbox of other gateways);
+  no fault helper drops only `Answer` today.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

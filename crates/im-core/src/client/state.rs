@@ -71,13 +71,15 @@ impl From<StoredState> for State {
             gateway.enrollment = old.enrollment;
             gateways.insert(0, gateway);
         }
-        Self {
+        let mut state = Self {
             gateways,
             chats: old.chats,
             outbox: old.outbox,
             last_chat: old.last_chat,
             own: old.own,
-        }
+        };
+        state.close_old_joins();
+        state
     }
 }
 
@@ -253,6 +255,12 @@ pub(super) struct Arrival {
     pub maker: Option<MemberId>,
 }
 
+/// The zero token: the value of a stored join of before the answer
+/// slots, which has no read token.
+fn no_token() -> Token {
+    Fixed([0; 32])
+}
+
 /// Where a welcome goes. A stored `LogRef` loads as `Log`; the two
 /// forms have different fields, so no tag is stored.
 #[derive(Clone, Serialize, Deserialize)]
@@ -353,7 +361,12 @@ pub(super) enum Stage {
     Joining {
         /// Where the welcome comes: the slot of the post in the join
         /// box. `number` is 0 until the server took the post.
+        #[serde(default)]
         answer: AnswerRef,
+        /// The reply log of a join of before the answer slots. It is
+        /// read and dropped: such a join is closed at load.
+        #[serde(default, skip_serializing)]
+        reply: Option<serde_json::Value>,
         expires_at: u64,
         #[serde(default)]
         group: bool,
@@ -397,6 +410,7 @@ pub(super) struct PendingJoin {
     /// The random read token of the answer; the post names its hash.
     /// It is saved before the first post, so that a post sent again
     /// has the same bytes and the same hash.
+    #[serde(default = "no_token")]
     pub read: Token,
     pub package: Blob,
     /// The exact sealed request; a retry posts the same bytes.
@@ -865,6 +879,25 @@ impl State {
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 
+    /// A join of before the answer slots waits for a welcome in a reply
+    /// log, which protocol 4 never fills. It loads (so the profile
+    /// opens) and ends here, with its secrets.
+    fn close_old_joins(&mut self) {
+        let none = no_token();
+        for chat in &mut self.chats {
+            let old = match &chat.stage {
+                Stage::Joining { answer, .. } => answer.read == none,
+                _ => false,
+            } || chat
+                .pending_join
+                .as_ref()
+                .is_some_and(|pending| pending.read == none);
+            if old {
+                super::join::close_attempt(chat);
+            }
+        }
+    }
+
     pub fn save(&self, conn: &Connection) -> Result<()> {
         let bytes = Zeroizing::new(serde_json::to_vec(self)?);
         if bytes.len() > MAX_STATE {
@@ -1186,6 +1219,54 @@ mod tests {
         .unwrap();
         let again: Target = serde_json::from_value(slot).unwrap();
         assert!(matches!(again, Target::Answer { number: 7, .. }));
+    }
+
+    #[test]
+    fn an_old_join_loads_and_ends_closed() {
+        let mut value = serde_json::to_value(bare_chat()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.insert(
+            "stage".to_owned(),
+            serde_json::json!({
+                "stage": "joining",
+                "reply": {"log": tok(1), "read": tok(2), "write": tok(3)},
+                "expires_at": 9, "group": true, "expected": null,
+            }),
+        );
+        object.insert(
+            "pending_join".to_owned(),
+            serde_json::json!({
+                "group_id": tok(4), "kind": "link", "join_box": tok(5),
+                "write": tok(6), "secret": tok(7),
+                "package": serde_json::to_value(
+                    Blob::new(vec![1]).unwrap()).unwrap(),
+                "request": null, "posted": "Yes",
+            }),
+        );
+        let stored = serde_json::json!({
+            "gateways": [], "chats": [value], "outbox": [],
+        });
+        let state: State = serde_json::from_value(stored).unwrap();
+        assert!(matches!(state.chats[0].stage, Stage::Closed));
+        assert!(state.chats[0].pending_join.is_none());
+        // A current join stays.
+        let mut chat = bare_chat();
+        chat.stage = Stage::Joining {
+            reply: None,
+            answer: AnswerRef {
+                join_box: Fixed([1; 32]),
+                number: 0,
+                read: Fixed([2; 32]),
+            },
+            expires_at: 9,
+            group: false,
+            expected: None,
+        };
+        let stored = serde_json::json!({
+            "gateways": [], "chats": [chat], "outbox": [],
+        });
+        let state: State = serde_json::from_value(stored).unwrap();
+        assert!(matches!(state.chats[0].stage, Stage::Joining { .. }));
     }
 
     #[test]

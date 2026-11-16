@@ -994,6 +994,30 @@ fn a_repeated_post_gets_its_first_number() {
 }
 
 #[test]
+fn a_repeated_post_to_a_closed_box_gets_its_first_number() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    let read = Fixed([21; 32]);
+    let first = post_with(&mut service, &join_box, &write, vec![1], &read);
+    assert!(matches!(first, Outcome::Ok(Reply::Posted { number: 1 })));
+    close(&mut service, &log, &join_box);
+    let again = post_with(&mut service, &join_box, &write, vec![1], &read);
+    assert!(matches!(again, Outcome::Ok(Reply::Posted { number: 1 })));
+    let other = post_with(
+        &mut service,
+        &join_box,
+        &write,
+        vec![1],
+        &Fixed([22; 32]),
+    );
+    assert!(matches!(other, Outcome::Error(Code::Conflict)));
+    // a new request is still refused
+    let new = post_with(&mut service, &join_box, &write, vec![2], &read);
+    assert!(matches!(new, Outcome::Error(Code::Closed)));
+}
+
+#[test]
 fn an_answer_counts_in_the_log_limit() {
     let (_dir, mut service) = service();
     service.set_log_limit(10);

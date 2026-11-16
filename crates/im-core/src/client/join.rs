@@ -132,6 +132,7 @@ impl Client {
                 )?;
                 pending.request = Some(Blob::new(request)?);
                 chat.stage = Stage::Joining {
+                    reply: None,
                     answer: AnswerRef {
                         join_box: pending.join_box.clone(),
                         number: 0,
@@ -183,9 +184,9 @@ impl Client {
             Some(Code::Unauthorized) => JoinProblem::Invalid,
             _ => return posted.map(|_| ()),
         };
-        // A refused post stores nothing. After an unknown earlier post,
-        // the number of a stored request is lost: a closed box does not
-        // give it back, so the attempt ends.
+        // A refused post stores nothing: the server gives the number of
+        // a stored request back also from a closed box, so `Closed`
+        // after an unknown post means the request is not there.
         self.end_join(id, Some(refused))
     }
 
@@ -256,6 +257,7 @@ mod tests {
     #[test]
     fn a_waiting_attempt_ends_after_its_wait_also_with_no_post() {
         let joining = Stage::Joining {
+            reply: None,
             answer: answer(),
             expires_at: 100,
             group: true,

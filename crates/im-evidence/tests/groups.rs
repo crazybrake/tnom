@@ -1635,6 +1635,28 @@ fn join_attempt_survives_a_lost_post_reply() -> Result<()> {
 }
 
 #[test]
+fn a_lost_post_reply_and_a_closed_box_still_give_the_welcome() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    fixture.fault(Fault::LosePostReply);
+    assert!(bob.join(&code).is_err());
+    fixture.fault(Fault::None);
+    let id = bob.snapshot()?.chats[0].id.clone();
+    // The creator adds bob, answers, and closes the box.
+    sync_all(&mut [&mut alice])?;
+    sync_all(&mut [&mut alice])?;
+    assert_eq!(view(&alice, &group).members.len(), 2);
+    // The retry posts the same bytes into the closed box.
+    sync_all(&mut [&mut bob])?;
+    assert_eq!(view(&bob, &id).setup, Setup::Ready);
+    Ok(())
+}
+
+#[test]
 fn join_attempt_survives_a_failed_post() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, group, code) = link_group(&fixture)?;

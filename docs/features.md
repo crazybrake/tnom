@@ -48,7 +48,12 @@ change. the state is of 2026-11-09.
   the joiner reads it with `FetchAnswer` (`await_welcome`). tests:
   `a_joiner_makes_no_log`, `a_group_joiner_makes_no_log`,
   `a_one_time_code_joiner_reads_its_welcome_after_the_close`,
-  `an_old_contact_code_says_older_version`.
+  `an_old_contact_code_says_older_version`,
+  `a_lost_post_reply_and_a_closed_box_still_give_the_welcome`; the server
+  gives the first number back also from a closed box
+  (`a_repeated_post_to_a_closed_box_gets_its_first_number`); a stored join
+  of before the answer slots is closed at load
+  (`an_old_join_loads_and_ends_closed`).
 - one dead gateway does not stop the others: in a `sync()` pass, a gateway
   whose connect or request fails with a network error or `Unavailable` gets
   no more requests (`Mailboxes::start_pass`, `end_pass`), and `flush` sends

@@ -801,6 +801,7 @@ impl Client {
             let chat = Chat::new(
                 own.clone(),
                 Stage::Joining {
+                    reply: None,
                     answer: AnswerRef {
                         join_box: code.join_box.clone(),
                         number,

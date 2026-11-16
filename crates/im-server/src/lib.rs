@@ -1054,9 +1054,6 @@ fn dispatch(
             if stored != hash(&write.0) {
                 return reject(Code::Unauthorized);
             }
-            if !open {
-                return reject(Code::Closed);
-            }
             let owner: LogId = Fixed(
                 owner
                     .try_into()
@@ -1066,6 +1063,8 @@ fn dispatch(
             // A client that lost the reply posts the same bytes again;
             // it gets the first number, and nothing is stored twice.
             // The same bytes with another answer hash are a conflict.
+            // This holds also in a closed box, so that a joiner whose
+            // request was answered and closed can find its number.
             let stored: Option<(i64, Vec<u8>)> = conn
                 .query_row(
                     "SELECT number, answer_hash FROM join_requests
@@ -1079,6 +1078,10 @@ fn dispatch(
                     return reject(Code::Conflict);
                 }
                 return Ok(Reply::Posted { number: number as u64 });
+            }
+            // A closed box takes no new row.
+            if !open {
+                return reject(Code::Closed);
             }
             let count: i64 = conn.query_row(
                 "SELECT count(*) FROM join_requests WHERE box_id=?1",

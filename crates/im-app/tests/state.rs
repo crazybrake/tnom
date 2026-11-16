@@ -48,6 +48,7 @@ fn chat(id: &str, label: &str) -> ChatView {
         requests: Vec::new(),
         invites: Vec::new(),
         can_create: true,
+        asks: Vec::new(),
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,

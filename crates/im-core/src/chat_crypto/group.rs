@@ -73,7 +73,8 @@ pub(crate) struct CommitInfo {
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Opened {
-    Text(Vec<u8>, MemberId),
+    /// The text, the root of its sender, and the leaf of the device.
+    Text(Vec<u8>, MemberId, MemberId),
     Commit(Box<CommitInfo>),
     Leaving(MemberId),
 }
@@ -613,7 +614,8 @@ pub(crate) fn open_group(
     let from = sender_root(&group, sender)?;
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
-            Ok(Opened::Text(message.into_bytes(), from))
+            let leaf = super::leaf_of(sender)?;
+            Ok(Opened::Text(message.into_bytes(), from, leaf))
         }
         ProcessedMessageContent::ProposalMessage(proposal) => {
             let Proposal::Remove(remove) = proposal.proposal() else {

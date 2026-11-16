@@ -51,6 +51,16 @@ and `Client::redeem_right` registers a profile on a gateway by a right and
 checks the key IDs that the right names. No screen or command uses them
 yet; no flag changed.
 
+ask for access in a chat (library): a member with no access asks a member
+of the chat (`Client::ask_access`); the asked member grants a right sealed
+to the one-time key of the ask, or refuses (`Client::answer_ask`). a member
+with access can offer first (`Client::offer_access`), also for another of
+its gateways in a direct chat. the asker redeems the grant at the next sync
+and gets the registration and the self group. an ask ends with a grant, a
+refuse, a cancel (`Client::cancel_ask`), after 7 days, or when the asked
+person leaves. `ChatView.asks` shows them; the screens come in task 11. No
+flag changed.
+
 what waits. a voucher survives a lost reply: when the text says that the
 server did not answer, the person tries the same code again. no screen or
 command adds a second gateway by a voucher, shows a halted gateway or lifts

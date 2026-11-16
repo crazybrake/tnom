@@ -156,7 +156,23 @@ application tables, all inside the encrypted database, represent:
   `Debug`. the last `Balance` reply is kept in memory only
   (`GatewayView.invite_balance`). a state of an older build has none of
   these fields and loads with them empty. the invite stock and `rights` do
-  not move to other devices.
+  not move to other devices. `MakingRight.ask` (default none) names the ask
+  whose grant waits in the outbox with this right; `make_right` leaves such
+  an entry alone, and only the send of that grant removes it. an entry
+  whose grant left the outbox with no send loses its `ask` and stays as a
+  kept right.
+- `asks` of a chat (default empty): the asks for access of this person, the
+  asks to this person, and the offers to this person. each has the ID, the
+  asker and the asked person (roots), the pin of the gateway (none is the
+  gateway of the chat), the time, the end (`granted`, `refused`,
+  `cancelled`, `expired`, `left`), the public key of the ask, the leaf of
+  the asking device, and `offer`. `mine` holds the private key of an ask of
+  this device (`AskSecret`); it is only on the asking device, has no
+  `Debug`, zeroizes on drop, and goes when the ask ends or its grant is
+  redeemed. `grant` holds a sealed grant that waits for its redeem. a chat
+  keeps at most 64 asks; the oldest ended ones go first. no device
+  transfer, welcome, or chat offer carries the asks. a state of an older
+  build has no `asks` and loads with none.
 - `caps` of a chat: the names that each person (root) of the chat gave in
   its caps record, for example `devices-v1` and `access-v1`. a person with
   no record has no entry. it is stored as a list of pairs. a state with the
@@ -232,7 +248,12 @@ application tables, all inside the encrypted database, represent:
   erases the text; drafts are encrypted here.
 - outbox: the chat ID, the sealed record, its purpose, another log for a
   welcome to a joiner, the record token hash of a text, and whether an
-  append went out. a server removal is an outbox item too.
+  append went out. a server removal is an outbox item too. the purpose
+  `access_ask` (with the ID of the ask, none for an offer) holds an ask, an
+  offer, a refuse, or a cancel. the purpose `access_grant` holds the ask,
+  the gateway of the right, the asker, and the sealed grant; its record
+  stays empty until the gateway holds the right, then it is sealed once and
+  kept. an old outbox has neither and loads unchanged.
 - input history of the terminal client stays in memory only.
 
 use a unique authenticated message ID within each group for visible
@@ -339,6 +360,13 @@ delivery credentials, and acceptance ciphertext share the same boundary.
 durable rejected-input records must not consume invitations or modify
 trusted MLS state. ACK of rejected transport data follows that record, not
 an application success receipt.
+
+a grant of access saves the right (with the ID of the ask) and the grant in
+the outbox in one transaction, before `make_right` leaves. the next sync
+sends `make_right` again for a right with no answer, seals the grant record
+once, and removes the right in the transaction that takes the sent grant
+out of the outbox. a restart at any step sends one right and one grant
+record.
 
 a group join attempt saves each step before the next network call:
 

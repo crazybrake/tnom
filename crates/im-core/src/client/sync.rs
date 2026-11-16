@@ -82,6 +82,33 @@ impl Client {
                 };
                 next.payload = payload;
             }
+            // A grant goes out only after the server holds its right,
+            // and its record is sealed once.
+            if let Purpose::AccessGrant { ask, gateway, .. } =
+                &next.purpose
+            {
+                match self.settle_grant(*gateway, ask) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.drop_item(position)?;
+                        continue;
+                    }
+                    Err(error) => {
+                        blocked.push(next.chat.clone());
+                        first.get_or_insert(error);
+                        continue;
+                    }
+                }
+                if next.payload.data().is_empty() {
+                    let sealed = self.vault.transaction(|conn| {
+                        super::asks::seal_grant_item(conn, position)
+                    })?;
+                    if !sealed {
+                        blocked.push(next.chat.clone());
+                    }
+                    continue;
+                }
+            }
             let gateway = state.chats[index].gateway;
             // A welcome for an answer slot goes with `Answer`.
             if let Some(Target::Answer { join_box, number }) = &next.to {
@@ -212,6 +239,17 @@ impl Client {
                     chat.problem = None;
                 }
                 chat.note_own_record(seq);
+                // The grant is in the log: its right is given out.
+                if let Purpose::AccessGrant { ask, gateway, .. } =
+                    &sent.purpose
+                {
+                    if let Ok(entry) = state.gateway_mut(*gateway) {
+                        entry
+                            .rights
+                            .retain(|made| made.ask.as_ref() != Some(ask));
+                    }
+                }
+                let chat = &mut state.chats[index];
                 if let Purpose::Text { message } = sent.purpose {
                     if let Some(entry) =
                         chat.messages.iter_mut().find(|m| m.id == message)
@@ -499,6 +537,10 @@ impl Client {
             if let Err(error) = self.depart(&id) {
                 first.get_or_insert(error);
             }
+        }
+        // Asks end by time or a leave; a grant to this device redeems.
+        if let Err(error) = self.sync_asks() {
+            first.get_or_insert(error);
         }
         // A peer told a newer list: the gateway shows its own now.
         if let Err(error) = self.refresh_told() {
@@ -1000,8 +1042,8 @@ fn receive(
         &creator.0,
         payload.data(),
     );
-    let (plaintext, sender) = match opened {
-        Ok((Some((plaintext, from)), _)) => (plaintext, from),
+    let (plaintext, sender, leaf) = match opened {
+        Ok((Some((plaintext, from, leaf)), _)) => (plaintext, from, leaf),
         // MLS drops an own pending commit when another commit merges.
         Ok((None, devices)) => {
             chat.pending_commit = None;
@@ -1123,6 +1165,24 @@ fn receive(
                 state.gateways.iter_mut().find(|g| g.id == gateway)
             {
                 super::keycheck::tell(entry, &chat_id, list);
+            }
+        }
+        Ok(
+            app @ (App::AccessAsk { .. }
+            | App::AccessOffer { .. }
+            | App::AccessGrant { .. }
+            | App::AccessRefuse { .. }
+            | App::AccessCancel { .. }),
+        ) => {
+            let ended = super::asks::receive(
+                chat,
+                &sender,
+                &leaf,
+                app,
+                record.stored_at,
+            )?;
+            if let Some(ended) = ended {
+                super::asks::drop_unsent(state, index, &ended);
             }
         }
         Ok(

@@ -796,6 +796,7 @@ mod tests {
             requests: Vec::new(),
             invites: Vec::new(),
             can_create: true,
+            asks: Vec::new(),
             rights: im_core::group::Rights(0),
             admin_rights: im_core::group::Rights(0),
             history_differs: false,

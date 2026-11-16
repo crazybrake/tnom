@@ -6,8 +6,8 @@ use anyhow::Result;
 use common::devices::{once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
 use im_core::client::{
-    Client, GatewayProblem, InviteOptions, JoinProblem, Problem,
-    RedeemProblem, Setup,
+    AskEnd, AskView, Client, GatewayProblem, InviteOptions, JoinProblem,
+    Problem, RedeemProblem, Setup,
 };
 use im_core::client::{GRANT_LIFE, PERSONAL_LIFE};
 use im_core::group::InviteKind;
@@ -1766,5 +1766,356 @@ fn make_right_never_shares_a_connection_with_the_secret() -> Result<()> {
             .collect();
         assert_eq!(names, ["make_right"], "connection {id}");
     }
+    Ok(())
+}
+
+// ---- asks for access inside a chat ----
+
+/// Alice (with a registration) owns a group; each name in `guests`
+/// joins it from a one-time code alone, with no access.
+fn group_with_guests(
+    fixture: &Fixture,
+    guests: &[&str],
+) -> Result<(Client, String, Vec<(Client, String)>)> {
+    let mut alice = fixture.voucher_client("a")?;
+    let group = alice.create_group("Team")?;
+    let mut joined = Vec::new();
+    for name in guests {
+        let code = alice.create_invite(group.clone(), once())?;
+        let (guest, chat) = from_code(fixture, name, &code)?;
+        joined.push((guest, chat));
+        let mut all: Vec<&mut Client> = vec![&mut alice];
+        all.extend(joined.iter_mut().map(|(client, _)| client));
+        settle(&mut all)?;
+    }
+    Ok((alice, group, joined))
+}
+
+fn asks(client: &Client, chat: &str) -> Vec<AskView> {
+    client
+        .snapshot()
+        .unwrap()
+        .chats
+        .into_iter()
+        .find(|view| view.id == chat)
+        .unwrap()
+        .asks
+}
+
+#[test]
+fn a_member_with_no_access_asks_and_gets_access() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    assert!(!bob.snapshot()?.gateways[0].registered);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    let mine = asks(&bob, &chat);
+    assert_eq!(mine.len(), 1);
+    assert!(mine[0].mine && mine[0].end.is_none());
+    settle(&mut [&mut alice, &mut bob])?;
+    let asked = asks(&alice, &group);
+    assert_eq!(asked.len(), 1);
+    assert!(!asked[0].mine && !asked[0].offer);
+    assert_eq!(asked[0].id, mine[0].id);
+    alice.answer_ask(&group, &asked[0].id, true)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let view = bob.snapshot()?;
+    assert!(view.gateways[0].registered);
+    assert!(view.has_self);
+    assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Granted));
+    assert_eq!(asks(&alice, &group)[0].end, Some(AskEnd::Granted));
+    assert_eq!(seen(&fixture, "make_right").len(), 1);
+    // bob can now make logs on the gateway of the group
+    assert!(!bob.create_contact()?.is_empty());
+    // the one-time key of the ask is gone on the asker
+    drop(bob);
+    let state = fixture.read_state("b")?;
+    let ask = &state["chats"][0]["asks"][0];
+    assert!(ask["mine"].is_null());
+    assert!(ask["grant"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a_grant_opens_only_on_the_asking_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b", "c"])?;
+    let (mut carol, carol_chat) = guests.remove(1);
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    carol.ask_access(&carol_chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob, &mut carol])?;
+    let asked = asks(&alice, &group);
+    assert_eq!(asked.len(), 2);
+    let bob_root = bob.root_of_chat(&chat)?;
+    let of_bob = asked.iter().find(|ask| ask.from == bob_root).unwrap();
+    alice.answer_ask(&group, &of_bob.id, true)?;
+    settle(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert!(bob.snapshot()?.gateways[0].registered);
+    // carol read the grant to bob: she has no key for it and her own
+    // ask stays open
+    let view = carol.snapshot()?;
+    assert!(!view.gateways[0].registered);
+    assert!(!view.has_self);
+    let own = asks(&carol, &carol_chat);
+    assert_eq!(own.len(), 1);
+    assert!(own[0].mine && own[0].end.is_none());
+    // one right, one redeem: the voucher of alice and the grant of bob
+    assert_eq!(seen(&fixture, "make_right").len(), 1);
+    assert_eq!(seen(&fixture, "redeem").len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_refused_ask_ends_with_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    // a member whose app named no `access-v1` cannot be asked
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["chats"][0]["caps"] = serde_json::json!([]);
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    let error = bob.ask_access(&chat, &to, None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "This member's app cannot give access yet"
+    );
+    assert!(asks(&bob, &chat).is_empty());
+    // the next caps record of alice names it again
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["chats"][0]["caps"] = serde_json::json!([[
+            serde_json::to_value(&to).unwrap(),
+            ["access-v1", "devices-v1"]
+        ]]);
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    alice.answer_ask(&group, &id, false)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Refused));
+    assert_eq!(asks(&alice, &group)[0].end, Some(AskEnd::Refused));
+    assert!(!bob.snapshot()?.gateways[0].registered);
+    assert!(seen(&fixture, "make_right").is_empty());
+    // an ended ask takes no answer
+    assert!(alice.answer_ask(&group, &id, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn an_ask_ends_after_seven_days() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    advance_server_clock(GRANT_LIFE + 60);
+    Client::advance_clock(GRANT_LIFE + 60);
+    let _ = alice.sync();
+    let _ = bob.sync();
+    assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Expired));
+    assert_eq!(asks(&alice, &group)[0].end, Some(AskEnd::Expired));
+    assert!(alice.answer_ask(&group, &id, true).is_err());
+    assert!(seen(&fixture, "make_right").is_empty());
+    // the asker can ask again
+    bob.ask_access(&chat, &to, None)?;
+    assert_eq!(asks(&bob, &chat).len(), 2);
+    Ok(())
+}
+
+#[test]
+fn an_ask_ends_when_the_asked_person_leaves() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    // carol has access and joins too
+    let mut carol = fixture.voucher_client("c")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let carol_chat = carol.join(&code)?;
+    settle(&mut [&mut alice, &mut bob, &mut carol])?;
+    let to = carol.root_of_chat(&carol_chat)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(asks(&carol, &carol_chat).len(), 1);
+    carol.leave(carol_chat)?;
+    settle(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Left));
+    // the asker cancels nothing that ended, and can ask another member
+    let id = asks(&bob, &chat)[0].id.clone();
+    assert!(bob.cancel_ask(&chat, &id).is_err());
+    let owner = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &owner, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(asks(&alice, &group).len(), 1);
+    // a cancel ends the ask on both sides
+    let id = asks(&alice, &group)[0].id.clone();
+    bob.cancel_ask(&chat, &id)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(asks(&alice, &group)[0].end, Some(AskEnd::Cancelled));
+    let own = asks(&bob, &chat);
+    assert_eq!(
+        own.iter().find(|a| a.id == id).unwrap().end,
+        Some(AskEnd::Cancelled)
+    );
+    assert!(alice.answer_ask(&group, &id, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn one_ask_gets_one_grant_from_two_devices() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b", "d"])?;
+    let (mut dave, dave_chat) = guests.remove(1);
+    let (mut bob, chat) = guests.remove(0);
+    alice.set_link_pause(std::time::Duration::ZERO);
+    let code = alice.link_device(common::PASSWORD)?;
+    let vault =
+        Vault::create(&fixture.root.path().join("a2"), common::PASSWORD)?;
+    let (mut phone, _) = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    let phone_group = only_chat(&phone)?;
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    let id = asks(&phone, &phone_group)[0].id.clone();
+    assert_eq!(asks(&alice, &group)[0].id, id);
+    // the first device answers; the other sees the grant and stops
+    alice.answer_ask(&group, &id, true)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    assert_eq!(asks(&phone, &phone_group)[0].end, Some(AskEnd::Granted));
+    assert!(phone.answer_ask(&phone_group, &id, true).is_err());
+    assert_eq!(seen(&fixture, "make_right").len(), 1);
+    assert!(bob.snapshot()?.gateways[0].registered);
+    // both devices answer before they read each other: the first grant
+    // in the log counts, and the asker redeems once
+    dave.ask_access(&dave_chat, &to, None)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    let dave_root = dave.root_of_chat(&dave_chat)?;
+    let id = asks(&alice, &group)
+        .into_iter()
+        .find(|ask| ask.from == dave_root)
+        .unwrap()
+        .id;
+    let redeems = seen(&fixture, "redeem").len();
+    alice.answer_ask(&group, &id, true)?;
+    phone.answer_ask(&phone_group, &id, true)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut dave])?;
+    assert!(dave.snapshot()?.gateways[0].registered);
+    assert_eq!(seen(&fixture, "redeem").len(), redeems + 1);
+    let own = asks(&dave, &dave_chat);
+    assert_eq!(own[0].end, Some(AskEnd::Granted));
+    Ok(())
+}
+
+#[test]
+fn a_grant_survives_a_restart_before_its_send() -> Result<()> {
+    for fault in [Fault::LoseMakeRightReply, Fault::Unavailable] {
+        let fixture = Fixture::new()?;
+        let (mut alice, group, mut guests) =
+            group_with_guests(&fixture, &["b"])?;
+        let (mut bob, chat) = guests.remove(0);
+        let to = alice.root_of_chat(&group)?;
+        bob.ask_access(&chat, &to, None)?;
+        settle(&mut [&mut alice, &mut bob])?;
+        let id = asks(&alice, &group)[0].id.clone();
+        let lost = matches!(fault, Fault::LoseMakeRightReply);
+        fixture.fault(fault);
+        let answered = alice.answer_ask(&group, &id, true);
+        if lost {
+            // the reply of `MakeRight` is lost
+            assert!(answered.is_err());
+        } else {
+            // the right is made, and the append of the grant fails
+            answered?;
+            assert!(alice.sync().is_err());
+        }
+        fixture.fault(Fault::None);
+        drop(alice);
+        // the grant waits in the outbox, next to its right
+        let state = fixture.read_state("a")?;
+        let outbox = state["outbox"].as_array().unwrap();
+        let grants: Vec<_> = outbox
+            .iter()
+            .filter(|item| item["purpose"]["kind"] == "access_grant")
+            .collect();
+        assert_eq!(grants.len(), 1);
+        let rights = state["gateways"][0]["rights"].as_array().unwrap();
+        assert_eq!(rights.len(), 1);
+        assert_eq!(rights[0]["stored"], !lost);
+        let mut alice = fixture.reopen("a")?;
+        settle(&mut [&mut alice, &mut bob])?;
+        assert!(bob.snapshot()?.gateways[0].registered);
+        let made = seen(&fixture, "make_right");
+        if lost {
+            assert_eq!(made.len(), 2);
+            assert_eq!(made[0]["right_hash"], made[1]["right_hash"]);
+        } else {
+            assert_eq!(made.len(), 1);
+        }
+        drop(alice);
+        let state = fixture.read_state("a")?;
+        assert!(state["outbox"].as_array().unwrap().is_empty());
+        assert!(state["gateways"][0]["rights"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_offer_in_a_direct_chat_names_another_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let other = fixture.second()?;
+    assert_eq!(alice.redeem(&voucher_of(&other))?, 1);
+    let (mut bob, chat) =
+        common::devices::contact(&fixture, &mut alice, "b")?;
+    let alice_chat = first_chat(&alice);
+    let to = bob.root_of_chat(&chat)?;
+    alice.offer_access(
+        &alice_chat,
+        &to,
+        Some(other.connection.pin.clone()),
+    )?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let offers = asks(&bob, &chat);
+    assert_eq!(offers.len(), 1);
+    assert!(offers[0].offer);
+    assert_eq!(offers[0].pin, Some(other.connection.pin.clone()));
+    // a yes asks with a fresh key, for the gateway of the offer
+    bob.answer_ask(&chat, &offers[0].id, true)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let asked = asks(&alice, &alice_chat);
+    let ask = asked.iter().find(|ask| !ask.offer).unwrap();
+    assert_eq!(ask.pin, Some(other.connection.pin.clone()));
+    alice.answer_ask(&alice_chat, &ask.id, true)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let view = bob.snapshot()?;
+    assert_eq!(view.gateways.len(), 2);
+    assert_eq!(view.gateways[1].endpoint, other.connection.endpoint);
+    assert!(view.gateways[1].registered);
     Ok(())
 }

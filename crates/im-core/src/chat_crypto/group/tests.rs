@@ -157,7 +157,7 @@ fn a_group_of_three_exchanges_text() -> Result<()> {
     let hello = text(&mut t.a, &gid, b"hello")?;
     for member in [&mut t.b, &mut t.c] {
         match open(member, &gid, &hello)? {
-            Opened::Text(body, from) => {
+            Opened::Text(body, from, _) => {
                 assert_eq!(body, b"hello");
                 assert!(from == t.a.id);
             }
@@ -166,7 +166,8 @@ fn a_group_of_three_exchanges_text() -> Result<()> {
     }
     let reply = text(&mut t.b, &gid, b"hi")?;
     for member in [&mut t.a, &mut t.c] {
-        let Opened::Text(body, from) = open(member, &gid, &reply)? else {
+        let Opened::Text(body, from, _) = open(member, &gid, &reply)?
+        else {
             panic!("expected text");
         };
         assert_eq!(body, b"hi");
@@ -669,7 +670,7 @@ fn a_text_from_a_device_opens_as_its_root() -> Result<()> {
     let (mut a2, added) = device_of(&mut t.a, &gid)?;
     merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
     let hello = text(&mut a2, &gid, b"from a2")?;
-    let Opened::Text(body, from) = open(&mut t.b, &gid, &hello)? else {
+    let Opened::Text(body, from, _) = open(&mut t.b, &gid, &hello)? else {
         panic!("expected text");
     };
     assert_eq!(body, b"from a2");
@@ -684,7 +685,7 @@ fn a_device_reads_texts_of_others() -> Result<()> {
     let (mut a2, added) = device_of(&mut t.a, &gid)?;
     merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
     let hello = text(&mut t.b, &gid, b"from bob")?;
-    let Opened::Text(body, from) = open(&mut a2, &gid, &hello)? else {
+    let Opened::Text(body, from, _) = open(&mut a2, &gid, &hello)? else {
         panic!("expected text");
     };
     assert_eq!(body, b"from bob");
@@ -871,7 +872,7 @@ fn a_device_stays_when_its_root_leaf_goes() -> Result<()> {
     let gid = t.gid.clone();
     let mut a2 = root_leaf_gone(&mut t)?;
     let hello = text(&mut a2, &gid, b"still alice")?;
-    let Opened::Text(_, from) = open(&mut t.b, &gid, &hello)? else {
+    let Opened::Text(_, from, _) = open(&mut t.b, &gid, &hello)? else {
         panic!("expected text");
     };
     assert!(from == t.a.id);

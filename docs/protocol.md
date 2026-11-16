@@ -1065,6 +1065,78 @@ devices do not join that group until it becomes a writer. for a reader,
 `0xF0A4` in its MLS leaf capabilities is the only signal, so a reader with
 an old leaf blocks devices in that group.
 
+### access asks
+
+a member with no access on a gateway asks one person of the chat for a
+right there, with five `App` records. each is version 1; a client skips
+another version, and an old client skips the kinds, as it skips `caps`. a
+person is a root: `from` is the root of the sending leaf, and `to` names a
+root. a client asks or offers only to a person who named `access-v1` in its
+caps record; else the call fails at once with "This member's app cannot
+give access yet".
+
+- ask:
+  `{"kind":"access_ask","version":1,"id":<32 bytes>,"to":<root>,"pin":<32 bytes or null>,"reply_key":<32 bytes>}`.
+  `id` is random. `reply_key` is a fresh X25519 public key; its private key
+  (`AskSecret`) stays on the asking device. `pin` names the gateway of the
+  right; `null` is the gateway of the chat.
+- offer:
+  `{"kind":"access_offer","version":1,"to":<root>,"pin":<32 bytes or null>}`.
+  a member with a registration on that gateway offers a right. the client
+  of `to` shows it as an ask to make; a yes sends an `access_ask` with a
+  fresh key, so each grant answers an ask. a no sends nothing.
+- grant:
+  `{"kind":"access_grant","version":1,"ask":<id>,"to":<root of the asker>,"sealed":<bytes>}`.
+  `sealed` is HPKE (DHKEM X25519, HKDF-SHA256, ChaCha20-Poly1305, the
+  config of the link reply) to `reply_key`, info `im-access-grant-v1`, aad
+  the leaf key of the device that sent the ask. the plain text is
+  `AccessRight::encode_bytes` of a right with a life of 7 days
+  (`GRANT_LIFE`). at most 2048 bytes.
+- refuse:
+  `{"kind":"access_refuse","version":1,"ask":<id>,"to":<root of the asker>}`.
+- cancel: `{"kind":"access_cancel","version":1,"ask":<id>}`, from the
+  asker.
+
+rules of a receiver:
+
+1. a record of a sender that is not a person of the chat is skipped. a
+   client keeps an ask only when it asked (its own root) or when it is
+   asked; the asks of other persons are skipped. an ask with a known `id`,
+   to the sender itself, or to a person who is not in the chat is skipped.
+2. an offer counts only to this person, and only one open offer of each
+   person is kept.
+3. a grant or a refuse counts only from the asked person (`to` of the ask)
+   and to the asker (`from` of the ask). a cancel counts only from the
+   asker. the first of them in the log ends the ask; a later one changes
+   nothing.
+4. a grant is opened only on the device that holds the key of the ask. the
+   device checks that the right names the gateway that the ask named, then
+   redeems it, and the key goes. another device, also another device of the
+   asker, ends the ask and keeps nothing of the grant.
+5. an ask ends with a grant, a refuse, a cancel, 7 days (`ASK_LIFE`) after
+   it was made (the time of the record on a receiver), or when the asker or
+   the asked person is no longer a person of the chat. a person holds one
+   open ask in a chat; after its end it can ask again, also another member.
+
+two devices of one person: each device of the asked person keeps the ask,
+because the ask names the root. a device knows that another own device
+answered when a grant or a refuse comes from its own root. the first answer
+in the log wins. a device that sees such an answer ends the ask; an own
+answer that it did not send yet (no append try) goes out of the outbox, and
+the right of a dropped grant goes back to the kept rights. two answers that
+both went out reach the log; the asker takes the first, and the right of
+the second is lost.
+
+the grant and a restart: the client saves the right (with the ID of the
+ask) and the grant in the outbox in one transaction, before it sends
+`make_right`. the grant goes out only after the gateway holds the right;
+after a restart the next sync sends `make_right` again with the same hash
+(a `conflict` is the own right). the record of the grant is sealed once and
+kept, so each try sends the same bytes. the right leaves the profile in the
+transaction that takes the sent grant out of the outbox. a grant reuses a
+kept right of the grant life only when at least half of its life is left;
+else it makes a new right.
+
 ## links and references
 
 - [project](../PROJECT.md)

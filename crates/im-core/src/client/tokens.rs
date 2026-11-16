@@ -924,8 +924,11 @@ impl Client {
         let at = now()?;
         // A right that ended is of no use to anyone: the server may
         // have deleted it.
+        // A right of a grant in the outbox is not ours to drop.
         self.update(gateway, |entry| {
-            entry.rights.retain(|made| made.expires_at > at)
+            entry
+                .rights
+                .retain(|made| made.ask.is_some() || made.expires_at > at)
         })?;
         let rights = self.state()?.gateway(gateway)?.rights.clone();
         // The right of the same life that an earlier call left: it is
@@ -933,7 +936,7 @@ impl Client {
         // until its own call, and is settled too, so that the budget of
         // an unknown reply is not spent twice.
         let mut own = None;
-        for made in rights {
+        for made in rights.into_iter().filter(|made| made.ask.is_none()) {
             let mut made = made;
             if !made.stored {
                 self.send_right(gateway, &made, true)?;
@@ -959,6 +962,7 @@ impl Client {
                     expires_at: at + life,
                     life,
                     stored: false,
+                    ask: None,
                 };
                 let saved = made.clone();
                 self.update(gateway, |entry| entry.rights.push(saved))?;
@@ -973,20 +977,111 @@ impl Client {
         // The balance changed.
         self.balances.remove(&gateway);
         let state = self.state()?;
+        right_of(state.gateway(gateway)?, &made)
+    }
+
+    /// Saves a right for the grant of the ask `ask`, and with it, in
+    /// the same transaction, what `hold` puts in the state: the grant
+    /// in the outbox. So a restart finds both, and the grant goes out
+    /// only after the server holds the right (`settle_grant`). A kept
+    /// right of the grant life with at least half of its life left is
+    /// used again; else a new one is made.
+    pub(super) fn begin_grant(
+        &mut self,
+        gateway: GatewayId,
+        ask: &Token,
+        hold: impl FnOnce(
+            &rusqlite::Connection,
+            &mut State,
+            &AccessRight,
+        ) -> Result<()>,
+    ) -> Result<()> {
+        let state = self.state()?;
+        self.need_feature(&state, gateway, features::MAKE_RIGHT)?;
         let entry = state.gateway(gateway)?;
-        let chat = current(&entry.keys).ok_or_else(invalid)?;
-        let invite = current_of(&entry.keys, TokenKind::Invite)
-            .ok_or_else(invalid)?;
-        Ok(AccessRight {
-            endpoint: entry.connection.endpoint.clone(),
-            pin: entry.connection.pin.clone(),
-            right: made.secret,
-            expires_at: made.expires_at,
-            chat_key: chat.id,
-            invite_key: invite.id,
-            chat_start: chat.starts_at,
-            invite_start: invite.starts_at,
+        if entry.halted.is_some() {
+            return Err(halted());
+        }
+        ensure!(
+            entry.registration.is_some(),
+            ClientProblem(Problem::NoAccess)
+        );
+        if !self.keyed.contains(&gateway) {
+            self.refresh_keys(gateway)?;
+        }
+        let at = now()?;
+        let state = self.state()?;
+        let entry = state.gateway(gateway)?;
+        let kept = entry.rights.iter().find(|made| {
+            made.ask.is_none()
+                && made.stored
+                && made.life == GRANT_LIFE
+                && made.expires_at >= at + GRANT_LIFE / 2
+        });
+        let made = match kept {
+            Some(kept) => {
+                MakingRight { ask: Some(ask.clone()), ..kept.clone() }
+            }
+            None => MakingRight {
+                secret: token()?,
+                expires_at: at + GRANT_LIFE,
+                life: GRANT_LIFE,
+                stored: false,
+                ask: Some(ask.clone()),
+            },
+        };
+        let right = right_of(entry, &made)?;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let entry = state.gateway_mut(gateway)?;
+            entry.rights.retain(|kept| kept.secret != made.secret);
+            entry.rights.push(made);
+            hold(conn, &mut state, &right)?;
+            state.save(conn)
         })
+    }
+
+    /// Makes sure that the server holds the right of the grant of
+    /// `ask`. False when the right is gone or ended: the grant then has
+    /// nothing to give. A lost reply is sent again with the same hash.
+    pub(super) fn settle_grant(
+        &mut self,
+        gateway: GatewayId,
+        ask: &Token,
+    ) -> Result<bool> {
+        let state = self.state()?;
+        let Some(made) = state
+            .gateway(gateway)?
+            .rights
+            .iter()
+            .find(|made| made.ask.as_ref() == Some(ask))
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        if made.expires_at <= now()? {
+            self.update(gateway, |entry| {
+                entry.rights.retain(|kept| kept.secret != made.secret)
+            })?;
+            return Ok(false);
+        }
+        if made.stored {
+            return Ok(true);
+        }
+        if state.gateway(gateway)?.halted.is_some() {
+            return Err(halted());
+        }
+        // A first try may have reached the server before a restart.
+        self.send_right(gateway, &made, true)?;
+        self.balances.remove(&gateway);
+        self.update(gateway, |entry| {
+            for kept in &mut entry.rights {
+                if kept.secret == made.secret {
+                    kept.stored = true;
+                }
+            }
+        })?;
+        Ok(true)
     }
 
     /// Sends `MakeRight` for a saved right until the server holds it.
@@ -1140,6 +1235,24 @@ impl Client {
         };
         self.redeem_on(connection, right.right.clone(), Some(named))
     }
+}
+
+/// The right that a caller gives out for a saved right: the gateway,
+/// the secret, and the current keys that a receiver checks.
+fn right_of(entry: &Gateway, made: &MakingRight) -> Result<AccessRight> {
+    let chat = current(&entry.keys).ok_or_else(invalid)?;
+    let invite =
+        current_of(&entry.keys, TokenKind::Invite).ok_or_else(invalid)?;
+    Ok(AccessRight {
+        endpoint: entry.connection.endpoint.clone(),
+        pin: entry.connection.pin.clone(),
+        right: made.secret.clone(),
+        expires_at: made.expires_at,
+        chat_key: chat.id,
+        invite_key: invite.id,
+        chat_start: chat.starts_at,
+        invite_start: invite.starts_at,
+    })
 }
 
 /// Checks the proof of a batch and gives the tokens of `key`.

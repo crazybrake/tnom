@@ -827,7 +827,7 @@ pub(super) fn receive_group(
         return Ok(());
     };
     match chat_crypto::open_group(conn, &gid, payload.data()) {
-        Ok(Opened::Text(plaintext, from)) => match decode(&plaintext) {
+        Ok(Opened::Text(body, from, leaf)) => match decode(&body) {
             Ok(App::Text {
                 version,
                 message_id,
@@ -909,6 +909,25 @@ pub(super) fn receive_group(
                     .is_some_and(|group| group.roles.contains_key(&from));
                 if member {
                     chat.note_caps(&from, caps_support(version, &caps));
+                }
+                Ok(())
+            }
+            Ok(
+                app @ (App::AccessAsk { .. }
+                | App::AccessOffer { .. }
+                | App::AccessGrant { .. }
+                | App::AccessRefuse { .. }
+                | App::AccessCancel { .. }),
+            ) => {
+                let ended = super::asks::receive(
+                    chat,
+                    &from,
+                    &leaf,
+                    app,
+                    record.stored_at,
+                )?;
+                if let Some(ended) = ended {
+                    super::asks::drop_unsent(state, index, &ended);
                 }
                 Ok(())
             }

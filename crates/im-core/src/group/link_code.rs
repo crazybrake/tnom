@@ -36,6 +36,9 @@ const SAS_LABEL: &[u8] = b"im-link-sas-v1\0";
 const REPLY_LABEL: &[u8] = b"im-link-reply-v1\0";
 const CLOCK_SKEW: u64 = 300;
 const REPLY_INFO: &[u8] = b"im-link-reply-v2";
+const GRANT_INFO: &[u8] = b"im-access-grant-v1";
+/// The most bytes of a sealed grant: the HPKE form of one right.
+pub const MAX_GRANT: usize = 2048;
 const REPLY_HPKE: HpkeConfig = HpkeConfig(
     HpkeKemType::DhKem25519,
     HpkeKdfType::HkdfSha256,
@@ -363,6 +366,38 @@ pub fn open_link_reply(
         gateways,
         welcome: plaintext[100 + length..].to_vec(),
     })
+}
+
+/// Seals the plain text of an access grant with HPKE to the one-time
+/// key of an ask, bound to the leaf of the asking device.
+pub fn seal_grant(
+    plaintext: &[u8],
+    to: &Token,
+    asker: &MemberId,
+) -> Result<Vec<u8>> {
+    let sealed = RustCrypto::default()
+        .hpke_seal(REPLY_HPKE, &to.0, GRANT_INFO, &asker.0 .0, plaintext)
+        .map_err(|_| anyhow!("grant encryption failed"))?
+        .tls_serialize_detached()?;
+    ensure!(sealed.len() <= MAX_GRANT, "grant too large");
+    Ok(sealed)
+}
+
+/// Opens a grant with the private key of the ask on the asking device
+/// `asker`. Another key or another leaf gives an error.
+pub fn open_grant(
+    bytes: &[u8],
+    key: &[u8; 32],
+    asker: &MemberId,
+) -> Result<Zeroizing<Vec<u8>>> {
+    ensure!(bytes.len() <= MAX_GRANT, "invalid grant");
+    let sealed = HpkeCiphertext::tls_deserialize_exact(bytes)
+        .map_err(|_| anyhow!("invalid grant"))?;
+    Ok(Zeroizing::new(
+        RustCrypto::default()
+            .hpke_open(REPLY_HPKE, &sealed, key, GRANT_INFO, &asker.0 .0)
+            .map_err(|_| anyhow!("invalid grant"))?,
+    ))
 }
 
 /// 6 digits as "123 456". Both devices show it for a visual compare.

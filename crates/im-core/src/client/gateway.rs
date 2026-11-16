@@ -9,10 +9,13 @@ use serde::{Deserialize, Serialize};
 
 pub type GatewayId = u32;
 
-/// The profile has no way to pay for a new log on a gateway.
+/// The profile has no way to pay for a new log on a gateway, or it
+/// cannot ask a member for access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessProblem {
     NoAccess,
+    /// The asked member named no `access-v1` in the chat.
+    OldPeer,
 }
 
 pub const NO_ACCESS_TEXT: &str =
@@ -20,7 +23,10 @@ pub const NO_ACCESS_TEXT: &str =
 
 impl AccessProblem {
     pub fn description(self) -> &'static str {
-        NO_ACCESS_TEXT
+        match self {
+            Self::NoAccess => NO_ACCESS_TEXT,
+            Self::OldPeer => "This member's app cannot give access yet",
+        }
     }
 }
 
@@ -103,6 +109,10 @@ pub(super) struct MakingRight {
     /// The server answered: it holds the hash.
     #[serde(default)]
     pub stored: bool,
+    /// The ask whose grant in the outbox holds this right. Only the
+    /// send of that grant drops it; `make_right` does not touch it.
+    #[serde(default)]
+    pub ask: Option<Token>,
 }
 
 /// A token key of a server.
@@ -451,6 +461,7 @@ mod tests {
             expires_at: 9,
             life: 5,
             stored: true,
+            ask: None,
         });
         let text = serde_json::to_string(&state).unwrap();
         let back: State = serde_json::from_str(&text).unwrap();

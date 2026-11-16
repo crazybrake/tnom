@@ -692,6 +692,12 @@ each new code gets a row in the same change.
 - `finish_add` appends the commit to the chat log again on each retry; a
   persistent `Quota` on the `Answer` adds one duplicate commit record per
   sync (receivers skip them).
+- access asks: two devices of the asked person that both answer before they
+  read each other send two grants; the asker takes the first, and the right
+  of the second is lost with its budget. a final redeem failure of a grant
+  (for example `Used`) clears the grant with no line for the asker; the
+  screens of task 11 can show it. the asked device sends the grant record
+  at the next sync, not in `answer_ask`.
 
 ## links and references
 

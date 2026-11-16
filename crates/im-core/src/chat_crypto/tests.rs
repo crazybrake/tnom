@@ -1258,7 +1258,7 @@ fn a_root_leaf_rekeys_to_a_bound_key_in_a_group() -> Result<()> {
     let hello = text(&mut t.a, &gid, b"after the rekey")?;
     let opened =
         t.b.vault.transaction(|conn| open_group(conn, &gid, &hello))?;
-    let Opened::Text(body, from) = opened else {
+    let Opened::Text(body, from, _) = opened else {
         panic!("expected text");
     };
     assert_eq!(body, b"after the rekey");

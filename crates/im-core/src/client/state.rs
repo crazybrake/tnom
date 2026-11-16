@@ -626,6 +626,10 @@ pub(super) struct Chat {
     /// on the primary only.
     #[serde(default)]
     pub maker: Option<MemberId>,
+    /// The asks for access of this person and to this person, and the
+    /// offers to this person.
+    #[serde(default)]
+    pub asks: Vec<super::asks::Ask>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -654,6 +658,21 @@ pub(super) enum Purpose {
     Caps,
     /// A key list record.
     Keys,
+    /// An ask, an offer, a refuse, or a cancel of an ask. `ask` names
+    /// the ask; an offer names none.
+    AccessAsk {
+        #[serde(default)]
+        ask: Option<Token>,
+    },
+    /// A grant to an ask. The payload stays empty until the right is
+    /// on the server; then it is sealed once and kept, so that a retry
+    /// sends the same bytes.
+    AccessGrant {
+        ask: Token,
+        gateway: GatewayId,
+        to: MemberId,
+        sealed: Blob,
+    },
     /// Removes one record on the server; it appends nothing.
     Erase {
         seq: u64,
@@ -728,6 +747,43 @@ pub(super) enum App {
     Keys {
         version: u16,
         list: SignedKeyList,
+    },
+    /// A member with no access asks the person `to` (a root) for a
+    /// right on the gateway `pin`, or on the gateway of the chat. The
+    /// grant comes sealed to `reply_key`.
+    AccessAsk {
+        version: u16,
+        id: Token,
+        to: MemberId,
+        #[serde(default)]
+        pin: Option<Token>,
+        reply_key: Token,
+    },
+    /// A member with access offers it to the person `to`.
+    AccessOffer {
+        version: u16,
+        to: MemberId,
+        #[serde(default)]
+        pin: Option<Token>,
+    },
+    /// The answer to the ask `ask` of the person `to`: an access
+    /// right, sealed to the key of the ask.
+    AccessGrant {
+        version: u16,
+        ask: Token,
+        to: MemberId,
+        sealed: Blob,
+    },
+    /// The asked person says no.
+    AccessRefuse {
+        version: u16,
+        ask: Token,
+        to: MemberId,
+    },
+    /// The asker ends its open ask.
+    AccessCancel {
+        version: u16,
+        ask: Token,
     },
 }
 
@@ -1043,6 +1099,7 @@ impl Chat {
             caps: BTreeMap::new(),
             device_counts: Vec::new(),
             maker: None,
+            asks: Vec::new(),
         })
     }
 

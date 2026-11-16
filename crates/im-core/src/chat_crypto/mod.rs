@@ -477,6 +477,11 @@ fn member_is(member: &Member, root: &Token) -> bool {
     member.signature_key.as_slice() == root.0.as_slice()
 }
 
+/// The leaf key of one member of the tree.
+fn leaf_of(member: &Member) -> Result<MemberId> {
+    Ok(MemberId(member_key(&member.credential, &member.signature_key)?))
+}
+
 fn leaf_id(leaf: &LeafNode) -> Result<MemberId> {
     Ok(MemberId(member_key(
         leaf.credential(),
@@ -496,10 +501,17 @@ pub(crate) fn open(
     creator: &Token,
     ciphertext: &[u8],
 ) -> Result<Option<(Vec<u8>, MemberId)>> {
-    Ok(open_devices(conn, gid, own, peer, creator, ciphertext)?.0)
+    Ok(open_devices(conn, gid, own, peer, creator, ciphertext)?
+        .0
+        .map(|(body, from, _)| (body, from)))
 }
 
-/// Like `open`, and also returns the device changes of a merged commit.
+/// The text, the root of its sender, and the leaf of the sending
+/// device.
+pub(crate) type OpenedText = (Vec<u8>, MemberId, MemberId);
+
+/// Like `open`, and also returns the leaf of the sending device and
+/// the device changes of a merged commit.
 pub(crate) fn open_devices(
     conn: &Connection,
     gid: &[u8],
@@ -507,7 +519,7 @@ pub(crate) fn open_devices(
     peer: &Token,
     creator: &Token,
     ciphertext: &[u8],
-) -> Result<(Option<(Vec<u8>, MemberId)>, Vec<device::DeviceChange>)> {
+) -> Result<(Option<OpenedText>, Vec<device::DeviceChange>)> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
@@ -560,7 +572,8 @@ pub(crate) fn open_devices(
     };
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
-            Ok((Some((message.into_bytes(), from)), Vec::new()))
+            let leaf = leaf_of(sender)?;
+            Ok((Some((message.into_bytes(), from, leaf)), Vec::new()))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
             if staged.self_removed() {

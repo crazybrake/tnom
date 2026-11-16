@@ -1,4 +1,5 @@
 mod adopt;
+mod asks;
 mod chain;
 mod delete;
 mod devices;
@@ -13,6 +14,7 @@ mod sync;
 mod tokens;
 mod transfer;
 
+pub use asks::{AskEnd, AskView, ASK_LIFE};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};
@@ -137,7 +139,10 @@ impl Problem {
         if let Some(ClientProblem(problem)) = error.downcast_ref() {
             return Some(*problem);
         }
-        if error.is::<AccessProblem>() {
+        if error
+            .downcast_ref::<AccessProblem>()
+            .is_some_and(|problem| *problem == AccessProblem::NoAccess)
+        {
             return Some(Self::NoAccess);
         }
         error.downcast_ref::<ServiceError>().map(|error| match &error.0 {
@@ -266,6 +271,9 @@ pub struct ChatView {
     /// The profile has access on the gateway of the chat: it can make
     /// a log there (an invitation, a link).
     pub can_create: bool,
+    /// The asks for access of this person and to this person, and the
+    /// offers to this person.
+    pub asks: Vec<AskView>,
 }
 
 /// One server of the profile, as the screens show it.
@@ -1468,6 +1476,7 @@ impl Client {
                     .map(str::to_owned),
                 gateway: state.gateway(chat.gateway)?.name.clone(),
                 can_create: state.access(chat.gateway).is_ok(),
+                asks: asks::views(chat, now()?),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),

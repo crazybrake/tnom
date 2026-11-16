@@ -404,6 +404,33 @@ registered people.
   update of a recent redeem with its registration insert until a
   checkpoint.
 
+### a6: an ask for access inside a chat
+
+- attack: another member of the chat reads the grant of an ask and redeems
+  the right before the asker, or sends a forged grant, refuse, or cancel
+  for an ask of another person.
+- control: the grant is sealed with HPKE to the one-time key of the ask
+  (info `im-access-grant-v1`), bound to the leaf of the asking device as
+  aad. the private key lives only on that device and is in no transfer,
+  welcome, or chat offer, so no other member and no other own device can
+  open the grant. a grant or a refuse counts only from the asked person and
+  to the asker, a cancel only from the asker, and a record for an ask that
+  this device did not make or keep is skipped. the asker checks that the
+  right names the gateway of the ask before the redeem.
+- control: one ask gets at most one counted answer: the first grant or
+  refuse in the log ends it on each device. a device of the asked person
+  drops its own answer that did not go out when it sees the answer of
+  another own device. the right of a grant is saved with the grant before
+  `make_right`, so a restart neither loses the right nor sends two grants.
+- limit: two devices of the asked person that answer before they read each
+  other both send a grant; the second right is lost, with its budget.
+- limit (time link): the gateway sees `make_right` of the asked person and,
+  soon after, the `redeem` of the asker. both go on connections of their
+  own (a4), but the time between them can link an ask to the registration
+  that follows, as for any invitation. the right does not name the chat.
+- limit: an ask and its answers are records in the log of the chat; the
+  gateway sees their size and time, not their kind.
+
 ## explicit limits and review points
 
 the first-chat design still needs owner approval for sending before manual

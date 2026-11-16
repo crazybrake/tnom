@@ -490,6 +490,31 @@ change. the state is of 2026-11-09.
   `a_right_after_a_turnover_of_keys_is_redeemed`,
   `a_lost_right_of_one_life_is_kept_for_a_call_of_that_life`,
   `make_right_never_shares_a_connection_with_the_secret`).
+- ask for access inside a chat (stage C, part 4):
+  `crates/im-core/src/client/asks.rs` (`Ask`, `AskSecret`, `AskEnd`,
+  `AskView`, `receive`, `tidy`, `drop_unsent`,
+  `Client::{ask_access, offer_access, answer_ask, cancel_ask, sync_asks}`),
+  the `App` records `access_ask`, `access_offer`, `access_grant`,
+  `access_refuse`, and `access_cancel` and `Chat.asks` in
+  `client/state.rs`, the receive arms in `client/sync.rs` and
+  `client/group.rs`, `ChatView.asks` in `client.rs`. the grant is HPKE
+  (`seal_grant`, `open_grant` in `group/link_code.rs`, info
+  `im-access-grant-v1`, aad the leaf of the asking device); the open
+  functions of `chat_crypto` give the leaf of the sender. the grant waits
+  in the outbox (`Purpose::AccessGrant`) next to its right
+  (`MakingRight.ask`, `Client::{begin_grant, settle_grant}` in
+  `tokens.rs`); `flush` sends `make_right` first and seals the record once.
+  an ask to a person with no `access-v1` gives `AccessProblem::OldPeer`.
+  rules: `docs/protocol.md` ("access asks"). tests: `client/asks.rs` (unit
+  tests), `im-evidence/tests/access.rs`
+  (`a_member_with_no_access_asks_and_gets_access`,
+  `a_grant_opens_only_on_the_asking_device`,
+  `a_refused_ask_ends_with_refused`, `an_ask_ends_after_seven_days`,
+  `an_ask_ends_when_the_asked_person_leaves`,
+  `one_ask_gets_one_grant_from_two_devices`,
+  `a_grant_survives_a_restart_before_its_send`,
+  `an_offer_in_a_direct_chat_names_another_gateway`). the screens are task
+  11.
 - the `im-token` crate: VOPRF tokens (blind, issue with a proof, finalize,
   verify): `crates/im-token/src/lib.rs`.
 - the access operations `token_keys`, `redeem`, `issue`, `exchange`, and

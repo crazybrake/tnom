@@ -667,12 +667,15 @@ each new code gets a row in the same change.
 - a test for the flush with a down gateway and a waiting welcome (an
   `Answer` to a down gateway must not stop the outbox of other gateways);
   no fault helper drops only `Answer` today.
-
 - a v3 pending commit with a `Target::Log` welcome is cleared (the welcome
   has no place), but the merged commit leaves the leaf of the new device in
   the self group of D1. that device never joins and counts toward
-  `MAX_DEVICES`. to do: remove such a leaf, or let D1 show it as a device
-  that never joined.
+  `MAX_DEVICES`. the `Upgrade` case of `send_link_welcome` does the same:
+  it clears `pending` after the commit merged, so the welcome is lost. to
+  do: remove such a leaf, or let D1 show it as a device that never joined.
+- `finish_add` appends the commit to the chat log again on each retry; a
+  persistent `Quota` on the `Answer` adds one duplicate commit record per
+  sync (receivers skip them).
 
 ## links and references
 

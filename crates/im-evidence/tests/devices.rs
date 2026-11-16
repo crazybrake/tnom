@@ -15,7 +15,7 @@ use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
 use im_core::group::{MemberId, Role};
 use im_core::mailbox::ServiceError;
 use im_core::vault::Vault;
-use im_wire::{Blob, Code, Fixed, Operation};
+use im_wire::{Blob, Code, Fixed, Operation, Reply};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn problem(error: &anyhow::Error) -> Option<DeviceProblem> {
@@ -874,24 +874,31 @@ fn a_code_holder_cannot_read_the_reply() -> Result<()> {
     phone.join_device(&code, "Phone")?;
     first.sync()?;
     first.confirm_link(true)?;
-    // The reply is written to the slot by the next sync of D1.
+    // D1 writes the reply to the slot; D2 has not read it yet.
     first.sync()?;
-    // The box holds the one request of D2: number 1. The code holds no
-    // read token; the pin and the write token are the values of it that
-    // a holder could try.
+    let (number, read) = phone.link_answer().unwrap();
+    assert!(number > 0);
     let fetch = |read: Fixed<32>| {
         fixture.mailbox().request(Operation::FetchAnswer {
             join_box: seen.join_box.clone(),
-            number: 1,
+            number,
             read,
         })
     };
-    let error = fetch(seen.write.clone()).err().unwrap();
-    assert!(matches!(
-        error.downcast_ref::<ServiceError>(),
-        Some(ServiceError(Code::Unauthorized))
-    ));
-    // The answer is there: D2 reads it with its own token.
+    // The code holds no read token; the pin and the write token are the
+    // values of it that a holder could try.
+    for guess in [seen.pin.clone(), seen.write.clone()] {
+        let error = fetch(guess).err().unwrap();
+        assert!(matches!(
+            error.downcast_ref::<ServiceError>(),
+            Some(ServiceError(Code::Unauthorized))
+        ));
+    }
+    // The read token of D2 gets the answer.
+    let Reply::Answer { answer } = fetch(read)? else {
+        panic!("expected an answer");
+    };
+    assert!(answer.is_some());
     sync_all(&mut [&mut first, &mut phone])?;
     assert_eq!(phone.snapshot()?.devices.len(), 2);
     Ok(())

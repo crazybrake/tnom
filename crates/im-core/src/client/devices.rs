@@ -207,6 +207,15 @@ fn waiting_box(state: &State) -> Option<&im_wire::LogId> {
 }
 
 impl Client {
+    /// The answer slot of a waiting link: the number of the post and
+    /// the read token of this device.
+    #[cfg(feature = "test-hooks")]
+    pub fn link_answer(&self) -> Option<(u64, im_wire::Token)> {
+        let own = self.state().ok()?.own?;
+        let answer = own.joining?.answer;
+        Some((answer.number, answer.read))
+    }
+
     /// Makes a link code for a new device. The first call makes the
     /// self group with this device as its primary. A second call while
     /// the code is open gives the same code.

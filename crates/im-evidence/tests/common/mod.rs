@@ -74,6 +74,9 @@ pub enum Fault {
     IssueUnavailable,
     /// The server uses the next voucher, and the client sees an error.
     LoseRedeemReply,
+    /// The server stores the next right, and the client sees an error.
+    /// The fault ends after that request.
+    LoseMakeRightReply,
 }
 
 #[derive(Clone)]
@@ -336,6 +339,13 @@ impl Mailbox for Direct {
         if fault == Fault::LoseRedeemReply
             && matches!(operation, Operation::Redeem { .. })
         {
+            self.call(operation)?;
+            return Err(anyhow!("connection lost"));
+        }
+        if fault == Fault::LoseMakeRightReply
+            && matches!(operation, Operation::MakeRight { .. })
+        {
+            *self.0.fault.lock().unwrap() = Fault::None;
             self.call(operation)?;
             return Err(anyhow!("connection lost"));
         }

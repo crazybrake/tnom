@@ -302,10 +302,10 @@ registered people.
   person. the inviter cannot take it back after the redeem.
 - the life of an invitation right: `make_right` stores the hash of the
   right with an end (at most 30 days; 24 hours for a personal code, 7 days
-  for a grant in a chat). a `redeem` after the end gets `expired`. the
-  gateway deletes an unspent right past its end when a log is made. the
-  hash and the end stay in the database until then; a spent right stays as
-  a spent row.
+  for a grant in a chat). a `redeem` after the end gets `expired` until the
+  gateway deletes it, then `unauthorized`. the gateway deletes an unspent
+  right past its end when a log is made. the hash and the end stay in the
+  database until then; a spent right stays as a spent row.
 - the lost budget: a right that nobody redeems before its end is lost, and
   the invite token that made it is spent. the balance does not come back,
   because a refund would link the token to the right. `balance` shows the

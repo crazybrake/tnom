@@ -66,6 +66,14 @@ pub(super) struct Gateway {
     /// The stock of chat tokens.
     #[serde(default)]
     pub chat: Vec<AccessToken>,
+    /// The stock of invitation tokens.
+    #[serde(default)]
+    pub invite: Vec<AccessToken>,
+    /// A right that `MakeRight` is about to make or has made with no
+    /// answer yet. It is saved before the request, so a restart sends
+    /// the same hash.
+    #[serde(default)]
+    pub making: Option<MakingRight>,
     /// The batch size that the server named.
     #[serde(default = "default_batch")]
     pub batch: u32,
@@ -81,6 +89,14 @@ pub(super) struct Gateway {
     pub told: Option<SignedKeyList>,
     #[serde(default)]
     pub halted: Option<Halt>,
+}
+
+/// The secret of a right that is being made, and its end.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MakingRight {
+    pub secret: Token,
+    pub expires_at: u64,
 }
 
 /// A token key of a server.
@@ -141,6 +157,8 @@ impl Gateway {
             self_wanted: false,
             from_code: false,
             chat: Vec::new(),
+            invite: Vec::new(),
+            making: None,
             batch: default_batch(),
             keys: Vec::new(),
             list: None,
@@ -416,6 +434,27 @@ mod tests {
         gateway.as_object_mut().unwrap().remove("pending");
         let back: State = serde_json::from_value(value).unwrap();
         assert_eq!(back.gateways[0].pending, None);
+    }
+
+    #[test]
+    fn a_state_with_no_invite_fields_loads() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        state.gateways[0].making =
+            Some(MakingRight { secret: Fixed([6; 32]), expires_at: 9 });
+        let text = serde_json::to_string(&state).unwrap();
+        let back: State = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            back.gateways[0].making.as_ref().unwrap().expires_at,
+            9
+        );
+        let mut value = serde_json::to_value(&state).unwrap();
+        let gateway = value["gateways"][0].as_object_mut().unwrap();
+        gateway.remove("invite");
+        gateway.remove("making");
+        let back: State = serde_json::from_value(value).unwrap();
+        assert!(back.gateways[0].invite.is_empty());
+        assert!(back.gateways[0].making.is_none());
     }
 
     #[test]

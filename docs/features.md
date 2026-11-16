@@ -27,9 +27,8 @@ change. the state is of 2026-11-09.
   `Client::server_features`). `ListedKey.suite` is signed in the key list.
   tests: `im-wire` lib (`a_request_of_version_3_does_not_parse`),
   `im-server/tests/logs.rs` (`an_old_version_gets_upgrade`,
-  `hello_names_the_range_and_the_features`, ignored until task 8),
-  `tests/access.rs` (`a_listed_key_names_its_suite`),
-  `im-evidence/tests/gateways.rs`
+  `hello_names_the_range_and_the_features`), `tests/access.rs`
+  (`a_listed_key_names_its_suite`), `im-evidence/tests/gateways.rs`
   (`a_client_learns_the_features_of_a_gateway`).
 - a chat can live on any gateway of the profile: `Chat::new` takes the
   gateway of its log. `create_contact` and `create_group` use the first
@@ -458,6 +457,31 @@ change. the state is of 2026-11-09.
   `an_expired_right_is_refused_and_deleted`,
   `a_right_over_thirty_days_is_invalid`,
   `balance_shows_the_refill_and_the_delay`, `balance_changes_nothing`).
+- the client makes and redeems a right (stage C, part 3):
+  `im_wire::AccessRight` (`encode_bytes`, `decode_bytes`), in
+  `im-wire/src/voucher.rs`. `Client::make_right(gateway, life)` issues one
+  `invite` token when the stock `Gateway.invite` is empty (on a connection
+  of its own, `Mailboxes::apart`), saves the secret and the end in
+  `Gateway.making`, then sends `MakeRight`; `Client::balance` and
+  `Client::refresh_balance` read `Balance` (kept in memory, read again
+  after an hour); `GatewayView.invite_balance` shows it;
+  `Client::redeem_right` finds or adds the gateway by the pin, checks the
+  key IDs of the right (`keycheck::check_named`: a named key that the list
+  lacks is a split and halts the gateway; a newer key beside the named one
+  is none), then runs the redeem of a voucher (`Client::redeem_on`). both
+  need the features `make_right` and `balance` (`Client::need_feature`,
+  else `Problem::Upgrade`). `PERSONAL_LIFE` is 24 hours and `GRANT_LIFE` is
+  7 days (`client/tokens.rs`). tests: `im-wire` lib
+  (`a_right_reads_back_in_the_fixed_layout`), `client/keycheck.rs`
+  (`a_newer_key_beside_the_named_one_is_no_split`,
+  `another_key_for_a_named_kind_is_a_split`), `client/gateway.rs`
+  (`a_state_with_no_invite_fields_loads`), `im-evidence/tests/access.rs`
+  (`a_right_registers_a_new_profile_on_a_second_gateway`,
+  `a_right_with_a_split_key_is_not_redeemed`,
+  `a_newer_key_than_the_right_names_is_not_a_split`,
+  `a_restart_before_make_right_sends_the_same_hash`,
+  `the_balance_comes_from_the_gateway`,
+  `a_gateway_without_the_feature_needs_an_upgrade`).
 - the `im-token` crate: VOPRF tokens (blind, issue with a proof, finalize,
   verify): `crates/im-token/src/lib.rs`.
 - the access operations `token_keys`, `redeem`, `issue`, `exchange`, and

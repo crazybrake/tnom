@@ -17,6 +17,7 @@ pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};
 pub use group::{GroupProblem, InviteOptions};
+pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use transfer::{TransferState, TransferView};
 
 use crate::{
@@ -281,6 +282,10 @@ pub struct GatewayView {
     pub halted: Option<GatewayProblem>,
     /// The chat whose record showed the other key.
     pub halted_chat: Option<ChatId>,
+    /// The last `Balance` reply of the gateway: the invitations left
+    /// and the time of the next step. Kept in memory only; none until
+    /// the first read in this process.
+    pub invite_balance: Option<(u32, u64)>,
 }
 
 #[derive(Clone)]
@@ -362,6 +367,8 @@ pub enum RedeemProblem {
     Registered,
     /// The reply did not come. The same code can be tried again.
     Lost,
+    /// The right of the code ended.
+    Ended,
 }
 
 impl RedeemProblem {
@@ -373,6 +380,7 @@ impl RedeemProblem {
                 "This server takes no new people today; try again tomorrow"
             }
             Self::Registered => "You already have access to this server",
+            Self::Ended => "This code has ended; ask for a new code",
             Self::Lost => {
                 "The server did not answer; try the same code again \
                  in a while"
@@ -413,6 +421,8 @@ pub struct Client {
     dry: BTreeSet<GatewayId>,
     /// The gateways whose key list this process checked.
     keyed: BTreeSet<GatewayId>,
+    /// The last `Balance` reply of each gateway and when it came.
+    balances: BTreeMap<GatewayId, tokens::Balance>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -505,6 +515,7 @@ impl Client {
             status: BTreeMap::new(),
             dry: BTreeSet::new(),
             keyed: BTreeSet::new(),
+            balances: BTreeMap::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -554,7 +565,7 @@ impl Client {
         let mut client =
             Self::from_parts(vault, Mailboxes::new(connector));
         let id = state.first_gateway()?.id;
-        client.redeem_voucher(&state, id, code.right, true)?;
+        client.redeem_voucher(&state, id, code.right, true, None)?;
         client.keyed.insert(id);
         client.want_self(id)?;
         // The token for the self group is in the stock. A failure here
@@ -582,6 +593,17 @@ impl Client {
             .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
         let connection =
             ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
+        self.redeem_on(connection, code.right, None)
+    }
+
+    /// The redeem of a voucher or of a right on the gateway of
+    /// `connection`. `named` holds the key IDs that a right names.
+    fn redeem_on(
+        &mut self,
+        connection: ConnectionInfo,
+        right: Token,
+        named: Option<tokens::Named>,
+    ) -> Result<GatewayId> {
         let mut state = self.state()?;
         let known = state.gateway_by_pin(&connection.pin);
         if let Some(id) = known {
@@ -595,7 +617,8 @@ impl Client {
         // will hold it: the lowest one with access.
         let extra = state.own.is_none()
             && state.self_gateway().is_none_or(|lowest| id <= lowest);
-        let result = self.redeem_voucher(&state, id, code.right, extra);
+        let result =
+            self.redeem_voucher(&state, id, right, extra, named.as_ref());
         if known.is_none() && result.is_err() {
             // A mailbox stays only for a gateway that the state holds.
             let held = self.state().is_ok_and(|now| {
@@ -928,18 +951,26 @@ impl Client {
         })
     }
 
+    /// The gateway names `feature`, or the app is too old for it.
+    fn need_feature(
+        &mut self,
+        state: &State,
+        gateway: GatewayId,
+        feature: &str,
+    ) -> Result<()> {
+        let named =
+            self.mailboxes.features(state, gateway)?.contains(feature);
+        ensure!(named, ClientProblem(Problem::Upgrade));
+        Ok(())
+    }
+
     /// The gateway names `answers`, or the app is too old for it.
     fn need_answers(
         &mut self,
         state: &State,
         gateway: GatewayId,
     ) -> Result<()> {
-        let named = self
-            .mailboxes
-            .features(state, gateway)?
-            .contains(im_wire::features::ANSWERS);
-        ensure!(named, ClientProblem(Problem::Upgrade));
-        Ok(())
+        self.need_feature(state, gateway, im_wire::features::ANSWERS)
     }
 
     /// Posts a join request that names the hash of the read token. The
@@ -1342,6 +1373,10 @@ impl Client {
                     .halted
                     .as_ref()
                     .and_then(|halt| halt.chat.clone()),
+                invite_balance: self
+                    .balances
+                    .get(&gateway.id)
+                    .map(|balance| (balance.invite, balance.next_at)),
             })
             .collect();
         views.sort_by_key(|view| view.id);

@@ -45,6 +45,12 @@ a log shows "You have no access to this server. Ask a member for access." A
 voucher later gives access and makes the self group. No flag changed; the
 screens come in task 7 of stage C.
 
+invitation rights (library): `Client::make_right` makes a one-time right
+with one invitation token, `Client::balance` shows the invitation balance,
+and `Client::redeem_right` registers a profile on a gateway by a right and
+checks the key IDs that the right names. No screen or command uses them
+yet; no flag changed.
+
 what waits. a voucher survives a lost reply: when the text says that the
 server did not answer, the person tries the same code again. no screen or
 command adds a second gateway by a voucher, shows a halted gateway or lifts

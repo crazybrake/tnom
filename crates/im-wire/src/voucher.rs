@@ -2,7 +2,7 @@
 //! right in one string. Stage C of the gateways work owns the final
 //! format; this one is small and has a version.
 
-use crate::{Fixed, Token};
+use crate::{Fixed, KeyId, Token};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use sha2::{Digest, Sha256};
 
@@ -67,6 +67,72 @@ impl VoucherCode {
     }
 }
 
+/// A one-time right to register on a gateway, with what the holder
+/// needs to find the gateway and to check its keys. It holds a secret
+/// right, so it is never logged; `Token` hides its bytes in `Debug`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessRight {
+    pub endpoint: String,
+    pub pin: Token,
+    pub right: Token,
+    /// When the right ends, in seconds since the epoch.
+    pub expires_at: u64,
+    /// The chat key and the invite key that the maker saw.
+    pub chat_key: KeyId,
+    pub invite_key: KeyId,
+}
+
+impl AccessRight {
+    /// The fixed layout: the endpoint length (u16, big endian), the
+    /// endpoint (UTF-8, 1 to 1024 bytes), the pin (32), the right (32),
+    /// `expires_at` (u64, big endian), the chat key ID (32), the invite
+    /// key ID (32).
+    pub fn encode_bytes(&self) -> Vec<u8> {
+        let endpoint = self.endpoint.as_bytes();
+        debug_assert!((1..=MAX_ENDPOINT).contains(&endpoint.len()));
+        let mut bytes = Vec::with_capacity(2 + endpoint.len() + 136);
+        bytes.extend_from_slice(&(endpoint.len() as u16).to_be_bytes());
+        bytes.extend_from_slice(endpoint);
+        bytes.extend_from_slice(&self.pin.0);
+        bytes.extend_from_slice(&self.right.0);
+        bytes.extend_from_slice(&self.expires_at.to_be_bytes());
+        bytes.extend_from_slice(&self.chat_key.0);
+        bytes.extend_from_slice(&self.invite_key.0);
+        bytes
+    }
+
+    /// Reads the layout of `encode_bytes`. Any other length is refused.
+    pub fn decode_bytes(bytes: &[u8]) -> Option<Self> {
+        let length = usize::from(u16::from_be_bytes([
+            *bytes.first()?,
+            *bytes.get(1)?,
+        ]));
+        if length == 0
+            || length > MAX_ENDPOINT
+            || bytes.len() != 2 + length + 136
+        {
+            return None;
+        }
+        let endpoint = std::str::from_utf8(&bytes[2..2 + length]).ok()?;
+        let rest = &bytes[2 + length..];
+        let field = |at: usize| -> [u8; 32] {
+            let mut out = [0u8; 32];
+            out.copy_from_slice(&rest[at..at + 32]);
+            out
+        };
+        let mut expires = [0u8; 8];
+        expires.copy_from_slice(&rest[64..72]);
+        Some(Self {
+            endpoint: endpoint.to_owned(),
+            pin: Fixed(field(0)),
+            right: Fixed(field(32)),
+            expires_at: u64::from_be_bytes(expires),
+            chat_key: KeyId(field(72)),
+            invite_key: KeyId(field(104)),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +162,44 @@ mod tests {
         let broken = String::from_utf8(broken).unwrap();
         assert_eq!(VoucherCode::decode(&broken), None);
         assert_eq!(VoucherCode::decode(&text[..text.len() - 2]), None);
+    }
+
+    fn right() -> AccessRight {
+        AccessRight {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+            expires_at: 0x0102_0304_0506_0708,
+            chat_key: KeyId([3; 32]),
+            invite_key: KeyId([4; 32]),
+        }
+    }
+
+    #[test]
+    fn a_right_reads_back_in_the_fixed_layout() {
+        let bytes = right().encode_bytes();
+        assert_eq!(bytes.len(), 2 + 12 + 136);
+        assert_eq!(&bytes[..2], &[0, 12]);
+        assert_eq!(&bytes[2..14], b"gw.test:7443");
+        assert_eq!(&bytes[14..46], &[1; 32]);
+        assert_eq!(&bytes[46..78], &[2; 32]);
+        assert_eq!(&bytes[78..86], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(&bytes[86..118], &[3; 32]);
+        assert_eq!(&bytes[118..150], &[4; 32]);
+        assert_eq!(AccessRight::decode_bytes(&bytes), Some(right()));
+    }
+
+    #[test]
+    fn a_right_of_another_length_is_refused() {
+        let bytes = right().encode_bytes();
+        assert_eq!(
+            AccessRight::decode_bytes(&bytes[..bytes.len() - 1]),
+            None
+        );
+        let mut long = bytes.clone();
+        long.push(0);
+        assert_eq!(AccessRight::decode_bytes(&long), None);
+        assert_eq!(AccessRight::decode_bytes(&[]), None);
+        assert_eq!(AccessRight::decode_bytes(&[0, 0]), None);
     }
 }

@@ -1,5 +1,6 @@
 pub mod keylist;
 pub mod voucher;
+pub use voucher::AccessRight;
 
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};

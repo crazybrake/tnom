@@ -5,6 +5,7 @@ mod common;
 use anyhow::Result;
 use common::devices::{once, only_chat, settle};
 use common::{advance_server_clock, Fault, Fixture};
+use im_core::client::PERSONAL_LIFE;
 use im_core::client::{
     Client, GatewayProblem, InviteOptions, JoinProblem, Problem,
     RedeemProblem, Setup,
@@ -1488,5 +1489,159 @@ fn a_chat_of_a_linked_device_lands_on_the_self_gateway() -> Result<()> {
     settle(&mut [&mut alice, &mut d1, &mut d2])?;
     assert!(common::devices::texts(&d2, &group)?
         .contains(&("from D1".to_owned(), true)));
+    Ok(())
+}
+
+// Part 3 of stage C: an invitation token becomes a right.
+
+/// A client of gateway 0 that has a voucher, and a new profile `b` of
+/// another service with its own first gateway.
+fn inviter_and_guest(
+    fixture: &Fixture,
+) -> Result<(Client, Client, common::Service)> {
+    let alice = fixture.voucher_client("a")?;
+    let other = fixture.second()?;
+    let bob = fixture.client_on("b", &other)?;
+    Ok((alice, bob, other))
+}
+
+#[test]
+fn a_right_registers_a_new_profile_on_a_second_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _other) = inviter_and_guest(&fixture)?;
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    assert_eq!(right.endpoint, fixture.connection().endpoint);
+    assert_eq!(right.pin, fixture.shared.pin());
+    let id = bob.redeem_right(&right)?;
+    assert_eq!(id, 1);
+    let view = bob.snapshot()?;
+    assert!(view.gateways[1].registered);
+    assert_eq!(view.gateways[1].chat_tokens, 50);
+    assert!(!bob.create_contact_on(1)?.is_empty());
+    assert_eq!(seen(&fixture, "issue").len(), 1);
+    assert_eq!(seen(&fixture, "make_right").len(), 1);
+    assert_eq!(seen(&fixture, "redeem").len(), 2);
+    // the right is one-time
+    let third = fixture.second()?;
+    let mut dave = fixture.client_on("d", &third)?;
+    let error = dave.redeem_right(&right).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Used));
+    Ok(())
+}
+
+#[test]
+fn a_right_with_a_split_key_is_not_redeemed() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _other) = inviter_and_guest(&fixture)?;
+    let mut right = alice.make_right(0, PERSONAL_LIFE)?;
+    right.invite_key = im_wire::KeyId([9; 32]);
+    let redeems = seen(&fixture, "redeem").len();
+    let error = bob.redeem_right(&right).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
+    assert_eq!(seen(&fixture, "redeem").len(), redeems);
+    let view = bob.snapshot()?;
+    assert_eq!(view.gateways[1].halted, Some(GatewayProblem::KeySplit));
+    assert!(!view.gateways[1].registered);
+    // the first gateway of bob is not touched
+    assert_eq!(view.gateways[0].halted, None);
+    Ok(())
+}
+
+#[test]
+fn a_newer_key_than_the_right_names_is_not_a_split() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { key_period: 100, ..AccessSettings::default() },
+    );
+    let (mut alice, mut bob, _other) = inviter_and_guest(&fixture)?;
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    // the first keys end; the gateway shows a newer key and the old
+    // one, which still verifies for one more period
+    advance_server_clock(150);
+    Client::advance_clock(150);
+    assert_eq!(bob.redeem_right(&right)?, 1);
+    let view = bob.snapshot()?;
+    assert_eq!(view.gateways[1].halted, None);
+    assert!(view.gateways[1].registered);
+    Ok(())
+}
+
+#[test]
+fn a_restart_before_make_right_sends_the_same_hash() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    fixture.fault(Fault::LoseMakeRightReply);
+    assert!(alice.make_right(0, PERSONAL_LIFE).is_err());
+    drop(alice);
+    let mut alice = fixture.reopen("a")?;
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    let sent = seen(&fixture, "make_right");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["right_hash"], sent[1]["right_hash"]);
+    assert_eq!(sent[0]["token"], sent[1]["token"]);
+    // the answered right is the one that the server stored
+    let other = fixture.second()?;
+    let mut guest = fixture.client_on("b", &other)?;
+    assert_eq!(guest.redeem_right(&right)?, 1);
+    // one token is issued and spent for one right
+    assert_eq!(seen(&fixture, "issue").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_balance_comes_from_the_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    assert_eq!(alice.snapshot()?.gateways[0].invite_balance, None);
+    let (before, _) = alice.balance(0)?;
+    assert!(before > 0);
+    alice.make_right(0, PERSONAL_LIFE)?;
+    let (after, next_at) = alice.balance(0)?;
+    assert_eq!(after, before - 1);
+    assert_eq!(
+        alice.snapshot()?.gateways[0].invite_balance,
+        Some((after, next_at))
+    );
+    // a second read inside the hour is answered from memory
+    let asked = seen(&fixture, "balance").len();
+    assert_eq!(alice.refresh_balance(0)?, Some((after, next_at)));
+    assert_eq!(seen(&fixture, "balance").len(), asked);
+    Ok(())
+}
+
+#[test]
+fn a_gateway_without_the_feature_needs_an_upgrade() -> Result<()> {
+    struct Plain(common::Direct);
+    impl im_core::mailbox::Mailbox for Plain {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            let mut reply = self.0.request(operation)?;
+            if let Reply::Hello { features, .. } = &mut reply {
+                features.retain(|name| {
+                    name != "make_right" && name != "balance"
+                });
+            }
+            Ok(reply)
+        }
+    }
+    let fixture = Fixture::new()?;
+    let shared = fixture.shared.clone();
+    let connector = move |_: &im_core::client::ConnectionInfo| {
+        Ok(Box::new(Plain(common::Direct(shared.clone())))
+            as Box<dyn im_core::mailbox::Mailbox>)
+    };
+    let vault =
+        Vault::create(&fixture.root.path().join("a"), common::PASSWORD)?;
+    let mut alice = Client::initialize_with_voucher(
+        vault,
+        Box::new(connector),
+        &fixture.voucher(),
+    )?;
+    let error = alice.make_right(0, PERSONAL_LIFE).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Upgrade));
+    let error = alice.balance(0).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Upgrade));
+    assert!(seen(&fixture, "make_right").is_empty());
+    assert!(seen(&fixture, "balance").is_empty());
     Ok(())
 }

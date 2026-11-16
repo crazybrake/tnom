@@ -5,7 +5,7 @@
 //! nothing, so a peer cannot stop a gateway with a lie.
 
 use super::gateway::{Gateway, GatewayProblem, Halt, SeenKey};
-use im_wire::{PublicKey, SignedKeyList};
+use im_wire::{KeyId, PublicKey, SignedKeyList, TokenKind};
 
 /// Stops the gateway. The first proof stays: a later problem does not
 /// replace it.
@@ -117,6 +117,27 @@ pub(super) fn check_told(
             Ok(true)
         }
     }
+}
+
+/// Checks the key IDs that a right names against the list that the
+/// gateway showed (`check_list` took it before). Each named key must be
+/// in the list: the list may hold newer keys besides, and a key that
+/// verifies for one more period stays listed. Another key of the kind
+/// with the named key missing shows other keys to the maker and to the
+/// holder: a split, and the gateway halts.
+pub(super) fn check_named(
+    gateway: &mut Gateway,
+    chat: KeyId,
+    invite: KeyId,
+) -> Result<(), GatewayProblem> {
+    let listed = |kind: TokenKind, id: KeyId| {
+        gateway.keys.iter().any(|key| key.kind == kind && key.id == id)
+    };
+    if listed(TokenKind::Chat, chat) && listed(TokenKind::Invite, invite) {
+        return Ok(());
+    }
+    let lists = gateway.list.iter().cloned().collect();
+    Err(halt(gateway, GatewayProblem::KeySplit, lists))
 }
 
 /// Takes a list that a peer told in a chat. A gateway with no
@@ -431,5 +452,59 @@ mod tests {
             Err(GatewayProblem::KeySplit)
         );
         assert_eq!(gateway.halted.unwrap().lists, halt.lists);
+    }
+
+    #[test]
+    fn the_named_keys_of_the_list_are_no_split() {
+        let id = identity();
+        let (mut gateway, listed) = holding(&id);
+        assert_eq!(
+            check_named(&mut gateway, listed[0].id, listed[1].id),
+            Ok(())
+        );
+        assert!(gateway.halted.is_none());
+    }
+
+    #[test]
+    fn a_newer_key_beside_the_named_one_is_no_split() {
+        let id = identity();
+        let mut gateway = gateway(&id);
+        let (mut listed, mut publics) = keys();
+        let (newer, newer_publics) = keys();
+        let (chat, invite) = (listed[0].id, listed[1].id);
+        // the list is ordered by kind, then by start
+        let mut newer: Vec<_> = newer
+            .into_iter()
+            .map(|mut key| {
+                key.starts_at = 60;
+                key
+            })
+            .collect();
+        listed.insert(1, newer.remove(0));
+        listed.push(newer.remove(0));
+        publics.insert(1, newer_publics[0].clone());
+        publics.push(newer_publics[1].clone());
+        let list = sign(&id, 4, listed);
+        assert_eq!(check_list(&mut gateway, list, &publics), Ok(()));
+        assert_eq!(check_named(&mut gateway, chat, invite), Ok(()));
+        assert!(gateway.halted.is_none());
+    }
+
+    #[test]
+    fn another_key_for_a_named_kind_is_a_split() {
+        let id = identity();
+        let (mut gateway, listed) = holding(&id);
+        let other = KeyId([7; 32]);
+        assert_eq!(
+            check_named(&mut gateway, other, listed[1].id),
+            Err(GatewayProblem::KeySplit)
+        );
+        let halt = gateway.halted.as_ref().unwrap();
+        assert_eq!(halt.problem, GatewayProblem::KeySplit);
+        assert_eq!(halt.lists.len(), 1);
+        assert_eq!(
+            check_named(&mut gateway, listed[0].id, other),
+            Err(GatewayProblem::KeySplit)
+        );
     }
 }

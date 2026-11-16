@@ -161,12 +161,13 @@ operations:
   identity gets `unavailable`.
 - `redeem {right, secret, blinded}` uses a registration right once. a used
   right gets `conflict`, an unknown right `unauthorized`, a right past its
-  `expires_at` `expired`. a voucher right has no end. `secret` is a random
-  32-byte value of the client; the server keeps its SHA-256 only, and a
-  known secret gets `conflict`. `blinded` has 1 to the batch size (default
-  50) plus one elements: the first batch of chat tokens and one token for
-      the self group. the reply is `registered {evaluated, proof, key}`,
-      with one proof for the batch.
+  `expires_at` `expired` until the gateway deletes it, then `unauthorized`.
+  a voucher right has no end. `secret` is a random 32-byte value of the
+  client; the server keeps its SHA-256 only, and a known secret gets
+  `conflict`. `blinded` has 1 to the batch size (default 50) plus one
+  elements: the first batch of chat tokens and one token for the self
+  group. the reply is `registered {evaluated, proof, key}`, with one proof
+  for the batch.
 - `issue {secret, kind, blinded}` gives a batch of `kind` (`chat` or
   `invite`) tokens to the registration of `secret`. an unknown secret gets
   `unauthorized`. `blinded` has 1 to the batch size elements. the reply is
@@ -322,6 +323,21 @@ settings of the server", has the table and more examples:
   invite tokens during the delay gets `quota` too.
 - each refusal by a budget counts in `quota_refusals` of the day. an
   `exchange` counts in `exchanged`, not in `spent_chat` or `spent_invite`.
+
+access right (library form, stage C): `AccessRight` holds the endpoint, the
+pin, a right made by `make_right`, its end, and the two key IDs that the
+maker saw. `encode_bytes` writes, in this order: the endpoint length (2
+bytes, big endian), the UTF-8 endpoint (1 to 1024 bytes), the pin (32
+bytes), the right (32 bytes), `expires_at` (8 bytes, big endian, seconds),
+the chat key ID (32 bytes), and the invite key ID (32 bytes). there is no
+version byte and no check sum; the code that holds it has a magic. any
+other length is refused. the holder reads `token_keys` of the gateway and
+checks the list as for a voucher. each named key ID must be in the list. a
+newer key beside it is no split. a list without a named key shows other
+keys to the holder than to the maker: the gateway is halted as a key split
+and no `redeem` is sent. then the client does the redeem below; a right
+ended by its `expires_at` gets `expired` (`unauthorized` after the gateway
+deleted it), and the client says that the code has ended.
 
 voucher code: `imd --voucher N` (for example `imd --voucher 5`) prints N
 codes, one on each line. a code is `imv1:` and the base64url form, with no

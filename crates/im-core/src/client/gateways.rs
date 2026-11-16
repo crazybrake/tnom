@@ -165,6 +165,22 @@ impl Mailboxes {
             .ok_or_else(|| anyhow!("gateway unavailable"))
     }
 
+    /// A new connection to a gateway, for one request that must not
+    /// share a connection with another one: the server cannot link
+    /// the two by their connection. The caller drops it after use.
+    pub fn apart(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+    ) -> Result<Box<dyn Mailbox>> {
+        let connection = &state.gateway(id)?.connection;
+        let mut mailbox = self.connector.connect(connection)?;
+        if self.deadline.is_some() {
+            mailbox.set_deadline(self.deadline);
+        }
+        Ok(mailbox)
+    }
+
     /// Drops the mailbox of a gateway that was never saved.
     pub fn forget(&mut self, id: GatewayId) {
         self.open.remove(&id);

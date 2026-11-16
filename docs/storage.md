@@ -139,6 +139,18 @@ application tables, all inside the encrypted database, represent:
   has `pending` and nothing else is no profile (see the rule of
   `Client::connection` above), and the same code resumes it. a state of an
   older build has no `pending` and loads with none.
+- invitation rights: `Gateway.invite` (default empty) is the stock of
+  `invite` tokens, kept as the stock of chat tokens: a token stays until
+  the server answers, and a token of a key that the list lacks leaves.
+  `Gateway.making` (default none) holds the secret and the end of a right
+  that `make_right` is about to make or made with no answer. it is saved
+  before `MakeRight` leaves, so a restart sends the same hash and the same
+  token, and a `conflict` of that resend is read as the earlier success. it
+  has the care of `registration`: it is never in a log, and it has no
+  `Debug`. it is none after the answer. the last `Balance` reply is kept in
+  memory only (`GatewayView.invite_balance`). a state of an older build has
+  none of these fields and loads with them empty. the invite stock and
+  `making` do not move to other devices.
 - `caps` of a chat: the names that each person (root) of the chat gave in
   its caps record, for example `devices-v1` and `access-v1`. a person with
   no record has no entry. it is stored as a list of pairs. a state with the

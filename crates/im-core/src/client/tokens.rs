@@ -4,11 +4,12 @@
 
 use super::{
     enrollment_error,
-    gateway::{Gateway, GatewayId, SeenKey},
+    gateway::{Gateway, GatewayId, MakingRight, SeenKey},
     hash,
-    keycheck::check_list,
+    keycheck::{check_list, check_named},
     state::{now, token, Chat, Stage, State},
-    transfer, Client, ClientProblem, Problem, RedeemProblem,
+    transfer, Client, ClientProblem, ConnectionInfo, Problem,
+    RedeemProblem,
 };
 use crate::{
     group::{GroupKind, LogRef},
@@ -17,10 +18,11 @@ use crate::{
 use anyhow::{anyhow, ensure, Result};
 use im_token::{blind, finalize_batch, BlindState};
 use im_wire::{
-    AccessToken, Blinded, Code, Evaluated, KeyId, Operation, Proof,
-    PublicKey, Reply, Token, TokenKind,
+    features, AccessRight, AccessToken, Blinded, Code, Evaluated, KeyId,
+    Operation, Proof, PublicKey, Reply, Token, TokenKind,
 };
 use rand::rngs::OsRng;
+use std::time::{Duration, Instant};
 
 /// A refill starts when the stock is under this count.
 const REFILL_UNDER: usize = 10;
@@ -28,6 +30,28 @@ const REFILL_UNDER: usize = 10;
 const MAX_BATCH: u32 = 500;
 /// A log is paid again at most this many times.
 const MORE_ROUNDS: usize = 3;
+
+/// The life of the right of a personal invitation code.
+pub const PERSONAL_LIFE: u64 = 24 * 3600;
+/// The life of the right of a grant in a chat.
+pub const GRANT_LIFE: u64 = 7 * 24 * 3600;
+/// The longest life that `MakeRight` takes.
+const MAX_LIFE: u64 = 30 * 24 * 3600;
+/// A balance that is younger than this is not read again.
+const BALANCE_FRESH: Duration = Duration::from_secs(3600);
+
+/// The last `Balance` reply of a gateway and when it came.
+pub(super) struct Balance {
+    pub invite: u32,
+    pub next_at: u64,
+    at: Instant,
+}
+
+/// The key IDs that a right names.
+pub(super) struct Named {
+    pub chat: KeyId,
+    pub invite: KeyId,
+}
 
 /// What pays for one new log.
 pub(super) enum Pay {
@@ -63,8 +87,13 @@ fn code_of(error: &anyhow::Error) -> Option<Code> {
 /// The listed chat key with the greatest start. The client clock does
 /// not decide which key is current.
 fn current(keys: &[SeenKey]) -> Option<&SeenKey> {
+    current_of(keys, TokenKind::Chat)
+}
+
+/// The listed key of `kind` with the greatest start.
+fn current_of(keys: &[SeenKey], kind: TokenKind) -> Option<&SeenKey> {
     keys.iter()
-        .filter(|key| key.kind == TokenKind::Chat)
+        .filter(|key| key.kind == kind)
         .max_by_key(|key| key.starts_at)
 }
 
@@ -279,6 +308,12 @@ impl Client {
                 entry.chat.retain(|token| {
                     seen.iter().any(|key| {
                         key.kind == TokenKind::Chat && key.id == token.key
+                    })
+                });
+                entry.invite.retain(|token| {
+                    seen.iter().any(|key| {
+                        key.kind == TokenKind::Invite
+                            && key.id == token.key
                     })
                 });
                 entry.batch = batch;
@@ -635,6 +670,7 @@ fn redeem_error(error: anyhow::Error) -> anyhow::Error {
         Some(Code::Unauthorized) => RedeemProblem::Invalid.into(),
         Some(Code::Conflict) => RedeemProblem::Used.into(),
         Some(Code::Quota) => RedeemProblem::Full.into(),
+        Some(Code::Expired) => RedeemProblem::Ended.into(),
         // The reply did not come: the server may have used the right.
         None => RedeemProblem::Lost.into(),
         _ => error,
@@ -654,8 +690,19 @@ impl Client {
         id: GatewayId,
         right: Token,
         extra: bool,
+        named: Option<&Named>,
     ) -> Result<()> {
-        let keys = self.redeem_keys(state, id)?;
+        let mut keys = self.redeem_keys(state, id)?;
+        if let Some(named) = named {
+            // A right names the keys its maker saw. Another key of a
+            // kind is a split: the gateway halts and no `Redeem` leaves.
+            if check_named(&mut keys.checked, named.chat, named.invite)
+                .is_err()
+            {
+                self.save_halt(state, id, &keys.checked)?;
+                return Err(halted());
+            }
+        }
         let secret = match keys.checked.pending.clone() {
             Some(pending) => {
                 if let Some(done) =
@@ -796,6 +843,28 @@ impl Client {
         }
     }
 
+    /// Saves the halt of a checked copy, and the gateway if it is new.
+    fn save_halt(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        checked: &Gateway,
+    ) -> Result<()> {
+        let connection = state.gateway(id)?.connection.clone();
+        self.vault.transaction(|conn| {
+            let mut stored = State::load(conn)?;
+            ensure!(
+                stored.add_gateway(connection) == id,
+                "gateway changed"
+            );
+            let entry = stored.gateway_mut(id)?;
+            entry.halted = checked.halted.clone();
+            entry.list = checked.list.clone();
+            entry.keys = checked.keys.clone();
+            stored.save(conn)
+        })
+    }
+
     /// Saves `pending` of a gateway, and the gateway if it is new.
     fn set_pending(
         &mut self,
@@ -835,6 +904,205 @@ impl Client {
             transfer::queue_gateway(&mut stored, id)?;
             stored.save(conn)
         })
+    }
+}
+
+impl Client {
+    /// Makes a one-time right on the gateway `gateway` that ends in
+    /// `life` seconds. One invitation token pays. The secret of the
+    /// right is saved before `MakeRight` leaves, so a restart after a
+    /// lost reply sends the same hash and the same token. The right
+    /// holds a secret, so the caller keeps it as a secret.
+    pub fn make_right(
+        &mut self,
+        gateway: GatewayId,
+        life: u64,
+    ) -> Result<AccessRight> {
+        ensure!(life > 0 && life <= MAX_LIFE, invalid());
+        let state = self.state()?;
+        self.need_feature(&state, gateway, features::MAKE_RIGHT)?;
+        let entry = state.gateway(gateway)?;
+        if entry.halted.is_some() {
+            return Err(halted());
+        }
+        ensure!(
+            entry.registration.is_some(),
+            ClientProblem(Problem::NoAccess)
+        );
+        if !self.keyed.contains(&gateway) {
+            self.refresh_keys(gateway)?;
+        }
+        let at = now()?;
+        let mut resumed = true;
+        let making = match entry.making.clone().filter(|making| {
+            making.expires_at > at && making.expires_at <= at + life
+        }) {
+            Some(making) => making,
+            None => {
+                resumed = false;
+                let making = MakingRight {
+                    secret: token()?,
+                    expires_at: at + life,
+                };
+                let saved = making.clone();
+                self.update(gateway, |entry| entry.making = Some(saved))?;
+                making
+            }
+        };
+        let mut round = 0;
+        loop {
+            let paid = self.invite_token(gateway)?;
+            let result = self.ask(
+                gateway,
+                Operation::MakeRight {
+                    token: paid.clone(),
+                    right_hash: hash(&making.secret),
+                    expires_at: making.expires_at,
+                },
+            );
+            // A token stays in the stock until the server answers.
+            let code = result.as_ref().err().and_then(code_of);
+            let done = match (&result, code) {
+                (Ok(Reply::Done), _) => true,
+                (Ok(_), _) => return Err(unexpected()),
+                // A resumed try may be our own earlier one.
+                (_, Some(Code::Conflict)) if resumed => true,
+                (
+                    _,
+                    Some(
+                        Code::Conflict
+                        | Code::Unauthorized
+                        | Code::Expired,
+                    ),
+                ) => false,
+                (Err(_), _) => {
+                    return Err(result.err().unwrap_or_else(unexpected))
+                }
+            };
+            let expired = code == Some(Code::Expired);
+            self.update(gateway, |entry| {
+                entry.invite.retain(|token| !same(token, &paid));
+                if done {
+                    entry.making = None;
+                }
+            })?;
+            if done {
+                break;
+            }
+            resumed = false;
+            if expired {
+                self.refresh_keys(gateway)?;
+            }
+            round += 1;
+            ensure!(round <= MORE_ROUNDS, invalid());
+        }
+        // The balance changed.
+        self.balances.remove(&gateway);
+        let state = self.state()?;
+        let entry = state.gateway(gateway)?;
+        let chat = current(&entry.keys).ok_or_else(invalid)?.id;
+        let invite = current_of(&entry.keys, TokenKind::Invite)
+            .ok_or_else(invalid)?
+            .id;
+        Ok(AccessRight {
+            endpoint: entry.connection.endpoint.clone(),
+            pin: entry.connection.pin.clone(),
+            right: making.secret,
+            expires_at: making.expires_at,
+            chat_key: chat,
+            invite_key: invite,
+        })
+    }
+
+    /// The first invitation token of the stock. With an empty stock it
+    /// issues one, on a connection of its own.
+    fn invite_token(&mut self, gateway: GatewayId) -> Result<AccessToken> {
+        let state = self.state()?;
+        if let Some(first) = state.gateway(gateway)?.invite.first() {
+            return Ok(first.clone());
+        }
+        let entry = state.gateway(gateway)?;
+        let secret = entry
+            .registration
+            .clone()
+            .ok_or(ClientProblem(Problem::NoAccess))?;
+        let public = current_of(&entry.keys, TokenKind::Invite)
+            .ok_or_else(invalid)?
+            .clone();
+        let (blinded, states) = blinds(1)?;
+        let reply = self.mailboxes.apart(&state, gateway)?.request(
+            Operation::Issue { secret, kind: TokenKind::Invite, blinded },
+        )?;
+        let Reply::Issued { evaluated, proof, key } = reply else {
+            return Err(unexpected());
+        };
+        if public.id != key {
+            return Err(invalid());
+        }
+        let fresh = open(states, &evaluated, &proof, &public.public, key)?;
+        self.update(gateway, |entry| entry.invite.extend(fresh))?;
+        let state = self.state()?;
+        state
+            .gateway(gateway)?
+            .invite
+            .first()
+            .cloned()
+            .ok_or_else(unexpected)
+    }
+
+    /// Asks the gateway for the invitation balance of this profile and
+    /// keeps the reply in memory for the screens.
+    pub fn balance(&mut self, gateway: GatewayId) -> Result<(u32, u64)> {
+        let state = self.state()?;
+        self.need_feature(&state, gateway, features::BALANCE)?;
+        let secret = state
+            .gateway(gateway)?
+            .registration
+            .clone()
+            .ok_or(ClientProblem(Problem::NoAccess))?;
+        let reply = self.ask(gateway, Operation::Balance { secret })?;
+        let Reply::Balance { invite, next_at } = reply else {
+            return Err(unexpected());
+        };
+        self.balances.insert(
+            gateway,
+            Balance { invite, next_at, at: Instant::now() },
+        );
+        Ok((invite, next_at))
+    }
+
+    /// The balance for a screen: the kept one when it is under an hour
+    /// old, else a new read. None for a gateway with no registration.
+    pub fn refresh_balance(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<Option<(u32, u64)>> {
+        if let Some(kept) = self.balances.get(&gateway) {
+            if kept.at.elapsed() < BALANCE_FRESH {
+                return Ok(Some((kept.invite, kept.next_at)));
+            }
+        }
+        if self.state()?.gateway(gateway)?.registration.is_none() {
+            return Ok(None);
+        }
+        self.balance(gateway).map(Some)
+    }
+
+    /// Uses a right on the gateway of the right: finds the gateway by
+    /// the pin or adds it, checks the key IDs that the right names,
+    /// then does the redeem of a voucher with its `pending` secret.
+    /// The self group follows when the profile has none.
+    pub fn redeem_right(
+        &mut self,
+        right: &AccessRight,
+    ) -> Result<GatewayId> {
+        let connection = ConnectionInfo {
+            endpoint: right.endpoint.clone(),
+            pin: right.pin.clone(),
+        };
+        let named =
+            Named { chat: right.chat_key, invite: right.invite_key };
+        self.redeem_on(connection, right.right.clone(), Some(named))
     }
 }
 

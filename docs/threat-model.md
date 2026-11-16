@@ -61,9 +61,11 @@ authenticity in that case.
   the requests, and the answers of a log together stay under 64 MiB (and
   under the total limit of the server), also in closed boxes. a sweep
   removes a request 14 days after its post, and an answer 14 days after it
-  was written. the joiner makes no log on the server, so a joiner gets no
-  free log. only the holder of the read token that matches the posted hash
-  reads an answer.
+  was written. the sweep runs when a log is made. a request or an answer
+  makes room by removing the oldest records of its log, as an append does.
+  the joiner makes no log on the server, so a joiner gets no free log. only
+  the holder of the read token that matches the posted hash reads an
+  answer.
 - limit: possession before first use can let a different person establish a
   contact. invitation possession alone must not produce verified status.
 - evidence: `completed_invitation_rejects_second_identity`,

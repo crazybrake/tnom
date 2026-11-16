@@ -1005,9 +1005,12 @@ fn an_answer_counts_in_the_log_limit() {
     // 2 bytes of requests and 2 of a record, so 6 more fit
     let first = answer(&mut service, &log, &join_box, 1, vec![0; 6]);
     assert!(matches!(first, Outcome::Ok(Reply::Done)));
-    let over = answer(&mut service, &log, &join_box, 2, vec![0; 1]);
-    assert!(matches!(over, Outcome::Error(Code::Quota)));
-    // the requests and the answer take 8 bytes: a record of 3 is over
+    // the next answer makes room with the oldest record
+    let next = answer(&mut service, &log, &join_box, 2, vec![0; 1]);
+    assert!(matches!(next, Outcome::Ok(Reply::Done)));
+    let (records, _) = fetch(&mut service, &log, 0, 32);
+    assert!(records.is_empty());
+    // the requests and answers take 9 bytes: a record of 3 is over
     let record = append(&mut service, &log, vec![1; 3]);
     assert!(matches!(record.outcome, Outcome::Error(Code::Quota)));
     // a request is over the limit as well
@@ -1079,4 +1082,28 @@ fn an_answer_goes_after_fourteen_days() {
     CLOCK.with(|clock| clock.set(clock.get() + 2));
     let gone = fetch_answer(&mut service, &join_box, 1, &read);
     assert!(matches!(gone, Outcome::Error(Code::Unauthorized)));
+}
+
+#[test]
+fn a_log_full_of_records_still_takes_a_request_and_an_answer() {
+    let (_dir, mut service) = service();
+    service.set_log_limit(20);
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    for byte in 0..5u8 {
+        seq(append(&mut service, &log, vec![byte; 4]));
+    }
+    // 20 bytes of records fill the log
+    let posted = post(&mut service, &join_box, &write, vec![1; 2]);
+    assert!(matches!(posted, Outcome::Ok(Reply::Posted { number: 1 })));
+    let done = answer(&mut service, &log, &join_box, 1, vec![0; 6]);
+    assert!(matches!(done, Outcome::Ok(Reply::Done)));
+    // 8 bytes of request and answer: 12 bytes of records are left
+    let (records, oldest) = fetch(&mut service, &log, 0, 32);
+    let numbers: Vec<u64> = records.iter().map(|r| r.seq).collect();
+    assert_eq!(numbers, [3, 4, 5]);
+    assert_eq!(oldest, 3);
+    // a request that would pass the limit with no record is refused
+    let big = post(&mut service, &join_box, &write, vec![2; 13]);
+    assert!(matches!(big, Outcome::Error(Code::Quota)));
 }

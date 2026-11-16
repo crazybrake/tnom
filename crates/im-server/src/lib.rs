@@ -603,45 +603,57 @@ fn stored_total(conn: &Connection) -> Result<u64> {
     Ok(bytes as u64)
 }
 
-// Whether `extra` more bytes keep a log under its limit and the server
-// under the total limit.
-fn check_room(
+// Removes records past retention, then the oldest records until `extra`
+// more bytes fit under the size limit of the log. Only records go;
+// requests and answers stay for their retention.
+fn evict_for(
     conn: &Connection,
     log: &LogId,
-    extra: usize,
+    extra: u64,
     limits: &Limits,
 ) -> Result<()> {
-    purge_log_requests(conn, log, limits)?;
-    if log_payload(conn, log)? + extra as u64 > limits.log_bytes
-        || stored_total(conn)? + extra as u64 > limits.total_bytes
-    {
-        return reject(Code::Quota);
-    }
-    Ok(())
-}
-
-// Removes records past retention, then the oldest records over the size
-// limit of the log.
-fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
     let cutoff = limits.now.saturating_sub(RETENTION) as i64;
     conn.execute(
         "DELETE FROM records WHERE log_id=?1 AND stored_at<?2",
         params![log.0.as_slice(), cutoff],
     )?;
-    // only records go; requests and answers stay for their retention
-    loop {
-        if log_payload(conn, log)? <= limits.log_bytes {
-            return Ok(());
-        }
+    while log_payload(conn, log)? + extra > limits.log_bytes {
         let removed = conn.execute(
             "DELETE FROM records WHERE log_id=?1 AND seq=(SELECT min(seq)
              FROM records WHERE log_id=?1)",
             [log.0.as_slice()],
         )?;
         if removed == 0 {
-            return Ok(());
+            break;
         }
     }
+    Ok(())
+}
+
+// Makes room for `extra` bytes of a request or an answer: the oldest
+// records go first, as for an append. It refuses when the requests and
+// answers alone would pass the limit, or when the server is over its
+// total limit.
+fn check_room(
+    conn: &Connection,
+    log: &LogId,
+    extra: usize,
+    limits: &Limits,
+) -> Result<()> {
+    let extra = extra as u64;
+    purge_log_requests(conn, log, limits)?;
+    if request_payload(conn, log)? + extra > limits.log_bytes
+        || stored_total(conn)? + extra > limits.total_bytes
+    {
+        return reject(Code::Quota);
+    }
+    evict_for(conn, log, extra, limits)
+}
+
+// Removes records past retention, then the oldest records over the size
+// limit of the log.
+fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
+    evict_for(conn, log, 0, limits)
 }
 
 fn append(

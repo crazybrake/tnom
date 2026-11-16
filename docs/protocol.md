@@ -103,7 +103,9 @@ box IDs and all tokens are random 32-byte values.
   log counts its records, the requests of its join boxes, and their
   answers. `post_join` and `append` get `quota` by the same sum, and the
   total limit of the server counts the same bytes. a trim of a full log
-  removes records only.
+  removes records only. a request or an answer first removes the oldest
+  records of its log to make room, as an append does; it gets `quota` only
+  when requests and answers alone would pass the limit.
 - `fetch_answer` takes `join_box`, `number`, and `read`. it gives
   `answer {answer}`, with `answer: null` before the manager answers. a
   token that does not match the hash, an unknown number, and an expired

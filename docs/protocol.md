@@ -243,9 +243,9 @@ how the client pays. a gateway with a registration pays each new log with
 the first chat token of its stock; a gateway with an enrollment secret and
 no registration pays with the enrollment. a halted gateway takes no token,
 but its enrollment secret still pays when the profile holds one; with no
-enrollment a new log there fails with `NoAccess`. the helper logs of a join
-and of a link cost one chat token too and get no refund. a log that a token
-paid has its join boxes with `create_join_box` and no payment.
+enrollment a new log there fails with `NoAccess`. a join and a link make no
+log. a log that a token paid has its join boxes with `create_join_box` and
+no payment.
 
 - stock: when the stock is under 10, the client sends `issue` with the
   batch size that `token_keys` named (never a constant) before the log. on
@@ -754,32 +754,29 @@ characters and has no other form.
 
 | bytes | field |
 | --- | --- |
-| 8 | magic `IMLNK003` |
+| 8 | magic `IMLNK004` |
 | 8 | expiry, seconds, big-endian |
 | 32 | server pin |
 | 32 | join box log ID |
 | 32 | write token of the join box |
 | 32 | link secret |
 | 32 | self group leaf (signature key) of D1 |
-| 32 | reply log ID, made by D1 for D2 |
-| 32 | read token of the reply log |
 | 2 | endpoint length, big-endian, 1 to 1024 |
 | n | endpoint, UTF-8 |
 
 a code lives 10 minutes. a reader refuses an expired code, a code that
 expires later than 10 minutes plus 5 minutes of clock skew, and a code with
-bytes left over. a code with an old magic (`IMLNK001` or `IMLNK002`) is
-invalid as a link code. the contact code reader refuses each link magic as
-unsupported (older). a link magic of the stem `IMLNK` with a number above
-`IMLNK003` is from a newer version: the reader refuses it with "This code
-is from a newer version; update the app". an older build does not know
-`IMLNK003`: it refuses such a code as invalid.
+bytes left over. a code with an old magic (`IMLNK001` to `IMLNK003`) is
+from an older version: the link reader refuses it with "This code is from
+an older version; ask for a new code". the contact code reader refuses each
+link magic as unsupported (older). a link magic of the stem `IMLNK` with a
+number above `IMLNK004` is from a newer version: the reader refuses it with
+"This code is from a newer version; update the app". an older build does
+not know `IMLNK004`: it refuses such a code as invalid.
 
-D1 makes the reply log when it makes the code, and pays it with a chat
-token of its stock (or with its enrollment secret, when it has no
-registration), so D2 needs no secret to start. the log costs one token and
-gets no refund. the code holds only the read token of the reply log; D1
-keeps the write and manage tokens.
+a link code makes no log and costs no chat token. D2 needs no secret to
+start: it posts its request with an `answer_hash` and reads the reply from
+its answer slot in the join box (see "link request and reply").
 
 ### link request and reply
 
@@ -788,8 +785,15 @@ ASCII `im-link-request-v1`, one zero byte, and the link secret. the cipher
 is XChaCha20-Poly1305 with a random 24-byte nonce in front of the
 ciphertext. the plain text is JSON with `key_package` (the self group key
 package of D2), `name` (a device name), and `reply_key` (a one-time HPKE
-public key of D2, X25519, 32 bytes). D1 answers in the reply log of the
-code. only a holder of the code can make a request.
+public key of D2, X25519, 32 bytes). D2 makes a random read token, saves
+it, and posts the request with `answer_hash` set to SHA-256 of that token;
+a post sent again has the same bytes and the same hash and gets the first
+number. D1 writes the reply with `Answer` to the slot of the request
+(`join_box` and `number`) after its commit is in the self log; D2 reads it
+with `FetchAnswer` and its read token. the box may be closed by then: it
+keeps the answer. only a holder of the code can make a request, and only D2
+can read the answer. both devices need the server feature `answers`; else
+the client shows the upgrade problem.
 
 both devices show the same string of 6 digits ("123 456"): the first 4
 bytes of SHA-256 of `im-link-sas-v1`, one zero byte, the link secret, the
@@ -803,8 +807,8 @@ layers. the inner layer is HPKE single-shot (DHKEM X25519, HKDF-SHA256,
 ChaCha20-Poly1305) to `reply_key`, with info `im-link-reply-v2` and the
 leaf of D2 as aad. the outer layer is XChaCha20-Poly1305 with the key from
 `im-link-reply-v1`, one zero byte, and the link secret. so a holder of the
-code (secret and read token) cannot open the reply: it needs the private
-key that stays on D2. the inner plain text is, in this order:
+code (secret) cannot open the reply: it needs the private key that stays on
+D2. the inner plain text is, in this order:
 
 | bytes | field |
 | --- | --- |

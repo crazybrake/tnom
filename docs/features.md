@@ -76,7 +76,7 @@ change. the state is of 2026-11-09.
   (`find_or_add`). tests: `gateways.rs`
   (`a_chat_on_another_gateway_goes_to_a_linked_device`), `devices_sync.rs`
   (`a_chat_on_the_second_gateway_moves_to_a_new_device`).
-- the gateways of a profile reach its other devices (`IMLNK003`):
+- the gateways of a profile reach its other devices (`IMLNK004`):
   `LinkReply.gateways` (a list of `GatewayGrant`, the first entry is the
   first gateway) in `group/link_code.rs`, built in `confirm_link` and read
   in `await_link_welcome` (`client/devices.rs`); `SelfApp::Gateway` after
@@ -94,13 +94,12 @@ change. the state is of 2026-11-09.
   and `Client::initialize_from_link` take a `Connector` that makes the
   mailbox of a `ConnectionInfo`; the worker gives one `LazyMailbox` for
   each gateway, and a test with one mailbox uses `single`. a request of a
-  chat goes to the gateway of the chat; the self group, a device link, and
-  the reply logs of a link use the first gateway (the lowest ID). a
-  deadline reaches each open mailbox and each later one. a mailbox whose
-  endpoint or pin differs from the gateway that asks is dropped and
-  connected again; `redeem` forgets the mailbox of a new gateway on each
-  error, also on a refused save. tests: `gateways.rs`
-  (`each_gateway_gets_its_own_mailbox`,
+  chat goes to the gateway of the chat; the self group and a device link
+  use the first gateway (the lowest ID). a deadline reaches each open
+  mailbox and each later one. a mailbox whose endpoint or pin differs from
+  the gateway that asks is dropped and connected again; `redeem` forgets
+  the mailbox of a new gateway on each error, also on a refused save.
+  tests: `gateways.rs` (`each_gateway_gets_its_own_mailbox`,
   `a_deadline_reaches_open_and_later_mailboxes`,
   `a_mailbox_of_another_pin_is_not_used_for_the_same_id` (unit),
   `a_refused_save_leaves_no_mailbox_for_the_next_gateway`).
@@ -556,15 +555,19 @@ change. the state is of 2026-11-09.
   link code in a chat line is refused. tests: `im-tui/tests/screen.rs`.
 - new profile from a link code (no enrollment):
   `Client:: initialize_from_link`, `link_connection` (`client/devices.rs`);
-  D1 makes the reply log in `link_device` and keeps its tokens in
-  `LinkOffer`; `LinkReply` holds the enrollment of D1
-  (`group/link_code.rs`); `State.enrollment` is `Option`, and a log action
-  without it gives `DeviceProblem::NotLinked`. the worker start is `Start`
+  a link code makes no log: D2 posts with `answer_hash` and keeps an
+  `AnswerRef` in `LinkJoin`, and D1 writes the reply with `Answer` to the
+  slot (`LinkWaiting.number`, `Target::Answer`) in `send_link_welcome`;
+  `LinkReply` holds the enrollment of D1 (`group/link_code.rs`);
+  `State.enrollment` is `Option`, and a log action without it gives
+  `DeviceProblem::NotLinked`. the worker start is `Start`
   (`im-app/src/worker.rs`), the shared texts are in
   `im-app/src/onboard.rs`. GUI: screens `LinkCode`, `LinkName`, `LinkSas`
   (`im-gui/src/model/unlock.rs`, `views/onboarding.rs`). terminal: the
   endpoint step of `Wizard` takes a link code, then a device name. tests:
-  `im-evidence/tests/devices.rs` (`a_device_links_without_an_enrollment`).
+  `im-evidence/tests/devices.rs` (`a_device_links_without_an_enrollment`,
+  `a_link_code_makes_no_reply_log`, `an_old_link_code_says_older_version`,
+  `a_code_holder_cannot_read_the_reply`).
 - tests: unit tests in `group/device.rs`, `client/sync.rs`,
   `client/sync/own_device.rs`, `chat_crypto/tests.rs`,
   `chat_crypto/group/tests.rs`; `im-core/tests/group_rules.rs`,

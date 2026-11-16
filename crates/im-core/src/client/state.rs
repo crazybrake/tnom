@@ -155,9 +155,6 @@ pub(super) struct LinkOffer {
     pub secret: Token,
     pub expires_at: u64,
     pub after: u64,
-    /// The reply log that this offer made for the new device.
-    pub reply: LogRef,
-    pub reply_manage: Token,
     pub request: Option<LinkWaiting>,
 }
 
@@ -176,6 +173,8 @@ where
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LinkWaiting {
+    /// The number of the request in the join box: its answer slot.
+    pub number: u64,
     pub package: Blob,
     pub name: String,
     pub leaf: MemberId,
@@ -189,9 +188,15 @@ pub(super) struct LinkWaiting {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LinkJoin {
-    /// The reply log of the code and its read token.
-    pub reply_log: LogId,
-    pub reply_read: Token,
+    /// Where the reply comes: the slot of the post in the join box.
+    /// `number` is 0 until the server took the post. The read token is
+    /// saved before the first post.
+    pub answer: AnswerRef,
+    /// The write token of the box, for a post that is sent again.
+    pub write: Token,
+    /// The exact sealed request; a post sent again has the same bytes
+    /// and the same hash.
+    pub request: Blob,
     pub primary: MemberId,
     pub sas: String,
     /// Opens the reply; it holds the self log tokens.
@@ -199,8 +204,6 @@ pub(super) struct LinkJoin {
     /// The HPKE private key of this link; never logged.
     pub reply_private: Token,
     pub expires_at: u64,
-    /// The box of the code; a repeat of the same code is refused.
-    pub join_box: LogId,
 }
 
 /// The primary brings one new device into one chat.
@@ -1348,6 +1351,7 @@ mod tests {
         serde_json::json!({
             "join_box": tok(1), "write": tok(2), "secret": tok(3),
             "expires_at": 99, "after": 0,
+            "reply": old_log(), "reply_manage": tok(9),
             "request": if request { waiting } else { serde_json::Value::Null },
         })
     }
@@ -1362,6 +1366,21 @@ mod tests {
             assert_eq!(own.cursor, 3);
             assert!(own.gid.is_some());
         }
+    }
+
+    #[test]
+    fn a_link_with_a_reply_log_is_dropped_at_load() {
+        // The form of D2 before the answer slots: a reply log.
+        let mut value = own_value();
+        value["gid"] = serde_json::Value::Null;
+        value["joining"] = serde_json::json!({
+            "reply_log": tok(5), "reply_read": tok(6), "primary": tok(4),
+            "sas": "123 456", "secret": tok(3), "reply_private": tok(2),
+            "expires_at": 99, "join_box": tok(1),
+        });
+        let own: OwnDevices = serde_json::from_value(value).unwrap();
+        assert!(own.joining.is_none());
+        assert!(own.gid.is_none() && own.devices.is_none());
     }
 
     #[test]
@@ -1394,12 +1413,6 @@ mod tests {
             secret: Fixed([3; 32]),
             expires_at: 99,
             after: 0,
-            reply: LogRef {
-                log: Fixed([5; 32]),
-                read: Fixed([6; 32]),
-                write: Fixed([7; 32]),
-            },
-            reply_manage: Fixed([9; 32]),
             request: None,
         };
         value["offer"] = serde_json::to_value(offer).unwrap();

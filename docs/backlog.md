@@ -215,9 +215,7 @@ the stage of device removal.
   Update proposal, path leaf change (`self_group.rs:470,474,492`).
   `to_extension` does not validate; add a comment (`self_state.rs:917`).
 - `await_link_welcome`: a fetch error skips the `WELCOME_WAIT` cleanup
-  (`devices.rs:443`). the self log and the reply log are made before a
-  transaction that can fail; the reply log manage token is dropped
-  (`devices.rs:225,318`).
+  (`devices.rs:443`).
 - the `LinkReply` AEAD has no AAD and the header has no version
   (`link_code.rs:201-245`). `decode` allows 300 s skew past the 10 min life
   (`link_code.rs:86,167`). error text "invalid code" against "invalid link
@@ -551,8 +549,6 @@ each new code gets a row in the same change.
   show to others.
 - a rule against key changes before the end of a period: a gateway that
   makes a new list for each person in turn is not found today.
-- helper logs (join and link) cost a chat token and get no refund until
-  stage C.
 - a lost reply of `Redeem` keeps the voucher (the pending secret), but the
   first batch of tokens of that reply is lost: the probe `Issue` gives a
   new batch, and the server counts both in the budget. a start by another
@@ -594,8 +590,7 @@ each new code gets a row in the same change.
   but a crash or a lost connection between `settle` and the save still
   loses the place. to do: save the log, the manage token, and `paid` as a
   pending log in the transaction that removes the token, and delete it at
-  the next sync. the reply logs of a link (`devices.rs`) pay by a token and
-  keep no `paid` flag; look at them with this item.
+  the next sync. look at the self log of `create_self` with this item.
 - unlinkability by connection (threat model a4): `pay` sends `issue` and
   then `create_log` on one TLS connection, so an operator links a refill to
   the next new log. to do: a separate connection for `issue`, `redeem`, and

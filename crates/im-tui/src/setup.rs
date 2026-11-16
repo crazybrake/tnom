@@ -530,8 +530,6 @@ mod tests {
             secret: Zeroizing::new([4; 32]),
             expires_at: now + LINK_LIFETIME,
             primary: MemberId(Fixed([5; 32])),
-            reply_log: Fixed([6; 32]),
-            reply_read: Fixed([7; 32]),
         }
         .encode()
         .unwrap()
@@ -604,7 +602,7 @@ mod tests {
     fn a_bad_link_code_is_refused_and_cleared() {
         let mut wizard = Wizard::incomplete();
         // The magic of a link code, but no fields: it is damaged.
-        wizard.input.push_str("im:SU1MTkswMDMAAAAA");
+        wizard.input.push_str("im:SU1MTkswMDQAAAAA");
         assert_eq!(wizard.submit().err(), Some(onboard::NOT_LINK_CODE));
         assert!(wizard.input.is_empty());
     }

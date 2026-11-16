@@ -11,13 +11,11 @@ use im_core::client::{
     Client, DeviceProblem, DeviceView, Setup, TransferState, TransferView,
     Verification,
 };
-use im_core::group::link_code::{
-    new_reply_key, open_link_reply, LinkCode, LINK_LIFETIME,
-};
+use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
 use im_core::group::{MemberId, Role};
 use im_core::mailbox::ServiceError;
 use im_core::vault::Vault;
-use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use im_wire::{Blob, Code, Fixed, Operation};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn problem(error: &anyhow::Error) -> Option<DeviceProblem> {
@@ -801,7 +799,7 @@ fn a_damaged_link_code_is_refused() -> Result<()> {
     let result = Client::initialize_from_link(
         vault,
         im_core::client::single(fixture.mailbox()),
-        "im:SU1MTkswMDMA",
+        "im:SU1MTkswMDQA",
         "Phone",
     );
     assert!(result.is_err());
@@ -829,7 +827,44 @@ fn a_newer_link_code_says_newer_version() -> Result<()> {
 }
 
 #[test]
-fn a_code_holder_cannot_open_the_reply() -> Result<()> {
+fn a_link_code_makes_no_reply_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let mut phone = fixture.client("d2")?;
+    let code = first.link_device(PASSWORD)?;
+    // Only the self log of D1 exists: the code made no other log.
+    let logs = fixture.shared.count("create_log");
+    assert_eq!(logs, 1);
+    phone.join_device(&code, "Phone")?;
+    first.sync()?;
+    first.confirm_link(true)?;
+    sync_all(&mut [&mut first, &mut phone])?;
+    assert_eq!(phone.snapshot()?.devices.len(), 2);
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    Ok(())
+}
+
+#[test]
+fn an_old_link_code_says_older_version() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let mut second = fixture.client("d2")?;
+    let code = first.link_device(PASSWORD)?;
+    let body = code.strip_prefix("im:").unwrap();
+    let mut bytes = URL_SAFE_NO_PAD.decode(body)?;
+    bytes[..8].copy_from_slice(b"IMLNK003");
+    let old = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
+    let error = second.join_device(&old, "Phone").unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::Older));
+    assert_eq!(
+        DeviceProblem::Older.description(),
+        "This code is from an older version; ask for a new code"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_code_holder_cannot_read_the_reply() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut first = fixture.client("d1")?;
     let mut phone = fixture.client("d2")?;
@@ -839,33 +874,20 @@ fn a_code_holder_cannot_open_the_reply() -> Result<()> {
     phone.join_device(&code, "Phone")?;
     first.sync()?;
     first.confirm_link(true)?;
+    // The reply is in the slot, but the read token is random on D2: the
+    // code does not hold it.
+    let fetched = fixture.mailbox().request(Operation::FetchAnswer {
+        join_box: seen.join_box.clone(),
+        number: 1,
+        read: seen.pin.clone(),
+    });
+    let error = fetched.err().unwrap();
+    assert!(matches!(
+        error.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    ));
     sync_all(&mut [&mut first, &mut phone])?;
     assert_eq!(phone.snapshot()?.devices.len(), 2);
-    // Anyone who saw the code reads the reply log and has the secret.
-    let Reply::Records { records, .. } =
-        fixture.mailbox().request(Operation::Fetch {
-            log: seen.reply_log.clone(),
-            read: seen.reply_read.clone(),
-            after: 0,
-            limit: MAX_FETCH,
-        })?
-    else {
-        panic!("expected records");
-    };
-    let payloads: Vec<_> =
-        records.iter().filter_map(|r| r.payload.as_ref()).collect();
-    assert!(!payloads.is_empty());
-    let (guess, _) = new_reply_key()?;
-    let leaf = MemberId(im_wire::Fixed([1; 32]));
-    for payload in payloads {
-        assert!(open_link_reply(
-            &seen.secret,
-            payload.data(),
-            &guess,
-            &leaf
-        )
-        .is_err());
-    }
     Ok(())
 }
 

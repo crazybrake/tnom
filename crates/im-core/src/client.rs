@@ -429,16 +429,6 @@ fn hash(token: &Token) -> Hash {
     Fixed(Sha256::digest(token.0).into())
 }
 
-/// The `answer_hash` of a device link post until task 5 moves the link
-/// to answer slots. It depends only on the request, so that a post sent
-/// again gets the first number and not a conflict.
-pub(crate) fn placeholder_answer_hash(request: &[u8]) -> Hash {
-    let mut sha = Sha256::new();
-    sha.update(b"im answer placeholder");
-    sha.update(request);
-    Fixed(sha.finalize().into())
-}
-
 /// A random read token for the answer of a join post. The post names
 /// its hash, the same hash that the server checks in `FetchAnswer`.
 pub(crate) fn new_read() -> Result<Token> {

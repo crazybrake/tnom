@@ -427,15 +427,16 @@ GUI copies the shown code into one. the copy can stay in freed memory. the
 terminal has the same limit, because the strings of ratatui are not
 zeroized. the code lives at most 10 minutes and works one time.
 
-a link code also names a reply log of the first device and holds its read
-token. a person who sees the code can read that log, and has the link
-secret too. the reply in the log is also sealed with HPKE to a one-time key
-that the new device makes and keeps, so a seen code gives only the
-ciphertext: no log tokens and no enrollment secret. a seen code gives the
-same as before (the stranger can request a link, and the SAS, which covers
-that key, and the approval on the first device stop it). a code that is not
-seen gives nothing. the new device needs no enrollment secret of its own,
-so a person with only the first device can start a new profile.
+the reply to a link goes to an answer slot of the join box. the read token
+of the slot is random on the new device and is not in the code, so a person
+who sees the code cannot read the slot, and has the link secret only. the
+reply is also sealed with HPKE to a one-time key that the new device makes
+and keeps, so a seen code gives only the ciphertext: no log tokens and no
+enrollment secret. a seen code gives the same as before (the stranger can
+request a link, and the SAS, which covers that key, and the approval on the
+first device stop it). a code that is not seen gives nothing. the new
+device needs no enrollment secret of its own, so a person with only the
+first device can start a new profile.
 
 the profile lock (`profile.lock`, an advisory `flock`) stops two honest
 clients from writing one profile. it does not stop a hostile program of the

@@ -755,8 +755,6 @@ mod tests {
             secret: Zeroizing::new([4; 32]),
             expires_at: now + LINK_LIFETIME,
             primary: MemberId(Fixed([5; 32])),
-            reply_log: Fixed([6; 32]),
-            reply_read: Fixed([7; 32]),
         };
         code.encode().unwrap()
     }

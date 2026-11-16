@@ -8,13 +8,14 @@ use super::state::*;
 use super::sync::{member, valid_package};
 use super::tokens;
 use super::{state, transfer, Client, ConnectionInfo, Connector};
+use crate::group::AnswerRef;
 use crate::{
     chat_crypto::{
         self,
         self_group::{self, SelfOpened},
     },
     group::{
-        contact::NewerCode,
+        contact::{NewerCode, UnsupportedCode},
         device::MAX_DEVICES,
         extension::valid_own_name,
         link_code::{
@@ -52,6 +53,8 @@ pub enum DeviceProblem {
     NotPrimary,
     /// The link code is from a newer version.
     Newer,
+    /// The link code is from an older version.
+    Older,
 }
 
 impl DeviceProblem {
@@ -75,6 +78,9 @@ impl DeviceProblem {
             Self::NotPrimary => "Link a new device on your primary device",
             Self::Newer => {
                 "This code is from a newer version; update the app"
+            }
+            Self::Older => {
+                "This code is from an older version; ask for a new code"
             }
         }
     }
@@ -114,6 +120,8 @@ fn decode_link(text: &str) -> Result<LinkCode> {
             DeviceProblem::Expired.into()
         } else if error.is::<NewerCode>() {
             DeviceProblem::Newer.into()
+        } else if error.is::<UnsupportedCode>() {
+            DeviceProblem::Older.into()
         } else {
             error
         }
@@ -138,8 +146,6 @@ fn link_code(
         secret: Zeroizing::new(offer.secret.0),
         expires_at: offer.expires_at,
         primary: own.leaf.clone(),
-        reply_log: offer.reply.log.clone(),
-        reply_read: offer.reply.read.clone(),
     })
 }
 
@@ -196,7 +202,7 @@ fn may_join(state: &State) -> bool {
 /// The join box of a link that still waits.
 fn waiting_box(state: &State) -> Option<&im_wire::LogId> {
     let joining = state.own.as_ref()?.joining.as_ref()?;
-    Some(&joining.join_box)
+    Some(&joining.answer.join_box)
 }
 
 impl Client {
@@ -256,17 +262,12 @@ impl Client {
         else {
             return Err(anyhow!("unexpected service response"));
         };
-        // The new device has no enrollment: this device makes the
-        // reply log, and the code holds its read token.
-        let (reply, reply_manage, _) = self.create_log(gateway)?;
         let offer = LinkOffer {
             join_box,
             write,
             secret: token()?,
             expires_at: now()? + LINK_LIFETIME,
             after: 0,
-            reply,
-            reply_manage,
             request: None,
         };
         let text = link_code(&state, &own, &offer)?.encode()?;
@@ -442,27 +443,13 @@ impl Client {
             },
         )?;
         let gateway = state.first_gateway()?.id;
-        let posted = self.mailboxes.get(&state, gateway)?.request(
-            Operation::PostJoin {
-                join_box: code.join_box.clone(),
-                write: code.write.clone(),
-                answer_hash: super::placeholder_answer_hash(&request),
-                request: Blob::new(request)?,
-            },
-        );
-        match posted {
-            Ok(Reply::Posted { .. }) => {}
-            Ok(_) => return Err(anyhow!("unexpected service response")),
-            Err(error) => {
-                return Err(match error.downcast_ref::<ServiceError>() {
-                    Some(ServiceError(Code::Closed)) => {
-                        DeviceProblem::Used.into()
-                    }
-                    _ => error,
-                });
-            }
-        }
+        self.need_answers(&state, gateway)?;
+        let previous = state.own.clone();
         let shown = sas(&code.secret, &code.primary, &leaf, &reply_key);
+        // The read token and the request are saved before the first
+        // post, so that a post sent again has the same bytes and the
+        // same hash.
+        let read = super::new_read()?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(may_join(&state), DeviceProblem::NotEmpty);
@@ -478,14 +465,18 @@ impl Client {
                 devices: None,
                 offer: None,
                 joining: Some(LinkJoin {
-                    reply_log: code.reply_log.clone(),
-                    reply_read: code.reply_read.clone(),
+                    answer: AnswerRef {
+                        join_box: code.join_box.clone(),
+                        number: 0,
+                        read: read.clone(),
+                    },
+                    write: code.write.clone(),
+                    request: Blob::new(request.clone())?,
                     primary: code.primary.clone(),
                     sas: shown.clone(),
                     secret: Fixed(*code.secret),
                     reply_private: reply_private.clone(),
                     expires_at: code.expires_at,
-                    join_box: code.join_box.clone(),
                 }),
                 pending: None,
                 transfer: Vec::new(),
@@ -495,7 +486,81 @@ impl Client {
             });
             state.save(conn)
         })?;
+        if let Err(error) = self.post_link() {
+            // The caller sees the error, so the attempt ends: the state
+            // is as before this call. (Only a stop between the save and
+            // the post leaves the attempt; the next sync posts the same
+            // request again.)
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                state.own = previous;
+                state.save(conn)
+            })?;
+            return Err(error);
+        }
         Ok(shown)
+    }
+
+    /// Posts the saved request of a new device. The number of the post
+    /// goes in the answer slot. `Closed` is `Used`; `Closed` and
+    /// `Unauthorized` end the attempt.
+    fn post_link(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let Some(joining) =
+            state.own.as_ref().and_then(|own| own.joining.as_ref())
+        else {
+            return Ok(());
+        };
+        if joining.answer.number != 0 {
+            return Ok(());
+        }
+        let gateway = state.first_gateway()?.id;
+        self.need_answers(&state, gateway)?;
+        let posted = self.mailboxes.get(&state, gateway)?.request(
+            Operation::PostJoin {
+                join_box: joining.answer.join_box.clone(),
+                write: joining.write.clone(),
+                answer_hash: super::hash(&joining.answer.read),
+                request: joining.request.clone(),
+            },
+        );
+        match posted {
+            Ok(Reply::Posted { number }) => {
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    if let Some(join) = state
+                        .own
+                        .as_mut()
+                        .and_then(|own| own.joining.as_mut())
+                    {
+                        join.answer.number = number;
+                    }
+                    state.save(conn)
+                })
+            }
+            Ok(_) => Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                let code = error
+                    .downcast_ref::<ServiceError>()
+                    .map(|ServiceError(code)| *code);
+                if !matches!(code, Some(Code::Closed | Code::Unauthorized))
+                {
+                    return Err(error);
+                }
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    if let Some(own) = state.own.as_mut() {
+                        own.joining = None;
+                    }
+                    state.save(conn)
+                })?;
+                Err(if code == Some(Code::Closed) {
+                    DeviceProblem::Used.into()
+                } else {
+                    error
+                })
+            }
+        }
     }
 
     /// The person compared the SAS. On a match the primary commits the
@@ -550,12 +615,16 @@ impl Client {
                 &waiting.reply_key,
                 &waiting.leaf,
             )?;
+            let slot = Target::Answer {
+                join_box: offer.join_box.clone(),
+                number: waiting.number,
+            };
             own.offer = None;
             own.pending = Some(PendingCommit {
                 commit: Blob::new(commit)?,
                 seq: None,
                 welcome: Some(Blob::new(reply)?),
-                replies: vec![Target::Log(offer.reply)],
+                replies: vec![slot],
                 access: Vec::new(),
                 close: Vec::new(),
                 user: true,
@@ -591,15 +660,36 @@ impl Client {
         else {
             return Ok(());
         };
-        let Reply::Records { records, .. } =
-            self.first_mailbox()?.request(Operation::Fetch {
-                log: joining.reply_log.clone(),
-                read: joining.reply_read.clone(),
-                after: 0,
-                limit: MAX_FETCH,
-            })?
-        else {
-            return Err(anyhow!("unexpected service response"));
+        // No number: the post is not stored yet. Post it again.
+        if joining.answer.number == 0 {
+            self.post_link()?;
+            return Ok(());
+        }
+        let state = self.state()?;
+        let gateway = state.first_gateway()?.id;
+        self.need_answers(&state, gateway)?;
+        let fetched = self.mailboxes.get(&state, gateway)?.request(
+            Operation::FetchAnswer {
+                join_box: joining.answer.join_box.clone(),
+                number: joining.answer.number,
+                read: joining.answer.read.clone(),
+            },
+        );
+        // An unknown number or a wrong token gets `unauthorized`: the
+        // server dropped the request, so no reply will come. The
+        // expiry below ends the wait.
+        let records: Vec<Blob> = match fetched {
+            Ok(Reply::Answer { answer }) => answer.into_iter().collect(),
+            Ok(_) => return Err(anyhow!("unexpected service response")),
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<ServiceError>(),
+                    Some(ServiceError(Code::Unauthorized))
+                ) =>
+            {
+                Vec::new()
+            }
+            Err(error) => return Err(error),
         };
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -613,8 +703,7 @@ impl Client {
             }
             let first_pin = state.first_gateway()?.connection.pin.clone();
             let own = state.own.as_mut().ok_or_else(invalid)?;
-            for record in &records {
-                let Some(payload) = &record.payload else { continue };
+            for payload in &records {
                 let Ok(reply) = open_link_reply(
                     &joining.secret.0,
                     payload.data(),
@@ -728,6 +817,7 @@ impl Client {
                         continue;
                     }
                     offer.request = Some(LinkWaiting {
+                        number: entry.number,
                         package: Blob::new(request.key_package)?,
                         name: request.name,
                         sas: sas(
@@ -909,17 +999,29 @@ impl Client {
         }
         if let Some(welcome) = &pending.welcome {
             for reply in &pending.replies {
-                // A link answers in a reply log until task 5.
-                let Target::Log(reply) = reply else { continue };
+                // A link from before the answer slots has a reply log
+                // that no device reads: its welcome has no place.
+                let Target::Answer { join_box, number } = reply else {
+                    continue;
+                };
+                let (Some(log), Some(manage)) = (&own.log, &own.manage)
+                else {
+                    continue;
+                };
+                let state = self.state()?;
+                let gateway = state.first_gateway()?.id;
+                self.need_answers(&state, gateway)?;
                 let sent =
-                    self.first_mailbox()?.request(Operation::Append {
-                        log: reply.log.clone(),
-                        write: reply.write.clone(),
-                        record: welcome.clone(),
-                        record_hash: None,
+                    self.first_mailbox()?.request(Operation::Answer {
+                        log: log.log.clone(),
+                        manage: manage.clone(),
+                        join_box: join_box.clone(),
+                        number: *number,
+                        answer: welcome.clone(),
                     });
-                // A refused reply log is final: a retry would repeat
-                // for ever.
+                // A refused answer is final (`conflict`: answered
+                // before; `unauthorized`: the request is gone): a retry
+                // would repeat for ever.
                 if let Err(error) = sent {
                     let retry = match error.downcast_ref::<ServiceError>()
                     {

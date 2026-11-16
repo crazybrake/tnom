@@ -1,7 +1,7 @@
 //! The code that links a new device, the sealed request of that
 //! device, and the short string that a user compares on both devices.
 
-use super::contact::NewerCode;
+use super::contact::{NewerCode, UnsupportedCode};
 use super::{extension::valid_own_name, LogRef, MemberId};
 use crate::codes::{check_magic, CodeAge};
 use anyhow::{anyhow, ensure, Result};
@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 pub const LINK_LIFETIME: u64 = 10 * 60;
 const PREFIX: &str = "im:";
-const MAGIC: &[u8; 8] = b"IMLNK003";
+const MAGIC: &[u8; 8] = b"IMLNK004";
 const MAX_ENDPOINT: usize = 1024;
 /// The most bytes of the JSON list of gateway grants in a reply.
 const MAX_GRANTS: usize = 64 * 1024;
@@ -73,9 +73,6 @@ pub struct LinkCode {
     pub expires_at: u64,
     /// The self group leaf of D1; the SAS and the welcome check use it.
     pub primary: MemberId,
-    /// The reply log that D1 made for D2, and its read token.
-    pub reply_log: LogId,
-    pub reply_read: Token,
 }
 
 fn invalid() -> anyhow::Error {
@@ -118,8 +115,6 @@ impl LinkCode {
         bytes.extend_from_slice(&self.write.0);
         bytes.extend_from_slice(&*self.secret);
         bytes.extend_from_slice(&self.primary.0 .0);
-        bytes.extend_from_slice(&self.reply_log.0);
-        bytes.extend_from_slice(&self.reply_read.0);
         bytes.extend_from_slice(
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
@@ -148,8 +143,10 @@ impl LinkCode {
             Ok(head)
         };
         let magic = take(8)?;
-        if let Err(CodeAge::Newer) = check_magic(magic, &[MAGIC]) {
-            return Err(NewerCode.into());
+        match check_magic(magic, &[MAGIC]) {
+            Err(CodeAge::Newer) => return Err(NewerCode.into()),
+            Err(CodeAge::Older) => return Err(UnsupportedCode.into()),
+            _ => {}
         }
         ensure!(magic == MAGIC, "invalid link code");
         let expires_at = u64::from_be_bytes(take(8)?.try_into()?);
@@ -158,8 +155,6 @@ impl LinkCode {
         let write = Fixed(take(32)?.try_into()?);
         let secret = Zeroizing::new(take(32)?.try_into()?);
         let primary = MemberId(Fixed(take(32)?.try_into()?));
-        let reply_log = Fixed(take(32)?.try_into()?);
-        let reply_read = Fixed(take(32)?.try_into()?);
         let length = u16::from_be_bytes(take(2)?.try_into()?) as usize;
         ensure!((1..=MAX_ENDPOINT).contains(&length), "invalid link code");
         let endpoint = std::str::from_utf8(take(length)?)
@@ -179,14 +174,12 @@ impl LinkCode {
             secret,
             expires_at,
             primary,
-            reply_log,
-            reply_read,
         })
     }
 }
 
 /// What D2 posts to the join box: its self group key package and its
-/// name. D1 answers in the reply log of the code.
+/// name. D1 answers in the answer slot of the post.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkRequest {
@@ -406,8 +399,6 @@ mod tests {
             secret: Zeroizing::new([4; 32]),
             expires_at: 1_000 + LINK_LIFETIME,
             primary: MemberId(Fixed([5; 32])),
-            reply_log: Fixed([6; 32]),
-            reply_read: Fixed([7; 32]),
         }
     }
 
@@ -431,8 +422,6 @@ mod tests {
         assert_eq!(*back.secret, [4; 32]);
         assert_eq!(back.expires_at, 1_000 + LINK_LIFETIME);
         assert_eq!(back.primary, MemberId(Fixed([5; 32])));
-        assert_eq!(back.reply_log, Fixed([6; 32]));
-        assert_eq!(back.reply_read, Fixed([7; 32]));
         assert!(!is_link_code("im:abc"));
         assert!(!is_link_code("hello"));
     }
@@ -690,7 +679,7 @@ mod tests {
         let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
         assert!(!is_link_code(&text));
         let error = LinkCode::decode(&text, 1_000).err().unwrap();
-        assert_eq!(error.to_string(), "invalid link code");
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
         let error = ContactCode::read(&text).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
     }
@@ -724,6 +713,20 @@ mod tests {
     }
 
     #[test]
+    fn an_imlnk003_code_is_older_and_not_a_link_code() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(b"IMLNK003");
+        bytes.extend_from_slice(&(1_000 + LINK_LIFETIME).to_be_bytes());
+        bytes.extend_from_slice(&[7; 32 * 7]);
+        bytes.extend_from_slice(&5u16.to_be_bytes());
+        bytes.extend_from_slice(b"a:700");
+        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        assert!(!is_link_code(&text));
+        let error = LinkCode::decode(&text, 1_000).err().unwrap();
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
+    }
+
+    #[test]
     fn an_imlnk002_code_is_refused_as_unsupported() {
         let mut bytes = vec![];
         bytes.extend_from_slice(b"IMLNK002");
@@ -734,12 +737,12 @@ mod tests {
         let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
         assert!(!is_link_code(&text));
         let error = LinkCode::decode(&text, 1_000).err().unwrap();
-        assert_eq!(error.to_string(), "invalid link code");
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
         let error = ContactCode::read(&text).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
         // the current code starts with the new prefix
         let current = code().encode().unwrap();
-        assert!(current.starts_with("im:SU1MTkswMDM"));
+        assert!(current.starts_with("im:SU1MTkswMDQ"));
         assert!(is_link_code(&current));
     }
 }

@@ -335,7 +335,8 @@ change. the state is of 2026-11-09.
   `the_self_group_stays_on_its_gateway_after_a_voucher_on_a_lower_one`,
   `a_voucher_on_another_gateway_lets_a_code_start_make_logs`,
   `a_sync_makes_the_self_group_that_a_first_try_missed`,
-  `a_code_start_that_leaves_its_only_chat_has_no_access`),
+  `a_code_start_that_leaves_its_only_chat_has_no_access`,
+  `a_chat_of_a_linked_device_lands_on_the_self_gateway`),
   `im-evidence/tests/groups.rs`
   (`an_admin_with_no_access_approves_but_makes_no_link`).
 

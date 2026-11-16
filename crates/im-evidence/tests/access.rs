@@ -1458,3 +1458,35 @@ fn a_code_start_that_leaves_its_only_chat_has_no_access() -> Result<()> {
     assert_no_access(&error);
     Ok(())
 }
+
+#[test]
+fn a_chat_of_a_linked_device_lands_on_the_self_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let t = fixture.second()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact()?;
+    // D1: first gateway S (id 0), self group on T (id 1)
+    let (mut d1, _) = from_code(&fixture, "b", &code)?;
+    d1.set_link_pause(std::time::Duration::ZERO);
+    assert_eq!(d1.redeem(&t.voucher())?, 1);
+    let link = d1.link_device(common::PASSWORD)?;
+    let (mut d2, _) = common::devices::from_link(&fixture, "b2", &link)?;
+    d1.sync()?;
+    d1.confirm_link(true)?;
+    settle(&mut [&mut alice, &mut d1, &mut d2])?;
+    // D2 makes a group on T; D1 reads it there and writes in it
+    let group = d2.create_group("Club")?;
+    settle(&mut [&mut alice, &mut d1, &mut d2])?;
+    let chat = d1
+        .snapshot()?
+        .chats
+        .into_iter()
+        .find(|chat| chat.label == "Club")
+        .expect("group on D1");
+    assert_eq!(chat.gateway, d1.snapshot()?.gateways[1].name);
+    d1.send(chat.id.clone(), "from D1")?;
+    settle(&mut [&mut alice, &mut d1, &mut d2])?;
+    assert!(common::devices::texts(&d2, &group)?
+        .contains(&("from D1".to_owned(), true)));
+    Ok(())
+}

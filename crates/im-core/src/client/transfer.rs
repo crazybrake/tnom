@@ -139,8 +139,9 @@ pub(super) struct ChatOffer {
     pub creator: Option<MemberId>,
     pub label: Option<String>,
     pub own_name: Option<String>,
-    /// The gateway of the chat log. None is the first gateway, and an
-    /// old device reads such an offer.
+    /// The gateway of the chat log. None is the gateway of the self
+    /// group (the first gateway for an older profile), and an old device
+    /// reads such an offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<ConnectionInfo>,
 }
@@ -758,10 +759,11 @@ fn welcomed(
         arrival.offer.log.write = access.write;
         arrival.offer.manage = access.manage;
     }
-    // An offer without a gateway is a chat on the first one.
+    // An offer without a gateway is a chat on the gateway of the self
+    // group, which both devices share.
     let gateway = match &arrival.offer.gateway {
         Some(connection) => find_or_add(state, connection)?,
-        None => state.first_gateway()?.id,
+        None => state.home()?.id,
     };
     let mut chat = match arrival.offer.kind {
         GroupKind::Direct => {

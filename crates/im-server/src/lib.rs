@@ -321,11 +321,7 @@ impl QueueService {
                 conn.query_row("SELECT count(*) FROM logs", [], |row| {
                     row.get(0)
                 })?;
-            let stored: i64 = conn.query_row(
-                "SELECT coalesce(sum(length(payload)),0) FROM records",
-                [],
-                |row| row.get(0),
-            )?;
+            let stored = stored_total(conn)? as i64;
             Ok(stats::Stats {
                 written_at: now,
                 live_logs: live_logs as u64,
@@ -540,6 +536,90 @@ fn remove_idle_logs(conn: &Connection, limits: &Limits) -> Result<()> {
     Ok(())
 }
 
+// Removes the requests and answers of all join boxes that are past
+// retention, open or closed: 14 days after the answer, or after the post
+// when there is no answer.
+fn sweep_requests(conn: &Connection, limits: &Limits) -> Result<()> {
+    let cutoff = limits.now.saturating_sub(RETENTION) as i64;
+    conn.execute(
+        "DELETE FROM join_requests
+         WHERE coalesce(answered_at,stored_at)<?1",
+        [cutoff],
+    )?;
+    Ok(())
+}
+
+// The same sweep for the join boxes of one log. It runs before a payload
+// sum, so that stale rows never count.
+fn purge_log_requests(
+    conn: &Connection,
+    log: &LogId,
+    limits: &Limits,
+) -> Result<()> {
+    let cutoff = limits.now.saturating_sub(RETENTION) as i64;
+    conn.execute(
+        "DELETE FROM join_requests
+         WHERE coalesce(answered_at,stored_at)<?2 AND box_id IN
+            (SELECT id FROM join_boxes WHERE log_id=?1)",
+        params![log.0.as_slice(), cutoff],
+    )?;
+    Ok(())
+}
+
+// The request payloads and the answers of the join boxes of a log.
+fn request_payload(conn: &Connection, log: &LogId) -> Result<u64> {
+    let bytes: i64 = conn.query_row(
+        "SELECT coalesce(sum(length(r.payload)+length(coalesce(r.answer,x''))),0)
+         FROM join_requests r JOIN join_boxes b ON r.box_id=b.id
+         WHERE b.log_id=?1",
+        [log.0.as_slice()],
+        |row| row.get(0),
+    )?;
+    Ok(bytes as u64)
+}
+
+// The payload of a log: its records, the requests of its join boxes,
+// and their answers. The log limit counts all three.
+fn log_payload(conn: &Connection, log: &LogId) -> Result<u64> {
+    let records: i64 = conn.query_row(
+        "SELECT coalesce(sum(length(payload)),0) FROM records
+         WHERE log_id=?1",
+        [log.0.as_slice()],
+        |row| row.get(0),
+    )?;
+    Ok(records as u64 + request_payload(conn, log)?)
+}
+
+// The payload of all logs, for the total limit and the statistics.
+fn stored_total(conn: &Connection) -> Result<u64> {
+    let bytes: i64 = conn.query_row(
+        "SELECT
+           (SELECT coalesce(sum(length(payload)),0) FROM records)
+         + (SELECT coalesce(sum(length(payload)
+              +length(coalesce(answer,x''))),0) FROM join_requests)",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(bytes as u64)
+}
+
+// Whether `extra` more bytes keep a log under its limit and the server
+// under the total limit.
+fn check_room(
+    conn: &Connection,
+    log: &LogId,
+    extra: usize,
+    limits: &Limits,
+) -> Result<()> {
+    purge_log_requests(conn, log, limits)?;
+    if log_payload(conn, log)? + extra as u64 > limits.log_bytes
+        || stored_total(conn)? + extra as u64 > limits.total_bytes
+    {
+        return reject(Code::Quota);
+    }
+    Ok(())
+}
+
 // Removes records past retention, then the oldest records over the size
 // limit of the log.
 fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
@@ -548,21 +628,19 @@ fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
         "DELETE FROM records WHERE log_id=?1 AND stored_at<?2",
         params![log.0.as_slice(), cutoff],
     )?;
+    // only records go; requests and answers stay for their retention
     loop {
-        let bytes: i64 = conn.query_row(
-            "SELECT coalesce(sum(length(payload)),0) FROM records
-             WHERE log_id=?1",
-            [log.0.as_slice()],
-            |row| row.get(0),
-        )?;
-        if bytes as u64 <= limits.log_bytes {
+        if log_payload(conn, log)? <= limits.log_bytes {
             return Ok(());
         }
-        conn.execute(
+        let removed = conn.execute(
             "DELETE FROM records WHERE log_id=?1 AND seq=(SELECT min(seq)
              FROM records WHERE log_id=?1)",
             [log.0.as_slice()],
         )?;
+        if removed == 0 {
+            return Ok(());
+        }
     }
 }
 
@@ -578,12 +656,14 @@ fn append(
         [log.0.as_slice()],
         |row| row.get(0),
     )?;
-    let total: i64 = conn.query_row(
-        "SELECT coalesce(sum(length(payload)),0) FROM records",
-        [],
-        |row| row.get(0),
-    )?;
-    if total as u64 + record.data().len() as u64 > limits.total_bytes {
+    // the requests and answers of the log do not give way to a record,
+    // so they bound the room of the records
+    purge_log_requests(conn, log, limits)?;
+    if request_payload(conn, log)? + record.data().len() as u64
+        > limits.log_bytes
+        || stored_total(conn)? + record.data().len() as u64
+            > limits.total_bytes
+    {
         return reject(Code::Quota);
     }
     // A member who floods the log slows down, so that real records are
@@ -841,6 +921,7 @@ fn dispatch(
                 _ => return reject(Code::Invalid),
             };
             remove_idle_logs(conn, limits)?;
+            sweep_requests(conn, limits)?;
             let count: i64 =
                 conn.query_row("SELECT count(*) FROM logs", [], |row| {
                     row.get(0)
@@ -940,15 +1021,22 @@ fn dispatch(
             if request.data().len() > MAX_JOIN_REQUEST {
                 return reject(Code::Invalid);
             }
-            let found: Option<(Vec<u8>, bool, i64)> = conn
+            let found: Option<(Vec<u8>, bool, i64, Vec<u8>)> = conn
                 .query_row(
-                    "SELECT write_hash, open, next_number FROM join_boxes
-                     WHERE id=?1",
+                    "SELECT write_hash, open, next_number, log_id
+                     FROM join_boxes WHERE id=?1",
                     [id.0.as_slice()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            let Some((stored, open, number)) = found else {
+            let Some((stored, open, number, owner)) = found else {
                 return reject(Code::Unauthorized);
             };
             if stored != hash(&write.0) {
@@ -957,12 +1045,12 @@ fn dispatch(
             if !open {
                 return reject(Code::Closed);
             }
-            let cutoff = limits.now.saturating_sub(RETENTION) as i64;
-            conn.execute(
-                "DELETE FROM join_requests
-                 WHERE box_id=?1 AND coalesce(answered_at,stored_at)<?2",
-                params![id.0.as_slice(), cutoff],
-            )?;
+            let owner: LogId = Fixed(
+                owner
+                    .try_into()
+                    .map_err(|_| anyhow!("stored log ID is malformed"))?,
+            );
+            purge_log_requests(conn, &owner, limits)?;
             // A client that lost the reply posts the same bytes again;
             // it gets the first number, and nothing is stored twice.
             // The same bytes with another answer hash are a conflict.
@@ -988,6 +1076,7 @@ fn dispatch(
             if count >= MAX_JOIN_REQUESTS {
                 return reject(Code::Quota);
             }
+            check_room(conn, &owner, request.data().len(), limits)?;
             conn.execute(
                 "INSERT INTO join_requests
                  (box_id,number,stored_at,payload,answer_hash)
@@ -1019,7 +1108,7 @@ fn dispatch(
             authorize(conn, &log, &manage, Access::Manage)?;
             touch(conn, &log, limits)?;
             join_box(conn, &log, &id)?;
-            purge_requests(conn, &id, limits)?;
+            purge_log_requests(conn, &log, limits)?;
             let found: Option<bool> = conn
                 .query_row(
                     "SELECT answer IS NOT NULL FROM join_requests
@@ -1034,20 +1123,7 @@ fn dispatch(
                 Some(false) => {}
             }
             // an answer counts in the payload of its log, as a record
-            let used: i64 = conn.query_row(
-                "SELECT
-                   (SELECT coalesce(sum(length(payload)),0) FROM records
-                    WHERE log_id=?1)
-                 + (SELECT coalesce(sum(length(r.answer)),0)
-                    FROM join_requests r JOIN join_boxes b
-                    ON r.box_id=b.id WHERE b.log_id=?1)",
-                [log.0.as_slice()],
-                |row| row.get(0),
-            )?;
-            if used as u64 + answer.data().len() as u64 > limits.log_bytes
-            {
-                return reject(Code::Quota);
-            }
+            check_room(conn, &log, answer.data().len(), limits)?;
             conn.execute(
                 "UPDATE join_requests SET answer=?3, answered_at=?4
                  WHERE box_id=?1 AND number=?2",

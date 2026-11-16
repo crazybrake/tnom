@@ -1002,10 +1002,65 @@ fn an_answer_counts_in_the_log_limit() {
     post(&mut service, &join_box, &write, vec![1]);
     post(&mut service, &join_box, &write, vec![2]);
     seq(append(&mut service, &log, vec![1; 2]));
-    let first = answer(&mut service, &log, &join_box, 1, vec![0; 8]);
+    // 2 bytes of requests and 2 of a record, so 6 more fit
+    let first = answer(&mut service, &log, &join_box, 1, vec![0; 6]);
     assert!(matches!(first, Outcome::Ok(Reply::Done)));
     let over = answer(&mut service, &log, &join_box, 2, vec![0; 1]);
     assert!(matches!(over, Outcome::Error(Code::Quota)));
+    // the requests and the answer take 8 bytes: a record of 3 is over
+    let record = append(&mut service, &log, vec![1; 3]);
+    assert!(matches!(record.outcome, Outcome::Error(Code::Quota)));
+    // a request is over the limit as well
+    let request = post(&mut service, &join_box, &write, vec![0; 3]);
+    assert!(matches!(request, Outcome::Error(Code::Quota)));
+}
+
+#[test]
+fn a_closed_box_loses_its_rows_to_the_sweep_after_fourteen_days() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    post(&mut service, &join_box, &write, vec![1; 100]);
+    post(&mut service, &join_box, &write, vec![2; 100]);
+    answer(&mut service, &log, &join_box, 1, vec![3; 50]);
+    close(&mut service, &log, &join_box);
+    assert_eq!(service.stats().unwrap().stored_bytes, 250);
+    CLOCK.with(|clock| clock.set(clock.get() + 14 * DAY - 1));
+    other_log(&mut service);
+    assert_eq!(service.stats().unwrap().stored_bytes, 250);
+    CLOCK.with(|clock| clock.set(clock.get() + 2));
+    // no fetch of the box: the pass of a new log removes the rows
+    other_log(&mut service);
+    assert_eq!(service.stats().unwrap().stored_bytes, 0);
+}
+
+fn other_log(service: &mut QueueService) {
+    ok(
+        service,
+        Operation::CreateLog {
+            enrollment: Some(ENROLLMENT),
+            token: None,
+            read_hash: hash(&Fixed([12; 32])),
+            write_hash: hash(&Fixed([13; 32])),
+            manage_hash: hash(&Fixed([14; 32])),
+        },
+    );
+}
+
+#[test]
+fn stale_answers_in_another_box_do_not_block_an_answer() {
+    let (_dir, mut service) = service();
+    service.set_log_limit(100);
+    let log = log(&mut service);
+    let (old_box, old_write) = join_box(&mut service, &log);
+    post(&mut service, &old_box, &old_write, vec![1]);
+    answer(&mut service, &log, &old_box, 1, vec![0; 90]);
+    close(&mut service, &log, &old_box);
+    CLOCK.with(|clock| clock.set(clock.get() + 14 * DAY + 1));
+    let (join_box, write) = join_box(&mut service, &log);
+    post(&mut service, &join_box, &write, vec![2]);
+    let done = answer(&mut service, &log, &join_box, 1, vec![0; 90]);
+    assert!(matches!(done, Outcome::Ok(Reply::Done)));
 }
 
 #[test]

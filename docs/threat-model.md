@@ -57,10 +57,13 @@ authenticity in that case.
   before the intended recipient.
 - control: a contact code with a join secret and expiry, a join box that
   closes after the first valid request, and independent peer verification.
-- control: an answer in a join box is at most 131072 bytes, counts in the
-  64 MiB payload of its log, and goes 14 days after it was written. the
-  joiner makes no log on the server, so a joiner gets no free log. only the
-  holder of the read token that matches the posted hash reads an answer.
+- control: an answer in a join box is at most 131072 bytes. the records,
+  the requests, and the answers of a log together stay under 64 MiB (and
+  under the total limit of the server), also in closed boxes. a sweep
+  removes a request 14 days after its post, and an answer 14 days after it
+  was written. the joiner makes no log on the server, so a joiner gets no
+  free log. only the holder of the read token that matches the posted hash
+  reads an answer.
 - limit: possession before first use can let a different person establish a
   contact. invitation possession alone must not produce verified status.
 - evidence: `completed_invitation_rejects_second_identity`,

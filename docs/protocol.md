@@ -100,13 +100,19 @@ box IDs and all tokens are random 32-byte values.
   most 131072 bytes). it stores one answer for a request. a second answer
   gets `conflict`, an unknown number gets `invalid`, and an answer that
   takes the payload of the log over 64 MiB gets `quota`. the payload of a
-  log counts its records and its answers.
+  log counts its records, the requests of its join boxes, and their
+  answers. `post_join` and `append` get `quota` by the same sum, and the
+  total limit of the server counts the same bytes. a trim of a full log
+  removes records only.
 - `fetch_answer` takes `join_box`, `number`, and `read`. it gives
   `answer {answer}`, with `answer: null` before the manager answers. a
   token that does not match the hash, an unknown number, and an expired
   answer get `unauthorized`. the box can be closed.
-- a closed box keeps its requests and answers. they go with their log, and
-  14 days after the answer (after the post, when there is no answer).
+- a closed box keeps its requests and answers, and `fetch_joins` lists them
+  until they go. they go with their log, and 14 days after the answer
+  (after the post, when there is no answer). a sweep removes them for each
+  box, open or closed, when a log is made, and before each sum of the
+  payload of a log.
 - the feature name `answers` in `hello` tells that a server takes
   `answer_hash`, `answer`, and `fetch_answer`. the server database of
   version 3 is not kept; there is no migration of old join requests.

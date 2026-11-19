@@ -186,7 +186,8 @@ impl App {
     }
 
     fn notice(&mut self, text: String, error: bool) {
-        self.session.state.notice = Some(Notice { text, error });
+        self.session.state.notice =
+            Some(Notice { text, error, hint: None });
     }
 
     fn perform(&mut self, action: Action) {

@@ -492,7 +492,10 @@ can also run `/access offer fox`; the other member answers with
 `/access accept`. In the GUI use "Ask for access" and "Invite to my server"
 in the member menu (in the Info of a direct chat for the other person), and
 the bar above the feed. The commands need a member whose app names
-`access-v1`.
+`access-v1`. A profile that started by enrollment has access but no
+registration and no invitations: it answers "Invitations need a
+registration on this server; redeem a voucher", and the GUI turns these
+items off with that reason.
 
 group commands show only in a group, and only when your role has the right.
 `MEMBER` is an alias or a local name, or a unique prefix of one. an own

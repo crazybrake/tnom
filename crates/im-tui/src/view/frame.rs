@@ -146,7 +146,11 @@ fn status_line(
     if let Some(notice) = &state.notice {
         let tone =
             if notice.error { style.error() } else { style.accent() };
-        spans.push(Span::styled(notice.text.clone(), tone));
+        let text = match notice.hint {
+            Some(hint) => format!("{}. {hint}", notice.text),
+            None => notice.text.clone(),
+        };
+        spans.push(Span::styled(text, tone));
         return Line::from(spans);
     }
     if let Some(search) = &state.view().search {

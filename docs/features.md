@@ -182,6 +182,27 @@ change. the state is of 2026-11-09.
 - `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
   invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
   used ends the ask as `AskEnd::Unusable`.
+- the notice of a new ask or offer has a neutral text ("NAME asks for
+  access to the server", "NAME offers you access"). the command hint
+  (`Notice.hint`, `ACCESS_HINT`) is shown only by the terminal view
+  (`im-tui/src/view/frame.rs`); the GUI has buttons. tests:
+  `the_notice_of_an_ask_has_no_command_and_the_hint_has_it`,
+  `im-tui/tests/screen.rs` `a_notice_with_a_hint_shows_the_command`.
+- a profile that started by enrollment has access but no registration, so
+  no invitation budget. `AccessProblem::NoRegistration` ("Invitations need
+  a registration on this server; redeem a voucher",
+  `Problem::NoRegistration`) comes from `make_right`, `begin_grant`,
+  `need_invitation`, and so from `create_invitation_on` and
+  `answer_ask(accept)`, before anything is saved. the GUI turns off "Invite
+  to my server", the direct-chat Info item, and the Accept button of an ask
+  (`model/members.rs` `chat_registered`, `ask_block`); the terminal
+  commands `/access offer` and `/access accept` answer it locally
+  (`state.rs` `no_registration`). tests:
+  `an_enrolled_profile_cannot_invite_and_saves_nothing`
+  (`im-evidence/tests/access.rs`),
+  `an_enrolled_profile_cannot_offer_or_accept_and_gets_the_reason`
+  (`im-app/tests/state.rs`),
+  `an_unregistered_profile_cannot_invite_or_accept_an_ask` (`im-gui`).
 - the gate of the actions that make a log is `Snapshot.has_access` (access
   on the home gateway), not `has_self`: an enrolled profile has access
   before its self group. `has_self` stays for a device link and the devices

@@ -14,8 +14,8 @@ use crate::model::feed::{
     changed_range, feed_rows_at, top_date, Bubble, FeedRow,
 };
 use crate::model::members::{
-    access_block, chat_balance, member_header, member_menu,
-    row as member_row, MemberAction,
+    access_block, ask_block, chat_balance, chat_registered, member_header,
+    member_menu, row as member_row, MemberAction,
 };
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::prelude::FluentBuilder as _;
@@ -31,6 +31,7 @@ use gpui_component::menu::PopupMenu;
 use gpui_component::message_scroller::{
     MessageScroller, MessageScrollerState,
 };
+use gpui_component::Disableable as _;
 use gpui_component::{ActiveTheme, Sizable as _};
 use im_app::action::Action;
 use im_app::view::ViewId;
@@ -366,9 +367,12 @@ impl Feed {
             return;
         }
         let balance = chat_balance(&state.snapshot.gateways, chat);
+        let registered = chat_registered(&state.snapshot.gateways, chat);
         let blocks: Vec<_> = actions
             .iter()
-            .map(|action| access_block(&member_row, *action, balance))
+            .map(|action| {
+                access_block(&member_row, *action, balance, registered)
+            })
             .collect();
         let feed = cx.weak_entity();
         let mut entries: Vec<MenuEntry> = member_header(found)
@@ -983,12 +987,14 @@ fn ask_row(
     match bar {
         AskBar::Asked | AskBar::Offered => {
             let no = if bar == AskBar::Asked { "Refuse" } else { "No" };
+            let registered =
+                chat_registered(&state.snapshot.gateways, chat);
+            let off = ask_block(bar == AskBar::Asked, registered);
+            let accept =
+                button("ask-accept", "Accept", answer(id.clone(), true));
             row = row
-                .child(button(
-                    "ask-accept",
-                    "Accept",
-                    answer(id.clone(), true),
-                ))
+                .children(off.map(|reason| div().text_xs().child(reason)))
+                .child(accept.disabled(off.is_some()))
                 .child(button("ask-refuse", no, answer(id, false)));
         }
         AskBar::Waiting => {

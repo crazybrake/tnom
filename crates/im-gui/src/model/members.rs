@@ -180,6 +180,28 @@ pub fn chat_balance(
         .and_then(|gateway| gateway.invite_balance)
 }
 
+/// Whether the gateway of the chat holds a registration of this
+/// profile. An unknown gateway counts as registered, so that nothing
+/// is blocked by a missing row.
+pub fn chat_registered(
+    gateways: &[im_core::client::GatewayView],
+    chat: &ChatView,
+) -> bool {
+    gateways
+        .iter()
+        .find(|gateway| gateway.name == chat.gateway)
+        .is_none_or(|gateway| gateway.registered)
+}
+
+/// The reason why the Accept button of an ask is off: an ask to this
+/// person needs an invitation, and a profile with no registration has
+/// none. An offer to this person needs nothing of the kind.
+pub fn ask_block(asked: bool, registered: bool) -> Option<&'static str> {
+    (asked && !registered).then(|| {
+        im_core::client::AccessProblem::NoRegistration.description()
+    })
+}
+
 /// The reason why an access item is off: the member's app is too old,
 /// or (for an offer) no invitation is left. None for each other item
 /// and for an item that works.
@@ -187,8 +209,9 @@ pub fn access_block(
     row: &MemberRow,
     action: MemberAction,
     balance: Option<(u32, u64)>,
+    registered: bool,
 ) -> Option<&'static str> {
-    block(row.access, action, balance)
+    block(row.access, action, balance, registered)
 }
 
 /// The access item for the other person of a direct chat, with the
@@ -197,6 +220,7 @@ pub fn access_block(
 pub fn direct_access(
     chat: &ChatView,
     balance: Option<(u32, u64)>,
+    registered: bool,
 ) -> Option<(MemberAction, Option<&'static str>)> {
     let peer = chat.peer_access.as_ref()?;
     let action = if chat.can_create {
@@ -210,16 +234,20 @@ pub fn direct_access(
     } else {
         MemberAction::AskAccess
     };
-    Some((action, block(peer.access, action, balance)))
+    Some((action, block(peer.access, action, balance, registered)))
 }
 
 fn block(
     access: bool,
     action: MemberAction,
     balance: Option<(u32, u64)>,
+    registered: bool,
 ) -> Option<&'static str> {
     use im_core::client::AccessProblem;
     match action {
+        MemberAction::OfferAccess if !registered => {
+            Some(AccessProblem::NoRegistration.description())
+        }
         MemberAction::AskAccess | MemberAction::OfferAccess if !access => {
             Some(AccessProblem::OldPeer.description())
         }
@@ -423,18 +451,24 @@ mod tests {
         assert!(!member_menu(&chat, zed).contains(&AskAccess));
         assert_eq!(OfferAccess.label(), "Invite to my server");
         assert_eq!(AskAccess.label(), "Ask for access");
-        assert_eq!(access_block(zed, OfferAccess, Some((2, 0))), None);
-        assert_eq!(access_block(zed, OfferAccess, None), None);
+        assert_eq!(
+            access_block(zed, OfferAccess, Some((2, 0)), true),
+            None
+        );
+        assert_eq!(access_block(zed, OfferAccess, None, true), None);
         // no invitation left: the item is off with the reason
         assert_eq!(
-            access_block(zed, OfferAccess, Some((0, 99))),
+            access_block(zed, OfferAccess, Some((0, 99)), true),
             Some("You have no invitations left on this server now")
         );
         chat.can_create = false;
         assert!(member_menu(&chat, zed).contains(&AskAccess));
         assert!(!member_menu(&chat, zed).contains(&OfferAccess));
         // the budget does not stop an ask
-        assert_eq!(access_block(zed, AskAccess, Some((0, 99))), None);
+        assert_eq!(
+            access_block(zed, AskAccess, Some((0, 99)), true),
+            None
+        );
     }
 
     #[test]
@@ -445,9 +479,12 @@ mod tests {
         let rows = member_rows(&chat);
         let zed = rows.iter().find(|r| r.title == "zed").unwrap();
         let reason = Some("This member's app cannot give access yet");
-        assert_eq!(access_block(zed, OfferAccess, Some((2, 0))), reason);
-        assert_eq!(access_block(zed, AskAccess, None), reason);
-        assert_eq!(access_block(zed, Verify, None), None);
+        assert_eq!(
+            access_block(zed, OfferAccess, Some((2, 0)), true),
+            reason
+        );
+        assert_eq!(access_block(zed, AskAccess, None, true), reason);
+        assert_eq!(access_block(zed, Verify, None, true), None);
     }
 
     #[test]
@@ -478,17 +515,17 @@ mod tests {
         use im_core::client::PeerAccess;
         let mut chat = crate::model::fixtures::chat("d", "Ann");
         // no peer yet: no item
-        assert_eq!(direct_access(&chat, None), None);
+        assert_eq!(direct_access(&chat, None, true), None);
         chat.peer_access = Some(PeerAccess {
             id: MemberId(Fixed([9; 32])),
             access: true,
         });
         assert_eq!(
-            direct_access(&chat, Some((2, 0))),
+            direct_access(&chat, Some((2, 0)), true),
             Some((MemberAction::OfferAccess, None))
         );
         assert_eq!(
-            direct_access(&chat, Some((0, 5))),
+            direct_access(&chat, Some((0, 5)), true),
             Some((
                 MemberAction::OfferAccess,
                 Some("You have no invitations left on this server now")
@@ -496,12 +533,12 @@ mod tests {
         );
         chat.can_create = false;
         assert_eq!(
-            direct_access(&chat, None),
+            direct_access(&chat, None, true),
             Some((MemberAction::AskAccess, None))
         );
         chat.peer_access.as_mut().unwrap().access = false;
         assert_eq!(
-            direct_access(&chat, None),
+            direct_access(&chat, None, true),
             Some((
                 MemberAction::AskAccess,
                 Some("This member's app cannot give access yet")
@@ -589,5 +626,24 @@ mod tests {
         assert_eq!(MemberAction::More.label(), "More…");
         let me = member_rows(&chat).into_iter().find(|r| r.own).unwrap();
         assert!(member_menu(&chat, &me).is_empty());
+    }
+
+    #[test]
+    fn an_unregistered_profile_cannot_invite_or_accept_an_ask() {
+        let text = "Invitations need a registration on this server; \
+                    redeem a voucher";
+        use MemberAction::*;
+        let chat = team(super::Role::Member, Rights::SEND);
+        let rows = member_rows(&chat);
+        let zed = rows.iter().find(|r| r.title == "zed").unwrap();
+        assert_eq!(
+            access_block(zed, OfferAccess, Some((2, 0)), false),
+            Some(text)
+        );
+        assert_eq!(access_block(zed, AskAccess, None, false), None);
+        assert_eq!(ask_block(true, false), Some(text));
+        assert_eq!(ask_block(true, true), None);
+        // an offer to this person needs no registration
+        assert_eq!(ask_block(false, false), None);
     }
 }

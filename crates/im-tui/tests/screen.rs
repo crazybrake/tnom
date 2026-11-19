@@ -177,6 +177,7 @@ fn a_notice_is_on_the_bottom_line() {
     state.notice = Some(im_app::state::Notice {
         text: "No matches".into(),
         error: true,
+        hint: None,
     });
     let lines = screen(80, 12, &state, &mut ui);
     assert!(lines.last().unwrap().contains("No matches"));
@@ -399,6 +400,7 @@ fn form_shows_a_failure_notice() {
     state.notice = Some(im_app::state::Notice {
         text: "Unlock or setup failed".into(),
         error: true,
+        hint: None,
     });
     let mut ui = im_tui::view::UiState::new(true);
     ui.form = Some(im_tui::setup::Wizard::new(false));
@@ -1113,4 +1115,18 @@ fn the_link_password_input_is_hidden() {
     assert!(text.contains("Password:"), "{text}");
     assert!(!text.contains("topsecret"), "{text}");
     assert!(text.contains("•••"), "{text}");
+}
+
+#[test]
+fn a_notice_with_a_hint_shows_the_command() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.notice = Some(im_app::state::Notice {
+        text: "bee-dog asks for access to the server".into(),
+        error: false,
+        hint: Some(im_app::state::ACCESS_HINT),
+    });
+    let lines = screen(100, 12, &state, &mut ui);
+    let last = lines.last().unwrap();
+    assert!(last.contains("asks for access to the server"));
+    assert!(last.contains("/access accept or /access refuse"));
 }

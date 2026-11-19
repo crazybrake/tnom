@@ -7,8 +7,9 @@ use super::{
     buttons, field_row, perform_in, popup, sheet, window_layer, MenuEntry,
 };
 use crate::model::members::{
-    access_block, chat_balance, member_header, member_menu, member_rows,
-    role_label, row, sections, MemberAction, MemberRow,
+    access_block, chat_balance, chat_registered, member_header,
+    member_menu, member_rows, role_label, row, sections, MemberAction,
+    MemberRow,
 };
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
@@ -155,9 +156,13 @@ impl InfoPanel {
             &self.bridge().read(cx).session.state.snapshot.gateways,
             chat,
         );
+        let registered = chat_registered(
+            &self.bridge().read(cx).session.state.snapshot.gateways,
+            chat,
+        );
         let blocks: Vec<_> = actions
             .iter()
-            .map(|action| access_block(row, *action, balance))
+            .map(|action| access_block(row, *action, balance, registered))
             .collect();
         let panel = cx.weak_entity();
         let entries = actions

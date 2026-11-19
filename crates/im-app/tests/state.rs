@@ -1333,3 +1333,64 @@ fn an_ask_in_a_group_needs_a_name() {
     assert!(state.dispatch(Action::AskAccess(String::new())).is_empty());
     assert!(errored(&state));
 }
+
+fn enrolled_only() -> im_core::client::GatewayView {
+    im_core::client::GatewayView {
+        id: 0,
+        name: String::new(),
+        endpoint: "127.0.0.1:7443".into(),
+        registered: false,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: None,
+    }
+}
+
+#[test]
+fn an_enrolled_profile_cannot_offer_or_accept_and_gets_the_reason() {
+    let text =
+        "Invitations need a registration on this server; redeem a voucher";
+    let mut view = group(Role::Member, 0);
+    view.asks = vec![ask_view("b", "fox-owl", false, false)];
+    let mut state = open(vec![view.clone()]);
+    state.apply(Event::Update(
+        Snapshot {
+            gateways: vec![enrolled_only()],
+            ..snapshot(vec![view])
+        },
+        false,
+    ));
+    assert!(state
+        .dispatch(Action::OfferAccess("fox-owl".into()))
+        .is_empty());
+    assert_eq!(notice(&state), text);
+    state.notice = None;
+    assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
+    assert_eq!(notice(&state), text);
+    // a refuse and an ask need no invitation
+    state.notice = None;
+    assert!(!state.dispatch(Action::AnswerAsk(None, false)).is_empty());
+    assert!(!state
+        .dispatch(Action::AskAccess("fox-owl".into()))
+        .is_empty());
+}
+
+#[test]
+fn the_notice_of_an_ask_has_no_command_and_the_hint_has_it() {
+    let mut state = open(vec![group(Role::Member, 0)]);
+    let mut view = group(Role::Member, 0);
+    view.asks = vec![ask_view("b", "fox-owl", false, false)];
+    state.apply(Event::Update(snapshot(vec![view]), false));
+    let shown = state.notice.as_ref().unwrap();
+    assert_eq!(shown.text, "fox-owl asks for access to the server");
+    assert!(!shown.text.contains('/'));
+    assert_eq!(shown.hint, Some("/access accept or /access refuse"));
+    let mut view = group(Role::Member, 0);
+    view.asks = vec![ask_view("c", "fox-owl", true, true)];
+    let mut state = open(vec![group(Role::Member, 0)]);
+    state.apply(Event::Update(snapshot(vec![view]), false));
+    let shown = state.notice.as_ref().unwrap();
+    assert_eq!(shown.text, "fox-owl offers you access");
+}

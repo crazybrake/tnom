@@ -114,6 +114,8 @@ pub enum Problem {
     NoBudget,
     /// The gateway refused the right of a grant.
     Refused,
+    /// The profile has access but no registration: no invitations.
+    NoRegistration,
 }
 
 impl Problem {
@@ -138,6 +140,9 @@ impl Problem {
             Self::OldPeer => AccessProblem::OldPeer.description(),
             Self::NoBudget => AccessProblem::NoBudget.description(),
             Self::Refused => AccessProblem::Refused.description(),
+            Self::NoRegistration => {
+                AccessProblem::NoRegistration.description()
+            }
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -154,6 +159,7 @@ impl Problem {
                 AccessProblem::OldPeer => Self::OldPeer,
                 AccessProblem::NoBudget => Self::NoBudget,
                 AccessProblem::Refused => Self::Refused,
+                AccessProblem::NoRegistration => Self::NoRegistration,
             });
         }
         error.downcast_ref::<ServiceError>().map(|error| match &error.0 {

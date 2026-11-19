@@ -61,11 +61,16 @@ pub enum Panel {
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
+/// The terminal commands that answer an ask or an offer.
+pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 const NOT_GROUP: &str = "Open a group first";
 
 pub struct Notice {
     pub text: String,
     pub error: bool,
+    /// A terminal command that answers the notice. Only the terminal
+    /// view shows it; the GUI has a button for it.
+    pub hint: Option<&'static str>,
 }
 
 pub struct Matches {
@@ -387,7 +392,7 @@ impl AppState {
             return Vec::new();
         };
         // An offer pays from an own server; an ask needs none.
-        if offer && self.no_chat_access() {
+        if offer && (self.no_chat_access() || self.no_registration()) {
             return Vec::new();
         }
         let (member, access) = if chat.kind == GroupKind::Direct {
@@ -471,7 +476,10 @@ impl AppState {
         };
         let (ask_id, is_offer) = (ask.id.clone(), ask.offer);
         // A yes to an ask spends an invitation of this person.
-        if accept && !is_offer && self.no_chat_access() {
+        if accept
+            && !is_offer
+            && (self.no_chat_access() || self.no_registration())
+        {
             return Vec::new();
         }
         self.action_pending = true;
@@ -677,18 +685,19 @@ impl AppState {
         let Some(ask) = new else { return };
         let who = clean_text(&ask.from_name);
         let text = if ask.offer {
-            format!("{who} offers you access. /access accept or /access refuse")
+            format!("{who} offers you access")
         } else {
-            format!(
-                "{who} asks for access to the server. \
-                 /access accept or /access refuse"
-            )
+            format!("{who} asks for access to the server")
         };
         self.say(text);
+        if let Some(notice) = &mut self.notice {
+            notice.hint = Some(ACCESS_HINT);
+        }
     }
 
     fn say(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), error: false });
+        self.notice =
+            Some(Notice { text: text.into(), error: false, hint: None });
     }
 
     /// A profile with no access on its home gateway: an action that
@@ -722,8 +731,27 @@ impl AppState {
         true
     }
 
+    /// The gateway of the active chat has access but no registration of
+    /// this profile (it started by enrollment): it has no invitations.
+    /// An unknown gateway counts as registered.
+    fn no_registration(&mut self) -> bool {
+        let Some(chat) = self.active_chat() else { return false };
+        let registered = self
+            .snapshot
+            .gateways
+            .iter()
+            .find(|gateway| gateway.name == chat.gateway)
+            .is_none_or(|gateway| gateway.registered);
+        if registered {
+            return false;
+        }
+        self.fail(AccessProblem::NoRegistration.description());
+        true
+    }
+
     fn fail(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), error: true });
+        self.notice =
+            Some(Notice { text: text.into(), error: true, hint: None });
     }
 
     fn select(&mut self, id: ChatId) {

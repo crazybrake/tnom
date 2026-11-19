@@ -4,7 +4,9 @@ use super::group_info::GroupUi;
 use super::{buttons, field_row, layer, perform_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::members::sections;
-use crate::model::members::{chat_balance, direct_access, MemberAction};
+use crate::model::members::{
+    chat_balance, chat_registered, direct_access, MemberAction,
+};
 use gpui::{
     div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context,
     Entity, InteractiveElement, IntoElement, ParentElement, Render,
@@ -296,7 +298,10 @@ impl Render for InfoPanel {
         let direct_item = direct
             .then(|| {
                 let balance = chat_balance(&state.snapshot.gateways, chat);
-                let (action, block) = direct_access(chat, balance)?;
+                let registered =
+                    chat_registered(&state.snapshot.gateways, chat);
+                let (action, block) =
+                    direct_access(chat, balance, registered)?;
                 let peer = chat.peer_access.as_ref()?.id.clone();
                 Some((action, block, Some(peer)))
             })

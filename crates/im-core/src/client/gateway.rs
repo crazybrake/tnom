@@ -20,10 +20,16 @@ pub enum AccessProblem {
     NoBudget,
     /// The gateway refused the right that a grant needs.
     Refused,
+    /// The profile has access (an enrollment) but no registration:
+    /// the gateway has no invitation budget for it.
+    NoRegistration,
 }
 
 pub const NO_ACCESS_TEXT: &str =
     "You have no access to this server. Ask a member for access.";
+
+pub const NO_REGISTRATION_TEXT: &str =
+    "Invitations need a registration on this server; redeem a voucher";
 
 impl AccessProblem {
     pub fn description(self) -> &'static str {
@@ -36,6 +42,7 @@ impl AccessProblem {
             Self::Refused => {
                 "The server refused the invitation; try again later"
             }
+            Self::NoRegistration => NO_REGISTRATION_TEXT,
         }
     }
 }

@@ -2495,3 +2495,36 @@ fn a_registered_profile_stays_open_when_the_join_gets_no_reply(
     assert_eq!(setup_of(&bob, &chat), Setup::Ready);
     Ok(())
 }
+
+#[test]
+fn an_enrolled_profile_cannot_invite_and_saves_nothing() -> Result<()> {
+    const TEXT: &str = "Invitations need a registration on this server; \
+                        redeem a voucher";
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    assert!(!alice.snapshot()?.gateways[0].registered);
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let ask = asks(&alice, &group)[0].id.clone();
+    let logs = fixture.shared.count("create_log");
+    let chats = alice.snapshot()?.chats.len();
+    let error = alice.answer_ask(&group, &ask, true).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoRegistration));
+    assert_eq!(error.to_string(), TEXT);
+    // the ask is still open, and nothing went to the server
+    assert_eq!(asks(&alice, &group)[0].end, None);
+    let error = alice.create_invitation_on(0).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoRegistration));
+    let error = alice.make_right(0, PERSONAL_LIFE).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoRegistration));
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    assert_eq!(alice.snapshot()?.chats.len(), chats);
+    assert!(seen(&fixture, "make_right").is_empty());
+    assert!(seen(&fixture, "balance").is_empty());
+    Ok(())
+}

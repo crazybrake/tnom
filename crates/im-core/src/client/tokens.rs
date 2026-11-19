@@ -143,6 +143,20 @@ impl State {
     }
 }
 
+impl State {
+    /// Fails when the profile cannot make invitations on this gateway:
+    /// with no access at all, the no-access problem; with an enrollment
+    /// only, the problem of a missing registration.
+    pub fn registered(&self, id: GatewayId) -> Result<()> {
+        self.access(id)?;
+        ensure!(
+            self.gateway(id)?.registration.is_some(),
+            AccessProblem::NoRegistration
+        );
+        Ok(())
+    }
+}
+
 impl Client {
     fn ask(
         &mut self,
@@ -914,10 +928,7 @@ impl Client {
         if entry.halted.is_some() {
             return Err(halted());
         }
-        ensure!(
-            entry.registration.is_some(),
-            ClientProblem(Problem::NoAccess)
-        );
+        state.registered(gateway)?;
         if !self.keyed.contains(&gateway) {
             self.refresh_keys(gateway)?;
         }
@@ -1002,10 +1013,7 @@ impl Client {
         if entry.halted.is_some() {
             return Err(halted());
         }
-        ensure!(
-            entry.registration.is_some(),
-            ClientProblem(Problem::NoAccess)
-        );
+        state.registered(gateway)?;
         if !self.keyed.contains(&gateway) {
             self.refresh_keys(gateway)?;
         }
@@ -1192,7 +1200,7 @@ impl Client {
         gateway: GatewayId,
     ) -> Result<()> {
         let state = self.state()?;
-        state.access(gateway)?;
+        state.registered(gateway)?;
         if state.gateway(gateway)?.invite.is_empty() {
             let (left, _) = self.balance(gateway)?;
             ensure!(left > 0, AccessProblem::NoBudget);

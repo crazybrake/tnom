@@ -870,6 +870,21 @@ is empty. to do: with no chats, show no list panel; show a short hint in
 its place (how to make a chat or enter a code), and show the list when the
 first chat comes.
 
+## completion of commands in the terminal client
+
+wish of the owner, 2026-11-19, for `im`: Tab completes a command, so the
+person does not type it in full.
+
+today: Tab puts in the first command that matches the typed start, and a
+space (`crates/im-tui/src/app.rs`, `complete`). a second Tab does not go to
+the next match, the common start of several matches is not added, and the
+parts after the command are not completed.
+
+to do: Tab adds the common start of the matches and shows the matches; a
+second Tab goes to the next match (Shift+Tab to the one before); Tab also
+completes the words of a command (`/access ask`, `/device link`) and its
+names (a member, a chat, a gateway), from the state the client has.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

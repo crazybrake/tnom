@@ -754,6 +754,15 @@ this work needs a spec before a plan.
   (move D2 post and fetch to a module); a retry of setup in one session
   overwrites a kept attempt; the `new_identity` rows stay in the vault
   after a rollback (before stage C).
+- a voucher pasted in an open profile is kept back from the chat, but the
+  terminal shows the `/join` usage and the GUI opens "Enter a code"; a join
+  then fails, because no screen redeems a voucher in an open profile yet
+  (stage E). to do: a text of its own for a voucher until the redeem screen
+  exists (`crates/im-app/src/commands.rs`, `secret_kind`).
+- a code inside a sentence ("my code: im:...") still goes out as a message;
+  the guard reads only a line that is a code. a personal invitation
+  (`IMINV007`) carries a right, so a member can take it. to do: check each
+  word of a line by its magic (owner to decide).
 
 ## choose the server of a new chat
 

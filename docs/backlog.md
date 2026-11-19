@@ -905,6 +905,14 @@ chat):
 - a panel that takes keys (the list of chats, with the arrow keys) hides
   the cursor of the input field and shows "Esc closes".
 
+## the first name of a renamed chat in the GUI Info
+
+wish of the owner, 2026-11-19, for `im-gui`: after a local rename, the Info
+of the chat does not make the first name clear (the title of the group, or
+the name of the person). to do: under the field "Chat name, only on this
+device", show "Original name: NAME" when the local name is another one, so
+the person sees both. see also "chats with the same name".
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

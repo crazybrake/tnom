@@ -840,6 +840,9 @@ wishes of the owner, 2026-11-19, for `im-gui`:
 5. clear a chat: an action that removes all messages of a chat on this
    device (the deletion rules of one message apply: say if it removes them
    for this device only or for each member).
+6. the sender name in a group bubble is bold, not only a little smaller
+   than the text (today `text_sender` in
+   `crates/im-gui/src/views/theme.rs`).
 
 the reply with a quote is in the section "reply to a message" (stage E).
 

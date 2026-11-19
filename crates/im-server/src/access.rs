@@ -814,7 +814,9 @@ pub(crate) fn balance(
         return reject(Code::Unauthorized);
     };
     Ok(match refilled(settings, &reg, now) {
-        None => Reply::Balance { invite: 0, next_at: reg.invite_refill_at },
+        None => {
+            Reply::Balance { invite: 0, next_at: reg.invite_refill_at }
+        }
         Some((invite, from)) => Reply::Balance {
             invite,
             next_at: if invite >= settings.invite_max {

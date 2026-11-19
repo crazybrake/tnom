@@ -68,7 +68,10 @@ mod tests {
         fake.save_password(path, "pw").unwrap();
         assert_eq!(&**fake.read_password(path).as_ref().unwrap(), "pw");
         fake.queue_read(Err(KeychainError::Cancelled));
-        assert_eq!(fake.read_password(path), Err(KeychainError::Cancelled));
+        assert_eq!(
+            fake.read_password(path),
+            Err(KeychainError::Cancelled)
+        );
         fake.delete_password(path);
         assert_eq!(fake.read_password(path), Err(KeychainError::NotFound));
     }

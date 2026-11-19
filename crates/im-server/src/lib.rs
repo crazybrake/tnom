@@ -276,7 +276,12 @@ impl QueueService {
         self.vault.transaction(|conn| {
             for right in &rights {
                 let digest = hash(&right.0);
-                access::add_right(conn, &digest, RightKind::Voucher, None)?;
+                access::add_right(
+                    conn,
+                    &digest,
+                    RightKind::Voucher,
+                    None,
+                )?;
             }
             Ok(())
         })?;
@@ -1247,7 +1252,12 @@ fn dispatch(
         }
         Operation::MakeRight { token, right_hash, expires_at } => {
             access::make_right(
-                conn, settings, now, &token, &right_hash, expires_at,
+                conn,
+                settings,
+                now,
+                &token,
+                &right_hash,
+                expires_at,
             )
         }
         Operation::Balance { secret } => {

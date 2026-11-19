@@ -885,13 +885,25 @@ second Tab goes to the next match (Shift+Tab to the one before); Tab also
 completes the words of a command (`/access ask`, `/device link`) and its
 names (a member, a chat, a gateway), from the state the client has.
 
-## /members in the terminal client
+## panels and the input field in the terminal client
 
-wish of the owner, 2026-11-19, for `im`: `/members` opens a panel, and the
-panel goes away before the person types the next command, so the person
-cannot see the names while they type, for example, `/alias`. to do:
-`/members` writes the list of members and roles into the common text area
-(as the other answers of commands), where it stays in view.
+wishes of the owner, 2026-11-19, for `im`:
+
+- `/members` opens a panel, and the panel goes away before the person types
+  the next command, so the person cannot see the names while they type, for
+  example, `/alias`.
+- while a panel is open (the members, the list of chats), the input field
+  shows its cursor, so the person thinks that they can type there.
+
+proposal (the owner fears that output in the common area mixes with the
+chat):
+
+- the answers of commands for information (`/members` and similar) go into
+  the common text area as local lines: another color and a mark, not stored
+  in the history of the chat, gone when the person opens another chat. so
+  they stay in view and do not look like messages.
+- a panel that takes keys (the list of chats, with the arrow keys) hides
+  the cursor of the input field and shows "Esc closes".
 
 ## links and references
 

@@ -822,6 +822,27 @@ wishes of the owner, 2026-11-19, for `im-gui`:
    animation. to do: the chat slides in from the side, as a swipe does, and
    slides out on "back".
 
+## messages and keys in the GUI
+
+wishes of the owner, 2026-11-19, for `im-gui`:
+
+1. keys for actions: each action of the person has a key, and the main menu
+   of macOS lists each action with its key in the matching menu.
+2. no selection in the message list: a frame on a mouse click and the
+   selection of messages have no use. to do: remove them (the selection
+   mode of deletion stays a mode of its own).
+3. no blank edges in a message: a sent text loses its leading spaces and
+   line breaks, and its trailing spaces and line breaks, so that a chat has
+   no empty lines (also in the owner's `TODO.md`). do it in the core, so
+   that the terminal client does the same.
+4. the time of each message is always on screen, not only under the mouse
+   pointer.
+5. clear a chat: an action that removes all messages of a chat on this
+   device (the deletion rules of one message apply: say if it removes them
+   for this device only or for each member).
+
+the reply with a quote is in the section "reply to a message" (stage E).
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

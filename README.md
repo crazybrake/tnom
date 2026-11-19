@@ -16,7 +16,7 @@ independent trusted channel before marking a peer verified.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
-trust. stages A and B of five are in.
+trust. stages A, B, and C of five are in.
 
 stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
 `crates/im-token`), registration by an operator voucher (`imd --voucher`)
@@ -39,42 +39,26 @@ chat that nobody else reads, and this device paid its log with a token, the
 gateway gives the token back. a profile with an enrollment secret keeps
 working on that path.
 
-first start by a code (library): a profile can start from a contact code or
-a group code alone (`Client::initialize_from_code`). it has the gateway of
-the code, no secret, and no self group; it chats, and an action that makes
-a log shows "You have no access to this server. Ask a member for access." A
-voucher later gives access and makes the self group. No flag changed.
-
-personal invitation (screens): `/contact access` in the terminal and the
-choice "Invitation with access" of `+ New` in the GUI make a code that
-gives the chat and access (see "start a chat"). A refused right at the
-first start shows its own text in the first-start form.
-
-invitation rights (library): `Client::make_right` makes a one-time right
-with one invitation token, `Client::balance` shows the invitation balance,
-and `Client::redeem_right` registers a profile on a gateway by a right and
-checks the key IDs that the right names. No screen or command uses them
-yet; no flag changed.
-
-ask for access in a chat (library): a member with no access asks a member
-of the chat (`Client::ask_access`); the asked member grants a right sealed
-to the one-time key of the ask, or refuses (`Client::answer_ask`). a member
-with access can offer first (`Client::offer_access`), also for another of
-its gateways in a direct chat. the asker redeems the grant at the next sync
-and gets the registration and the self group. an ask ends with a grant, a
-refuse, a cancel (`Client::cancel_ask`), after 7 days, or when the asked
-person leaves. `ChatView.asks` shows them; the screens come in task 11. No
-flag changed.
-
-what waits. a voucher survives a lost reply: when the text says that the
-server did not answer, the person tries the same code again. no screen or
-command adds a second gateway by a voucher, shows a halted gateway or lifts
-its halt, or shows the texts of a refused voucher at the first start (the
-first-start form of `im-gui` takes no voucher); the worker has the
-commands, and the screens come in stage E. access invitations and the group
-join name come in stages C and D. client and server accept TLS 1.3 only.
+stage C, invitations: a person makes a personal invitation code with access
+(`IMINV007`). it costs one invitation of the inviter and ends after 24
+hours; the joiner gets the chat and a registration on the server. a group
+link or a plain contact code gives the chat only, with no access. a profile
+can start from a code alone: it has the gateway of the code, no secret, and
+no self group, and it chats. an action that makes a log shows "You have no
+access to this server. Ask a member for access." (`/contact`, `/group`, and
+invitations are off with that text). a person with no access asks for it
+inside any chat, group or direct; a member with access grants it, or offers
+it first. the asker redeems the grant at the next sync and gets the
+registration and the self group. an ask ends with a grant, a refuse, a
+cancel, after 7 days, or when the asked person leaves. a voucher is an
+`im:` code, and `imd --voucher N --qr` prints it as a QR code. the protocol
+is version 4: a client sends `hello` and the server answers with named
+features. the server database of version 3 is not kept: start a new one.
+clients of version 3 cannot use a server of version 4. what waits: no
+screen adds a second gateway by a voucher, shows a halted gateway or lifts
+its halt (stage E). client and server accept TLS 1.3 only.
 [docs/standards.md](docs/standards.md) names the standard behind each
-design choice.
+design choice. the group join name comes in stage D.
 
 group admission follows the [group admission plan][admission]: a one-time
 code admits once, each link request waits for an owner or an admin with

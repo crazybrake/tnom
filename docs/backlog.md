@@ -190,8 +190,6 @@ from the final review of gateways stage A.
   ceiling.
 - the TLS tests assert any error, not the `ProtocolVersion` alert.
 - stage B: add a test of the refusal of an identity key.
-- stage C: an invite token becomes a right, because no operation spends
-  invite tokens yet.
 
 ## devices stage 2 follow-ups
 
@@ -445,10 +443,9 @@ page must say:
   secret, as many uses as you like, goes away in stage E), `imv1:` (one
   use, one person), and `im:` (a contact, a group, a device link). see the
   table of the codes in `docs/protocol.md`.
-- who can invite: until stage C a contact code or a group code brings a
-  person into a chat but gives no access to the server; each person needs a
-  voucher from the operator. from stage C an invitation holds the right,
-  and a person has a budget of invitations.
+- who can invite: a personal invitation holds the right (`IMINV007`), and a
+  person has a budget of invitations. a group link or a contact code gives
+  the chat only; a person with no access asks for it in a chat.
 - servers do not sync and do not know each other. the client holds a list
   of servers, connects to each one, and shows the chats of all of them in
   one list. each chat is on one server; the Info of a chat names it.
@@ -694,6 +691,95 @@ this work needs a spec before a plan.
 - task 13: the sheet of a personal invitation tells "ends in 24 hours" by a
   flag of the view, not by the code. a code pasted back shows the plain
   text.
+
+- server, `gateways.rs:182-197`: a dead path in `Mailboxes::features`.
+- server, keylist verify: the suite is not bounded (over 255 bytes) and not
+  checked for an empty value.
+- server, `lib.rs:413`: the `upgrade` and `invalid` refusals skip the
+  request log and the statistics.
+- server, answers: `MAX_ANSWER` equals `MAX_ENVELOPE`, so the size check is
+  dead and untested; `PostJoin` has an inline purge that repeats
+  `purge_requests` (`lib.rs:960`); the retention sweep runs only on
+  `CreateLog`, so a row can stay past 14 days; `FetchJoins` lists before
+  the purge; the total-limit check in `check_room` runs before eviction.
+- server, rights: a spent invitation row keeps its `expires_at` for good (a
+  lasting record of invitation times); sweep spent, ended rows. a redeem
+  after the end gets `expired` until the sweep, then `unauthorized`.
+- server: a database of version 3 opens and then fails per request (no
+  column). imd should refuse it at start with a clear text.
+- tests: no case that the daily ceiling refuses a made right and leaves the
+  right usable; no `im-wire` round trip of `MakeRight`, `Balance`, and
+  `Reply::Answer`; no test that `ContactCode::read` maps a newer `IMINV` to
+  `JoinProblem::Newer`; the closure `rights` in `tests/access.rs:623` runs
+  the clean-up and drops the result; the evidence test of focus 4 (a member
+  who never stores the ask) is weaker than its name; no evidence case of a
+  grant to another own device; no end-to-end test of an ask in a direct
+  chat from a profile with no access; no test of two `create_invitation_on`
+  calls, and the `Used` test does not show that there is no second
+  `make_right`; no test of the `Start::Code` used-right branch.
+- `imd` real process: the apart connection of `make_right` sends no
+  `hello`; `prove_first_chat.py` passes, but check this path with an old
+  and a new server pair.
+- the split check by a code depends on key period starts that the gateway
+  controls; the signed-list counters stay the real guard. an ended right
+  keeps its secret until the next `make_right` on that gateway. the apart
+  connection of `make_right` does not mark a gateway down on failure.
+  `AccessRight` derives `Debug`; `encode_bytes` checks the endpoint length
+  only with `debug_assert`.
+- a code pasted back as a join box shows "older version" for a current
+  `IMLNK003` and for a damaged link code (`contact.rs:167`).
+- magic lists: `is_chat_code`, `ContactCode::read`, and the read dispatch
+  keep separate magic checks; use one shared table.
+- `Start::begin`/`initialize_from_code`: a refused code leaves MLS identity
+  and group records orphaned in the vault. an orphan join box stays when
+  `make_right` fails after `CreateJoinBox`.
+- state and sync: the number `0` means "not stored" (`state.rs:356`,
+  `sync.rs:632`); use `Option<u64>`. a dead answer number is polled in each
+  sync for up to a day.
+- flush: an `Upgrade` answer drops the welcome, so the joiner sees nothing
+  until `WELCOME_WAIT` and the leaf stays in the MLS group; a `Quota` on an
+  `Answer` blocks the chat and sets no chat problem; a vault error after an
+  `Answer` counts as a network error; an old join closed at load shows no
+  problem text; a direct join with no `pending_join` may get `Upgrade` each
+  sync on a gateway without `answers`; `send_answer` drops an item on
+  `Unauthorized` or `Invalid` with no chat problem.
+- home gateway: `set_enrollment` checks and writes the first gateway, not
+  `home()`; `retry_self` checks the mark only on today's `self_gateway()`
+  and `self_wanted` is never cleared; `want_self(id)?` in the redeem can
+  fail after a good registration; `Snapshot.server` shows the first
+  gateway, not the one of the self group. `access_invitation` finds the
+  home gateway by name (use `home.registered`); `chat_balance` finds the
+  gateway by display name.
+- `contact_on` is not cleared on a failure, so a later group `/invite` says
+  "Code made on <old home>".
+- access asks: the asked device sends the grant at the next sync; the grant
+  check refuses a grant that could reuse a kept paid right; an offline yes
+  fails at once; an unreachable grant endpoint costs up to 10 s per sync
+  for up to 7 days (backoff); `transient` counts each untyped error as
+  transient; `AccessCancel` of an ended ask returns `Ended`;
+  `Purpose::AccessAsk` also covers refuse and cancel; `leaf_of` equals
+  `member_id`, and the access receive arm is in `sync.rs` and `group.rs`.
+- screens: the balance can be 2 h stale, and a failed read waits an hour;
+  `Banner::text()` has the placeholder "Access" for an ask; `/status` lists
+  only registered gateways; `note_asks` gives notices on the first
+  snapshot; the TUI shows no lasting line for an own open ask; `hint_for`
+  compares strings and `EnrollmentRejected` as a chat problem shows no
+  `/enroll` in the TUI; the off access choice drops the server name, and
+  the TUI refusal at 0 omits the next day.
+- a kept stored right is handed out with its original `expires_at`; the
+  half-life rule of `reusable()` now holds for every life (document it in
+  `make_right`); code integrity rests on the channel (say so once in
+  `protocol.md`).
+- `imd` vouchers: the voucher `String` is not `Zeroizing` and a comment
+  overstates the wipe; `magic_of` relies on 12 base64 characters being 9
+  bytes.
+- `im-evidence` has a `base64` dev-dependency only for one test. the pair
+  type and the devices-only set are written twice (`state.rs:311`,
+  `transfer.rs:616`). `send_link_welcome` uses `first_mailbox` and not
+  `mailboxes.get` (`devices.rs:1015`); `devices.rs` grew past 1000 lines
+  (move D2 post and fetch to a module); a retry of setup in one session
+  overwrites a kept attempt; the `new_identity` rows stay in the vault
+  after a rollback (before stage C).
 
 ## choose the server of a new chat
 

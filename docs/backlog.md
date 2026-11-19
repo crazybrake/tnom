@@ -885,6 +885,14 @@ second Tab goes to the next match (Shift+Tab to the one before); Tab also
 completes the words of a command (`/access ask`, `/device link`) and its
 names (a member, a chat, a gateway), from the state the client has.
 
+## /members in the terminal client
+
+wish of the owner, 2026-11-19, for `im`: `/members` opens a panel, and the
+panel goes away before the person types the next command, so the person
+cannot see the names while they type, for example, `/alias`. to do:
+`/members` writes the list of members and roles into the common text area
+(as the other answers of commands), where it stays in view.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

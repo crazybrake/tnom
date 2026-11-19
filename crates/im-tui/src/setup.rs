@@ -626,6 +626,7 @@ mod tests {
                 group_id: Fixed([5; 32]),
                 kind: InviteKind::Link,
             }),
+            right: None,
         }
         .encode()
         .unwrap();

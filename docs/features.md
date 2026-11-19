@@ -119,6 +119,22 @@ change. the state is of 2026-11-09.
   `a_newer_link_code_says_newer_version` (`DeviceProblem::Newer`).
 - a contact code (`group/contact.rs`, magic `IMINV005`) holds the endpoint,
   pin, join box, write token, and secret; it lives 24 hours.
+- a personal invitation code (magic `IMINV007`, `ContactCode.right`) is a
+  direct code that also holds an invitation right of 24 hours.
+  `Client::create_invitation_on` checks the budget (`need_invitation`),
+  makes the chat, then the right (`make_right`); the expiry of the code is
+  the expiry of the right. `Client::initialize_from_code` and
+  `Client::join` redeem the right first when the profile has no
+  registration on the gateway (the self group follows), then join; with a
+  registration they join and do not redeem. a `Used` right still joins the
+  chat with no access. `is_chat_code` and `read` share one table of magics.
+  tests: `im-evidence/tests/access.rs`
+  `a_new_person_starts_from_a_personal_invitation`,
+  `a_registered_person_joins_and_does_not_redeem`,
+  `a_used_right_still_gives_the_chat_with_a_text`,
+  `a_personal_invitation_with_no_budget_is_refused_before_a_log`,
+  `a_kept_right_with_little_life_is_not_given_out_again`;
+  `im-core/tests/contact.rs` `a_personal_code_round_trips_with_its_right`.
 - setup: `Client::create_contact` and `Client::join` (`client.rs`),
   `accept_join` and `await_welcome` (`client/sync.rs`).
 - texts, receipts, and deletion: `client.rs` (`send`), `client/sync.rs`

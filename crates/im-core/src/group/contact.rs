@@ -9,7 +9,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
 };
-use im_wire::{Fixed, LogId, Token, MAX_JOIN_REQUEST};
+use im_wire::{AccessRight, Fixed, KeyId, LogId, Token, MAX_JOIN_REQUEST};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -22,6 +22,16 @@ pub const MAX_LINK_LIFE: u64 = 30 * LIFETIME;
 const MAGIC: &[u8; 8] = b"IMINV005";
 /// A group code with the sealed group ID and invitation kind.
 const GROUP_MAGIC: &[u8; 8] = b"IMINV006";
+/// A direct code that also holds a right to register on the gateway.
+const RIGHT_MAGIC: &[u8; 8] = b"IMINV007";
+/// The magics of the contact family that this reader takes. One table
+/// for `is_chat_code` and `read`, so that they cannot differ.
+const CHAT_MAGICS: [&[u8; 8]; 3] = [MAGIC, GROUP_MAGIC, RIGHT_MAGIC];
+/// The part of a right that a code of `IMINV007` holds: the right (32),
+/// the chat key ID (32), the invite key ID (32), the chat key start (8),
+/// the invite key start (8). The endpoint, the pin, and the expiry are
+/// those of the code.
+const RIGHT_BYTES: usize = 112;
 /// A device link code: not a contact code.
 const LINK_MAGICS: [&[u8; 8]; 4] =
     [b"IMLNK001", b"IMLNK002", b"IMLNK003", b"IMLNK004"];
@@ -44,6 +54,10 @@ pub struct ContactCode {
     pub title: Option<String>,
     /// The group and the invitation kind. A direct code has none.
     pub admission: Option<GroupAdmission>,
+    /// The right of a personal invitation. Only a direct code has one.
+    /// Its gateway and its expiry are those of the code. It is a
+    /// secret: the holder of the code can use it.
+    pub right: Option<AccessRight>,
 }
 
 /// The random MLS ID of the group and the kind of the invitation. All
@@ -118,9 +132,8 @@ pub fn is_chat_code(text: &str) -> bool {
     let Ok(bytes) = URL_SAFE_NO_PAD.decode(head) else {
         return false;
     };
-    let chat: [&[u8; 8]; 2] = [MAGIC, GROUP_MAGIC];
     matches!(
-        check_magic(&bytes, &chat),
+        check_magic(&bytes, &CHAT_MAGICS),
         Ok(()) | Err(CodeAge::Older | CodeAge::Newer)
     )
 }
@@ -132,6 +145,15 @@ impl ContactCode {
                 && self.endpoint.len() <= MAX_ENDPOINT,
             "invalid endpoint"
         );
+        if let Some(right) = &self.right {
+            ensure!(
+                self.kind == GroupKind::Direct
+                    && right.endpoint == self.endpoint
+                    && right.pin == self.pin
+                    && right.expires_at == self.expires_at,
+                "invalid code right"
+            );
+        }
         let group = match (self.kind, &self.title, &self.admission) {
             (GroupKind::Direct, None, None) => None,
             (GroupKind::Group, Some(title), Some(admission))
@@ -144,6 +166,8 @@ impl ContactCode {
         let mut bytes = Zeroizing::new(Vec::with_capacity(256));
         bytes.extend_from_slice(if group.is_some() {
             GROUP_MAGIC
+        } else if self.right.is_some() {
+            RIGHT_MAGIC
         } else {
             MAGIC
         });
@@ -157,6 +181,13 @@ impl ContactCode {
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
         bytes.extend_from_slice(self.endpoint.as_bytes());
+        if let Some(right) = &self.right {
+            bytes.extend_from_slice(&right.right.0);
+            bytes.extend_from_slice(&right.chat_key.0);
+            bytes.extend_from_slice(&right.invite_key.0);
+            bytes.extend_from_slice(&right.chat_start.to_be_bytes());
+            bytes.extend_from_slice(&right.invite_start.to_be_bytes());
+        }
         if let Some((title, admission)) = group {
             bytes.extend_from_slice(&seal_group(
                 &self.secret,
@@ -200,15 +231,13 @@ impl ContactCode {
             return Err(UnsupportedCode.into());
         }
         let current = magic == GROUP_MAGIC;
-        if !current && magic != MAGIC {
-            let known = [
-                MAGIC,
-                GROUP_MAGIC,
-                LINK_MAGICS[0],
-                LINK_MAGICS[1],
-                LINK_MAGICS[2],
-                LINK_MAGICS[3],
-            ];
+        let with_right = magic == RIGHT_MAGIC;
+        if !current && !with_right && magic != MAGIC {
+            let known: Vec<&[u8; 8]> = CHAT_MAGICS
+                .iter()
+                .chain(LINK_MAGICS.iter())
+                .copied()
+                .collect();
             return Err(match check_magic(magic, &known) {
                 Err(CodeAge::Newer) => NewerCode.into(),
                 Err(CodeAge::Older) => UnsupportedCode.into(),
@@ -216,8 +245,9 @@ impl ContactCode {
             });
         }
         let kind = match (take(1)?[0], current) {
-            (0, false) => GroupKind::Direct,
+            (0, _) => GroupKind::Direct,
             (1, true) => GroupKind::Group,
+            (1, false) if with_right => return Err(invalid()),
             (1, false) => return Err(UnsupportedCode.into()),
             _ => return Err(invalid()),
         };
@@ -231,8 +261,30 @@ impl ContactCode {
         let endpoint = std::str::from_utf8(take(length)?)
             .map_err(|_| invalid())?
             .to_owned();
+        let mut right = None;
         let (title, admission) = match kind {
             GroupKind::Direct => {
+                if with_right {
+                    let part = take(RIGHT_BYTES)?;
+                    let field = |at: usize| -> [u8; 32] {
+                        part[at..at + 32].try_into().expect("32 bytes")
+                    };
+                    let number = |at: usize| -> u64 {
+                        u64::from_be_bytes(
+                            part[at..at + 8].try_into().expect("8 bytes"),
+                        )
+                    };
+                    right = Some(AccessRight {
+                        endpoint: endpoint.clone(),
+                        pin: pin.clone(),
+                        right: Fixed(field(0)),
+                        expires_at,
+                        chat_key: KeyId(field(32)),
+                        invite_key: KeyId(field(64)),
+                        chat_start: number(96),
+                        invite_start: number(104),
+                    });
+                }
                 ensure!(input.is_empty(), "invalid code");
                 (None, None)
             }
@@ -251,6 +303,7 @@ impl ContactCode {
             kind,
             title,
             admission,
+            right,
         })
     }
 
@@ -400,16 +453,55 @@ mod chat_code_tests {
 
     #[test]
     fn a_chat_code_is_read_by_its_magic_only() {
-        for magic in [b"IMINV005", b"IMINV006", b"IMINV004", b"IMINV003"] {
+        for magic in [
+            b"IMINV005",
+            b"IMINV006",
+            b"IMINV007",
+            b"IMINV004",
+            b"IMINV003",
+        ] {
             assert!(is_chat_code(&text(magic)));
         }
         // A newer number of the family.
         assert!(is_chat_code(&text(b"IMINV099")));
+        assert!(is_chat_code(&text(b"IMINV008")));
         for magic in [b"IMLNK004", b"IMLNK003", b"IMVCH001", b"XXXXXXXX"] {
             assert!(!is_chat_code(&text(magic)));
         }
         assert!(!is_chat_code("im:"));
         assert!(!is_chat_code("im:SU1JTlY"));
         assert!(!is_chat_code("hello"));
+    }
+
+    #[test]
+    fn a_personal_code_round_trips() {
+        let secret = Zeroizing::new([4; 32]);
+        let right = AccessRight {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([5; 32]),
+            expires_at: 99,
+            chat_key: KeyId([6; 32]),
+            invite_key: KeyId([7; 32]),
+            chat_start: 1,
+            invite_start: 2,
+        };
+        let code = ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret,
+            expires_at: 99,
+            kind: GroupKind::Direct,
+            title: None,
+            admission: None,
+            right: Some(right.clone()),
+        };
+        let text = code.encode().unwrap();
+        assert!(is_chat_code(&text));
+        let read = ContactCode::read(&text).unwrap();
+        assert_eq!(read.right, Some(right));
+        assert_eq!(read.encode().unwrap().as_str(), text.as_str());
     }
 }

@@ -414,7 +414,8 @@ reply never holds token bytes.
 
 the text is `im:` and the canonical base64url form of:
 
-1. the magic: `IMINV005` for a direct code, `IMINV006` for a group code.
+1. the magic: `IMINV005` for a direct code, `IMINV006` for a group code,
+   `IMINV007` for a direct code with a right (a personal invitation).
 2. the kind, 1 byte: 0 for a direct chat, 1 for a group.
 3. the expiry, 8 bytes. a direct code and a one-time group code live 24
    hours. a group link lives at most 30 days.
@@ -425,6 +426,23 @@ the text is `im:` and the canonical base64url form of:
    (1 byte: 0 one-time, 1 link), and the group title, sealed together with
    XChaCha20-Poly1305. the key is SHA-256 over `im-invite-group-v2`, one
    zero byte, and the join secret. a random 24-byte nonce comes first.
+
+8. a personal code (`IMINV007`) only: the right, 112 bytes after the
+   endpoint, in this order: the right secret (32), the chat key ID (32),
+   the invite key ID (32), the chat key start (8, big endian), and the
+   invite key start (8, big endian). the endpoint, the pin, and the expiry
+   of the right are those of the code, so they are not repeated. the kind
+   byte is 0. the right is not sealed: the join secret is in the same code.
+   the expiry of the code is the expiry of the right (24 hours). the reader
+   refuses a code with other trailing data.
+
+a person with access and an invitation left makes the code with
+`Client::create_invitation_on`: one `MakeRight` of 24 hours pays one
+invitation. the client reuses a kept right only when it has at least half
+of its life left. a person with no registration on the gateway redeems the
+right first, then makes the self group, then joins the chat. a person with
+a registration joins and does not redeem. a right that was used already
+(`Used`) still gives the chat, with no access.
 
 reject a code that is not canonical, has trailing data, is expired, or has
 a title that does not match its kind. a code with the magic `IMINV003` or

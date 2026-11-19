@@ -313,6 +313,7 @@ impl Client {
                 group_id,
                 kind: options.kind,
             }),
+            right: None,
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {

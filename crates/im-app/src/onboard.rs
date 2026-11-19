@@ -101,6 +101,7 @@ mod tests {
             kind: GroupKind::Direct,
             title: None,
             admission: None,
+            right: None,
         }
         .encode()
         .unwrap();

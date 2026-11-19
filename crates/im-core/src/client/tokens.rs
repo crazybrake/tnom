@@ -950,7 +950,7 @@ impl Client {
                     }
                 })?;
             }
-            if own.is_none() && made.life == life {
+            if own.is_none() && reusable(&made, life, at) {
                 own = Some(made);
             }
         }
@@ -1015,8 +1015,7 @@ impl Client {
         let kept = entry.rights.iter().find(|made| {
             made.ask.is_none()
                 && made.stored
-                && made.life == GRANT_LIFE
-                && made.expires_at >= at + GRANT_LIFE / 2
+                && reusable(made, GRANT_LIFE, at)
         });
         let made = match kept {
             Some(kept) => {
@@ -1185,6 +1184,22 @@ impl Client {
             .ok_or_else(unexpected)
     }
 
+    /// Stops with `NoBudget` when the profile has no invitation left on
+    /// the gateway: the stock of invitation tokens, or else the balance
+    /// of the gateway, is read. Nothing is saved.
+    pub(super) fn need_invitation(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<()> {
+        let state = self.state()?;
+        state.access(gateway)?;
+        if state.gateway(gateway)?.invite.is_empty() {
+            let (left, _) = self.balance(gateway)?;
+            ensure!(left > 0, AccessProblem::NoBudget);
+        }
+        Ok(())
+    }
+
     /// Asks the gateway for the invitation balance of this profile and
     /// keeps the reply in memory for the screens.
     pub fn balance(&mut self, gateway: GatewayId) -> Result<(u32, u64)> {
@@ -1243,6 +1258,13 @@ impl Client {
         };
         self.redeem_on(connection, right.right.clone(), Some(named))
     }
+}
+
+/// A kept right is handed out again only when it has the life asked
+/// and at least half of that life left: the receiver gets the original
+/// expiry, so a right near its end would be of no use.
+fn reusable(made: &MakingRight, life: u64, at: u64) -> bool {
+    made.life == life && made.expires_at >= at + life / 2
 }
 
 /// The right that a caller gives out for a saved right: the gateway,

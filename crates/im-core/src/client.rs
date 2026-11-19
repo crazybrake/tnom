@@ -847,6 +847,29 @@ impl Client {
         &mut self,
         gateway: GatewayId,
     ) -> Result<String> {
+        self.create_direct(gateway, false)
+    }
+
+    /// Creates a direct code that also holds a right to register on
+    /// the gateway (a personal invitation, magic `IMINV007`). One
+    /// invitation of the budget pays the right. The budget is checked
+    /// before anything is made. The expiry of the code is the expiry
+    /// of the right. A new person opens it at the first start.
+    pub fn create_invitation_on(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<String> {
+        self.create_direct(gateway, true)
+    }
+
+    fn create_direct(
+        &mut self,
+        gateway: GatewayId,
+        with_right: bool,
+    ) -> Result<String> {
+        if with_right {
+            self.need_invitation(gateway)?;
+        }
         let state = self.state()?;
         ensure!(
             state.chats.len() < MAX_CHATS,
@@ -876,7 +899,20 @@ impl Client {
             }
         };
         let secret = token()?;
-        let expires_at = now()? + LIFETIME;
+        let mut expires_at = now()? + LIFETIME;
+        let mut right = None;
+        if with_right {
+            match self.make_right(gateway, PERSONAL_LIFE) {
+                Ok(made) => {
+                    expires_at = made.expires_at;
+                    right = Some(made);
+                }
+                Err(error) => {
+                    self.drop_new_log(gateway, &log, &manage, paid);
+                    return Err(error);
+                }
+            }
+        }
         let connection = &state.gateway(gateway)?.connection;
         let code = ContactCode {
             endpoint: connection.endpoint.clone(),
@@ -888,6 +924,7 @@ impl Client {
             kind: crate::group::GroupKind::Direct,
             title: None,
             admission: None,
+            right,
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {
@@ -950,7 +987,21 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
-        let (state, gateway) = self.gateway_of(&code)?;
+        let (mut state, mut gateway) = self.gateway_of(&code)?;
+        if let Some(right) = &code.right {
+            if state.gateway(gateway)?.registration.is_none() {
+                // The right is used first. A spent right still gives
+                // the chat: the chat needs no access.
+                match self.redeem_right(right) {
+                    Ok(_) => {}
+                    Err(error)
+                        if error.downcast_ref::<RedeemProblem>()
+                            == Some(&RedeemProblem::Used) => {}
+                    Err(error) => return Err(error),
+                }
+                (state, gateway) = self.gateway_of(&code)?;
+            }
+        }
         self.need_answers(&state, gateway)?;
         if code.admission.is_some() {
             return self.start_group_join(&code, gateway);

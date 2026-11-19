@@ -20,6 +20,7 @@ fn code() -> ContactCode {
         kind: GroupKind::Direct,
         title: None,
         admission: None,
+        right: None,
     }
 }
 
@@ -249,4 +250,66 @@ fn the_first_contact_formats_say_older_version() {
         };
         assert!(error.is::<UnsupportedCode>(), "{error}");
     }
+}
+
+fn right_of(code: &ContactCode) -> im_wire::AccessRight {
+    im_wire::AccessRight {
+        endpoint: code.endpoint.clone(),
+        pin: code.pin.clone(),
+        right: Fixed([5; 32]),
+        expires_at: code.expires_at,
+        chat_key: im_wire::KeyId([6; 32]),
+        invite_key: im_wire::KeyId([7; 32]),
+        chat_start: 11,
+        invite_start: 12,
+    }
+}
+
+fn personal_code() -> ContactCode {
+    let mut personal = code();
+    personal.right = Some(right_of(&personal));
+    personal
+}
+
+#[test]
+fn a_personal_code_round_trips_with_its_right() {
+    let text = personal_code().encode().unwrap();
+    let bytes = raw(&text);
+    assert_eq!(&bytes[..8], b"IMINV007");
+    let decoded = ContactCode::decode(&text, NOW).unwrap();
+    assert_eq!(decoded.right, personal_code().right);
+    assert_eq!(decoded.kind, GroupKind::Direct);
+    assert_eq!(decoded.encode().unwrap().as_str(), text.as_str());
+    // a code with no right keeps the magic IMINV005
+    assert_eq!(&raw(&code().encode().unwrap())[..8], b"IMINV005");
+}
+
+#[test]
+fn a_right_must_match_its_code() {
+    for change in [0, 1, 2] {
+        let mut bad = personal_code();
+        let right = bad.right.as_mut().unwrap();
+        match change {
+            0 => right.expires_at += 1,
+            1 => right.pin = Fixed([9; 32]),
+            _ => right.endpoint = "other:1".into(),
+        }
+        assert!(bad.encode().is_err());
+    }
+    let mut group = group_code();
+    group.right = Some(right_of(&group));
+    assert!(group.encode().is_err());
+}
+
+#[test]
+fn a_personal_code_with_a_cut_or_an_extra_byte_fails() {
+    let bytes = raw(&personal_code().encode().unwrap());
+    assert!(ContactCode::read(&text(&bytes[..bytes.len() - 1])).is_err());
+    let mut long = bytes.clone();
+    long.push(0);
+    assert!(ContactCode::read(&text(&long)).is_err());
+    // the kind byte of a group does not fit this magic
+    let mut group = bytes;
+    group[8] = 1;
+    assert!(ContactCode::read(&text(&group)).is_err());
 }

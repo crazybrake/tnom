@@ -2303,3 +2303,103 @@ fn a_new_ask_after_an_unseen_expiry_reaches_the_asked_person() -> Result<()>
     assert_eq!(asked[1].id, asks(&bob, &chat)[1].id);
     Ok(())
 }
+
+// Part 5 of stage C: a personal invitation code.
+
+#[test]
+fn a_new_person_starts_from_a_personal_invitation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let (before, _) = alice.balance(0)?;
+    let code = alice.create_invitation_on(0)?;
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let snapshot = bob.snapshot()?;
+    assert!(snapshot.gateways[0].registered);
+    assert!(snapshot.has_self);
+    assert!(snapshot.has_access);
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    assert_eq!(seen(&fixture, "make_right").len(), 1);
+    // the new person makes logs now
+    bob.create_contact()?;
+    // the budget of the inviter went down by one
+    let (after, _) = alice.balance(0)?;
+    assert_eq!(after, before - 1);
+    // the two talk
+    bob.send(chat.clone(), "hi")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let a_chat = alice.snapshot()?.chats[0].id.clone();
+    assert!(common::devices::texts(&alice, &a_chat)?
+        .contains(&("hi".to_owned(), false)));
+    Ok(())
+}
+
+#[test]
+fn a_registered_person_joins_and_does_not_redeem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_invitation_on(0)?;
+    let redeems = seen(&fixture, "redeem").len();
+    let chat = bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    assert_eq!(seen(&fixture, "redeem").len(), redeems);
+    Ok(())
+}
+
+#[test]
+fn a_used_right_still_gives_the_chat_with_a_text() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let code = alice.create_invitation_on(0)?;
+    // another profile uses the right first
+    let right =
+        im_core::group::contact::ContactCode::read(&code)?.right.unwrap();
+    let mut dave = fixture.client("d")?;
+    dave.redeem_right(&right)?;
+    let (mut bob, chat) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    let snapshot = bob.snapshot()?;
+    assert!(!snapshot.gateways[0].registered);
+    assert!(!snapshot.has_access);
+    assert_no_access(&bob.create_contact().unwrap_err());
+    Ok(())
+}
+
+#[test]
+fn a_personal_invitation_with_no_budget_is_refused_before_a_log(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let (left, _) = alice.balance(0)?;
+    for _ in 0..left {
+        alice.make_right(0, GRANT_LIFE)?;
+    }
+    let logs = fixture.shared.count("create_log");
+    let error = alice.create_invitation_on(0).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::NoBudget));
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_kept_right_with_little_life_is_not_given_out_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    fixture.fault(Fault::LoseMakeRightReply);
+    assert!(alice.make_right(0, PERSONAL_LIFE).is_err());
+    // more than half of the life passes
+    advance_server_clock(PERSONAL_LIFE * 6 / 10);
+    Client::advance_clock(PERSONAL_LIFE * 6 / 10);
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    let sent = seen(&fixture, "make_right");
+    // the first right is settled, then a new one is made
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["right_hash"], sent[1]["right_hash"]);
+    assert_ne!(sent[0]["right_hash"], sent[2]["right_hash"]);
+    assert!(right.expires_at > sent[0]["expires_at"].as_u64().unwrap());
+    Ok(())
+}

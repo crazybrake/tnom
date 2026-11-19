@@ -618,11 +618,7 @@ impl Client {
         let gateway = own_gateway(&state, index, entry.pin.as_ref())?;
         // A grant spends one invitation: with none left, it is refused
         // now and nothing waits in the outbox.
-        state.access(gateway)?;
-        if state.gateway(gateway)?.invite.is_empty() {
-            let (left, _) = self.balance(gateway)?;
-            ensure!(left > 0, AccessProblem::NoBudget);
-        }
+        self.need_invitation(gateway)?;
         let (Some(reply_key), Some(leaf)) =
             (&entry.reply_key, &entry.leaf)
         else {

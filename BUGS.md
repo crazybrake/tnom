@@ -89,3 +89,18 @@ proposed fix:
   goes out after "Send this code to NAME?". a code with a right
   (`IMINV007`) or a voucher never goes into a group chat, and goes into a
   direct chat only after a clear warning.
+
+## a frame on the chat title after the return from Info
+
+found on 2026-11-19 in `im-gui`, branch `feat/gateways-c`.
+
+what a person sees: the person opens the Info of a chat and goes back. if
+the mouse pointer is over the header with the chat name, a frame shows
+around that section, which has no use there.
+
+cause: not checked yet. a guess: the click on the title opens Info, and the
+return gives the focus back to the title, which then shows its focus frame
+(or a hover frame) together with the pointer.
+
+proposed fix: no focus or hover frame on the chat header after the return
+from Info; keep a frame only for a move by the keyboard.

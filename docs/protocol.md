@@ -1181,7 +1181,10 @@ rules of a receiver:
    it was made (the time of the record in the log, on each side: the asker
    takes it when it reads its own record), or when the asker or the asked
    person is no longer a person of the chat. a person holds one open ask in
-   a chat; after its end it can ask again, also another member.
+   a chat; after its end it can ask again, also another member. a client
+   refuses at once an ask for a gateway where its profile has a
+   registration ("You already have access to this server"), so that no
+   grant spends an invitation for nothing.
 
 two devices of one person: each device of the asked person keeps the ask,
 because the ask names the root. a device knows that another own device

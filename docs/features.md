@@ -507,12 +507,12 @@ change. the state is of 2026-11-09.
 - `Client::initialize_with_voucher(vault, connector, code)` makes a new
   profile from a voucher with the same `redeem_voucher`. it saves the state
   with `pending` before the request. a vault that holds an unfinished state
-  (`State::unfinished`) with the pin of the code goes on from it, with the
-  probe; one with another pin starts again and drops the old `pending`; a
-  profile is refused. a refused code leaves a state with no `pending` and
-  no registration, which `Client::connection` reads as no profile. a start
-  by another way over a half voucher state drops `pending` (no code for
-  it).
+  (`State::unfinished`: no registration or enrollment on any gateway) with
+  the pin of the code goes on from it, with the probe; one with another pin
+  starts again and drops the old `pending`; a profile is refused. a refused
+  code leaves a state with no `pending` and no registration, which
+  `Client::connection` reads as no profile. a start by another way over a
+  half voucher state drops `pending` (no code for it).
 - `RedeemProblem` (`Invalid`, `Used`, `Full`, `Registered`, `Lost`): a text
   that does not decode and `unauthorized` are `Invalid`, `conflict` is
   `Used`, `quota` is `Full`, and no reply is `Lost` (the same code can be
@@ -603,9 +603,12 @@ change. the state is of 2026-11-09.
   in the outbox (`Purpose::AccessGrant`) next to its right
   (`MakingRight.ask`, `Client::{begin_grant, settle_grant}` in
   `tokens.rs`); `flush` sends `make_right` first and seals the record once.
-  an ask to a person with no `access-v1` gives `AccessProblem::OldPeer`.
-  rules: `docs/protocol.md` ("access asks"). tests: `client/asks.rs` (unit
-  tests), `im-evidence/tests/access.rs`
+  an ask to a person with no `access-v1` gives `AccessProblem::OldPeer`. an
+  ask for a gateway where the asker has a registration gives
+  `AccessProblem::HasAccess` at once, and nothing is sent (test
+  `an_ask_for_a_gateway_with_a_registration_is_refused`). rules:
+  `docs/protocol.md` ("access asks"). tests: `client/asks.rs` (unit tests),
+  `im-evidence/tests/access.rs`
   (`a_member_with_no_access_asks_and_gets_access`,
   `a_grant_opens_only_on_the_asking_device`,
   `a_refused_ask_ends_with_refused`, `an_ask_ends_after_seven_days`,

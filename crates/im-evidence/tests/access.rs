@@ -1945,6 +1945,38 @@ fn a_grant_opens_only_on_the_asking_device() -> Result<()> {
 }
 
 #[test]
+fn an_ask_for_a_gateway_with_a_registration_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["gateways"][0]["registration"] =
+            serde_json::to_value(im_wire::Fixed([8u8; 32])).unwrap();
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    let error = bob.ask_access(&chat, &to, None).unwrap_err();
+    assert_eq!(
+        Problem::from_error(&error),
+        Some(Problem::HasAccess),
+        "{error}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "You already have access to this server"
+    );
+    // the same for the pin of that gateway
+    let pin = fixture.connection().pin;
+    let error = bob.ask_access(&chat, &to, Some(pin)).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::HasAccess));
+    assert!(asks(&bob, &chat).is_empty());
+    assert!(asks(&alice, &group).is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_refused_ask_ends_with_refused() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, group, mut guests) =

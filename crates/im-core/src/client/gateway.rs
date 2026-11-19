@@ -23,10 +23,15 @@ pub enum AccessProblem {
     /// The profile has access (an enrollment) but no registration:
     /// the gateway has no invitation budget for it.
     NoRegistration,
+    /// The asker already has a registration on the gateway: a grant
+    /// would spend an invitation of the asked person for nothing.
+    HasAccess,
 }
 
 pub const NO_ACCESS_TEXT: &str =
     "You have no access to this server. Ask a member for access.";
+
+pub const HAS_ACCESS_TEXT: &str = "You already have access to this server";
 
 pub const NO_REGISTRATION_TEXT: &str =
     "Invitations need a registration on this server; redeem a voucher";
@@ -43,6 +48,7 @@ impl AccessProblem {
                 "The server refused the invitation; try again later"
             }
             Self::NoRegistration => NO_REGISTRATION_TEXT,
+            Self::HasAccess => HAS_ACCESS_TEXT,
         }
     }
 }
@@ -510,5 +516,18 @@ mod tests {
         state.gateways[0].registration = Some(Fixed([6; 32]));
         vault.transaction(|conn| state.save(conn)).unwrap();
         assert!(Client::connection(&vault).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_registration_on_another_gateway_is_a_profile() {
+        let mut state = empty();
+        state.add_gateway(connection(1));
+        state.add_gateway(connection(2));
+        assert!(state.unfinished().unwrap());
+        state.gateways[1].registration = Some(Fixed([6; 32]));
+        assert!(!state.unfinished().unwrap());
+        state.gateways[1].registration = None;
+        state.gateways[1].enrollment = Some(Fixed([7; 32]));
+        assert!(!state.unfinished().unwrap());
     }
 }

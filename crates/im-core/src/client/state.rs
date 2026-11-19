@@ -928,11 +928,14 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
 impl State {
     /// A first link or a voucher that did not finish leaves a state
     /// that is no profile: setup resumes. A `pending` secret alone
-    /// does not make a profile.
+    /// does not make a profile. A registration or an enrollment on any
+    /// gateway makes one.
     pub fn unfinished(&self) -> Result<bool> {
-        let first = self.first_gateway()?;
-        Ok(first.enrollment.is_none()
-            && first.registration.is_none()
+        self.first_gateway()?;
+        Ok(self
+            .gateways
+            .iter()
+            .all(|g| g.enrollment.is_none() && g.registration.is_none())
             && self.own.is_none()
             && self.chats.is_empty()
             && self.outbox.is_empty())

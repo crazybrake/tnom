@@ -469,6 +469,19 @@ impl Client {
                 ClientProblem(Problem::OutboxFull)
             );
             let index = state.chat_index(chat)?;
+            // A grant for a gateway where the asker is registered
+            // would spend an invitation of the asked person for
+            // nothing.
+            let target = match &pin {
+                Some(pin) => state.gateway_by_pin(pin),
+                None => Some(state.chats[index].gateway),
+            };
+            let registered = target.is_some_and(|id| {
+                state
+                    .gateway(id)
+                    .is_ok_and(|gateway| gateway.registration.is_some())
+            });
+            ensure!(!registered, AccessProblem::HasAccess);
             let entry = &mut state.chats[index];
             tidy(entry, at);
             ensure!(writes(entry), "chat is not ready");

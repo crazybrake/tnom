@@ -116,6 +116,8 @@ pub enum Problem {
     Refused,
     /// The profile has access but no registration: no invitations.
     NoRegistration,
+    /// The asker has a registration on the asked gateway already.
+    HasAccess,
 }
 
 impl Problem {
@@ -143,6 +145,7 @@ impl Problem {
             Self::NoRegistration => {
                 AccessProblem::NoRegistration.description()
             }
+            Self::HasAccess => AccessProblem::HasAccess.description(),
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }
@@ -160,6 +163,7 @@ impl Problem {
                 AccessProblem::NoBudget => Self::NoBudget,
                 AccessProblem::Refused => Self::Refused,
                 AccessProblem::NoRegistration => Self::NoRegistration,
+                AccessProblem::HasAccess => Self::HasAccess,
             });
         }
         error.downcast_ref::<ServiceError>().map(|error| match &error.0 {

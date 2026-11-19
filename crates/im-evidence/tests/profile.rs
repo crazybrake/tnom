@@ -72,7 +72,7 @@ fn a_new_enrollment_secret_is_checked_and_saved() -> Result<()> {
     );
     assert_eq!(
         Problem::EnrollmentRejected.description(),
-        "Enrollment rejected; run /enroll with the current secret"
+        "Enrollment rejected; enroll again with the current secret"
     );
     let wrong = alice.set_enrollment(Fixed([5; 32])).unwrap_err();
     assert_eq!(

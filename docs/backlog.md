@@ -782,6 +782,32 @@ protocol does not change, because the voucher is the point of entry. open
 points: the link of a paid invoice to the redeem by connection and time
 (threat a4), the custody of funds, and the law. (owner, 2026-11-19)
 
+## the screen of a new invitation code
+
+found by the owner on 2026-11-19 in the GUI, after stage C. five points
+about the screen that makes a contact code or an invitation with access:
+
+1. a label of the code: the person who makes a code can add a label (by
+   hand is enough), so that the receiver knows whose invitation it is
+   before the receiver accepts it.
+2. no empty chat for a code: each new code makes a chat with the name "new
+   chat" at once (the fallback name in `crates/im-core/src/client.rs`). a
+   chat with nobody in it has no use. to do: show the chat only when a
+   person joins; until then, keep only the code and its join box.
+3. the code after "close": the sheet has the buttons "Copy" and "Close".
+   after "Close" with no copy, the person cannot find the code again. to
+   do: decide where an unused code shows again (for example in the chat
+   that waits, or in a list of open codes), or ask before the sheet closes.
+4. the "Copied" label: after a copy, the button text changes to "Copied"
+   and the sheet stays open; the person cannot tell if a second press
+   copies again. to do: keep the action clear (the button copies on each
+   press; "Copied" shows for a short time only).
+5. no way to cancel: a person who changes their mind has no "Cancel" that
+   makes nothing. today the code (and its chat and join box) exist already
+   when the sheet opens. to do: a cancel that makes nothing, or a cancel
+   that deletes what was made (a spent invitation cannot come back; say so
+   before an invitation with access is made).
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

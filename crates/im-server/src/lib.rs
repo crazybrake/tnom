@@ -1088,8 +1088,11 @@ fn dispatch(
             if !open {
                 return reject(Code::Closed);
             }
+            // Only open rows count: an answered row is bounded by the
+            // payload limit of the log, and it goes after 14 days.
             let count: i64 = conn.query_row(
-                "SELECT count(*) FROM join_requests WHERE box_id=?1",
+                "SELECT count(*) FROM join_requests
+                 WHERE box_id=?1 AND answer IS NULL",
                 [id.0.as_slice()],
                 |row| row.get(0),
             )?;

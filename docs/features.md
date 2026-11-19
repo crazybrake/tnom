@@ -532,7 +532,9 @@ change. the state is of 2026-11-09.
 
 - `im-server/src/lib.rs`: logs with read, write, and manage tokens, join
   boxes, records, deletion, enrollment. `main.rs` prints the server code
-  `ims1:`.
+  `ims1:`. a join box takes 64 open requests (rows with no answer); tests:
+  `tests/logs.rs` (`join_box_limits`,
+  `answered_requests_do_not_fill_the_box`).
 - access settings and flags of `imd` (`--chat-budget`, `--invite-*`,
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:

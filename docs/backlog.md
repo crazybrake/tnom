@@ -409,11 +409,13 @@ version in the repo, with tests that the new build reads them.
 
 found in the design of gateways stage C (2026-11-15). a group link is
 reusable and can go far. a holder of the link, also with no access to the
-server, can post until the box has 64 open requests; a real joiner then
-gets `quota` until the approvers reject the junk. a post makes no storage
-beyond the box limit, so the gateway is safe; the group is not. to do: a
-way for an approver to clear the junk at once, or a limit for each poster
-that does not link posters.
+server, can post until the box has 64 open requests (rows with no answer);
+a real joiner then gets `quota`. a reject is local to the client and writes
+no answer, so a rejected request keeps its slot until the server removes it
+after 14 days. a post makes no storage beyond the box limit, so the gateway
+is safe; the group is not. to do: a short refusal answer on reject, so that
+an approver frees the slot at once, or a limit for each poster that does
+not link posters.
 
 ## product name
 

@@ -48,7 +48,9 @@ limits are:
   the oldest records go first. all logs together keep at most 8 GiB.
 - append rate: each log takes at most 300 appends and 16 MiB in each 60
   seconds. a log with no record for 8 weeks goes away.
-- each log: at most 16 join boxes. each join box: at most 64 open requests.
+- each log: at most 16 join boxes. each join box: at most 64 open requests
+  (rows with no answer; an answered row does not count, and the log limit
+  bounds it).
 - maximum concurrent service connections: 64; request timeout: 10 seconds.
 
 ## operations
@@ -94,7 +96,9 @@ box IDs and all tokens are random 32-byte values.
 - `post_join` to a closed box gets `closed`, except a post of the same
   bytes and the same `answer_hash` as a stored request: it gets the number
   of that request (another hash gets `conflict`). a request above the limit
-  gets `invalid`, and a full box gets `quota`.
+  gets `invalid`, and a box with 64 open requests gets `quota`. a client
+  rejects a request on its own side and writes no answer, so a rejected
+  request keeps its slot until the server removes it after 14 days.
 - `post_join` carries `answer_hash`, the SHA-256 of a read token that the
   joiner keeps. the same bytes with the same hash get the first number; the
   same bytes with another hash get `conflict`.

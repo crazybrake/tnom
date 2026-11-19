@@ -477,6 +477,34 @@ fn join_box_limits() {
 }
 
 #[test]
+fn answered_requests_do_not_fill_the_box() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    for byte in 0..64u8 {
+        let posted = post(&mut service, &join_box, &write, vec![byte]);
+        let Outcome::Ok(Reply::Posted { number }) = posted else {
+            panic!("expected a number, got {posted:?}");
+        };
+        let done = answer(&mut service, &log, &join_box, number, vec![9]);
+        assert!(matches!(done, Outcome::Ok(Reply::Done)));
+    }
+    // 64 answered rows still take a new post ...
+    for byte in 100..164u8 {
+        let posted = post(&mut service, &join_box, &write, vec![byte]);
+        assert!(matches!(posted, Outcome::Ok(_)), "{posted:?}");
+    }
+    // ... and 64 open rows do not.
+    let full = post(&mut service, &join_box, &write, vec![200]);
+    assert!(matches!(full, Outcome::Error(Code::Quota)));
+    // An answer frees a slot.
+    let done = answer(&mut service, &log, &join_box, 65, vec![9]);
+    assert!(matches!(done, Outcome::Ok(Reply::Done)));
+    let posted = post(&mut service, &join_box, &write, vec![201]);
+    assert!(matches!(posted, Outcome::Ok(_)), "{posted:?}");
+}
+
+#[test]
 fn fetch_joins_needs_the_manage_token_of_its_log() {
     let (_dir, mut service) = service();
     let first = log(&mut service);

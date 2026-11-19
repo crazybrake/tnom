@@ -499,7 +499,11 @@ change. the state is of 2026-11-09.
   request; a refusal that shows that the server took nothing clears
   `pending`; a lost reply keeps it and gives `RedeemProblem::Lost`. the
   extra token pays the self group (`create_self`, `client/devices.rs`); a
-  failure of that step does not fail the redeem.
+  failure of that step does not fail the redeem. `Redeem` and the `Issue`
+  probe go on a new connection (`Mailboxes::apart`, parameter `apart` of
+  `redeem_voucher`) for `redeem` and `redeem_right`; the first start keeps
+  the shared one. test: `im-evidence/tests/access.rs`
+  (`redeem_of_a_right_never_shares_a_connection`).
 - `Client::initialize_with_voucher(vault, connector, code)` makes a new
   profile from a voucher with the same `redeem_voucher`. it saves the state
   with `pending` before the request. a vault that holds an unfinished state

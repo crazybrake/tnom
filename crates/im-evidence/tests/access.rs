@@ -1781,6 +1781,63 @@ fn make_right_never_shares_a_connection_with_the_secret() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn redeem_of_a_right_never_shares_a_connection() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    struct Spy {
+        inner: Box<dyn im_core::mailbox::Mailbox>,
+        id: usize,
+        log: Arc<Mutex<Vec<(usize, String)>>>,
+    }
+    impl im_core::mailbox::Mailbox for Spy {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            let name = serde_json::to_value(&operation)?["op"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            self.log.lock().unwrap().push((self.id, name));
+            self.inner.request(operation)
+        }
+    }
+    let fixture = Fixture::new()?;
+    let (mut alice, bob, _other) = inviter_and_guest(&fixture)?;
+    drop(bob);
+    let right = alice.make_right(0, PERSONAL_LIFE)?;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen_log = log.clone();
+    let mut inner = fixture.connector();
+    let mut count = 0;
+    let connector = move |connection: &im_core::client::ConnectionInfo| {
+        count += 1;
+        Ok(Box::new(Spy {
+            inner: inner.connect(connection)?,
+            id: count,
+            log: seen_log.clone(),
+        }) as Box<dyn im_core::mailbox::Mailbox>)
+    };
+    let mut bob = Client::open(
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?,
+        Box::new(connector),
+    )?;
+    // Chat traffic on the shared connection of the first gateway.
+    bob.balance(0).ok();
+    assert_eq!(bob.redeem_right(&right)?, 1);
+    let log = log.lock().unwrap();
+    let redeems: Vec<usize> = log
+        .iter()
+        .filter(|(_, name)| name == "redeem")
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(redeems.len(), 1);
+    let names: Vec<&str> = log
+        .iter()
+        .filter(|(one, _)| *one == redeems[0])
+        .map(|(_, name)| name.as_str())
+        .collect();
+    assert_eq!(names, ["redeem"], "the connection of the redeem");
+    Ok(())
+}
+
 // ---- asks for access inside a chat ----
 
 /// Alice (with a registration) owns a group; each name in `guests`

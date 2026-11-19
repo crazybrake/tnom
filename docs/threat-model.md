@@ -434,8 +434,14 @@ registered people.
   only the grant, not its chat, waits after a network failure.
 - limit (time link): the gateway sees `make_right` of the asked person and,
   soon after, the `redeem` of the asker. both go on connections of their
-  own (a4), but the time between them can link an ask to the registration
-  that follows, as for any invitation. the right does not name the chat.
+  own (a4): `redeem_right` (and `redeem` of a voucher in an open profile)
+  sends the `Redeem`, and the `Issue` probe of a retry, each on a new
+  connection (`Mailboxes::apart`) that carries no other request, so the
+  shared connection of the asker's chat traffic never carries the secret of
+  the new registration. the first start by a voucher keeps the shared
+  connection: no chat traffic exists on it yet. the time between the two
+  requests can still link an ask to the registration that follows, as for
+  any invitation. the right does not name the chat.
 - limit: an ask and its answers are records in the log of the chat; the
   gateway sees their size and time, not their kind.
 

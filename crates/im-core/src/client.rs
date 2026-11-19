@@ -632,7 +632,8 @@ impl Client {
         let mut client =
             Self::from_parts(vault, Mailboxes::new(connector));
         let id = state.first_gateway()?.id;
-        client.redeem_voucher(&state, id, code.right, true, None)?;
+        client
+            .redeem_voucher(&state, id, code.right, true, None, false)?;
         client.keyed.insert(id);
         client.want_self(id)?;
         // The token for the self group is in the stock. A failure here
@@ -684,8 +685,16 @@ impl Client {
         // will hold it: the lowest one with access.
         let extra = state.own.is_none()
             && state.self_gateway().is_none_or(|lowest| id <= lowest);
-        let result =
-            self.redeem_voucher(&state, id, right, extra, named.as_ref());
+        // The secret of the registration goes on a connection of its
+        // own: the shared one may carry chat traffic.
+        let result = self.redeem_voucher(
+            &state,
+            id,
+            right,
+            extra,
+            named.as_ref(),
+            true,
+        );
         if known.is_none() && result.is_err() {
             // A mailbox stays only for a gateway that the state holds.
             let held = self.state().is_ok_and(|now| {

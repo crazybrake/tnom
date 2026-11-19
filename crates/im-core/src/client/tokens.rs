@@ -699,7 +699,12 @@ impl Client {
     /// registration is saved as `pending` before `Redeem` leaves, so a
     /// lost reply keeps the registration: the next try proves it with
     /// `Issue` and does not send the right. `extra` asks for one more
-    /// token, for the self group.
+    /// token, for the self group. With `apart`, the `Redeem` and the
+    /// `Issue` probe (they carry the secret of the registration) each go
+    /// on a new connection that carries no other request, so that the
+    /// server cannot link the registration to the chat traffic of the
+    /// person by a connection. The first start passes false: no chat
+    /// traffic exists on its shared connection yet.
     pub(super) fn redeem_voucher(
         &mut self,
         state: &State,
@@ -707,6 +712,7 @@ impl Client {
         right: Token,
         extra: bool,
         named: Option<&Named>,
+        apart: bool,
     ) -> Result<()> {
         let keys = self.redeem_keys(state, id)?;
         if let Some(named) = named {
@@ -731,7 +737,7 @@ impl Client {
         let secret = match keys.checked.pending.clone() {
             Some(pending) => {
                 if let Some(done) =
-                    self.probe(state, id, &keys, &pending)?
+                    self.probe(state, id, &keys, &pending, apart)?
                 {
                     return self.finish(state, id, done);
                 }
@@ -746,17 +752,15 @@ impl Client {
         };
         let count = keys.batch as usize + usize::from(extra);
         let (blinded, states) = blinds(count)?;
-        let reply =
-            self.mailboxes.get(state, id)?.request(Operation::Redeem {
-                right,
-                secret: secret.clone(),
-                blinded,
-            });
+        let operation =
+            Operation::Redeem { right, secret: secret.clone(), blinded };
+        let reply = self.secret_request(state, id, apart, operation);
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                return self
-                    .redeem_refused(state, id, &keys, secret, error)
+                return self.redeem_refused(
+                    state, id, &keys, secret, error, apart,
+                )
             }
         };
         let Reply::Registered { evaluated, proof, key } = reply else {
@@ -806,14 +810,15 @@ impl Client {
         id: GatewayId,
         keys: &Keys,
         secret: &Token,
+        apart: bool,
     ) -> Result<Option<Redeemed>> {
         let (blinded, states) = blinds(keys.batch as usize)?;
-        let reply =
-            self.mailboxes.get(state, id)?.request(Operation::Issue {
-                secret: secret.clone(),
-                kind: TokenKind::Chat,
-                blinded,
-            });
+        let operation = Operation::Issue {
+            secret: secret.clone(),
+            kind: TokenKind::Chat,
+            blinded,
+        };
+        let reply = self.secret_request(state, id, apart, operation);
         match reply {
             Ok(Reply::Issued { evaluated, proof, key }) => {
                 if keys.public.id != key {
@@ -839,6 +844,22 @@ impl Client {
         }
     }
 
+    /// One request that carries the secret of a registration: on a new
+    /// connection with `apart`, else on the shared one.
+    fn secret_request(
+        &mut self,
+        state: &State,
+        id: GatewayId,
+        apart: bool,
+        operation: Operation,
+    ) -> Result<Reply> {
+        if apart {
+            self.mailboxes.apart(state, id)?.request(operation)
+        } else {
+            self.mailboxes.get(state, id)?.request(operation)
+        }
+    }
+
     /// The error of `Redeem`. `Conflict` may be our own earlier try.
     /// `Unauthorized` and `Quota` show that the server took nothing.
     fn redeem_refused(
@@ -848,10 +869,11 @@ impl Client {
         keys: &Keys,
         secret: Token,
         error: anyhow::Error,
+        apart: bool,
     ) -> Result<()> {
         match code_of(&error) {
             Some(Code::Conflict) => {
-                match self.probe(state, id, keys, &secret)? {
+                match self.probe(state, id, keys, &secret, apart)? {
                     Some(done) => self.finish(state, id, done),
                     None => {
                         self.set_pending(state, id, None)?;

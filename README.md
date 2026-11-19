@@ -332,7 +332,9 @@ contact, a group, an invitation, or a device link, and each such action
 shows "You have no access to this server. Ask a member for access." the
 Devices view says "Other devices need access to a server. Ask a member for
 access." a voucher later gives access. the first-start form of `im-gui`
-takes the same code in its field "Paste the server code or a chat code".
+takes the same code in its field "Paste the server code, a voucher, or a
+chat code". a voucher (`im:` or the old `imv1:`) starts the profile with a
+registration, as in `im`.
 
 ```text
 Server, voucher, link or chat code, or host:port

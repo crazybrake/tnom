@@ -37,6 +37,7 @@ block2 = "=0.6.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+base64.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.11", features = ["test-support"] }

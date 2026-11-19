@@ -5,7 +5,7 @@ use crate::platform::KeychainError;
 use im_app::action::Action;
 use im_app::onboard;
 use im_app::worker::{
-    CodeInput, LinkInput, SetupInput, Start, UnlockFailure,
+    CodeInput, LinkInput, SetupInput, Start, UnlockFailure, VoucherInput,
 };
 use im_core::client::ConnectionInfo;
 use im_core::server_code::ServerCode;
@@ -169,6 +169,16 @@ impl UnlockFlow {
                 // chat and no access.
                 let code = Zeroizing::new(input.trim().to_owned());
                 self.use_start(Start::Code(CodeInput { code }))
+            }
+            Screen::ServerCode if onboard::is_voucher_code(&input) => {
+                // A voucher is a bearer secret: only its fixed error
+                // text is shown.
+                if let Err(message) = onboard::check_voucher_code(&input) {
+                    self.error = Some(message);
+                    return Step::None;
+                }
+                let code = Zeroizing::new(input.trim().to_owned());
+                self.use_start(Start::Voucher(VoucherInput { code }))
             }
             Screen::ServerCode => match ServerCode::decode(&input) {
                 Ok(code) => {
@@ -616,6 +626,54 @@ mod tests {
         assert_eq!(flow.error, None);
         assert_eq!(flow.screen, Screen::NewPassword);
         assert!(matches!(flow.setup, Some(Start::Code(_))));
+    }
+
+    #[test]
+    fn a_voucher_starts_the_voucher_path() {
+        use base64::Engine;
+        use im_wire::{voucher::VoucherCode, Fixed};
+        use sha2::{Digest, Sha256};
+        let voucher = VoucherCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+        }
+        .encode();
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        assert!(matches!(flow.submit(text(&voucher)), Step::None));
+        assert_eq!(flow.error, None);
+        assert_eq!(flow.screen, Screen::NewPassword);
+        assert!(matches!(flow.setup, Some(Start::Voucher(_))));
+        // the old form
+        let mut bytes = vec![1u8, 0, 12];
+        bytes.extend_from_slice(b"gw.test:7443");
+        bytes.extend_from_slice(&[1; 32]);
+        bytes.extend_from_slice(&[2; 32]);
+        let sum = Sha256::digest(&bytes);
+        bytes.extend_from_slice(&sum[..4]);
+        let old = format!(
+            "imv1:{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(&bytes)
+        );
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        assert!(matches!(flow.submit(text(&old)), Step::None));
+        assert!(matches!(flow.setup, Some(Start::Voucher(_))));
+    }
+
+    #[test]
+    fn a_damaged_voucher_shows_the_voucher_error() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        assert!(matches!(flow.submit(text("imv1:damaged")), Step::None));
+        assert_eq!(
+            flow.error,
+            Some("This code is damaged; ask for a new code")
+        );
+        assert_eq!(flow.screen, Screen::ServerCode);
+        assert!(flow.setup.is_none());
     }
 
     #[test]

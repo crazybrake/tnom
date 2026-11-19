@@ -71,7 +71,9 @@ pub(super) fn is_new_profile(snapshot: &Snapshot) -> bool {
 fn title(screen: Screen) -> &'static str {
     match screen {
         Screen::Welcome => "Welcome to im",
-        Screen::ServerCode => "Paste the server code or a chat code",
+        Screen::ServerCode => {
+            "Paste the server code, a voucher, or a chat code"
+        }
         Screen::LinkCode => "Paste the link code",
         Screen::LinkName => onboard::LINK_NAME,
         Screen::LinkSas => "Compare the code",
@@ -93,7 +95,8 @@ fn hint(flow: &UnlockFlow) -> &'static str {
         }
         Screen::ServerCode if flow.is_first() => {
             "The server code starts with ims1:. Get it from imd --setup. \
-             A contact code or a group code starts a profile with that \
+             A voucher (imd --voucher) starts with im: and gives a \
+             registration. A contact code or a group code starts a profile with that \
              one chat and no access to make new ones."
         }
         Screen::ServerCode => "The profile has no server yet.",

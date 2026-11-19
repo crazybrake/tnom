@@ -148,6 +148,7 @@ impl AppState {
                 last_chat: None,
                 devices: Vec::new(),
                 has_self: false,
+                has_access: false,
                 link: None,
                 link_sas: None,
                 transfers: Vec::new(),
@@ -661,9 +662,20 @@ impl AppState {
         self.notice = Some(Notice { text: text.into(), error: false });
     }
 
-    /// A profile with no self group has no access: an action that
+    /// A profile with no access on its home gateway: an action that
     /// makes a log answers with the no-access text and sends nothing.
+    /// An enrolled profile has access before it has a self group.
     fn no_access(&mut self) -> bool {
+        if self.snapshot.has_access {
+            return false;
+        }
+        self.fail(AccessProblem::NoAccess.description());
+        true
+    }
+
+    /// A device link needs a self group, which an enrolled profile has
+    /// not made yet.
+    fn no_self_group(&mut self) -> bool {
         if self.snapshot.has_self {
             return false;
         }
@@ -1280,7 +1292,7 @@ impl AppState {
             Action::ShowEnroll => self.cur_mut().panel = Panel::Enroll,
             Action::ShowDevices => self.cur_mut().panel = Panel::Devices,
             Action::StartLink => {
-                if self.no_access() {
+                if self.no_self_group() {
                     return Vec::new();
                 }
                 self.cur_mut().panel = Panel::LinkPassword

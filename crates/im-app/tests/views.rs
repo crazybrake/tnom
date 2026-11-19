@@ -66,6 +66,7 @@ fn unread(id: &str) -> ChatView {
 fn snapshot(chats: Vec<ChatView>) -> Snapshot {
     Snapshot {
         has_self: true,
+        has_access: true,
         chats,
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),

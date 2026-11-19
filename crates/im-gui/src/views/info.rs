@@ -530,6 +530,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![chat("a", "Ann")],
             own_label: String::new(),
             server: String::new(),
@@ -580,6 +581,7 @@ mod tests {
         waiting.setup = Setup::Pending;
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![chat("a", "Ann"), waiting],
             own_label: String::new(),
             server: String::new(),
@@ -624,6 +626,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![group("g", "Team", 1)],
             own_label: String::new(),
             server: String::new(),
@@ -669,6 +672,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![group("g", "Team", 63)],
             own_label: String::new(),
             server: String::new(),
@@ -720,6 +724,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![group("g", "Team", 63)],
             own_label: String::new(),
             server: String::new(),

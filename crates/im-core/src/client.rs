@@ -321,6 +321,9 @@ pub struct Snapshot {
     /// The profile has a self group. A profile that started from a code
     /// has none until it gets access.
     pub has_self: bool,
+    /// The profile can make a log on its home gateway: a chat, an
+    /// invitation. An enrolled profile has it before its self group.
+    pub has_access: bool,
     /// The open link code of the primary.
     pub link: Option<LinkView>,
     /// The SAS of a new device while it waits for the primary.
@@ -1571,6 +1574,10 @@ impl Client {
         Ok(Snapshot {
             chats,
             has_self: state.has_self(),
+            has_access: state
+                .home()
+                .and_then(|home| state.access(home.id))
+                .is_ok(),
             devices,
             link,
             link_sas,

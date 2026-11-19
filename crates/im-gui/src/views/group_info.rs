@@ -1210,6 +1210,7 @@ mod tests {
     fn snapshot(chat: ChatView) -> Snapshot {
         Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![chat],
             own_label: String::new(),
             server: String::new(),

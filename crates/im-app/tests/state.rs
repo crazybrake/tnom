@@ -60,6 +60,7 @@ fn chat(id: &str, label: &str) -> ChatView {
 fn snapshot(chats: Vec<ChatView>) -> Snapshot {
     Snapshot {
         has_self: true,
+        has_access: true,
         chats,
         own_label: "id 00000000".into(),
         server: "127.0.0.1:7443".into(),
@@ -1044,6 +1045,7 @@ fn only_a_new_snapshot_changes_the_generation() {
     let start = state.generation();
     state.apply(Event::Ready(Snapshot {
         has_self: true,
+        has_access: true,
         chats: vec![chat("a", "Alice")],
         own_label: String::new(),
         server: String::new(),
@@ -1142,7 +1144,11 @@ fn a_profile_with_no_self_group_answers_the_no_access_text() {
     let text = "You have no access to this server. Ask a member for access.";
     let mut state = open(vec![chat("a", "ann")]);
     state.apply(Event::Update(
-        Snapshot { has_self: false, ..snapshot(vec![chat("a", "ann")]) },
+        Snapshot {
+            has_self: false,
+            has_access: false,
+            ..snapshot(vec![chat("a", "ann")])
+        },
         false,
     ));
     for action in [
@@ -1247,4 +1253,44 @@ fn an_answer_without_an_ask_shows_a_notice() {
     assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
     assert!(errored(&state));
     assert!(state.dispatch(Action::CancelAsk).is_empty());
+}
+
+#[test]
+fn an_enrolled_profile_with_no_self_group_can_make_a_contact() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.has_self = false;
+    shot.has_access = true;
+    state.apply(Event::Update(shot, true));
+    let commands = state.dispatch(Action::Contact);
+    assert!(matches!(&commands[..], [Command::CreateContact]));
+}
+
+#[test]
+fn a_code_start_profile_gets_the_no_access_text_for_a_contact() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.has_self = false;
+    shot.has_access = false;
+    state.apply(Event::Update(shot, true));
+    assert!(state.dispatch(Action::Contact).is_empty());
+    assert_eq!(
+        notice(&state),
+        "You have no access to this server. Ask a member for access."
+    );
+}
+
+#[test]
+fn an_enrolled_profile_needs_a_self_group_to_link_a_device() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Update(
+        Snapshot {
+            has_self: false,
+            has_access: true,
+            ..snapshot(vec![chat("a", "ann")])
+        },
+        false,
+    ));
+    assert!(state.dispatch(Action::StartLink).is_empty());
+    assert!(errored(&state));
 }

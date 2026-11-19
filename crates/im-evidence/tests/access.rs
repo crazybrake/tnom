@@ -263,6 +263,17 @@ fn a_list_with_a_bad_signature_is_refused() -> Result<()> {
 }
 
 #[test]
+fn an_enrolled_profile_has_access_before_its_self_group() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut client = fixture.client("a")?;
+    let snapshot = client.snapshot()?;
+    assert!(!snapshot.has_self);
+    assert!(snapshot.has_access);
+    client.create_contact()?;
+    Ok(())
+}
+
+#[test]
 fn a_gateway_with_only_enrollment_still_works() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = fixture.client("a")?;
@@ -1206,6 +1217,7 @@ fn a_profile_starts_from_a_group_link_alone() -> Result<()> {
     assert_eq!(fixture.shared.count("create_log"), logs);
     let snapshot = bob.snapshot()?;
     assert!(!snapshot.has_self);
+    assert!(!snapshot.has_access);
     assert!(!snapshot.chats[0].can_create);
     assert!(snapshot.devices.is_empty());
     assert!(!snapshot.gateways[0].registered);

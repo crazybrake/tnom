@@ -159,6 +159,10 @@ change. the state is of 2026-11-09.
 - `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
   invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
   used ends the ask as `AskEnd::Unusable`.
+- the gate of the actions that make a log is `Snapshot.has_access` (access
+  on the home gateway), not `has_self`: an enrolled profile has access
+  before its self group. `has_self` stays for a device link and the devices
+  view.
 - tests: `im-app/tests/commands.rs` `access_ask_parses_a_member_name`,
   `views.rs` `status_shows_the_invitation_balance`, `state.rs` `an_ask_*`;
   `im-gui` `an_open_ask_shows_a_bar_for_the_asked`,

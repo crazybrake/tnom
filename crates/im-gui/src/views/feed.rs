@@ -171,7 +171,7 @@ impl Feed {
         };
         let id = chat.id.clone();
         let rows = feed_rows_at(chat, state.view_in(self.view).new_marker);
-        self.banners = banners(chat, state.snapshot.has_self);
+        self.banners = banners(chat, state.snapshot.has_access);
         self.empty = if chat.setup == Setup::Pending
             && chat.kind == im_core::group::GroupKind::Group
         {
@@ -1117,6 +1117,7 @@ mod tests {
         alpha.messages = vec![message("m1", "hi", true)];
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1173,6 +1174,7 @@ mod tests {
         alpha.messages = vec![message("m1", "hi", true)];
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1211,6 +1213,7 @@ mod tests {
         alpha.messages = messages;
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1318,6 +1321,7 @@ mod tests {
             .collect();
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),
@@ -1432,6 +1436,7 @@ mod tests {
         alpha.messages = vec![one, two, three];
         bridge.session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![alpha],
             own_label: String::new(),
             server: String::new(),

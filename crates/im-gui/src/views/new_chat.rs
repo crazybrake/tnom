@@ -129,11 +129,12 @@ impl NewChat {
     ) {
         let this = cx.weak_entity();
         let (invite, enter, group) = (this.clone(), this.clone(), this);
-        // No self group: a new contact and a new group make a log, so
-        // they are off and the no-access text shows in their place.
-        let has_self = self.bridge.read(cx).session.state.snapshot.has_self;
+        // No access: a new contact and a new group make a log, so they
+        // are off and the no-access text shows in their place.
+        let has_access =
+            self.bridge.read(cx).session.state.snapshot.has_access;
         let mut entries = Vec::new();
-        for item in new_items(has_self) {
+        for item in new_items(has_access) {
             entries.push(match item {
                 NewItem::Invite => MenuEntry::Item(
                     "Invite a person",
@@ -450,8 +451,8 @@ enum NewItem {
     Group,
 }
 
-fn new_items(has_self: bool) -> Vec<NewItem> {
-    if has_self {
+fn new_items(has_access: bool) -> Vec<NewItem> {
+    if has_access {
         vec![NewItem::Invite, NewItem::EnterCode, NewItem::Group]
     } else {
         vec![NewItem::NoAccess, NewItem::EnterCode]
@@ -536,7 +537,7 @@ mod tests {
     use zeroize::Zeroizing;
 
     #[test]
-    fn with_no_self_group_new_contact_and_group_are_off() {
+    fn with_no_access_new_contact_and_group_are_off() {
         assert_eq!(
             new_items(true),
             [NewItem::Invite, NewItem::EnterCode, NewItem::Group]

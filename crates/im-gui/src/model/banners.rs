@@ -105,7 +105,7 @@ fn ask_banners(chat: &ChatView) -> Vec<Banner> {
 }
 
 /// The banners of a chat, the most important first.
-pub fn banners(chat: &ChatView, has_self: bool) -> Vec<Banner> {
+pub fn banners(chat: &ChatView, has_access: bool) -> Vec<Banner> {
     let mut out = Vec::new();
     let direct = chat.kind == GroupKind::Direct;
     if chat.verification == Verification::KeyChanged {
@@ -133,12 +133,12 @@ pub fn banners(chat: &ChatView, has_self: bool) -> Vec<Banner> {
     {
         out.push(Banner::ReadOnly);
     }
-    // Only a profile with no self group has no access as its state. A
+    // Only a profile with no access on its home gateway shows it as its state. A
     // chat on a foreign gateway of a normal profile shows the text
     // where an action would be. The text shows once: a chat problem
     // with the same text is it.
     let text = AccessProblem::NoAccess.description();
-    if !has_self
+    if !has_access
         && !chat.can_create
         && !out.iter().any(|b| b.text() == text)
     {

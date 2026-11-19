@@ -810,6 +810,7 @@ mod tests {
         let mut session = Session::new(path, false).unwrap();
         session.state.apply(Event::Ready(Snapshot {
             has_self: true,
+            has_access: true,
             chats: vec![chat("a", "mine"), chat("b", "bee")],
             own_label: String::new(),
             server: String::new(),
@@ -982,6 +983,7 @@ mod tests {
         app.session.state.apply(Event::Update(
             Snapshot {
                 has_self: true,
+                has_access: true,
                 chats: vec![first, chat("b", "bee")],
                 own_label: String::new(),
                 server: String::new(),

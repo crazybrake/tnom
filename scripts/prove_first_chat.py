@@ -43,9 +43,9 @@ def complete_invitation(text):
         return False
     if base64.urlsafe_b64encode(data).decode().rstrip("=") != value:
         return False
-    # IMINV003 is a direct code; IMINV004 a group code with the sealed
+    # IMINV005 is a direct code; IMINV006 a group code with the sealed
     # group ID, invitation kind, and title.
-    magic = {b"IMINV003": 0, b"IMINV004": 1}.get(data[:8])
+    magic = {b"IMINV005": 0, b"IMINV006": 1}.get(data[:8])
     if len(data) < 148 or magic is None or data[8] != magic:
         return False
     endpoint = int.from_bytes(data[145:147], "big")
@@ -482,7 +482,8 @@ class Proof:
         self.masked(actor, "Password:", self.passwords[name])
         if setup:
             self.masked(actor, "Confirm password:", self.passwords[name])
-            self.wait(name + "_endpoint", lambda: "endpoint host:port"
+            self.wait(name + "_endpoint", lambda:
+                      "Server, voucher, link or chat code, or host:port"
                       in actor.text())
             self.send(actor, self.endpoint + "\r")
             self.wait(name + "_pin", lambda: "TLS pin:" in actor.text())

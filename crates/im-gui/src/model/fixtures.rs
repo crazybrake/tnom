@@ -65,6 +65,7 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
     let mut state = AppState::new(false, PathBuf::from("/p"), false);
     state.apply(Event::Ready(Snapshot {
         has_self: true,
+        has_access: true,
         chats,
         own_label: String::new(),
         server: String::new(),

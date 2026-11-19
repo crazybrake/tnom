@@ -15,6 +15,8 @@ pub struct MemberRow {
     pub verified: bool,
     pub own: bool,
     pub has_alias: bool,
+    /// The member named `access-v1`.
+    pub access: bool,
 }
 
 fn rank(role: Role) -> u8 {
@@ -40,6 +42,7 @@ pub fn row(member: &MemberView) -> MemberRow {
         verified: member.verified,
         own: member.own,
         has_alias: member.alias.is_some(),
+        access: member.access,
     }
 }
 
@@ -89,6 +92,10 @@ pub enum MemberAction {
     RemoveAlias,
     Role(Role),
     Remove,
+    /// Asks the member for access to the server of the chat.
+    AskAccess,
+    /// Gives the member access on a server of this person.
+    OfferAccess,
     /// Opens the member sheet; only the feed menu has it.
     More,
 }
@@ -104,6 +111,8 @@ impl MemberAction {
             Self::Role(Role::Member) => "Make Member",
             Self::Role(Role::Reader) => "Make Reader",
             Self::Remove => "Remove",
+            Self::AskAccess => "Ask for access",
+            Self::OfferAccess => "Invite to my server",
             Self::More => "More…",
         }
     }
@@ -128,6 +137,15 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
     if row.has_alias {
         items.push(MemberAction::RemoveAlias);
     }
+    // A person with no access on the server of the chat asks; a person
+    // with access can give it. One ask is open in a chat at most.
+    if chat.can_create {
+        items.push(MemberAction::OfferAccess);
+    } else if !chat.asks.iter().any(|ask| {
+        !ask.offer && ask.mine && ask.end.is_none()
+    }) {
+        items.push(MemberAction::AskAccess);
+    }
     if chat.rights.has(Rights::GRANT) {
         let roles = [Role::Owner, Role::Admin, Role::Member, Role::Reader];
         // giving the owner role is a transfer: only the owner can, and
@@ -146,6 +164,42 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
     }
     items.push(MemberAction::More);
     items
+}
+
+/// The invitation balance of the gateway of a chat, as the last read
+/// of the worker showed it.
+pub fn chat_balance(
+    gateways: &[im_core::client::GatewayView],
+    chat: &ChatView,
+) -> Option<(u32, u64)> {
+    gateways
+        .iter()
+        .find(|gateway| gateway.name == chat.gateway)
+        .and_then(|gateway| gateway.invite_balance)
+}
+
+/// The reason why an access item is off: the member's app is too old,
+/// or (for an offer) no invitation is left. None for each other item
+/// and for an item that works.
+pub fn access_block(
+    row: &MemberRow,
+    action: MemberAction,
+    balance: Option<(u32, u64)>,
+) -> Option<&'static str> {
+    use im_core::client::AccessProblem;
+    match action {
+        MemberAction::AskAccess | MemberAction::OfferAccess
+            if !row.access =>
+        {
+            Some(AccessProblem::OldPeer.description())
+        }
+        MemberAction::OfferAccess
+            if matches!(balance, Some((0, _))) =>
+        {
+            Some(AccessProblem::NoBudget.description())
+        }
+        _ => None,
+    }
 }
 
 /// The current member with the ID of a sender, not the own member. A
@@ -190,6 +244,7 @@ mod tests {
             own,
             code: String::new(),
             devices: 1,
+            access: true,
         }
     }
 
@@ -293,6 +348,7 @@ mod tests {
             [
                 Verify,
                 SetAlias,
+                OfferAccess,
                 Role(super::Role::Owner),
                 Role(super::Role::Member),
                 Role(super::Role::Reader),
@@ -304,7 +360,7 @@ mod tests {
         let rows = member_rows(&plain);
         assert_eq!(
             member_menu(&plain, &rows[1]),
-            [Verify, SetAlias, More]
+            [Verify, SetAlias, OfferAccess, More]
         );
         assert_eq!(
             MemberAction::Role(super::Role::Admin).label(),
@@ -322,9 +378,69 @@ mod tests {
         let zed = rows.iter().find(|r| r.title == "Zee").unwrap();
         assert_eq!(
             member_menu(&chat, zed),
-            [Verify, SetAlias, RemoveAlias, More]
+            [Verify, SetAlias, RemoveAlias, OfferAccess, More]
         );
         assert_eq!(RemoveAlias.label(), "Remove Alias");
+    }
+
+    #[test]
+    fn the_member_menu_offers_access_with_a_budget() {
+        use MemberAction::*;
+        let mut chat = team(super::Role::Member, Rights::SEND);
+        let rows = member_rows(&chat);
+        let zed = rows.iter().find(|r| r.title == "zed").unwrap();
+        // a person with access can give it, and a person with no access
+        // asks
+        assert!(member_menu(&chat, zed).contains(&OfferAccess));
+        assert!(!member_menu(&chat, zed).contains(&AskAccess));
+        assert_eq!(OfferAccess.label(), "Invite to my server");
+        assert_eq!(AskAccess.label(), "Ask for access");
+        assert_eq!(access_block(zed, OfferAccess, Some((2, 0))), None);
+        assert_eq!(access_block(zed, OfferAccess, None), None);
+        // no invitation left: the item is off with the reason
+        assert_eq!(
+            access_block(zed, OfferAccess, Some((0, 99))),
+            Some("You have no invitations left on this server now")
+        );
+        chat.can_create = false;
+        assert!(member_menu(&chat, zed).contains(&AskAccess));
+        assert!(!member_menu(&chat, zed).contains(&OfferAccess));
+        // the budget does not stop an ask
+        assert_eq!(access_block(zed, AskAccess, Some((0, 99))), None);
+    }
+
+    #[test]
+    fn a_peer_with_no_access_v1_has_the_access_items_off() {
+        use MemberAction::*;
+        let mut chat = team(super::Role::Member, Rights::SEND);
+        chat.members[0].access = false;
+        let rows = member_rows(&chat);
+        let zed = rows.iter().find(|r| r.title == "zed").unwrap();
+        let reason = Some("This member's app cannot give access yet");
+        assert_eq!(access_block(zed, OfferAccess, Some((2, 0))), reason);
+        assert_eq!(access_block(zed, AskAccess, None), reason);
+        assert_eq!(access_block(zed, Verify, None), None);
+    }
+
+    #[test]
+    fn an_open_own_ask_hides_the_ask_item() {
+        let mut chat = team(super::Role::Member, Rights::SEND);
+        chat.can_create = false;
+        let rows = member_rows(&chat);
+        let zed = rows.iter().find(|r| r.title == "zed").unwrap();
+        chat.asks = vec![im_core::client::AskView {
+            id: Fixed([1; 32]),
+            from: chat.members[2].id.clone(),
+            to: chat.members[0].id.clone(),
+            from_name: "me".into(),
+            to_name: "zed".into(),
+            pin: None,
+            end: None,
+            mine: true,
+            offer: false,
+            made_at: 1,
+        }];
+        assert!(!member_menu(&chat, zed).contains(&MemberAction::AskAccess));
     }
 
     #[test]

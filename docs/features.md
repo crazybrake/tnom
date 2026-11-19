@@ -146,6 +146,26 @@ change. the state is of 2026-11-09.
 - tests: `im-core/tests/group_rules.rs`, `group_state.rs`,
   `im-evidence/tests/groups.rs`.
 
+## screens to ask for access and to give it
+
+- commands: `/access ask|offer NAME`, `/access accept|refuse [NAME]`,
+  `/access cancel` (`im-app/src/commands.rs`, `state.rs`, `worker.rs`).
+  `/status` lists the invitation balance of each registered gateway
+  (`im-app/src/text.rs` `gateway_lines`); the worker reads it at most once
+  an hour.
+- GUI: `Banner::Ask` bars (`model/banners.rs`, `views/feed.rs`), member
+  menu items `AskAccess`, `OfferAccess` with `access_block` for the reason
+  (`model/members.rs`), servers list in Info.
+- `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
+  invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
+  used ends the ask as `AskEnd::Unusable`.
+- tests: `im-app/tests/commands.rs` `access_ask_parses_a_member_name`,
+  `views.rs` `status_shows_the_invitation_balance`, `state.rs` `an_ask_*`;
+  `im-gui` `an_open_ask_shows_a_bar_for_the_asked`,
+  `the_member_menu_offers_access_with_a_budget`;
+  `im-evidence/tests/ access.rs`
+  `a_grant_that_cannot_be_used_shows_its_end_to_the_asker`.
+
 ## invitations and admission
 
 - a group code (`IMINV006`) seals the MLS group ID, the invitation kind,

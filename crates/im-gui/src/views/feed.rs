@@ -8,13 +8,14 @@ use super::{
     MenuRun,
 };
 use crate::bridge::Bridge;
-use crate::model::banners::{banners, Banner};
+use crate::model::banners::{ask_line, banners, AskBar, Banner};
 use crate::model::feed::Status;
 use crate::model::feed::{
     changed_range, feed_rows_at, top_date, Bubble, FeedRow,
 };
 use crate::model::members::{
-    member_header, member_menu, row as member_row, MemberAction,
+    access_block, chat_balance, member_header, member_menu,
+    row as member_row, MemberAction,
 };
 use crate::model::menu::{message_actions, MessageAction};
 use gpui::prelude::FluentBuilder as _;
@@ -30,7 +31,7 @@ use gpui_component::menu::PopupMenu;
 use gpui_component::message_scroller::{
     MessageScroller, MessageScrollerState,
 };
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, Sizable as _};
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
@@ -359,17 +360,29 @@ impl Feed {
         else {
             return;
         };
-        let actions = member_menu(chat, &member_row(found));
+        let member_row = member_row(found);
+        let actions = member_menu(chat, &member_row);
         if actions.is_empty() {
             return;
         }
+        let balance = chat_balance(&state.snapshot.gateways, chat);
+        let blocks: Vec<_> = actions
+            .iter()
+            .map(|action| access_block(&member_row, *action, balance))
+            .collect();
         let feed = cx.weak_entity();
         let mut entries: Vec<MenuEntry> = member_header(found)
             .into_iter()
             .map(MenuEntry::Label)
             .collect();
         entries.push(MenuEntry::Separator);
-        entries.extend(actions.into_iter().map(|action| {
+        entries.extend(actions.into_iter().zip(blocks).map(|(action, block)| {
+            if let Some(reason) = block {
+                return MenuEntry::Label(format!(
+                    "{} ({reason})",
+                    action.label()
+                ));
+            }
             let (feed, member) = (feed.clone(), member.clone());
             MenuEntry::Item(
                 action.label(),
@@ -899,6 +912,9 @@ fn banner_row(
     view: ViewId,
     cx: &App,
 ) -> AnyElement {
+    if let Banner::Ask(index, bar) = banner {
+        return ask_row(index, bar, bridge, view, cx);
+    }
     let theme = cx.theme();
     let color =
         if banner.is_error() { theme.danger } else { theme.warning };
@@ -918,6 +934,65 @@ fn banner_row(
             perform_in(&bridge, view, Action::ShowVerify(None), cx)
         })
         .into_any_element()
+}
+
+// The bar of an ask: the text and its buttons. The buttons name the
+// ask by its ID, so that a new ask cannot take the answer.
+fn ask_row(
+    index: usize,
+    bar: AskBar,
+    bridge: &Entity<Bridge>,
+    view: ViewId,
+    cx: &App,
+) -> AnyElement {
+    let state = &bridge.read(cx).session.state;
+    let Some(chat) = state.active_chat_of(view) else {
+        return div().into_any_element();
+    };
+    let Some(ask) = chat.asks.get(index) else {
+        return div().into_any_element();
+    };
+    let (text, id) = (ask_line(chat, index, bar), ask.id.clone());
+    let theme = cx.theme();
+    let color = theme.warning;
+    let button = |name: &'static str,
+                  label: &'static str,
+                  make: Box<dyn Fn() -> Action>| {
+        let bridge = bridge.clone();
+        Button::new(name).small().label(label).on_click(
+            move |_, _, cx| perform_in(&bridge, view, make(), cx),
+        )
+    };
+    let answer = |id: im_wire::Token, accept: bool| {
+        Box::new(move || Action::AnswerAskOf(id.clone(), accept))
+            as Box<dyn Fn() -> Action>
+    };
+    let mut row = div()
+        .id(format!("ask-bar-{index}"))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_4()
+        .py_1()
+        .text_sm()
+        .bg(color.opacity(0.15))
+        .text_color(color)
+        .child(div().flex_1().min_w_0().child(text));
+    match bar {
+        AskBar::Asked | AskBar::Offered => {
+            let no = if bar == AskBar::Asked { "Refuse" } else { "No" };
+            row = row
+                .child(button("ask-accept", "Accept", answer(id.clone(), true)))
+                .child(button("ask-refuse", no, answer(id, false)));
+        }
+        AskBar::Waiting => {
+            let cancel = Box::new(move || Action::CancelAskOf(id.clone()))
+                as Box<dyn Fn() -> Action>;
+            row = row.child(button("ask-cancel", "Cancel", cancel));
+        }
+        AskBar::Unusable => {}
+    }
+    row.into_any_element()
 }
 
 impl Render for Feed {

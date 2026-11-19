@@ -108,6 +108,10 @@ pub enum Problem {
     ChatLimit,
     /// The server takes only newer versions of the protocol.
     Upgrade,
+    /// The asked member's app cannot give access yet.
+    OldPeer,
+    /// The gateway has no invitation left for this person now.
+    NoBudget,
 }
 
 impl Problem {
@@ -129,6 +133,8 @@ impl Problem {
             Self::NoAccess => gateway::NO_ACCESS_TEXT,
             Self::ChatLimit => "Chat limit of this server reached",
             Self::Upgrade => "Update the app to use this server",
+            Self::OldPeer => AccessProblem::OldPeer.description(),
+            Self::NoBudget => AccessProblem::NoBudget.description(),
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -139,11 +145,12 @@ impl Problem {
         if let Some(ClientProblem(problem)) = error.downcast_ref() {
             return Some(*problem);
         }
-        if error
-            .downcast_ref::<AccessProblem>()
-            .is_some_and(|problem| *problem == AccessProblem::NoAccess)
-        {
-            return Some(Self::NoAccess);
+        if let Some(problem) = error.downcast_ref::<AccessProblem>() {
+            return Some(match problem {
+                AccessProblem::NoAccess => Self::NoAccess,
+                AccessProblem::OldPeer => Self::OldPeer,
+                AccessProblem::NoBudget => Self::NoBudget,
+            });
         }
         error.downcast_ref::<ServiceError>().map(|error| match &error.0 {
             im_wire::Code::Unauthorized => Self::Unauthorized,
@@ -227,6 +234,9 @@ pub struct MemberView {
     pub code: String,
     /// The number of devices of this member.
     pub devices: usize,
+    /// The member named `access-v1`: its app can take an ask or an
+    /// offer of access.
+    pub access: bool,
 }
 
 #[derive(Clone)]
@@ -1452,6 +1462,9 @@ impl Client {
                                     code(&chat.own, member)?
                                 },
                                 devices: chat.devices_of(member),
+                                access: chat.caps.get(member).is_some_and(
+                                    |names| names.contains(ACCESS_V1),
+                                ),
                             })
                         })
                         .collect::<Result<Vec<_>>>()

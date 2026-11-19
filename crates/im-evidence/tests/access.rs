@@ -1918,6 +1918,27 @@ fn a_refused_ask_ends_with_refused() -> Result<()> {
 }
 
 #[test]
+fn a_grant_that_cannot_be_used_shows_its_end_to_the_asker() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    alice.answer_ask(&group, &id, true)?;
+    alice.sync()?;
+    // the server holds the right no longer when the asker redeems it
+    advance_server_clock(GRANT_LIFE + 60);
+    let _ = bob.sync();
+    let _ = bob.sync();
+    assert!(!bob.snapshot()?.gateways[0].registered);
+    assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Unusable));
+    Ok(())
+}
+
+#[test]
 fn an_ask_ends_after_seven_days() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, group, mut guests) =

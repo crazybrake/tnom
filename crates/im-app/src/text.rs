@@ -1,4 +1,4 @@
-use im_core::client::unsafe_display_char;
+use im_core::client::{unsafe_display_char, Snapshot};
 
 /// Replaces characters that could change how a terminal shows nearby text.
 pub fn clean_text(input: &str) -> String {
@@ -15,4 +15,30 @@ pub fn member_hint(own_name: Option<&str>, clash: bool) -> Option<String> {
         let mark = if clash { "!" } else { "" };
         format!("({}{mark})", clean_text(own))
     })
+}
+
+/// The invitation balance of a gateway for a status line: "invitations:
+/// N", or "invite from DATE" while the delay of an invited person
+/// runs. None while the balance is unknown.
+pub fn balance_text(balance: Option<(u32, u64)>) -> Option<String> {
+    let (invite, next_at) = balance?;
+    Some(if invite == 0 && next_at > 0 {
+        format!("invite from {}", crate::time::day(next_at))
+    } else {
+        format!("invitations: {invite}")
+    })
+}
+
+/// One line for each registered gateway: its name and its balance.
+pub fn gateway_lines(snapshot: &Snapshot) -> Vec<(String, String)> {
+    snapshot
+        .gateways
+        .iter()
+        .filter(|gateway| gateway.registered)
+        .map(|gateway| {
+            let balance = balance_text(gateway.invite_balance)
+                .unwrap_or_else(|| "invitations: not known yet".to_owned());
+            (clean_text(&gateway.name), balance)
+        })
+        .collect()
 }

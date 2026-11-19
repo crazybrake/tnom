@@ -457,14 +457,27 @@ owner role to another member before it leaves.
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |
-| `/status` | show connection, server, profile, and version |
+| `/status` | show connection, server, profile, version, and the invitations left on each server ("invitations: N" or "invite from DATE") |
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
 | `/devices` | show the devices of this person |
 | `/device link` | ask for the password, show a link code |
 | `/device join CODE NAME` | link this new profile to another device |
 | `/device confirm`, `/device reject` | decide a link after the compare |
+| `/access ask NAME` | ask a group member for access to this server |
+| `/access offer NAME` | offer a member access on a server of yours |
+| `/access accept [NAME]`, `/access refuse [NAME]` | answer an ask or offer |
+| `/access cancel` | end your open ask in this chat |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
+
+Access inside a chat: a member with no access runs `/access ask fox`. The
+asked member sees "fox asks for access to the server" and runs
+`/access accept` (or `/access refuse`). A yes spends one invitation. A
+member with access can also run `/access offer fox`; the other member
+answers with `/access accept`. In the GUI use "Ask for access" and "Invite
+to my server" in the member menu, and the bar above the feed. The commands
+need a member whose app names `access-v1`.
+
 | `/group NAME` | create a group |
 | `/invite` | create a one-time code for this group |
 | `/link [uses=N] [days=N]` | create a link; each join needs approval |

@@ -136,6 +136,11 @@ pub enum Command {
     Alias(ChatId, MemberId, Option<String>),
     Title(ChatId, String),
     DeleteMessage(ChatId, String),
+    /// Asks a member for access; the gateway of the chat pays.
+    AskAccess(ChatId, MemberId),
+    OfferAccess(ChatId, MemberId),
+    AnswerAsk(ChatId, Token, bool),
+    CancelAsk(ChatId, Token),
     LinkDevice(Zeroizing<String>),
     JoinDevice(Zeroizing<String>, String),
     ConfirmLink(bool),
@@ -413,6 +418,25 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.delete_message(chat, &message)?;
             Event::Changed("Message deleted", client.snapshot()?)
         }
+        Command::AskAccess(chat, member) => {
+            client.ask_access(&chat, &member, None)?;
+            Event::Changed("Ask sent", client.snapshot()?)
+        }
+        Command::OfferAccess(chat, member) => {
+            client.offer_access(&chat, &member, None)?;
+            Event::Changed("Offer sent", client.snapshot()?)
+        }
+        Command::AnswerAsk(chat, ask, accept) => {
+            client.answer_ask(&chat, &ask, accept)?;
+            Event::Changed(
+                if accept { "Answer sent: yes" } else { "Answer sent: no" },
+                client.snapshot()?,
+            )
+        }
+        Command::CancelAsk(chat, ask) => {
+            client.cancel_ask(&chat, &ask)?;
+            Event::Changed("Ask cancelled", client.snapshot()?)
+        }
         Command::Leave(chat) => {
             let direct = client.snapshot()?.chats.iter().any(|c| {
                 c.id == chat && c.kind == im_core::group::GroupKind::Direct
@@ -517,6 +541,20 @@ fn invite_failure_message(error: &anyhow::Error) -> &'static str {
     }
 }
 
+/// The shortest time between two reads of the invitation balance.
+const BALANCE_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// Reads the balance of each registered gateway for the screens. A
+/// gateway that cannot answer shows no balance.
+fn refresh_balances(client: &mut Client) {
+    let Ok(snapshot) = client.snapshot() else { return };
+    for gateway in snapshot.gateways.iter().filter(|g| g.registered) {
+        if let Err(error) = client.refresh_balance(gateway.id) {
+            tracing::debug!(%error, "balance not read");
+        }
+    }
+}
+
 fn sync_online(result: &Result<()>) -> bool {
     result.is_ok()
         || result
@@ -528,6 +566,8 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
     let mut client = None;
     let mut pending_vault = None;
     let mut last_sync = Instant::now();
+    // The balance of the invitations is read at most once an hour.
+    let mut last_balance: Option<Instant> = None;
     loop {
         match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(Command::Unlock { path, password, setup })
@@ -660,6 +700,13 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                             return;
                         }
                     }
+                }
+                if online
+                    && last_balance
+                        .is_none_or(|at| at.elapsed() >= BALANCE_EVERY)
+                {
+                    last_balance = Some(Instant::now());
+                    refresh_balances(client);
                 }
                 if let Ok(snapshot) = client.snapshot() {
                     if events

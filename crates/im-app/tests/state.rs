@@ -1,7 +1,7 @@
 use im_app::action::Action;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
 use im_app::worker::{Command, Event, UnlockFailure};
-use im_core::client::ConnectionInfo;
+use im_core::client::{AskView, ConnectionInfo};
 use im_core::client::{
     ChatView, Delivery, LinkView, MemberView, MessageView, Setup,
     Snapshot, Verification,
@@ -713,6 +713,7 @@ fn member(byte: u8, name: &str, own: bool) -> MemberView {
         own,
         code: format!("code-{name}"),
         devices: 1,
+        access: true,
     }
 }
 
@@ -1171,4 +1172,79 @@ fn a_chat_with_no_access_answers_the_no_access_text_on_invite() {
     state.notice = None;
     assert!(state.dispatch(Action::Link { uses: 1, days: 1 }).is_empty());
     assert_eq!(notice(&state), text);
+}
+
+fn ask_view(id: &str, from: &str, offer: bool, mine: bool) -> AskView {
+    AskView {
+        id: Fixed([id.as_bytes()[0]; 32]),
+        from: MemberId(Fixed([1; 32])),
+        to: MemberId(Fixed([3; 32])),
+        from_name: from.into(),
+        to_name: "bee-dog".into(),
+        pin: None,
+        end: None,
+        mine,
+        offer,
+        made_at: 10,
+    }
+}
+
+#[test]
+fn an_ask_goes_to_a_member_who_names_access() {
+    let mut state = open(vec![group(Role::Member, 0)]);
+    let commands = state.dispatch(Action::AskAccess("fox-owl".into()));
+    assert!(matches!(&commands[..], [Command::AskAccess(chat, _)]
+        if chat == "g"));
+    // the own entry is no target
+    let commands = state.dispatch(Action::AskAccess("bee-dog".into()));
+    assert!(commands.is_empty());
+}
+
+#[test]
+fn an_ask_to_an_old_peer_shows_the_reason_at_once() {
+    let mut view = group(Role::Member, 0);
+    view.members[0].access = false;
+    let mut state = open(vec![view]);
+    let commands = state.dispatch(Action::AskAccess("fox-owl".into()));
+    assert!(commands.is_empty());
+    assert_eq!(notice(&state), "This member's app cannot give access yet");
+    assert!(errored(&state));
+}
+
+#[test]
+fn an_offer_without_access_shows_the_no_access_text() {
+    let mut view = group(Role::Member, 0);
+    view.can_create = false;
+    let mut state = open(vec![view]);
+    let commands = state.dispatch(Action::OfferAccess("fox-owl".into()));
+    assert!(commands.is_empty());
+    assert_eq!(
+        notice(&state),
+        "You have no access to this server. Ask a member for access."
+    );
+}
+
+#[test]
+fn accept_answers_the_open_ask_to_this_person() {
+    let mut view = group(Role::Member, 0);
+    // an own ask is no ask to this person
+    view.asks = vec![
+        ask_view("a", "bee-dog", false, true),
+        ask_view("b", "fox-owl", false, false),
+    ];
+    let mut state = open(vec![view]);
+    let commands = state.dispatch(Action::AnswerAsk(None, true));
+    assert!(matches!(&commands[..],
+        [Command::AnswerAsk(_, ask, true)] if ask.0[0] == b'b'));
+    let commands = state.dispatch(Action::CancelAsk);
+    assert!(matches!(&commands[..],
+        [Command::CancelAsk(_, ask)] if ask.0[0] == b'a'));
+}
+
+#[test]
+fn an_answer_without_an_ask_shows_a_notice() {
+    let mut state = open(vec![group(Role::Member, 0)]);
+    assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
+    assert!(errored(&state));
+    assert!(state.dispatch(Action::CancelAsk).is_empty());
 }

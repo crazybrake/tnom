@@ -14,7 +14,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
-use im_app::text::clean_text;
+use im_app::text::{clean_text, gateway_lines};
 use im_app::view::ViewId;
 use im_core::client::{ChatId, Setup, Verification};
 use im_core::group::GroupKind;
@@ -406,6 +406,23 @@ impl Render for InfoPanel {
                 ),
             );
         }
+        // The servers of the profile and their invitations left.
+        let servers = {
+            let state = &self.bridge.read(cx).session.state;
+            gateway_lines(&state.snapshot)
+        };
+        if !servers.is_empty() {
+            panel = panel.child(label("Servers, invitations left"));
+            for (name, balance) in servers {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(div().flex_1().truncate().child(name))
+                        .child(div().child(balance)),
+                );
+            }
+        }
         if std::mem::take(&mut self.refocus) {
             let focus = self.group.focus.clone();
             cx.defer_in(window, move |_, window, cx| {
@@ -428,19 +445,21 @@ impl Render for InfoPanel {
 }
 
 /// The lines of the Status sheet, as the terminal client shows them.
-pub fn status_lines(state: &AppState) -> Vec<(&'static str, String)> {
+pub fn status_lines(state: &AppState) -> Vec<(String, String)> {
     let online = match state.online {
         Some(true) => "online",
         Some(false) => "offline",
         None => "connecting",
     };
-    vec![
-        ("Profile", state.path.display().to_string()),
-        ("Identity", clean_text(&state.snapshot.own_label)),
-        ("Server", state.snapshot.server.clone()),
-        ("State", online.to_owned()),
-        ("Version", env!("CARGO_PKG_VERSION").to_owned()),
-    ]
+    let mut lines = vec![
+        ("Profile".to_owned(), state.path.display().to_string()),
+        ("Identity".to_owned(), clean_text(&state.snapshot.own_label)),
+        ("Server".to_owned(), state.snapshot.server.clone()),
+        ("State".to_owned(), online.to_owned()),
+        ("Version".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
+    ];
+    lines.extend(gateway_lines(&state.snapshot));
+    lines
 }
 
 /// The Status sheet while `Panel::Status` is open.
@@ -485,7 +504,7 @@ mod tests {
         let mut state = state(Vec::new());
         state.online = Some(true);
         let lines = status_lines(&state);
-        let names: Vec<&str> = lines.iter().map(|(n, _)| *n).collect();
+        let names: Vec<&str> = lines.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
             ["Profile", "Identity", "Server", "State", "Version"]

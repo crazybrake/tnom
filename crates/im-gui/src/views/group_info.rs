@@ -7,7 +7,8 @@ use super::{
     buttons, field_row, perform_in, popup, sheet, window_layer, MenuEntry,
 };
 use crate::model::members::{
-    member_header, member_menu, member_rows, role_label, row, sections,
+    access_block, chat_balance, member_header, member_menu, member_rows,
+    role_label, row, sections,
     MemberAction, MemberRow,
 };
 use gpui::{
@@ -151,10 +152,25 @@ impl InfoPanel {
         if actions.is_empty() {
             return;
         }
+        let balance = chat_balance(
+            &self.bridge().read(cx).session.state.snapshot.gateways,
+            chat,
+        );
+        let blocks: Vec<_> = actions
+            .iter()
+            .map(|action| access_block(row, *action, balance))
+            .collect();
         let panel = cx.weak_entity();
         let entries = actions
             .into_iter()
-            .map(|action| {
+            .zip(blocks)
+            .map(|(action, block)| {
+                if let Some(reason) = block {
+                    return MenuEntry::Label(format!(
+                        "{} ({reason})",
+                        action.label()
+                    ));
+                }
                 let (panel, member) = (panel.clone(), member.clone());
                 MenuEntry::Item(
                     action.label(),
@@ -209,6 +225,18 @@ impl InfoPanel {
                 cx,
             ),
             MemberAction::Remove => self.group.remove = Some(member),
+            MemberAction::AskAccess => perform_in(
+                &bridge,
+                view,
+                Action::AskAccessOf(member),
+                cx,
+            ),
+            MemberAction::OfferAccess => perform_in(
+                &bridge,
+                view,
+                Action::OfferAccessOf(member),
+                cx,
+            ),
             MemberAction::RemoveAlias => perform_in(
                 &bridge,
                 view,
@@ -1160,6 +1188,7 @@ mod tests {
             own,
             code: "1111".into(),
             devices: 1,
+            access: true,
         }
     }
 

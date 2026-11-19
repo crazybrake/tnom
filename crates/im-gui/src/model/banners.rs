@@ -1,6 +1,22 @@
 //! The banners above the feed.
-use im_core::client::{AccessProblem, ChatView, Setup, Verification};
+use im_app::text::clean_text;
+use im_core::client::{
+    AccessProblem, AskEnd, ChatView, Setup, Verification,
+};
 use im_core::group::{GroupKind, Rights};
+
+/// What a bar of an ask offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskBar {
+    /// Someone asks this person: [Accept] [Refuse].
+    Asked,
+    /// Someone offers this person access: [Accept] [No].
+    Offered,
+    /// This person asked and waits: [Cancel].
+    Waiting,
+    /// The grant came, but its right could not be used. No button.
+    Unusable,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Banner {
@@ -15,6 +31,9 @@ pub enum Banner {
     ReadOnly,
     /// The profile has no access on the gateway of the chat.
     NoAccess,
+    /// A bar for the ask at this place of `ChatView.asks`; the text
+    /// needs the chat, see `ask_line`.
+    Ask(usize, AskBar),
 }
 
 impl Banner {
@@ -35,6 +54,7 @@ impl Banner {
             }
             Self::ReadOnly => "Read only",
             Self::NoAccess => AccessProblem::NoAccess.description(),
+            Self::Ask(..) => "Access",
         }
     }
 
@@ -42,6 +62,46 @@ impl Banner {
     pub fn is_error(self) -> bool {
         matches!(self, Self::KeyChanged | Self::Problem(_))
     }
+}
+
+/// The text of the bar of the ask at `index`.
+pub fn ask_line(chat: &ChatView, index: usize, bar: AskBar) -> String {
+    let Some(ask) = chat.asks.get(index) else {
+        return String::new();
+    };
+    let from = clean_text(&ask.from_name);
+    let to = clean_text(&ask.to_name);
+    match bar {
+        AskBar::Asked => format!("{from} asks for access to the server"),
+        AskBar::Offered => format!("{from} offers access"),
+        AskBar::Waiting => format!("Waiting for {to}"),
+        AskBar::Unusable => {
+            format!("The access from {to} could not be used")
+        }
+    }
+}
+
+/// The bars of the asks of a chat: each open ask or offer to this
+/// person, the open own ask, and an own ask whose grant was lost.
+fn ask_banners(chat: &ChatView) -> Vec<Banner> {
+    let mut out = Vec::new();
+    for (index, ask) in chat.asks.iter().enumerate() {
+        let bar = match (ask.end, ask.offer, ask.mine) {
+            (None, false, false) => AskBar::Asked,
+            (None, true, true) => AskBar::Offered,
+            (None, false, true) => AskBar::Waiting,
+            _ => continue,
+        };
+        out.push(Banner::Ask(index, bar));
+    }
+    // The last own ask shows its lost grant, until a new ask follows.
+    let last = chat.asks.iter().rposition(|ask| !ask.offer && ask.mine);
+    if let Some(index) = last {
+        if chat.asks[index].end == Some(AskEnd::Unusable) {
+            out.push(Banner::Ask(index, AskBar::Unusable));
+        }
+    }
+    out
 }
 
 /// The banners of a chat, the most important first.
@@ -84,6 +144,7 @@ pub fn banners(chat: &ChatView, has_self: bool) -> Vec<Banner> {
     {
         out.push(Banner::NoAccess);
     }
+    out.extend(ask_banners(chat));
     out
 }
 
@@ -116,6 +177,80 @@ mod tests {
         assert!(!banners(&team, false).contains(&Banner::NoAccess));
         assert!(banners(&group("g", "Team", Rights::SEND), false)
             .is_empty());
+    }
+
+    fn ask(
+        id: u8,
+        from: &str,
+        to: &str,
+        offer: bool,
+        mine: bool,
+    ) -> im_core::client::AskView {
+        im_core::client::AskView {
+            id: im_wire::Fixed([id; 32]),
+            from: im_core::group::MemberId(im_wire::Fixed([1; 32])),
+            to: im_core::group::MemberId(im_wire::Fixed([2; 32])),
+            from_name: from.into(),
+            to_name: to.into(),
+            pin: None,
+            end: None,
+            mine,
+            offer,
+            made_at: 1,
+        }
+    }
+
+    #[test]
+    fn an_open_ask_shows_a_bar_for_the_asked() {
+        let mut team = group("g", "Team", Rights::SEND);
+        team.asks = vec![ask(1, "Ann", "Me", false, false)];
+        let found = banners(&team, true);
+        assert_eq!(found, [Banner::Ask(0, AskBar::Asked)]);
+        assert_eq!(
+            ask_line(&team, 0, AskBar::Asked),
+            "Ann asks for access to the server"
+        );
+        // an ended ask shows no bar
+        team.asks[0].end = Some(AskEnd::Refused);
+        assert!(banners(&team, true).is_empty());
+    }
+
+    #[test]
+    fn an_offer_and_an_own_ask_show_their_bars() {
+        let mut team = group("g", "Team", Rights::SEND);
+        team.asks = vec![
+            ask(1, "Ann", "Me", true, true),
+            ask(2, "Me", "Bob", false, true),
+        ];
+        assert_eq!(
+            banners(&team, true),
+            [
+                Banner::Ask(0, AskBar::Offered),
+                Banner::Ask(1, AskBar::Waiting)
+            ]
+        );
+        assert_eq!(ask_line(&team, 0, AskBar::Offered), "Ann offers access");
+        assert_eq!(ask_line(&team, 1, AskBar::Waiting), "Waiting for Bob");
+    }
+
+    #[test]
+    fn a_lost_grant_shows_to_the_asker_until_a_new_ask() {
+        let mut team = group("g", "Team", Rights::SEND);
+        team.asks = vec![ask(1, "Me", "Bob", false, true)];
+        team.asks[0].end = Some(AskEnd::Unusable);
+        assert_eq!(
+            banners(&team, true),
+            [Banner::Ask(0, AskBar::Unusable)]
+        );
+        assert_eq!(
+            ask_line(&team, 0, AskBar::Unusable),
+            "The access from Bob could not be used"
+        );
+        team.asks.push(ask(2, "Me", "Bob", false, true));
+        assert_eq!(
+            banners(&team, true),
+            [Banner::Ask(1, AskBar::Waiting)]
+        );
     }
 
     #[test]

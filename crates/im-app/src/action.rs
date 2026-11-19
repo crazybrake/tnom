@@ -90,4 +90,21 @@ pub enum Action {
     },
     /// Accepts (true) or rejects (false) the device link.
     ConfirmLink(bool),
+    /// Asks a member of the active group for access to its server.
+    AskAccess(String),
+    /// The same as `AskAccess`, for a member by its ID.
+    AskAccessOf(MemberId),
+    /// Offers a member of the active group access on an own server.
+    OfferAccess(String),
+    /// The same as `OfferAccess`, for a member by its ID.
+    OfferAccessOf(MemberId),
+    /// Answers the open ask or offer to this person in the active
+    /// chat. A name picks the asker when more than one is open.
+    AnswerAsk(Option<String>, bool),
+    /// The same as `AnswerAsk`, for an ask by its ID.
+    AnswerAskOf(Token, bool),
+    /// Cancels the open own ask of the active chat.
+    CancelAsk,
+    /// The same as `CancelAsk`, for an ask by its ID.
+    CancelAskOf(Token),
 }

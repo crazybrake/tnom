@@ -8,7 +8,8 @@ use super::{
     hash,
     keycheck::{check_list, named_split},
     state::{now, token, Chat, Stage, State},
-    transfer, Client, ClientProblem, ConnectionInfo, Problem,
+    transfer, AccessProblem, Client, ClientProblem, ConnectionInfo,
+    Problem,
     RedeemProblem,
 };
 use crate::{
@@ -1159,8 +1160,12 @@ impl Client {
         let (blinded, states) = blinds(1)?;
         let reply = self.mailboxes.apart(&state, gateway)?.request(
             Operation::Issue { secret, kind: TokenKind::Invite, blinded },
-        )?;
-        let Reply::Issued { evaluated, proof, key } = reply else {
+        );
+        // The gateway refuses a token when the budget is spent.
+        if reply.as_ref().err().and_then(code_of) == Some(Code::Quota) {
+            return Err(AccessProblem::NoBudget.into());
+        }
+        let Reply::Issued { evaluated, proof, key } = reply? else {
             return Err(unexpected());
         };
         if public.id != key {

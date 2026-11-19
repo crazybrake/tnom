@@ -247,3 +247,34 @@ fn a_kept_chat_is_not_written_again() {
     state.apply(Event::Ready(first));
     assert!(state.take_last_chat_command().is_none());
 }
+
+#[test]
+fn status_shows_the_invitation_balance() {
+    use im_app::text::gateway_lines;
+    use im_core::client::GatewayView;
+    let gateway = |name: &str, registered, balance| GatewayView {
+        id: 1,
+        name: name.into(),
+        endpoint: String::new(),
+        registered,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: balance,
+    };
+    let mut shot = snapshot(Vec::new());
+    shot.gateways = vec![
+        gateway("home", true, Some((3, 0))),
+        gateway("work", true, Some((0, 1_700_000_000))),
+        gateway("new", true, None),
+        gateway("guest", false, None),
+    ];
+    let lines = gateway_lines(&shot);
+    assert_eq!(lines.len(), 3, "a gateway with no registration is off");
+    assert_eq!(lines[0], ("home".to_owned(), "invitations: 3".to_owned()));
+    // in the delay the balance is 0 and the time is its end
+    assert_eq!(lines[1].0, "work");
+    assert!(lines[1].1.starts_with("invite from 2023-11-1"), "{}", lines[1].1);
+    assert!(lines[2].1.starts_with("invitations:"));
+}

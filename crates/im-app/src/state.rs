@@ -5,11 +5,11 @@ use crate::text::clean_text;
 use crate::view::{ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
-    AccessProblem,
+    AccessProblem, AskView,
     ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
-use im_wire::MAX_TEXT;
+use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -378,6 +378,97 @@ impl AppState {
         })
     }
 
+    /// An ask (`offer` false) or an offer of access to a member.
+    fn ask_access(&mut self, who: Who, offer: bool) -> Vec<Command> {
+        // Only a group names its members here.
+        let Some(chat) = self.active_group() else {
+            return Vec::new();
+        };
+        // An offer pays from an own server; an ask needs none.
+        if offer && self.no_chat_access() {
+            return Vec::new();
+        }
+        let Some(member) = self.resolve(&chat, who) else {
+            return Vec::new();
+        };
+        let Some(found) = chat.members.iter().find(|m| m.id == member)
+        else {
+            return Vec::new();
+        };
+        if found.own {
+            self.fail("Choose another member");
+            return Vec::new();
+        }
+        if !found.access {
+            self.fail(AccessProblem::OldPeer.description());
+            return Vec::new();
+        }
+        self.action_pending = true;
+        vec![if offer {
+            Command::OfferAccess(chat.id, member)
+        } else {
+            Command::AskAccess(chat.id, member)
+        }]
+    }
+
+    /// A yes or a no to an ask or an offer to this person. With a name
+    /// or an ID, it picks the one; else the oldest open one.
+    fn answer_ask(
+        &mut self,
+        name: Option<Option<String>>,
+        id: Option<Token>,
+        accept: bool,
+    ) -> Vec<Command> {
+        let Some(chat) = self.active_chat().cloned() else {
+            self.fail(SELECT_FIRST);
+            return Vec::new();
+        };
+        let name = name.flatten().map(|name| name.to_lowercase());
+        let mut found: Vec<&AskView> = chat
+            .asks
+            .iter()
+            .filter(|ask| ask.end.is_none() && (ask.offer == ask.mine))
+            .filter(|ask| id.as_ref().is_none_or(|id| ask.id == *id))
+            .filter(|ask| {
+                name.as_ref().is_none_or(|name| {
+                    ask.from_name.to_lowercase().starts_with(name)
+                })
+            })
+            .collect();
+        found.sort_by_key(|ask| ask.made_at);
+        let Some(ask) = found.first().copied() else {
+            self.fail("No ask or offer waits for an answer here");
+            return Vec::new();
+        };
+        let (ask_id, is_offer) = (ask.id.clone(), ask.offer);
+        // A yes to an ask spends an invitation of this person.
+        if accept && !is_offer && self.no_chat_access() {
+            return Vec::new();
+        }
+        self.action_pending = true;
+        vec![Command::AnswerAsk(chat.id, ask_id, accept)]
+    }
+
+    /// Ends the open own ask of the active chat.
+    fn cancel_ask(&mut self, id: Option<Token>) -> Vec<Command> {
+        let Some(chat) = self.active_chat().cloned() else {
+            self.fail(SELECT_FIRST);
+            return Vec::new();
+        };
+        let found = chat.asks.iter().find(|ask| {
+            ask.end.is_none()
+                && !ask.offer
+                && ask.mine
+                && id.as_ref().is_none_or(|id| ask.id == *id)
+        });
+        let Some(ask) = found else {
+            self.fail("You have no open ask here");
+            return Vec::new();
+        };
+        self.action_pending = true;
+        vec![Command::CancelAsk(chat.id, ask.id.clone())]
+    }
+
     fn show_member_verify(&mut self, who: Who) {
         let Some(chat) = self.active_group() else {
             return;
@@ -537,6 +628,35 @@ impl AppState {
         ));
     }
 
+    /// A new ask or offer to this person shows a notice with the
+    /// commands that answer it.
+    fn note_asks(&mut self, snapshot: &Snapshot) {
+        let waits = |ask: &AskView| ask.end.is_none() && ask.offer == ask.mine;
+        let known = |id: &Token| {
+            self.snapshot
+                .chats
+                .iter()
+                .flat_map(|chat| &chat.asks)
+                .any(|ask| ask.id == *id)
+        };
+        let new = snapshot
+            .chats
+            .iter()
+            .flat_map(|chat| &chat.asks)
+            .find(|ask| waits(ask) && !known(&ask.id));
+        let Some(ask) = new else { return };
+        let who = clean_text(&ask.from_name);
+        let text = if ask.offer {
+            format!("{who} offers you access. /access accept or /access refuse")
+        } else {
+            format!(
+                "{who} asks for access to the server. \
+                 /access accept or /access refuse"
+            )
+        };
+        self.say(text);
+    }
+
     fn say(&mut self, text: impl Into<String>) {
         self.notice = Some(Notice { text: text.into(), error: false });
     }
@@ -606,6 +726,7 @@ impl AppState {
     fn adopt(&mut self, snapshot: Snapshot) {
         self.generation = self.generation.wrapping_add(1);
         self.note_link_request(&snapshot);
+        self.note_asks(&snapshot);
         self.note_new_chats(&snapshot);
         for chat in &snapshot.chats {
             self.drafts
@@ -1115,6 +1236,26 @@ impl AppState {
             Action::AliasOf(id, alias) => {
                 return self.alias_member(Who::Id(id), alias);
             }
+            Action::AskAccess(name) => {
+                return self.ask_access(Who::Name(name), false);
+            }
+            Action::AskAccessOf(id) => {
+                return self.ask_access(Who::Id(id), false);
+            }
+            Action::OfferAccess(name) => {
+                return self.ask_access(Who::Name(name), true);
+            }
+            Action::OfferAccessOf(id) => {
+                return self.ask_access(Who::Id(id), true);
+            }
+            Action::AnswerAsk(name, accept) => {
+                return self.answer_ask(Some(name), None, accept);
+            }
+            Action::AnswerAskOf(ask, accept) => {
+                return self.answer_ask(None, Some(ask), accept);
+            }
+            Action::CancelAsk => return self.cancel_ask(None),
+            Action::CancelAskOf(ask) => return self.cancel_ask(Some(ask)),
             Action::Title(title) => {
                 return self.group_command(Rights::EDIT, |_, chat| {
                     Some(Command::Title(chat.id, title))

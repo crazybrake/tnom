@@ -136,6 +136,12 @@ pub const REGISTRY: &[CommandSpec] = &[
         "link another device",
         Availability::Always,
     ),
+    spec(
+        "access",
+        "ask NAME | offer NAME | accept [NAME] | refuse [NAME] | cancel",
+        "ask for access or give it",
+        Availability::InChat,
+    ),
     spec("debug", "", "show debug data", Availability::WithDebug),
     spec("quit", "", "quit", Availability::Always),
 ];
@@ -424,6 +430,22 @@ fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
     })
 }
 
+// `/access` words. A name is the rest of the line.
+fn access_action(rest: &str) -> Option<Action> {
+    let (word, tail) =
+        rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let name = tail.trim();
+    let named = (!name.is_empty()).then(|| name.to_owned());
+    match word {
+        "ask" => named.map(Action::AskAccess),
+        "offer" => named.map(Action::OfferAccess),
+        "accept" => Some(Action::AnswerAsk(named, true)),
+        "refuse" => Some(Action::AnswerAsk(named, false)),
+        "cancel" => name.is_empty().then_some(Action::CancelAsk),
+        _ => None,
+    }
+}
+
 fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
     if let Some(found) = group_action(spec.name, rest) {
         return match found {
@@ -445,6 +467,10 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("enroll", true) => Action::ShowEnroll,
         ("devices", true) => Action::ShowDevices,
         ("device", _) => match device_action(rest) {
+            Some(action) => action,
+            None => return Parsed::Usage(spec),
+        },
+        ("access", _) => match access_action(rest) {
             Some(action) => action,
             None => return Parsed::Usage(spec),
         },

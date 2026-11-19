@@ -520,6 +520,33 @@ fn status_panel_shows_profile_server_state_and_version() {
 }
 
 #[test]
+fn status_panel_lists_each_gateway_with_its_invitations() {
+    let mut state = im_app::state::AppState::new(
+        false,
+        std::path::PathBuf::from("/p/default"),
+        false,
+    );
+    let mut shot = snapshot(vec![chat("a", "bob")]);
+    shot.gateways = vec![im_core::client::GatewayView {
+        id: 1,
+        name: "home".into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: Some((3, 0)),
+    }];
+    state.apply(im_app::worker::Event::Ready(shot));
+    let mut ui = im_tui::view::UiState::new(true);
+    state.dispatch(im_app::action::Action::Status);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("home"), "{text}");
+    assert!(text.contains("invitations: 3"), "{text}");
+}
+
+#[test]
 fn debug_panel_shows_stats() {
     let mut state = im_app::state::AppState::new(
         false,
@@ -664,6 +691,7 @@ fn member_view(byte: u8, name: &str, role: Role, own: bool) -> MemberView {
         own,
         code: String::new(),
         devices: 1,
+        access: true,
     }
 }
 

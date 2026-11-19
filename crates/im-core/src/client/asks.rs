@@ -39,6 +39,9 @@ pub enum AskEnd {
     Expired,
     /// The asker or the asked person left the chat.
     Left,
+    /// A grant came, but the right could not be used: it ended or the
+    /// server refused it.
+    Unusable,
 }
 
 /// One ask for access, or one offer to this person (`offer`).
@@ -766,6 +769,7 @@ impl Client {
                     None => Ok(()),
                 };
                 let again = result.as_ref().err().is_some_and(retry);
+                let failed = right.is_none() || result.is_err();
                 if !again {
                     let (chat_id, id) = (chat.id.clone(), ask.id.clone());
                     self.vault.transaction(|conn| {
@@ -778,6 +782,10 @@ impl Client {
                         {
                             ask.grant = None;
                             ask.mine = None;
+                            // The asker sees that the right is lost.
+                            if failed {
+                                ask.end = Some(AskEnd::Unusable);
+                            }
                         }
                         state.save(conn)
                     })?;

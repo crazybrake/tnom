@@ -385,7 +385,7 @@ fn draw_status(
         None => "connecting",
     };
     let room = panel_width(area.width).saturating_sub(4) as usize;
-    let lines = vec![
+    let mut lines = vec![
         plain(fit(&format!("Profile:  {}", state.path.display()), room)),
         plain(fit(
             &format!("Identity: {}", state.snapshot.own_label),
@@ -395,6 +395,9 @@ fn draw_status(
         plain(format!("State:    {online}")),
         plain(format!("Version:  {}", env!("CARGO_PKG_VERSION"))),
     ];
+    for (name, balance) in im_app::text::gateway_lines(&state.snapshot) {
+        lines.push(plain(fit(&format!("Gateway:  {name}, {balance}"), room)));
+    }
     text_panel(frame, area, "Status", lines, "Esc close", style);
 }
 

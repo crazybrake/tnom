@@ -121,13 +121,14 @@ fn extra_arguments_are_a_usage_error() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 30);
+    assert_eq!(REGISTRY.len(), 31);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
             "role" => "x admin",
             "rights" => "+send",
             "device" => "link",
+            "access" => "accept",
             _ if spec.args.starts_with('[') || spec.args.is_empty() => "",
             _ => "x",
         };
@@ -514,4 +515,35 @@ fn a_bare_link_code_is_a_secret_and_never_text() {
     ));
     assert_eq!(secret_kind("im:abc"), None);
     assert!(matches!(parse("im:abc"), Parsed::Text(_)));
+}
+
+#[test]
+fn access_ask_parses_a_member_name() {
+    match run("/access ask fox owl") {
+        Action::AskAccess(name) => assert_eq!(name, "fox owl"),
+        _ => panic!("expected an ask"),
+    }
+    assert!(matches!(
+        run("/access offer fox"),
+        Action::OfferAccess(name) if name == "fox"
+    ));
+    assert!(matches!(run("/access accept"), Action::AnswerAsk(None, true)));
+    assert!(matches!(
+        run("/access refuse fox"),
+        Action::AnswerAsk(Some(name), false) if name == "fox"
+    ));
+    assert!(matches!(run("/access cancel"), Action::CancelAsk));
+    // an ask and an offer need a name; a cancel takes none
+    assert!(usage("/access"));
+    assert!(usage("/access ask"));
+    assert!(usage("/access offer"));
+    assert!(usage("/access cancel fox"));
+    assert!(usage("/access give fox"));
+}
+
+#[test]
+fn access_shows_in_a_chat_with_its_help_line() {
+    assert!(!names("/acc", false, false).contains(&"access"));
+    assert!(names("/acc", true, false).contains(&"access"));
+    assert!(help_lines().join("\n").contains("ask for access or give it"));
 }

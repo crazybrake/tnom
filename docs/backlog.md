@@ -862,6 +862,14 @@ or a lint) that finds a literal color or size in `crates/im-gui/src/views`.
 later: a theme from a file, so a person can change the look with no new
 build.
 
+## the terminal client with no chats
+
+wish of the owner, 2026-11-19, for `im` (the terminal client): a profile
+with no chats still opens the panel with the list of chats, and the panel
+is empty. to do: with no chats, show no list panel; show a short hint in
+its place (how to make a chat or enter a code), and show the list when the
+first chat comes.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

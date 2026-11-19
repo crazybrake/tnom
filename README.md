@@ -45,11 +45,10 @@ the code, no secret, and no self group; it chats, and an action that makes
 a log shows "You have no access to this server. Ask a member for access." A
 voucher later gives access and makes the self group. No flag changed.
 
-personal invitation (screens): `/contact access` in the terminal and "+
-New"
-> "Invitation with access" in the GUI make a code that gives the chat and
-access (see "start a chat"). A refused right at the first start shows its
-own text in the first-start form.
+personal invitation (screens): `/contact access` in the terminal and the
+choice "Invitation with access" of `+ New` in the GUI make a code that
+gives the chat and access (see "start a chat"). A refused right at the
+first start shows its own text in the first-start form.
 
 invitation rights (library): `Client::make_right` makes a one-time right
 with one invitation token, `Client::balance` shows the invitation balance,
@@ -441,9 +440,9 @@ text and no code ("You have no invitations left on this server now" or
 new person pastes the code into the first-start form of `im` or `im-gui`;
 the app registers the profile, makes its self group, and joins the chat. If
 the right was used already, the person gets the chat only and the text
-"This invitation was already used; you have the chat only". In the GUI, "+
-New" has two choices: "Contact code (the chat only)" and "Invitation with
-access (uses 1 of N)"; the second is off, with the reason, at 0
+"This invitation was already used; you have the chat only". In the GUI,
+`+ New` has two choices: "Contact code (the chat only)" and "Invitation
+with access (uses 1 of N)"; the second is off, with the reason, at 0
 invitations, in the delay of an invited person, and with no registration.
 The menu, the sheets, and the terminal answers name the server ("on
 SERVER") where the chat or the invitation is made: your home server.
@@ -798,6 +797,7 @@ instructions for checks and commit messages.
 - [console interface evidence](docs/evidence/04-console-ui.md)
 - [implementation plan][plan]
 - [protocol](docs/protocol.md)
+- [table of the codes](docs/protocol.md#codes)
 - [storage](docs/storage.md)
 - [threat model](docs/threat-model.md)
 - [standards](docs/standards.md)

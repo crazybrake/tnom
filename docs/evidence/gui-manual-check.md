@@ -1,8 +1,8 @@
 # manual check of im-gui
 
-the owner runs this list on a Mac with Touch ID. the tests cannot see
-a window, a finger, or an input method. fill the result field with
-pass or fail and a note. save a screenshot and write its path.
+the owner runs this list on a Mac with Touch ID. the tests cannot see a
+window, a finger, or an input method. fill the result field with pass or
+fail and a note. save a screenshot and write its path.
 
 result values: pass, fail, or not run.
 
@@ -76,10 +76,11 @@ with `touch_id` on and Touch ID off in System Settings: the field shows
 ## 9. direct chat with `im`
 
 `+ New` > "Contact code (the chat only)": the code, the QR code (a phone
-reads it), "Copy". `+ New` > "Invitation with access (uses 1 of N)" makes
-a personal code (24 hours) that a clean profile takes in the first-start
-form; the choice is off, with the reason, at 0 invitations. `/join CODE` in `im`: the chat opens on both sides. paste an `im1:`
-code in the composer: the "Enter a code" sheet opens, and "Accept" joins.
+reads it), "Copy". `+ New` > "Invitation with access (uses 1 of N)" makes a
+personal code (24 hours) that a clean profile takes in the first-start
+form; the choice is off, with the reason, at 0 invitations. `/join CODE` in
+`im`: the chat opens on both sides. paste an `im1:` code in the composer:
+the "Enter a code" sheet opens, and "Accept" joins.
 
 - result:
 - screenshot:
@@ -158,9 +159,8 @@ paste a server code in the composer: the refusal shows.
 ## 19. search, rename, and Status
 
 Cmd-F or the search button, a word, Enter, Up, Down, Esc. a click on the
-chat title opens Info; rename there. a click on the connection state in
-the list header, or Cmd-comma, shows the profile path, server, and
-version.
+chat title opens Info; rename there. a click on the connection state in the
+list header, or Cmd-comma, shows the profile path, server, and version.
 
 - result:
 - screenshot:
@@ -175,8 +175,8 @@ stop the server: the dot goes red "offline". a toast goes away after about
 
 ## 21. themes and glyphs
 
-light and dark themes: bubble, banner, and avatar colors are legible.
-the clock and check icons of the delivery marks are sharp at each size.
+light and dark themes: bubble, banner, and avatar colors are legible. the
+clock and check icons of the delivery marks are sharp at each size.
 
 - result:
 - screenshot:
@@ -213,8 +213,8 @@ profile: it arrives after the Dock click, and the chat shows no gap.
 
 ## 26. no mouse from start to a sent message
 
-put the mouse away. start `im-gui`, unlock, and with the keys only: Esc
-to the list, Down to a chat, Enter, type, Enter to send, Shift-Tab to the
+put the mouse away. start `im-gui`, unlock, and with the keys only: Esc to
+the list, Down to a chat, Enter, type, Enter to send, Shift-Tab to the
 feed, Up to a message, Enter for its menu, Esc, Tab to the header, Space
 for the chat menu, Down to Info, Enter, Esc. a focus ring shows each step.
 
@@ -225,41 +225,41 @@ for the chat menu, Down to Info, Enter, Esc. a focus ring shows each step.
 
 open a chat and Cmd-F with a word. make the window narrow: only the chat
 shows, with `‹` and the unread count. make it wide: the list comes back
-with the chat selected. the search and the draft stay at each step. with
-no open chat, the list fills the window at each width.
+with the chat selected. the search and the draft stay at each step. with no
+open chat, the list fills the window at each width.
 
 - result:
 - screenshot:
 
 ## 28. two windows with two chats
 
-right click a chat, "Open in New Window". the main window goes back to
-the list. open the same chat again: its window comes to the front, and no
-third window opens. send and read in both windows. delete the chat from
-the server side or leave it: its window closes and the main window shows
-"The chat is gone, so its window closed".
+right click a chat, "Open in New Window". the main window goes back to the
+list. open the same chat again: its window comes to the front, and no third
+window opens. send and read in both windows. delete the chat from the
+server side or leave it: its window closes and the main window shows "The
+chat is gone, so its window closed".
 
 - result:
 - screenshot:
 
 ## 29. group info by role
 
-open the info of one group as an owner, an admin, and a reader. the
-owner sees members, invite, invitations, requests, title, admin rights,
-and Leave; the admin sees what the admin rights allow; the reader sees
-members, my name, and Leave. make a member admin, set and remove an
-alias, approve a request, and leave with an owner: the hint asks to give
-the owner role first.
+open the info of one group as an owner, an admin, and a reader. the owner
+sees members, invite, invitations, requests, title, admin rights, and
+Leave; the admin sees what the admin rights allow; the reader sees members,
+my name, and Leave. make a member admin, set and remove an alias, approve a
+request, and leave with an owner: the hint asks to give the owner role
+first.
 
 - result:
 - screenshot:
 
 ## 30. group events
 
-in a group of three, add a member, make a member admin, change the
-title, and remove a member. each member sees a grey line in the center
-for each change, with `You` for itself. Up and Down in the feed and the
-message menu skip the lines.
+in a group of three, add a member, make a member admin, change the title,
+and remove a member. each member sees a grey line in the center for each
+change, with `You` for itself. Up and Down in the feed and the message menu
+skip the lines.
 
 - result:
 - screenshot:
@@ -276,62 +276,61 @@ chat", cannot send, and can delete the chat too.
 ## 32. chat menu on another chat
 
 open chat A. right click chat B in the list and choose Rename…; enter a
-name. chat B opens and gets the name; chat A keeps its name. right
-click a renamed group, choose Reset Name: the title shows again. choose
-Leave the Group: the confirmation shows first.
+name. chat B opens and gets the name; chat A keeps its name. right click a
+renamed group, choose Reset Name: the title shows again. choose Leave the
+Group: the confirmation shows first.
 
 - result:
 - screenshot:
 
 ## 33. member menu and sheet from the feed
 
-in a group, click the sender name of a message from another member.
-the menu shows the names and the member actions. choose More…: the
-member sheet shows the alias field with Set on its row, the role, the
-verification, and Remove. set an alias; the feed shows it. the own
-messages and the messages of a former member open no menu.
+in a group, click the sender name of a message from another member. the
+menu shows the names and the member actions. choose More…: the member sheet
+shows the alias field with Set on its row, the role, the verification, and
+Remove. set an alias; the feed shows it. the own messages and the messages
+of a former member open no menu.
 
 - result:
 - screenshot:
 
 ## 34. date pill on a trackpad
 
-open a chat with messages of more than one day. scroll with two
-fingers: a pill with the date of the top row shows at the top. two
-seconds after the scroll stops it fades out. a search jump and a new
-message show no pill. the composer shows no focus ring.
+open a chat with messages of more than one day. scroll with two fingers: a
+pill with the date of the top row shows at the top. two seconds after the
+scroll stops it fades out. a search jump and a new message show no pill.
+the composer shows no focus ring.
 
 - result:
 - screenshot:
 
 ## 35. the Devices window
 
-open the app menu "im: NAME" and choose "Devices…". the window lists
-this device with "this device" and "primary". click "Link a device",
-the password field has the focus (a typed key does not go to the chat);
-type the password: the QR code, the text code, Copy, and "expires in N
-min" show. Copy puts the code on the clipboard only when you click it.
-close the window and open it again: the code is gone until you link
-again. on a second profile, start a link to the code; the first window
-shows "NAME wants to link. Compare the code on both screens" with the
-same number as the new device. "They match" links, "Cancel" does not.
-a new profile with no chat shows "Link to my other device": paste the
-code, name the device, and compare the number. the lists of chats that
-wait show "joins soon", "waits until PERSON opens the new version
-once", or "read only on this device". on a device that is not the primary,
-the window has no "Link a device" and says "Link a new device on
-NAME."
+open the app menu "im: NAME" and choose "Devices…". the window lists this
+device with "this device" and "primary". click "Link a device", the
+password field has the focus (a typed key does not go to the chat); type
+the password: the QR code, the text code, Copy, and "expires in N min"
+show. Copy puts the code on the clipboard only when you click it. close the
+window and open it again: the code is gone until you link again. on a
+second profile, start a link to the code; the first window shows "NAME
+wants to link. Compare the code on both screens" with the same number as
+the new device. "They match" links, "Cancel" does not. a new profile with
+no chat shows "Link to my other device": paste the code, name the device,
+and compare the number. the lists of chats that wait show "joins soon",
+"waits until PERSON opens the new version once", or "read only on this
+device". on a device that is not the primary, the window has no "Link a
+device" and says "Link a new device on NAME."
 
 - result: pass (owner, 2026-11-12, two profiles)
 - screenshot:
 
 ## 36. the About window
 
-open the app menu and choose "About NAME" (first item, above
-"Devices…"). the window shows the name, and "Version X.Y.Z (build
-HASH)"; the hash is the short git hash of the build, with "-dirty" for
-a build from a changed tree. Copy puts that line on the clipboard.
-Close and Escape close the window.
+open the app menu and choose "About NAME" (first item, above "Devices…").
+the window shows the name, and "Version X.Y.Z (build HASH)"; the hash is
+the short git hash of the build, with "-dirty" for a build from a changed
+tree. Copy puts that line on the clipboard. Close and Escape close the
+window.
 
 - result: pass (owner, 2026-11-12, two profiles)
 - screenshot:

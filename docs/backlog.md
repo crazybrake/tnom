@@ -444,7 +444,7 @@ page must say:
 - the difference between the codes that a person sees: `ims1:` (one shared
   secret, as many uses as you like, goes away in stage E), `imv1:` (one
   use, one person), and `im:` (a contact, a group, a device link). see the
-  item "one list of the codes".
+  table of the codes in `docs/protocol.md`.
 - who can invite: until stage C a contact code or a group code brings a
   person into a chat but gives no access to the server; each person needs a
   voucher from the operator. from stage C an invitation holds the right,
@@ -533,16 +533,6 @@ proposals, not decided:
   first character in `im`.
 
 this work needs a spec before a plan.
-
-## one list of the codes
-
-the owner asked on 2026-11-14 where the codes are described together. no
-document has them in one place: `ims1:` (server code), `imv1:` (voucher),
-and the three kinds of `im:` (contact, group, link) with the magics
-`IMINV003`, `IMINV004`, and `IMLNK003`. to do: a section "codes" in
-`docs/protocol.md` with one table (the text, who makes it, what it holds,
-how long it lives, where it is used), and a link to it from `README.md`.
-each new code gets a row in the same change.
 
 ## gateways stage B follow-ups
 

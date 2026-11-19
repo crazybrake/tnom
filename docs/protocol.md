@@ -422,6 +422,29 @@ a key issues for one period (default 30 days) and verifies for one more
 period. two periods after its end, it leaves with its spent set. an error
 reply never holds token bytes.
 
+## codes
+
+a person sees these codes as text. this table has all of them. each new
+code gets a row in the same change.
+
+| text | magic | made by | holds | life | used in |
+| --- | --- | --- | --- | --- | --- |
+| `ims1:` server code | version byte 1 | `imd --setup` | endpoint, pin, enrollment secret, 4-byte check | no end; the secret serves many people; goes away in stage E | first start of `im` and `im-gui`, `/enroll` |
+| `im:` voucher | `IMVCH001` (`imv1:` is read until stage E) | `imd --voucher N`, with `--qr` also a QR code | endpoint, pin, right, 4-byte check | no end; one use, one person | first start, `redeem` ([access tokens](#access-tokens)) |
+| `im:` direct contact code | `IMINV005` | a client | endpoint, pin, join box, join secret, expiry | 24 hours | `/join`, the code sheet of the GUI, first start ([contact code](#contact-code)) |
+| `im:` group code | `IMINV006` | a member with the right to invite | the same, and the sealed group ID and the invitation kind | one-time code: 24 hours, one use; link: 1 to 30 days, many uses, each with approval | join of a group ([invitations and joining](#invitations-and-joining)) |
+| `im:` personal invitation | `IMINV007` | a client with an invitation left; costs 1 invitation | a direct code and a right to register | 24 hours (the life of the right) | first start of a clean profile ([contact code](#contact-code)) |
+| `im:` device link code | `IMLNK004` | a device that the account has (D1) | endpoint, pin, join box, write token, link secret, first leaf, expiry | 10 minutes | link of a device ([link code](#link-code)) |
+
+the five `im:` codes share the prefix and differ by the magic. a reader
+takes only its own magics: a voucher is no chat code and no link code. a
+magic has a stem of five letters (`IMINV`, `IMLNK`, `IMVCH`) and a number
+of three digits. a known stem with a lower number than the reader takes
+(for example `IMINV003`, `IMINV004`, `IMLNK003`) gives "This code is from
+an older version; ask for a new code". a higher number gives "This code is
+from a newer version; update the app". the check is the same in all readers
+(`check_magic` in `crates/im-core/src/codes.rs`).
+
 ## contact code
 
 the text is `im:` and the canonical base64url form of:

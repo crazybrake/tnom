@@ -808,6 +808,20 @@ about the screen that makes a contact code or an invitation with access:
    that deletes what was made (a spent invitation cannot come back; say so
    before an invitation with access is made).
 
+## the chat list in a narrow window
+
+wishes of the owner, 2026-11-19, for `im-gui`:
+
+1. one mark of the chosen chat: in a narrow window that shows only the list
+   of chats, the arrow keys move a second frame next to the chat that is
+   chosen, and two marks confuse the person. to do: in a narrow window,
+   show no second frame (or no arrow-key move in the list, as Telegram does
+   in that mode). in the wide window (the list and the open chat together)
+   the frame may stay.
+2. a move into a chat: in a narrow window, the open of a chat has no
+   animation. to do: the chat slides in from the side, as a swipe does, and
+   slides out on "back".
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

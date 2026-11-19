@@ -243,24 +243,24 @@ fn edit_draft_with_slash_text_is_not_stored() {
     let mut stored = chat("a", "ann");
     stored.draft = "a".into();
     let mut state = open(vec![stored]);
-    state.dispatch(Action::EditDraft(secret("/join im1:x")));
+    state.dispatch(Action::EditDraft(secret("/join im:x")));
     let command = state.take_draft_command().expect("clears stored draft");
     let Command::Draft(_, text) = command else {
         panic!("expected a draft command");
     };
     assert_eq!(text.as_str(), "");
     assert!(state.take_draft_command().is_none());
-    state.dispatch(Action::EditDraft(secret("/join im1:xy")));
+    state.dispatch(Action::EditDraft(secret("/join im:xy")));
     assert!(state.take_draft_command().is_none());
-    assert_eq!(state.draft("a"), "/join im1:xy");
+    assert_eq!(state.draft("a"), "/join im:xy");
 }
 
 #[test]
 fn a_multi_line_join_draft_is_not_stored() {
     let mut state = open(vec![chat("a", "ann")]);
-    state.dispatch(Action::EditDraft(secret("/join im1:x\ny")));
+    state.dispatch(Action::EditDraft(secret("/join im:x\ny")));
     assert!(state.take_draft_command().is_none());
-    state.dispatch(Action::EditDraft(secret("/join\nim1:x")));
+    state.dispatch(Action::EditDraft(secret("/join\nim:x")));
     assert!(state.take_draft_command().is_none());
 }
 
@@ -406,12 +406,12 @@ fn the_new_marker_stays_after_the_chat_is_read() {
 fn invitation_panel_keeps_the_code_until_closed() {
     let mut state = open(vec![chat("a", "ann")]);
     state.apply(Event::Invitation(
-        secret("im1:code"),
+        secret("im:code"),
         snapshot(vec![chat("a", "ann")]),
     ));
     state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
     assert!(matches!(&state.view().panel, Panel::Invitation(code)
-        if code.as_str() == "im1:code"));
+        if code.as_str() == "im:code"));
     state.dispatch(Action::ClosePanel);
     assert!(matches!(state.view().panel, Panel::None));
 }
@@ -665,7 +665,20 @@ fn several_new_chats_add_to_the_total() {
 
 #[test]
 fn text_with_an_invitation_code_is_not_stored() {
-    for text in [" /join im1:x", "/JOIN im1:x", "im1:x", "\n im1:x"] {
+    let voucher = im_wire::voucher::VoucherCode {
+        endpoint: "gw.test:7443".into(),
+        pin: Fixed([1; 32]),
+        right: Fixed([2; 32]),
+    }
+    .encode();
+    let bare = voucher.as_str();
+    for text in [
+        " /join im:x".to_owned(),
+        "/JOIN im:x".to_owned(),
+        bare.to_owned(),
+        format!("\n {bare}"),
+    ] {
+        let text = text.as_str();
         let mut state = open(vec![chat("a", "ann")]);
         state.dispatch(Action::EditDraft(secret(text)));
         assert!(state.take_draft_command().is_none(), "{text:?}");

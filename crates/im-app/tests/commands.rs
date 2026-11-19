@@ -88,10 +88,10 @@ fn multi_line_slash_text_is_text() {
 
 #[test]
 fn join_keeps_the_code_in_a_secret_buffer() {
-    let Parsed::Run(Action::Join(code)) = parse("/join im1:abc ") else {
+    let Parsed::Run(Action::Join(code)) = parse("/join im:abc ") else {
         panic!("expected join");
     };
-    assert_eq!(code.as_str(), "im1:abc");
+    assert_eq!(code.as_str(), "im:abc");
 }
 
 #[test]
@@ -186,15 +186,15 @@ fn rename_keeps_inner_spaces() {
 #[test]
 fn join_accepts_a_code_with_line_breaks_and_box_characters() {
     for input in [
-        "/join im1:abc\ndef\n",
-        "/join im1:abc def",
-        "/join │ im1:abc │\n│ def │",
-        "/join\nim1:abcdef",
+        "/join im:abc\ndef\n",
+        "/join im:abc def",
+        "/join │ im:abc │\n│ def │",
+        "/join\nim:abcdef",
     ] {
         let Parsed::Run(Action::Join(code)) = parse(input) else {
             panic!("expected join for {input:?}");
         };
-        assert_eq!(code.as_str(), "im1:abcdef");
+        assert_eq!(code.as_str(), "im:abcdef");
     }
 }
 
@@ -212,28 +212,63 @@ fn other_words_that_start_with_join_are_not_join() {
 #[test]
 fn join_is_found_after_space_and_in_any_case() {
     for input in [
-        " /join im1:abc",
-        "\n/join im1:abc",
-        "│ /join im1:abc │",
-        "/JOIN im1:abc",
-        "/Join\nim1:abc",
+        " /join im:abc",
+        "\n/join im:abc",
+        "│ /join im:abc │",
+        "/JOIN im:abc",
+        "/Join\nim:abc",
     ] {
         let Parsed::Run(Action::Join(code)) = parse(input) else {
             panic!("expected join for {input:?}");
         };
-        assert_eq!(code.as_str(), "im1:abc");
+        assert_eq!(code.as_str(), "im:abc");
     }
 }
 
 #[test]
-fn a_bare_invitation_code_is_never_a_message() {
-    for input in ["im1:abc", "  im1:abc\n", "│ im1:abc │"] {
-        let Parsed::Usage(spec) = parse(input) else {
-            panic!("expected usage for {input:?}");
-        };
-        assert_eq!(spec.name, "join");
+fn a_bare_code_of_any_form_is_never_a_message() {
+    for code in all_codes() {
+        for input in [
+            code.clone(),
+            format!("  {code}\n"),
+            format!("│ {code} │"),
+            format!("╭ Code ────╮\n│ {code} │\n╰───╯"),
+        ] {
+            let Parsed::Usage(spec) = parse(&input) else {
+                panic!("expected usage for {input:?}");
+            };
+            assert_eq!(spec.name, "join");
+            assert_eq!(secret_kind(&input), Some(SecretKind::Invitation));
+            assert!(is_secret_text(&input));
+        }
     }
-    assert!(matches!(parse("see im1:abc"), Parsed::Text(_)));
+    assert!(matches!(parse("see im:abc"), Parsed::Text(_)));
+}
+
+#[test]
+fn a_real_code_inside_a_line_is_still_text() {
+    for code in all_codes() {
+        let input = format!("see {code}");
+        assert_eq!(secret_kind(&input), None);
+        assert!(matches!(parse(&input), Parsed::Text(_)));
+    }
+}
+
+#[test]
+fn a_wrapped_code_is_joined_without_its_frame() {
+    for code in all_codes() {
+        let (head, tail) = code.split_at(40);
+        let panel = format!("╭ Code ──╮\n│ {head} │\n│ {tail} │\n╰──╯\n");
+        assert_eq!(secret_kind(&panel), Some(SecretKind::Invitation));
+        let joined = im_app::commands::invitation_code(&panel);
+        assert_eq!(joined.as_str(), code);
+        let Parsed::Run(Action::Join(got)) =
+            parse(&format!("/join {panel}"))
+        else {
+            panic!("expected join");
+        };
+        assert_eq!(got.as_str(), code);
+    }
 }
 
 #[test]
@@ -414,31 +449,8 @@ fn a_server_code_is_never_a_message() {
         assert!(is_secret_text(input));
         assert_eq!(secret_kind(input), Some(SecretKind::ServerCode));
     }
-    assert_eq!(secret_kind("see im1:abc"), None);
+    assert_eq!(secret_kind("see im:abc"), None);
     assert_eq!(secret_kind("/join x"), Some(SecretKind::Invitation));
-    assert_eq!(secret_kind("im1:abc"), Some(SecretKind::Invitation));
-}
-
-const PANEL: &str = "╭ Invitation ──────╮\n\
-                     │ im1:abc          │\n\
-                     │ def              │\n\
-                     ╰──────────────────╯\n";
-
-#[test]
-fn a_panel_copy_with_borders_and_a_title_is_an_invitation() {
-    assert_eq!(secret_kind(PANEL), Some(SecretKind::Invitation));
-    assert!(is_secret_text(PANEL));
-    let Parsed::Usage(spec) = parse(PANEL) else {
-        panic!("expected usage");
-    };
-    assert_eq!(spec.name, "join");
-    let Parsed::Run(Action::Join(code)) = parse(&format!("/join {PANEL}"))
-    else {
-        panic!("expected join");
-    };
-    assert_eq!(code.as_str(), "im1:abcdef");
-    let code = im_app::commands::invitation_code(PANEL);
-    assert_eq!(code.as_str(), "im1:abcdef");
 }
 
 #[test]
@@ -449,8 +461,7 @@ fn a_panel_copy_of_a_server_code_is_refused() {
 }
 
 #[test]
-fn a_code_inside_a_line_is_still_text() {
-    assert_eq!(secret_kind("╭ see im1:abc ╮"), None);
+fn a_server_code_inside_a_line_is_still_text() {
     assert!(matches!(parse("see ims1:abc"), Parsed::Text(_)));
 }
 
@@ -564,4 +575,76 @@ fn access_shows_in_a_chat_with_its_help_line() {
     assert!(!names("/acc", false, false).contains(&"access"));
     assert!(names("/acc", true, false).contains(&"access"));
     assert!(help_lines().join("\n").contains("ask for access or give it"));
+}
+
+// The codes that a user can paste: real ones, from the encoders.
+fn all_codes() -> Vec<String> {
+    use im_core::group::contact::{ContactCode, GroupAdmission, LIFETIME};
+    use im_core::group::{GroupKind, InviteKind};
+    use zeroize::Zeroizing;
+    let now = 1_800_000_000;
+    let direct = ContactCode {
+        endpoint: "127.0.0.1:7443".into(),
+        pin: Fixed([1; 32]),
+        join_box: Fixed([2; 32]),
+        write: Fixed([3; 32]),
+        secret: Zeroizing::new([4; 32]),
+        expires_at: now + LIFETIME,
+        kind: GroupKind::Direct,
+        title: None,
+        admission: None,
+        right: None,
+    };
+    let group = ContactCode {
+        kind: GroupKind::Group,
+        title: Some("Plans".into()),
+        admission: Some(GroupAdmission {
+            group_id: Fixed([9; 32]),
+            kind: InviteKind::Link,
+        }),
+        ..ContactCode { right: None, ..clone_of(&direct) }
+    };
+    let mut personal = clone_of(&direct);
+    personal.right = Some(im_wire::AccessRight {
+        endpoint: personal.endpoint.clone(),
+        pin: personal.pin.clone(),
+        right: Fixed([5; 32]),
+        expires_at: personal.expires_at,
+        chat_key: im_wire::KeyId([6; 32]),
+        invite_key: im_wire::KeyId([7; 32]),
+        chat_start: 11,
+        invite_start: 12,
+    });
+    let voucher = im_wire::voucher::VoucherCode {
+        endpoint: "gw.test:7443".into(),
+        pin: Fixed([1; 32]),
+        right: Fixed([2; 32]),
+    };
+    let mut codes: Vec<String> = [&direct, &group, &personal]
+        .iter()
+        .map(|c| c.encode().unwrap().to_string())
+        .collect();
+    codes.push(voucher.encode());
+    assert!(codes[3].starts_with("im:"));
+    // The old voucher form.
+    codes.push("imv1:AQAMZ3cudGVzdDo3NDQzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into());
+    codes
+}
+
+fn clone_of(
+    code: &im_core::group::contact::ContactCode,
+) -> im_core::group::contact::ContactCode {
+    use zeroize::Zeroizing;
+    im_core::group::contact::ContactCode {
+        endpoint: code.endpoint.clone(),
+        pin: code.pin.clone(),
+        join_box: code.join_box.clone(),
+        write: code.write.clone(),
+        secret: Zeroizing::new(*code.secret),
+        expires_at: code.expires_at,
+        kind: code.kind,
+        title: code.title.clone(),
+        admission: code.admission.clone(),
+        right: code.right.clone(),
+    }
 }

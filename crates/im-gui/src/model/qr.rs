@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn the_code_has_finder_squares_inside_a_quiet_border() {
-        let qr = QrModules::new("im1:abcdef").unwrap();
+        let qr = QrModules::new("im:abcdef").unwrap();
         // version 1 is 21 modules wide.
         assert_eq!(qr.side, 21 + 2 * QUIET);
         assert!(!qr.is_dark(0, 0));

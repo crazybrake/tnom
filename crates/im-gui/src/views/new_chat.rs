@@ -61,7 +61,7 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| {
-            InputState::new(window, cx).masked(true).placeholder("im1:...")
+            InputState::new(window, cx).masked(true).placeholder("im:...")
         });
         let title = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Group title")
@@ -630,7 +630,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                let code = "│ im1:abc\n│ def │".to_owned();
+                let code = "│ im:abc\n│ def │".to_owned();
                 let code = Zeroizing::new(code);
                 view.enter_code(Some(code), window, cx);
                 assert!(view.joining);
@@ -641,7 +641,7 @@ mod tests {
         });
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
-        assert_eq!(performed, ["Join im1:abcdef"]);
+        assert_eq!(performed, ["Join im:abcdef"]);
     }
 
     #[gpui::test]
@@ -685,7 +685,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                let code = Zeroizing::new("im1:abc".to_owned());
+                let code = Zeroizing::new("im:abc".to_owned());
                 view.enter_code(Some(code), window, cx);
                 view.cancel(window, cx);
             });

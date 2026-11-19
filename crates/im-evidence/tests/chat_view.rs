@@ -103,7 +103,7 @@ fn joining_a_damaged_invitation_names_the_reason() -> Result<()> {
     let mut bob = fixture.client("b")?;
     let invitation = alice.create_contact()?;
     for text in
-        ["im1:abc", "not a code", &invitation[..invitation.len() / 2]]
+        ["im:abc", "not a code", &invitation[..invitation.len() / 2]]
     {
         let error = bob.join(text).unwrap_err();
         assert_eq!(join_problem(error), Some(JoinProblem::Invalid));

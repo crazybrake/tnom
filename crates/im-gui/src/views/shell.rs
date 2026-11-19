@@ -830,8 +830,15 @@ mod tests {
         let bridge = open(cx, &dir);
         let (screen, cx) = main_shell(bridge, cx);
         cx.run_until_parked();
-        let code = "│ im1:abc\n│ def │".to_owned();
-        cx.write_to_clipboard(ClipboardItem::new_string(code));
+        let code = im_wire::voucher::VoucherCode {
+            endpoint: "gw.test:7443".into(),
+            pin: im_wire::Fixed([1; 32]),
+            right: im_wire::Fixed([2; 32]),
+        }
+        .encode();
+        let (head, tail) = code.split_at(30);
+        let panel = format!("│ {head}\n│ {tail} │");
+        cx.write_to_clipboard(ClipboardItem::new_string(panel));
         cx.simulate_keystrokes("cmd-v");
         cx.run_until_parked();
         screen.read_with(cx, |screen, cx| {
@@ -842,7 +849,7 @@ mod tests {
             let new_chat = screen.new_chat.read(cx);
             assert!(new_chat.joining);
             let field = new_chat.field.read(cx).value();
-            assert_eq!(field.as_ref(), "im1:abcdef");
+            assert_eq!(field.as_ref(), code);
         });
     }
 

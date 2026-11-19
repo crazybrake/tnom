@@ -939,7 +939,7 @@ mod tests {
     fn a_join_code_is_not_recorded() {
         let root = tempfile::tempdir().unwrap();
         let mut app = app(&root);
-        app.ui.composer.set("/join im1:secretcode");
+        app.ui.composer.set("/join im:secretcode");
         app.submit_composer();
         app.ui.composer.clear();
         app.edit_composer(ComposerEdit::Up);

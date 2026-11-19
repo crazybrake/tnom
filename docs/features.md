@@ -289,6 +289,12 @@ change. the state is of 2026-11-09.
 - shared application state: `im-app/src/state.rs` (actions to commands,
   events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
   suggestions), `worker.rs` (calls `Client`).
+- secret guard of the composer: `commands.rs` (`secret_kind`, `code_from`,
+  `parse`) reads each code by its magic (`is_chat_code`, `is_voucher_code`,
+  `is_link_code`), so a pasted contact code, group code, personal
+  invitation, or voucher is never sent or kept as a draft. tests:
+  `im-app/tests/commands.rs` (`a_bare_code_of_any_form_*`),
+  `im-gui/src/model/composer.rs`.
 - terminal: `im-tui/src/{app,keys}.rs`, views in `im-tui/src/view/`.
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:

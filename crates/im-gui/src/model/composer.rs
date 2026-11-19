@@ -131,6 +131,50 @@ impl Composer {
 mod tests {
     use super::*;
 
+    /// A real voucher code: the same `im:` form as the other codes.
+    fn voucher() -> String {
+        im_wire::voucher::VoucherCode {
+            endpoint: "gw.test:7443".into(),
+            pin: im_wire::Fixed([1; 32]),
+            right: im_wire::Fixed([2; 32]),
+        }
+        .encode()
+    }
+
+    /// A real direct code with a right, the personal invitation.
+    fn personal() -> String {
+        use im_core::group::contact::{ContactCode, LIFETIME};
+        use im_core::group::GroupKind;
+        use im_wire::Fixed;
+        let pin = Fixed([1; 32]);
+        let expires_at = 1_800_000_000 + LIFETIME;
+        let right = im_wire::AccessRight {
+            endpoint: "127.0.0.1:7443".into(),
+            pin: pin.clone(),
+            right: Fixed([5; 32]),
+            expires_at,
+            chat_key: im_wire::KeyId([6; 32]),
+            invite_key: im_wire::KeyId([7; 32]),
+            chat_start: 11,
+            invite_start: 12,
+        };
+        ContactCode {
+            endpoint: "127.0.0.1:7443".into(),
+            pin,
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at,
+            kind: GroupKind::Direct,
+            title: None,
+            admission: None,
+            right: Some(right),
+        }
+        .encode()
+        .unwrap()
+        .to_string()
+    }
+
     fn with(text: &str) -> Composer {
         Composer {
             text: Zeroizing::new(text.to_owned()),
@@ -148,10 +192,34 @@ mod tests {
     #[test]
     fn a_pasted_invitation_with_box_characters_is_not_inserted() {
         let mut composer = Composer::default();
-        let result = composer.paste("│ im1:abc\n│ def │");
-        let code = Zeroizing::new("im1:abcdef".to_owned());
-        assert_eq!(result, PasteResult::Invitation(code));
+        let code = voucher();
+        let (head, tail) = code.split_at(30);
+        let result = composer.paste(&format!("│ {head}\n│ {tail} │"));
+        assert_eq!(result, PasteResult::Invitation(Zeroizing::new(code)));
         assert_eq!(composer.text.as_str(), "");
+    }
+
+    #[test]
+    fn a_pasted_code_of_every_im_form_is_not_inserted() {
+        for code in [voucher(), personal(), "imv1:AQAM".to_owned()] {
+            let mut composer = Composer::default();
+            let result = composer.paste(&code);
+            assert_eq!(
+                result,
+                PasteResult::Invitation(Zeroizing::new(code))
+            );
+            assert_eq!(composer.text.as_str(), "");
+        }
+    }
+
+    #[test]
+    fn a_typed_personal_code_or_voucher_is_not_sent() {
+        for code in [voucher(), personal()] {
+            let mut composer = with(&code);
+            assert!(composer.enter().is_none());
+            assert!(composer.refused.is_some());
+            assert!(!composer.up());
+        }
     }
 
     #[test]
@@ -190,10 +258,11 @@ mod tests {
 
     #[test]
     fn a_typed_invitation_is_not_sent() {
-        let mut composer = with("im1:abcdef");
+        let code = voucher();
+        let mut composer = with(&code);
         assert!(composer.enter().is_none());
         assert!(composer.refused.is_some());
-        assert_eq!(composer.text.as_str(), "im1:abcdef");
+        assert_eq!(composer.text.as_str(), code);
     }
 
     #[test]
@@ -233,12 +302,12 @@ mod tests {
     fn a_framed_multi_line_invitation_is_not_inserted() {
         let mut composer = with("note ");
         composer.refused = Some(SERVER_CODE_REFUSED);
-        let panel = "╭ Invitation ──╮\n\
-                     │ im1:abc     │\n\
-                     │ def         │\n\
-                     ╰──────────────╯";
-        let code = Zeroizing::new("im1:abcdef".to_owned());
-        assert_eq!(composer.paste(panel), PasteResult::Invitation(code));
+        let code = personal();
+        let (head, tail) = code.split_at(40);
+        let panel =
+            format!("╭ Invitation ──╮\n│ {head} │\n│ {tail} │\n╰───╯");
+        let code = Zeroizing::new(code);
+        assert_eq!(composer.paste(&panel), PasteResult::Invitation(code));
         assert_eq!(composer.text.as_str(), "note ");
         assert_eq!(composer.refused, None);
     }

@@ -192,8 +192,6 @@ from the final review of gateways stage A.
 - stage B: add a test of the refusal of an identity key.
 - stage C: an invite token becomes a right, because no operation spends
   invite tokens yet.
-- stage C: the final voucher format (`imv1:` is a stopgap) and a QR output
-  of vouchers.
 
 ## devices stage 2 follow-ups
 

@@ -25,18 +25,19 @@ ceiling of new registrations, an emergency key turnover
 (`imd --rotate-token-keys`), and statistics (`imd --stats`).
 
 stage B, the client side of access: a new profile starts from a voucher
-code (`imv1:`) in the first-start form of `im`, as it starts from a server
-code (`ims1:`) or a link code. the client library keeps a stock of chat
-tokens for each gateway, refills it, and pays each new log with a token. a
-profile can hold several gateways: a chat lives on the gateway of its log,
-a code of another gateway adds that gateway (a chat there needs access on
-that gateway), one gateway down does not stop the others, and the gateways
-of a profile reach its linked devices. the client checks the signed key
-list of a gateway against the pin and against the lists that its peers
-tell, and stops the use of a gateway that shows other keys to other people
-(`GatewayProblem::KeySplit`). when a person deletes a chat that nobody else
-reads, and this device paid its log with a token, the gateway gives the
-token back. a profile with an enrollment secret keeps working on that path.
+code (`im:`, or the old `imv1:`) in the first-start form of `im`, as it
+starts from a server code (`ims1:`) or a link code. the client library
+keeps a stock of chat tokens for each gateway, refills it, and pays each
+new log with a token. a profile can hold several gateways: a chat lives on
+the gateway of its log, a code of another gateway adds that gateway (a chat
+there needs access on that gateway), one gateway down does not stop the
+others, and the gateways of a profile reach its linked devices. the client
+checks the signed key list of a gateway against the pin and against the
+lists that its peers tell, and stops the use of a gateway that shows other
+keys to other people (`GatewayProblem::KeySplit`). when a person deletes a
+chat that nobody else reads, and this device paid its log with a token, the
+gateway gives the token back. a profile with an enrollment secret keeps
+working on that path.
 
 first start by a code (library): a profile can start from a contact code or
 a group code alone (`Client::initialize_from_code`). it has the gateway of
@@ -312,15 +313,15 @@ the prompt `Server, voucher, link or chat code, or host:port`; the field is
 hidden while it holds a code. to type the values by hand, enter the
 endpoint, the TLS pin, and the enrollment value instead.
 
-to start with a voucher, paste an `imv1:` code (from `imd --voucher N`) at
-the same prompt. the code holds the endpoint and the pin, so the form asks
-for nothing more. the client uses the code once, and the server gives the
-profile a registration and a first batch of chat tokens. the profile has no
-enrollment secret.
+to start with a voucher, paste an `im:` voucher code (from
+`imd --voucher N`; the old `imv1:` form works too) at the same prompt. the
+code holds the endpoint and the pin, so the form asks for nothing more. the
+client uses the code once, and the server gives the profile a registration
+and a first batch of chat tokens. the profile has no enrollment secret.
 
 ```text
 Server, voucher, link or chat code, or host:port
-imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+im:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
 ```
 
 to start with one chat and no server of your own, paste a contact code or a
@@ -679,8 +680,8 @@ does the same.
 ### vouchers and statistics of the server
 
 `imd --voucher N` (1 to 10000) asks for the profile password, makes N
-voucher rights, and prints N codes, one on each line. a code is `imv1:` and
-a short text that holds the endpoint, the TLS pin, and the right. one code
+voucher rights, and prints N codes, one on each line. a code is `im:` and a
+short text that holds the endpoint, the TLS pin, and the right. one code
 registers one person, once. use `--public-endpoint` if the server listens
 on all interfaces. the command opens the profile for writing, so stop the
 server first.
@@ -688,8 +689,15 @@ server first.
 ```sh
 $ imd --voucher 2 --public-endpoint gw.example.org:7443
 Password:
-imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
-imv1:AQAUZ3cuZXhhbXBsZS5vcmc6NzQ0M...
+im:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
+im:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
+```
+
+`--qr` (default off; it needs `--voucher`) prints a QR code below each
+code, so that a phone can scan it:
+
+```sh
+imd --voucher 2 --qr --public-endpoint gw.example.org:7443
 ```
 
 `imd --rotate-token-keys` (no default; needs the profile password) is the

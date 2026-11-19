@@ -39,8 +39,8 @@ use anyhow::{anyhow, ensure, Result};
 use gateway::Gateway;
 use gateways::Mailboxes;
 use im_wire::{
-    voucher::VoucherCode, Blob, Code, Fixed, Hash, Operation, Reply,
-    Token, MAX_TEXT,
+    voucher::{VoucherCode, VoucherError},
+    Blob, Code, Fixed, Hash, Operation, Reply, Token, MAX_TEXT,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -416,9 +416,18 @@ pub enum RedeemProblem {
     /// The gateway shows another key than the code names for the same
     /// period. Nothing is used and nothing is stopped.
     Split,
+    /// The code is from a newer version of the app.
+    Newer,
 }
 
 impl RedeemProblem {
+    fn from_code_error(error: VoucherError) -> Self {
+        match error {
+            VoucherError::Invalid => Self::Invalid,
+            VoucherError::Newer => Self::Newer,
+        }
+    }
+
     pub fn description(self) -> &'static str {
         match self {
             Self::Invalid => "This code is damaged; ask for a new code",
@@ -435,6 +444,9 @@ impl RedeemProblem {
             Self::Lost => {
                 "The server did not answer; try the same code again \
                  in a while"
+            }
+            Self::Newer => {
+                "This code is from a newer version; update the app"
             }
         }
     }
@@ -593,8 +605,8 @@ impl Client {
         connector: Box<dyn Connector>,
         code: &str,
     ) -> Result<Self> {
-        let code = VoucherCode::decode(code)
-            .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
+        let code = VoucherCode::decode_checked(code)
+            .map_err(RedeemProblem::from_code_error)?;
         let connection =
             ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
         let stored = vault.get::<State>(STATE)?;
@@ -644,8 +656,8 @@ impl Client {
     /// stays in the profile when the voucher fails after the request
     /// was prepared: it holds the secret of the try.
     pub fn redeem(&mut self, code: &str) -> Result<GatewayId> {
-        let code = VoucherCode::decode(code)
-            .ok_or_else(|| anyhow::Error::from(RedeemProblem::Invalid))?;
+        let code = VoucherCode::decode_checked(code)
+            .map_err(RedeemProblem::from_code_error)?;
         let connection =
             ConnectionInfo { endpoint: code.endpoint, pin: code.pin };
         self.redeem_on(connection, code.right, None)

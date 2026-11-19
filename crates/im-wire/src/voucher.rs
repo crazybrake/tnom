@@ -1,13 +1,19 @@
-//! The voucher code `imv1:` holds the endpoint, the TLS pin, and a
-//! right in one string. Stage C of the gateways work owns the final
-//! format; this one is small and has a version.
+//! The voucher code holds the endpoint, the TLS pin, and a right in one
+//! string. The current form is an `im:` code with the magic `IMVCH001`.
+//! The old form `imv1:` is still read until stage E.
 
 use crate::{Fixed, KeyId, Token};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use sha2::{Digest, Sha256};
 
+/// The prefix of the old form. It is read, and it is not written.
 pub const VOUCHER_PREFIX: &str = "imv1:";
+/// The prefix of the current form, shared with the other `im:` codes.
+pub const CODE_PREFIX: &str = "im:";
+/// The magic of the current form.
+pub const VOUCHER_MAGIC: &[u8; 8] = b"IMVCH001";
 
+const STEM: &[u8] = b"IMVCH";
 const VERSION: u8 = 1;
 const MAX_ENDPOINT: usize = 1024;
 const CHECK: usize = 4;
@@ -19,50 +25,120 @@ pub struct VoucherCode {
     pub right: Token,
 }
 
+/// Why a text is no voucher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoucherError {
+    /// The text is damaged or it is no voucher.
+    Invalid,
+    /// An `im:` code with the stem `IMVCH` and a number above the
+    /// highest one that this reader knows.
+    Newer,
+}
+
 fn checksum(bytes: &[u8]) -> [u8; CHECK] {
     let mut out = [0u8; CHECK];
     out.copy_from_slice(&Sha256::digest(bytes)[..CHECK]);
     out
 }
 
+/// The number of a magic with the stem `IMVCH`, if the bytes are one.
+fn voucher_number(magic: &[u8]) -> Option<u32> {
+    let digits = magic.strip_prefix(STEM)?;
+    if digits.len() != 3 || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(digits.iter().fold(0, |n, d| n * 10 + u32::from(d - b'0')))
+}
+
+/// The first 8 bytes of an `im:` code.
+fn magic_of(text: &str) -> Option<Vec<u8>> {
+    let body = text.trim().strip_prefix(CODE_PREFIX)?;
+    // 12 characters are 9 bytes: the magic and one more.
+    let head = URL_SAFE_NO_PAD.decode(body.get(..12)?).ok()?;
+    Some(head[..8].to_vec())
+}
+
+/// The text is an `im:` code whose magic has the stem `IMVCH`, with
+/// any number. The rest of the code is not checked. The stem check is
+/// local because `im-wire` cannot use `im_core::codes::check_magic`;
+/// the rule is the same.
+pub fn has_voucher_magic(text: &str) -> bool {
+    magic_of(text).is_some_and(|m| voucher_number(&m).is_some())
+}
+
 impl VoucherCode {
-    /// The endpoint must have 1 to 1024 bytes.
+    /// The endpoint must have 1 to 1024 bytes. The layout, after the
+    /// prefix `im:` and in base64url: the magic `IMVCH001` (8), the
+    /// endpoint length (u16, big endian), the endpoint (UTF-8), the pin
+    /// (32), the right (32), and a check of 4 bytes (the start of the
+    /// SHA-256 of all the bytes before it).
     pub fn encode(&self) -> String {
         let endpoint = self.endpoint.as_bytes();
         debug_assert!((1..=MAX_ENDPOINT).contains(&endpoint.len()));
-        let mut bytes = vec![VERSION];
+        let mut bytes = VOUCHER_MAGIC.to_vec();
         bytes.extend_from_slice(&(endpoint.len() as u16).to_be_bytes());
         bytes.extend_from_slice(endpoint);
         bytes.extend_from_slice(&self.pin.0);
         bytes.extend_from_slice(&self.right.0);
         let sum = checksum(&bytes);
         bytes.extend_from_slice(&sum);
-        format!("{VOUCHER_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
+        format!("{CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
+    /// Reads both forms; `None` for any text that is no voucher.
     pub fn decode(text: &str) -> Option<Self> {
-        let body = text.trim().strip_prefix(VOUCHER_PREFIX)?;
+        Self::decode_checked(text).ok()
+    }
+
+    /// Reads both forms and tells a code of a newer version.
+    pub fn decode_checked(text: &str) -> Result<Self, VoucherError> {
+        let text = text.trim();
+        if let Some(body) = text.strip_prefix(VOUCHER_PREFIX) {
+            return Self::read(body, &[VERSION])
+                .ok_or(VoucherError::Invalid);
+        }
+        if let Some(magic) = magic_of(text) {
+            match voucher_number(&magic) {
+                Some(n) if n > 1 => return Err(VoucherError::Newer),
+                Some(1) => {
+                    let body = &text[CODE_PREFIX.len()..];
+                    return Self::read(body, VOUCHER_MAGIC)
+                        .ok_or(VoucherError::Invalid);
+                }
+                _ => {}
+            }
+        }
+        Err(VoucherError::Invalid)
+    }
+
+    /// `lead` is the version byte or the magic that must start the
+    /// bytes.
+    fn read(body: &str, lead: &[u8]) -> Option<Self> {
+        let head = lead.len();
         let bytes = URL_SAFE_NO_PAD.decode(body.as_bytes()).ok()?;
-        if bytes.len() < 1 + CHECK {
+        if bytes.len() < head + CHECK {
             return None;
         }
         let (data, sum) = bytes.split_at(bytes.len() - CHECK);
-        if checksum(data) != sum || data[0] != VERSION {
+        if checksum(data) != sum || &data[..head] != lead {
             return None;
         }
-        let length = u16::from_be_bytes([*data.get(1)?, *data.get(2)?]);
+        let length =
+            u16::from_be_bytes([*data.get(head)?, *data.get(head + 1)?]);
         let length = usize::from(length);
+        let start = head + 2;
         if length == 0
             || length > MAX_ENDPOINT
-            || data.len() != 3 + length + 64
+            || data.len() != start + length + 64
         {
             return None;
         }
-        let endpoint = std::str::from_utf8(&data[3..3 + length]).ok()?;
+        let end = start + length;
+        let endpoint = std::str::from_utf8(&data[start..end]).ok()?;
         let mut pin = Fixed([0u8; 32]);
         let mut right = Fixed([0u8; 32]);
-        pin.0.copy_from_slice(&data[3 + length..35 + length]);
-        right.0.copy_from_slice(&data[35 + length..]);
+        pin.0.copy_from_slice(&data[end..end + 32]);
+        right.0.copy_from_slice(&data[end + 32..]);
         Some(Self { endpoint: endpoint.to_owned(), pin, right })
     }
 }
@@ -163,8 +239,54 @@ mod tests {
     #[test]
     fn a_code_reads_back() {
         let text = code().encode();
-        assert!(text.starts_with("imv1:"));
+        assert!(text.starts_with("im:"));
         assert_eq!(VoucherCode::decode(&text), Some(code()));
+    }
+
+    #[test]
+    fn a_voucher_is_an_im_code() {
+        let text = code().encode();
+        let body = text.strip_prefix("im:").unwrap();
+        let bytes = URL_SAFE_NO_PAD.decode(body).unwrap();
+        assert_eq!(&bytes[..8], b"IMVCH001");
+        assert_eq!(&bytes[8..10], &[0, 12]);
+        assert_eq!(&bytes[10..22], b"gw.test:7443");
+        assert_eq!(bytes.len(), 8 + 2 + 12 + 64 + 4);
+        assert!(has_voucher_magic(&text));
+    }
+
+    /// The old form, built by hand as stage B wrote it.
+    fn old_text() -> String {
+        let mut bytes = vec![1u8, 0, 12];
+        bytes.extend_from_slice(b"gw.test:7443");
+        bytes.extend_from_slice(&[1; 32]);
+        bytes.extend_from_slice(&[2; 32]);
+        let sum = checksum(&bytes);
+        bytes.extend_from_slice(&sum);
+        format!("imv1:{}", URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    #[test]
+    fn an_old_voucher_still_decodes() {
+        assert_eq!(VoucherCode::decode(&old_text()), Some(code()));
+    }
+
+    #[test]
+    fn a_newer_voucher_magic_is_told_apart() {
+        let text = code().encode();
+        let body = text.strip_prefix("im:").unwrap();
+        let mut bytes = URL_SAFE_NO_PAD.decode(body).unwrap();
+        bytes[7] = b'2';
+        let newer = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
+        assert_eq!(
+            VoucherCode::decode_checked(&newer),
+            Err(VoucherError::Newer)
+        );
+        assert_eq!(VoucherCode::decode(&newer), None);
+        assert_eq!(
+            VoucherCode::decode_checked("im:abc"),
+            Err(VoucherError::Invalid)
+        );
     }
 
     #[test]
@@ -172,6 +294,7 @@ mod tests {
         let text = code().encode();
         assert_eq!(VoucherCode::decode("ims1:abc"), None);
         assert_eq!(VoucherCode::decode("imv1:"), None);
+        assert_eq!(VoucherCode::decode("im:"), None);
         let mut broken = text.clone().into_bytes();
         broken[10] = if broken[10] == b'A' { b'B' } else { b'A' };
         let broken = String::from_utf8(broken).unwrap();

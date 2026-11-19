@@ -476,11 +476,11 @@ change. the state is of 2026-11-09.
 
 ## redeem a voucher (client)
 
-- `Client::redeem(code)` (`client.rs`) uses an `imv1:` code
-  (`im_wire::voucher::VoucherCode`) on the gateway with the pin of the
-  code, or adds the gateway. it refuses a gateway with a registration
-  (`RedeemProblem::Registered`) before any request. the work is
-  `Client::redeem_voucher` in `client/tokens.rs`: it reads the key list
+- `Client::redeem(code)` (`client.rs`) uses an `im:` code (`IMVCH001`; the
+  old `imv1:` is read) (`im_wire::voucher::VoucherCode`) on the gateway
+  with the pin of the code, or adds the gateway. it refuses a gateway with
+  a registration (`RedeemProblem::Registered`) before any request. the work
+  is `Client::redeem_voucher` in `client/tokens.rs`: it reads the key list
   with the same checks as `refresh_keys` (`read_keys`, `check_list`), makes
   a random 32-byte secret, blinds `batch` elements (one more for the self
   group when the gateway is the first one and `own` is none), sends
@@ -509,7 +509,7 @@ change. the state is of 2026-11-09.
   tried again).
 - `im-app`: `Start::Voucher(VoucherInput)`, `Command::Redeem { code }`;
   `onboard::{is_voucher_code, check_voucher_code}`. the first-start form of
-  `im` (`im-tui/src/setup.rs`) takes `imv1:` as it takes `ims1:`. the
+  `im` (`im-tui/src/setup.rs`) takes a voucher as it takes `ims1:`. the
   screens of access are stage E.
 - tests: `im-evidence/tests/access.rs`
   (`a_voucher_makes_a_profile_that_can_chat`,
@@ -626,9 +626,14 @@ change. the state is of 2026-11-09.
   has its own identity, and its pin is SHA-256 of its certificate
   (`Shared::sign_key_list`).
 - the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
-- vouchers, `imd --voucher N`, code `imv1:`: `im-wire/src/voucher.rs`,
-  `QueueService::add_vouchers`, `main.rs` (`vouchers`). test:
-  `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`).
+- vouchers, `imd --voucher N`, code `im:` + `IMVCH001`:
+  `im-wire/src/voucher.rs`, `QueueService::add_vouchers`, `main.rs`
+  (`vouchers`, `code_text`; `--qr` draws a QR code for each code). tests:
+  `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`,
+  `voucher_qr_prints_a_qr_for_each_code_and_needs_voucher`), `main.rs`
+  (`voucher_qr_prints_a_qr_for_each_code`), `voucher.rs`
+  (`a_voucher_is_an_im_code`, `an_old_voucher_still_decodes`), `onboard.rs`
+  (`an_im_voucher_is_no_chat_code_and_no_link_code`).
 - statistics, `stats.json` each minute, `imd --stats`, warnings of the
   ceiling and the storage: `im-server/src/stats.rs`,
   `QueueService::{stats, publish_stats}`. tests: `tests/access.rs`

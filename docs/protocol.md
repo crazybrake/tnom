@@ -345,12 +345,24 @@ below; a right ended by its `expires_at` gets `expired` (`unauthorized`
 after the gateway deleted it), and the client says that the code has ended.
 
 voucher code: `imd --voucher N` (for example `imd --voucher 5`) prints N
-codes, one on each line. a code is `imv1:` and the base64url form, with no
-padding, of: the version (1 byte, value 1), the endpoint length (2 bytes)
-and the UTF-8 endpoint (1 to 1024 bytes), the server pin (32 bytes), the
-right (32 bytes), and the first 4 bytes of the SHA-256 of all before. the
-client sends the right in `redeem`. this form is for stage A; a later stage
-can replace it with a new version.
+codes, one on each line. a code is `im:` and the base64url form, with no
+padding, of: the magic `IMVCH001` (8 bytes), the endpoint length (2 bytes,
+big endian) and the UTF-8 endpoint (1 to 1024 bytes), the server pin (32
+bytes), the right (32 bytes), and the first 4 bytes of the SHA-256 of all
+before. the client sends the right in `redeem`. an `im:` code with the stem
+`IMVCH` and a number above 1 gives "This code is from a newer version;
+update the app". the old form `imv1:` (the version byte 1 in place of the
+magic, then the same fields) is still read until stage E; it is not
+written. a voucher is no chat code and no link code: the readers of those
+codes check their own magics.
+
+`imd --voucher N --qr` (default off; an error without `--voucher`) prints
+each code with a QR code below it, drawn as the QR code of the server code.
+an empty line follows each QR code.
+
+```sh
+$ imd --voucher 2 --qr --public-endpoint gw.example.org:7443
+```
 
 the client redeems a code as follows. it reads and checks `token_keys`. if
 the gateway holds a pending secret (`Gateway.pending`, see

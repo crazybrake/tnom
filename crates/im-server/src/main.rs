@@ -106,6 +106,10 @@ struct Cli {
         ]
     )]
     voucher: Option<u32>,
+    /// With --voucher: print each code with a QR code below it. Default
+    /// off
+    #[arg(long, requires = "voucher")]
+    qr: bool,
     /// End the current token keys now and make each old token invalid
     /// at once. Stop the server first
     #[arg(
@@ -296,18 +300,22 @@ const QR_QUIET: usize = 4;
 /// the `qrcode` crate does). A growing `String` would leave freed copies
 /// of the server code in memory that `Zeroizing` cannot wipe.
 fn server_code_text(code: &ServerCode) -> Zeroizing<String> {
-    const LABEL: &str = "Server code: ";
-    let encoded = code.encode();
+    code_text("Server code: ", &code.encode())
+}
+
+/// The same drawing for any code: the label and the code on one line,
+/// an empty line, and the QR code.
+fn code_text(label: &str, encoded: &str) -> Zeroizing<String> {
     let qr = qrcode::QrCode::new(encoded.as_bytes()).ok();
     let side = qr.as_ref().map_or(0, |qr| qr.width() + 2 * QR_QUIET);
     // each half block is at most 3 bytes in UTF-8
-    let capacity = LABEL.len()
+    let capacity = label.len()
         + encoded.len()
         + 2
         + side.div_ceil(2) * (side * 3 + 1);
     let mut text = Zeroizing::new(String::with_capacity(capacity));
-    text.push_str(LABEL);
-    text.push_str(&encoded);
+    text.push_str(label);
+    text.push_str(encoded);
     text.push_str("\n\n");
     let Some(qr) = qr else { return text };
     let dark = |x: usize, y: usize| {
@@ -602,7 +610,13 @@ fn vouchers(cli: &Cli, vault: Vault, tls: &TlsRecord, count: u32) -> Exit {
             pin: pin.clone(),
             right,
         };
-        println!("{}", code.encode());
+        if cli.qr {
+            // A voucher is a secret: the buffer is wiped after use.
+            let text = code_text("", &code.encode());
+            println!("{}", &*text);
+        } else {
+            println!("{}", code.encode());
+        }
     }
     Exit::Ok
 }
@@ -810,6 +824,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(decoded.connection.endpoint, "127.0.0.1:7443");
+    }
+
+    #[test]
+    fn voucher_qr_prints_a_qr_for_each_code() {
+        let code = VoucherCode {
+            endpoint: "127.0.0.1:7443".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+        };
+        let text = code_text("", &code.encode());
+        let line = text.lines().next().unwrap();
+        assert_eq!(VoucherCode::decode(line), Some(code));
+        assert!(text.lines().count() > 10);
+        assert!(text.contains('\u{2588}'));
     }
 
     #[test]

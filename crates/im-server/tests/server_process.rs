@@ -371,6 +371,30 @@ mod operator {
     }
 
     #[test]
+    fn voucher_qr_prints_a_qr_for_each_code_and_needs_voucher() {
+        use im_server::voucher::VoucherCode;
+        let (root, profile, _pin) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile);
+        command.args(["--voucher", "2", "--qr"]);
+        command.args(["--public-endpoint", "gw.test:1"]);
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stdout).unwrap();
+        let codes = text
+            .lines()
+            .filter(|line| line.starts_with("im:"))
+            .map(|line| VoucherCode::decode(line).unwrap())
+            .count();
+        assert_eq!(codes, 2);
+        assert!(text.contains('\u{2588}') || text.contains('\u{2580}'));
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--qr");
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(64));
+    }
+
+    #[test]
     fn voucher_prints_codes_that_redeem_once() {
         use im_server::voucher::VoucherCode;
         use im_wire::{Code, Operation, Outcome, Request};
@@ -384,7 +408,7 @@ mod operator {
         let codes: Vec<VoucherCode> = text
             .lines()
             .map(|line| {
-                assert!(line.starts_with("imv1:"), "{line}");
+                assert!(line.starts_with("im:"), "{line}");
                 VoucherCode::decode(line).unwrap()
             })
             .collect();

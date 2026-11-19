@@ -3,7 +3,9 @@
 
 use im_core::client::{Client, DeviceProblem, DeviceView, RedeemProblem};
 use im_core::group::extension::valid_own_name;
-use im_wire::voucher::{VoucherCode, VOUCHER_PREFIX};
+use im_wire::voucher::{
+    has_voucher_magic, VoucherCode, VoucherError, VOUCHER_PREFIX,
+};
 
 /// The devices view of a profile with no self group.
 pub const NO_SELF_DEVICES: &str =
@@ -29,9 +31,11 @@ pub fn check_link_code(text: &str) -> Result<(), &'static str> {
     }
 }
 
-/// The text is a voucher code, by its prefix.
+/// The text is a voucher code: the old `imv1:` prefix, or an `im:`
+/// code with the magic stem `IMVCH` (any number; a newer one gets its
+/// own text from `check_voucher_code`).
 pub fn is_voucher_code(text: &str) -> bool {
-    text.trim().starts_with(VOUCHER_PREFIX)
+    text.trim().starts_with(VOUCHER_PREFIX) || has_voucher_magic(text)
 }
 
 /// The text is a contact code or a group code, by its magic. A link
@@ -43,9 +47,13 @@ pub fn is_chat_code(text: &str) -> bool {
 /// Checks a voucher code without a network call. The text is a
 /// secret, so the error is a fixed text.
 pub fn check_voucher_code(text: &str) -> Result<(), &'static str> {
-    VoucherCode::decode(text)
-        .map(|_| ())
-        .ok_or(RedeemProblem::Invalid.description())
+    VoucherCode::decode_checked(text).map(|_| ()).map_err(|error| {
+        match error {
+            VoucherError::Invalid => RedeemProblem::Invalid,
+            VoucherError::Newer => RedeemProblem::Newer,
+        }
+        .description()
+    })
 }
 
 pub fn check_device_name(name: &str) -> Result<(), &'static str> {
@@ -111,11 +119,57 @@ mod tests {
         // gives the text of their age.
         assert!(is_chat_code("im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         assert!(is_chat_code("im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
-        assert!(!is_chat_code("im:SU1MTkswMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+        assert!(!is_chat_code(
+            "im:SU1MTkswMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ));
         assert!(!is_chat_code("hello"));
         assert!(!is_chat_code("imv1:AAAA"));
         // The magic of a link code: no chat code.
         assert!(!is_chat_code("im:SU1MTkswMDQAAAAA"));
+    }
+
+    fn voucher() -> String {
+        use im_wire::{voucher::VoucherCode, Fixed};
+        VoucherCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+        }
+        .encode()
+    }
+
+    #[test]
+    fn an_im_voucher_is_no_chat_code_and_no_link_code() {
+        let text = voucher();
+        assert!(is_voucher_code(&text));
+        assert!(is_voucher_code(&format!(" {text}\n")));
+        assert!(!is_chat_code(&text));
+        assert!(!im_core::group::link_code::is_link_code(&text));
+        assert!(check_voucher_code(&text).is_ok());
+    }
+
+    #[test]
+    fn a_chat_code_and_a_link_code_are_no_voucher() {
+        // IMINV005 and IMLNK004, then padding.
+        assert!(!is_voucher_code("im:SU1JTlYwMDUAAAAAAAAAAAAAAAAAAAAA"));
+        assert!(!is_voucher_code("im:SU1MTkswMDQAAAAAAAAAAAAAAAAAAAAA"));
+        assert!(!is_voucher_code("hello"));
+        assert!(is_voucher_code("imv1:damaged"));
+    }
+
+    #[test]
+    fn a_newer_voucher_gets_the_newer_text() {
+        // IMVCH002 and padding: a voucher form, from a newer version.
+        let newer = "im:SU1WQ0gwMDIAAAAAAAAAAAAAAAAAAAAA";
+        assert!(is_voucher_code(newer));
+        assert_eq!(
+            check_voucher_code(newer),
+            Err("This code is from a newer version; update the app")
+        );
+        assert_eq!(
+            check_voucher_code("imv1:damaged"),
+            Err("This code is damaged; ask for a new code")
+        );
     }
 
     #[test]

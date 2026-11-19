@@ -843,6 +843,25 @@ wishes of the owner, 2026-11-19, for `im-gui`:
 
 the reply with a quote is in the section "reply to a message" (stage E).
 
+## the look of the GUI as a theme
+
+wish of the owner, 2026-11-19: the look of `im-gui` (the forms of the
+elements, the colors, the shadows, the fonts, and the like) lives apart
+from the code, as a theme, and is not written into each view.
+
+today: `crates/im-gui/src/views/theme.rs` holds some sizes (`Tokens`:
+spacing, two radii, heights, text sizes) and a few colors, and the views
+also use the colors of `gpui_component` (`ActiveTheme`). but the views
+still write about 100 colors and sizes by hand (`rgb(..)`, `hsla(..)`,
+`px(..)`), against 16 uses of the tokens (a count on 2026-11-19).
+
+to do: one theme with all values of the look (colors for light and dark,
+radii, shadows, fonts and their sizes, spacing, the shape of each kind of
+element); each view takes its values from the theme only; a check (a test
+or a lint) that finds a literal color or size in `crates/im-gui/src/views`.
+later: a theme from a file, so a person can change the look with no new
+build.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

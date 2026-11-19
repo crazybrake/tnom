@@ -127,8 +127,14 @@ change. the state is of 2026-11-09.
   `Client::join` redeem the right first when the profile has no
   registration on the gateway (the self group follows), then join; with a
   registration they join and do not redeem. a `Used` right still joins the
-  chat with no access. `is_chat_code` and `read` share one table of magics.
-  tests: `im-evidence/tests/access.rs`
+  chat with no access. when the redeem worked and the join then failed,
+  `Client::start_from_code` gives the opened client (registered, with a
+  self group, no chat) and the join error; the worker shows "The chat could
+  not open; ask for a new code"; `initialize_from_code` gives the error
+  only. tests: `a_refused_redeem_stops_the_join_and_a_retry_works`,
+  `a_registered_profile_stays_open_when_the_join_is_refused`.
+  `is_chat_code` and `read` share one table of magics. tests:
+  `im-evidence/tests/access.rs`
   `a_new_person_starts_from_a_personal_invitation`,
   `a_registered_person_joins_and_does_not_redeem`,
   `a_used_right_still_gives_the_chat_with_a_text`,

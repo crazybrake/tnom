@@ -719,7 +719,8 @@ impl Client {
     /// gateway is the one of a contact code or a group code. A joiner
     /// makes nothing on the server, so a person with no registration
     /// can start here. The profile has no self group and no access
-    /// until a voucher or an enrollment gives it a gateway.
+    /// until a voucher, an enrollment, or the right of a personal
+    /// code (`IMINV007`) gives it a gateway.
     ///
     /// The state with the gateway is saved before the join. A refusal
     /// of the code or of the server, also a refusal that came as an
@@ -727,11 +728,30 @@ impl Client {
     /// profile and setup resumes. A try with no answer (the
     /// connection broke) keeps the chat of the attempt: the next sync
     /// goes on with it. A finished profile is never overwritten.
+    /// This call gives the first error as an `Err` and drops the
+    /// client; use `start_from_code` when a registered profile must
+    /// stay open.
     pub fn initialize_from_code(
-        mut vault: Vault,
+        vault: Vault,
         connector: Box<dyn Connector>,
         code: &str,
     ) -> Result<(Self, ChatId)> {
+        let (client, joined) =
+            Self::start_from_code(vault, connector, code)?;
+        Ok((client, joined?))
+    }
+
+    /// Like `initialize_from_code`, but when the right of a personal
+    /// code registered the profile and the join then failed, the
+    /// profile is finished (it has access, a self group, and no
+    /// chat). The call then gives the opened client and the error of
+    /// the join in the inner result. Any other failure is the outer
+    /// `Err`, as before: no profile, setup resumes.
+    pub fn start_from_code(
+        mut vault: Vault,
+        connector: Box<dyn Connector>,
+        code: &str,
+    ) -> Result<(Self, Result<ChatId>)> {
         // A link code starts a device, not a chat: it is no code here.
         if Self::link_connection(code.trim()).is_ok() {
             return Err(JoinProblem::Invalid.into());
@@ -768,7 +788,7 @@ impl Client {
         let mut client =
             Self::from_parts(vault, Mailboxes::new(connector));
         match client.join(code) {
-            Ok(id) => Ok((client, id)),
+            Ok(id) => Ok((client, Ok(id))),
             Err(error) => {
                 // An answer of the server or of the client ends the
                 // try. No answer leaves the attempt.
@@ -782,6 +802,12 @@ impl Client {
                         state.chats.clear();
                         state.save(conn)
                     })?;
+                }
+                // The right of the code may have registered the
+                // profile: it is a profile now, with no chat.
+                let state = client.state()?;
+                if state.chats.is_empty() && !state.unfinished()? {
+                    return Ok((client, Err(error)));
                 }
                 Err(error)
             }

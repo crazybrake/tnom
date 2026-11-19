@@ -313,3 +313,14 @@ fn a_personal_code_with_a_cut_or_an_extra_byte_fails() {
     group[8] = 1;
     assert!(ContactCode::read(&text(&group)).is_err());
 }
+
+#[test]
+fn a_group_magic_with_the_direct_kind_fails() {
+    let mut bytes = raw(&code().encode().unwrap());
+    bytes[..8].copy_from_slice(b"IMINV006");
+    assert!(ContactCode::read(&text(&bytes)).is_err());
+    // the same for a code with a right
+    let mut bytes = raw(&personal_code().encode().unwrap());
+    bytes[..8].copy_from_slice(b"IMINV006");
+    assert!(ContactCode::read(&text(&bytes)).is_err());
+}

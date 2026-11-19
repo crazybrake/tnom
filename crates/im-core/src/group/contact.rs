@@ -245,7 +245,7 @@ impl ContactCode {
             });
         }
         let kind = match (take(1)?[0], current) {
-            (0, _) => GroupKind::Direct,
+            (0, false) => GroupKind::Direct,
             (1, true) => GroupKind::Group,
             (1, false) if with_right => return Err(invalid()),
             (1, false) => return Err(UnsupportedCode.into()),

@@ -46,6 +46,10 @@ pub struct CodeInput {
     pub code: Zeroizing<String>,
 }
 
+/// The notice of a profile that opened with no chat.
+pub const CHAT_NOT_OPEN: &str =
+    "The chat could not open; ask for a new code";
+
 /// How a new profile gets its service: a server code with the
 /// enrollment secret, a link code of the first device, a voucher
 /// code of a gateway, or a contact or group code (one chat, no
@@ -65,33 +69,43 @@ impl From<SetupInput> for Start {
 }
 
 impl Start {
-    /// Makes the client of a new profile.
-    fn begin(self, vault: Vault) -> Result<Client> {
+    /// Makes the client of a new profile. The notice is set when the
+    /// profile opened but its first chat did not (a personal code
+    /// registered it, then the join failed).
+    fn begin(
+        self,
+        vault: Vault,
+    ) -> Result<(Client, Option<&'static str>)> {
+        let opened = |client| Ok((client, None));
         match self {
             Self::Server(setup) => Client::initialize(
                 vault,
                 connector(),
                 setup.connection,
                 setup.enrollment,
-            ),
+            )
+            .and_then(opened),
             Self::Link(link) => Client::initialize_from_link(
                 vault,
                 connector(),
                 &link.code,
                 &link.name,
             )
-            .map(|(client, _)| client),
+            .map(|(client, _)| (client, None)),
             Self::Voucher(voucher) => Client::initialize_with_voucher(
                 vault,
                 connector(),
                 &voucher.code,
-            ),
-            Self::Code(chat) => Client::initialize_from_code(
-                vault,
-                connector(),
-                &chat.code,
             )
-            .map(|(client, _)| client),
+            .and_then(opened),
+            Self::Code(chat) => {
+                let (client, joined) = Client::start_from_code(
+                    vault,
+                    connector(),
+                    &chat.code,
+                )?;
+                Ok((client, joined.err().map(|_| CHAT_NOT_OPEN)))
+            }
         }
     }
 }
@@ -225,7 +239,7 @@ struct LazyMailbox {
 }
 
 enum Unlocked {
-    Client(Client),
+    Client(Client, Option<&'static str>),
     NeedsSetup(Vault),
 }
 
@@ -317,12 +331,15 @@ fn unlock(
     };
     drop(password);
     match setup {
-        Some(start) => start.begin(vault).map(Unlocked::Client),
+        Some(start) => start
+            .begin(vault)
+            .map(|(client, notice)| Unlocked::Client(client, notice)),
         None => {
             if Client::connection(&vault)?.is_none() {
                 return Ok(Unlocked::NeedsSetup(vault));
             }
-            Client::open(vault, connector()).map(Unlocked::Client)
+            Client::open(vault, connector())
+                .map(|client| Unlocked::Client(client, None))
         }
     }
 }
@@ -580,7 +597,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 let result = unlock(path, password, setup);
                 tracing::info!(opened = result.is_ok(), "unlock");
                 match result {
-                    Ok(Unlocked::Client(opened)) => {
+                    Ok(Unlocked::Client(opened, notice)) => {
                         match opened.snapshot() {
                             Ok(snapshot) => {
                                 client = Some(opened);
@@ -589,6 +606,10 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                                     .is_err()
                                 {
                                     return;
+                                }
+                                if let Some(notice) = notice {
+                                    let _ = events
+                                        .send(Event::Problem(notice));
                                 }
                             }
                             Err(_) => {
@@ -615,11 +636,15 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 if let Some(vault) = pending_vault.take() {
                     let initialized = setup.begin(vault);
                     match initialized {
-                        Ok(opened) => match opened.snapshot() {
+                        Ok((opened, notice)) => match opened.snapshot() {
                             Ok(snapshot) => {
                                 client = Some(opened);
                                 let _ =
                                     events.send(Event::Ready(snapshot));
+                                if let Some(notice) = notice {
+                                    let _ = events
+                                        .send(Event::Problem(notice));
+                                }
                             }
                             Err(_) => {
                                 let _ = events.send(Event::Failed(

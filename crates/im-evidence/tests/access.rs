@@ -2403,3 +2403,69 @@ fn a_kept_right_with_little_life_is_not_given_out_again() -> Result<()> {
     assert!(right.expires_at > sent[0]["expires_at"].as_u64().unwrap());
     Ok(())
 }
+
+#[test]
+fn a_refused_redeem_stops_the_join_and_a_retry_works() -> Result<()> {
+    let fixture = Fixture::new()?;
+    settings(
+        &fixture,
+        AccessSettings { daily_registrations: 1, ..Default::default() },
+    );
+    let mut alice = fixture.voucher_client("a")?;
+    let code = alice.create_invitation_on(0)?;
+    // a first start: no profile, no chat, setup resumes
+    let error = from_code(&fixture, "b", &code).err().unwrap();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Full));
+    let path = fixture.root.path().join("b");
+    let vault = Vault::open(&path, common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_none());
+    drop(vault);
+    let state = fixture.read_state("b")?;
+    assert!(state["gateways"][0]["registration"].is_null());
+    assert!(state["chats"].as_array().unwrap().is_empty());
+    // a profile that has a gateway entry but no registration: the
+    // join stops the same way and makes no chat
+    let mut dave = fixture.client("d")?;
+    let error = dave.join(&code).unwrap_err();
+    assert_eq!(redeem_problem(&error), Some(RedeemProblem::Full));
+    assert!(dave.snapshot()?.chats.is_empty());
+    // the same code works when the gateway takes people again
+    settings(&fixture, AccessSettings::default());
+    let vault = Vault::open(&path, common::PASSWORD)?;
+    let (mut bob, chat) =
+        Client::initialize_from_code(vault, fixture.connector(), &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    assert!(bob.snapshot()?.gateways[0].registered);
+    Ok(())
+}
+
+#[test]
+fn a_registered_profile_stays_open_when_the_join_is_refused() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let code = alice.create_invitation_on(0)?;
+    fixture.fault(Fault::PostUnavailable);
+    let vault =
+        Vault::create(&fixture.root.path().join("b"), common::PASSWORD)?;
+    let (bob, joined) =
+        Client::start_from_code(vault, fixture.connector(), &code)?;
+    fixture.fault(Fault::None);
+    assert!(joined.is_err());
+    let snapshot = bob.snapshot()?;
+    assert!(snapshot.chats.is_empty());
+    assert!(snapshot.gateways[0].registered);
+    assert!(snapshot.has_self);
+    drop(bob);
+    // the profile opens as a profile, and joins with the same code
+    let vault =
+        Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
+    assert!(Client::connection(&vault)?.is_some());
+    drop(vault);
+    let mut bob = fixture.reopen("b")?;
+    let chat = bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    Ok(())
+}

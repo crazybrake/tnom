@@ -90,7 +90,8 @@ pub enum Action {
     },
     /// Accepts (true) or rejects (false) the device link.
     ConfirmLink(bool),
-    /// Asks a member of the active group for access to its server.
+    /// Asks a member of the active group for access to its server. In
+    /// a direct chat the name is empty or names the other person.
     AskAccess(String),
     /// The same as `AskAccess`, for a member by its ID.
     AskAccessOf(MemberId),

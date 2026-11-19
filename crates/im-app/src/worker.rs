@@ -429,7 +429,11 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::AnswerAsk(chat, ask, accept) => {
             client.answer_ask(&chat, &ask, accept)?;
             Event::Changed(
-                if accept { "Answer sent: yes" } else { "Answer sent: no" },
+                if accept {
+                    "Answer sent: yes"
+                } else {
+                    "Answer sent: no"
+                },
                 client.snapshot()?,
             )
         }

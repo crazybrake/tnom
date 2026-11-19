@@ -141,7 +141,8 @@ impl NewChat {
                     Rc::new({
                         let invite = invite.clone();
                         move |_, cx| {
-                            let _ = invite.update(cx, |n, cx| n.invite(cx));
+                            let _ =
+                                invite.update(cx, |n, cx| n.invite(cx));
                         }
                     }),
                 ),

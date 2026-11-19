@@ -396,7 +396,10 @@ fn draw_status(
         plain(format!("Version:  {}", env!("CARGO_PKG_VERSION"))),
     ];
     for (name, balance) in im_app::text::gateway_lines(&state.snapshot) {
-        lines.push(plain(fit(&format!("Gateway:  {name}, {balance}"), room)));
+        lines.push(plain(fit(
+            &format!("Gateway:  {name}, {balance}"),
+            room,
+        )));
     }
     text_panel(frame, area, "Status", lines, "Esc close", style);
 }

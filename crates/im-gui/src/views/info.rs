@@ -4,6 +4,7 @@ use super::group_info::GroupUi;
 use super::{buttons, field_row, layer, perform_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::members::sections;
+use crate::model::members::{chat_balance, direct_access, MemberAction};
 use gpui::{
     div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context,
     Entity, InteractiveElement, IntoElement, ParentElement, Render,
@@ -292,6 +293,14 @@ impl Render for InfoPanel {
             return div().into_any_element();
         };
         let direct = chat.kind == GroupKind::Direct;
+        let direct_item = direct
+            .then(|| {
+                let balance = chat_balance(&state.snapshot.gateways, chat);
+                let (action, block) = direct_access(chat, balance)?;
+                let peer = chat.peer_access.as_ref()?.id.clone();
+                Some((action, block, Some(peer)))
+            })
+            .flatten();
         let ready = chat.setup == Setup::Ready;
         let shown = verification(chat.verification);
         let theme = cx.theme();
@@ -394,6 +403,32 @@ impl Render for InfoPanel {
                         )
                     }),
             );
+            if let Some((action, block, peer)) = direct_item {
+                let bridge = self.bridge.clone();
+                panel = panel.child(label("Access to the server"));
+                panel =
+                    match (block, peer) {
+                        (Some(reason), _) => panel.child(div().child(
+                            format!("{} ({reason})", action.label()),
+                        )),
+                        (None, Some(peer)) => panel.child(
+                            Button::new("direct-access")
+                                .debug_selector(|| "direct-access".into())
+                                .label(action.label())
+                                .on_click(move |_, _, cx| {
+                                    let act = if action
+                                        == MemberAction::OfferAccess
+                                    {
+                                        Action::OfferAccessOf(peer.clone())
+                                    } else {
+                                        Action::AskAccessOf(peer.clone())
+                                    };
+                                    perform_in(&bridge, view, act, cx)
+                                }),
+                        ),
+                        (None, None) => panel,
+                    };
+            }
             panel = panel.child(
                 div().pt(super::theme::tokens().space[2]).child(
                     Button::new("delete-chat")
@@ -504,7 +539,8 @@ mod tests {
         let mut state = state(Vec::new());
         state.online = Some(true);
         let lines = status_lines(&state);
-        let names: Vec<&str> = lines.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> =
+            lines.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
             ["Profile", "Identity", "Server", "State", "Version"]

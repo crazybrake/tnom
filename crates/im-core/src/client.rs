@@ -112,6 +112,8 @@ pub enum Problem {
     OldPeer,
     /// The gateway has no invitation left for this person now.
     NoBudget,
+    /// The gateway refused the right of a grant.
+    Refused,
 }
 
 impl Problem {
@@ -135,6 +137,7 @@ impl Problem {
             Self::Upgrade => "Update the app to use this server",
             Self::OldPeer => AccessProblem::OldPeer.description(),
             Self::NoBudget => AccessProblem::NoBudget.description(),
+            Self::Refused => AccessProblem::Refused.description(),
             Self::EnrollmentRejected => {
                 "Enrollment rejected; run /enroll with the current secret"
             }
@@ -150,6 +153,7 @@ impl Problem {
                 AccessProblem::NoAccess => Self::NoAccess,
                 AccessProblem::OldPeer => Self::OldPeer,
                 AccessProblem::NoBudget => Self::NoBudget,
+                AccessProblem::Refused => Self::Refused,
             });
         }
         error.downcast_ref::<ServiceError>().map(|error| match &error.0 {
@@ -239,6 +243,14 @@ pub struct MemberView {
     pub access: bool,
 }
 
+/// The other person of a direct chat and whether its app takes an ask
+/// or an offer of access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerAccess {
+    pub id: MemberId,
+    pub access: bool,
+}
+
 #[derive(Clone)]
 pub struct InviteView {
     pub kind: InviteKind,
@@ -284,6 +296,8 @@ pub struct ChatView {
     /// The asks for access of this person and to this person, and the
     /// offers to this person.
     pub asks: Vec<AskView>,
+    /// The other person of a direct chat, to ask or offer access.
+    pub peer_access: Option<PeerAccess>,
 }
 
 /// One server of the profile, as the screens show it.
@@ -1493,6 +1507,16 @@ impl Client {
                 gateway: state.gateway(chat.gateway)?.name.clone(),
                 can_create: state.access(chat.gateway).is_ok(),
                 asks: asks::views(chat, now()?),
+                peer_access: chat
+                    .peer
+                    .as_ref()
+                    .filter(|_| chat.kind == GroupKind::Direct)
+                    .map(|peer| PeerAccess {
+                        id: peer.clone(),
+                        access: chat.caps.get(peer).is_some_and(|names| {
+                            names.contains(ACCESS_V1)
+                        }),
+                    }),
                 label: chat.label.clone().or(title).unwrap_or_else(|| {
                     chat.peer.as_ref().map_or_else(
                         || "new chat".to_owned(),

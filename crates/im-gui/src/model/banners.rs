@@ -157,7 +157,10 @@ mod tests {
 
     #[test]
     fn a_reader_sees_read_only() {
-        assert_eq!(banners(&group("g", "Team", 0), true), [Banner::ReadOnly]);
+        assert_eq!(
+            banners(&group("g", "Team", 0), true),
+            [Banner::ReadOnly]
+        );
         let member = group("g", "Team", Rights::SEND);
         assert!(banners(&member, true).is_empty());
     }
@@ -175,8 +178,9 @@ mod tests {
         team.problem = Some(Problem::NoAccess);
         assert_eq!(banners(&team, false).len(), 1);
         assert!(!banners(&team, false).contains(&Banner::NoAccess));
-        assert!(banners(&group("g", "Team", Rights::SEND), false)
-            .is_empty());
+        assert!(
+            banners(&group("g", "Team", Rights::SEND), false).is_empty()
+        );
     }
 
     fn ask(
@@ -229,7 +233,10 @@ mod tests {
                 Banner::Ask(1, AskBar::Waiting)
             ]
         );
-        assert_eq!(ask_line(&team, 0, AskBar::Offered), "Ann offers access");
+        assert_eq!(
+            ask_line(&team, 0, AskBar::Offered),
+            "Ann offers access"
+        );
         assert_eq!(ask_line(&team, 1, AskBar::Waiting), "Waiting for Bob");
     }
 

@@ -376,25 +376,27 @@ impl Feed {
             .map(MenuEntry::Label)
             .collect();
         entries.push(MenuEntry::Separator);
-        entries.extend(actions.into_iter().zip(blocks).map(|(action, block)| {
-            if let Some(reason) = block {
-                return MenuEntry::Label(format!(
-                    "{} ({reason})",
-                    action.label()
-                ));
-            }
-            let (feed, member) = (feed.clone(), member.clone());
-            MenuEntry::Item(
-                action.label(),
-                Rc::new(move |_: &mut Window, cx: &mut App| {
-                    let member = member.clone();
-                    let _ = feed.update(cx, |feed, cx| {
-                        feed.close_menu(cx);
-                        cx.emit(FeedEvent::Member(member, action));
-                    });
-                }) as MenuRun,
-            )
-        }));
+        entries.extend(actions.into_iter().zip(blocks).map(
+            |(action, block)| {
+                if let Some(reason) = block {
+                    return MenuEntry::Label(format!(
+                        "{} ({reason})",
+                        action.label()
+                    ));
+                }
+                let (feed, member) = (feed.clone(), member.clone());
+                MenuEntry::Item(
+                    action.label(),
+                    Rc::new(move |_: &mut Window, cx: &mut App| {
+                        let member = member.clone();
+                        let _ = feed.update(cx, |feed, cx| {
+                            feed.close_menu(cx);
+                            cx.emit(FeedEvent::Member(member, action));
+                        });
+                    }) as MenuRun,
+                )
+            },
+        ));
         let popup = popup(entries, window, cx);
         self._subscriptions.push(
             cx.subscribe(&popup, |this, _, _: &DismissEvent, cx| {
@@ -959,9 +961,9 @@ fn ask_row(
                   label: &'static str,
                   make: Box<dyn Fn() -> Action>| {
         let bridge = bridge.clone();
-        Button::new(name).small().label(label).on_click(
-            move |_, _, cx| perform_in(&bridge, view, make(), cx),
-        )
+        Button::new(name).small().label(label).on_click(move |_, _, cx| {
+            perform_in(&bridge, view, make(), cx)
+        })
     };
     let answer = |id: im_wire::Token, accept: bool| {
         Box::new(move || Action::AnswerAskOf(id.clone(), accept))
@@ -982,7 +984,11 @@ fn ask_row(
         AskBar::Asked | AskBar::Offered => {
             let no = if bar == AskBar::Asked { "Refuse" } else { "No" };
             row = row
-                .child(button("ask-accept", "Accept", answer(id.clone(), true)))
+                .child(button(
+                    "ask-accept",
+                    "Accept",
+                    answer(id.clone(), true),
+                ))
                 .child(button("ask-refuse", no, answer(id, false)));
         }
         AskBar::Waiting => {

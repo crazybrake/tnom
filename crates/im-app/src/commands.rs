@@ -138,7 +138,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     ),
     spec(
         "access",
-        "ask NAME | offer NAME | accept [NAME] | refuse [NAME] | cancel",
+        "ask [NAME] | offer [NAME] | accept [NAME] | refuse [NAME] | cancel",
         "ask for access or give it",
         Availability::InChat,
     ),
@@ -437,8 +437,9 @@ fn access_action(rest: &str) -> Option<Action> {
     let name = tail.trim();
     let named = (!name.is_empty()).then(|| name.to_owned());
     match word {
-        "ask" => named.map(Action::AskAccess),
-        "offer" => named.map(Action::OfferAccess),
+        // No name: the other person of a direct chat.
+        "ask" => Some(Action::AskAccess(name.to_owned())),
+        "offer" => Some(Action::OfferAccess(name.to_owned())),
         "accept" => Some(Action::AnswerAsk(named, true)),
         "refuse" => Some(Action::AnswerAsk(named, false)),
         "cancel" => name.is_empty().then_some(Action::CancelAsk),

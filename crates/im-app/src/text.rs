@@ -37,7 +37,9 @@ pub fn gateway_lines(snapshot: &Snapshot) -> Vec<(String, String)> {
         .filter(|gateway| gateway.registered)
         .map(|gateway| {
             let balance = balance_text(gateway.invite_balance)
-                .unwrap_or_else(|| "invitations: not known yet".to_owned());
+                .unwrap_or_else(|| {
+                    "invitations: not known yet".to_owned()
+                });
             (clean_text(&gateway.name), balance)
         })
         .collect()

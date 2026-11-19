@@ -18,6 +18,8 @@ pub enum AccessProblem {
     OldPeer,
     /// The gateway has no invitation left for this person now.
     NoBudget,
+    /// The gateway refused the right that a grant needs.
+    Refused,
 }
 
 pub const NO_ACCESS_TEXT: &str =
@@ -30,6 +32,9 @@ impl AccessProblem {
             Self::OldPeer => "This member's app cannot give access yet",
             Self::NoBudget => {
                 "You have no invitations left on this server now"
+            }
+            Self::Refused => {
+                "The server refused the invitation; try again later"
             }
         }
     }

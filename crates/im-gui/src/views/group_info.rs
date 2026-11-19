@@ -8,8 +8,7 @@ use super::{
 };
 use crate::model::members::{
     access_block, chat_balance, member_header, member_menu, member_rows,
-    role_label, row, sections,
-    MemberAction, MemberRow,
+    role_label, row, sections, MemberAction, MemberRow,
 };
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
@@ -225,12 +224,9 @@ impl InfoPanel {
                 cx,
             ),
             MemberAction::Remove => self.group.remove = Some(member),
-            MemberAction::AskAccess => perform_in(
-                &bridge,
-                view,
-                Action::AskAccessOf(member),
-                cx,
-            ),
+            MemberAction::AskAccess => {
+                perform_in(&bridge, view, Action::AskAccessOf(member), cx)
+            }
             MemberAction::OfferAccess => perform_in(
                 &bridge,
                 view,

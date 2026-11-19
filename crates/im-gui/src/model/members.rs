@@ -141,9 +141,11 @@ pub fn member_menu(chat: &ChatView, row: &MemberRow) -> Vec<MemberAction> {
     // with access can give it. One ask is open in a chat at most.
     if chat.can_create {
         items.push(MemberAction::OfferAccess);
-    } else if !chat.asks.iter().any(|ask| {
-        !ask.offer && ask.mine && ask.end.is_none()
-    }) {
+    } else if !chat
+        .asks
+        .iter()
+        .any(|ask| !ask.offer && ask.mine && ask.end.is_none())
+    {
         items.push(MemberAction::AskAccess);
     }
     if chat.rights.has(Rights::GRANT) {
@@ -186,16 +188,42 @@ pub fn access_block(
     action: MemberAction,
     balance: Option<(u32, u64)>,
 ) -> Option<&'static str> {
+    block(row.access, action, balance)
+}
+
+/// The access item for the other person of a direct chat, with the
+/// reason when it is off. None when the chat has no such person or an
+/// own ask is open already.
+pub fn direct_access(
+    chat: &ChatView,
+    balance: Option<(u32, u64)>,
+) -> Option<(MemberAction, Option<&'static str>)> {
+    let peer = chat.peer_access.as_ref()?;
+    let action = if chat.can_create {
+        MemberAction::OfferAccess
+    } else if chat
+        .asks
+        .iter()
+        .any(|ask| !ask.offer && ask.mine && ask.end.is_none())
+    {
+        return None;
+    } else {
+        MemberAction::AskAccess
+    };
+    Some((action, block(peer.access, action, balance)))
+}
+
+fn block(
+    access: bool,
+    action: MemberAction,
+    balance: Option<(u32, u64)>,
+) -> Option<&'static str> {
     use im_core::client::AccessProblem;
     match action {
-        MemberAction::AskAccess | MemberAction::OfferAccess
-            if !row.access =>
-        {
+        MemberAction::AskAccess | MemberAction::OfferAccess if !access => {
             Some(AccessProblem::OldPeer.description())
         }
-        MemberAction::OfferAccess
-            if matches!(balance, Some((0, _))) =>
-        {
+        MemberAction::OfferAccess if matches!(balance, Some((0, _))) => {
             Some(AccessProblem::NoBudget.description())
         }
         _ => None,
@@ -440,7 +468,45 @@ mod tests {
             offer: false,
             made_at: 1,
         }];
-        assert!(!member_menu(&chat, zed).contains(&MemberAction::AskAccess));
+        assert!(
+            !member_menu(&chat, zed).contains(&MemberAction::AskAccess)
+        );
+    }
+
+    #[test]
+    fn a_direct_chat_offers_or_asks_for_access_with_its_peer() {
+        use im_core::client::PeerAccess;
+        let mut chat = crate::model::fixtures::chat("d", "Ann");
+        // no peer yet: no item
+        assert_eq!(direct_access(&chat, None), None);
+        chat.peer_access = Some(PeerAccess {
+            id: MemberId(Fixed([9; 32])),
+            access: true,
+        });
+        assert_eq!(
+            direct_access(&chat, Some((2, 0))),
+            Some((MemberAction::OfferAccess, None))
+        );
+        assert_eq!(
+            direct_access(&chat, Some((0, 5))),
+            Some((
+                MemberAction::OfferAccess,
+                Some("You have no invitations left on this server now")
+            ))
+        );
+        chat.can_create = false;
+        assert_eq!(
+            direct_access(&chat, None),
+            Some((MemberAction::AskAccess, None))
+        );
+        chat.peer_access.as_mut().unwrap().access = false;
+        assert_eq!(
+            direct_access(&chat, None),
+            Some((
+                MemberAction::AskAccess,
+                Some("This member's app cannot give access yet")
+            ))
+        );
     }
 
     #[test]

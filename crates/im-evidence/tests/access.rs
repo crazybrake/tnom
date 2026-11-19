@@ -2255,12 +2255,17 @@ fn a_refused_make_right_opens_the_ask_again() -> Result<()> {
     settle(&mut [&mut alice, &mut bob])?;
     let id = asks(&alice, &group)[0].id.clone();
     fixture.fault(Fault::RefuseMakeRight);
-    assert!(alice.answer_ask(&group, &id, true).is_err());
+    let error = alice.answer_ask(&group, &id, true).unwrap_err();
+    assert_eq!(Problem::from_error(&error), Some(Problem::Refused));
     fixture.fault(Fault::None);
     assert!(asks(&alice, &group)[0].end.is_none());
     let view = alice.snapshot()?;
     let chat_view = view.chats.iter().find(|c| c.id == group).unwrap();
-    assert_eq!(chat_view.problem, Some(Problem::Invalid));
+    assert_eq!(chat_view.problem, Some(Problem::Refused));
+    assert_eq!(
+        Problem::Refused.description(),
+        "The server refused the invitation; try again later"
+    );
     drop(alice);
     let state = fixture.read_state("a")?;
     assert!(state["outbox"].as_array().unwrap().is_empty());

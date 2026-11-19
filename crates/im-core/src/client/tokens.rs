@@ -9,8 +9,7 @@ use super::{
     keycheck::{check_list, named_split},
     state::{now, token, Chat, Stage, State},
     transfer, AccessProblem, Client, ClientProblem, ConnectionInfo,
-    Problem,
-    RedeemProblem,
+    Problem, RedeemProblem,
 };
 use crate::{
     group::{GroupKind, LogRef},
@@ -1122,6 +1121,10 @@ impl Client {
                         | Code::Expired,
                     ),
                 ) => false,
+                // The gateway refused the right: say so, not "rejected".
+                (Err(_), Some(Code::Invalid)) => {
+                    return Err(AccessProblem::Refused.into())
+                }
                 (Err(_), _) => {
                     return Err(result.err().unwrap_or_else(unexpected))
                 }
@@ -1138,7 +1141,7 @@ impl Client {
                 self.refresh_keys(gateway)?;
             }
             round += 1;
-            ensure!(round <= MORE_ROUNDS, invalid());
+            ensure!(round <= MORE_ROUNDS, AccessProblem::Refused);
         }
     }
 

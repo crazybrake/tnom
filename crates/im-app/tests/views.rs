@@ -30,6 +30,7 @@ fn chat(id: &str, label: &str) -> ChatView {
         invites: Vec::new(),
         can_create: true,
         asks: Vec::new(),
+        peer_access: None,
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,
@@ -276,6 +277,10 @@ fn status_shows_the_invitation_balance() {
     assert_eq!(lines[0], ("home".to_owned(), "invitations: 3".to_owned()));
     // in the delay the balance is 0 and the time is its end
     assert_eq!(lines[1].0, "work");
-    assert!(lines[1].1.starts_with("invite from 2023-11-1"), "{}", lines[1].1);
+    assert!(
+        lines[1].1.starts_with("invite from 2023-11-1"),
+        "{}",
+        lines[1].1
+    );
     assert!(lines[2].1.starts_with("invitations:"));
 }

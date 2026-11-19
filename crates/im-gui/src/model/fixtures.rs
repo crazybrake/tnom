@@ -28,6 +28,7 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         invites: Vec::new(),
         can_create: true,
         asks: Vec::new(),
+        peer_access: None,
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,

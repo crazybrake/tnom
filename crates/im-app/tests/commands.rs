@@ -527,7 +527,10 @@ fn access_ask_parses_a_member_name() {
         run("/access offer fox"),
         Action::OfferAccess(name) if name == "fox"
     ));
-    assert!(matches!(run("/access accept"), Action::AnswerAsk(None, true)));
+    assert!(matches!(
+        run("/access accept"),
+        Action::AnswerAsk(None, true)
+    ));
     assert!(matches!(
         run("/access refuse fox"),
         Action::AnswerAsk(Some(name), false) if name == "fox"
@@ -535,8 +538,15 @@ fn access_ask_parses_a_member_name() {
     assert!(matches!(run("/access cancel"), Action::CancelAsk));
     // an ask and an offer need a name; a cancel takes none
     assert!(usage("/access"));
-    assert!(usage("/access ask"));
-    assert!(usage("/access offer"));
+    // no name: the other person of a direct chat
+    assert!(matches!(
+        run("/access ask"),
+        Action::AskAccess(name) if name.is_empty()
+    ));
+    assert!(matches!(
+        run("/access offer"),
+        Action::OfferAccess(name) if name.is_empty()
+    ));
     assert!(usage("/access cancel fox"));
     assert!(usage("/access give fox"));
 }

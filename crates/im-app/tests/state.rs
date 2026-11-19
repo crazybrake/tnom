@@ -1,7 +1,7 @@
 use im_app::action::Action;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
 use im_app::worker::{Command, Event, UnlockFailure};
-use im_core::client::{AskView, ConnectionInfo};
+use im_core::client::{AskView, ConnectionInfo, PeerAccess};
 use im_core::client::{
     ChatView, Delivery, LinkView, MemberView, MessageView, Setup,
     Snapshot, Verification,
@@ -49,6 +49,7 @@ fn chat(id: &str, label: &str) -> ChatView {
         invites: Vec::new(),
         can_create: true,
         asks: Vec::new(),
+        peer_access: None,
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,
@@ -1141,7 +1142,8 @@ fn a_confirmed_link_names_the_device() {
 
 #[test]
 fn a_profile_with_no_self_group_answers_the_no_access_text() {
-    let text = "You have no access to this server. Ask a member for access.";
+    let text =
+        "You have no access to this server. Ask a member for access.";
     let mut state = open(vec![chat("a", "ann")]);
     state.apply(Event::Update(
         Snapshot {
@@ -1165,7 +1167,8 @@ fn a_profile_with_no_self_group_answers_the_no_access_text() {
 
 #[test]
 fn a_chat_with_no_access_answers_the_no_access_text_on_invite() {
-    let text = "You have no access to this server. Ask a member for access.";
+    let text =
+        "You have no access to this server. Ask a member for access.";
     let mut team = chat("g", "Team");
     team.kind = GroupKind::Group;
     team.role = Some(Role::Owner);
@@ -1292,5 +1295,41 @@ fn an_enrolled_profile_needs_a_self_group_to_link_a_device() {
         false,
     ));
     assert!(state.dispatch(Action::StartLink).is_empty());
+    assert!(errored(&state));
+}
+
+fn direct_with_peer(access: bool) -> ChatView {
+    let mut view = chat("d", "Ann");
+    view.peer_access =
+        Some(PeerAccess { id: MemberId(Fixed([7; 32])), access });
+    view
+}
+
+#[test]
+fn an_ask_in_a_direct_chat_goes_to_the_other_person() {
+    let mut state = open(vec![direct_with_peer(true)]);
+    for name in ["", "an"] {
+        let commands = state.dispatch(Action::AskAccess(name.into()));
+        assert!(matches!(&commands[..],
+            [Command::AskAccess(chat, to)] if chat == "d" && to.0 .0[0] == 7));
+    }
+    let commands = state.dispatch(Action::OfferAccess(String::new()));
+    assert!(matches!(&commands[..], [Command::OfferAccess(..)]));
+    // another name is not the peer
+    assert!(state.dispatch(Action::AskAccess("bob".into())).is_empty());
+    assert!(errored(&state));
+}
+
+#[test]
+fn an_ask_in_a_direct_chat_to_an_old_peer_shows_the_reason() {
+    let mut state = open(vec![direct_with_peer(false)]);
+    assert!(state.dispatch(Action::AskAccess(String::new())).is_empty());
+    assert_eq!(notice(&state), "This member's app cannot give access yet");
+}
+
+#[test]
+fn an_ask_in_a_group_needs_a_name() {
+    let mut state = open(vec![group(Role::Member, 0)]);
+    assert!(state.dispatch(Action::AskAccess(String::new())).is_empty());
     assert!(errored(&state));
 }

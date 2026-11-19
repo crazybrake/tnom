@@ -5,8 +5,8 @@ use crate::text::clean_text;
 use crate::view::{ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
-    AccessProblem, AskView,
-    ChatId, ChatView, InviteOptions, Setup, Snapshot, Verification,
+    AccessProblem, AskView, ChatId, ChatView, InviteOptions, Setup,
+    Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
@@ -379,28 +379,56 @@ impl AppState {
         })
     }
 
-    /// An ask (`offer` false) or an offer of access to a member.
+    /// An ask (`offer` false) or an offer of access to a member. In a
+    /// direct chat the target is the other person.
     fn ask_access(&mut self, who: Who, offer: bool) -> Vec<Command> {
-        // Only a group names its members here.
-        let Some(chat) = self.active_group() else {
+        let Some(chat) = self.active_chat().cloned() else {
+            self.fail(SELECT_FIRST);
             return Vec::new();
         };
         // An offer pays from an own server; an ask needs none.
         if offer && self.no_chat_access() {
             return Vec::new();
         }
-        let Some(member) = self.resolve(&chat, who) else {
-            return Vec::new();
+        let (member, access) = if chat.kind == GroupKind::Direct {
+            let Some(peer) = chat.peer_access.clone() else {
+                self.fail("The other person is not in this chat yet");
+                return Vec::new();
+            };
+            let fits = match &who {
+                Who::Name(name) => {
+                    name.is_empty()
+                        || chat
+                            .label
+                            .to_lowercase()
+                            .starts_with(&name.to_lowercase())
+                }
+                Who::Id(id) => *id == peer.id,
+            };
+            if !fits {
+                self.fail("No member has this name");
+                return Vec::new();
+            }
+            (peer.id, peer.access)
+        } else {
+            if matches!(&who, Who::Name(name) if name.is_empty()) {
+                self.fail("Name a member of this group");
+                return Vec::new();
+            }
+            let Some(member) = self.resolve(&chat, who) else {
+                return Vec::new();
+            };
+            let Some(found) = chat.members.iter().find(|m| m.id == member)
+            else {
+                return Vec::new();
+            };
+            if found.own {
+                self.fail("Choose another member");
+                return Vec::new();
+            }
+            (member, found.access)
         };
-        let Some(found) = chat.members.iter().find(|m| m.id == member)
-        else {
-            return Vec::new();
-        };
-        if found.own {
-            self.fail("Choose another member");
-            return Vec::new();
-        }
-        if !found.access {
+        if !access {
             self.fail(AccessProblem::OldPeer.description());
             return Vec::new();
         }
@@ -632,7 +660,8 @@ impl AppState {
     /// A new ask or offer to this person shows a notice with the
     /// commands that answer it.
     fn note_asks(&mut self, snapshot: &Snapshot) {
-        let waits = |ask: &AskView| ask.end.is_none() && ask.offer == ask.mine;
+        let waits =
+            |ask: &AskView| ask.end.is_none() && ask.offer == ask.mine;
         let known = |id: &Token| {
             self.snapshot
                 .chats

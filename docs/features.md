@@ -167,7 +167,7 @@ change. the state is of 2026-11-09.
   `views.rs` `status_shows_the_invitation_balance`, `state.rs` `an_ask_*`;
   `im-gui` `an_open_ask_shows_a_bar_for_the_asked`,
   `the_member_menu_offers_access_with_a_budget`;
-  `im-evidence/tests/ access.rs`
+  `im-evidence/tests/access.rs`
   `a_grant_that_cannot_be_used_shows_its_end_to_the_asker`.
 
 ## invitations and admission

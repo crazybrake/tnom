@@ -463,20 +463,12 @@ owner role to another member before it leaves.
 | `/device link` | ask for the password, show a link code |
 | `/device join CODE NAME` | link this new profile to another device |
 | `/device confirm`, `/device reject` | decide a link after the compare |
-| `/access ask NAME` | ask a group member for access to this server |
-| `/access offer NAME` | offer a member access on a server of yours |
+| `/access ask [NAME]` | ask a member (or the other person) for access to this server |
+| `/access offer [NAME]` | offer a member (or the other person) access on a server of yours |
 | `/access accept [NAME]`, `/access refuse [NAME]` | answer an ask or offer |
 | `/access cancel` | end your open ask in this chat |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
-
-Access inside a chat: a member with no access runs `/access ask fox`. The
-asked member sees "fox asks for access to the server" and runs
-`/access accept` (or `/access refuse`). A yes spends one invitation. A
-member with access can also run `/access offer fox`; the other member
-answers with `/access accept`. In the GUI use "Ask for access" and "Invite
-to my server" in the member menu, and the bar above the feed. The commands
-need a member whose app names `access-v1`.
 
 | `/group NAME` | create a group |
 | `/invite` | create a one-time code for this group |
@@ -491,6 +483,16 @@ need a member whose app names `access-v1`.
 | `/name [NAME]` | set or remove your own name in this group |
 | `/alias MEMBER [NAME]` | set or remove a local alias for a member |
 | `/leave` | leave this group, or delete this direct chat |
+
+Access inside a chat: a member with no access runs `/access ask fox` (in a
+direct chat, `/access ask` with no name asks the other person). The asked
+member sees "fox asks for access to the server" and runs `/access accept`
+(or `/access refuse`). A yes spends one invitation. A member with access
+can also run `/access offer fox`; the other member answers with
+`/access accept`. In the GUI use "Ask for access" and "Invite to my server"
+in the member menu (in the Info of a direct chat for the other person), and
+the bar above the feed. The commands need a member whose app names
+`access-v1`.
 
 group commands show only in a group, and only when your role has the right.
 `MEMBER` is an alias or a local name, or a unique prefix of one. an own

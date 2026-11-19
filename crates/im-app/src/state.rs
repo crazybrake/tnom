@@ -61,13 +61,13 @@ pub enum Panel {
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
-/// The terminal commands that answer an ask or an offer.
 /// The terminal commands that add people to a new group.
 pub const GROUP_HINT: &str = "/invite or /link";
 /// The terminal command that enrolls again.
 pub const ENROLL_HINT: &str = "/enroll";
 /// The terminal command that shows the connection.
 pub const STATUS_HINT: &str = "/status";
+/// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 const NOT_GROUP: &str = "Open a group first";
 

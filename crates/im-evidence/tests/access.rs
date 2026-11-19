@@ -1947,8 +1947,7 @@ fn a_grant_opens_only_on_the_asking_device() -> Result<()> {
 #[test]
 fn an_ask_for_a_gateway_with_a_registration_is_refused() -> Result<()> {
     let fixture = Fixture::new()?;
-    let (mut alice, group, mut guests) =
-        group_with_guests(&fixture, &["b"])?;
+    let (alice, group, mut guests) = group_with_guests(&fixture, &["b"])?;
     let (bob, chat) = guests.remove(0);
     let to = alice.root_of_chat(&group)?;
     drop(bob);

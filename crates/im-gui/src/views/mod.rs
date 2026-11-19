@@ -74,7 +74,7 @@ pub(crate) enum MenuEntry {
     /// An item with a label that is made at run time.
     Named(String, MenuRun),
     /// An item that is off.
-    Off(&'static str),
+    Off(String),
     /// A line of text that does nothing, such as a header.
     Label(String),
     Separator,

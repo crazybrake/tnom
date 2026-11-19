@@ -1,6 +1,6 @@
-//! The "+ New" menu: "Contact code (the chat only)" shows a one-time code with a
-//! QR code and Copy; "Enter a code" takes a code and accepts it; "New
-//! group" asks for a title. Codes stay in zeroized memory here.
+//! The "+ New" menu: "Contact code (the chat only)" shows a one-time
+//! code with a QR code and Copy; "Enter a code" takes a code and accepts
+//! it; "New group" asks for a title. Codes stay in zeroized memory here.
 use super::onboarding::Fields;
 use super::{
     buttons, layer, nothing, perform_in, popup, sheet, MenuEntry,

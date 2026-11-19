@@ -892,7 +892,6 @@ impl Client {
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 
-    /// Creates a code for a new direct chat on the first gateway.
     /// Whether the last `join` found the right of its code used
     /// already: the join gave the chat only, no access.
     pub fn right_used(&self) -> bool {
@@ -906,6 +905,7 @@ impl Client {
         self.create_invitation_on(gateway)
     }
 
+    /// Creates a code for a new direct chat on the home gateway.
     pub fn create_contact(&mut self) -> Result<String> {
         let gateway = self.state()?.home()?.id;
         self.create_contact_on(gateway)

@@ -218,7 +218,7 @@ pub fn contact_label(gateways: &[im_core::client::GatewayView]) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccessInvitation {
     On(String),
-    Off(&'static str, String),
+    Off(String, String),
 }
 
 /// The state of the "Invitation with access" choice. The invitation
@@ -235,7 +235,7 @@ pub fn access_invitation(
     if let Some(home) = home {
         if !registered_on(gateways, &home.name) {
             return AccessInvitation::Off(
-                LABEL,
+                format!("{LABEL}{}", on_server(gateways)),
                 AccessProblem::NoRegistration.description().to_owned(),
             );
         }
@@ -248,7 +248,10 @@ pub fn access_invitation(
                     im_app::time::day(next_at)
                 ));
             }
-            return AccessInvitation::Off(LABEL, reason);
+            return AccessInvitation::Off(
+                format!("{LABEL}{}", on_server(gateways)),
+                reason,
+            );
         }
         if let Some((left, _)) = home.invite_balance {
             return AccessInvitation::On(format!(
@@ -741,7 +744,7 @@ mod tests {
         let reason = "You have no invitations left on this server now";
         assert_eq!(
             access_invitation(&[gateway(true, Some((0, 0)))]),
-            Off("Invitation with access", reason.into())
+            Off("Invitation with access on home".into(), reason.into())
         );
         // in the delay the reason names the day of the next one
         let Off(_, text) =
@@ -785,7 +788,7 @@ mod tests {
         assert_eq!(
             access_invitation(&[gateway(false, Some((3, 0)))]),
             Off(
-                "Invitation with access",
+                "Invitation with access on home".into(),
                 "Invitations need a registration on this server; \
                  redeem a voucher"
                     .into()

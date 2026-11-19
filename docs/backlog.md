@@ -161,10 +161,10 @@ defect is in the shared Rust code.
 - open: the worker drops the real link error (`UnlockFailure::Other`), so
   the screen always says "use a new link code". the branch
   `feat/ios-client` adds safe error categories in `im-app` and `im-gui`.
-- open (stage E): the first-start form shows one general text, "Unlock or
-  setup failed", for each refused voucher. the typed `RedeemProblem` texts
-  must reach the form together with the startup-error categories of
-  `feat/ios-client`.
+- fixed in task 13 of gateways stage C: `failure_of` maps `RedeemProblem`
+  to `UnlockFailure::Code`, so the own text of a refused voucher or right
+  reaches the first-start form. open (stage E): merge with the
+  startup-error categories of `feat/ios-client`.
 
 ## first start by a code follow-ups
 
@@ -698,6 +698,32 @@ each new code gets a row in the same change.
   (for example `Used`) clears the grant with no line for the asker; the
   screens of task 11 can show it. the asked device sends the grant record
   at the next sync, not in `answer_ask`.
+
+- task 13: `/join` of a personal code on a profile with no registration
+  that finds the right used shows no notice (`Client::right_used` is read
+  only by the first start). the worker could send the notice after
+  `Command::Import`.
+- task 13: the sheet of a personal invitation tells "ends in 24 hours" by a
+  flag of the view, not by the code. a code pasted back shows the plain
+  text.
+
+## choose the server of a new chat
+
+a person with access on more than one server cannot choose where a new
+group, contact code, or invitation is made. today new chats go to the home
+gateway (`home()`), and the New sheet, the invitation sheet, and the answer
+of `/contact`, `/group`, and `/contact access` name that server. to do: a
+server choice in the New sheet and the invitation screen, with the home
+gateway as the default; the form of the choice in the TUI. (owner,
+2026-11-19)
+
+## a paid source of vouchers (Lightning or Cashu)
+
+an idea, not a plan. a gateway can sell vouchers for a paid Lightning
+invoice, or for Cashu ecash (blind signatures, as the access tokens). the
+protocol does not change, because the voucher is the point of entry. open
+points: the link of a paid invoice to the redeem by connection and time
+(threat a4), the custody of funds, and the law. (owner, 2026-11-19)
 
 ## links and references
 

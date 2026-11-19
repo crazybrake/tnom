@@ -98,8 +98,7 @@ impl ComposerView {
                 let state = &mut bridge.session.state;
                 let chat = state.active_chat_of(self.view);
                 let read_only = chat.is_some_and(|chat| {
-                    banners(chat, state.snapshot.has_access)
-                        .contains(&Banner::ReadOnly)
+                    banners(chat).contains(&Banner::ReadOnly)
                 });
                 let notice = error_notice(state);
                 let active = state.view_in(self.view).active.clone();

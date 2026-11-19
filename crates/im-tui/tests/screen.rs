@@ -539,6 +539,7 @@ fn status_panel_lists_each_gateway_with_its_invitations() {
         halted: None,
         halted_chat: None,
         invite_balance: Some((3, 0)),
+        home: true,
     }];
     state.apply(im_app::worker::Event::Ready(shot));
     let mut ui = im_tui::view::UiState::new(true);

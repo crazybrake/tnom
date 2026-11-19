@@ -556,8 +556,9 @@ class Proof:
         self.start_server(False)
         self.alice = alice = self.start_client("alice", False)
         self.send(alice, "/group refused\r")
-        self.wait("old_secret_refused", lambda: "run /enroll"
-                  in alice.text())
+        self.wait("old_secret_refused", lambda:
+                  "Enrollment rejected" in alice.text()
+                  and "/enroll" in alice.text())
         self.send(alice, "/enroll\r")
         self.masked(alice, "Enrollment:", fresh)
         self.wait("enroll_saved", lambda: "Enrollment secret updated"

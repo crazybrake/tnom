@@ -1,4 +1,4 @@
-use im_core::client::{unsafe_display_char, Snapshot};
+use im_core::client::{unsafe_display_char, GatewayView, Snapshot};
 
 /// Replaces characters that could change how a terminal shows nearby text.
 pub fn clean_text(input: &str) -> String {
@@ -27,6 +27,15 @@ pub fn balance_text(balance: Option<(u32, u64)>) -> Option<String> {
     } else {
         format!("invitations: {invite}")
     })
+}
+
+/// The name of the home gateway, where new chats and invitations are
+/// made. None while no gateway is known.
+pub fn home_server(gateways: &[GatewayView]) -> Option<String> {
+    gateways
+        .iter()
+        .find(|gateway| gateway.home)
+        .map(|gateway| clean_text(&gateway.name))
 }
 
 /// One line for each registered gateway: its name and its balance.

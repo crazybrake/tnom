@@ -1345,6 +1345,7 @@ fn enrolled_only() -> im_core::client::GatewayView {
         halted: None,
         halted_chat: None,
         invite_balance: None,
+        home: true,
     }
 }
 
@@ -1393,4 +1394,117 @@ fn the_notice_of_an_ask_has_no_command_and_the_hint_has_it() {
     state.apply(Event::Update(snapshot(vec![view]), false));
     let shown = state.notice.as_ref().unwrap();
     assert_eq!(shown.text, "fox-owl offers you access");
+}
+
+fn home_gateway(
+    registered: bool,
+    balance: Option<(u32, u64)>,
+) -> im_core::client::GatewayView {
+    im_core::client::GatewayView {
+        registered,
+        invite_balance: balance,
+        ..enrolled_only()
+    }
+}
+
+fn open_with_gateway(gateway: im_core::client::GatewayView) -> AppState {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Update(
+        Snapshot {
+            gateways: vec![gateway],
+            ..snapshot(vec![chat("a", "ann")])
+        },
+        true,
+    ));
+    state
+}
+
+#[test]
+fn contact_access_makes_a_personal_invitation() {
+    let mut state = open_with_gateway(home_gateway(true, Some((2, 0))));
+    let commands = state.dispatch(Action::ContactAccess);
+    assert!(matches!(&commands[..], [Command::CreateInvitation]));
+}
+
+#[test]
+fn contact_access_with_no_balance_known_asks_the_core() {
+    let mut state = open_with_gateway(home_gateway(true, None));
+    let commands = state.dispatch(Action::ContactAccess);
+    assert!(matches!(&commands[..], [Command::CreateInvitation]));
+}
+
+#[test]
+fn contact_access_is_refused_with_no_invitation_left() {
+    let mut state =
+        open_with_gateway(home_gateway(true, Some((0, 1_700_000_000))));
+    assert!(state.dispatch(Action::ContactAccess).is_empty());
+    assert!(errored(&state));
+    assert_eq!(
+        notice(&state),
+        "You have no invitations left on this server now"
+    );
+}
+
+#[test]
+fn contact_access_is_refused_with_no_registration() {
+    let mut state = open_with_gateway(home_gateway(false, None));
+    assert!(state.dispatch(Action::ContactAccess).is_empty());
+    assert_eq!(
+        notice(&state),
+        "Invitations need a registration on this server; redeem a voucher"
+    );
+}
+
+#[test]
+fn contact_access_with_no_access_gets_the_no_access_text() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Update(
+        Snapshot { has_access: false, ..snapshot(vec![chat("a", "ann")]) },
+        true,
+    ));
+    assert!(state.dispatch(Action::ContactAccess).is_empty());
+    assert_eq!(
+        notice(&state),
+        "You have no access to this server. Ask a member for access."
+    );
+}
+
+#[test]
+fn shared_texts_hold_no_terminal_command() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::Created(
+        "a".into(),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    let notice = state.notice.as_ref().unwrap();
+    assert!(!notice.text.contains('/'), "{}", notice.text);
+    assert_eq!(notice.hint, Some("/invite or /link"));
+    let text = im_core::client::Problem::EnrollmentRejected.description();
+    state.apply(Event::Failed(false, text));
+    let notice = state.notice.as_ref().unwrap();
+    assert!(!notice.text.contains('/'), "{}", notice.text);
+    assert_eq!(notice.hint, Some("/enroll"));
+    state.apply(Event::Failed(false, im_app::worker::ACTION_FAILED));
+    let notice = state.notice.as_ref().unwrap();
+    assert!(!notice.text.contains('/'), "{}", notice.text);
+    assert_eq!(notice.hint, Some("/status"));
+}
+
+#[test]
+fn the_answer_of_a_contact_names_the_server() {
+    let mut gateway = home_gateway(true, Some((2, 0)));
+    gateway.name = "alpha".into();
+    let mut state = open_with_gateway(gateway);
+    let commands = state.dispatch(Action::ContactAccess);
+    assert!(matches!(&commands[..], [Command::CreateInvitation]));
+    state.apply(Event::Invitation(
+        secret("code"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert_eq!(notice(&state), "Code made on alpha");
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.gateways = vec![home_gateway(true, None)];
+    shot.gateways[0].name = "alpha".into();
+    state.apply(Event::Created("a".into(), shot));
+    assert!(notice(&state).starts_with("Group created on alpha;"));
 }

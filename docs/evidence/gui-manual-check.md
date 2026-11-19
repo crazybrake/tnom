@@ -75,8 +75,10 @@ with `touch_id` on and Touch ID off in System Settings: the field shows
 
 ## 9. direct chat with `im`
 
-`+ New` > "Invite a person": the code, the QR code (a phone reads it),
-"Copy". `/join CODE` in `im`: the chat opens on both sides. paste an `im1:`
+`+ New` > "Contact code (the chat only)": the code, the QR code (a phone
+reads it), "Copy". `+ New` > "Invitation with access (uses 1 of N)" makes
+a personal code (24 hours) that a clean profile takes in the first-start
+form; the choice is off, with the reason, at 0 invitations. `/join CODE` in `im`: the chat opens on both sides. paste an `im1:`
 code in the composer: the "Enter a code" sheet opens, and "Accept" joins.
 
 - result:

@@ -264,6 +264,7 @@ fn status_shows_the_invitation_balance() {
         halted: None,
         halted_chat: None,
         invite_balance: balance,
+        home: true,
     };
     let mut shot = snapshot(Vec::new());
     shot.gateways = vec![

@@ -120,6 +120,14 @@ fn extra_arguments_are_a_usage_error() {
 }
 
 #[test]
+fn contact_access_makes_a_command() {
+    assert!(matches!(run("/contact"), Action::Contact));
+    assert!(matches!(run("/contact access"), Action::ContactAccess));
+    assert!(usage("/contact more"));
+    assert!(usage("/contact access now"));
+}
+
+#[test]
 fn every_registry_entry_parses_to_an_action() {
     assert_eq!(REGISTRY.len(), 31);
     for spec in REGISTRY {

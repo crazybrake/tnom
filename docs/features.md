@@ -142,6 +142,24 @@ change. the state is of 2026-11-09.
   `a_personal_invitation_with_no_budget_is_refused_before_a_log`,
   `a_kept_right_with_little_life_is_not_given_out_again`;
   `im-core/tests/contact.rs` `a_personal_code_round_trips_with_its_right`.
+- screens of a personal invitation: `/contact access`
+  (`Action::ContactAccess`, `Command::CreateInvitation`,
+  `Client::create_invitation` on the home gateway, `GatewayView.home`) in
+  `im-app/src/{commands,state,worker}.rs`; the GUI "+ New" menu has
+  "Contact code (the chat only)" and "Invitation with access (uses 1 of N)"
+  (`im-gui/src/views/new_chat.rs`, `model/members.rs` `access_invitation`,
+  off with the reason at no registration, at 0, and in the delay). a state
+  with no registration or no invitation answers locally
+  (`AppState::no_invitation`). `Start::begin` shows "This invitation was
+  already used; you have the chat only" when `Client::right_used`;
+  `failure_of` maps `RedeemProblem` to the first-start form. shared texts
+  hold no terminal command: a command goes in `Notice.hint` (the terminal
+  view only): `GROUP_HINT`, `ENROLL_HINT`, `STATUS_HINT`. `offer_access`
+  needs a registration. tests: `im-app` `tests/commands.rs`
+  `contact_access_makes_a_command`; `tests/state.rs` `contact_access_*`,
+  `shared_texts_hold_no_terminal_command`; `worker.rs`
+  `a_refused_redeem_reports_its_own_text_at_the_first_start`; `im-gui`
+  `model/members.rs` `the_access_choice_is_off_*`.
 - setup: `Client::create_contact` and `Client::join` (`client.rs`),
   `accept_join` and `await_welcome` (`client/sync.rs`).
 - texts, receipts, and deletion: `client.rs` (`send`), `client/sync.rs`
@@ -396,21 +414,22 @@ change. the state is of 2026-11-09.
   `ContactCode::read`, so it takes each contact or group form that the
   reader takes), `im-tui/src/setup.rs` (the first-start form takes the code
   and hides it), `im-gui/src/model/unlock.rs` and `views/onboarding.rs`
-  (the field takes the code), `model/banners.rs` (`Banner::NoAccess`,
-  once), `model/members.rs` (`Sections.no_access`: the invite section is
-  off, the requests stay), `views/group_info.rs`, `views/devices.rs` (no
-  self group: the devices text, no link button). tests:
+  (the field takes the code), `model/banners.rs` (no bar for a profile with
+  no access; the text shows only at the actions that are off),
+  `model/members.rs` (`Sections.no_access`: the invite section is off, the
+  requests stay), `views/group_info.rs`, `views/devices.rs` (no self group:
+  the devices text, no link button). tests:
   `onboard::a_chat_code_is_found_by_its_magic`,
   `setup::the_first_start_takes_a_group_code`,
   `unlock::a_group_code_starts_a_profile_with_one_chat`,
-  `banners::the_no_access_banner_shows_once`,
+  `banners::no_access_shows_no_banner`,
   `members::a_chat_with_no_access_has_no_invite_action`,
   `new_chat::with_no_self_group_new_contact_and_group_are_off`,
   `worker::a_refused_chat_code_reports_its_reason`,
   `contact::chat_code_tests`,
   `state::a_profile_with_no_self_group_answers_the_no_access_text`. a
-  refused chat code reaches the form as `UnlockFailure::Code`; the banner
-  shows only with no self group.
+  refused chat code reaches the form as `UnlockFailure::Code`; the
+  no-access text shows only at the actions that are off.
 - tests: `im-evidence/tests/access.rs`
   (`a_profile_starts_from_a_group_link_alone`,
   `a_profile_starts_from_a_contact_code_alone`,

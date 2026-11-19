@@ -1,8 +1,6 @@
 //! The banners above the feed.
 use im_app::text::clean_text;
-use im_core::client::{
-    AccessProblem, AskEnd, ChatView, Setup, Verification,
-};
+use im_core::client::{AskEnd, ChatView, Setup, Verification};
 use im_core::group::{GroupKind, Rights};
 
 /// What a bar of an ask offers.
@@ -29,8 +27,6 @@ pub enum Banner {
     /// welcome of a one-time code.
     WaitingForApproval,
     ReadOnly,
-    /// The profile has no access on the gateway of the chat.
-    NoAccess,
     /// A bar for the ask at this place of `ChatView.asks`; the text
     /// needs the chat, see `ask_line`.
     Ask(usize, AskBar),
@@ -53,7 +49,6 @@ impl Banner {
                 "Waiting to join; a link needs approval by an owner or admin"
             }
             Self::ReadOnly => "Read only",
-            Self::NoAccess => AccessProblem::NoAccess.description(),
             Self::Ask(..) => "Access",
         }
     }
@@ -104,8 +99,10 @@ fn ask_banners(chat: &ChatView) -> Vec<Banner> {
     out
 }
 
-/// The banners of a chat, the most important first.
-pub fn banners(chat: &ChatView, has_access: bool) -> Vec<Banner> {
+/// The banners of a chat, the most important first. A profile with no
+/// access gets no bar: the no-access text shows only at the actions
+/// that are off.
+pub fn banners(chat: &ChatView) -> Vec<Banner> {
     let mut out = Vec::new();
     let direct = chat.kind == GroupKind::Direct;
     if chat.verification == Verification::KeyChanged {
@@ -133,17 +130,6 @@ pub fn banners(chat: &ChatView, has_access: bool) -> Vec<Banner> {
     {
         out.push(Banner::ReadOnly);
     }
-    // Only a profile with no access on its home gateway shows it as its state. A
-    // chat on a foreign gateway of a normal profile shows the text
-    // where an action would be. The text shows once: a chat problem
-    // with the same text is it.
-    let text = AccessProblem::NoAccess.description();
-    if !has_access
-        && !chat.can_create
-        && !out.iter().any(|b| b.text() == text)
-    {
-        out.push(Banner::NoAccess);
-    }
     out.extend(ask_banners(chat));
     out
 }
@@ -157,30 +143,22 @@ mod tests {
 
     #[test]
     fn a_reader_sees_read_only() {
-        assert_eq!(
-            banners(&group("g", "Team", 0), true),
-            [Banner::ReadOnly]
-        );
+        assert_eq!(banners(&group("g", "Team", 0)), [Banner::ReadOnly]);
         let member = group("g", "Team", Rights::SEND);
-        assert!(banners(&member, true).is_empty());
+        assert!(banners(&member).is_empty());
     }
 
     #[test]
-    fn the_no_access_banner_shows_once() {
+    fn no_access_shows_no_banner() {
         let mut team = group("g", "Team", Rights::SEND);
         team.can_create = false;
-        assert_eq!(banners(&team, false), [Banner::NoAccess]);
-        assert_eq!(
-            Banner::NoAccess.text(),
-            "You have no access to this server. Ask a member for access."
-        );
-        // The same text as a chat problem is not repeated.
+        assert!(banners(&team).is_empty());
+        let text =
+            "You have no access to this server. Ask a member for access.";
+        assert!(!banners(&team).iter().any(|b| b.text() == text));
+        // a chat problem with the same text still shows once
         team.problem = Some(Problem::NoAccess);
-        assert_eq!(banners(&team, false).len(), 1);
-        assert!(!banners(&team, false).contains(&Banner::NoAccess));
-        assert!(
-            banners(&group("g", "Team", Rights::SEND), false).is_empty()
-        );
+        assert_eq!(banners(&team).len(), 1);
     }
 
     fn ask(
@@ -208,7 +186,7 @@ mod tests {
     fn an_open_ask_shows_a_bar_for_the_asked() {
         let mut team = group("g", "Team", Rights::SEND);
         team.asks = vec![ask(1, "Ann", "Me", false, false)];
-        let found = banners(&team, true);
+        let found = banners(&team);
         assert_eq!(found, [Banner::Ask(0, AskBar::Asked)]);
         assert_eq!(
             ask_line(&team, 0, AskBar::Asked),
@@ -216,7 +194,7 @@ mod tests {
         );
         // an ended ask shows no bar
         team.asks[0].end = Some(AskEnd::Refused);
-        assert!(banners(&team, true).is_empty());
+        assert!(banners(&team).is_empty());
     }
 
     #[test]
@@ -227,7 +205,7 @@ mod tests {
             ask(2, "Me", "Bob", false, true),
         ];
         assert_eq!(
-            banners(&team, true),
+            banners(&team),
             [
                 Banner::Ask(0, AskBar::Offered),
                 Banner::Ask(1, AskBar::Waiting)
@@ -245,33 +223,27 @@ mod tests {
         let mut team = group("g", "Team", Rights::SEND);
         team.asks = vec![ask(1, "Me", "Bob", false, true)];
         team.asks[0].end = Some(AskEnd::Unusable);
-        assert_eq!(
-            banners(&team, true),
-            [Banner::Ask(0, AskBar::Unusable)]
-        );
+        assert_eq!(banners(&team), [Banner::Ask(0, AskBar::Unusable)]);
         assert_eq!(
             ask_line(&team, 0, AskBar::Unusable),
             "The access from Bob could not be used"
         );
         team.asks.push(ask(2, "Me", "Bob", false, true));
-        assert_eq!(
-            banners(&team, true),
-            [Banner::Ask(1, AskBar::Waiting)]
-        );
+        assert_eq!(banners(&team), [Banner::Ask(1, AskBar::Waiting)]);
     }
 
     #[test]
     fn a_normal_profile_shows_no_banner_on_a_foreign_gateway() {
         let mut team = group("g", "Team", Rights::SEND);
         team.can_create = false;
-        assert!(banners(&team, true).is_empty());
+        assert!(banners(&team).is_empty());
     }
 
     #[test]
     fn history_differs_shows_a_banner() {
         let mut team = group("g", "Team", Rights::SEND);
         team.history_differs = true;
-        assert_eq!(banners(&team, true), [Banner::HistoryDiffers]);
+        assert_eq!(banners(&team), [Banner::HistoryDiffers]);
     }
 
     #[test]
@@ -279,7 +251,7 @@ mod tests {
         let mut alpha = chat("a", "Alpha");
         alpha.problem = Some(Problem::Quota);
         assert_eq!(
-            banners(&alpha, true),
+            banners(&alpha),
             [Banner::Problem("Service quota reached")]
         );
     }
@@ -288,20 +260,20 @@ mod tests {
     fn a_direct_chat_shows_its_verification_and_setup() {
         let mut alpha = chat("a", "Alpha");
         alpha.verification = Verification::Unverified;
-        assert_eq!(banners(&alpha, true), [Banner::Unverified]);
+        assert_eq!(banners(&alpha), [Banner::Unverified]);
         alpha.verification = Verification::KeyChanged;
-        assert_eq!(banners(&alpha, true), [Banner::KeyChanged]);
+        assert_eq!(banners(&alpha), [Banner::KeyChanged]);
         let mut bob = chat("b", "Bob");
         bob.setup = Setup::Pending;
         bob.verification = Verification::Unverified;
-        assert_eq!(banners(&bob, true), [Banner::SetupPending]);
+        assert_eq!(banners(&bob), [Banner::SetupPending]);
     }
 
     #[test]
     fn a_pending_group_waits_for_approval() {
         let mut team = crate::model::fixtures::group("g", "Team", 0);
         team.setup = Setup::Pending;
-        assert_eq!(banners(&team, true), [Banner::WaitingForApproval]);
+        assert_eq!(banners(&team), [Banner::WaitingForApproval]);
         assert_eq!(
             Banner::WaitingForApproval.text(),
             "Waiting to join; a link needs approval by an owner or admin"

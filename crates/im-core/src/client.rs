@@ -144,7 +144,7 @@ impl Problem {
                 AccessProblem::NoRegistration.description()
             }
             Self::EnrollmentRejected => {
-                "Enrollment rejected; run /enroll with the current secret"
+                "Enrollment rejected; enroll again with the current secret"
             }
         }
     }
@@ -324,6 +324,9 @@ pub struct GatewayView {
     /// and the time of the next step. Kept in memory only; none until
     /// the first read in this process.
     pub invite_balance: Option<(u32, u64)>,
+    /// The home gateway: the one that holds the self group, or would
+    /// hold it. New contacts and invitations are made on it.
+    pub home: bool,
 }
 
 #[derive(Clone)]
@@ -471,6 +474,9 @@ pub struct Client {
     keyed: BTreeSet<GatewayId>,
     /// The last `Balance` reply of each gateway and when it came.
     balances: BTreeMap<GatewayId, tokens::Balance>,
+    /// The last join found the right of its code already used: the
+    /// chat opened, the access did not.
+    right_used: bool,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -564,6 +570,7 @@ impl Client {
             dry: BTreeSet::new(),
             keyed: BTreeSet::new(),
             balances: BTreeMap::new(),
+            right_used: false,
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -861,6 +868,19 @@ impl Client {
     }
 
     /// Creates a code for a new direct chat on the first gateway.
+    /// Whether the last `join` found the right of its code used
+    /// already: the join gave the chat only, no access.
+    pub fn right_used(&self) -> bool {
+        self.right_used
+    }
+
+    /// Creates a personal invitation (a direct code with a right) on
+    /// the home gateway.
+    pub fn create_invitation(&mut self) -> Result<String> {
+        let gateway = self.state()?.home()?.id;
+        self.create_invitation_on(gateway)
+    }
+
     pub fn create_contact(&mut self) -> Result<String> {
         let gateway = self.state()?.home()?.id;
         self.create_contact_on(gateway)
@@ -1004,6 +1024,7 @@ impl Client {
     /// that the profile is in, or waits for, opens that chat: it posts no
     /// request, also when the code is expired.
     pub fn join(&mut self, text: &str) -> Result<ChatId> {
+        self.right_used = false;
         let code = ContactCode::read(text.trim()).map_err(code_problem)?;
         let state = self.state()?;
         let own_box = state.chats.iter().any(|chat| {
@@ -1031,7 +1052,10 @@ impl Client {
                     Ok(_) => {}
                     Err(error)
                         if error.downcast_ref::<RedeemProblem>()
-                            == Some(&RedeemProblem::Used) => {}
+                            == Some(&RedeemProblem::Used) =>
+                    {
+                        self.right_used = true;
+                    }
                     Err(error) => return Err(error),
                 }
                 (state, gateway) = self.gateway_of(&code)?;
@@ -1486,6 +1510,7 @@ impl Client {
     }
 
     fn gateway_views(&self, state: &State) -> Vec<GatewayView> {
+        let home = state.home().map(|home| home.id).ok();
         let mut views: Vec<GatewayView> = state
             .gateways
             .iter()
@@ -1505,6 +1530,7 @@ impl Client {
                     .balances
                     .get(&gateway.id)
                     .map(|balance| (balance.invite, balance.next_at)),
+                home: home == Some(gateway.id),
             })
             .collect();
         views.sort_by_key(|view| view.id);

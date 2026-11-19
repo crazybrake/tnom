@@ -1,4 +1,4 @@
-//! The "+ New" menu: "Invite a person" shows a one-time code with a
+//! The "+ New" menu: "Contact code (the chat only)" shows a one-time code with a
 //! QR code and Copy; "Enter a code" takes a code and accepts it; "New
 //! group" asks for a title. Codes stay in zeroized memory here.
 use super::onboarding::Fields;
@@ -6,6 +6,9 @@ use super::{
     buttons, layer, nothing, perform_in, popup, sheet, MenuEntry,
 };
 use crate::bridge::Bridge;
+use crate::model::members::{
+    access_invitation, contact_label, on_server, AccessInvitation,
+};
 use crate::model::qr::QrModules;
 use gpui::{
     anchored, canvas, deferred, div, fill, point, px, size, Anchor,
@@ -45,6 +48,8 @@ pub struct NewChat {
     /// The shown invitation and its QR code.
     qr: Option<(Zeroizing<String>, Rc<QrModules>)>,
     copied: bool,
+    /// The open invitation holds a right to register.
+    with_access: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -94,6 +99,7 @@ impl NewChat {
             title_error: None,
             qr: None,
             copied: false,
+            with_access: false,
             _subscriptions: subscriptions,
         }
     }
@@ -129,15 +135,40 @@ impl NewChat {
     ) {
         let this = cx.weak_entity();
         let (invite, enter, group) = (this.clone(), this.clone(), this);
+        let access = invite.clone();
         // No access: a new contact and a new group make a log, so they
         // are off and the no-access text shows in their place.
-        let has_access =
-            self.bridge.read(cx).session.state.snapshot.has_access;
+        let snapshot = &self.bridge.read(cx).session.state.snapshot;
+        let has_access = snapshot.has_access;
+        let choice = access_invitation(&snapshot.gateways);
         let mut entries = Vec::new();
         for item in new_items(has_access) {
             entries.push(match item {
-                NewItem::Invite => MenuEntry::Item(
-                    "Invite a person",
+                NewItem::InviteAccess => {
+                    match choice.clone() {
+                        AccessInvitation::On(label) => {
+                            entries.push(MenuEntry::Named(
+                                label,
+                                Rc::new({
+                                    let access = access.clone();
+                                    move |_, cx| {
+                                        let _ = access
+                                            .update(cx, |n, cx| {
+                                                n.invite_access(cx)
+                                            });
+                                    }
+                                }),
+                            ))
+                        }
+                        AccessInvitation::Off(label, reason) => {
+                            entries.push(MenuEntry::Off(label));
+                            entries.push(MenuEntry::Label(reason));
+                        }
+                    }
+                    continue;
+                }
+                NewItem::Invite => MenuEntry::Named(
+                    contact_label(&snapshot.gateways),
                     Rc::new({
                         let invite = invite.clone();
                         move |_, cx| {
@@ -192,7 +223,19 @@ impl NewChat {
         self.menu_at = None;
         self.popup = None;
         self.copied = false;
+        self.with_access = false;
         perform_in(&self.bridge, self.view, Action::Contact, cx);
+        cx.notify();
+    }
+
+    /// A personal invitation: the code also gives the new person
+    /// access to the server.
+    pub(crate) fn invite_access(&mut self, cx: &mut Context<Self>) {
+        self.menu_at = None;
+        self.popup = None;
+        self.copied = false;
+        self.with_access = true;
+        perform_in(&self.bridge, self.view, Action::ContactAccess, cx);
         cx.notify();
     }
 
@@ -326,11 +369,23 @@ impl NewChat {
         let view = self.view;
         let bridge = self.bridge.clone();
         let copied = if self.copied { "Copied" } else { "Copy" };
+        let server = on_server(
+            &self.bridge.read(cx).session.state.snapshot.gateways,
+        );
+        let text = if self.with_access {
+            format!(
+                "Send this code to one person. It gives the chat and \
+                 access to this server{server}. It works once and ends \
+                 in 24 hours. Send it on a channel that you trust."
+            )
+        } else {
+            format!(
+                "Send this code to one person. It works once{server}. \
+                 Send it on a channel that you trust."
+            )
+        };
         let card = sheet("Invite a person", cx)
-            .child(div().text_sm().text_color(muted).child(
-                "Send this code to one person. It works once. Send \
-                 it on a channel that you trust.",
-            ))
+            .child(div().text_sm().text_color(muted).child(text))
             .child(div().flex().justify_center().child(qr_code(qr)))
             .child(
                 div()
@@ -402,11 +457,14 @@ impl NewChat {
     fn group_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let server = on_server(
+            &self.bridge.read(cx).session.state.snapshot.gateways,
+        );
         let mut card = sheet("New group", cx)
-            .child(div().text_sm().text_color(muted).child(
+            .child(div().text_sm().text_color(muted).child(format!(
                 "The title is for all members. You can invite people \
-                 after the group is made.",
-            ))
+                 after the group is made. The group is made{server}."
+            )))
             .child(Input::new(&self.title));
         if let Some(error) = self.title_error {
             card = card.child(
@@ -447,6 +505,7 @@ impl NewChat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NewItem {
     Invite,
+    InviteAccess,
     NoAccess,
     EnterCode,
     Group,
@@ -454,7 +513,12 @@ enum NewItem {
 
 fn new_items(has_access: bool) -> Vec<NewItem> {
     if has_access {
-        vec![NewItem::Invite, NewItem::EnterCode, NewItem::Group]
+        vec![
+            NewItem::Invite,
+            NewItem::InviteAccess,
+            NewItem::EnterCode,
+            NewItem::Group,
+        ]
     } else {
         vec![NewItem::NoAccess, NewItem::EnterCode]
     }
@@ -541,7 +605,12 @@ mod tests {
     fn with_no_access_new_contact_and_group_are_off() {
         assert_eq!(
             new_items(true),
-            [NewItem::Invite, NewItem::EnterCode, NewItem::Group]
+            [
+                NewItem::Invite,
+                NewItem::InviteAccess,
+                NewItem::EnterCode,
+                NewItem::Group
+            ]
         );
         assert_eq!(
             new_items(false),

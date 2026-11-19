@@ -46,6 +46,14 @@ pub struct CodeInput {
     pub code: Zeroizing<String>,
 }
 
+/// The general text of an action that failed for no known reason.
+pub const ACTION_FAILED: &str =
+    "Action could not complete; check the connection";
+
+/// The notice of a start whose personal code had a used right.
+pub const RIGHT_USED: &str =
+    "This invitation was already used; you have the chat only";
+
 /// The notice of a profile that opened with no chat.
 pub const CHAT_NOT_OPEN: &str =
     "The chat could not open; ask for a new code";
@@ -104,7 +112,12 @@ impl Start {
                     connector(),
                     &chat.code,
                 )?;
-                Ok((client, joined.err().map(|_| CHAT_NOT_OPEN)))
+                let notice = match joined {
+                    Err(_) => Some(CHAT_NOT_OPEN),
+                    Ok(_) if client.right_used() => Some(RIGHT_USED),
+                    Ok(_) => None,
+                };
+                Ok((client, notice))
             }
         }
     }
@@ -118,6 +131,9 @@ pub enum Command {
     },
     Setup(Start),
     CreateContact,
+    /// A contact code with a right to register (a personal
+    /// invitation).
+    CreateInvitation,
     Import(Zeroizing<String>),
     Send(ChatId, Zeroizing<String>),
     Verify(ChatId, String),
@@ -213,6 +229,8 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
     } else if error.is::<WrongPassword>() {
         UnlockFailure::Password
     } else if let Some(problem) = error.downcast_ref::<JoinProblem>() {
+        UnlockFailure::Code(problem.description())
+    } else if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
         UnlockFailure::Code(problem.description())
     } else {
         UnlockFailure::Other
@@ -348,6 +366,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
         Command::CreateContact => {
             let text = Zeroizing::new(client.create_contact()?);
+            Event::Invitation(text, client.snapshot()?)
+        }
+        Command::CreateInvitation => {
+            let text = Zeroizing::new(client.create_invitation()?);
             Event::Invitation(text, client.snapshot()?)
         }
         Command::Import(text) => {
@@ -545,10 +567,7 @@ fn action_failure_message(error: &anyhow::Error) -> &'static str {
     if let Some(problem) = error.downcast_ref::<GroupProblem>() {
         return problem.description();
     }
-    Problem::from_error(error).map_or(
-        "Action could not complete; check the connection with /status",
-        Problem::description,
-    )
+    Problem::from_error(error).map_or(ACTION_FAILED, Problem::description)
 }
 
 /// The failure of a new invitation code. The server limits the open
@@ -885,6 +904,26 @@ mod tests {
         assert_eq!(action_failure_message(&error), "Wrong password");
         let limit = anyhow::Error::from(DeviceProblem::Limit);
         assert_eq!(action_failure_message(&limit), "You have 5 devices");
+    }
+
+    #[test]
+    fn a_refused_redeem_reports_its_own_text_at_the_first_start() {
+        use im_core::client::RedeemProblem;
+        for problem in [
+            RedeemProblem::Used,
+            RedeemProblem::Full,
+            RedeemProblem::Ended,
+            RedeemProblem::Split,
+            RedeemProblem::Lost,
+        ] {
+            let error = anyhow::Error::from(problem);
+            assert_eq!(
+                failure_of(&error),
+                UnlockFailure::Code(problem.description())
+            );
+        }
+        let other = anyhow::anyhow!("other");
+        assert_eq!(failure_of(&other), UnlockFailure::Other);
     }
 
     #[test]

@@ -5,8 +5,8 @@ use crate::text::clean_text;
 use crate::view::{ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
-    AccessProblem, AskView, ChatId, ChatView, InviteOptions, Setup,
-    Snapshot, Verification,
+    AccessProblem, AskView, ChatId, ChatView, InviteOptions, Problem,
+    Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
@@ -62,6 +62,12 @@ pub enum Panel {
 
 const NOT_ALLOWED: &str = "You do not have this right";
 /// The terminal commands that answer an ask or an offer.
+/// The terminal commands that add people to a new group.
+pub const GROUP_HINT: &str = "/invite or /link";
+/// The terminal command that enrolls again.
+pub const ENROLL_HINT: &str = "/enroll";
+/// The terminal command that shows the connection.
+pub const STATUS_HINT: &str = "/status";
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 const NOT_GROUP: &str = "Open a group first";
 
@@ -114,6 +120,9 @@ pub struct AppState {
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
     action_pending: bool,
+    /// The server of a contact code that was asked for, until its
+    /// answer comes.
+    contact_on: Option<String>,
     generation: u64,
     views: BTreeMap<ViewId, ViewState>,
     // the view of the running dispatch or event; MAIN outside of them.
@@ -173,6 +182,7 @@ impl AppState {
             kept_chat: None,
             leave_asked: None,
             action_pending: false,
+            contact_on: None,
             generation: 0,
             views: BTreeMap::from([(ViewId::MAIN, ViewState::new(true))]),
             current: ViewId::MAIN,
@@ -749,6 +759,40 @@ impl AppState {
         true
     }
 
+    /// A personal invitation is made on the home gateway. It needs a
+    /// registration and an invitation left. A balance that is not known
+    /// yet blocks nothing: the core checks again.
+    fn no_invitation(&mut self) -> bool {
+        let Some(home) = self.snapshot.gateways.iter().find(|g| g.home)
+        else {
+            return false;
+        };
+        if !home.registered {
+            self.fail(AccessProblem::NoRegistration.description());
+            return true;
+        }
+        if matches!(home.invite_balance, Some((0, _))) {
+            self.fail(AccessProblem::NoBudget.description());
+            return true;
+        }
+        false
+    }
+
+    /// The terminal view adds a command to some shared texts.
+    fn hint_for(&mut self, message: &str) {
+        let hint = if message == Problem::EnrollmentRejected.description()
+        {
+            ENROLL_HINT
+        } else if message == crate::worker::ACTION_FAILED {
+            STATUS_HINT
+        } else {
+            return;
+        };
+        if let Some(notice) = &mut self.notice {
+            notice.hint = Some(hint);
+        }
+    }
+
     fn fail(&mut self, text: impl Into<String>) {
         self.notice =
             Some(Notice { text: text.into(), error: true, hint: None });
@@ -853,6 +897,9 @@ impl AppState {
                 self.adopt(snapshot);
                 self.cur_mut().panel = Panel::Invitation(text);
                 self.action_pending = false;
+                if let Some(server) = self.contact_on.take() {
+                    self.say(format!("Code made on {server}"));
+                }
             }
             // a code of a known group opens its chat; nothing is sent.
             Event::LinkDone(accept, name, snapshot) => {
@@ -942,7 +989,21 @@ impl AppState {
                 self.adopt(snapshot);
                 self.select(chat);
                 self.action_pending = false;
-                self.say("Group created; /invite or /link adds people");
+                let text = match crate::text::home_server(
+                    &self.snapshot.gateways,
+                ) {
+                    Some(server) => format!(
+                        "Group created on {server}; add people with an \
+                         invitation"
+                    ),
+                    None => "Group created; add people with an \
+                             invitation"
+                        .to_owned(),
+                };
+                self.say(text);
+                if let Some(notice) = &mut self.notice {
+                    notice.hint = Some(GROUP_HINT);
+                }
             }
             Event::Renamed(snapshot) => {
                 self.adopt(snapshot);
@@ -971,6 +1032,7 @@ impl AppState {
                     .values_mut()
                     .for_each(|v| v.read_pending = false);
                 self.fail(message);
+                self.hint_for(message);
             }
             Event::Failed(startup, message) => {
                 if let Some(debug) = self.debug.as_mut() {
@@ -992,6 +1054,7 @@ impl AppState {
                     .values_mut()
                     .for_each(|v| v.read_pending = false);
                 self.fail(message);
+                self.hint_for(message);
             }
             Event::UnlockFailed(failure) => {
                 let message = match failure {
@@ -1151,7 +1214,18 @@ impl AppState {
                     return Vec::new();
                 }
                 self.action_pending = true;
+                self.contact_on =
+                    crate::text::home_server(&self.snapshot.gateways);
                 return vec![Command::CreateContact];
+            }
+            Action::ContactAccess => {
+                if self.no_access() || self.no_invitation() {
+                    return Vec::new();
+                }
+                self.action_pending = true;
+                self.contact_on =
+                    crate::text::home_server(&self.snapshot.gateways);
+                return vec![Command::CreateInvitation];
             }
             Action::Join(code) => {
                 self.action_pending = true;

@@ -71,6 +71,10 @@ pub(crate) enum MenuEntry {
     Item(&'static str, MenuRun),
     /// An item in the danger color.
     Danger(&'static str, MenuRun),
+    /// An item with a label that is made at run time.
+    Named(String, MenuRun),
+    /// An item that is off.
+    Off(&'static str),
     /// A line of text that does nothing, such as a header.
     Label(String),
     Separator,
@@ -89,6 +93,13 @@ pub(crate) fn popup(
                     PopupMenuItem::new(label)
                         .on_click(move |_, window, cx| run(window, cx)),
                 ),
+                MenuEntry::Named(label, run) => menu.item(
+                    PopupMenuItem::new(label)
+                        .on_click(move |_, window, cx| run(window, cx)),
+                ),
+                MenuEntry::Off(label) => {
+                    menu.item(PopupMenuItem::new(label).disabled(true))
+                }
                 MenuEntry::Danger(label, run) => menu.item(
                     PopupMenuItem::element(move |_, cx| {
                         div().text_color(cx.theme().danger).child(label)
@@ -189,6 +200,7 @@ pub(crate) fn nothing() -> impl IntoElement {
 fn action_name(action: &Action) -> String {
     match action {
         Action::Contact => "Contact".into(),
+        Action::ContactAccess => "ContactAccess".into(),
         Action::Join(code) => format!("Join {}", code.as_str()),
         Action::ShowVerify(None) => "ShowVerify".into(),
         Action::ConfirmVerify => "ConfirmVerify".into(),

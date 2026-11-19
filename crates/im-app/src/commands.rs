@@ -53,8 +53,8 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("open", "NAME", "open a chat", Availability::Always),
     spec(
         "contact",
-        "",
-        "create a code for a new direct chat",
+        "[access]",
+        "create a code for a new direct chat; access adds a right",
         Availability::Always,
     ),
     spec("join", "CODE", "accept an invitation", Availability::Always),
@@ -461,6 +461,7 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("chats", true) => Action::ShowChats,
         ("open", false) => Action::Open(rest.to_owned()),
         ("contact", true) => Action::Contact,
+        ("contact", false) if rest == "access" => Action::ContactAccess,
         ("rename", _) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),
         ("status", true) => Action::Status,

@@ -187,10 +187,80 @@ pub fn chat_registered(
     gateways: &[im_core::client::GatewayView],
     chat: &ChatView,
 ) -> bool {
+    registered_on(gateways, &chat.gateway)
+}
+
+fn registered_on(
+    gateways: &[im_core::client::GatewayView],
+    name: &str,
+) -> bool {
     gateways
         .iter()
-        .find(|gateway| gateway.name == chat.gateway)
+        .find(|gateway| gateway.name == name)
         .is_none_or(|gateway| gateway.registered)
+}
+
+/// " on SERVER" for the home gateway, where a new chat or invitation is
+/// made; empty while no gateway is known.
+pub fn on_server(gateways: &[im_core::client::GatewayView]) -> String {
+    im_app::text::home_server(gateways)
+        .map(|name| format!(" on {name}"))
+        .unwrap_or_default()
+}
+
+/// The label of the "Contact code" choice of the New menu.
+pub fn contact_label(gateways: &[im_core::client::GatewayView]) -> String {
+    format!("Contact code (the chat only){}", on_server(gateways))
+}
+
+/// The "Invitation with access" choice of the New menu: on with its
+/// label, or off with the reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccessInvitation {
+    On(String),
+    Off(&'static str, String),
+}
+
+/// The state of the "Invitation with access" choice. The invitation
+/// is made on the home gateway. It needs a registration there (the
+/// rule of `chat_registered`) and an invitation left. In the delay of
+/// an invited person, or at 0, the choice is off. An unknown balance
+/// blocks nothing: the core checks again.
+pub fn access_invitation(
+    gateways: &[im_core::client::GatewayView],
+) -> AccessInvitation {
+    use im_core::client::AccessProblem;
+    const LABEL: &str = "Invitation with access";
+    let home = gateways.iter().find(|gateway| gateway.home);
+    if let Some(home) = home {
+        if !registered_on(gateways, &home.name) {
+            return AccessInvitation::Off(
+                LABEL,
+                AccessProblem::NoRegistration.description().to_owned(),
+            );
+        }
+        if let Some((0, next_at)) = home.invite_balance {
+            let mut reason =
+                AccessProblem::NoBudget.description().to_owned();
+            if next_at > 0 {
+                reason.push_str(&format!(
+                    "; the next one comes on {}",
+                    im_app::time::day(next_at)
+                ));
+            }
+            return AccessInvitation::Off(LABEL, reason);
+        }
+        if let Some((left, _)) = home.invite_balance {
+            return AccessInvitation::On(format!(
+                "{LABEL} (uses 1 of {left}){}",
+                on_server(gateways)
+            ));
+        }
+    }
+    AccessInvitation::On(format!(
+        "{LABEL} (uses 1){}",
+        on_server(gateways)
+    ))
 }
 
 /// The reason why the Accept button of an ask is off: an ask to this
@@ -645,5 +715,81 @@ mod tests {
         assert_eq!(ask_block(true, true), None);
         // an offer to this person needs no registration
         assert_eq!(ask_block(false, false), None);
+    }
+
+    fn gateway(
+        registered: bool,
+        balance: Option<(u32, u64)>,
+    ) -> im_core::client::GatewayView {
+        im_core::client::GatewayView {
+            id: 0,
+            name: "home".into(),
+            endpoint: String::new(),
+            registered,
+            chat_tokens: 0,
+            problem: None,
+            halted: None,
+            halted_chat: None,
+            invite_balance: balance,
+            home: true,
+        }
+    }
+
+    #[test]
+    fn the_access_choice_is_off_at_zero_balance() {
+        use super::{access_invitation, AccessInvitation::*};
+        let reason = "You have no invitations left on this server now";
+        assert_eq!(
+            access_invitation(&[gateway(true, Some((0, 0)))]),
+            Off("Invitation with access", reason.into())
+        );
+        // in the delay the reason names the day of the next one
+        let Off(_, text) =
+            access_invitation(&[gateway(true, Some((0, 1_800_000_000)))])
+        else {
+            panic!("the choice is on in the delay");
+        };
+        assert!(text.starts_with(reason));
+        assert!(text.contains("the next one comes on 20"), "{text}");
+        // a balance, or none known, leaves it on
+        assert_eq!(
+            access_invitation(&[gateway(true, Some((3, 0)))]),
+            On("Invitation with access (uses 1 of 3) on home".into())
+        );
+        assert_eq!(
+            access_invitation(&[gateway(true, None)]),
+            On("Invitation with access (uses 1) on home".into())
+        );
+        assert_eq!(
+            access_invitation(&[]),
+            On("Invitation with access (uses 1)".into())
+        );
+    }
+
+    #[test]
+    fn the_new_menu_names_the_server() {
+        use super::{contact_label, on_server};
+        let gateways = [gateway(true, Some((3, 0)))];
+        assert_eq!(on_server(&gateways), " on home");
+        assert_eq!(
+            contact_label(&gateways),
+            "Contact code (the chat only) on home"
+        );
+        assert_eq!(on_server(&[]), "");
+        assert_eq!(contact_label(&[]), "Contact code (the chat only)");
+    }
+
+    #[test]
+    fn the_access_choice_is_off_with_no_registration() {
+        use super::{access_invitation, AccessInvitation::*};
+        assert_eq!(
+            access_invitation(&[gateway(false, Some((3, 0)))]),
+            Off(
+                "Invitation with access",
+                "Invitations need a registration on this server; \
+                 redeem a voucher"
+                    .into()
+            )
+        );
     }
 }

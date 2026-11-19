@@ -539,7 +539,7 @@ impl Client {
             );
             let index = state.chat_index(chat)?;
             let gateway = own_gateway(&state, index, pin.as_ref())?;
-            state.access(gateway)?;
+            state.registered(gateway)?;
             let entry = &state.chats[index];
             ensure!(writes(entry), "chat is not ready");
             ensure!(

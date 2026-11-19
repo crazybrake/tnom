@@ -42,8 +42,13 @@ first start by a code (library): a profile can start from a contact code or
 a group code alone (`Client::initialize_from_code`). it has the gateway of
 the code, no secret, and no self group; it chats, and an action that makes
 a log shows "You have no access to this server. Ask a member for access." A
-voucher later gives access and makes the self group. No flag changed; the
-screens come in task 7 of stage C.
+voucher later gives access and makes the self group. No flag changed.
+
+personal invitation (screens): `/contact access` in the terminal and "+
+New"
+> "Invitation with access" in the GUI make a code that gives the chat and
+access (see "start a chat"). A refused right at the first start shows its
+own text in the first-start form.
 
 invitation rights (library): `Client::make_right` makes a one-time right
 with one invitation token, `Client::balance` shows the invitation balance,
@@ -424,6 +429,22 @@ whose chat is gone closes.
    trusted channel, then presses Enter to confirm it.
 4. type a message and press Enter to send it.
 
+A personal invitation gives a new person the chat and access to your
+server. Run `/contact access` (example: `/contact access`, then `y`). The
+code works once and ends in 24 hours. One invitation of your budget pays
+for it, and a profile with no registration or no invitation left gets a
+text and no code ("You have no invitations left on this server now" or
+"Invitations need a registration on this server; redeem a voucher"). The
+new person pastes the code into the first-start form of `im` or `im-gui`;
+the app registers the profile, makes its self group, and joins the chat. If
+the right was used already, the person gets the chat only and the text
+"This invitation was already used; you have the chat only". In the GUI, "+
+New" has two choices: "Contact code (the chat only)" and "Invitation with
+access (uses 1 of N)"; the second is off, with the reason, at 0
+invitations, in the delay of an invited person, and with no registration.
+The menu, the sheets, and the terminal answers name the server ("on
+SERVER") where the chat or the invitation is made: your home server.
+
 ### start a group
 
 1. run `/group NAME`. you are the owner.
@@ -452,7 +473,7 @@ owner role to another member before it leaves.
 | `/help [CMD]` | show all commands or one command |
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
-| `/contact` | create a code for a new direct chat |
+| `/contact [access]` | create a code for a new direct chat; `access` adds a one-time right to register on your server |
 | `/join CODE` | accept an invitation |
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |

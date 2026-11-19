@@ -15,6 +15,9 @@ pub enum Action {
     /// The view shows no chat, as the GUI chat list does.
     Unselect,
     Contact,
+    /// A contact code that also holds a right to register on the
+    /// home gateway (a personal invitation).
+    ContactAccess,
     Join(Zeroizing<String>),
     /// In a group, the value names a member.
     ShowVerify(Option<String>),

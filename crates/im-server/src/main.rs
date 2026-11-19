@@ -613,7 +613,7 @@ fn vouchers(cli: &Cli, vault: Vault, tls: &TlsRecord, count: u32) -> Exit {
         if cli.qr {
             // A voucher is a secret: the buffer is wiped after use.
             let text = code_text("", &code.encode());
-            println!("{}", &*text);
+            println!("{}", *text);
         } else {
             println!("{}", code.encode());
         }

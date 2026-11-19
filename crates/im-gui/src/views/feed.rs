@@ -740,6 +740,7 @@ fn bubble(
             .gap_1()
             .text_size(t.text_sender)
             .text_color(theme.link)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(sender.clone());
         // a click on the name of a known member opens its menu.
         if let Some(member) = bubble.member.clone() {

@@ -1,14 +1,4 @@
 {
-  "permissions": {
-    "deny": [
-      "Read(./target/**)",
-      "Read(./.cache/**)",
-      "Read(./.superpowers/**)",
-      "Read(./docs/evidence/runs/**)",
-      "Read(./Cargo.lock)",
-      "Read(./tags)"
-    ]
-  },
   "enabledPlugins": {
     "superpowers@anthropic-plugin-directory": true
   }

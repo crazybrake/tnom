@@ -132,7 +132,8 @@ change. the state is of 2026-11-09.
   self group, no chat) and the join error; the worker shows "The chat could
   not open; ask for a new code"; `initialize_from_code` gives the error
   only. tests: `a_refused_redeem_stops_the_join_and_a_retry_works`,
-  `a_registered_profile_stays_open_when_the_join_is_refused`.
+  `a_registered_profile_stays_open_when_the_join_is_refused`,
+  `a_registered_profile_stays_open_when_the_join_gets_no_reply`.
   `is_chat_code` and `read` share one table of magics. tests:
   `im-evidence/tests/access.rs`
   `a_new_person_starts_from_a_personal_invitation`,

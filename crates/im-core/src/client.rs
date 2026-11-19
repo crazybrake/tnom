@@ -743,9 +743,10 @@ impl Client {
 
     /// Like `initialize_from_code`, but when the right of a personal
     /// code registered the profile and the join then failed, the
-    /// profile is finished (it has access, a self group, and no
-    /// chat). The call then gives the opened client and the error of
-    /// the join in the inner result. Any other failure is the outer
+    /// profile is finished (it has access and a self group). The call
+    /// then gives the opened client; the inner result holds the chat
+    /// of a kept attempt (the next sync goes on with it) or else the
+    /// error of the join. Any other failure is the outer
     /// `Err`, as before: no profile, setup resumes.
     pub fn start_from_code(
         mut vault: Vault,
@@ -805,9 +806,11 @@ impl Client {
                 }
                 // The right of the code may have registered the
                 // profile: it is a profile now, with no chat.
+                // A kept attempt resumes with the next sync.
                 let state = client.state()?;
-                if state.chats.is_empty() && !state.unfinished()? {
-                    return Ok((client, Err(error)));
+                if state.first_gateway()?.registration.is_some() {
+                    let kept = state.chats.first().map(|c| c.id.clone());
+                    return Ok((client, kept.ok_or(error)));
                 }
                 Err(error)
             }

@@ -2469,3 +2469,29 @@ fn a_registered_profile_stays_open_when_the_join_is_refused() -> Result<()>
     assert_eq!(setup_of(&bob, &chat), Setup::Ready);
     Ok(())
 }
+
+#[test]
+fn a_registered_profile_stays_open_when_the_join_gets_no_reply(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let code = alice.create_invitation_on(0)?;
+    fixture.fault(Fault::LosePostReply);
+    let vault =
+        Vault::create(&fixture.root.path().join("b"), common::PASSWORD)?;
+    let (mut bob, joined) =
+        Client::start_from_code(vault, fixture.connector(), &code)?;
+    fixture.fault(Fault::None);
+    // the profile is registered and open; a direct join keeps no
+    // attempt, so the error of the join is given
+    assert!(joined.is_err());
+    let snapshot = bob.snapshot()?;
+    assert!(snapshot.gateways[0].registered);
+    assert!(snapshot.has_self);
+    // the profile works: it joins with a new code
+    let next = alice.create_contact()?;
+    let chat = bob.join(&next)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert_eq!(setup_of(&bob, &chat), Setup::Ready);
+    Ok(())
+}

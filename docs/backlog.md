@@ -985,6 +985,30 @@ found in stage D, task 7 (2026-11-20).
   a link code. with the setting `code-warning` off it goes into a chat with
   no warning, while a link code that opens is always refused.
 
+## stage D final review residuals
+
+found in the re-review of the final fix wave of stage D (2026-11-20).
+
+- ghost leaves that remain: a welcome that gets `unauthorized` (another
+  manager rotated the manage token between the merge and the flush) is
+  dropped with no remove; a first try that never reached the server and
+  then meets a refusal of another device gets `conflict` on the retry and
+  removes nobody (the "lost reply" limit). the oversized welcome is in
+  "large groups and welcomes".
+- `remove_refused` (`client/group.rs`) returns an error other than
+  `NotAllowed` as is; a repeated error stops `sync_group` of that chat
+  before `read_boxes` on each pass, and `refused_joiners` has no retry cap.
+- the joiner of a refused welcome is `root_of(package)`, not
+  `StoredRequest.member`. a package with a device-link extension names its
+  root, so the remove takes the whole person; only that person's own device
+  can make such a package. use the member of the request.
+- terminal: `/join` typed in the search prompt (`saved_draft` set) joins
+  with no preview (`crates/im-tui/src/app.rs`).
+- `crates/im-app/src/commands.rs:347`: a comment line of 88 characters
+  (`rustfmt.toml` sets 75).
+- the deferred minor findings of each task of stage D are listed in the
+  merge report of the branch (`feat/gateways-d`).
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

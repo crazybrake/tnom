@@ -86,7 +86,8 @@ with `imd --voucher N --qr`. a direct code carries an optional note of its
 creator, and the receiver's chat takes the note as its label (see
 `/contact` below). the key list of a gateway takes a suite of 1 to 255
 bytes, and an answer in a join box can hold 92160 bytes, so that the
-welcome of a larger group fits.
+welcome of a larger group fits. a welcome over that bound shows "This group
+is too large to add a person by a link" in the chat of the manager.
 
 a code in a message is not blocked any more (stage D): a contact code, a
 group code, a personal invitation, a voucher, or a server code goes into a

@@ -1230,7 +1230,7 @@ fn merged(
             {
                 // A join box cannot take an answer this large: a group
                 // this large cannot admit by a link.
-                state.chats[index].problem = Some(Problem::Invalid);
+                state.chats[index].problem = Some(Problem::GroupTooLarge);
                 continue;
             }
             outgoing.push(Outgoing {

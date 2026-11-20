@@ -1251,3 +1251,15 @@ fn a_join_line_shows_what_the_code_names() {
     let lines = screen(60, 40, &state, &mut ui).join("\n");
     assert!(!lines.contains("Group: Team"), "{lines}");
 }
+
+#[test]
+fn a_group_too_large_for_a_link_shows_its_line() {
+    let mut view = group_chat(Role::Owner, Rights::ALL);
+    view.problem = Some(Problem::GroupTooLarge);
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(100, 12, &state, &mut ui).join("\n");
+    assert!(
+        text.contains("This group is too large to add a person by a link"),
+        "{text}"
+    );
+}

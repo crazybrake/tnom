@@ -125,6 +125,9 @@ pub enum Problem {
     RequestRefused,
     /// The join attempt ended by its time with no answer.
     NoAnswer,
+    /// The welcome of an add is above `MAX_ANSWER`: a group this large
+    /// cannot add a person by a link.
+    GroupTooLarge,
 }
 
 impl Problem {
@@ -155,6 +158,9 @@ impl Problem {
             Self::HasAccess => AccessProblem::HasAccess.description(),
             Self::RequestRefused => "Your request to join was refused",
             Self::NoAnswer => "The invitation ended with no answer",
+            Self::GroupTooLarge => {
+                "This group is too large to add a person by a link"
+            }
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }

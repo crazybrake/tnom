@@ -256,6 +256,17 @@ impl App {
                 );
             }
             Parsed::Text(text) => self.perform(Action::Send(text)),
+            // The first Enter shows what the code names; the text stays
+            // for a second Enter.
+            Parsed::Run(Action::Join(code, note))
+                if self.saved_draft.is_none() =>
+            {
+                self.perform(Action::JoinAsk(code, note));
+                if self.session.state.view().join_confirm.is_none() {
+                    self.ui.composer.clear();
+                    self.composer_changed();
+                }
+            }
             Parsed::Run(action) => {
                 // The draft returns to its chat before a chat change.
                 if self.saved_draft.is_some() {
@@ -868,6 +879,42 @@ mod tests {
         let active = app.session.state.view().active.clone();
         let history = app.ui.histories.get_mut(&active);
         assert!(history.is_none_or(|h| h.older("").is_none()));
+    }
+
+    #[test]
+    fn a_join_asks_first_and_a_second_enter_joins() {
+        use im_core::group::contact::{ContactCode, GroupAdmission};
+        use im_core::group::{GroupKind, InviteKind};
+        use im_wire::Fixed;
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let code = ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 1,
+            kind: GroupKind::Group,
+            title: Some("Team".into()),
+            admission: Some(GroupAdmission {
+                group_id: Fixed([5; 32]),
+                kind: InviteKind::Link,
+            }),
+            right: None,
+            note: None,
+        }
+        .encode()
+        .unwrap();
+        let line = format!("/join {} met at the club", code.as_str());
+        app.ui.composer.set(&line);
+        app.composer_changed();
+        app.submit_composer();
+        assert_eq!(app.ui.composer.text(), line);
+        assert!(app.session.state.view().join_confirm.is_some());
+        app.submit_composer();
+        assert!(app.session.state.view().join_confirm.is_none());
+        assert_eq!(app.ui.composer.text(), "");
     }
 
     #[test]

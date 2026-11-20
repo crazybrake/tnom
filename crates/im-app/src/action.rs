@@ -21,6 +21,9 @@ pub enum Action {
     ContactAccess(NewDirect),
     /// A code and the optional note for the approver of a group.
     Join(Zeroizing<String>, Option<String>),
+    /// The terminal `/join`: the first Enter shows what the code names
+    /// and the note; a second Enter of the same text joins.
+    JoinAsk(Zeroizing<String>, Option<String>),
     /// In a group, the value names a member.
     ShowVerify(Option<String>),
     /// Opens the verification of a member of the active group.

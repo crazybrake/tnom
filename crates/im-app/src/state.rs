@@ -1,12 +1,12 @@
 use crate::action::Action;
-use crate::commands::{self, help_lines, Place, SecretKind};
+use crate::commands::{self, help_lines, Parsed, Place, SecretKind};
 pub use crate::search::{find, Hit};
-use crate::text::clean_text;
-use crate::view::{CodeConfirm, ViewId, ViewState};
+use crate::text::{clean_text, preview_line};
+use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
-    AccessProblem, AskView, ChatId, ChatView, InviteOptions, Problem,
-    Setup, Snapshot, Verification,
+    preview_code, AccessProblem, AskView, ChatId, ChatView, InviteOptions,
+    Problem, Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
@@ -1073,6 +1073,15 @@ impl AppState {
     }
 
     fn edit_draft(&mut self, text: Zeroizing<String>) {
+        let same_join =
+            self.cur().join_confirm.as_ref().is_some_and(|c| {
+                matches!(commands::parse(&text),
+                Parsed::Run(Action::Join(code, note))
+                    if code == c.code && note == c.note)
+            });
+        if !same_join {
+            self.cur_mut().join_confirm = None;
+        }
         let Some(id) = self.cur().active.clone() else {
             return;
         };
@@ -1283,6 +1292,31 @@ impl AppState {
             Action::Join(code, note) => {
                 self.action_pending = true;
                 return vec![Command::Import(code, note)];
+            }
+            Action::JoinAsk(code, note) => {
+                let confirmed = self
+                    .cur_mut()
+                    .join_confirm
+                    .take()
+                    .is_some_and(|c| c.code == code && c.note == note);
+                // A code that does not read joins at once: the join
+                // gives its problem.
+                let line = match preview_code(&code) {
+                    Ok(_) if !confirmed => preview_line(&code),
+                    _ => None,
+                };
+                let Some(mut line) = line else {
+                    return self
+                        .dispatch_current(Action::Join(code, note));
+                };
+                if let Some(note) = &note {
+                    line.push_str(&format!(
+                        "; your note: {}",
+                        clean_text(note)
+                    ));
+                }
+                self.cur_mut().join_confirm =
+                    Some(JoinConfirm { code, note, line });
             }
             Action::ShowVerify(None) => match self.active_chat() {
                 Some(chat)
@@ -1571,6 +1605,7 @@ impl AppState {
             Action::SearchPrevious => self.move_search(false),
             Action::ClosePanel => {
                 self.cur_mut().code_confirm = None;
+                self.cur_mut().join_confirm = None;
                 if matches!(self.cur().panel, Panel::None) {
                     self.cur_mut().search = None;
                 }
@@ -1593,7 +1628,10 @@ impl AppState {
                 return commands;
             }
             Action::Send(text) => return self.send(text),
-            Action::CancelCodeSend => self.cur_mut().code_confirm = None,
+            Action::CancelCodeSend => {
+                self.cur_mut().code_confirm = None;
+                self.cur_mut().join_confirm = None;
+            }
             Action::ShowSettings => {
                 let lines =
                     commands::setting_lines(self.snapshot.code_warning);

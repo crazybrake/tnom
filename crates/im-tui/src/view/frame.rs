@@ -251,12 +251,17 @@ fn draw_composer(
 }
 
 /// The local lines of a code that waits for a second Enter: the
-/// warning and the keys, wrapped at the width. At most 4 lines.
+/// warning or what a `/join` code names, and the keys, wrapped at the
+/// width. At most 4 lines.
 fn confirm_lines(state: &AppState, width: u16) -> Vec<Line<'static>> {
-    let Some(confirm) = &state.view().code_confirm else {
-        return Vec::new();
+    let view = state.view();
+    let text = match (&view.code_confirm, &view.join_confirm) {
+        (Some(confirm), _) => {
+            format!("{} {CONFIRM_KEYS}", confirm.warning)
+        }
+        (None, Some(join)) => format!("{}. {JOIN_KEYS}", join.line),
+        (None, None) => return Vec::new(),
     };
-    let text = format!("{} {CONFIRM_KEYS}", confirm.warning);
     let room = usize::from(width.saturating_sub(2)).max(1);
     let mut lines: Vec<String> = Vec::new();
     for word in text.split(' ') {
@@ -279,6 +284,9 @@ fn confirm_lines(state: &AppState, width: u16) -> Vec<Line<'static>> {
 
 /// The keys of a code that waits for a confirm.
 pub const CONFIRM_KEYS: &str = "Enter sends it; Esc cancels.";
+
+/// The keys of a `/join` that waits for a confirm.
+pub const JOIN_KEYS: &str = "Enter joins; Esc cancels.";
 
 pub(super) fn draw_main(
     frame: &mut Frame,

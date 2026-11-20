@@ -1214,3 +1214,40 @@ fn a_code_line_shows_the_warning() {
     let lines = screen(60, 16, &state, &mut ui).join("\n");
     assert!(!lines.contains("invitation code"), "{lines}");
 }
+
+#[test]
+fn a_join_line_shows_what_the_code_names() {
+    use im_app::action::Action;
+    use im_core::group::contact::{ContactCode, GroupAdmission};
+    let code = ContactCode {
+        endpoint: "gw.test:7443".into(),
+        pin: Fixed([1; 32]),
+        join_box: Fixed([2; 32]),
+        write: Fixed([3; 32]),
+        secret: zeroize::Zeroizing::new([4; 32]),
+        expires_at: 1,
+        kind: GroupKind::Group,
+        title: Some("Team".into()),
+        admission: Some(GroupAdmission {
+            group_id: Fixed([5; 32]),
+            kind: InviteKind::Link,
+        }),
+        right: None,
+        note: None,
+    }
+    .encode()
+    .unwrap();
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    ui.composer.set(&format!("/join {} met at the club", code.as_str()));
+    let ask = Action::JoinAsk(
+        zeroize::Zeroizing::new(code.to_string()),
+        Some("met at the club".into()),
+    );
+    assert!(state.dispatch(ask).is_empty());
+    let lines = screen(60, 40, &state, &mut ui).join("\n");
+    assert!(lines.contains("Group: Team; your note: met at"), "{lines}");
+    assert!(lines.contains("Enter joins; Esc"), "{lines}");
+    state.dispatch(Action::ClosePanel);
+    let lines = screen(60, 40, &state, &mut ui).join("\n");
+    assert!(!lines.contains("Group: Team"), "{lines}");
+}

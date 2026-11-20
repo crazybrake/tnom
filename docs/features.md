@@ -44,6 +44,15 @@ change. the state is of 2026-11-09.
   (`an_own_name_hint_says_note`); `im_core::client::preview_code` names a
   code with no network (`a_preview_names_a_direct_chat_or_a_group`); the
   GUI "Enter a code" sheet shows the preview and a note field for a group.
+  the terminal `/join` sends `Action::JoinAsk`: the first Enter shows
+  `preview_line` and the note (`ViewState.join_confirm`, "Enter joins; Esc
+  cancels."), a second Enter of the same code and note joins, and an edit,
+  Esc, or a chat change drops it; a code that does not read joins at once
+  and gives its problem. tests: im-app state
+  (`a_join_shows_the_code_first_and_joins_at_a_second_enter`,
+  `an_edit_esc_or_a_chat_change_clears_the_join_confirm`), im-tui
+  (`a_join_asks_first_and_a_second_enter_joins`,
+  `a_join_line_shows_what_the_code_names`).
 - a profile keeps a list of gateways (servers): `Gateway` in
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
   connection as gateway 0. each chat holds its gateway ID. tests:

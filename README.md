@@ -449,7 +449,10 @@ whose chat is gone closes.
    the local name of the chat and stays on this device. NOTE is optional;
    the other person sees it before they accept, and their chat starts with
    it as its name. `/contact` with no name shows the usage.
-2. the other person runs `/join CODE`.
+2. the other person runs `/join CODE`. the first Enter shows what the code
+   names ("A direct chat, note: NOTE" or "Group: TITLE") and the own note;
+   a second Enter of the same line joins. an edit, Esc, or a chat change
+   cancels it.
 3. each person runs `/verify` and compares the code through an independent
    trusted channel, then presses Enter to confirm it.
 4. type a message and press Enter to send it.
@@ -507,7 +510,8 @@ owner role to another member before it leaves.
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
 | `/contact [access] NAME [\| NOTE]` | create a code for a new direct chat named NAME; the receiver sees NOTE; `access` adds a one-time right to register on your server |
-| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group |
+| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group; the first Enter shows what the code names, a second Enter joins |
+| `/join im:... met at the club` | example: join with the note "met at the club" |
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |

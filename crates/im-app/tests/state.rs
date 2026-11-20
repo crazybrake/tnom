@@ -1765,3 +1765,52 @@ fn the_code_warning_is_on_in_a_new_profile() {
     };
     assert_eq!(lines, &["code-warning: on".to_owned()]);
 }
+
+fn join_line(state: &AppState) -> Option<String> {
+    state.view().join_confirm.as_ref().map(|c| c.line.clone())
+}
+
+fn imports(commands: &[Command]) -> bool {
+    commands.iter().any(|c| matches!(c, Command::Import(_, _)))
+}
+
+#[test]
+fn a_join_shows_the_code_first_and_joins_at_a_second_enter() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = secret(&real_code(false));
+    let note = Some("met at the club".to_owned());
+    let ask = || Action::JoinAsk(code.clone(), note.clone());
+    assert!(state.dispatch(ask()).is_empty());
+    assert_eq!(
+        join_line(&state).as_deref(),
+        Some("Group: Plans; your note: met at the club")
+    );
+    assert!(imports(&state.dispatch(ask())));
+    assert!(join_line(&state).is_none());
+    // A code that does not read joins at once, and the join tells why.
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(imports(
+        &state.dispatch(Action::JoinAsk(secret("im:abc"), None))
+    ));
+}
+
+#[test]
+fn an_edit_esc_or_a_chat_change_clears_the_join_confirm() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    let code = real_code(false);
+    let ask = || Action::JoinAsk(secret(&code), None);
+    state.dispatch(ask());
+    // The same text in the composer keeps it; another text drops it.
+    state.dispatch(Action::EditDraft(secret(&format!("/join {code}"))));
+    assert!(join_line(&state).is_some());
+    state.dispatch(Action::EditDraft(secret(&format!("/join {code} x"))));
+    assert!(join_line(&state).is_none());
+    assert!(state.dispatch(ask()).is_empty());
+    state.dispatch(Action::ClosePanel);
+    assert!(join_line(&state).is_none());
+    assert!(state.dispatch(ask()).is_empty());
+    state.dispatch(Action::SelectChat("b".into()));
+    assert!(join_line(&state).is_none());
+    assert!(state.dispatch(ask()).is_empty());
+    assert!(imports(&state.dispatch(ask())));
+}

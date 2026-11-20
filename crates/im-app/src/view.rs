@@ -24,6 +24,17 @@ pub struct ViewState {
     pub(crate) read_pending: bool,
     /// A send of a code that waits for a second send of the same text.
     pub code_confirm: Option<CodeConfirm>,
+    /// A terminal `/join` that waits for a second Enter.
+    pub join_confirm: Option<JoinConfirm>,
+}
+
+/// A `/join` that the person sent once. A second Enter of the same
+/// code and note joins; an edit, Esc, or a chat change drops it.
+pub struct JoinConfirm {
+    pub code: Zeroizing<String>,
+    pub note: Option<String>,
+    /// What the code names, and the note, with clean text.
+    pub line: String,
 }
 
 /// A text with a code that the person sent once in the open chat. A
@@ -50,6 +61,7 @@ impl ViewState {
             composer_update: None,
             read_pending: false,
             code_confirm: None,
+            join_confirm: None,
         }
     }
 
@@ -61,5 +73,6 @@ impl ViewState {
         self.read_pending = false;
         self.at_bottom = true;
         self.code_confirm = None;
+        self.join_confirm = None;
     }
 }

@@ -1251,36 +1251,42 @@ pub(super) fn decode(bytes: &[u8]) -> Result<App> {
 /// The version of each `App` record that this build writes.
 const APP_VERSION: u16 = 1;
 
-impl App {
-    fn version(&self) -> u16 {
-        match self {
-            Self::Text { version, .. }
-            | Self::Receipt { version, .. }
-            | Self::Delete { version, .. }
-            | Self::Access { version, .. }
-            | Self::Left { version }
-            | Self::Caps { version, .. }
-            | Self::Keys { version, .. }
-            | Self::AccessAsk { version, .. }
-            | Self::AccessOffer { version, .. }
-            | Self::AccessGrant { version, .. }
-            | Self::AccessRefuse { version, .. }
-            | Self::AccessCancel { version, .. } => *version,
-        }
-    }
-}
+/// The `kind` tags of `App`.
+const APP_KINDS: [&str; 12] = [
+    "text",
+    "receipt",
+    "delete",
+    "access",
+    "left",
+    "caps",
+    "keys",
+    "access_ask",
+    "access_offer",
+    "access_grant",
+    "access_refuse",
+    "access_cancel",
+];
 
-/// Whether a record comes from a newer client: a JSON object with a
-/// string `kind` that is no known kind, or a known kind with a higher
-/// version. Bytes that are no such JSON are no newer record.
+/// Whether a record comes from a newer client: a JSON object whose
+/// string `kind` is unknown, or a known kind with a `version` above
+/// `APP_VERSION`. A known kind of the current version that does not
+/// decode is bad, not newer.
 pub(super) fn is_newer(bytes: &[u8]) -> bool {
-    match serde_json::from_slice::<App>(bytes) {
-        Ok(app) => app.version() > APP_VERSION,
-        Err(_) => serde_json::from_slice::<serde_json::Value>(bytes)
-            .is_ok_and(|value| {
-                value.get("kind").is_some_and(|k| k.is_string())
-            }),
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
+    else {
+        return false;
+    };
+    let Some(kind) = value.get("kind").and_then(|kind| kind.as_str())
+    else {
+        return false;
+    };
+    if !APP_KINDS.contains(&kind) {
+        return true;
     }
+    value
+        .get("version")
+        .and_then(|version| version.as_u64())
+        .is_some_and(|version| version > u64::from(APP_VERSION))
 }
 
 #[cfg(test)]
@@ -1300,6 +1306,8 @@ mod tests {
         assert!(is_newer(br#"{"kind":"poll"}"#));
         assert!(!is_newer(br#"{"kind":1}"#));
         assert!(!is_newer(b"[1]"));
+        // A known kind of the current version with bad fields is bad.
+        assert!(!is_newer(br#"{"kind":"text","version":1}"#));
     }
 
     #[test]

@@ -12,12 +12,12 @@ use crate::{
         device::{sign_link, verify_link, DeviceChange, DeviceLink},
         extension::member_extensions,
         forget_signer,
-        link_code::GatewayGrant,
+        link_code::{GatewayGrant, GRANT_VERSION},
         load_signer, new_identity, GroupKind, LogRef, MemberId,
     },
     mailbox::ServiceError,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use im_wire::{Blob, Code, Fixed, Operation, Reply, Token};
 use openmls::prelude::{BasicCredential, CredentialWithKey};
@@ -420,6 +420,7 @@ pub(super) fn take_grant(
     state: &mut State,
     grant: &GatewayGrant,
 ) -> Result<GatewayId> {
+    ensure!(grant.version == GRANT_VERSION, "invalid gateway grant");
     let known = state.gateway_by_pin(&grant.pin).is_some();
     let id = find_or_add(
         state,
@@ -449,6 +450,7 @@ pub(super) fn take_grant(
 /// What the other devices need to use a gateway of this profile.
 pub(super) fn grant_of(gateway: &Gateway) -> GatewayGrant {
     GatewayGrant {
+        version: GRANT_VERSION,
         endpoint: gateway.connection.endpoint.clone(),
         pin: gateway.connection.pin.clone(),
         name: gateway.name.clone(),

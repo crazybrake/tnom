@@ -185,6 +185,7 @@ impl LinkCode {
 /// name. D1 answers in the answer slot of the post.
 #[derive(Serialize, Deserialize)]
 pub struct LinkRequest {
+    pub version: u16,
     /// The self group key package of D2.
     pub key_package: Vec<u8>,
     pub name: String,
@@ -238,14 +239,30 @@ pub fn open_link_request(
     );
     let request: LinkRequest = serde_json::from_slice(&plaintext)
         .map_err(|_| anyhow!("invalid link request"))?;
-    ensure!(valid_own_name(&request.name), "invalid link request");
+    ensure!(
+        request.version == LINK_REQUEST_VERSION
+            && valid_own_name(&request.name),
+        "invalid link request"
+    );
     Ok(request)
+}
+
+/// The version of a link request that this build writes and reads.
+pub const LINK_REQUEST_VERSION: u16 = 1;
+/// The version of a gateway grant that this build writes and reads.
+pub const GRANT_VERSION: u16 = 1;
+
+fn grant_version() -> u16 {
+    GRANT_VERSION
 }
 
 /// A gateway of the profile, given to a device that links or that is
 /// linked. It holds secrets, so it has no `Debug`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct GatewayGrant {
+    /// A grant of an older profile has no version: it is version 1.
+    #[serde(default = "grant_version")]
+    pub version: u16,
     pub endpoint: String,
     pub pin: Token,
     pub name: String,
@@ -354,7 +371,11 @@ pub fn open_link_reply(
     let gateways: Vec<GatewayGrant> =
         serde_json::from_slice(&plaintext[100..100 + length])
             .map_err(|_| anyhow!("invalid link reply"))?;
-    ensure!(!gateways.is_empty(), "invalid link reply");
+    ensure!(
+        !gateways.is_empty()
+            && gateways.iter().all(|grant| grant.version == GRANT_VERSION),
+        "invalid link reply"
+    );
     Ok(LinkReply {
         log: LogRef {
             log: fixed(0)?,
@@ -437,10 +458,33 @@ mod tests {
 
     fn request(name: &str) -> LinkRequest {
         LinkRequest {
+            version: LINK_REQUEST_VERSION,
             key_package: vec![9; 40],
             name: name.into(),
             reply_key: Fixed([10; 32]),
         }
+    }
+
+    #[test]
+    fn a_link_request_of_another_version_is_refused() {
+        let mut other = request("Phone");
+        other.version = 2;
+        let sealed = seal_link_request(&[4; 32], &other).unwrap();
+        assert!(open_link_request(&[4; 32], &sealed).is_err());
+    }
+
+    #[test]
+    fn a_gateway_grant_of_another_version_is_refused() {
+        let mut other = grant(1, true, false);
+        other.version = 2;
+        let (private, public) = new_reply_key().unwrap();
+        let leaf = MemberId(Fixed([11; 32]));
+        let sealed =
+            seal_link_reply(&[4; 32], &reply(vec![other]), &public, &leaf)
+                .unwrap();
+        assert!(
+            open_link_reply(&[4; 32], &sealed, &private, &leaf).is_err()
+        );
     }
 
     #[test]
@@ -501,6 +545,7 @@ mod tests {
         enrollment: bool,
     ) -> GatewayGrant {
         GatewayGrant {
+            version: GRANT_VERSION,
             endpoint: format!("gw{pin}.test:7443"),
             pin: Fixed([pin; 32]),
             name: format!("gw{pin}.test"),

@@ -23,7 +23,7 @@ use crate::{
         link_code::{
             new_reply_key, open_link_reply, open_link_request, sas,
             seal_link_reply, seal_link_request, ExpiredLink, LinkCode,
-            LinkReply, LinkRequest, LINK_LIFETIME,
+            LinkReply, LinkRequest, LINK_LIFETIME, LINK_REQUEST_VERSION,
         },
         load_signer, new_identity, DeviceEntry, SelfState,
     },
@@ -453,6 +453,7 @@ impl Client {
         let request = seal_link_request(
             &code.secret,
             &LinkRequest {
+                version: LINK_REQUEST_VERSION,
                 key_package: package,
                 name: name.to_owned(),
                 reply_key: reply_key.clone(),

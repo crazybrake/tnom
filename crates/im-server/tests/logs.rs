@@ -933,6 +933,30 @@ fn an_old_version_gets_upgrade() {
 }
 
 #[test]
+fn an_answer_over_the_limit_is_invalid() {
+    let (_dir, mut service) = service();
+    let log = log(&mut service);
+    let (join_box, write) = join_box(&mut service, &log);
+    post(&mut service, &join_box, &write, vec![1]);
+    let big = answer(
+        &mut service,
+        &log,
+        &join_box,
+        1,
+        vec![1; im_wire::MAX_ANSWER + 1],
+    );
+    assert!(matches!(big, Outcome::Error(Code::Invalid)));
+    let fits = answer(
+        &mut service,
+        &log,
+        &join_box,
+        1,
+        vec![1; im_wire::MAX_ANSWER],
+    );
+    assert!(matches!(fits, Outcome::Ok(_)));
+}
+
+#[test]
 fn a_manager_answers_a_request_once() {
     let (_dir, mut service) = service();
     let log = log(&mut service);

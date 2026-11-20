@@ -61,15 +61,14 @@ authenticity in that case.
   server and makes no log; each action that makes a log is refused on the
   client, so a code gives no free log. a link code or a voucher is not
   accepted as a start code.
-- control: an answer in a join box is at most 131072 bytes. the records,
-  the requests, and the answers of a log together stay under 64 MiB (and
-  under the total limit of the server), also in closed boxes. a sweep
-  removes a request 14 days after its post, and an answer 14 days after it
-  was written. the sweep runs when a log is made. a request or an answer
-  makes room by removing the oldest records of its log, as an append does.
-  the joiner makes no log on the server, so a joiner gets no free log. only
-  the holder of the read token that matches the posted hash reads an
-  answer.
+- control: an answer in a join box is at most 65536 bytes. the records, the
+  requests, and the answers of a log together stay under 64 MiB (and under
+  the total limit of the server), also in closed boxes. a sweep removes a
+  request 14 days after its post, and an answer 14 days after it was
+  written. the sweep runs when a log is made. a request or an answer makes
+  room by removing the oldest records of its log, as an append does. the
+  joiner makes no log on the server, so a joiner gets no free log. only the
+  holder of the read token that matches the posted hash reads an answer.
 - control: the note of a join request is a claim of the joiner, not an
   identity. only the readers of the join box see it; it is gone after the
   decision, and it never goes into own names or the group state. the

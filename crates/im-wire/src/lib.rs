@@ -155,8 +155,10 @@ pub mod features {
     pub const BALANCE: &str = "balance";
 }
 pub const MAX_JOIN_REQUEST: usize = 8192;
-/// The most bytes of an answer in a join box.
-pub const MAX_ANSWER: usize = MAX_ENVELOPE;
+/// The most bytes of an answer in a join box (the raw bytes of the
+/// blob). It is under `MAX_ENVELOPE`, so that an answer always fits a
+/// frame.
+pub const MAX_ANSWER: usize = 65536;
 pub const MAX_FETCH: u32 = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

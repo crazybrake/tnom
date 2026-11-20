@@ -76,7 +76,8 @@ fn kind_byte(kind: TokenKind) -> u8 {
 /// The signed bytes: the tag, the pin, the counter (big-endian), the
 /// count of keys, then for each key in list order its kind, its ID,
 /// `starts_at`, and `ends_at` (big-endian), then the length of its
-/// suite (one byte) and the suite (UTF-8). The tag keeps the message
+/// suite (one byte, 1 to 255 in a list that `verify` takes) and the
+/// suite (UTF-8). The tag keeps the message
 /// apart from a TLS signature of the same key. A count above 255 is
 /// written as 255; `verify` refuses such a list before.
 pub fn key_list_message(
@@ -109,7 +110,13 @@ impl SignedKeyList {
             (kind_byte(pair[0].kind), pair[0].starts_at)
                 < (kind_byte(pair[1].kind), pair[1].starts_at)
         });
-        if self.keys.len() > MAX_LISTED_KEYS || !rising {
+        // The message writes the suite length in one byte: an empty
+        // suite is no suite, and a longer one would not be exact.
+        let suites = self
+            .keys
+            .iter()
+            .all(|key| (1..=255).contains(&key.suite.len()));
+        if self.keys.len() > MAX_LISTED_KEYS || !rising || !suites {
             return Err(KeyListError::Form);
         }
         let digest: [u8; 32] =
@@ -274,6 +281,27 @@ mod tests {
         let list = sign(&gateway, 1, keys[..8].to_vec());
         assert_eq!(list.verify(&pin(&gateway)), Ok(()));
         let list = sign(&gateway, 1, keys);
+        assert_eq!(list.verify(&pin(&gateway)), Err(KeyListError::Form));
+    }
+
+    #[test]
+    fn a_key_with_an_empty_suite_is_refused() {
+        let gateway = identity();
+        let mut one = key(TokenKind::Chat, 10);
+        one.suite = String::new();
+        let list = sign(&gateway, 1, vec![one]);
+        assert_eq!(list.verify(&pin(&gateway)), Err(KeyListError::Form));
+    }
+
+    #[test]
+    fn a_key_with_a_long_suite_is_refused() {
+        let gateway = identity();
+        let mut one = key(TokenKind::Chat, 10);
+        one.suite = "s".repeat(255);
+        let list = sign(&gateway, 1, vec![one.clone()]);
+        assert_eq!(list.verify(&pin(&gateway)), Ok(()));
+        one.suite = "s".repeat(256);
+        let list = sign(&gateway, 1, vec![one]);
         assert_eq!(list.verify(&pin(&gateway)), Err(KeyListError::Form));
     }
 

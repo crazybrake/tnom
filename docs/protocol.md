@@ -105,12 +105,12 @@ box IDs and all tokens are random 32-byte values.
   joiner keeps. the same bytes with the same hash get the first number; the
   same bytes with another hash get `conflict`.
 - `answer` takes `log`, `manage`, `join_box`, `number`, and `answer` (at
-  most 131072 bytes). it stores one answer for a request. a second answer
-  gets `conflict`, an unknown number gets `invalid`, and an answer that
-  takes the payload of the log over 64 MiB gets `quota`. the payload of a
-  log counts its records, the requests of its join boxes, and their
-  answers. `post_join` and `append` get `quota` by the same sum, and the
-  total limit of the server counts the same bytes. a trim of a full log
+  most 65536 bytes, `invalid` over it). it stores one answer for a request.
+  a second answer gets `conflict`, an unknown number gets `invalid`, and an
+  answer that takes the payload of the log over 64 MiB gets `quota`. the
+  payload of a log counts its records, the requests of its join boxes, and
+  their answers. `post_join` and `append` get `quota` by the same sum, and
+  the total limit of the server counts the same bytes. a trim of a full log
   removes records only. a request or an answer first removes the oldest
   records of its log to make room, as an append does; it gets `quota` only
   when requests and answers alone would pass the limit.
@@ -149,7 +149,8 @@ wire forms:
 - a listed key is `{"kind", "id", "starts_at", "ends_at", "suite"}`.
   `suite` is `ristretto255-SHA512` and is part of the signed key list
   message (the tag is `im token key list v2`): the length of the suite (one
-  byte) and the suite follow `ends_at` of each key.
+  byte) and the suite follow `ends_at` of each key. a suite of 1 to 255
+  bytes is valid; a client refuses a list with another suite length.
 - a signed key list is `{"counter", "keys", "certificate", "signature"}`:
   `keys` has at most 8 listed keys, `certificate` is the TLS certificate of
   the gateway (DER, base64url), and `signature` is the signature of the TLS

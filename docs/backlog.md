@@ -648,12 +648,9 @@ this work needs a spec before a plan.
   text.
 
 - server, `gateways.rs:182-197`: a dead path in `Mailboxes::features`.
-- server, keylist verify: the suite is not bounded (over 255 bytes) and not
-  checked for an empty value.
 - server, `lib.rs:413`: the `upgrade` and `invalid` refusals skip the
   request log and the statistics.
-- server, answers: `MAX_ANSWER` equals `MAX_ENVELOPE`, so the size check is
-  dead and untested; `PostJoin` has an inline purge that repeats
+- server, answers: `PostJoin` has an inline purge that repeats
   `purge_requests` (`lib.rs:960`); the retention sweep runs only on
   `CreateLog`, so a row can stay past 14 days; `FetchJoins` lists before
   the purge; the total-limit check in `check_room` runs before eviction.

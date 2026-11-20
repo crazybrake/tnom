@@ -21,7 +21,8 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Result};
 use im_wire::{
-    Blob, Code, Fixed, LogId, Operation, Reply, Token, MAX_FETCH,
+    Blob, Code, Fixed, LogId, Operation, Reply, Token, MAX_ANSWER,
+    MAX_FETCH,
 };
 use openmls::prelude::KeyPackage;
 use rusqlite::Connection;
@@ -1167,6 +1168,14 @@ fn merged(
             payload.extend_from_slice(&seq.to_be_bytes());
             payload.extend_from_slice(&chain.0);
             payload.extend_from_slice(welcome.data());
+            if matches!(reply, Target::Answer { .. })
+                && payload.len() > MAX_ANSWER
+            {
+                // A join box cannot take an answer this large: a group
+                // this large cannot admit by a link.
+                state.chats[index].problem = Some(Problem::Invalid);
+                continue;
+            }
             outgoing.push(Outgoing {
                 chat: chat_id.clone(),
                 payload: Blob::new(payload)?,

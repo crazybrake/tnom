@@ -182,16 +182,18 @@ change. the state is of 2026-11-09.
   padding)). the key is SHA-256("im-code-envelope-v1\0" || salt) and the
   nonce is fixed (the salt is random for each code). the inner size is 384,
   768, 1536, or 2944 bytes. it gives no secrecy; the text shows no kind and
-  the size shows no kind. `open` removes inner spaces and line breaks,
-  refuses a text over 4096 characters, and accepts the canonical form only.
-  new magics: `IMINV008` (direct), `IMINV009` (group), `IMINV010` (direct
-  with a right), `IMLNK005`, `IMVCH002` (`CHAT_MAGICS`, `LINK_MAGICS`,
-  `code_family` in `im-core/src/codes.rs`). a plain code of the older forms
-  (`IMINV005` to `IMINV007`, `IMLNK004`, `IMVCH001`) reads as "older
-  version" and is never decoded; `imv1:` and `ims1:` keep their forms. an
-  open link offer keeps only its salt (`LinkOffer.salt`), so its text does
-  not change between views. tests: `im-wire/src/envelope.rs`
-  (`a_body_round_trips`, `each_sealed_text_has_a_sealed_length`,
+  the size shows no kind. `open` needs the exact prefix `im:` and removes
+  spaces and line breaks after it
+  (`spaces_inside_the_prefix_are_not_removed`), refuses a text over 4096
+  characters, and accepts the canonical form only. new magics: `IMINV008`
+  (direct), `IMINV009` (group), `IMINV010` (direct with a right),
+  `IMLNK005`, `IMVCH002` (`CHAT_MAGICS`, `LINK_MAGICS`, `code_family` in
+  `im-core/src/codes.rs`). a plain code of the older forms (`IMINV005` to
+  `IMINV007`, `IMLNK004`, `IMVCH001`) reads as "older version" and is never
+  decoded; `imv1:` and `ims1:` keep their forms. an open link offer keeps
+  only its salt (`LinkOffer.salt`), so its text does not change between
+  views. tests: `im-wire/src/envelope.rs` (`a_body_round_trips`,
+  `each_sealed_text_has_a_sealed_length`,
   `spaces_and_line_breaks_around_a_code_are_read`,
   `a_plain_old_code_gives_its_magic`), `im-wire/src/voucher.rs`
   (`a_voucher_round_trips_in_the_envelope`). an older voucher (plain

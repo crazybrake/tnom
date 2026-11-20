@@ -480,12 +480,12 @@ the envelope gives no secrecy: anybody who has the text can compute the
 key. its aim is that the text shows no kind (no readable `IMINV` prefix in
 the base64url) and that the size shows no kind (the padding puts a direct
 code, a group code, and a link code into the same few sizes). a reader
-trims the text, removes spaces and line breaks inside it (a code that a
-mail or a chat wrapped), refuses a text over 4096 characters, and accepts
-only the canonical form. a text that does not open is no code. the open
-offer of a device link keeps its salt (`LinkOffer.salt`, see
-[storage](storage.md)), so that the text of the offer is the same each time
-it is shown.
+trims the text, needs the exact prefix `im:` at its start, removes spaces
+and line breaks after the prefix (a code that a mail or a chat wrapped),
+refuses a text over 4096 characters, and accepts only the canonical form. a
+text that does not open is no code. the open offer of a device link keeps
+its salt (`LinkOffer.salt`, see [storage](storage.md)), so that the text of
+the offer is the same each time it is shown.
 
 ## contact code
 

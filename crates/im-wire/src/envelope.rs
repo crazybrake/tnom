@@ -78,14 +78,17 @@ pub fn is_sealed_length(chars: usize) -> bool {
 }
 
 /// Trims ASCII whitespace at both ends and removes `\r`, `\n`, and
-/// spaces inside (a code wrapped over lines).
+/// spaces after the prefix (a code wrapped over lines). The prefix must
+/// be exact; a text with no prefix gives `None`.
 fn clean(text: &str) -> Option<Zeroizing<String>> {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
     if text.len() > MAX_TEXT {
         return None;
     }
+    let rest = text.strip_prefix(PREFIX)?;
     let mut out = Zeroizing::new(String::with_capacity(text.len()));
-    out.extend(text.chars().filter(|c| !matches!(c, '\r' | '\n' | ' ')));
+    out.push_str(PREFIX);
+    out.extend(rest.chars().filter(|c| !matches!(c, '\r' | '\n' | ' ')));
     Some(out)
 }
 
@@ -222,6 +225,19 @@ mod tests {
             open(&format!(" {} ", *t)).unwrap().as_slice(),
             b.as_slice()
         );
+    }
+
+    #[test]
+    fn spaces_inside_the_prefix_are_not_removed() {
+        let b = body(100);
+        let t = seal(&b).unwrap();
+        let rest = &t[PREFIX.len()..];
+        assert!(open(&format!("i m:{rest}")).is_none());
+        assert!(open(&format!("im :{rest}")).is_none());
+        assert!(open(&format!("i\nm:{rest}")).is_none());
+        // A break right after the prefix is part of a wrapped code.
+        let after = format!("im:\n{rest}");
+        assert_eq!(open(&after).unwrap().as_slice(), b.as_slice());
     }
 
     #[test]

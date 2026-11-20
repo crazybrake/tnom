@@ -1006,8 +1006,37 @@ found in the re-review of the final fix wave of stage D (2026-11-20).
   with no preview (`crates/im-tui/src/app.rs`).
 - `crates/im-app/src/commands.rs:347`: a comment line of 88 characters
   (`rustfmt.toml` sets 75).
-- the deferred minor findings of each task of stage D are listed in the
-  merge report of the branch (`feat/gateways-d`).
+- deferred minor findings of the task reviews of stage D, still open:
+  - core: `seal_request_bytes` is `pub` with `doc(hidden)`; the
+    `request_symbols` test vector is captured from the code itself;
+    `waiting_code` parses the key package on each snapshot.
+  - refusal: `reject` fails as a whole when `seal_refusal` fails (it must
+    drop the request anyway); `join_reject_tells_the_joiner` does not
+    assert the answer on the server; no end-to-end test of a refusal for
+    another package; `close_old_joins` closes an old attempt with no line.
+  - join screens: the GUI sends a typed note with a direct join when the
+    code changes from a group code to a direct code (the core ignores it);
+    no test of a wrapped code with the note on its last line; the GUI
+    preview runs on each render; `MAX_JOIN_CODE`, `MAX_CODE`, and
+    `MAX_TEXT` are three constants of 4096; a wrapped old or newer code
+    with a note is not joined.
+  - envelope: the largest code wrapped with short lines is refused (inner
+    white space counts in the 4096 guard); no direct tests of nonzero
+    padding, a bad length, or a valid tag at a foreign size; `plain_magic`
+    does not clean a wrapped text; the guard counts bytes; the base64 chunk
+    buffer and a failed-decode buffer are not zeroized.
+  - codes: `link_device` returns a plain `String`; a non-UTF-8 note makes a
+    direct code invalid (it should read as no note); a note with spaces at
+    its ends shows them; no test that an invalid chat name makes nothing on
+    the server; no test of the preview line text; no test of the
+    oversized-welcome path.
+  - warning: `crates/im-tui/src/view/frame.rs` shifts the layout chunks by
+    one; a damaged personal code gets the text of a chat code; the GUI
+    paste of a server code lost its hint "Settings > Server";
+    `the_code_warning_is_on_in_a_new_profile` checks only `AppState`; a
+    slash line with a space before it is a message (it still gets the
+    warning); the GUI switch of the warning is in the Devices window,
+    because an open profile has no settings screen.
 
 ## links and references
 

@@ -553,16 +553,25 @@ code cannot be sent to a person in a chat".
     and keeps the line in the input; a second Enter on the same unchanged
     text sends it; any edit or Esc clears the confirm. `/join CODE [NOTE]`
     stays as it is.
+  - a setting "Warn before a code goes into a chat", on by default (owner,
+    2026-11-20). it is kept in the profile (vault state, a serde default of
+    true), so the GUI and the terminal of one profile share it:
+    `Client::set_code_warning(on: bool)` and `Snapshot.code_warning: bool`.
+    GUI: a switch in the settings of the profile; terminal:
+    `/set code-warning on|off` (`/set` with no words lists the settings).
+    off: a chat code and a right code go out with no warning; a device link
+    code stays refused (Claude's call).
 
 - [ ] **Step 1: write the failing tests**: `commands.rs`:
       `a_group_code_is_a_chat_code`, `a_personal_code_is_a_right_code`,
       `a_voucher_is_a_right_code`; `state.rs`:
       `a_code_in_a_chat_waits_for_a_confirm`,
       `a_second_send_of_the_same_code_goes_out`,
-      `an_edit_clears_the_confirm`, `a_link_code_is_still_refused`; GUI
-      composer model: `a_pasted_code_stays_in_the_field`,
-      `send_of_a_code_asks_first`; TUI screen:
-      `a_code_line_shows_the_warning`.
+      `an_edit_clears_the_confirm`, `a_link_code_is_still_refused`,
+      `with_the_warning_off_a_code_goes_at_once`,
+      `the_code_warning_is_on_in_a_new_profile`; GUI composer model:
+      `a_pasted_code_stays_in_the_field`, `send_of_a_code_asks_first`; TUI
+      screen: `a_code_line_shows_the_warning`.
 - [ ] **Step 2: run** `cargo test -q -p im-app`; expected: FAIL.
 - [ ] **Step 3: implement** the kinds, the warning, the confirm state in
       `im-app`, then the GUI sheet and the terminal confirm.

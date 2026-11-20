@@ -216,16 +216,31 @@ pub fn code_from(rest: &str) -> Zeroizing<String> {
 /// code the whole text is the code and there is no note. An empty note
 /// is no note.
 pub fn code_and_note(rest: &str) -> (Zeroizing<String>, Option<String>) {
+    use im_core::client::{preview_code, JoinProblem};
     let words: Vec<&str> =
         rest.split(is_frame).filter(|word| !word.is_empty()).collect();
     if let Some(first) = words.iter().position(|w| w.starts_with("im:")) {
-        let mut code = Zeroizing::new(String::new());
+        // The capacity never grows, so no partial copy stays in freed
+        // memory.
+        let mut code = Zeroizing::new(String::with_capacity(
+            rest.len().min(MAX_JOIN_CODE + 1),
+        ));
         for (index, word) in words.iter().enumerate().skip(first) {
-            code.push_str(word);
-            if code.len() > MAX_JOIN_CODE {
+            if code.len() + word.len() > MAX_JOIN_CODE {
                 break;
             }
-            if im_core::client::preview_code(&code).is_ok() {
+            code.push_str(word);
+            let end = match preview_code(&code) {
+                Ok(_) => true,
+                // The magic of a newer or older code shows at once, so
+                // the first word names the code and a wrapped code of
+                // this kind is not joined; its problem shows.
+                Err(JoinProblem::Newer | JoinProblem::Unsupported) => {
+                    index == first
+                }
+                Err(_) => false,
+            };
+            if end {
                 let note = words[index + 1..].join(" ");
                 return (code, (!note.is_empty()).then_some(note));
             }

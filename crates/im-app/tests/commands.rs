@@ -676,3 +676,23 @@ fn join_takes_a_note_after_the_code() {
     };
     assert_eq!((got.as_str(), note), ("im:abcdef", None));
 }
+
+#[test]
+fn a_note_stays_apart_from_an_expired_or_newer_code() {
+    use im_core::group::contact::ContactCode;
+    let mut expired = ContactCode::read(&all_codes()[1]).unwrap();
+    expired.expires_at = 1;
+    // An expired group code still reads: the join shows "expired".
+    let group = expired.encode().unwrap().to_string();
+    // A code of a newer number.
+    let newer = "im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned();
+    for code in [group, newer] {
+        let Parsed::Run(Action::Join(got, note)) =
+            parse(&format!("/join {code} from work"))
+        else {
+            panic!("expected join");
+        };
+        assert_eq!(got.as_str(), code);
+        assert_eq!(note.as_deref(), Some("from work"));
+    }
+}

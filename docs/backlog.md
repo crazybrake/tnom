@@ -795,6 +795,55 @@ would push the messages out.
   (stage D, task 1).
 - size of the work: a stage of its own, about the size of stage C.
 
+## server statistics and backups
+
+owner request 2026-11-20: the operator needs anonymous numbers about the
+server, and copies of the database for a restore.
+
+today `imd` writes `stats.json` (mode 0600) every `STATS_EVERY`: the live
+logs, the stored bytes, the total limit, and a row for each day
+(registrations, tokens issued and spent for chats and invitations,
+exchanges, refunds, quota refusals); `imd --stats` reads it
+(`crates/im-server/src/stats.rs`).
+
+statistics, to add:
+
+- the server knows no persons, only registrations and logs. "users" can
+  only be counts of registrations: new each day, and active (a registration
+  that got tokens in the last 7 and 30 days), never a list or an ID;
+- records: appended each day, stored now, removed by the retention each
+  day; stored bytes by kind (logs, join boxes, answers, file store later);
+- join boxes and requests: open requests, answers each day, requests that
+  ended with no answer;
+- invitations: rights made, redeemed, ended unused;
+- load: connections and requests each day, refusals by code (`quota`,
+  `upgrade`, `unauthorized`, `invalid`); see the point "statistics" in
+  "gateways stage A follow-ups";
+- health: the database size, free disk, the age of the last backup;
+- an export for monitoring (for example a Prometheus text file or endpoint
+  on localhost only).
+
+rules: counts only, by day, no time finer than a day, no row for one
+registration or one log, so that the numbers cannot link a person to a
+chat. small counts (below 10) can show as "<10".
+
+backups, to add:
+
+- `imd --backup PATH`: a consistent copy while the server runs (SQLite
+  `VACUUM INTO` or the online backup API), with the key files and the
+  config; a schedule and a count of kept copies in the server config.
+- the copy holds only what the server holds (ciphertext, hashes, token
+  keys), but the token keys and the TLS key are secrets: the copy needs
+  mode 0600 and encryption at rest (for example with `age`).
+- a restore rolls the server back in time. the threats to handle: spent
+  tokens and rights are usable again (a double spend), logs lose their last
+  records (clients see `history_differs` or missed records), and join boxes
+  lose answers. to do: a restore records a "restored at" mark, refuses
+  tokens of key periods that were in use after the copy, and clients get a
+  clear problem text.
+- `imd --restore PATH` with checks: the schema version, the server pin, and
+  a refusal to start over a newer database.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning

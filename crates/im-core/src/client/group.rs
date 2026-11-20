@@ -13,7 +13,9 @@ use crate::{
             open_request, ContactCode, GroupAdmission, LIFETIME,
             MAX_LINK_LIFE,
         },
-        device, load_signer, new_identity, Change, GroupKind, GroupState,
+        device,
+        extension::valid_own_name,
+        load_signer, new_identity, Change, GroupKind, GroupState,
         InviteKind, InviteRecord, LogRef, MemberId, Rights, Role,
     },
 };
@@ -656,6 +658,9 @@ impl Client {
                                 },
                                 member,
                                 auto: auto_admits(record),
+                                note: request
+                                    .note
+                                    .filter(|note| valid_own_name(note)),
                             });
                         }
                     }

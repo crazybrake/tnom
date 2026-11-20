@@ -795,6 +795,7 @@ mod tests {
             title: String::new(),
             role: None,
             requests: Vec::new(),
+            request_code: None,
             invites: Vec::new(),
             can_create: true,
             asks: Vec::new(),

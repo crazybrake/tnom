@@ -3,6 +3,7 @@
 
 use super::verification_hash;
 use anyhow::Result;
+use sha2::{Digest, Sha256};
 
 /// Index order is part of the protocol: never reorder this table.
 pub const SYMBOLS: [(&str, &str); 64] = [
@@ -83,6 +84,29 @@ pub fn verification_symbols(
     let mut head = [0u8; 16];
     head.copy_from_slice(&hash[..16]);
     Ok(indexes(head))
+}
+
+/// 12 indexes into [`SYMBOLS`] for a join request: the first 72 bits of
+/// SHA-256 over the domain, the group ID, and the signature key of the
+/// joiner leaf, 6 bits each, most significant bit first. Both sides
+/// compute it, so a manager can compare it with the screen of the joiner.
+pub fn request_symbols(
+    group_id: &[u8],
+    signature_key: &[u8],
+) -> [usize; 12] {
+    let mut hash = Sha256::new();
+    hash.update(b"im-request-code-v1\0");
+    hash.update(group_id);
+    hash.update(signature_key);
+    let hash: [u8; 32] = hash.finalize().into();
+    let mut head = [0u8; 16];
+    head[..9].copy_from_slice(&hash[..9]);
+    let value = u128::from_be_bytes(head);
+    let mut found = [0usize; 12];
+    for (index, slot) in found.iter_mut().enumerate() {
+        *slot = ((value >> (122 - 6 * index)) & 63) as usize;
+    }
+    found
 }
 
 /// The symbols of a shown hexadecimal code, so that a screen can show

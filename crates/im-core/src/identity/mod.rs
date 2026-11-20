@@ -1,6 +1,8 @@
 mod symbols;
 
-pub use symbols::{symbols_of_code, verification_symbols, SYMBOLS};
+pub use symbols::{
+    request_symbols, symbols_of_code, verification_symbols, SYMBOLS,
+};
 
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};

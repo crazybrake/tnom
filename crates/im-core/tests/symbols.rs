@@ -67,3 +67,16 @@ fn a_shown_code_gives_the_same_symbols() {
     );
     assert_eq!(symbols_of_code("abc"), None);
 }
+
+#[test]
+fn request_symbols_are_stable() {
+    use im_core::identity::request_symbols;
+    let found = request_symbols(&[1; 32], &[2; 32]);
+    assert_eq!(found, request_symbols(&[1; 32], &[2; 32]));
+    assert_ne!(found, request_symbols(&[3; 32], &[2; 32]));
+    assert_ne!(found, request_symbols(&[1; 32], &[3; 32]));
+    assert_eq!(found, EXPECTED_REQUEST);
+}
+
+const EXPECTED_REQUEST: [usize; 12] =
+    [9, 5, 63, 7, 2, 38, 37, 55, 21, 29, 26, 1];

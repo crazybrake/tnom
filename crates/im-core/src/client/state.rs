@@ -301,6 +301,9 @@ pub(super) struct StoredRequest {
     pub reply: Target,
     pub member: MemberId,
     pub auto: bool,
+    /// The note of the joiner; only a valid note is stored.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Leave proposals of a departing chat. They are void when the epoch
@@ -424,6 +427,9 @@ pub(super) struct PendingJoin {
     /// The exact sealed request; a retry posts the same bytes.
     pub request: Option<Blob>,
     pub posted: Posted,
+    /// The note for the approver; the sealed request carries it.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

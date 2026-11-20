@@ -554,7 +554,7 @@ impl InfoPanel {
         let requests: Vec<(usize, String)> = chat
             .requests
             .iter()
-            .map(|name| clean_text(name))
+            .map(|request| clean_text(&request.name))
             .enumerate()
             .collect();
         let t = theme::tokens();
@@ -1163,7 +1163,7 @@ impl InfoPanel {
 mod tests {
     use super::super::info::InfoPanel;
     use crate::bridge::Bridge;
-    use crate::model::fixtures::group;
+    use crate::model::fixtures::{group, request};
     use crate::model::members::MemberAction;
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
     use im_app::action::Action;
@@ -1371,7 +1371,7 @@ mod tests {
         use im_core::group::InviteKind;
         let (info, bridge, cx) = info(cx);
         let mut chat = team(three());
-        chat.requests = vec!["ann".into(), "bob".into()];
+        chat.requests = vec![request("ann"), request("bob")];
         let invite = |kind| InviteView {
             kind,
             uses_left: 3,
@@ -1396,7 +1396,7 @@ mod tests {
         let mut chat = team(three());
         chat.role = Some(Role::Member);
         chat.rights = Rights(Rights::SEND | Rights::INVITE);
-        chat.requests = vec!["ann".into()];
+        chat.requests = vec![request("ann")];
         bridge.update(cx, |b, cx| {
             b.session.state.apply(Event::Update(snapshot(chat), true));
             cx.notify();

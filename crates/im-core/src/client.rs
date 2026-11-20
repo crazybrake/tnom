@@ -29,9 +29,11 @@ use crate::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
             NewerCode, UnsupportedCode, LIFETIME, REQUEST_VERSION,
         },
+        extension::valid_own_name,
         new_identity, AnswerRef, GroupKind, GroupState, InviteKind,
         MemberId, Rights, Role,
     },
+    identity::request_symbols,
     mailbox::ServiceError,
     vault::{random_bytes, Vault},
 };
@@ -261,6 +263,35 @@ pub struct PeerAccess {
     pub access: bool,
 }
 
+/// A join request that waits for a manager.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestView {
+    /// The local name of the joiner.
+    pub name: String,
+    /// The note of the joiner; only a valid note shows.
+    pub note: Option<String>,
+    /// The symbols that the joiner sees too.
+    pub code: [usize; 12],
+}
+
+/// The request code of an own group attempt that waits, from the
+/// signature key of the own key package and the expected group.
+fn waiting_code(chat: &Chat) -> Option<[usize; 12]> {
+    if !matches!(
+        chat.stage,
+        Stage::PreparingGroupJoin { .. }
+            | Stage::Joining { group: true, .. }
+    ) {
+        return None;
+    }
+    let pending = chat.pending_join.as_ref()?;
+    let package = sync::valid_package(pending.package.data()).ok()?;
+    Some(request_symbols(
+        &pending.group_id.0,
+        package.leaf_node().signature_key().as_slice(),
+    ))
+}
+
 #[derive(Clone)]
 pub struct InviteView {
     pub kind: InviteKind,
@@ -287,8 +318,11 @@ pub struct ChatView {
     /// The own role in a group.
     pub role: Option<Role>,
     pub members: Vec<MemberView>,
-    /// Local names of the people whose join requests wait for approval.
-    pub requests: Vec<String>,
+    /// The join requests that wait for approval.
+    pub requests: Vec<RequestView>,
+    /// While the own group attempt waits: the code that the approver
+    /// sees with the request, so that both sides can compare it.
+    pub request_code: Option<[usize; 12]>,
     pub invites: Vec<InviteView>,
     /// The own rights in a group; none in a direct chat.
     pub rights: Rights,
@@ -1049,6 +1083,43 @@ impl Client {
     /// that the profile is in, or waits for, opens that chat: it posts no
     /// request, also when the code is expired.
     pub fn join(&mut self, text: &str) -> Result<ChatId> {
+        self.join_checked(text, None, true)
+    }
+
+    /// Like `join`, with a note for the approver of a group. The note
+    /// has the rules of an own name; an invalid or empty note is an
+    /// error before any post. A direct code and a group that the
+    /// profile already has ignore the note.
+    pub fn join_with_note(
+        &mut self,
+        text: &str,
+        note: Option<&str>,
+    ) -> Result<ChatId> {
+        self.join_checked(text, note, true)
+    }
+
+    /// Like `join_with_note`, but sends the note as it is.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn join_with_note_unchecked(
+        &mut self,
+        text: &str,
+        note: Option<&str>,
+    ) -> Result<ChatId> {
+        self.join_checked(text, note, false)
+    }
+
+    fn join_checked(
+        &mut self,
+        text: &str,
+        note: Option<&str>,
+        check: bool,
+    ) -> Result<ChatId> {
+        if check {
+            if let Some(note) = note {
+                ensure!(valid_own_name(note), "invalid note");
+            }
+        }
         self.right_used = false;
         let code = ContactCode::read(text.trim()).map_err(code_problem)?;
         let state = self.state()?;
@@ -1088,7 +1159,11 @@ impl Client {
         }
         self.need_answers(&state, gateway)?;
         if code.admission.is_some() {
-            return self.start_group_join(&code, gateway);
+            return self.start_group_join(
+                &code,
+                gateway,
+                note.map(str::to_owned),
+            );
         }
         let (own, package) = self.vault.transaction(|conn| {
             let (signer, credential, own) = new_identity(conn)?;
@@ -1743,8 +1818,16 @@ impl Client {
                     .requests
                     .iter()
                     .filter(|r| !r.auto)
-                    .map(|r| chat.name_of(&r.member))
+                    .map(|r| RequestView {
+                        name: chat.name_of(&r.member),
+                        note: r.note.clone(),
+                        code: request_symbols(
+                            chat.group.as_deref().unwrap_or(&[]),
+                            &r.member.0 .0,
+                        ),
+                    })
                     .collect(),
+                request_code: waiting_code(chat),
                 invites: group
                     .map(|group| {
                         group

@@ -337,8 +337,12 @@ fn draw_group_panel(
             chat.requests
                 .iter()
                 .enumerate()
-                .map(|(index, name)| {
-                    row(format!("{}  {}", index + 1, clean_text(name)))
+                .map(|(index, request)| {
+                    row(format!(
+                        "{}  {}",
+                        index + 1,
+                        clean_text(&request.name)
+                    ))
                 })
                 .collect(),
         ),

@@ -76,7 +76,7 @@ pub fn header_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::fixtures::{chat, group};
+    use crate::model::fixtures::{chat, group, request};
 
     #[test]
     fn a_group_shows_the_member_count() {
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn the_header_counts_the_requests() {
         let mut team = group("g", "Team", im_core::group::Rights::INVITE);
-        team.requests = vec!["ann".into(), "bob".into()];
+        team.requests = vec![request("ann"), request("bob")];
         let (_, subtitle) = header_lines(&team, Some(true));
         assert_eq!(
             subtitle.text(),

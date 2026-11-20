@@ -11,6 +11,14 @@ use im_tui::composer::Composer;
 use im_tui::view::{copyable_code, start_view, UiState, VerifyView};
 use im_wire::Fixed;
 
+fn request(name: &str) -> im_core::client::RequestView {
+    im_core::client::RequestView {
+        name: name.into(),
+        note: None,
+        code: [0; 12],
+    }
+}
+
 #[test]
 fn top_line_shows_label_verification_and_other_unread() {
     for width in WIDTHS {
@@ -715,7 +723,7 @@ fn group_chat(role: Role, rights: u8) -> ChatView {
 #[test]
 fn group_top_line_shows_title_count_and_role() {
     let mut view = group_chat(Role::Admin, Rights::ALL);
-    view.requests = vec!["owl-bee".into(), "dog-cat".into()];
+    view.requests = vec![request("owl-bee"), request("dog-cat")];
     let (state, mut ui) = open(vec![view]);
     let lines = screen(80, 12, &state, &mut ui);
     assert!(lines[0].contains("Team · 3 members · admin"), "{}", lines[0]);
@@ -837,7 +845,7 @@ fn the_start_view_is_words_on_a_plain_console() {
 fn members_panel_marks_own_entry_and_roles() {
     let mut view = group_chat(Role::Admin, Rights::ALL);
     view.members[1].verified = true;
-    view.requests = vec!["owl-bee".into()];
+    view.requests = vec![request("owl-bee")];
     view.invites = vec![InviteView {
         kind: InviteKind::Link,
         uses_left: 4,

@@ -8,6 +8,14 @@ use im_core::client::{
 use im_core::group::{GroupKind, MemberId, Rights, Role};
 use std::path::PathBuf;
 
+pub fn request(name: &str) -> im_core::client::RequestView {
+    im_core::client::RequestView {
+        name: name.into(),
+        note: None,
+        code: [0; 12],
+    }
+}
+
 pub fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
         id: id.into(),
@@ -25,6 +33,7 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         title: String::new(),
         role: None,
         requests: Vec::new(),
+        request_code: None,
         invites: Vec::new(),
         can_create: true,
         asks: Vec::new(),

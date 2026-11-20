@@ -1932,3 +1932,70 @@ fn events_a_text_of_a_higher_version_gives_a_newer_line() -> Result<()> {
     assert!(incoming(&bob, &ids[1]).is_empty());
     Ok(())
 }
+
+#[test]
+fn join_note_shows_to_the_approver() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let bob_group = bob.join_with_note(&code, Some("bob from work"))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let requests = view(&alice, &group).requests;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].note.as_deref(), Some("bob from work"));
+    approve_one(&mut alice, &mut bob, &group, &bob_group)?;
+    for (client, id) in [(&alice, &group), (&bob, &bob_group)] {
+        let shown = view(client, id);
+        assert!(shown
+            .members
+            .iter()
+            .all(|member| member.own_name.as_deref()
+                != Some("bob from work")));
+        assert_ne!(shown.own_name.as_deref(), Some("bob from work"));
+    }
+    Ok(())
+}
+
+#[test]
+fn join_request_code_is_the_same_on_both_sides() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let bob_group = bob.join(&code)?;
+    let waiting = view(&bob, &bob_group).request_code;
+    assert!(waiting.is_some());
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&alice, &group).requests[0].code, waiting.unwrap());
+    assert_eq!(view(&alice, &group).request_code, None);
+    approve_one(&mut alice, &mut bob, &group, &bob_group)?;
+    assert_eq!(view(&bob, &bob_group).request_code, None);
+    Ok(())
+}
+
+#[test]
+fn join_note_that_is_invalid_shows_as_no_note() -> Result<()> {
+    for note in ["a".repeat(1000), "bob\u{202e}evil".to_owned()] {
+        let fixture = Fixture::new()?;
+        let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+        bob.join_with_note_unchecked(&code, Some(&note))?;
+        sync_all(&mut [&mut alice, &mut bob])?;
+        let requests = view(&alice, &group).requests;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].note, None);
+    }
+    Ok(())
+}
+
+#[test]
+fn join_note_is_refused_locally_when_invalid() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let posts = fixture.shared.appends.lock().unwrap().len();
+    for note in ["", "  ", "a\u{202e}b", &"a".repeat(1000)] {
+        let error = bob.join_with_note(&code, Some(note)).unwrap_err();
+        assert!(error.to_string().contains("invalid note"), "{error}");
+    }
+    assert!(bob.snapshot()?.chats.is_empty());
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&alice, &group).requests.len(), 0);
+    assert_eq!(fixture.shared.appends.lock().unwrap().len(), posts);
+    Ok(())
+}

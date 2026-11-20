@@ -61,6 +61,7 @@ impl Client {
         &mut self,
         code: &ContactCode,
         gateway: GatewayId,
+        note: Option<String>,
     ) -> Result<ChatId> {
         let admission = code.admission.clone().ok_or_else(invalid)?;
         let id = self.vault.transaction(|conn| {
@@ -90,6 +91,7 @@ impl Client {
                 package: Blob::new(package)?,
                 request: None,
                 posted: Posted::No,
+                note,
             });
             let id = chat.id.clone();
             state.chats.push(chat);
@@ -131,7 +133,7 @@ impl Client {
                     &JoinRequest {
                         version: REQUEST_VERSION,
                         key_package: pending.package.data().to_vec(),
-                        note: None,
+                        note: pending.note.clone(),
                     },
                 )?;
                 pending.request = Some(Blob::new(request)?);
@@ -292,6 +294,7 @@ mod tests {
             package: Blob::new(vec![9])?,
             request: None,
             posted: Posted::Unknown,
+            note: None,
         });
         close_attempt(&mut chat);
         assert!(matches!(chat.stage, Stage::Closed));

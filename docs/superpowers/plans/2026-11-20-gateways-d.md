@@ -67,7 +67,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 
 ## part D1: the join
 
-### task 1: versions and unknown fields in client payloads
+### Task 1: versions and unknown fields in client payloads
 
 **Files:**
 
@@ -132,7 +132,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 - [ ] **step 6: commit** "core: versions and open fields in client
   payloads".
 
-### task 2: the note of a joiner and the request code
+### Task 2: the note of a joiner and the request code
 
 **Files:**
 
@@ -193,7 +193,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
       expected: PASS.
 - [ ] **step 6: commit** "core: a note and a request code in a group join".
 
-### task 3: the refusal and the end of an attempt
+### Task 3: the refusal and the end of an attempt
 
 **Files:**
 
@@ -252,7 +252,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 - [ ] **step 6: commit** "core: a refusal answer and a clear end of a
   join".
 
-### task 4: the screens of D1
+### Task 4: the screens of D1
 
 **Files:**
 
@@ -302,7 +302,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 - [ ] **step 6: commit** "gui, tui: the note, the request code, and the
   refusal on screens".
 
-### task 5: documents of D1 and the D1 gate
+### Task 5: documents of D1 and the D1 gate
 
 **Files:**
 
@@ -325,7 +325,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 
 ## part D2: the codes
 
-### task 6: the code envelope
+### Task 6: the code envelope
 
 **Files:**
 
@@ -368,7 +368,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 - [ ] **step 4: run** the same; expected: PASS.
 - [ ] **step 5: commit** "wire: one envelope for the codes".
 
-### task 7: each code family in the envelope
+### Task 7: each code family in the envelope
 
 **Files:**
 
@@ -423,7 +423,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
       `--test access voucher`; expected: PASS.
 - [ ] **step 5: commit** "codes: each family in the envelope".
 
-### task 8: the name of a new direct chat and its note
+### Task 8: the name of a new direct chat and its note
 
 **Files:**
 
@@ -485,7 +485,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
       `cargo build -p im-gui -p im-tui`; expected: PASS.
 - [ ] **step 5: commit** "chats: a name and a note for a new direct chat".
 
-### task 9: bounds of answers and suites
+### Task 9: bounds of answers and suites
 
 **Files:**
 
@@ -512,7 +512,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 - [ ] **step 4: run** the same; expected: PASS.
 - [ ] **step 5: commit** "wire: bounds of answers and key suites".
 
-### task 10: documents of D2 and the stage gate
+### Task 10: documents of D2 and the stage gate
 
 **Files:**
 

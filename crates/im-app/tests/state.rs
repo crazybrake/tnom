@@ -7,6 +7,7 @@ use im_core::client::{
     Snapshot, Verification,
 };
 use im_core::group::{GroupKind, MemberId, Rights, Role};
+use im_core::identity::SYMBOLS;
 use im_core::server_code::ServerCode;
 use im_wire::Fixed;
 use std::path::PathBuf;
@@ -1049,8 +1050,14 @@ fn an_unknown_member_id_fails() {
 #[test]
 fn member_hint_marks_a_clash() {
     use im_app::text::member_hint;
-    assert_eq!(member_hint(Some("Ann"), true).as_deref(), Some("(Ann!)"));
-    assert_eq!(member_hint(Some("Ann"), false).as_deref(), Some("(Ann)"));
+    assert_eq!(
+        member_hint(Some("Ann"), true).as_deref(),
+        Some("(note: Ann!)")
+    );
+    assert_eq!(
+        member_hint(Some("Ann"), false).as_deref(),
+        Some("(note: Ann)")
+    );
     assert_eq!(member_hint(None, false), None);
 }
 
@@ -1521,4 +1528,33 @@ fn the_answer_of_a_contact_names_the_server() {
     shot.gateways[0].name = "alpha".into();
     state.apply(Event::Created("a".into(), shot));
     assert!(notice(&state).starts_with("Group created on alpha;"));
+}
+
+#[test]
+fn requests_list_shows_note_and_code() {
+    use im_app::text::request_line;
+    use im_core::client::RequestView;
+    let mut request = RequestView {
+        name: "ann".into(),
+        note: Some("from work".into()),
+        code: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    };
+    let symbols: Vec<&str> = (0..12).map(|i| SYMBOLS[i].0).collect();
+    let line = request_line(2, &request);
+    assert_eq!(
+        line,
+        format!("2. ann  note: from work  code: {}", symbols.join(" "))
+    );
+    request.note = None;
+    assert!(!request_line(1, &request).contains("note:"));
+}
+
+#[test]
+fn a_preview_line_names_the_code_or_its_problem() {
+    use im_app::text::preview_line;
+    assert_eq!(preview_line(""), None);
+    assert_eq!(
+        preview_line("im:abc").as_deref(),
+        Some(im_core::client::JoinProblem::Invalid.description())
+    );
 }

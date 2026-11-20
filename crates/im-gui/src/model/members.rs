@@ -347,12 +347,38 @@ pub fn member_header(member: &MemberView) -> Vec<String> {
     let mut lines = vec![clean_text(&member.name)];
     if let Some(own) = &member.own_name {
         let mark = if member.name_clash { "!" } else { "" };
-        lines.push(format!("own name: {}{mark}", clean_text(own)));
+        lines.push(format!("note: {}{mark}", clean_text(own)));
     }
     if let Some(alias) = &member.alias {
         lines.push(format!("alias: {}", clean_text(alias)));
     }
     lines
+}
+
+/// One row of the request list in the group info: the shown name, the
+/// note, and the request code that the joiner sees too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestRow {
+    pub name: String,
+    pub note: Option<String>,
+    pub code: String,
+}
+
+pub fn request_rows(chat: &ChatView) -> Vec<RequestRow> {
+    chat.requests
+        .iter()
+        .map(|request| RequestRow {
+            name: clean_text(&request.name),
+            note: request
+                .note
+                .as_deref()
+                .map(|note| format!("note: {}", clean_text(note))),
+            code: format!(
+                "code: {}",
+                im_app::text::request_symbols(&request.code)
+            ),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -387,6 +413,19 @@ mod tests {
             member(4, "rob", Role::Reader, false),
         ];
         chat
+    }
+
+    #[test]
+    fn a_request_row_has_the_note_and_the_code() {
+        let mut chat = team(Role::Owner, Rights::ALL);
+        let mut ann = crate::model::fixtures::request("ann");
+        ann.note = Some("from work".into());
+        chat.requests = vec![ann, crate::model::fixtures::request("bob")];
+        let rows = request_rows(&chat);
+        assert_eq!(rows[0].name, "ann");
+        assert_eq!(rows[0].note.as_deref(), Some("note: from work"));
+        assert!(rows[0].code.starts_with("code: "));
+        assert_eq!(rows[1].note, None);
     }
 
     #[test]
@@ -444,7 +483,7 @@ mod tests {
         let row =
             rows.iter().find(|r| r.id == chat.members[0].id).unwrap();
         assert_eq!(row.title, "Bo");
-        assert_eq!(row.hint.as_deref(), Some("(Bob!)"));
+        assert_eq!(row.hint.as_deref(), Some("(note: Bob!)"));
     }
 
     #[test]
@@ -683,7 +722,7 @@ mod tests {
         bob.alias = Some("Bo".into());
         assert_eq!(
             member_header(&bob),
-            ["koala", "own name: Bob!", "alias: Bo"]
+            ["koala", "note: Bob!", "alias: Bo"]
         );
     }
 

@@ -201,7 +201,10 @@ fn action_name(action: &Action) -> String {
     match action {
         Action::Contact => "Contact".into(),
         Action::ContactAccess => "ContactAccess".into(),
-        Action::Join(code) => format!("Join {}", code.as_str()),
+        Action::Join(code, None) => format!("Join {}", code.as_str()),
+        Action::Join(code, Some(note)) => {
+            format!("Join {} note {note}", code.as_str())
+        }
         Action::ShowVerify(None) => "ShowVerify".into(),
         Action::ConfirmVerify => "ConfirmVerify".into(),
         Action::Rename(name) => format!("Rename {name}"),

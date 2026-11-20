@@ -34,6 +34,7 @@ use gpui_component::message_scroller::{
 use gpui_component::Disableable as _;
 use gpui_component::{ActiveTheme, Sizable as _};
 use im_app::action::Action;
+use im_app::text::request_symbols;
 use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
 use im_core::group::MemberId;
@@ -925,13 +926,19 @@ fn banner_row(
     let theme = cx.theme();
     let color =
         if banner.is_error() { theme.danger } else { theme.warning };
+    let text = match banner {
+        Banner::RequestCode(code) => {
+            format!("{} {}", banner.text(), request_symbols(&code))
+        }
+        _ => banner.text().to_owned(),
+    };
     let row = div()
         .px_4()
         .py_1()
         .text_sm()
         .bg(color.opacity(0.15))
         .text_color(color)
-        .child(banner.text());
+        .child(text);
     if !matches!(banner, Banner::Unverified | Banner::KeyChanged) {
         return row.into_any_element();
     }

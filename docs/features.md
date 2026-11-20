@@ -24,6 +24,14 @@ change. the state is of 2026-11-09.
   `an_app_record_with_an_unknown_field_reads`,
   `events_a_record_of_an_unknown_kind_gives_a_newer_line`,
   `events_a_text_of_a_higher_version_gives_a_newer_line`.
+- screens of a group join request: `/join CODE [NOTE]`
+  (`join_takes_a_note_after_the_code`), `/requests` rows with note and code
+  (`requests_list_shows_note_and_code`), the request code and the refusal
+  line of a waiting join (`a_waiting_join_shows_its_request_code`,
+  `a_refused_join_shows_its_line`), the note hint
+  (`an_own_name_hint_says_note`); `im_core::client::preview_code` names a
+  code with no network (`a_preview_names_a_direct_chat_or_a_group`); the
+  GUI "Enter a code" sheet shows the preview and a note field for a group.
 - a profile keeps a list of gateways (servers): `Gateway` in
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
   connection as gateway 0. each chat holds its gateway ID. tests:

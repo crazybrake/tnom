@@ -868,7 +868,7 @@ fn members_panel_marks_own_entry_and_roles() {
     assert!(!line("fox-owl").contains("you"), "{text}");
     state.dispatch(im_app::action::Action::ShowRequests);
     let text = screen(80, 20, &state, &mut ui).join("\n");
-    assert!(text.contains("1  owl-bee"), "{text}");
+    assert!(text.contains("1. owl-bee"), "{text}");
     state.dispatch(im_app::action::Action::ShowInvites);
     let text = screen(80, 20, &state, &mut ui).join("\n");
     assert!(text.contains("1  link"), "{text}");
@@ -933,9 +933,12 @@ fn an_own_name_is_a_grey_hint_after_the_local_name() {
     let (state, mut ui) = open(vec![view]);
     let text = screen(80, 12, &state, &mut ui).join("\n");
     let line = text.lines().find(|l| l.contains("hello")).unwrap();
-    assert!(line.contains("fox-owl") && line.contains("(anna)"), "{text}");
+    assert!(
+        line.contains("fox-owl") && line.contains("(note: anna)"),
+        "{text}"
+    );
     let line = text.lines().find(|l| l.contains("again")).unwrap();
-    assert!(line.contains("(anna!)"), "{text}");
+    assert!(line.contains("(note: anna!)"), "{text}");
 }
 
 #[test]
@@ -1011,9 +1014,9 @@ fn members_panel_shows_aliases_and_own_names() {
     };
     let boss = line("Boss");
     assert!(boss.contains("fox-owl") && boss.contains("owner"), "{text}");
-    assert!(boss.contains("(anna!)"), "{text}");
-    assert!(line("bee-dog").contains("(anna!)"), "{text}");
-    assert!(line("cat-elk").contains("(me)"), "{text}");
+    assert!(boss.contains("(note: anna!)"), "{text}");
+    assert!(line("bee-dog").contains("(note: anna!)"), "{text}");
+    assert!(line("cat-elk").contains("(note: me)"), "{text}");
 }
 
 #[test]
@@ -1138,4 +1141,56 @@ fn a_notice_with_a_hint_shows_the_command() {
     let last = lines.last().unwrap();
     assert!(last.contains("asks for access to the server"));
     assert!(last.contains("/access accept or /access refuse"));
+}
+
+#[test]
+fn an_own_name_hint_says_note() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    let mut first = message("hello", false, Delivery::PeerReceived);
+    first.sender = Some("fox-owl".into());
+    first.sender_own_name = Some("anna".into());
+    view.messages = vec![first];
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(80, 12, &state, &mut ui).join("\n");
+    assert!(text.contains("note: anna"), "{text}");
+    assert!(!text.contains("says"), "{text}");
+}
+
+#[test]
+fn a_waiting_join_shows_its_request_code() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.setup = Setup::Pending;
+    view.request_code = Some([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(100, 12, &state, &mut ui).join("\n");
+    let symbols: Vec<&str> = (0..12).map(|i| SYMBOLS[i].0).collect();
+    assert!(
+        text.contains(&format!(
+            "Your request code: {}",
+            symbols.join(" ")
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_refused_join_shows_its_line() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    view.setup = Setup::Pending;
+    view.problem = Some(Problem::RequestRefused);
+    let (state, mut ui) = open(vec![view]);
+    let text = screen(100, 12, &state, &mut ui).join("\n");
+    assert!(text.contains("Your request to join was refused"), "{text}");
+}
+
+#[test]
+fn the_requests_panel_shows_note_and_code() {
+    let mut view = group_chat(Role::Admin, Rights::ALL);
+    let mut ann = request("ann");
+    ann.note = Some("from work".into());
+    view.requests = vec![ann];
+    let (mut state, mut ui) = open(vec![view]);
+    state.dispatch(im_app::action::Action::ShowRequests);
+    let text = screen(120, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("1. ann  note: from work  code: "), "{text}");
 }

@@ -134,7 +134,7 @@ pub enum Command {
     /// A contact code with a right to register (a personal
     /// invitation).
     CreateInvitation,
-    Import(Zeroizing<String>),
+    Import(Zeroizing<String>, Option<String>),
     Send(ChatId, Zeroizing<String>),
     Verify(ChatId, String),
     Draft(ChatId, Zeroizing<String>),
@@ -372,8 +372,9 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             let text = Zeroizing::new(client.create_invitation()?);
             Event::Invitation(text, client.snapshot()?)
         }
-        Command::Import(text) => {
-            let chat = client.join(text.as_str())?;
+        Command::Import(text, note) => {
+            let chat =
+                client.join_with_note(text.as_str(), note.as_deref())?;
             Event::Imported(chat, client.snapshot()?)
         }
         Command::Send(chat, text) => {

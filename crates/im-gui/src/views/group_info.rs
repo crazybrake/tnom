@@ -8,8 +8,8 @@ use super::{
 };
 use crate::model::members::{
     access_block, chat_balance, chat_registered, member_header,
-    member_menu, member_rows, role_label, row, sections, MemberAction,
-    MemberRow,
+    member_menu, member_rows, request_rows, role_label, row, sections,
+    MemberAction, MemberRow, RequestRow,
 };
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
@@ -27,7 +27,6 @@ use im_app::action::Action;
 use im_app::commands::{
     LINK_DAYS, LINK_USES, MAX_LINK_DAYS, MAX_LINK_USES,
 };
-use im_app::text::clean_text;
 use im_app::time::day;
 use im_core::client::{AccessProblem, ChatView};
 use im_core::group::{GroupKind, InviteKind};
@@ -551,12 +550,8 @@ impl InfoPanel {
                 (index, text)
             })
             .collect();
-        let requests: Vec<(usize, String)> = chat
-            .requests
-            .iter()
-            .map(|request| clean_text(&request.name))
-            .enumerate()
-            .collect();
+        let requests: Vec<(usize, RequestRow)> =
+            request_rows(chat).into_iter().enumerate().collect();
         let t = theme::tokens();
         let muted = cx.theme().muted_foreground;
         let label =
@@ -616,7 +611,7 @@ impl InfoPanel {
         if !requests.is_empty() && self.decides(cx) {
             panel = panel
                 .child(label(format!("Requests ({})", requests.len())));
-            for (index, name) in requests {
+            for (index, row) in requests {
                 panel = panel.child(
                     div()
                         .debug_selector(move || format!("request-{index}"))
@@ -627,8 +622,19 @@ impl InfoPanel {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .child(name),
+                                .child(div().truncate().child(row.name))
+                                .children(row.note.map(|note| {
+                                    div()
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .child(note)
+                                }))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .child(row.code),
+                                ),
                         )
                         .child(
                             Button::new(("approve", index))

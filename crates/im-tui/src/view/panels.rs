@@ -3,7 +3,7 @@ use super::{Style, UiState, VerifyView};
 use crate::{cell_width, verification_visible, wrap_text};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use im_app::state::{AppState, Panel};
-use im_app::text::{clean_text, member_hint};
+use im_app::text::{clean_text, member_hint, request_line};
 use im_core::client::{ChatView, TransferState};
 use im_core::group::InviteKind;
 use im_core::identity::{symbols_of_code, SYMBOLS};
@@ -338,11 +338,7 @@ fn draw_group_panel(
                 .iter()
                 .enumerate()
                 .map(|(index, request)| {
-                    row(format!(
-                        "{}  {}",
-                        index + 1,
-                        clean_text(&request.name)
-                    ))
+                    row(request_line(index + 1, request))
                 })
                 .collect(),
         ),

@@ -1,4 +1,7 @@
-use im_core::client::{unsafe_display_char, GatewayView, Snapshot};
+use im_core::client::{
+    unsafe_display_char, GatewayView, RequestView, Snapshot,
+};
+use im_core::identity::SYMBOLS;
 
 /// Replaces characters that could change how a terminal shows nearby text.
 pub fn clean_text(input: &str) -> String {
@@ -8,12 +11,49 @@ pub fn clean_text(input: &str) -> String {
         .collect()
 }
 
-/// The grey hint after a sender or member name: the own name that the
-/// member set, and a mark "!" when another member uses the same one.
+/// The grey hint after a sender or member name: the note that the
+/// member set as the own name, and a mark "!" when another member
+/// uses the same one.
 pub fn member_hint(own_name: Option<&str>, clash: bool) -> Option<String> {
     own_name.map(|own| {
         let mark = if clash { "!" } else { "" };
-        format!("({}{mark})", clean_text(own))
+        format!("(note: {}{mark})", clean_text(own))
+    })
+}
+
+/// The twelve symbols of a join request, as emoji with one space
+/// between them: the form that the verification screen shows first.
+pub fn request_symbols(code: &[usize; 12]) -> String {
+    code.iter()
+        .map(|index| SYMBOLS[*index % SYMBOLS.len()].0)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One row of the list of join requests: `N. NAME  note: TEXT  code:
+/// SYMBOLS`. A request with no note has no note part.
+pub fn request_line(number: usize, request: &RequestView) -> String {
+    let mut line = format!("{number}. {}", clean_text(&request.name));
+    if let Some(note) = &request.note {
+        line.push_str(&format!("  note: {}", clean_text(note)));
+    }
+    line.push_str(&format!("  code: {}", request_symbols(&request.code)));
+    line
+}
+
+/// The line under the code field of a join form: what the code names,
+/// or why it fails. None for an empty code.
+pub fn preview_line(code: &str) -> Option<String> {
+    use im_core::client::{preview_code, CodePreview};
+    if code.is_empty() {
+        return None;
+    }
+    Some(match preview_code(code) {
+        Ok(CodePreview::Direct { .. }) => "A direct chat".to_owned(),
+        Ok(CodePreview::Group { title }) => {
+            format!("Group: {}", clean_text(&title))
+        }
+        Err(problem) => problem.description().to_owned(),
     })
 }
 

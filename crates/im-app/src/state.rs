@@ -1227,9 +1227,9 @@ impl AppState {
                     crate::text::home_server(&self.snapshot.gateways);
                 return vec![Command::CreateInvitation];
             }
-            Action::Join(code) => {
+            Action::Join(code, note) => {
                 self.action_pending = true;
-                return vec![Command::Import(code)];
+                return vec![Command::Import(code, note)];
             }
             Action::ShowVerify(None) => match self.active_chat() {
                 Some(chat)

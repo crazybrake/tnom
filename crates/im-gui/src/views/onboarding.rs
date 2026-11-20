@@ -46,6 +46,19 @@ impl Fields {
         }
     }
 
+    /// Copies the field text into zeroized memory; the field keeps it.
+    pub fn peek(
+        field: &Entity<InputState>,
+        cx: &App,
+    ) -> Zeroizing<String> {
+        let text = field.read(cx).text();
+        let mut out = Zeroizing::new(String::with_capacity(text.len()));
+        for chunk in text.chunks() {
+            out.push_str(chunk);
+        }
+        out
+    }
+
     /// Copies the field text into zeroized memory, then clears it.
     pub fn take(
         field: &Entity<InputState>,

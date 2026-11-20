@@ -437,11 +437,15 @@ SERVER") where the chat or the invitation is made: your home server.
 2. run `/invite` for a one-time code, or `/link` for a code that several
    people can use: `/link uses=10 days=3`. a link has 50 uses and lives 7
    days by default, and each request waits for approval.
-3. each person runs `/join CODE`. a one-time code admits at once. for a
-   link, the top line shows `N requests`; `/requests` lists them, and an
-   owner or an admin with `invite` decides with `/approve N` or
-   `/reject N`. a second `/join` of any code of the same group opens the
-   chat or the waiting attempt and sends nothing.
+3. each person runs `/join CODE [NOTE]`; the rest of the line after the
+   code is an optional note for the approver of a group (default: none;
+   example: `/join im:... from the choir`). a one-time code admits at once.
+   for a link, the top line shows `N requests`; `/requests` lists them as
+   `N. NAME  note: TEXT  code: SYMBOLS` (the waiting person sees the same
+   symbols as "Your request code"), and an owner or an admin with `invite`
+   decides with `/approve N` or `/reject N`. a second `/join` of any code
+   of the same group opens the chat or the waiting attempt and sends
+   nothing.
 4. `/members` lists members with their roles. each member has a random
    local name that only your client knows; other people see other names.
 5. `/role MEMBER admin` gives a role, and `/remove MEMBER` removes a
@@ -460,7 +464,7 @@ owner role to another member before it leaves.
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
 | `/contact [access]` | create a code for a new direct chat; `access` adds a one-time right to register on your server |
-| `/join CODE` | accept an invitation |
+| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group |
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |

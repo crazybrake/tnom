@@ -23,6 +23,7 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
+use im_app::text::preview_line;
 use im_app::view::ViewId;
 use im_core::client::AccessProblem;
 use im_core::group::valid_title;
@@ -41,6 +42,8 @@ pub struct NewChat {
     /// True while the "Enter a code" sheet is open.
     pub(crate) joining: bool,
     pub(crate) field: Entity<InputState>,
+    /// The note for the approver of a group; empty each time.
+    pub(crate) note: Entity<InputState>,
     /// True while the "New group" sheet is open.
     pub(crate) naming: bool,
     pub(crate) title: Entity<InputState>,
@@ -66,6 +69,10 @@ impl NewChat {
         let title = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Group title")
         });
+        let note = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Note for the approver (optional)")
+        });
         let subscriptions = vec![
             cx.observe(&bridge, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -79,6 +86,17 @@ impl NewChat {
             ),
             cx.subscribe_in(
                 &field,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.accept(window, cx)
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &note,
                 window,
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
@@ -94,6 +112,7 @@ impl NewChat {
             popup: None,
             joining: false,
             field,
+            note,
             naming: false,
             title,
             title_error: None,
@@ -254,6 +273,7 @@ impl NewChat {
             field.set_value(code.as_str(), window, cx);
             field.focus(window, cx);
         });
+        self.note.update(cx, |note, cx| note.set_value("", window, cx));
         cx.notify();
     }
 
@@ -267,9 +287,17 @@ impl NewChat {
         }
         let text = Fields::take(&self.field, window, cx);
         let code = invitation_code(&text);
+        let note = Fields::take(&self.note, window, cx);
+        let note = note.trim();
+        let note = (!note.is_empty()).then(|| note.to_owned());
         self.joining = false;
         if !code.is_empty() {
-            perform_in(&self.bridge, self.view, Action::Join(code), cx);
+            perform_in(
+                &self.bridge,
+                self.view,
+                Action::Join(code, note),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -330,6 +358,7 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) {
         Fields::take(&self.field, window, cx);
+        self.note.update(cx, |note, cx| note.set_value("", window, cx));
         self.joining = false;
         cx.notify();
     }
@@ -423,6 +452,11 @@ impl NewChat {
 
     fn join(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
+        let text = Fields::peek(&self.field, cx);
+        let code = invitation_code(&text);
+        let line = preview_line(code.as_str());
+        let group =
+            line.as_deref().is_some_and(|l| l.starts_with("Group:"));
         let card = sheet("Enter a code", cx)
             .child(
                 div()
@@ -431,6 +465,12 @@ impl NewChat {
                     .child("Paste the invitation code that you got."),
             )
             .child(Input::new(&self.field))
+            .children(
+                line.map(|line| {
+                    div().text_sm().text_color(muted).child(line)
+                }),
+            )
+            .children(group.then(|| Input::new(&self.note)))
             .child(
                 buttons()
                     .child(Button::new("cancel").label("Cancel").on_click(
@@ -637,11 +677,35 @@ mod tests {
                 view.accept(window, cx);
                 assert!(!view.joining);
                 assert_eq!(view.field.read(cx).value().as_ref(), "");
+                // The note is empty each time and trimmed.
+                view.enter_code(
+                    Some(Zeroizing::new("im:abc".into())),
+                    window,
+                    cx,
+                );
+                view.note.update(cx, |f, cx| {
+                    f.set_value("  from work ", window, cx)
+                });
+                view.accept(window, cx);
+                view.enter_code(
+                    Some(Zeroizing::new("im:abc".into())),
+                    window,
+                    cx,
+                );
+                assert_eq!(view.note.read(cx).value().as_ref(), "");
+                view.accept(window, cx);
             });
         });
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
-        assert_eq!(performed, ["Join im:abcdef"]);
+        assert_eq!(
+            performed,
+            [
+                "Join im:abcdef",
+                "Join im:abc note from work",
+                "Join im:abc"
+            ]
+        );
     }
 
     #[gpui::test]

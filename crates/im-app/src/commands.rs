@@ -57,7 +57,12 @@ pub const REGISTRY: &[CommandSpec] = &[
         "create a code for a new direct chat; access adds a right",
         Availability::Always,
     ),
-    spec("join", "CODE", "accept an invitation", Availability::Always),
+    spec(
+        "join",
+        "CODE [NOTE]",
+        "accept an invitation",
+        Availability::Always,
+    ),
     spec(
         "verify",
         "[MEMBER]",
@@ -205,6 +210,33 @@ pub fn code_from(rest: &str) -> Zeroizing<String> {
     code
 }
 
+/// The code of a join text and the note after it. The code starts at
+/// the first word with the `im:` prefix and takes the next words until
+/// they read as a code; the rest of the words is the note. With no such
+/// code the whole text is the code and there is no note. An empty note
+/// is no note.
+pub fn code_and_note(rest: &str) -> (Zeroizing<String>, Option<String>) {
+    let words: Vec<&str> =
+        rest.split(is_frame).filter(|word| !word.is_empty()).collect();
+    if let Some(first) = words.iter().position(|w| w.starts_with("im:")) {
+        let mut code = Zeroizing::new(String::new());
+        for (index, word) in words.iter().enumerate().skip(first) {
+            code.push_str(word);
+            if code.len() > MAX_JOIN_CODE {
+                break;
+            }
+            if im_core::client::preview_code(&code).is_ok() {
+                let note = words[index + 1..].join(" ");
+                return (code, (!note.is_empty()).then_some(note));
+            }
+        }
+    }
+    (code_from(rest), None)
+}
+
+// The longest code that a person can paste.
+const MAX_JOIN_CODE: usize = 4096;
+
 // The text after the command name, if the input is a join command.
 fn join_rest(input: &str) -> Option<&str> {
     let text = without_frame(input);
@@ -315,14 +347,14 @@ fn parse_device_join(rest: &str) -> Parsed {
 
 // A code copied from a panel can hold line breaks and box characters.
 fn parse_join(rest: &str) -> Parsed {
-    let code = code_from(rest);
+    let (code, note) = code_and_note(rest);
     if code.is_empty() {
         match find("join") {
             Some(spec) => Parsed::Usage(spec),
             None => Parsed::Empty,
         }
     } else {
-        Parsed::Run(Action::Join(code))
+        Parsed::Run(Action::Join(code, note))
     }
 }
 

@@ -2,7 +2,7 @@ use super::frame::fit;
 use super::{Style, UiState};
 use crate::{cell_width, wrap_text};
 use im_app::state::AppState;
-use im_app::text::{clean_text, member_hint};
+use im_app::text::{clean_text, member_hint, request_symbols};
 use im_app::time::{clock, day};
 use im_core::client::{ChatView, Delivery, MessageView, Setup};
 use ratatui::{
@@ -301,11 +301,18 @@ pub(super) fn draw(
     update_position(&mut ui.feed, state, chat, &context);
     if chat.messages.is_empty() {
         let group = chat.kind == im_core::group::GroupKind::Group;
-        let text = if chat.setup == Setup::Pending && group {
-            vec![
+        let mut text = if chat.setup == Setup::Pending && group {
+            let mut text = vec![
                 " Waiting to be added to the group.".to_owned(),
                 " A link needs approval by an owner or admin.".to_owned(),
-            ]
+            ];
+            if let Some(code) = &chat.request_code {
+                text.push(format!(
+                    " Your request code: {}",
+                    request_symbols(code)
+                ));
+            }
+            text
         } else if chat.setup == Setup::Pending {
             vec![
                 " Waiting for the other person.".to_owned(),
@@ -316,6 +323,9 @@ pub(super) fn draw(
         } else {
             vec![" No messages yet.".to_owned()]
         };
+        if let Some(problem) = chat.problem {
+            text.push(format!(" {}", problem.description()));
+        }
         empty_chat(area, frame, style, text);
         return;
     }

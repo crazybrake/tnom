@@ -203,6 +203,35 @@ fn code_problem(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// What a code names, read without the network and without a vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CodePreview {
+    /// A direct chat. `note` is the note of the inviter, if the code
+    /// holds one; `access` is true when the code gives a right.
+    Direct { note: Option<String>, access: bool },
+    /// A group, with its title.
+    Group { title: String },
+}
+
+/// Reads a code and says what it names. An unknown or damaged code is a
+/// `JoinProblem`. An expired direct code still previews.
+pub fn preview_code(text: &str) -> Result<CodePreview, JoinProblem> {
+    let code =
+        ContactCode::read(text.trim()).map_err(
+            |error| match code_problem(error).downcast::<JoinProblem>() {
+                Ok(problem) => problem,
+                Err(_) => JoinProblem::Invalid,
+            },
+        )?;
+    Ok(match (&code.admission, code.title) {
+        (Some(_), Some(title)) => CodePreview::Group { title },
+        _ => CodePreview::Direct {
+            note: None,
+            access: code.right.is_some(),
+        },
+    })
+}
+
 #[derive(Debug)]
 pub struct ClientProblem(pub Problem);
 

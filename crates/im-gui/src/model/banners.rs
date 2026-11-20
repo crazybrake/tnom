@@ -27,6 +27,9 @@ pub enum Banner {
     /// welcome of a one-time code.
     WaitingForApproval,
     ReadOnly,
+    /// The request code of a waiting group join; the joiner and the
+    /// approver compare it. The view adds the symbols to the text.
+    RequestCode([usize; 12]),
     /// A bar for the ask at this place of `ChatView.asks`; the text
     /// needs the chat, see `ask_line`.
     Ask(usize, AskBar),
@@ -49,6 +52,7 @@ impl Banner {
                 "Waiting to join; a link needs approval by an owner or admin"
             }
             Self::ReadOnly => "Read only",
+            Self::RequestCode(_) => "Your request code:",
             Self::Ask(..) => "Access",
         }
     }
@@ -116,6 +120,9 @@ pub fn banners(chat: &ChatView) -> Vec<Banner> {
     }
     if chat.setup == Setup::Pending && !direct {
         out.push(Banner::WaitingForApproval);
+        if let Some(code) = chat.request_code {
+            out.push(Banner::RequestCode(code));
+        }
     } else if chat.setup == Setup::Pending {
         out.push(Banner::SetupPending);
     } else if direct
@@ -277,6 +284,26 @@ mod tests {
         assert_eq!(
             Banner::WaitingForApproval.text(),
             "Waiting to join; a link needs approval by an owner or admin"
+        );
+    }
+
+    #[test]
+    fn a_waiting_join_shows_its_request_code_and_a_refusal() {
+        let mut team = crate::model::fixtures::group("g", "Team", 0);
+        team.setup = Setup::Pending;
+        team.request_code = Some([3; 12]);
+        assert_eq!(
+            banners(&team),
+            [Banner::WaitingForApproval, Banner::RequestCode([3; 12])]
+        );
+        assert_eq!(
+            Banner::RequestCode([3; 12]).text(),
+            "Your request code:"
+        );
+        team.problem = Some(Problem::RequestRefused);
+        assert_eq!(
+            banners(&team)[0],
+            Banner::Problem("Your request to join was refused")
         );
     }
 }

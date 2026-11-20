@@ -410,7 +410,7 @@ mod tests {
         let rows = feed_rows(&team);
         let bubble = bubbles(&rows)[0];
         assert_eq!(bubble.sender.as_deref(), Some("Ann"));
-        assert_eq!(bubble.hint.as_deref(), Some("(Ann!)"));
+        assert_eq!(bubble.hint.as_deref(), Some("(note: Ann!)"));
     }
 
     #[test]

@@ -88,10 +88,12 @@ fn multi_line_slash_text_is_text() {
 
 #[test]
 fn join_keeps_the_code_in_a_secret_buffer() {
-    let Parsed::Run(Action::Join(code)) = parse("/join im:abc ") else {
+    let Parsed::Run(Action::Join(code, note)) = parse("/join im:abc ")
+    else {
         panic!("expected join");
     };
     assert_eq!(code.as_str(), "im:abc");
+    assert_eq!(note, None);
 }
 
 #[test]
@@ -191,7 +193,7 @@ fn join_accepts_a_code_with_line_breaks_and_box_characters() {
         "/join │ im:abc │\n│ def │",
         "/join\nim:abcdef",
     ] {
-        let Parsed::Run(Action::Join(code)) = parse(input) else {
+        let Parsed::Run(Action::Join(code, _)) = parse(input) else {
             panic!("expected join for {input:?}");
         };
         assert_eq!(code.as_str(), "im:abcdef");
@@ -218,7 +220,7 @@ fn join_is_found_after_space_and_in_any_case() {
         "/JOIN im:abc",
         "/Join\nim:abc",
     ] {
-        let Parsed::Run(Action::Join(code)) = parse(input) else {
+        let Parsed::Run(Action::Join(code, _)) = parse(input) else {
             panic!("expected join for {input:?}");
         };
         assert_eq!(code.as_str(), "im:abc");
@@ -262,7 +264,7 @@ fn a_wrapped_code_is_joined_without_its_frame() {
         assert_eq!(secret_kind(&panel), Some(SecretKind::Invitation));
         let joined = im_app::commands::invitation_code(&panel);
         assert_eq!(joined.as_str(), code);
-        let Parsed::Run(Action::Join(got)) =
+        let Parsed::Run(Action::Join(got, _)) =
             parse(&format!("/join {panel}"))
         else {
             panic!("expected join");
@@ -647,4 +649,30 @@ fn clone_of(
         admission: code.admission.clone(),
         right: code.right.clone(),
     }
+}
+
+#[test]
+fn join_takes_a_note_after_the_code() {
+    for code in all_codes().into_iter().take(3) {
+        let Parsed::Run(Action::Join(got, note)) =
+            parse(&format!("/join {code} I know Ann  from work"))
+        else {
+            panic!("expected join");
+        };
+        assert_eq!(got.as_str(), code);
+        assert_eq!(note.as_deref(), Some("I know Ann from work"));
+        // A note on the line of a wrapped code; no note when empty.
+        let (head, tail) = code.split_at(40);
+        let Parsed::Run(Action::Join(got, note)) =
+            parse(&format!("/join {head}\n{tail} \n"))
+        else {
+            panic!("expected join");
+        };
+        assert_eq!((got.as_str(), note), (code.as_str(), None));
+    }
+    let Parsed::Run(Action::Join(got, note)) = parse("/join im:abc def")
+    else {
+        panic!("expected join");
+    };
+    assert_eq!((got.as_str(), note), ("im:abcdef", None));
 }

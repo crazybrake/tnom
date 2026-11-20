@@ -578,4 +578,41 @@ mod chat_code_tests {
         assert_eq!(read.right, Some(right));
         assert_eq!(read.encode().unwrap().as_str(), text.as_str());
     }
+
+    fn base(kind: GroupKind) -> ContactCode {
+        ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 99,
+            kind,
+            title: None,
+            admission: None,
+            right: None,
+        }
+    }
+
+    #[test]
+    fn a_preview_names_a_direct_chat_or_a_group() {
+        use crate::client::{preview_code, CodePreview, JoinProblem};
+        let direct = base(GroupKind::Direct).encode().unwrap();
+        assert_eq!(
+            preview_code(&direct),
+            Ok(CodePreview::Direct { note: None, access: false })
+        );
+        let mut group = base(GroupKind::Group);
+        group.title = Some("Team".into());
+        group.admission = Some(GroupAdmission {
+            group_id: Fixed([8; 32]),
+            kind: InviteKind::Once,
+        });
+        let text = group.encode().unwrap();
+        assert_eq!(
+            preview_code(&format!(" {} ", text.as_str())),
+            Ok(CodePreview::Group { title: "Team".into() })
+        );
+        assert_eq!(preview_code("im:abc"), Err(JoinProblem::Invalid));
+    }
 }

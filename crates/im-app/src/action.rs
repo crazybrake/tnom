@@ -18,7 +18,8 @@ pub enum Action {
     /// A contact code that also holds a right to register on the
     /// home gateway (a personal invitation).
     ContactAccess,
-    Join(Zeroizing<String>),
+    /// A code and the optional note for the approver of a group.
+    Join(Zeroizing<String>, Option<String>),
     /// In a group, the value names a member.
     ShowVerify(Option<String>),
     /// Opens the verification of a member of the active group.

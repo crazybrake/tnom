@@ -235,7 +235,11 @@ fn an_approval_link_waits_for_a_manager() -> Result<()> {
     alice.reject(group.clone(), 1)?;
     sync_all(&mut [&mut alice, &mut dave])?;
     assert_eq!(view(&alice, &group).requests.len(), 0);
-    assert_eq!(view(&dave, &dave_group).setup, Setup::Pending);
+    assert_eq!(view(&dave, &dave_group).setup, Setup::Expired);
+    assert_eq!(
+        view(&dave, &dave_group).problem,
+        Some(Problem::RequestRefused)
+    );
     assert_eq!(view(&alice, &group).members.len(), 2);
     Ok(())
 }
@@ -1997,5 +2001,85 @@ fn join_note_is_refused_locally_when_invalid() -> Result<()> {
     sync_all(&mut [&mut alice, &mut bob])?;
     assert_eq!(view(&alice, &group).requests.len(), 0);
     assert_eq!(fixture.shared.appends.lock().unwrap().len(), posts);
+    Ok(())
+}
+
+#[test]
+fn join_reject_tells_the_joiner() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let bob_group = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&alice, &group).requests.len(), 1);
+    alice.reject(group.clone(), 1)?;
+    assert_eq!(view(&alice, &group).requests.len(), 0);
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let shown = view(&bob, &bob_group);
+    assert_eq!(shown.problem, Some(Problem::RequestRefused));
+    assert_eq!(shown.setup, Setup::Expired);
+    assert_eq!(view(&alice, &group).problem, None);
+    // The slot of bob has an answer: a new request still goes in, and
+    // it is the only one that waits.
+    let mut carol = fixture.client("c")?;
+    let carol_group = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    assert_eq!(view(&alice, &group).requests.len(), 1);
+    assert_eq!(view(&carol, &carol_group).setup, Setup::Pending);
+    assert_eq!(view(&carol, &carol_group).problem, None);
+    Ok(())
+}
+
+#[test]
+fn join_wait_over_shows_no_answer() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, code) = link_group(&fixture)?;
+    let bob_group = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    // The link lives 7 days; the joiner waits one day more.
+    Client::advance_clock(9 * 24 * 60 * 60);
+    advance_server_clock(9 * 24 * 60 * 60);
+    bob.sync()?;
+    let shown = view(&bob, &bob_group);
+    assert_eq!(shown.problem, Some(Problem::NoAnswer));
+    assert_eq!(shown.setup, Setup::Expired);
+    Ok(())
+}
+
+#[test]
+fn join_reject_after_approve_on_another_device_is_quiet() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    common::devices::link(&mut alice, &mut phone, &mut [], "Phone")?;
+    common::devices::settle(&mut [&mut alice, &mut phone])?;
+    let phone_group = phone.snapshot()?.chats[0].id.clone();
+    let code = alice.create_invite(group.clone(), link(5, true))?;
+    common::devices::settle(&mut [&mut alice, &mut phone])?;
+    let bob_group = bob.join(&code)?;
+    common::devices::sync_all(&mut [&mut alice, &mut phone])?;
+    assert_eq!(view(&alice, &group).requests.len(), 1);
+    assert_eq!(view(&phone, &phone_group).requests.len(), 1);
+    let before = view(&alice, &group).members.len();
+    alice.approve(group.clone(), 1)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &bob_group).setup, Setup::Ready);
+    // The phone did not see the approval yet. Its refusal finds the
+    // slot answered, and it stops no other record.
+    let answers = fixture.shared.count("answer");
+    phone.reject(phone_group.clone(), 1)?;
+    phone.send(phone_group.clone(), "after the refusal")?;
+    common::devices::settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(fixture.shared.count("answer"), answers + 1);
+    let sent = texts(&phone, &phone_group);
+    assert_eq!(sent.len(), 1);
+    assert_ne!(sent[0].delivery, Delivery::Queued);
+    assert_eq!(view(&bob, &bob_group).setup, Setup::Ready);
+    assert_eq!(view(&bob, &bob_group).problem, None);
+    assert_eq!(view(&alice, &group).problem, None);
+    assert_eq!(view(&phone, &phone_group).problem, None);
+    assert_eq!(view(&alice, &group).members.len(), before + 1);
     Ok(())
 }

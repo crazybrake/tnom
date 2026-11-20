@@ -659,6 +659,8 @@ pub(super) enum Purpose {
     },
     Receipt,
     Welcome,
+    /// A sealed refusal for the answer slot of a rejected request.
+    Refusal,
     /// An access record for one member, sealed when it is sent.
     Access {
         to: MemberId,

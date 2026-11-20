@@ -39,6 +39,7 @@ const MAX_ENDPOINT: usize = 1024;
 const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-join-request-v1\0";
+const REFUSAL_LABEL: &[u8] = b"im-join-refusal-v1\0";
 const GROUP_LABEL: &[u8] = b"im-invite-group-v2\0";
 const CLOCK_SKEW: u64 = 300;
 
@@ -458,6 +459,60 @@ pub fn open_request(
         .map_err(|_| anyhow!("invalid join request"))?;
     ensure!(request.version == REQUEST_VERSION, "invalid join request");
     Ok(request)
+}
+
+/// The version of the refusal that this build writes and reads.
+const REFUSAL_VERSION: u16 = 1;
+
+/// A client payload: the answer of a manager that refuses a request.
+/// It names the request by the hash of its key package.
+#[derive(Serialize, Deserialize)]
+struct Refusal {
+    version: u16,
+    request: im_wire::Hash,
+}
+
+fn package_hash(package: &[u8]) -> im_wire::Hash {
+    Fixed(Sha256::digest(package).into())
+}
+
+/// Encrypts a refusal of the request with this key package. Only a
+/// holder of the invitation secret can make or read one.
+pub fn seal_refusal(secret: &[u8; 32], package: &[u8]) -> Result<Vec<u8>> {
+    let plaintext = Zeroizing::new(serde_json::to_vec(&Refusal {
+        version: REFUSAL_VERSION,
+        request: package_hash(package),
+    })?);
+    let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
+    let ciphertext = keyed(REFUSAL_LABEL, secret)
+        .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
+        .map_err(|_| anyhow!("refusal encryption failed"))?;
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(&ciphertext);
+    Ok(sealed)
+}
+
+/// True only for a valid refusal of this build's version that names
+/// the request with this key package.
+pub fn open_refusal(
+    secret: &[u8; 32],
+    bytes: &[u8],
+    package: &[u8],
+) -> bool {
+    if bytes.len() <= NONCE {
+        return false;
+    }
+    let (nonce, ciphertext) = bytes.split_at(NONCE);
+    let Ok(plaintext) = keyed(REFUSAL_LABEL, secret)
+        .decrypt(XNonce::from_slice(nonce), ciphertext)
+        .map(Zeroizing::new)
+    else {
+        return false;
+    };
+    serde_json::from_slice::<Refusal>(&plaintext).is_ok_and(|refusal| {
+        refusal.version == REFUSAL_VERSION
+            && refusal.request == package_hash(package)
+    })
 }
 
 #[cfg(test)]

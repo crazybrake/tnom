@@ -227,7 +227,8 @@ impl Client {
     }
 
     /// Ends an attempt. A refused first post deletes the chat, because
-    /// nothing waits for it; an expired attempt closes it.
+    /// nothing waits for it; an expired attempt closes it with the
+    /// problem "no answer".
     fn end_join(
         &mut self,
         id: &str,
@@ -239,7 +240,9 @@ impl Client {
             if problem.is_some() {
                 state.chats.remove(index);
             } else {
-                close_attempt(&mut state.chats[index]);
+                let chat = &mut state.chats[index];
+                close_attempt(chat);
+                chat.problem = Some(super::Problem::NoAnswer);
             }
             state.save(conn)
         })?;

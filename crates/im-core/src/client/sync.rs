@@ -3,7 +3,10 @@ use super::{gateway::GatewayId, gateways::is_down};
 use super::{Client, Delivery, Problem};
 use crate::{
     chat_crypto::{self, KeyChange},
-    group::{contact::open_request, load_signer, LogRef, MemberId},
+    group::{
+        contact::{open_refusal, open_request},
+        load_signer, LogRef, MemberId,
+    },
     mailbox::ServiceError,
 };
 use anyhow::{anyhow, Result};
@@ -121,7 +124,9 @@ impl Client {
                 }
             }
             let gateway = state.chats[index].gateway;
-            // A welcome for an answer slot goes with `Answer`.
+            // A welcome or a refusal for an answer slot goes with
+            // `Answer`. A slot with an answer already gives `conflict`,
+            // and the item goes with no problem.
             if let Some(Target::Answer { join_box, number }) = &next.to {
                 let sent = self.send_answer(
                     &state, position, &next, join_box, *number,
@@ -831,6 +836,18 @@ impl Client {
                 _ => None,
             };
             for payload in &records {
+                // A refusal of a manager ends the attempt.
+                if chat.pending_join.as_ref().is_some_and(|pending| {
+                    open_refusal(
+                        &pending.secret.0,
+                        payload.data(),
+                        pending.package.data(),
+                    )
+                }) {
+                    super::join::close_attempt(chat);
+                    chat.problem = Some(Problem::RequestRefused);
+                    return state.save(conn);
+                }
                 if group {
                     let own = chat.own.clone();
                     if super::group::join_from_welcome(
@@ -867,6 +884,7 @@ impl Client {
             // more day, the chat stops waiting.
             if expires_at + WELCOME_WAIT <= now()? {
                 super::join::close_attempt(chat);
+                chat.problem = Some(Problem::NoAnswer);
                 state.save(conn)?;
             }
             Ok(())

@@ -120,6 +120,10 @@ pub enum Problem {
     NoRegistration,
     /// The asker has a registration on the asked gateway already.
     HasAccess,
+    /// A manager of the group refused the join request.
+    RequestRefused,
+    /// The join attempt ended by its time with no answer.
+    NoAnswer,
 }
 
 impl Problem {
@@ -148,6 +152,8 @@ impl Problem {
                 AccessProblem::NoRegistration.description()
             }
             Self::HasAccess => AccessProblem::HasAccess.description(),
+            Self::RequestRefused => "Your request to join was refused",
+            Self::NoAnswer => "The invitation ended with no answer",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }

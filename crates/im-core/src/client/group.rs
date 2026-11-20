@@ -10,8 +10,8 @@ use crate::{
     group::{
         check,
         contact::{
-            open_request, ContactCode, GroupAdmission, LIFETIME,
-            MAX_LINK_LIFE,
+            open_request, seal_refusal, ContactCode, GroupAdmission,
+            LIFETIME, MAX_LINK_LIFE,
         },
         device,
         extension::valid_own_name,
@@ -455,8 +455,26 @@ impl Client {
                 (1..=waiting.len()).contains(&number),
                 "no such request"
             );
-            let member = waiting[number - 1].member.clone();
-            chat.requests.retain(|r| r.member != member);
+            let request = waiting[number - 1].clone();
+            chat.requests.retain(|r| r.member != request.member);
+            // The joiner reads the refusal in its answer slot. If the
+            // slot has an answer already, the server refuses it, and
+            // the flush drops it.
+            if matches!(request.reply, Target::Answer { .. })
+                && state.outbox.len() < MAX_OUTBOX
+            {
+                let secret = invite_secret(&request.invite);
+                let sealed =
+                    seal_refusal(&secret.0, request.package.data())?;
+                state.outbox.push(Outgoing {
+                    chat: id.clone(),
+                    payload: Blob::new(sealed)?,
+                    purpose: Purpose::Refusal,
+                    to: Some(request.reply),
+                    record_hash: None,
+                    attempted: false,
+                });
+            }
             state.save(conn)
         })
     }

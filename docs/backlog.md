@@ -616,6 +616,14 @@ this work needs a spec before a plan.
 
 ## gateways stage C follow-ups
 
+- large groups and welcomes: a welcome carries the ratchet tree, so it
+  grows by a few hundred bytes per member. with `MAX_ANSWER` of 92160, a
+  group of about 150 to 300 members (estimate, not measured) cannot admit
+  by a link answer. an oversized welcome is found only after the add
+  commit, so the leaf of the joiner stays in the group (same class as the
+  pending-commit item of version 3). to do: the tree out of band, or a size
+  check before the commit.
+
 - direct join: the read token and the request are not saved before the post
   (`client.rs`, `join`). after a lost reply the creator adds an orphan
   request, the code is used, and the retry of the joiner gets `Used`. a

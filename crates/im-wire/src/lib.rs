@@ -156,9 +156,10 @@ pub mod features {
 }
 pub const MAX_JOIN_REQUEST: usize = 8192;
 /// The most bytes of an answer in a join box (the raw bytes of the
-/// blob). It is under `MAX_ENVELOPE`, so that an answer always fits a
-/// frame.
-pub const MAX_ANSWER: usize = 65536;
+/// blob; 90 KiB). A welcome carries the ratchet tree, so it grows with
+/// the group. The frame of an `Answer` with this much stays under
+/// `MAX_ENVELOPE` after base64 (a unit test checks it).
+pub const MAX_ANSWER: usize = 92160;
 pub const MAX_FETCH: u32 = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -503,6 +504,25 @@ impl Operation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_of_the_largest_size_fits_an_envelope() {
+        let request = Request {
+            version: PROTOCOL_VERSION,
+            request_id: u64::MAX,
+            operation: Operation::Answer {
+                log: Fixed([255; 32]),
+                manage: Fixed([255; 32]),
+                join_box: Fixed([255; 32]),
+                number: u64::MAX,
+                answer: Blob::new(vec![255; MAX_ANSWER]).unwrap(),
+            },
+        };
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &request).unwrap();
+        // The first four bytes are the length.
+        assert!(frame.len() - 4 <= MAX_ENVELOPE, "{}", frame.len());
+    }
 
     #[test]
     fn a_request_of_version_3_does_not_parse() {

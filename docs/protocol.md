@@ -105,7 +105,7 @@ box IDs and all tokens are random 32-byte values.
   joiner keeps. the same bytes with the same hash get the first number; the
   same bytes with another hash get `conflict`.
 - `answer` takes `log`, `manage`, `join_box`, `number`, and `answer` (at
-  most 65536 bytes, `invalid` over it). it stores one answer for a request.
+  most 92160 bytes, `invalid` over it). it stores one answer for a request.
   a second answer gets `conflict`, an unknown number gets `invalid`, and an
   answer that takes the payload of the log over 64 MiB gets `quota`. the
   payload of a log counts its records, the requests of its join boxes, and

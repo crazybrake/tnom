@@ -61,7 +61,7 @@ authenticity in that case.
   server and makes no log; each action that makes a log is refused on the
   client, so a code gives no free log. a link code or a voucher is not
   accepted as a start code.
-- control: an answer in a join box is at most 65536 bytes. the records, the
+- control: an answer in a join box is at most 92160 bytes. the records, the
   requests, and the answers of a log together stay under 64 MiB (and under
   the total limit of the server), also in closed boxes. a sweep removes a
   request 14 days after its post, and an answer 14 days after it was

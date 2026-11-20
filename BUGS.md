@@ -76,3 +76,22 @@ return gives the focus back to the title, which then shows its focus frame
 
 proposed fix: no focus or hover frame on the chat header after the return
 from Info; keep a frame only for a move by the keyboard.
+
+## the QR code of an invitation goes past the edge of a narrow window
+
+found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
+
+what a person sees: in a narrow window, the sheet of a new invitation shows
+only a part of the QR code; the rest is cut at the edge of the window, so a
+camera cannot read it.
+
+cause: not checked yet. a guess: the QR code has a fixed module of 4 px
+(`MODULE` in `crates/im-gui/src/views/new_chat.rs`, `qr_code`), so its side
+is the module count times 4 px and does not shrink. the sheet is 440 px
+wide with `max_w_full` and padding, and a window can be 360 px wide
+(`MIN_WIDTH`). the code envelope of stage D makes codes longer (a direct
+code is about 560 characters), so the QR code has more modules than before.
+
+proposed fix: size the module from the free width of the sheet (the side
+fits the sheet width minus the padding, with a lower limit of 2 px for each
+module), and keep the quiet zone. add a view check of a narrow width.

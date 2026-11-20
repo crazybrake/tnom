@@ -1331,6 +1331,100 @@ mod tests {
         Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap()
     }
 
+    /// One sample of each `App` variant. The match has no wildcard, so
+    /// a new variant does not build until it has a sample here.
+    fn app_samples() -> Vec<App> {
+        let token = Fixed([1; 32]);
+        let member = MemberId(Fixed([2; 32]));
+        let blob = Blob::new(vec![3]).unwrap();
+        let samples = vec![
+            App::Text {
+                version: 1,
+                message_id: token.clone(),
+                text: "hi".into(),
+                timestamp: 1,
+                chain: None,
+            },
+            App::Receipt { version: 1, acknowledged: token.clone() },
+            App::Delete {
+                version: 1,
+                message_id: token.clone(),
+                seq: None,
+                chain: None,
+            },
+            App::Access {
+                version: 1,
+                to: member.clone(),
+                sealed: blob.clone(),
+            },
+            App::Left { version: 1 },
+            App::Caps { version: 1, caps: Vec::new() },
+            App::Keys {
+                version: 1,
+                list: SignedKeyList {
+                    counter: 1,
+                    keys: Vec::new(),
+                    certificate: blob.clone(),
+                    signature: blob.clone(),
+                },
+            },
+            App::AccessAsk {
+                version: 1,
+                id: token.clone(),
+                to: member.clone(),
+                pin: None,
+                reply_key: token.clone(),
+            },
+            App::AccessOffer { version: 1, to: member.clone(), pin: None },
+            App::AccessGrant {
+                version: 1,
+                ask: token.clone(),
+                to: member.clone(),
+                sealed: blob,
+            },
+            App::AccessRefuse {
+                version: 1,
+                ask: token.clone(),
+                to: member,
+            },
+            App::AccessCancel { version: 1, ask: token },
+        ];
+        for (number, app) in samples.iter().enumerate() {
+            let place = match app {
+                App::Text { .. } => 0,
+                App::Receipt { .. } => 1,
+                App::Delete { .. } => 2,
+                App::Access { .. } => 3,
+                App::Left { .. } => 4,
+                App::Caps { .. } => 5,
+                App::Keys { .. } => 6,
+                App::AccessAsk { .. } => 7,
+                App::AccessOffer { .. } => 8,
+                App::AccessGrant { .. } => 9,
+                App::AccessRefuse { .. } => 10,
+                App::AccessCancel { .. } => 11,
+            };
+            assert_eq!(place, number);
+        }
+        samples
+    }
+
+    #[test]
+    fn each_app_kind_is_in_the_hand_list() {
+        let samples = app_samples();
+        assert_eq!(samples.len(), APP_KINDS.len());
+        let mut kinds = std::collections::BTreeSet::new();
+        for app in &samples {
+            let value = serde_json::to_value(app).unwrap();
+            let kind = value["kind"].as_str().unwrap().to_owned();
+            assert!(APP_KINDS.contains(&kind.as_str()), "{kind}");
+            kinds.insert(kind);
+            // A current record is never read as newer.
+            assert!(!is_newer(&serde_json::to_vec(app).unwrap()));
+        }
+        assert_eq!(kinds.len(), APP_KINDS.len());
+    }
+
     #[test]
     fn an_old_state_loads_with_the_code_warning_on() {
         let old = serde_json::json!({"chats": [], "outbox": []});

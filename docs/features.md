@@ -25,7 +25,9 @@ change. the state is of 2026-11-09.
   `a_join_request_of_another_version_is_refused`,
   `an_app_record_with_an_unknown_field_reads`,
   `events_a_record_of_an_unknown_kind_gives_a_newer_line`,
-  `events_a_text_of_a_higher_version_gives_a_newer_line`.
+  `events_a_text_of_a_higher_version_gives_a_newer_line`,
+  `each_app_kind_is_in_the_hand_list` (one sample of each `App` variant
+  against `APP_KINDS`).
 - a reject sends a sealed refusal through `Answer` (`seal_refusal`,
   `open_refusal` in `group/contact.rs`; `Problem::RequestRefused` and
   `Problem::NoAnswer` in `client.rs`). a welcome that finds the slot

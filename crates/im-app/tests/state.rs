@@ -1655,7 +1655,7 @@ fn a_code_in_a_chat_waits_for_a_confirm() {
         warning(&state).as_deref(),
         Some(
             "This code gives access to your server. Anyone in the 2 \
-             members of Team can use it, and it works only once. Send it?"
+             members of Team can use it first. Send it?"
         )
     );
 }

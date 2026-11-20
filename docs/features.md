@@ -75,8 +75,8 @@ change. the state is of 2026-11-09.
   joiner, who waits until the answer expires. tests:
   `im-wire/src/keylist.rs` (`a_key_with_an_empty_suite_is_refused`,
   `a_key_with_a_long_suite_is_refused`), `im-wire/src/lib.rs`
-  (`an_answer_of_the_largest_size_fits_an_envelope`). tests: `im-wire` lib
-  (`a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`
+  (`an_answer_of_the_largest_size_fits_an_envelope`,
+  `a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`
   (`an_old_version_gets_upgrade`,
   `hello_names_the_range_and_the_features`), `tests/access.rs`
   (`a_listed_key_names_its_suite`), `im-evidence/tests/gateways.rs`
@@ -406,12 +406,13 @@ change. the state is of 2026-11-09.
   (direct or group code with no right): "This is an invitation code. Send
   it to CHAT?" (for a group: "to the N members of CHAT"); a right code (a
   personal invitation, a voucher, a server code): "This code gives access
-  to your server. Anyone in CHAT can use it, and it works only once. Send
-  it?"; a device link code is always refused: "This is a device link code.
-  Use it on your new device."; a slash command with a code is refused: "A
-  command cannot carry a code; use /join CODE". confirm: in the terminal a
-  second Enter sends the same text; in the GUI only the Send button of the
-  sheet sends; Esc, an edit, or a chat switch cancels.
+  to your server. Anyone in CHAT can use it first. Send it?" (for a group:
+  "the N members of CHAT"); a device link code is always refused: "This is
+  a device link code. Use it on your new device."; a slash command with a
+  code is refused: "A command cannot carry a code; use /join CODE".
+  confirm: in the terminal a second Enter sends the same text; in the GUI
+  only the Send button of the sheet sends; Esc, an edit, or a chat switch
+  cancels.
 - setting `code-warning` (default on): `State.code_warning` in the vault
   (serde default true), `Client::set_code_warning`,
   `Snapshot.code_warning`. terminal: `/set` lists the settings,

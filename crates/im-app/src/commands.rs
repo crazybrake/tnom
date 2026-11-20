@@ -419,7 +419,7 @@ pub fn code_warning(
         }
         SecretKind::RightCode => Some(format!(
             "This code gives access to your server. Anyone in {chat} \
-             can use it, and it works only once. Send it?"
+             can use it first. Send it?"
         )),
         SecretKind::LinkCode => None,
     }
@@ -739,9 +739,8 @@ pub fn parse(input: &str) -> Parsed {
         Some(SecretKind::LinkCode) => {
             return Parsed::Refused(LINK_CODE_REFUSED);
         }
-        // A text with a code is a message, never a command: the state
-        // warns before it goes.
-        // A command line never carries a code: it is never a message.
+        // A one-line command never carries a code: it is refused, and
+        // it is never a message.
         Some(_)
             if input.starts_with('/')
                 && !input.starts_with("//")
@@ -749,6 +748,8 @@ pub fn parse(input: &str) -> Parsed {
         {
             return Parsed::Refused(COMMAND_CODE_REFUSED);
         }
+        // Any other text with a code is a message: the state warns
+        // before it goes.
         Some(_) => {
             let text = input.strip_prefix("//").map(|t| format!("/{t}"));
             return Parsed::Text(Zeroizing::new(

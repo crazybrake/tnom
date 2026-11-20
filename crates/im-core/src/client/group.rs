@@ -475,6 +475,7 @@ impl Client {
                     to: Some(request.reply),
                     record_hash: None,
                     attempted: false,
+                    joiner: None,
                 });
             }
             state.save(conn)
@@ -499,6 +500,7 @@ impl Client {
             return Ok(());
         }
         self.commit_leaving(id)?;
+        self.remove_refused(id)?;
         self.read_boxes(id)?;
         self.append_commit(id)?;
         self.read_log(id)?;
@@ -564,6 +566,56 @@ impl Client {
             return Err(anyhow!("stopped after the rekey append"));
         }
         Ok(())
+    }
+
+    /// Removes each person whose welcome found its answer slot answered:
+    /// another device refused the request first, so the add merged, but
+    /// the person never joins. With no right to remove, the leaf stays.
+    fn remove_refused(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(id)?;
+        let chat = &state.chats[index];
+        if chat.refused_joiners.is_empty()
+            || chat.pending_commit.is_some()
+            || chat.rotation.is_some()
+        {
+            return Ok(());
+        }
+        let group = chat.group_state.clone().ok_or_else(invalid)?;
+        let gone: Vec<MemberId> = chat
+            .refused_joiners
+            .iter()
+            .filter(|member| {
+                group.roles.get(*member).is_some_and(|r| *r != Role::Owner)
+            })
+            .cloned()
+            .collect();
+        let clear = |client: &mut Self| {
+            client.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                state.chats[index].refused_joiners.clear();
+                state.save(conn)
+            })
+        };
+        if gone.is_empty() || !own_rights(chat).has(Rights::REMOVE) {
+            return clear(self);
+        }
+        let removed = self.change_by(id, false, |_, current| {
+            let mut next = current.clone();
+            for member in &gone {
+                next.roles.remove(member);
+            }
+            Ok((next, gone.clone()))
+        });
+        match removed {
+            Err(error)
+                if error.downcast_ref::<GroupProblem>()
+                    == Some(&GroupProblem::NotAllowed) =>
+            {
+                clear(self)
+            }
+            removed => removed,
+        }
     }
 
     /// The service refused a device add for good. The commit goes,
@@ -1122,6 +1174,7 @@ fn merged(
         chat.keys_sent = 0;
     }
     chat.caps.retain(|member, _| group.roles.contains_key(member));
+    chat.refused_joiners.retain(|member| group.roles.contains_key(member));
     chat.group_state = Some(group.clone());
     chat.name_members()?;
     let chat_id = chat.id.clone();
@@ -1161,8 +1214,12 @@ fn merged(
     } else {
         state.chats[index].chain.hash.clone()
     };
+    // The replies of an add follow its packages, and `access` holds the
+    // person of each package.
+    let joiners = (pending.access.len() == pending.replies.len())
+        .then_some(pending.access.as_slice());
     if let Some(welcome) = &pending.welcome {
-        for reply in &pending.replies {
+        for (number, reply) in pending.replies.iter().enumerate() {
             // The joiner starts its chain at the own commit.
             let mut payload = WELCOME_MAGIC.to_vec();
             payload.extend_from_slice(&seq.to_be_bytes());
@@ -1183,6 +1240,7 @@ fn merged(
                 to: Some(reply.clone()),
                 record_hash: None,
                 attempted: false,
+                joiner: joiners.map(|members| members[number].clone()),
             });
         }
     }
@@ -1250,6 +1308,7 @@ fn queue_access(
                 to: None,
                 record_hash: None,
                 attempted: false,
+                joiner: None,
             });
         }
     }
@@ -1612,6 +1671,20 @@ impl Client {
             &GroupState,
         ) -> Result<(GroupState, Vec<MemberId>)>,
     ) -> Result<()> {
+        self.change_by(id, true, build)
+    }
+
+    /// `change`; `user` tells that a person asked for it, so that a
+    /// lost race shows a notice.
+    fn change_by(
+        &mut self,
+        id: &str,
+        user: bool,
+        build: impl FnOnce(
+            &Chat,
+            &GroupState,
+        ) -> Result<(GroupState, Vec<MemberId>)>,
+    ) -> Result<()> {
         let rotated = self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = group_chat(&state, id)?;
@@ -1689,7 +1762,7 @@ impl Client {
                 state: Some(next),
                 own_name: None,
             };
-            start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
+            start_commit(conn, chat, plan, Vec::new(), Vec::new(), user)?;
             if let Some(pending) = chat.pending_commit.as_mut() {
                 pending.rotated = loses;
                 pending.access = gains;

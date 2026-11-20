@@ -244,8 +244,9 @@ application tables, all inside the encrypted database, represent:
   join requests (`StoredRequest`, with the optional valid `note`; the note
   is removed with the request at the decision), a read cursor for each join
   box, a pending commit with its log number and follow-up records, the join
-  boxes to close, a saved token rotation, and whether it holds the write
-  token.
+  boxes to close, a saved token rotation, whether it holds the write token,
+  and the added people whose welcome found the answer slot answered
+  (`refused_joiners`, removed by the next own commit).
 - local names and aliases of group members, and the members whose codes the
   person compared. these never leave the device.
 - the own names from the group leaves, the hash chain of the group log with
@@ -259,13 +260,14 @@ application tables, all inside the encrypted database, represent:
   number, the record token of an own text, and a deletion flag. a deletion
   erases the text; drafts are encrypted here.
 - outbox: the chat ID, the sealed record, its purpose, another log for a
-  welcome to a joiner, the record token hash of a text, and whether an
-  append went out. a server removal is an outbox item too. the purpose
-  `access_ask` (with the ID of the ask, none for an offer) holds an ask, an
-  offer, a refuse, or a cancel. the purpose `access_grant` holds the ask,
-  the gateway of the right, the asker, and the sealed grant; its record
-  stays empty until the gateway holds the right, then it is sealed once and
-  kept. an old outbox has neither and loads unchanged.
+  welcome to a joiner, the person that a welcome adds (`joiner`), the
+  record token hash of a text, and whether an append or an answer went out.
+  a server removal is an outbox item too. the purpose `access_ask` (with
+  the ID of the ask, none for an offer) holds an ask, an offer, a refuse,
+  or a cancel. the purpose `access_grant` holds the ask, the gateway of the
+  right, the asker, and the sealed grant; its record stays empty until the
+  gateway holds the right, then it is sealed once and kept. an old outbox
+  has neither and loads unchanged.
 - input history of the terminal client stays in memory only.
 
 use a unique authenticated message ID within each group for visible

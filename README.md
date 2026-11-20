@@ -69,8 +69,11 @@ sends a sealed refusal, and the joiner sees "Your request to join was
 refused"; an attempt that ends by its time shows "The invitation ended with
 no answer". a full outbox queues no refusal (the joiner then sees the
 no-answer line), and a server without the feature `answers` gets none (the
-manager's chat shows the upgrade problem). a chat record of a newer version
-shows "NAME sent a message from a newer version; update the app".
+manager's chat shows the upgrade problem). when one device rejects and
+another device of a manager approves the same request, the refusal wins:
+the add merges, its welcome finds the slot answered, and the manager
+removes the person again ("NAME was removed"). a chat record of a newer
+version shows "NAME sent a message from a newer version; update the app".
 
 the codes of stage D: each `im:` code (direct, group, personal invitation,
 device link, voucher) is sealed in an envelope of a random salt and a fixed

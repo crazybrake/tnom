@@ -660,6 +660,7 @@ impl Client {
                 to: None,
                 record_hash: None,
                 attempted: false,
+                joiner: None,
             });
             Ok(())
         })?;
@@ -850,6 +851,7 @@ fn push(state: &mut State, chat: &str, payload: Blob, ask: Option<Token>) {
         to: None,
         record_hash: None,
         attempted: false,
+        joiner: None,
     });
 }
 

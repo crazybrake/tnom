@@ -2091,3 +2091,60 @@ fn join_reject_after_approve_on_another_device_is_quiet() -> Result<()> {
     assert_eq!(view(&alice, &group).members.len(), before + 1);
     Ok(())
 }
+
+#[test]
+fn join_approve_after_reject_on_another_device_removes_the_leaf(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    common::devices::link(&mut alice, &mut phone, &mut [], "Phone")?;
+    common::devices::settle(&mut [&mut alice, &mut phone])?;
+    let phone_group = phone.snapshot()?.chats[0].id.clone();
+    let code = alice.create_invite(group.clone(), link(5, true))?;
+    common::devices::settle(&mut [&mut alice, &mut phone])?;
+    let bob_group = bob.join(&code)?;
+    common::devices::sync_all(&mut [&mut alice, &mut phone])?;
+    assert_eq!(view(&alice, &group).requests.len(), 1);
+    assert_eq!(view(&phone, &phone_group).requests.len(), 1);
+    let before = view(&alice, &group).members.len();
+    // The phone refuses first: its refusal takes the answer slot.
+    phone.reject(phone_group.clone(), 1)?;
+    phone.sync()?;
+    sync_all(&mut [&mut bob])?;
+    assert_eq!(
+        view(&bob, &bob_group).problem,
+        Some(Problem::RequestRefused)
+    );
+    // The other device did not see the refusal and approves. Its add
+    // merges, the welcome finds the slot answered, and the leaf goes.
+    alice.approve(group.clone(), 1)?;
+    common::devices::settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    sync_all(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(
+        view(&bob, &bob_group).problem,
+        Some(Problem::RequestRefused)
+    );
+    assert_ne!(view(&bob, &bob_group).setup, Setup::Ready);
+    assert_eq!(view(&alice, &group).members.len(), before);
+    assert_eq!(view(&phone, &phone_group).members.len(), before);
+    let lines: Vec<String> = view(&alice, &group)
+        .messages
+        .into_iter()
+        .filter_map(|message| message.event)
+        .collect();
+    assert!(lines.iter().any(|line| line.ends_with("was removed")));
+    // No item waits: a new change and a text go at once.
+    alice.set_members_invite(group.clone(), true)?;
+    alice.send(group.clone(), "after the removal")?;
+    sync_all(&mut [&mut alice, &mut phone])?;
+    let sent = texts(&alice, &group);
+    assert_eq!(sent.len(), 1);
+    assert_ne!(sent[0].delivery, Delivery::Queued);
+    assert_eq!(view(&alice, &group).problem, None);
+    assert_eq!(view(&phone, &phone_group).problem, None);
+    Ok(())
+}

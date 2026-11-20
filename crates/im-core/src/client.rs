@@ -1530,6 +1530,7 @@ impl Client {
                 to: None,
                 record_hash: None,
                 attempted: false,
+                joiner: None,
             });
             state.save(conn)
         })
@@ -1603,6 +1604,7 @@ impl Client {
                 to: None,
                 record_hash: Some(record_hash),
                 attempted: false,
+                joiner: None,
             });
             state.save(conn)?;
             Ok(message)

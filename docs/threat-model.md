@@ -80,6 +80,11 @@ authenticity in that case.
   limit: the server can tell a refusal from a welcome by its size and by
   the add commit that follows a welcome, so it learns the decision of the
   approver, not the person.
+- control: when two devices of managers decide one request in two ways, the
+  first answer in the slot wins. a welcome that finds a refusal there
+  removes its person again, so no leaf stays in the group that nobody uses.
+  limit: a manager with no `remove` right cannot remove it, and a
+  `conflict` after a lost reply removes nobody.
 - limit: possession before first use can let a different person establish a
   contact. invitation possession alone must not produce verified status.
 - evidence: `completed_invitation_rejects_second_identity`,

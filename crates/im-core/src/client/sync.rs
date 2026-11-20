@@ -126,7 +126,8 @@ impl Client {
             let gateway = state.chats[index].gateway;
             // A welcome or a refusal for an answer slot goes with
             // `Answer`. A slot with an answer already gives `conflict`,
-            // and the item goes with no problem.
+            // and the item goes with no problem; a welcome then removes
+            // the person that its commit added.
             if let Some(Target::Answer { join_box, number }) = &next.to {
                 let sent = self.send_answer(
                     &state, position, &next, join_box, *number,
@@ -288,8 +289,10 @@ impl Client {
 
     /// Gives the welcome of an approved request to its answer slot and
     /// takes the item out of the outbox. A refused answer is final
-    /// (`conflict`: answered before; `unauthorized`: the request is
-    /// gone). A network failure keeps the item for the next sync.
+    /// (`conflict`: answered before; `invalid`: the request is gone;
+    /// `unauthorized`: no manage token). A refused first try of a
+    /// welcome marks its person for removal. A network failure keeps
+    /// the item for the next sync.
     fn send_answer(
         &mut self,
         state: &State,
@@ -304,6 +307,15 @@ impl Client {
             // This member lost the manage token: nobody here can answer.
             return self.drop_item(position);
         };
+        // A welcome is marked before its first try: after a lost reply,
+        // a `conflict` can be its own answer.
+        if item.joiner.is_some() && !item.attempted {
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                state.outbox[position].attempted = true;
+                state.save(conn)
+            })?;
+        }
         let given = self.give_answer(
             state,
             chat.gateway,
@@ -314,7 +326,29 @@ impl Client {
             &item.payload,
         )?;
         match given {
-            Given::Done | Given::Final(_) => self.drop_item(position),
+            Given::Done => self.drop_item(position),
+            Given::Final(error) => {
+                // The slot has another answer (a refusal of another
+                // device) or the request is gone: the add merged, but
+                // the person cannot join, so its leaf goes again.
+                let lost = !item.attempted
+                    && matches!(
+                        error.downcast_ref::<ServiceError>(),
+                        Some(ServiceError(Code::Conflict | Code::Invalid))
+                    );
+                let joiner = item.joiner.clone().filter(|_| lost);
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    state.outbox.remove(position);
+                    let chat = &mut state.chats[index];
+                    if let Some(joiner) = joiner {
+                        if !chat.refused_joiners.contains(&joiner) {
+                            chat.refused_joiners.push(joiner);
+                        }
+                    }
+                    state.save(conn)
+                })
+            }
             Given::Upgrade => {
                 Err(super::ClientProblem(Problem::Upgrade).into())
             }
@@ -436,6 +470,7 @@ impl Client {
                 to: None,
                 record_hash: None,
                 attempted: false,
+                joiner: None,
             });
             state.chats[index].caps_sent = true;
             state.save(conn)
@@ -472,6 +507,7 @@ impl Client {
                 to: None,
                 record_hash: None,
                 attempted: false,
+                joiner: None,
             });
             state.chats[index].keys_sent = counter;
             state.save(conn)
@@ -1151,6 +1187,7 @@ fn receive(
                     to: None,
                     record_hash: None,
                     attempted: false,
+                    joiner: None,
                 });
             }
         }

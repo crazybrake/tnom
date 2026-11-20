@@ -743,9 +743,14 @@ over `im-join-refusal-v1`, one zero byte, and the join secret. the joiner
 opens the slot with its read token; a text that opens, names its key
 package, and has version 1 is a refusal, and the joiner shows "Your request
 to join was refused". a refusal for a slot that has an answer already gets
-`conflict` and is dropped. a server without the feature `answers` gets no
-refusal. the joiner of an attempt that ends by its time shows "The
-invitation ended with no answer".
+`conflict` and is dropped. a welcome that gets `conflict` or `invalid` on
+its first try (another device refused first, or the request is gone) cannot
+reach the joiner, but its add commit merged: the manager then commits a
+Remove of that person, and the members see the usual "NAME was removed"
+line. a manager with no `remove` right leaves the leaf. a `conflict` after
+a lost reply can be the own welcome, so it removes nobody. a server without
+the feature `answers` gets no refusal. the joiner of an attempt that ends
+by its time shows "The invitation ended with no answer".
 
 client payloads. a JSON payload that one client writes and another reads
 (`App`, `SelfApp`, `JoinRequest`, `LinkRequest`, `GatewayGrant`, the

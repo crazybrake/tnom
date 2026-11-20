@@ -162,6 +162,7 @@ impl Client {
                 to: None,
                 record_hash: None,
                 attempted: false,
+                joiner: None,
             });
             if let Some((seq, token)) = erase {
                 state.outbox.push(Outgoing {
@@ -171,6 +172,7 @@ impl Client {
                     to: None,
                     record_hash: None,
                     attempted: false,
+                    joiner: None,
                 });
             }
             state.save(conn)

@@ -587,6 +587,10 @@ pub(super) struct Chat {
     /// Join boxes to close after their invitation ended.
     #[serde(default)]
     pub closing: Vec<LogId>,
+    /// Added people whose welcome found the answer slot answered: an
+    /// own commit removes each, as long as it stays a member.
+    #[serde(default)]
+    pub refused_joiners: Vec<MemberId>,
     /// A leave proposal waits for a commit.
     #[serde(default)]
     pub leaving: bool,
@@ -724,10 +728,14 @@ pub(super) struct Outgoing {
     /// The hash of the record token of an own text.
     #[serde(default)]
     pub record_hash: Option<im_wire::Hash>,
-    /// An append was sent, so the server can have the record although no
-    /// reply came.
+    /// An append or an answer was sent, so the server can have the
+    /// record although no reply came.
     #[serde(default)]
     pub attempted: bool,
+    /// The person that a welcome adds, so that a refused welcome
+    /// removes its leaf again.
+    #[serde(default)]
+    pub joiner: Option<MemberId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1117,6 +1125,7 @@ impl Chat {
             box_cursors: Vec::new(),
             pending_commit: None,
             closing: Vec::new(),
+            refused_joiners: Vec::new(),
             leaving: false,
             departing: false,
             departure_out: None,

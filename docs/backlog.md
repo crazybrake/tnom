@@ -843,6 +843,13 @@ backups, to add:
   clear problem text.
 - `imd --restore PATH` with checks: the schema version, the server pin, and
   a refusal to start over a newer database.
+- no export to JSON or base64 for backups (owner, 2026-11-20): the SQLite
+  copy is portable, `sqlite3 db .dump` gives a text form, a text export of
+  ciphertext grows by a third, and it puts the token keys and the TLS key
+  into a text file. a logical export (JSON lines with a format version,
+  binary fields in base64, streamed, encrypted, with a checked import)
+  comes only with the first migration that needs it: the file store on more
+  machines, another database, or a schema that cannot change in place.
 
 ## a paid source of vouchers (Lightning or Cashu)
 

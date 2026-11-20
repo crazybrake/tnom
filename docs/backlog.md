@@ -877,6 +877,50 @@ of codes and QR codes through the socket (the codes must not go to the
 log); a lock, so that two commands that change the state do not run at the
 same time.
 
+## load and memory measurements
+
+owner request 2026-11-21: measure the memory of the server with the most
+clients and many messages; stage D also left the size of a welcome
+unmeasured (see "large groups and welcomes").
+
+facts today (`crates/im-server/src/main.rs`, `lib.rs`, `im-wire`):
+
+- one thread for each connection, at most `MAX_CONNECTIONS` = 64 at the
+  same time; a connection over the limit is closed with a log line.
+- one `Mutex` over the whole `QueueService`: each request waits for the
+  requests of all other connections, so the throughput is that of one
+  thread.
+- a frame is at most `MAX_FRAME` (256 KiB), a record at most `MAX_ENVELOPE`
+  (128 KiB), a fetch at most `MAX_FETCH` (32) records, so one reply can
+  hold about 4 MiB before the encoding.
+- storage limits: `MAX_LOGS` 100 000 logs, `LOG_BYTES` 64 MiB for each log,
+  `TOTAL_BYTES` 8 GiB in all; SQLite in WAL mode.
+
+to measure (a load tool in `tools/` or an ignored test in `im-evidence`,
+against a real `imd` process, with the resident memory read from the
+process each second):
+
+- the memory at rest, with 64 idle connections, and with 64 connections
+  that each fetch 32 records of 128 KiB at the same time (the peak of the
+  reply buffers);
+- the memory and the database size with a full log (64 MiB) and with many
+  logs (10 000, 100 000) of small records; the WAL size and its checkpoints
+  under load;
+- the time of each request and the queue behind the `Mutex` at 64 busy
+  connections; the effect of a long request (a big fetch, the retention
+  sweep, the statistics query) on all others;
+- what a client sees past the limit of 64 connections (today: a closed
+  connection), and whether 64 is the right limit for the expected number of
+  people of one server;
+- the welcome size for groups of 2, 10, 50, 200, and 1000 members, to
+  replace the estimate of 150 to 300 members in "large groups and
+  welcomes";
+- the client: the memory and the start time of a profile with many chats
+  and long histories.
+
+the results go into `docs/` (a short table of the numbers and the machine),
+and each limit that the numbers move gets a backlog item.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning

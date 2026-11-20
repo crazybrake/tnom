@@ -787,3 +787,62 @@ fn an_enveloped_code_is_kept_out_of_a_chat() {
         }
     }
 }
+
+#[test]
+fn a_code_with_one_changed_character_is_kept_out_of_a_chat() {
+    let mut each = all_codes();
+    each.push(link_code());
+    for code in each.into_iter().filter(|c| c.starts_with("im:")) {
+        // Change one character in the middle: the tag fails, but a
+        // receiver can repair it.
+        let mut chars: Vec<char> = code.chars().collect();
+        let at = chars.len() / 2;
+        chars[at] = if chars[at] == 'A' { 'B' } else { 'A' };
+        let changed: String = chars.into_iter().collect();
+        assert!(im_wire::envelope::open(&changed).is_none());
+        let (head, tail) = changed.split_at(40);
+        for input in [
+            changed.clone(),
+            format!("{head}\n{tail}"),
+            format!("╭ Code ──╮\n│ {head} │\n│ {tail} │\n╰──╯\n"),
+        ] {
+            assert_eq!(
+                secret_kind(&input),
+                Some(SecretKind::Invitation),
+                "{input}"
+            );
+            assert!(is_secret_text(&input));
+            assert!(!matches!(parse(&input), Parsed::Text(_)));
+        }
+    }
+}
+
+#[test]
+fn a_cut_code_is_kept_out_of_a_chat() {
+    let mut each = all_codes();
+    each.push(link_code());
+    for code in each.into_iter().filter(|c| c.starts_with("im:")) {
+        let cut = &code[..200];
+        let (head, tail) = cut.split_at(70);
+        for input in [cut.to_owned(), format!("│ {head} │\n│ {tail} │")]
+        {
+            assert!(secret_kind(&input).is_some(), "{input}");
+            assert!(is_secret_text(&input));
+            assert!(!matches!(parse(&input), Parsed::Text(_)));
+        }
+    }
+}
+
+#[test]
+fn a_short_im_word_goes_as_a_message() {
+    let short = format!("im:{}", "a".repeat(63));
+    for input in ["see im:abc", "im:abc", "im:abc and more words", &short]
+    {
+        assert_eq!(secret_kind(input), None, "{input}");
+        assert!(!is_secret_text(input));
+        assert!(matches!(parse(input), Parsed::Text(_)));
+    }
+    // A long `im:` word is a secret.
+    let long = format!("im:{}", "a".repeat(64));
+    assert_eq!(secret_kind(&long), Some(SecretKind::Invitation));
+}

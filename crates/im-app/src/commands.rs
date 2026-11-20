@@ -207,8 +207,46 @@ fn find_code(input: &str) -> Option<(usize, CodeFamily)> {
                 return Some((start, family));
             }
         }
+        if looks_like_code(rest) {
+            // A damaged or cut code: it does not open, but a receiver
+            // can repair a few characters (the tag tells when), so it
+            // is a secret. The strictest kind is taken.
+            return Some((start, CodeFamily::Chat));
+        }
     }
     None
+}
+
+// The fewest base64url characters after `im:` that make a word a code
+// that does not open. A short `im:` word is text.
+const MIN_CODE_CHARS: usize = 64;
+
+fn is_code_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+// True when `rest` starts with `im:` and at least `MIN_CODE_CHARS`
+// base64url characters. The code is the first word; it goes on over
+// the next lines (without their frame) while it fills each line, as a
+// wrapped code or a panel copy does.
+fn looks_like_code(rest: &str) -> bool {
+    let Some(body) = rest.strip_prefix(im_wire::envelope::PREFIX) else {
+        return false;
+    };
+    let mut count = 0;
+    for (index, line) in body.split('\n').enumerate() {
+        let line = line.trim_matches(is_frame);
+        let word = line.split(is_frame).next().unwrap_or("");
+        let chars = word.chars().take_while(|c| is_code_char(*c)).count();
+        count += chars;
+        if count >= MIN_CODE_CHARS {
+            return true;
+        }
+        if (chars == 0 && index > 0) || chars != line.chars().count() {
+            return false;
+        }
+    }
+    false
 }
 
 // A chat code or a voucher: an invitation to a chat or to a server.

@@ -95,3 +95,50 @@ code is about 560 characters), so the QR code has more modules than before.
 proposed fix: size the module from the free width of the sheet (the side
 fits the sheet width minus the padding, with a lower limit of 2 px for each
 module), and keep the quiet zone. add a view check of a narrow width.
+
+## the owner of a group can do nothing with its invitations in the terminal
+
+found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
+
+what a person sees: `/invites` opens the panel "Invitations" with rows such
+as `1  code  1 uses  1 days`. the panel shows only "Esc close". the person
+cannot see the code of a row again (to copy or send it) and does not know
+how to remove a row.
+
+```text
+╭ Invitations ───────────────────────────────────────╮
+│ 1  code  1 uses  1 days                            │
+│ 2  code  1 uses  1 days                            │
+│ 3  code  1 uses  1 days                            │
+│ 4  code  1 uses  1 days                            │
+│ 5  code  1 uses  1 days                            │
+│                                                    │
+│ Esc close                                          │
+╰────────────────────────────────────────────────────╯
+```
+
+cause:
+
+- the command `/revoke N` exists (`crates/im-app/src/commands.rs`, the
+  registry and `Action::Revoke`; core `Client::revoke_invite`), but the
+  panel does not name it. the person sees only "Esc close".
+- `InviteView` (`crates/im-core/src/client.rs`) has the kind, the uses, the
+  end, and the approval flag, but no code text, so no screen can show a
+  code again after its sheet closed. a code can be made again from its
+  invitation record and its secret (`invite_secret` in
+  `crates/im-core/src/client/group.rs`); no API does it.
+- the row texts are poor: "1 uses", "1 days", and "code" where the kind
+  "one-time code" is meant; no time when less than a day is left.
+
+proposed fix:
+
+- the panel names its actions: "`/revoke N` remove `/invite-code N` show
+  the code Esc close" (exact command names to choose; the GUI group Info
+  needs the same two actions).
+- a core call that makes the code text of a live invitation again, into a
+  `Zeroizing` buffer; the terminal shows it as the invitation sheet does,
+  with a QR code.
+- plain row texts: "1. one-time code, 1 use left, ends in 23 h"; "link, 4
+  uses left, approval, ends in 3 days".
+- a test of the panel text and of the code that is made again (it must join
+  as the first code does).

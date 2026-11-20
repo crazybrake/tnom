@@ -1593,6 +1593,7 @@ mod tests {
             chats: Vec::new(),
             outbox: Vec::new(),
             last_chat: None,
+            code_warning: true,
             own: Some(own),
         }
     }

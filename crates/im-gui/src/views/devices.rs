@@ -1,4 +1,5 @@
-//! The Devices window: devices, "Link a device", and the join form.
+//! The Devices window: devices, "Link a device", the join form, and
+//! the switch of the code warning (a setting of the profile).
 //! The link code, password, and pasted code are secrets: zeroized
 //! memory, masked fields; they go away when the window closes.
 use super::new_chat::qr_code;
@@ -12,6 +13,7 @@ use gpui::{
     Subscription, Task, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
@@ -26,6 +28,9 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 const TICK: Duration = Duration::from_secs(15);
+/// The label of the switch of the code warning.
+pub(crate) const CODE_WARNING_LABEL: &str =
+    "Warn before a code goes into a chat";
 
 /// The seconds since the epoch.
 fn clock() -> u64 {
@@ -364,6 +369,20 @@ impl DevicesSheet {
         layer(card, cx).into_any_element()
     }
 
+    /// The setting of the profile that both clients share: a warning
+    /// before a code goes into a chat.
+    fn code_warning_switch(&self, on: bool) -> impl IntoElement {
+        let (bridge, view) = (self.bridge.clone(), self.view);
+        let switch = Checkbox::new("code-warning")
+            .label(CODE_WARNING_LABEL)
+            .checked(on)
+            .on_click(move |checked: &bool, _, cx| {
+                let action = Action::SetCodeWarning(*checked);
+                perform_in(&bridge, view, action, cx)
+            });
+        div().debug_selector(|| "code-warning".into()).pt_2().child(switch)
+    }
+
     fn devices_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = &self.bridge.read(cx).session.state;
         let snapshot = &state.snapshot;
@@ -560,6 +579,10 @@ impl DevicesSheet {
                     .child(clean_text(text)),
             );
         }
+        if !new_profile {
+            card = card
+                .child(self.code_warning_switch(snapshot.code_warning));
+        }
         if !busy && elsewhere.is_none() && !no_self {
             row = row.child(
                 Button::new("devices-link")
@@ -618,6 +641,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices,
             link: None,
             link_sas: None,
@@ -738,6 +762,19 @@ mod tests {
             chat: String::new(),
             state: TransferState::Soon,
         };
+    }
+
+    #[gpui::test]
+    fn the_code_warning_switch_turns_the_warning_off(
+        cx: &mut TestAppContext,
+    ) {
+        let (_sheet, bridge, cx) =
+            setup(cx, snapshot(vec![device("Laptop", true, true)]));
+        show(&bridge, cx);
+        let at = cx.debug_bounds("code-warning").expect("switch").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert_eq!(performed(&bridge, cx), ["SetCodeWarning false"]);
     }
 
     #[gpui::test]

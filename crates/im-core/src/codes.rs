@@ -27,7 +27,7 @@ pub enum CodeFamily {
 }
 
 /// The family of a magic: a known stem and three digits.
-fn family_of(magic: &[u8]) -> Option<CodeFamily> {
+pub fn family_of(magic: &[u8]) -> Option<CodeFamily> {
     let magic = magic.get(..8)?;
     if !magic[5..].iter().all(u8::is_ascii_digit) {
         return None;
@@ -53,6 +53,15 @@ pub fn code_family(text: &str) -> Option<CodeFamily> {
     match envelope::open(text) {
         Some(body) => family_of(&body),
         None => plain_family(text),
+    }
+}
+
+/// The magic of a code text: the first bytes inside the envelope,
+/// else the magic of an old plain code. The rest is not checked.
+pub fn code_magic(text: &str) -> Option<[u8; 8]> {
+    match envelope::open(text) {
+        Some(body) => body.get(..8)?.try_into().ok(),
+        None => envelope::plain_magic(text),
     }
 }
 

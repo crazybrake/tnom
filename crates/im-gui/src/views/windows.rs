@@ -136,6 +136,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,

@@ -434,6 +434,7 @@ impl Client {
                 chats: Vec::new(),
                 outbox: Vec::new(),
                 last_chat: None,
+                code_warning: true,
                 own: None,
             }
             .save(conn)

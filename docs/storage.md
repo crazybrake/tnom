@@ -26,7 +26,10 @@ switches `touch_id` and `show_text`, the list width, and the place and size
 of the main window. it holds no password, code, chat ID, or message text.
 the chat of the main window at the last close is in the encrypted client
 state (`last_chat`), as the drafts are. an older `im-gui` wrote that chat
-ID to `gui.json`; the next start removes it from the file.
+ID to `gui.json`; the next start removes it from the file. the setting
+`code_warning` (a warning before a code goes into a chat) is in the
+encrypted client state too, so the terminal and the GUI of one profile
+share it; a state of before the field loads with the default, `true`.
 
 `key.bin` version 1 is exactly 96 bytes:
 

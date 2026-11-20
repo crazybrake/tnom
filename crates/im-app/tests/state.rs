@@ -69,6 +69,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         server: "127.0.0.1:7443".into(),
         gateways: Vec::new(),
         last_chat: None,
+        code_warning: true,
         devices: Vec::new(),
         link: None,
         link_sas: None,
@@ -1073,6 +1074,7 @@ fn only_a_new_snapshot_changes_the_generation() {
         server: String::new(),
         gateways: Vec::new(),
         last_chat: None,
+        code_warning: true,
         devices: Vec::new(),
         link: None,
         link_sas: None,
@@ -1561,4 +1563,208 @@ fn a_preview_line_names_the_code_or_its_problem() {
 
 fn direct() -> im_core::client::NewDirect {
     im_core::client::NewDirect { name: "Ann".into(), note: None }
+}
+
+// A real code: a group code with no right, or a personal code with a
+// right to the server.
+fn real_code(right: bool) -> String {
+    use im_core::group::contact::{ContactCode, GroupAdmission, LIFETIME};
+    use im_core::group::InviteKind;
+    let pin = Fixed([1; 32]);
+    let expires_at = 1_800_000_000 + LIFETIME;
+    let access = im_wire::AccessRight {
+        endpoint: "127.0.0.1:7443".into(),
+        pin: pin.clone(),
+        right: Fixed([5; 32]),
+        expires_at,
+        chat_key: im_wire::KeyId([6; 32]),
+        invite_key: im_wire::KeyId([7; 32]),
+        chat_start: 11,
+        invite_start: 12,
+    };
+    let (kind, title, admission) = if right {
+        (GroupKind::Direct, None, None)
+    } else {
+        let admission = GroupAdmission {
+            group_id: Fixed([9; 32]),
+            kind: InviteKind::Link,
+        };
+        (GroupKind::Group, Some("Plans".into()), Some(admission))
+    };
+    ContactCode {
+        endpoint: "127.0.0.1:7443".into(),
+        pin,
+        join_box: Fixed([2; 32]),
+        write: Fixed([3; 32]),
+        secret: Zeroizing::new([4; 32]),
+        expires_at,
+        kind,
+        title,
+        admission,
+        right: right.then_some(access),
+        note: None,
+    }
+    .encode()
+    .unwrap()
+    .to_string()
+}
+
+fn link_code() -> String {
+    im_core::group::link_code::LinkCode {
+        endpoint: "127.0.0.1:7443".into(),
+        pin: Fixed([1; 32]),
+        join_box: Fixed([2; 32]),
+        write: Fixed([3; 32]),
+        secret: Zeroizing::new([4; 32]),
+        expires_at: 1_800_000_600,
+        primary: MemberId(Fixed([5; 32])),
+    }
+    .encode()
+    .unwrap()
+    .to_string()
+}
+
+fn sends(commands: &[Command]) -> bool {
+    commands.iter().any(|c| matches!(c, Command::Send(_, _)))
+}
+
+fn warning(state: &AppState) -> Option<String> {
+    state.view().code_confirm.as_ref().map(|c| c.warning.clone())
+}
+
+#[test]
+fn a_code_in_a_chat_waits_for_a_confirm() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = real_code(false);
+    let commands = state.dispatch(Action::Send(secret(&code)));
+    assert!(commands.is_empty());
+    assert_eq!(
+        warning(&state).as_deref(),
+        Some("This is an invitation code. Send it to ann?")
+    );
+    // The text stays in the composer: no update, and the draft is kept
+    // in memory only.
+    assert!(state.take_composer_update().is_none_or(|t| t.is_empty()));
+    assert_eq!(state.draft("a"), code);
+    let mut group = group(Role::Member, Rights::SEND);
+    group.id = "g".into();
+    let mut state = open(vec![group]);
+    let personal = real_code(true);
+    assert!(state.dispatch(Action::Send(secret(&personal))).is_empty());
+    assert_eq!(
+        warning(&state).as_deref(),
+        Some(
+            "This code gives access to your server. Anyone in the 2 \
+             members of Team can use it, and it works only once. Send it?"
+        )
+    );
+}
+
+#[test]
+fn a_second_send_of_the_same_code_goes_out() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = real_code(true);
+    assert!(state.dispatch(Action::Send(secret(&code))).is_empty());
+    let commands = state.dispatch(Action::Send(secret(&code)));
+    assert!(sends(&commands));
+    assert!(warning(&state).is_none());
+    // The draft write before the send has no code in it.
+    for command in &commands {
+        if let Command::Draft(_, text) = command {
+            assert_eq!(text.as_str(), "");
+        }
+    }
+}
+
+#[test]
+fn an_edit_clears_the_confirm() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    let code = real_code(false);
+    state.dispatch(Action::Send(secret(&code)));
+    state.dispatch(Action::EditDraft(secret(&format!("{code} "))));
+    assert!(warning(&state).is_none());
+    assert!(state.dispatch(Action::Send(secret(&code))).is_empty());
+    // Esc clears it too.
+    state.dispatch(Action::ClosePanel);
+    assert!(warning(&state).is_none());
+    assert!(state.dispatch(Action::Send(secret(&code))).is_empty());
+    // A chat switch clears it, and the other chat asks again.
+    state.dispatch(Action::SelectChat("b".into()));
+    assert!(warning(&state).is_none());
+    state.dispatch(Action::SelectChat("a".into()));
+    assert!(state.dispatch(Action::Send(secret(&code))).is_empty());
+    assert!(warning(&state).is_some());
+    // An edit back to the same text keeps it.
+    state.dispatch(Action::EditDraft(secret(&code)));
+    assert!(sends(&state.dispatch(Action::Send(secret(&code)))));
+}
+
+#[test]
+fn a_link_code_is_still_refused() {
+    for on in [true, false] {
+        let mut state = open(vec![chat("a", "ann")]);
+        let mut snap = snapshot(vec![chat("a", "ann")]);
+        snap.code_warning = on;
+        state.apply(Event::Update(snap, false));
+        let code = link_code();
+        for _ in 0..2 {
+            let commands = state.dispatch(Action::Send(secret(&code)));
+            assert!(commands.is_empty());
+            assert!(errored(&state));
+            assert_eq!(
+                notice(&state),
+                im_app::commands::LINK_CODE_REFUSED
+            );
+            assert!(warning(&state).is_none());
+        }
+    }
+}
+
+#[test]
+fn a_code_inside_a_sentence_asks_first() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let text = format!("join us: {} see you", real_code(false));
+    assert!(state.dispatch(Action::Send(secret(&text))).is_empty());
+    assert!(warning(&state).is_some());
+    assert!(sends(&state.dispatch(Action::Send(secret(&text)))));
+}
+
+#[test]
+fn with_the_warning_off_a_code_goes_at_once() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut snap = snapshot(vec![chat("a", "ann")]);
+    snap.code_warning = false;
+    state.apply(Event::Update(snap, false));
+    for right in [false, true] {
+        let mut state = open(vec![chat("a", "ann")]);
+        let mut snap = snapshot(vec![chat("a", "ann")]);
+        snap.code_warning = false;
+        state.apply(Event::Update(snap, false));
+        let code = real_code(right);
+        assert!(sends(&state.dispatch(Action::Send(secret(&code)))));
+        assert!(warning(&state).is_none());
+    }
+    // `/set code-warning on|off` writes the setting to the profile.
+    let im_app::commands::Parsed::Run(action) =
+        im_app::commands::parse("/set code-warning on")
+    else {
+        panic!("expected a set");
+    };
+    let commands = state.dispatch(action);
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetCodeWarning(true)]
+    ));
+}
+
+#[test]
+fn the_code_warning_is_on_in_a_new_profile() {
+    let state = AppState::new(false, PathBuf::from("/p/default"), false);
+    assert!(state.snapshot.code_warning);
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::ShowSettings);
+    let Panel::Help(lines) = &state.view().panel else {
+        panic!("expected the settings");
+    };
+    assert_eq!(lines, &["code-warning: on".to_owned()]);
 }

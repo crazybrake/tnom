@@ -252,6 +252,9 @@ fn action_name(action: &Action) -> String {
         Action::SetName(name) => {
             format!("SetName {}", name.as_deref().unwrap_or(""))
         }
+        Action::SetCodeWarning(on) => format!("SetCodeWarning {on}"),
+        Action::Send(text) => format!("Send {}", text.as_str()),
+        Action::CancelCodeSend => "CancelCodeSend".into(),
         _ => "other".into(),
     }
 }

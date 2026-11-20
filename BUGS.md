@@ -62,34 +62,6 @@ no registration cannot get one").
 proposed fix: draw a disabled button with the action label, and the reason
 under it in small muted text, as the other off actions do.
 
-## a group code cannot be sent to a person in a chat
-
-found on 2026-11-19 in `im-gui`, branch `feat/gateways-c` (`f9862c0` and
-later).
-
-what a person sees: the person makes a code of a new group and wants to
-send it to a person who is already in a chat with them. "Copy" copies the
-code, but a paste into the message field opens the dialog "Enter a code" in
-place of a message. there is no way to send the code inside the app.
-
-cause: the guard of the message field (final review of stage C, commit
-`c491a97`) reads the magic of each `im:` code and keeps every code out of a
-chat, so that a personal invitation (`IMINV007`) or a voucher, which carry
-a right to the server, cannot leak to the members of a chat. a group code
-and a contact code fall under the same guard, although to send them to a
-known person is a correct use (`crates/im-app/src/commands.rs`,
-`secret_kind`; `crates/im-gui/src/model/composer.rs`).
-
-proposed fix:
-
-- the sheet of a new code gets "Send to a chat...": a list of the chats,
-  and the code goes to the chosen person as a message, with no copy and
-  paste.
-- a paste into the message field asks first: a group code or a contact code
-  goes out after "Send this code to NAME?". a code with a right
-  (`IMINV007`) or a voucher never goes into a group chat, and goes into a
-  direct chat only after a clear warning.
-
 ## a frame on the chat title after the return from Info
 
 found on 2026-11-19 in `im-gui`, branch `feat/gateways-c`.

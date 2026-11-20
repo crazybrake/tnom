@@ -1,7 +1,8 @@
 //! The composer: Enter sends, Shift-Enter makes a new line, Up in an
-//! empty composer shows the last sent text. A pasted secret never goes
-//! into the field.
-use super::{perform_in, perform_quiet_in};
+//! empty composer shows the last sent text. A pasted device link code
+//! never goes into the field. A send of another code opens a sheet
+//! with the warning first.
+use super::{buttons, perform_in, perform_quiet_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::composer::{Composer, PasteResult};
@@ -10,11 +11,13 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, Render, Styled,
     Subscription, Window,
 };
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{
     Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
+use im_app::commands::code_and_note;
 use im_app::history::InputHistory;
 use im_app::state::AppState;
 use im_app::view::ViewId;
@@ -22,7 +25,8 @@ use im_core::client::ChatId;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
-/// A pasted invitation code waits in `ComposerView::invitation`.
+/// A code for the "Enter a code" sheet waits in
+/// `ComposerView::invitation`.
 pub struct InvitationPasted;
 
 pub struct ComposerView {
@@ -32,8 +36,8 @@ pub struct ComposerView {
     pub(crate) model: Composer,
     histories: HashMap<ChatId, InputHistory>,
     chat: Option<ChatId>,
-    /// A pasted invitation code; the chat screen takes it into the
-    /// "Enter a code" sheet.
+    /// A code of the message, after "Join this code"; the chat screen
+    /// takes it into the "Enter a code" sheet.
     pub(crate) invitation: Option<Zeroizing<String>>,
     read_only: bool,
     /// The last error notice of the state, until the next edit.
@@ -216,15 +220,85 @@ impl ComposerView {
     fn pasted(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let consumed = match self.model.paste(text) {
             PasteResult::Inserted => false,
-            PasteResult::Invitation(code) => {
-                self.invitation = Some(code);
-                cx.emit(InvitationPasted);
-                true
-            }
-            PasteResult::ServerCode | PasteResult::LinkCode => true,
+            PasteResult::LinkCode => true,
         };
         cx.notify();
         consumed
+    }
+
+    /// The warning of a send of a code that waits for a confirm.
+    pub(crate) fn code_warning(&self, cx: &App) -> Option<String> {
+        let state = &self.bridge.read(cx).session.state;
+        let confirm = state.view_in(self.view).code_confirm.as_ref()?;
+        Some(confirm.warning.clone())
+    }
+
+    /// "Join this code": the code of the message opens "Enter a code";
+    /// the text stays in the field.
+    pub(crate) fn join_code(&mut self, cx: &mut Context<Self>) {
+        let (code, _) = code_and_note(&self.model.text);
+        perform_quiet_in(
+            &self.bridge,
+            self.view,
+            Action::CancelCodeSend,
+            cx,
+        );
+        self.invitation = Some(code);
+        cx.emit(InvitationPasted);
+        cx.notify();
+    }
+
+    /// "Cancel": the text stays in the field and nothing goes.
+    pub(crate) fn cancel_code(&mut self, cx: &mut Context<Self>) {
+        perform_quiet_in(
+            &self.bridge,
+            self.view,
+            Action::CancelCodeSend,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn confirm_sheet(
+        &self,
+        warning: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let card = sheet("Send a code?", cx)
+            .debug_selector(|| "code-confirm-sheet".into())
+            .child(div().text_sm().child(warning))
+            .child(
+                buttons()
+                    .child(
+                        Button::new("code-cancel")
+                            .debug_selector(|| "code-cancel".into())
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel_code(cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("code-join")
+                            .debug_selector(|| "code-join".into())
+                            .label("Join this code")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.join_code(cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("code-send")
+                            .debug_selector(|| "code-send".into())
+                            .primary()
+                            .label("Send")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.enter(window, cx)
+                                },
+                            )),
+                    ),
+            );
+        window_layer(card, window, cx)
     }
 }
 
@@ -251,7 +325,7 @@ fn paste_handler(
 impl Render for ComposerView {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
@@ -305,6 +379,9 @@ impl Render for ComposerView {
         if let Some(text) = refused.or_else(|| self.notice.clone()) {
             column = column
                 .child(div().text_sm().text_color(danger).child(text));
+        }
+        if let Some(warning) = self.code_warning(cx) {
+            column = column.child(self.confirm_sheet(warning, window, cx));
         }
         column
     }

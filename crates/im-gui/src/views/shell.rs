@@ -761,6 +761,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -824,12 +825,15 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_pasted_invitation_does_not_reach_the_field(
+    fn a_pasted_code_stays_and_join_this_code_opens_enter_a_code(
         cx: &mut TestAppContext,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let bridge = open(cx, &dir);
-        let (screen, cx) = main_shell(bridge, cx);
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |bridge, _| {
+            bridge.session.perform(Action::SelectChat("b".into()))
+        });
+        let (screen, cx) = main_shell(bridge.clone(), cx);
         cx.run_until_parked();
         let code = im_wire::voucher::VoucherCode {
             endpoint: "gw.test:7443".into(),
@@ -839,19 +843,69 @@ mod tests {
         .encode();
         let (head, tail) = code.split_at(30);
         let panel = format!("│ {head}\n│ {tail} │");
-        cx.write_to_clipboard(ClipboardItem::new_string(panel));
+        cx.write_to_clipboard(ClipboardItem::new_string(panel.clone()));
         cx.simulate_keystrokes("cmd-v");
         cx.run_until_parked();
         screen.read_with(cx, |screen, cx| {
             let composer = screen.composer.read(cx);
-            assert_eq!(composer.input.read(cx).value().as_ref(), "");
-            assert_eq!(composer.model.text.as_str(), "");
-            assert!(composer.invitation.is_none());
+            assert_eq!(composer.input.read(cx).value().as_ref(), panel);
+            assert!(!screen.new_chat.read(cx).joining);
+        });
+        assert!(cx.debug_bounds("code-confirm-sheet").is_none());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-confirm-sheet").is_some());
+        assert_eq!(
+            performed(&bridge, cx).last().map(|s| &s[..4]),
+            Some("Send")
+        );
+        // Cancel keeps the text and closes the sheet.
+        let at = cx.debug_bounds("code-cancel").expect("cancel").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-confirm-sheet").is_none());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let at = cx.debug_bounds("code-join").expect("join").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-confirm-sheet").is_none());
+        screen.read_with(cx, |screen, cx| {
+            let composer = screen.composer.read(cx);
+            assert_eq!(composer.model.text.as_str(), panel);
             let new_chat = screen.new_chat.read(cx);
             assert!(new_chat.joining);
             let field = new_chat.field.read(cx).value();
             assert_eq!(field.as_ref(), code.as_str());
         });
+    }
+
+    #[gpui::test]
+    fn send_in_the_code_sheet_sends_the_code(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |bridge, _| {
+            bridge.session.perform(Action::SelectChat("b".into()))
+        });
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        let code = format!("see im:{}", "a".repeat(70));
+        cx.simulate_input(&code);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let at = cx.debug_bounds("code-send").expect("send").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-confirm-sheet").is_none());
+        let confirm = bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.view().code_confirm.is_some()
+        });
+        assert!(!confirm);
+        let sends = performed(&bridge, cx)
+            .iter()
+            .filter(|name| name.starts_with("Send "))
+            .count();
+        assert_eq!(sends, 2);
     }
 
     #[gpui::test]
@@ -1099,6 +1153,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -1153,6 +1208,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -1360,6 +1416,7 @@ mod tests {
                     server: String::new(),
                     gateways: Vec::new(),
                     last_chat: None,
+                    code_warning: true,
                     devices: Vec::new(),
                     link: None,
                     link_sas: None,
@@ -1465,6 +1522,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -1605,6 +1663,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: Some("b".into()),
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -1636,6 +1695,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -1860,6 +1920,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,

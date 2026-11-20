@@ -333,12 +333,41 @@ change. the state is of 2026-11-09.
 - shared application state: `im-app/src/state.rs` (actions to commands,
   events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
   suggestions), `worker.rs` (calls `Client`).
-- secret guard of the composer: `commands.rs` (`secret_kind`, `code_from`,
-  `parse`) reads each code by its magic (`is_chat_code`, `is_voucher_code`,
-  `is_link_code`), so a pasted contact code, group code, personal
-  invitation, or voucher is never sent or kept as a draft. tests:
-  `im-app/tests/commands.rs` (`a_bare_code_of_any_form_*`),
-  `im-gui/src/model/composer.rs`.
+- code warning of the composer: `commands.rs` (`secret_kind`,
+  `code_warning`, `find_code`) reads each word that starts with `im:`,
+  `imv1:`, or `ims1:`, also inside a sentence, by its magic (`code_magic`,
+  `family_of` in `im-core/src/codes.rs`). `SecretKind::ChatCode` (a contact
+  or group code with no right, or a damaged `im:` word of 64 or more
+  characters) and `SecretKind::RightCode` (a personal invitation, a
+  voucher, a server code) go into a chat after a confirm;
+  `SecretKind::LinkCode` is refused (`LINK_CODE_REFUSED`). the confirm is
+  `ViewState.code_confirm` in `state.rs` (`waits_for_confirm`): a second
+  send of the same text sends it; an edit, Esc (`ClosePanel`),
+  `CancelCodeSend`, or a chat change drops it. a text with a code is never
+  stored as a draft or kept for Up. terminal: the warning lines above the
+  composer (`view/frame.rs`, `confirm_lines`). GUI: the sheet "Send a
+  code?" with Send, "Join this code" (opens "Enter a code" with the code),
+  and Cancel (`views/composer.rs`).
+- setting `code-warning` (default on): `State.code_warning` in the vault
+  (serde default true), `Client::set_code_warning`,
+  `Snapshot.code_warning`. terminal: `/set` lists the settings,
+  `/set code-warning on|off` changes it (example: `/set code-warning off`).
+  GUI: the switch "Warn before a code goes into a chat" in the Devices
+  window (`views/devices.rs`). with the setting off, a chat code and a
+  right code go at once; a link code is still refused. tests:
+  `im-app/tests/commands.rs` (`a_bare_code_of_any_*`,
+  `a_group_code_is_a_chat_code`, `a_personal_code_is_a_right_code`,
+  `a_voucher_is_a_right_code`, `a_real_code_inside_a_sentence_is_a_secret`,
+  `set_shows_or_changes_the_code_warning`), `im-app/tests/state.rs`
+  (`a_code_in_a_chat_waits_for_a_confirm`, `an_edit_clears_the_confirm`,
+  `with_the_warning_off_a_code_goes_at_once`, and the others of task 10),
+  `im-gui/src/model/composer.rs`, `im-gui/src/views/shell.rs`
+  (`a_pasted_code_stays_*`, `send_in_the_code_sheet_sends_the_code`),
+  `im-gui/src/views/devices.rs`
+  (`the_code_warning_switch_turns_the_warning_off`),
+  `im-tui/tests/screen.rs` (`a_code_line_shows_the_warning`),
+  `im-core/src/client/state.rs`
+  (`an_old_state_loads_with_the_code_warning_on`).
 - terminal: `im-tui/src/{app,keys}.rs`, views in `im-tui/src/view/`.
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:

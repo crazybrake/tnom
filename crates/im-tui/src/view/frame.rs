@@ -250,6 +250,36 @@ fn draw_composer(
     ));
 }
 
+/// The local lines of a code that waits for a second Enter: the
+/// warning and the keys, wrapped at the width. At most 4 lines.
+fn confirm_lines(state: &AppState, width: u16) -> Vec<Line<'static>> {
+    let Some(confirm) = &state.view().code_confirm else {
+        return Vec::new();
+    };
+    let text = format!("{} {CONFIRM_KEYS}", confirm.warning);
+    let room = usize::from(width.saturating_sub(2)).max(1);
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line)
+                if cell_width(line) + 1 + cell_width(word) <= room =>
+            {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.extend(crate::wrap_text(word, room)),
+        }
+    }
+    lines
+        .into_iter()
+        .take(4)
+        .map(|line| Line::from(format!(" {line}")))
+        .collect()
+}
+
+/// The keys of a code that waits for a confirm.
+pub const CONFIRM_KEYS: &str = "Enter sends it; Esc cancels.";
+
 pub(super) fn draw_main(
     frame: &mut Frame,
     area: Rect,
@@ -271,11 +301,13 @@ pub(super) fn draw_main(
             None
         }
     });
+    let confirm = confirm_lines(state, area.width);
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(u16::from(warning.is_some())),
         Constraint::Min(1),
+        Constraint::Length(confirm.len() as u16),
         Constraint::Length(composer_rows + 2),
         Constraint::Length(shown.len() as u16),
         Constraint::Length(1),
@@ -297,6 +329,11 @@ pub(super) fn draw_main(
         );
     }
     feed::draw(frame, chunks[3], state, ui);
+    frame.render_widget(
+        Paragraph::new(confirm).style(style.warning()),
+        chunks[4],
+    );
+    let chunks = &chunks[1..];
     if read_only(state) {
         let block = Block::default()
             .borders(Borders::ALL)

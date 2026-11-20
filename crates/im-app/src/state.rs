@@ -1,8 +1,8 @@
 use crate::action::Action;
-use crate::commands::{self, help_lines, Place};
+use crate::commands::{self, help_lines, Place, SecretKind};
 pub use crate::search::{find, Hit};
 use crate::text::clean_text;
-use crate::view::{ViewId, ViewState};
+use crate::view::{CodeConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     AccessProblem, AskView, ChatId, ChatView, InviteOptions, Problem,
@@ -160,6 +160,7 @@ impl AppState {
                 server: String::new(),
                 gateways: Vec::new(),
                 last_chat: None,
+                code_warning: true,
                 devices: Vec::new(),
                 has_self: false,
                 has_access: false,
@@ -1075,6 +1076,13 @@ impl AppState {
         let Some(id) = self.cur().active.clone() else {
             return;
         };
+        let confirm = &mut self.cur_mut().code_confirm;
+        if confirm
+            .as_ref()
+            .is_some_and(|c| c.text.as_str() != text.as_str())
+        {
+            *confirm = None;
+        }
         let target = if is_command_text(&text) {
             Some(Zeroizing::new(String::new()))
         } else if text.len() <= MAX_TEXT {
@@ -1124,16 +1132,54 @@ impl AppState {
             self.fail(format!("Message is above {MAX_TEXT} bytes"));
             return Vec::new();
         }
-        if self.action_pending {
+        if self.action_pending || self.waits_for_confirm(&text) {
             return Vec::new();
         }
         self.action_pending = true;
         self.pending_drafts.remove(&id);
-        self.stored.insert(id.clone(), text.clone());
-        vec![
-            Command::Draft(id.clone(), text.clone()),
-            Command::Send(id, text),
-        ]
+        // A text with a code is never stored as a draft.
+        let draft = if is_command_text(&text) {
+            Zeroizing::new(String::new())
+        } else {
+            text.clone()
+        };
+        self.stored.insert(id.clone(), draft.clone());
+        vec![Command::Draft(id.clone(), draft), Command::Send(id, text)]
+    }
+
+    /// True when a text with a code must not go yet: a device link code
+    /// never goes; a chat code or a right code goes at the second send
+    /// of the same text, or at once with the warning off.
+    fn waits_for_confirm(&mut self, text: &Zeroizing<String>) -> bool {
+        let Some(kind) = commands::secret_kind(text) else {
+            return false;
+        };
+        if kind == SecretKind::LinkCode {
+            self.cur_mut().code_confirm = None;
+            self.fail(commands::LINK_CODE_REFUSED);
+            return true;
+        }
+        let confirmed = self
+            .cur_mut()
+            .code_confirm
+            .take()
+            .is_some_and(|c| c.text.as_str() == text.as_str());
+        if confirmed || !self.snapshot.code_warning {
+            return false;
+        }
+        let Some(chat) = self.active_chat() else {
+            return true;
+        };
+        let members = (chat.kind == GroupKind::Group)
+            .then(|| chat.members.iter().filter(|m| !m.own).count());
+        let label = clean_text(&chat.label);
+        let Some(warning) = commands::code_warning(kind, &label, members)
+        else {
+            return true;
+        };
+        self.cur_mut().code_confirm =
+            Some(CodeConfirm { text: text.clone(), kind, warning });
+        true
     }
 
     fn open_name(&mut self, name: &str) {
@@ -1517,6 +1563,7 @@ impl AppState {
             Action::SearchNext => self.move_search(true),
             Action::SearchPrevious => self.move_search(false),
             Action::ClosePanel => {
+                self.cur_mut().code_confirm = None;
                 if matches!(self.cur().panel, Panel::None) {
                     self.cur_mut().search = None;
                 }
@@ -1539,6 +1586,15 @@ impl AppState {
                 return commands;
             }
             Action::Send(text) => return self.send(text),
+            Action::CancelCodeSend => self.cur_mut().code_confirm = None,
+            Action::ShowSettings => {
+                let lines =
+                    commands::setting_lines(self.snapshot.code_warning);
+                self.cur_mut().panel = Panel::Help(lines);
+            }
+            Action::SetCodeWarning(on) => {
+                return vec![Command::SetCodeWarning(on)];
+            }
             Action::EditDraft(text) => self.edit_draft(text),
             Action::MarkRead => {
                 let chat = self.active_chat();

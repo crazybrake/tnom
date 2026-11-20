@@ -1,5 +1,6 @@
 //! The state of one window: the open chat, its search, and its panel.
 //! The terminal client has one view; the GUI has one per window.
+use crate::commands::SecretKind;
 use crate::state::{Matches, Panel};
 use im_core::client::ChatId;
 use zeroize::Zeroizing;
@@ -21,6 +22,18 @@ pub struct ViewState {
     pub auto_select: bool,
     pub(crate) composer_update: Option<Zeroizing<String>>,
     pub(crate) read_pending: bool,
+    /// A send of a code that waits for a second send of the same text.
+    pub code_confirm: Option<CodeConfirm>,
+}
+
+/// A text with a code that the person sent once in the open chat. A
+/// second send of the same text sends it; an edit, Esc, or a chat
+/// change drops it.
+pub struct CodeConfirm {
+    pub text: Zeroizing<String>,
+    pub kind: SecretKind,
+    /// The warning for the person, with the clean chat name.
+    pub warning: String,
 }
 
 impl ViewState {
@@ -34,6 +47,7 @@ impl ViewState {
             auto_select,
             composer_update: None,
             read_pending: false,
+            code_confirm: None,
         }
     }
 
@@ -44,5 +58,6 @@ impl ViewState {
         self.new_marker = None;
         self.read_pending = false;
         self.at_bottom = true;
+        self.code_confirm = None;
     }
 }

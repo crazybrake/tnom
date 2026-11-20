@@ -71,6 +71,13 @@ no-answer line), and a server without the feature `answers` gets none (the
 manager's chat shows the upgrade problem). a chat record of a newer version
 shows "NAME sent a message from a newer version; update the app".
 
+a code in a message is not blocked any more (stage D): a contact code, a
+group code, a personal invitation, a voucher, or a server code goes into a
+chat after a warning and a second send, also when it is inside a sentence.
+a device link code is still refused. the setting `code-warning` (default
+on, `/set code-warning off`, or the switch in the Devices window of the
+GUI) turns the warning off.
+
 group admission follows the [group admission plan][admission]: a one-time
 code admits once, each link request waits for an owner or an admin with
 `invite`, and a profile has at most one chat or join attempt for a group.
@@ -497,6 +504,7 @@ owner role to another member before it leaves.
 | `/access offer [NAME]` | offer a member (or the other person) access on a server of yours |
 | `/access accept [NAME]`, `/access refuse [NAME]` | answer an ask or offer |
 | `/access cancel` | end your open ask in this chat |
+| `/set [code-warning on\|off]` | list the settings, or turn the warning before a code goes into a chat on or off (default: on) |
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
 
@@ -539,12 +547,28 @@ message. `//text` sends text that starts with `/`. a text with line breaks
 that starts with `/` is a message, so that a paste cannot run a command.
 `/join` is the exception: it accepts a code with line breaks and box
 characters, because a copied code can have them and must never become a
-message. for the same reason, a line that is a contact code, a group code,
-a personal invitation, or a voucher (`im:` codes, read by their magic; also
-the old `imv1:` voucher) is refused with a hint, and it is not stored as a
-draft. a server code (`ims1:`) is refused in the same way, also with line
-breaks and box characters: use it in the first-start form or in `/enroll`.
-`/enroll` accepts a server code only for the server of the profile.
+message.
+
+a code in a message asks first. each word that starts with `im:` (read by
+its magic, or a damaged code of 64 or more base64url characters), `imv1:`,
+or `ims1:` is a code, at the start of a line or inside a sentence. Enter on
+such a text shows a warning above the composer and keeps the text; a second
+Enter on the same text sends it, and an edit, Esc, or a chat change cancels
+it. a contact code or a group code gives "This is an invitation code. Send
+it to CHAT?". a personal invitation, a voucher, or a server code gives
+"This code gives access to your server. Anyone in CHAT can use it, and it
+works only once. Send it?" (in a group, CHAT is "the N members of CHAT"). a
+device link code is refused: use it on the new device. a text with a code
+is never stored as a draft or kept for Up. `/enroll` accepts a server code
+only for the server of the profile.
+
+`/set` lists the settings of the profile, one on each line
+(`code-warning: on`). `/set code-warning on|off` turns the warning on or
+off; the default is `on`, for example `/set code-warning off`. the profile
+keeps the setting, so the terminal and the GUI of one profile share it.
+with the warning off, a code goes out at the first Enter; a device link
+code is still refused. in the GUI, the switch "Warn before a code goes into
+a chat" is in the Devices window (app menu, Devices…).
 
 while a search is open, Enter, Down, and Up move between matches, and a
 command still runs. press Esc to close the search before you send text.

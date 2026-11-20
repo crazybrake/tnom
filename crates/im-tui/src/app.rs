@@ -819,6 +819,7 @@ mod tests {
             server: String::new(),
             gateways: Vec::new(),
             last_chat: None,
+            code_warning: true,
             devices: Vec::new(),
             link: None,
             link_sas: None,
@@ -849,6 +850,24 @@ mod tests {
         app.edit_composer(ComposerEdit::Insert('x'));
         assert_eq!(app.session.state.draft("b"), "beex");
         assert_eq!(app.session.state.draft("a"), "mine");
+    }
+
+    #[test]
+    fn enter_on_a_code_asks_and_a_second_enter_sends() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let code = format!("see im:{}", "a".repeat(70));
+        app.ui.composer.set(&code);
+        app.composer_changed();
+        app.submit_composer();
+        assert_eq!(app.ui.composer.text(), code);
+        assert!(app.session.state.view().code_confirm.is_some());
+        app.submit_composer();
+        assert!(app.session.state.view().code_confirm.is_none());
+        // The line is not kept for Up.
+        let active = app.session.state.view().active.clone();
+        let history = app.ui.histories.get_mut(&active);
+        assert!(history.is_none_or(|h| h.older("").is_none()));
     }
 
     #[test]
@@ -992,6 +1011,7 @@ mod tests {
                 server: String::new(),
                 gateways: Vec::new(),
                 last_chat: None,
+                code_warning: true,
                 devices: Vec::new(),
                 link: None,
                 link_sas: None,

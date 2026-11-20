@@ -35,6 +35,12 @@ pub enum Action {
     Debug,
     Quit,
     Send(Zeroizing<String>),
+    /// Drops a send of a code that waits for a confirm; the text stays.
+    CancelCodeSend,
+    /// Lists the settings of the profile.
+    ShowSettings,
+    /// Turns the warning before a code goes into a chat on or off.
+    SetCodeWarning(bool),
     EditDraft(Zeroizing<String>),
     MarkRead,
     Unlock {

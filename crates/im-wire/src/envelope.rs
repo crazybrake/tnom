@@ -22,7 +22,8 @@ pub const SIZES: [usize; 4] = [384, 768, 1536, 2944];
 
 /// The bytes of the salt at the start of the sealed text.
 pub const SALT: usize = 16;
-const TAG: usize = 16;
+/// The bytes of the AEAD tag after the salt.
+pub const TAG: usize = 16;
 const LABEL: &[u8] = b"im-code-envelope-v1\0";
 const MAX_TEXT: usize = 4096;
 
@@ -67,6 +68,13 @@ pub fn seal_with_salt(
     text.push_str(PREFIX);
     URL_SAFE_NO_PAD.encode_string(raw.as_slice(), &mut text);
     Ok(text)
+}
+
+/// True when a text of this many base64url characters after the prefix
+/// can be a sealed code: the salt, a padded size, and the tag. A reader
+/// that scans many words opens only a word of such a length.
+pub fn is_sealed_length(chars: usize) -> bool {
+    SIZES.iter().any(|size| (4 * (SALT + size + TAG)).div_ceil(3) == chars)
 }
 
 /// Trims ASCII whitespace at both ends and removes `\r`, `\n`, and
@@ -133,6 +141,16 @@ mod tests {
         let mut b = b"IMINV008".to_vec();
         b.extend((0..n - 8).map(|i| (i * 7 + 1) as u8));
         b
+    }
+
+    #[test]
+    fn each_sealed_text_has_a_sealed_length() {
+        for size in SIZES {
+            let text = seal(&body(size - 2)).unwrap();
+            let chars = text.len() - PREFIX.len();
+            assert!(is_sealed_length(chars), "{size}");
+            assert!(!is_sealed_length(chars - 1));
+        }
     }
 
     #[test]

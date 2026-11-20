@@ -58,6 +58,11 @@ pub const RIGHT_USED: &str =
 pub const CHAT_NOT_OPEN: &str =
     "The chat could not open; ask for a new code";
 
+/// The notices of a change of the code warning.
+pub const WARNING_ON: &str =
+    "A warning shows before a code goes into a chat";
+pub const WARNING_OFF: &str = "A code goes into a chat with no warning";
+
 /// How a new profile gets its service: a server code with the
 /// enrollment secret, a link code of the first device, a voucher
 /// code of a gateway, or a contact or group code (one chat, no
@@ -140,6 +145,8 @@ pub enum Command {
     Draft(ChatId, Zeroizing<String>),
     /// The chat of the main view, kept in the encrypted profile.
     LastChat(ChatId),
+    /// The warning before a code goes into a chat, kept in the profile.
+    SetCodeWarning(bool),
     Rename(ChatId, String),
     MarkRead(ChatId),
     Quit,
@@ -392,6 +399,11 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::LastChat(chat) => {
             client.set_last_chat(Some(chat))?;
             return Ok(None);
+        }
+        Command::SetCodeWarning(on) => {
+            client.set_code_warning(on)?;
+            let text = if on { WARNING_ON } else { WARNING_OFF };
+            Event::Changed(text, client.snapshot()?)
         }
         // An empty name resets the local name.
         Command::Rename(chat, name) if name.trim().is_empty() => {

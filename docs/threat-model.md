@@ -310,6 +310,15 @@ registered people.
   invite, and the invitation budget refills slowly.
 - limit: a leak before the first redeem gives the registration to the wrong
   person. the inviter cannot take it back after the redeem.
+- control: a code in a message asks first. the composer reads each word
+  that starts with `im:`, `imv1:`, or `ims1:`, also inside a sentence, by
+  its magic. a personal invitation, a voucher, or a server code shows "This
+  code gives access to your server. Anyone in CHAT can use it, and it works
+  only once. Send it?" and goes only at a second send of the same text. a
+  device link code never goes into a chat.
+- limit: the warning is a setting of the profile (`/set code-warning off`,
+  default on). with it off, and after a confirm, each member of the chat
+  can redeem the right first.
 - the life of an invitation right: `make_right` stores the hash of the
   right with an end (at most 30 days; 24 hours for a personal code, 7 days
   for a grant in a chat). a `redeem` after the end gets `expired` until the

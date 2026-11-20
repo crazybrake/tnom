@@ -1951,6 +1951,7 @@ mod tests {
                     chats: vec![chat],
                     outbox: Vec::new(),
                     last_chat: None,
+                    code_warning: true,
                     own: None,
                 };
                 Ok((state, leaf))

@@ -27,6 +27,7 @@ fn state(chat: Chat) -> State {
         chats: vec![chat],
         outbox: Vec::new(),
         last_chat: None,
+        code_warning: true,
         own: None,
     }
 }

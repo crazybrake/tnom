@@ -162,7 +162,7 @@ fn contact_takes_a_name_and_a_note() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 31);
+    assert_eq!(REGISTRY.len(), 32);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
@@ -177,6 +177,26 @@ fn every_registry_entry_parses_to_an_action() {
         let input = format!("/{} {sample}", spec.name);
         assert!(matches!(parse(&input), Parsed::Run(_)), "{input}");
     }
+}
+
+#[test]
+fn set_shows_or_changes_the_code_warning() {
+    assert!(matches!(run("/set"), Action::ShowSettings));
+    assert!(matches!(
+        run("/set code-warning off"),
+        Action::SetCodeWarning(false)
+    ));
+    assert!(matches!(
+        run("/set  code-warning  on "),
+        Action::SetCodeWarning(true)
+    ));
+    assert!(usage("/set code-warning"));
+    assert!(usage("/set code-warning maybe"));
+    assert!(usage("/set colour on"));
+    assert_eq!(
+        im_app::commands::setting_lines(false),
+        ["code-warning: off"]
+    );
 }
 
 #[test]
@@ -259,20 +279,32 @@ fn join_is_found_after_space_and_in_any_case() {
     }
 }
 
+// The kind of each code of `all_codes`: direct, group, personal,
+// voucher, old voucher.
+const KINDS: [SecretKind; 5] = [
+    SecretKind::ChatCode,
+    SecretKind::ChatCode,
+    SecretKind::RightCode,
+    SecretKind::RightCode,
+    SecretKind::RightCode,
+];
+
+// The text goes to the state as a message; the state warns first.
+fn is_text(input: &str) -> bool {
+    matches!(parse(input), Parsed::Text(text) if text.as_str() == input)
+}
+
 #[test]
-fn a_bare_code_of_any_form_is_never_a_message() {
-    for code in all_codes() {
+fn a_bare_code_of_any_form_is_a_secret_text() {
+    for (code, kind) in all_codes().into_iter().zip(KINDS) {
         for input in [
             code.clone(),
             format!("  {code}\n"),
             format!("│ {code} │"),
             format!("╭ Code ────╮\n│ {code} │\n╰───╯"),
         ] {
-            let Parsed::Usage(spec) = parse(&input) else {
-                panic!("expected usage for {input:?}");
-            };
-            assert_eq!(spec.name, "join");
-            assert_eq!(secret_kind(&input), Some(SecretKind::Invitation));
+            assert!(is_text(&input), "{input:?}");
+            assert_eq!(secret_kind(&input), Some(kind));
             assert!(is_secret_text(&input));
         }
     }
@@ -280,12 +312,48 @@ fn a_bare_code_of_any_form_is_never_a_message() {
 }
 
 #[test]
-fn a_real_code_inside_a_line_is_still_text() {
-    for code in all_codes() {
-        let input = format!("see {code}");
-        assert_eq!(secret_kind(&input), None);
-        assert!(matches!(parse(&input), Parsed::Text(_)));
+fn a_group_code_is_a_chat_code() {
+    let codes = all_codes();
+    assert_eq!(secret_kind(&codes[1]), Some(SecretKind::ChatCode));
+    assert_eq!(secret_kind(&codes[0]), Some(SecretKind::ChatCode));
+    assert!(is_text(&codes[1]));
+}
+
+#[test]
+fn a_personal_code_is_a_right_code() {
+    let codes = all_codes();
+    assert_eq!(secret_kind(&codes[2]), Some(SecretKind::RightCode));
+    // A group code and a personal code in one text: the right decides.
+    let both = format!("{}\n{}", codes[1], codes[2]);
+    assert_eq!(secret_kind(&both), Some(SecretKind::RightCode));
+}
+
+#[test]
+fn a_voucher_is_a_right_code() {
+    let codes = all_codes();
+    for code in [&codes[3], &codes[4]] {
+        assert_eq!(secret_kind(code), Some(SecretKind::RightCode));
+        assert!(is_text(code));
     }
+}
+
+#[test]
+fn a_real_code_inside_a_sentence_is_a_secret() {
+    for (code, kind) in all_codes().into_iter().zip(KINDS) {
+        for input in [
+            format!("see {code}"),
+            format!("see {code} and join"),
+            format!("first line\nhere: {code}."),
+        ] {
+            assert_eq!(secret_kind(&input), Some(kind), "{input}");
+            assert!(is_secret_text(&input));
+            assert!(is_text(&input));
+        }
+    }
+    let codes = all_codes();
+    let wrapped = codes[2].split_at(40);
+    let input = format!("my code {}\n{} ok", wrapped.0, wrapped.1);
+    assert_eq!(secret_kind(&input), Some(SecretKind::RightCode));
 }
 
 #[test]
@@ -293,7 +361,7 @@ fn a_wrapped_code_is_joined_without_its_frame() {
     for code in all_codes() {
         let (head, tail) = code.split_at(40);
         let panel = format!("╭ Code ──╮\n│ {head} │\n│ {tail} │\n╰──╯\n");
-        assert_eq!(secret_kind(&panel), Some(SecretKind::Invitation));
+        assert!(secret_kind(&panel).is_some());
         let joined = im_app::commands::invitation_code(&panel);
         assert_eq!(joined.as_str(), code);
         let Parsed::Run(Action::Join(got, _)) =
@@ -459,7 +527,7 @@ fn title_is_hidden_without_edit() {
 }
 
 #[test]
-fn a_server_code_is_never_a_message() {
+fn a_server_code_is_a_right_code() {
     let code = ServerCode {
         connection: ConnectionInfo {
             endpoint: "chat.example:7443".into(),
@@ -476,30 +544,26 @@ fn a_server_code_is_never_a_message() {
         format!("│ {a} │\n│ {b} │"),
     ];
     for input in &forms {
-        let Parsed::Refused(reason) = parse(input) else {
-            panic!("{input} was not refused");
-        };
-        assert_eq!(
-            reason,
-            "This is a server code; use it in the setup form or in /enroll"
-        );
+        assert!(is_text(input), "{input}");
         assert!(is_secret_text(input));
-        assert_eq!(secret_kind(input), Some(SecretKind::ServerCode));
+        assert_eq!(secret_kind(input), Some(SecretKind::RightCode));
     }
     assert_eq!(secret_kind("see im:abc"), None);
-    assert_eq!(secret_kind("/join x"), Some(SecretKind::Invitation));
+    assert_eq!(secret_kind("/join x"), None);
+    assert!(is_secret_text("/join x"));
 }
 
 #[test]
-fn a_panel_copy_of_a_server_code_is_refused() {
+fn a_panel_copy_of_a_server_code_is_a_right_code() {
     let panel = "╭ Server code ──╮\n│ ims1:AQAQ   │\n╰──────────────╯";
-    assert_eq!(secret_kind(panel), Some(SecretKind::ServerCode));
-    assert!(matches!(parse(panel), Parsed::Refused(_)));
+    assert_eq!(secret_kind(panel), Some(SecretKind::RightCode));
+    assert!(is_text(panel));
 }
 
 #[test]
-fn a_server_code_inside_a_line_is_still_text() {
-    assert!(matches!(parse("see ims1:abc"), Parsed::Text(_)));
+fn a_server_code_inside_a_line_is_a_right_code() {
+    assert_eq!(secret_kind("see ims1:abc"), Some(SecretKind::RightCode));
+    assert!(is_text("see ims1:abc"));
 }
 
 #[test]
@@ -775,15 +839,15 @@ fn link_code() -> String {
 }
 
 #[test]
-fn an_old_plain_personal_code_is_kept_out_of_a_chat() {
+fn an_old_plain_code_has_the_kind_of_its_magic() {
     let codes = all_codes();
     // The old plain form of each family: an IMINV007 code still holds a
     // live right on the gateway.
     let old = [
-        (plain_with_magic(&codes[2], b"IMINV007"), SecretKind::Invitation),
-        (plain_with_magic(&codes[0], b"IMINV005"), SecretKind::Invitation),
-        (plain_with_magic(&codes[1], b"IMINV006"), SecretKind::Invitation),
-        (plain_with_magic(&codes[3], b"IMVCH001"), SecretKind::Invitation),
+        (plain_with_magic(&codes[2], b"IMINV007"), SecretKind::RightCode),
+        (plain_with_magic(&codes[0], b"IMINV005"), SecretKind::ChatCode),
+        (plain_with_magic(&codes[1], b"IMINV006"), SecretKind::ChatCode),
+        (plain_with_magic(&codes[3], b"IMVCH001"), SecretKind::RightCode),
         (
             plain_with_magic(&link_code(), b"IMLNK004"),
             SecretKind::LinkCode,
@@ -798,27 +862,29 @@ fn an_old_plain_personal_code_is_kept_out_of_a_chat() {
         ] {
             assert_eq!(secret_kind(&input), Some(kind), "{input}");
             assert!(is_secret_text(&input));
-            assert!(!matches!(parse(&input), Parsed::Text(_)));
+            let refused = matches!(parse(&input), Parsed::Refused(_));
+            assert_eq!(refused, kind == SecretKind::LinkCode);
         }
     }
 }
 
 #[test]
-fn an_enveloped_code_is_kept_out_of_a_chat() {
+fn an_enveloped_code_has_the_kind_of_its_magic() {
     let codes = all_codes();
     let link = link_code();
     let mut each = vec![
-        (codes[0].clone(), SecretKind::Invitation),
-        (codes[1].clone(), SecretKind::Invitation),
-        (codes[2].clone(), SecretKind::Invitation),
-        (codes[3].clone(), SecretKind::Invitation),
+        (codes[0].clone(), SecretKind::ChatCode),
+        (codes[1].clone(), SecretKind::ChatCode),
+        (codes[2].clone(), SecretKind::RightCode),
+        (codes[3].clone(), SecretKind::RightCode),
         (link.clone(), SecretKind::LinkCode),
-        // A newer number of each family is a secret too.
-        (with_magic(&codes[0], b"IMINV099"), SecretKind::Invitation),
-        (with_magic(&codes[3], b"IMVCH099"), SecretKind::Invitation),
+        // A newer number of each family is a secret too; a newer chat
+        // code can hold a right.
+        (with_magic(&codes[0], b"IMINV099"), SecretKind::RightCode),
+        (with_magic(&codes[3], b"IMVCH099"), SecretKind::RightCode),
         (with_magic(&link, b"IMLNK099"), SecretKind::LinkCode),
     ];
-    each.push((format!("{} from work", codes[2]), SecretKind::Invitation));
+    each.push((format!("{} from work", codes[2]), SecretKind::RightCode));
     for (code, kind) in each {
         let (head, tail) = code.split_at(40);
         for input in [
@@ -829,13 +895,14 @@ fn an_enveloped_code_is_kept_out_of_a_chat() {
         ] {
             assert_eq!(secret_kind(&input), Some(kind), "{input}");
             assert!(is_secret_text(&input));
-            assert!(!matches!(parse(&input), Parsed::Text(_)));
+            let refused = matches!(parse(&input), Parsed::Refused(_));
+            assert_eq!(refused, kind == SecretKind::LinkCode);
         }
     }
 }
 
 #[test]
-fn a_code_with_one_changed_character_is_kept_out_of_a_chat() {
+fn a_code_with_one_changed_character_is_a_chat_code() {
     let mut each = all_codes();
     each.push(link_code());
     for code in each.into_iter().filter(|c| c.starts_with("im:")) {
@@ -854,17 +921,17 @@ fn a_code_with_one_changed_character_is_kept_out_of_a_chat() {
         ] {
             assert_eq!(
                 secret_kind(&input),
-                Some(SecretKind::Invitation),
+                Some(SecretKind::ChatCode),
                 "{input}"
             );
             assert!(is_secret_text(&input));
-            assert!(!matches!(parse(&input), Parsed::Text(_)));
+            assert!(is_text(&input));
         }
     }
 }
 
 #[test]
-fn a_cut_code_is_kept_out_of_a_chat() {
+fn a_cut_code_is_a_secret() {
     let mut each = all_codes();
     each.push(link_code());
     for code in each.into_iter().filter(|c| c.starts_with("im:")) {
@@ -874,7 +941,6 @@ fn a_cut_code_is_kept_out_of_a_chat() {
         {
             assert!(secret_kind(&input).is_some(), "{input}");
             assert!(is_secret_text(&input));
-            assert!(!matches!(parse(&input), Parsed::Text(_)));
         }
     }
 }
@@ -890,5 +956,9 @@ fn a_short_im_word_goes_as_a_message() {
     }
     // A long `im:` word is a secret.
     let long = format!("im:{}", "a".repeat(64));
-    assert_eq!(secret_kind(&long), Some(SecretKind::Invitation));
+    assert_eq!(secret_kind(&long), Some(SecretKind::ChatCode));
+    assert_eq!(
+        secret_kind(&format!("see {long}")),
+        Some(SecretKind::ChatCode)
+    );
 }

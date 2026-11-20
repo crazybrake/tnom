@@ -451,6 +451,8 @@ pub struct Snapshot {
     pub link_sas: Option<String>,
     /// The chats that a new device did not join yet.
     pub transfers: Vec<TransferView>,
+    /// A warning shows before a code goes into a chat (the default).
+    pub code_warning: bool,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -658,6 +660,7 @@ impl Client {
             chats: Vec::new(),
             outbox: Vec::new(),
             last_chat: None,
+            code_warning: true,
             own: None,
         };
         let mut mailboxes = Mailboxes::new(connector);
@@ -746,6 +749,7 @@ impl Client {
             chats: Vec::new(),
             outbox: Vec::new(),
             last_chat: None,
+            code_warning: true,
             own: None,
         }
     }
@@ -1674,6 +1678,19 @@ impl Client {
         })
     }
 
+    /// Turns the warning before a code goes into a chat on or off. The
+    /// profile keeps it, so each client of the profile reads it.
+    pub fn set_code_warning(&mut self, on: bool) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if state.code_warning == on {
+                return Ok(());
+            }
+            state.code_warning = on;
+            state.save(conn)
+        })
+    }
+
     pub fn rename(&mut self, id: ChatId, name: &str) -> Result<()> {
         let name = name.trim();
         ensure!(
@@ -1935,6 +1952,7 @@ impl Client {
                 .last_chat
                 .clone()
                 .filter(|id| state.chats.iter().any(|c| &c.id == id)),
+            code_warning: state.code_warning,
         })
     }
 }

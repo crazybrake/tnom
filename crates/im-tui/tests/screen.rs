@@ -1194,3 +1194,23 @@ fn the_requests_panel_shows_note_and_code() {
     let text = screen(120, 20, &state, &mut ui).join("\n");
     assert!(text.contains("1. ann  note: from work  code: "), "{text}");
 }
+
+#[test]
+fn a_code_line_shows_the_warning() {
+    use im_app::action::Action;
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    let code = format!("im:{}", "a".repeat(80));
+    ui.composer.set(&code);
+    let text = zeroize::Zeroizing::new(code.clone());
+    assert!(state.dispatch(Action::Send(text)).is_empty());
+    let lines = screen(60, 16, &state, &mut ui).join("\n");
+    assert!(lines.contains("This is an invitation code."), "{lines}");
+    assert!(lines.contains("Send it to bob?"), "{lines}");
+    assert!(lines.contains("Enter sends"), "{lines}");
+    assert!(lines.contains("Esc cancels."), "{lines}");
+    // The line stays in the composer.
+    assert!(lines.contains("im:aaaa"), "{lines}");
+    state.dispatch(Action::ClosePanel);
+    let lines = screen(60, 16, &state, &mut ui).join("\n");
+    assert!(!lines.contains("invitation code"), "{lines}");
+}

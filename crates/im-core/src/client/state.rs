@@ -42,6 +42,14 @@ pub(super) struct State {
     /// The self group: the other devices of this person.
     #[serde(default)]
     pub own: Option<OwnDevices>,
+    /// A warning before a code goes into a chat. Both clients of the
+    /// profile read it; a profile of before this field has it on.
+    #[serde(default = "warning_on")]
+    pub code_warning: bool,
+}
+
+fn warning_on() -> bool {
+    true
 }
 
 /// The stored form of `State`: it reads the old single connection
@@ -61,6 +69,8 @@ struct StoredState {
     last_chat: Option<String>,
     #[serde(default)]
     own: Option<OwnDevices>,
+    #[serde(default = "warning_on")]
+    code_warning: bool,
 }
 
 impl From<StoredState> for State {
@@ -77,6 +87,7 @@ impl From<StoredState> for State {
             outbox: old.outbox,
             last_chat: old.last_chat,
             own: old.own,
+            code_warning: old.code_warning,
         };
         state.close_old_joins();
         state
@@ -1309,6 +1320,20 @@ mod tests {
 
     fn bare_chat() -> Chat {
         Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap()
+    }
+
+    #[test]
+    fn an_old_state_loads_with_the_code_warning_on() {
+        let old = serde_json::json!({"chats": [], "outbox": []});
+        let state: State = serde_json::from_value(old).unwrap();
+        assert!(state.code_warning);
+        let off = serde_json::json!({
+            "chats": [], "outbox": [], "code_warning": false,
+        });
+        let state: State = serde_json::from_value(off).unwrap();
+        assert!(!state.code_warning);
+        let again = serde_json::to_value(&state).unwrap();
+        assert_eq!(again["code_warning"], false);
     }
 
     #[test]

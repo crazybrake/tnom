@@ -1,8 +1,8 @@
 use crate::action::Action;
 use im_core::client::NewDirect;
-use im_core::codes::{code_family, CodeFamily};
+use im_core::codes::{code_magic, family_of, CodeFamily};
 use im_core::group::{Rights, Role};
-use im_core::server_code::{is_server_code, SERVER_CODE_PREFIX};
+use im_core::server_code::SERVER_CODE_PREFIX;
 use zeroize::Zeroizing;
 
 pub const LINK_USES: u32 = 50;
@@ -149,6 +149,12 @@ pub const REGISTRY: &[CommandSpec] = &[
         "ask for access or give it",
         Availability::InChat,
     ),
+    spec(
+        "set",
+        "[code-warning on|off]",
+        "show the settings or change one",
+        Availability::Always,
+    ),
     spec("debug", "", "show debug data", Availability::WithDebug),
     spec("quit", "", "quit", Availability::Always),
 ];
@@ -166,57 +172,100 @@ fn without_frame(input: &str) -> &str {
     input.trim_start_matches(is_frame)
 }
 
-// True when a line, without its frame, starts with the prefix. A panel
-// copy can have a top border and a title before the code.
-fn has_code_line(input: &str, prefix: &str) -> bool {
-    input.lines().any(|line| without_frame(line).starts_with(prefix))
-}
-
-// The family of a text that is one whole code: in the envelope or an
-// old plain code (`code_family`), or an old `imv1:` voucher.
-fn family(text: &str) -> Option<CodeFamily> {
-    if text.starts_with(im_wire::voucher::VOUCHER_PREFIX) {
-        return Some(CodeFamily::Voucher);
-    }
-    code_family(text)
-}
-
-/// The first code in a text: the byte offset of its first word and its
-/// family. A code starts at a line that, without its frame, starts with
-/// the `im:` or the `imv1:` prefix; it can go on over the next words (a
-/// code wrapped over lines, or a panel copy with a border), and the
-/// words lose their frame. A code inside a line of other text is text.
-/// The magic table of each family decides, so that a code of each `im:`
-/// form is seen, an old plain code too.
-fn find_code(input: &str) -> Option<(usize, CodeFamily)> {
-    // The capacity never grows, so no partial copy stays in freed memory.
-    let mut joined = Zeroizing::new(String::with_capacity(MAX_JOIN_CODE));
-    let mut offset = 0;
-    for line in input.split_inclusive('\n') {
-        let start = offset + line.len() - without_frame(line).len();
-        offset += line.len();
-        let rest = &input[start..];
-        if !rest.starts_with("im:") && !rest.starts_with("imv1:") {
+/// The first code in a text: the byte offset of its first word and the
+/// strictest kind of all codes in the text. A code starts at each word
+/// that starts with the `im:`, the `imv1:`, or the `ims1:` prefix, at
+/// the start of a line or inside a sentence. It can go on over the next
+/// words (a code wrapped over lines, or a panel copy with a border), and
+/// the words lose their frame. The magic of each code decides its kind,
+/// so that a code of each `im:` form is seen, an old plain code too.
+fn find_code(input: &str) -> Option<(usize, SecretKind)> {
+    let mut found: Option<(usize, SecretKind)> = None;
+    let mut before = None;
+    for (start, c) in input.char_indices() {
+        let at_word = before.is_none_or(is_frame);
+        before = Some(c);
+        if !at_word || c != 'i' {
             continue;
         }
-        joined.clear();
-        for word in rest.split(is_frame).filter(|word| !word.is_empty()) {
-            if joined.len() + word.len() > MAX_JOIN_CODE {
-                break;
-            }
-            joined.push_str(word);
-            if let Some(family) = family(&joined) {
-                return Some((start, family));
-            }
-        }
-        if looks_like_code(rest) {
-            // A damaged or cut code: it does not open, but a receiver
-            // can repair a few characters (the tag tells when), so it
-            // is a secret. The strictest kind is taken.
-            return Some((start, CodeFamily::Chat));
+        let Some(kind) = code_at(&input[start..]) else {
+            continue;
+        };
+        found = match found {
+            Some((first, old)) => Some((first, old.max(kind))),
+            None => Some((start, kind)),
+        };
+        if kind == SecretKind::LinkCode {
+            break;
         }
     }
-    None
+    found
+}
+
+// The kind of a code that starts at the first word of `rest`, if any.
+fn code_at(rest: &str) -> Option<SecretKind> {
+    if rest.starts_with(SERVER_CODE_PREFIX)
+        || rest.starts_with(im_wire::voucher::VOUCHER_PREFIX)
+    {
+        // A server code or an old voucher: each holds a right.
+        return Some(SecretKind::RightCode);
+    }
+    let body = rest.strip_prefix(im_wire::envelope::PREFIX)?;
+    // The capacity never grows, so no partial copy stays in freed memory.
+    let mut joined = Zeroizing::new(String::with_capacity(MAX_JOIN_CODE));
+    joined.push_str(im_wire::envelope::PREFIX);
+    let mut plain_read = false;
+    for word in body.split(is_frame).filter(|word| !word.is_empty()) {
+        let tail = word.trim_start_matches(is_code_char).len();
+        let part = &word[..word.len() - tail];
+        if part.is_empty() || joined.len() + part.len() > MAX_JOIN_CODE {
+            break;
+        }
+        joined.push_str(part);
+        let chars = joined.len() - im_wire::envelope::PREFIX.len();
+        // An old plain code shows its magic in its first characters; a
+        // sealed code opens only at its own lengths.
+        if !plain_read && chars >= PLAIN_MAGIC_CHARS {
+            plain_read = true;
+            if let Some(kind) = kind_of(&joined) {
+                return Some(kind);
+            }
+        }
+        if im_wire::envelope::is_sealed_length(chars) {
+            if let Some(kind) = kind_of(&joined) {
+                return Some(kind);
+            }
+        }
+        if tail > 0 {
+            // The word ends in other text: the code ends here.
+            break;
+        }
+    }
+    // A damaged or cut code: it does not open, but a receiver can
+    // repair a few characters (the tag tells when), so it is a secret.
+    looks_like_code(rest).then_some(SecretKind::ChatCode)
+}
+
+// The base64url characters of the magic of an old plain code.
+const PLAIN_MAGIC_CHARS: usize = 12;
+
+// The chat magics of a code with no right: a contact or a group code,
+// of this version or older. Each other chat magic can hold a right.
+const NO_RIGHT_MAGICS: [&[u8; 8]; 4] =
+    [b"IMINV005", b"IMINV006", b"IMINV008", b"IMINV009"];
+
+// The kind of a text that is one whole code, by its magic.
+fn kind_of(text: &str) -> Option<SecretKind> {
+    let magic = code_magic(text)?;
+    Some(match family_of(&magic)? {
+        CodeFamily::Link => SecretKind::LinkCode,
+        CodeFamily::Voucher => SecretKind::RightCode,
+        CodeFamily::Chat if NO_RIGHT_MAGICS.contains(&&magic) => {
+            SecretKind::ChatCode
+        }
+        // A personal code, or a newer one that can hold a right.
+        CodeFamily::Chat => SecretKind::RightCode,
+    })
 }
 
 // The fewest base64url characters after `im:` that make a word a code
@@ -249,14 +298,6 @@ fn looks_like_code(rest: &str) -> bool {
         }
     }
     false
-}
-
-// A chat code or a voucher: an invitation to a chat or to a server.
-fn has_chat_code(input: &str) -> bool {
-    matches!(
-        find_code(input),
-        Some((_, CodeFamily::Chat | CodeFamily::Voucher))
-    )
 }
 
 /// The invitation code in a text, with no frame, white space, or
@@ -329,14 +370,18 @@ fn join_rest(input: &str) -> Option<&str> {
     (name.eq_ignore_ascii_case(JOIN) && ends).then_some(rest)
 }
 
-const SERVER_CODE_REFUSED: &str =
-    "This is a server code; use it in the setup form or in /enroll";
-
-/// The kind of secret that a text holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The kind of secret that a text holds, from the weakest to the
+/// strictest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SecretKind {
-    Invitation,
-    ServerCode,
+    /// A contact or a group code with no right, or a damaged or cut
+    /// `im:` code. It can go into a chat after a warning.
+    ChatCode,
+    /// A code with a right to a server: a personal invitation, a
+    /// voucher, or a server code. It can go into a chat after a
+    /// stronger warning.
+    RightCode,
+    /// A device link code: it never goes into a chat.
     LinkCode,
 }
 
@@ -344,26 +389,42 @@ pub enum SecretKind {
 pub const LINK_CODE_REFUSED: &str =
     "This is a device link code. Use it on your new device.";
 
-/// The kind of secret in a text that holds an invitation code, a
-/// server code, or a link code, on any number of lines. Such text is
-/// never stored as a draft and never sent as a message.
+/// The strictest kind of code in a text, on any number of lines and at
+/// any place in a sentence. Such text is never stored as a draft.
 pub fn secret_kind(input: &str) -> Option<SecretKind> {
-    if is_server_code(input) || has_code_line(input, SERVER_CODE_PREFIX) {
-        Some(SecretKind::ServerCode)
-    } else if join_rest(input).is_some() {
-        Some(SecretKind::Invitation)
-    } else {
-        match find_code(input)?.1 {
-            CodeFamily::Chat | CodeFamily::Voucher => {
-                Some(SecretKind::Invitation)
-            }
-            CodeFamily::Link => Some(SecretKind::LinkCode),
+    find_code(input).map(|(_, kind)| kind)
+}
+
+/// The warning before a code goes into a chat, or none for a code that
+/// never goes. `members` is the number of the other members of a group;
+/// none for a direct chat. `chat` is a clean label.
+pub fn code_warning(
+    kind: SecretKind,
+    chat: &str,
+    members: Option<usize>,
+) -> Option<String> {
+    let chat = match members {
+        Some(count) => format!("the {count} members of {chat}"),
+        None => chat.to_owned(),
+    };
+    match kind {
+        SecretKind::ChatCode => {
+            Some(format!("This is an invitation code. Send it to {chat}?"))
         }
+        SecretKind::RightCode => Some(format!(
+            "This code gives access to your server. Anyone in {chat} \
+             can use it, and it works only once. Send it?"
+        )),
+        SecretKind::LinkCode => None,
     }
 }
 
+/// A text with a code, a `/join` line, or a `/device join` line. It is
+/// never stored as a draft or kept in the input history.
 pub fn is_secret_text(input: &str) -> bool {
-    secret_kind(input).is_some() || device_join_rest(input).is_some()
+    secret_kind(input).is_some()
+        || join_rest(input).is_some()
+        || device_join_rest(input).is_some()
 }
 
 const DEVICE_JOIN: &str = "/device";
@@ -596,6 +657,21 @@ fn contact_action(rest: &str) -> Option<Action> {
     })
 }
 
+// `/set NAME VALUE`: the one setting is `code-warning on|off`.
+fn setting(rest: &str) -> Option<Action> {
+    match rest.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["code-warning", "on"] => Some(Action::SetCodeWarning(true)),
+        ["code-warning", "off"] => Some(Action::SetCodeWarning(false)),
+        _ => None,
+    }
+}
+
+/// The lines of `/set` with no words: one setting on each line.
+pub fn setting_lines(code_warning: bool) -> Vec<String> {
+    let word = if code_warning { "on" } else { "off" };
+    vec![format!("code-warning: {word}")]
+}
+
 fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
     if let Some(found) = group_action(spec.name, rest) {
         return match found {
@@ -627,6 +703,11 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
             Some(action) => action,
             None => return Parsed::Usage(spec),
         },
+        ("set", true) => Action::ShowSettings,
+        ("set", false) => match setting(rest) {
+            Some(action) => action,
+            None => return Parsed::Usage(spec),
+        },
         ("debug", true) => Action::Debug,
         ("quit", true) => Action::Quit,
         _ => return Parsed::Usage(spec),
@@ -642,20 +723,25 @@ pub fn parse(input: &str) -> Parsed {
     if input.trim().is_empty() {
         return Parsed::Empty;
     }
-    if secret_kind(input) == Some(SecretKind::ServerCode) {
-        return Parsed::Refused(SERVER_CODE_REFUSED);
-    }
     if let Some(rest) = join_rest(input) {
         return parse_join(rest);
-    }
-    if has_chat_code(input) {
-        return parse_join("");
     }
     if let Some(rest) = device_join_rest(input) {
         return parse_device_join(rest);
     }
-    if secret_kind(input) == Some(SecretKind::LinkCode) {
-        return Parsed::Refused(LINK_CODE_REFUSED);
+    match secret_kind(input) {
+        Some(SecretKind::LinkCode) => {
+            return Parsed::Refused(LINK_CODE_REFUSED);
+        }
+        // A text with a code is a message, never a command: the state
+        // warns before it goes.
+        Some(_) => {
+            let text = input.strip_prefix("//").map(|t| format!("/{t}"));
+            return Parsed::Text(Zeroizing::new(
+                text.unwrap_or_else(|| input.to_owned()),
+            ));
+        }
+        None => {}
     }
     if let Some(text) = input.strip_prefix("//") {
         return Parsed::Text(Zeroizing::new(format!("/{text}")));

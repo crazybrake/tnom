@@ -1,21 +1,16 @@
-//! The composer text, its history, and the secret checks.
+//! The composer text, its history, and the secret checks. A code in
+//! the text goes to the state, which asks before it goes into a chat; a
+//! device link code never goes into the field.
 use im_app::action::Action;
 use im_app::commands::{
-    invitation_code, secret_kind, SecretKind, LINK_CODE_REFUSED,
+    is_secret_text, secret_kind, SecretKind, LINK_CODE_REFUSED,
 };
 use im_app::history::InputHistory;
 use zeroize::Zeroizing;
 
-pub const SERVER_CODE_REFUSED: &str =
-    "This is a server code; use it in Settings > Server";
-const INVITATION_REFUSED: &str =
-    "This is an invitation code; paste it to accept it";
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum PasteResult {
     Inserted,
-    Invitation(Zeroizing<String>),
-    ServerCode,
     LinkCode,
 }
 
@@ -31,27 +26,16 @@ pub struct Composer {
 }
 
 impl Composer {
-    /// Adds a pasted text at the end. A secret never goes into `text`.
+    /// Adds a pasted text at the end. A device link code never goes
+    /// into `text`; another code stays there, and the send asks first.
     pub fn paste(&mut self, text: &str) -> PasteResult {
-        match secret_kind(text) {
-            Some(SecretKind::ServerCode) => {
-                self.refused = Some(SERVER_CODE_REFUSED);
-                PasteResult::ServerCode
-            }
-            Some(SecretKind::LinkCode) => {
-                self.refused = Some(LINK_CODE_REFUSED);
-                PasteResult::LinkCode
-            }
-            Some(SecretKind::Invitation) => {
-                self.refused = None;
-                PasteResult::Invitation(invitation_code(text))
-            }
-            None => {
-                self.refused = None;
-                self.text.push_str(text);
-                PasteResult::Inserted
-            }
+        if secret_kind(text) == Some(SecretKind::LinkCode) {
+            self.refused = Some(LINK_CODE_REFUSED);
+            return PasteResult::LinkCode;
         }
+        self.refused = None;
+        self.text.push_str(text);
+        PasteResult::Inserted
     }
 
     /// The send action for the text. The text stays until the send is
@@ -61,23 +45,15 @@ impl Composer {
         if self.text.trim().is_empty() {
             return None;
         }
-        match secret_kind(&self.text) {
-            Some(SecretKind::ServerCode) => {
-                self.refused = Some(SERVER_CODE_REFUSED);
-                return None;
-            }
-            Some(SecretKind::LinkCode) => {
-                self.refused = Some(LINK_CODE_REFUSED);
-                return None;
-            }
-            Some(SecretKind::Invitation) => {
-                self.refused = Some(INVITATION_REFUSED);
-                return None;
-            }
-            None => {}
+        if secret_kind(&self.text) == Some(SecretKind::LinkCode) {
+            self.refused = Some(LINK_CODE_REFUSED);
+            return None;
         }
         self.refused = None;
-        self.history.push(&self.text);
+        // A code is never kept for Up.
+        if !is_secret_text(&self.text) {
+            self.history.push(&self.text);
+        }
         Some(Action::Send(self.text.clone()))
     }
 
@@ -192,45 +168,41 @@ mod tests {
     }
 
     #[test]
-    fn a_pasted_invitation_with_box_characters_is_not_inserted() {
-        let mut composer = Composer::default();
-        let code = voucher();
-        let (head, tail) = code.split_at(30);
-        let result = composer.paste(&format!("│ {head}\n│ {tail} │"));
-        assert_eq!(result, PasteResult::Invitation(Zeroizing::new(code)));
-        assert_eq!(composer.text.as_str(), "");
-    }
-
-    #[test]
-    fn a_pasted_code_of_every_im_form_is_not_inserted() {
-        for code in [voucher(), personal(), "imv1:AQAM".to_owned()] {
-            let mut composer = Composer::default();
-            let result = composer.paste(&code);
-            assert_eq!(
-                result,
-                PasteResult::Invitation(Zeroizing::new(code))
-            );
-            assert_eq!(composer.text.as_str(), "");
+    fn a_pasted_code_stays_in_the_field() {
+        let codes = [
+            voucher(),
+            personal(),
+            "imv1:AQAM".to_owned(),
+            "ims1:AQAQY2hhdC5leGFtcGxl".to_owned(),
+        ];
+        for code in codes {
+            let mut composer = with("note ");
+            let (head, tail) = code.split_at(5);
+            let pasted = format!("│ {head}\n│ {tail} │");
+            assert_eq!(composer.paste(&pasted), PasteResult::Inserted);
+            assert_eq!(composer.text.as_str(), format!("note {pasted}"));
+            assert_eq!(composer.refused, None);
         }
     }
 
     #[test]
-    fn a_typed_personal_code_or_voucher_is_not_sent() {
+    fn send_of_a_code_asks_first() {
+        use crate::model::fixtures::{chat, state};
         for code in [voucher(), personal()] {
-            let mut composer = with(&code);
-            assert!(composer.enter().is_none());
-            assert!(composer.refused.is_some());
+            let mut composer = with(&format!("my code {code}"));
+            let mut app = state(vec![chat("a", "Ann")]);
+            let action = composer.enter().expect("a send");
+            assert!(app.dispatch(action).is_empty());
+            let confirm = app.view().code_confirm.as_ref().expect("asked");
+            assert!(confirm.warning.contains("access to your server"));
+            assert!(confirm.warning.contains("Ann"));
+            // The second send of the same text goes out.
+            let again = composer.enter().expect("a send");
+            assert!(!app.dispatch(again).is_empty());
+            // A code is never kept for Up.
+            composer.text = Zeroizing::new(String::new());
             assert!(!composer.up());
         }
-    }
-
-    #[test]
-    fn a_pasted_server_code_is_refused() {
-        let mut composer = with("note ");
-        let code = "ims1:AQAQY2hhdC5leGFtcGxl";
-        assert_eq!(composer.paste(code), PasteResult::ServerCode);
-        assert_eq!(composer.text.as_str(), "note ");
-        assert_eq!(composer.refused, Some(SERVER_CODE_REFUSED));
     }
 
     /// A real link code, and an old plain one (IMLNK004, the form
@@ -280,15 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_invitation_is_not_sent() {
-        let code = voucher();
-        let mut composer = with(&code);
-        assert!(composer.enter().is_none());
-        assert!(composer.refused.is_some());
-        assert_eq!(composer.text.as_str(), code);
-    }
-
-    #[test]
     fn an_empty_text_is_not_sent() {
         let mut composer = Composer::default();
         assert!(composer.enter().is_none());
@@ -319,33 +282,5 @@ mod tests {
         let mut composer = with("a");
         composer.newline();
         assert_eq!(composer.text.as_str(), "a\n");
-    }
-
-    #[test]
-    fn a_framed_multi_line_invitation_is_not_inserted() {
-        let mut composer = with("note ");
-        composer.refused = Some(SERVER_CODE_REFUSED);
-        let code = personal();
-        let (head, tail) = code.split_at(40);
-        let panel =
-            format!("╭ Invitation ──╮\n│ {head} │\n│ {tail} │\n╰───╯");
-        let code = Zeroizing::new(code);
-        assert_eq!(composer.paste(&panel), PasteResult::Invitation(code));
-        assert_eq!(composer.text.as_str(), "note ");
-        assert_eq!(composer.refused, None);
-    }
-
-    #[test]
-    fn a_framed_multi_line_server_code_is_refused() {
-        let mut composer = Composer::default();
-        let panel = "╭ Server code ─╮\n\
-                     │ ims1:AQAQ    │\n\
-                     │ Y2hh         │\n\
-                     ╰──────────────╯";
-        assert_eq!(composer.paste(panel), PasteResult::ServerCode);
-        assert_eq!(composer.text.as_str(), "");
-        composer.text = Zeroizing::new(panel.to_owned());
-        assert!(composer.enter().is_none());
-        assert_eq!(composer.refused, Some(SERVER_CODE_REFUSED));
     }
 }

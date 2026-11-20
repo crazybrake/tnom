@@ -1,3 +1,4 @@
+pub mod envelope;
 pub mod keylist;
 pub mod voucher;
 pub use voucher::AccessRight;

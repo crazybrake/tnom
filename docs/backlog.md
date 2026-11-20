@@ -838,6 +838,26 @@ backups, to add:
   comes only with the first migration that needs it: the file store on more
   machines, another database, or a schema that cannot change in place.
 
+## operator commands while the server runs
+
+owner request 2026-11-21: make vouchers with no stop of `imd`.
+
+today `imd --voucher N` (and `--rotate-token-keys`, `--rotate-enrollment`)
+opens the server profile itself. the profile has one lock (`ProfileBusy`,
+"The profile is in use by another program"), so the operator must stop the
+server, run the command, and start the server again. each stop drops the
+connections of all clients.
+
+to do: the running server takes operator commands on a local control socket
+(a Unix socket in the profile directory, mode 0600, owner only; no TCP).
+`imd --voucher N` then sends the command to the running server when one
+runs, and opens the profile itself only when none runs. the same path
+serves `--stats` (live numbers in place of the file), the key rotation, and
+later `--backup` (see "server statistics and backups"). open points: the
+authentication of the socket (file mode and peer credentials, or the
+profile password), a log line for each command with no secret in it, and
+the output of codes and QR codes through the socket.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning

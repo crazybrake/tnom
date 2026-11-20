@@ -60,8 +60,10 @@ about the answer size and the key-list suite.
   them, see `docs/backlog.md`, "group join name and request code". a local
   name made from a text that the other side sent is not such a prefill (see
   D2, part 2);
-- a refusal that the server can read or forge, or that tells the server
-  which request was refused and which was let in;
+- a refusal that the server can read or forge. the server can tell a
+  refusal from a welcome by its size and by the commit that follows a
+  welcome; stage D does not hide that (Claude's call: a padded refusal
+  would hide little, because the log shows each add).
 - a code form that an observer can classify by a fixed prefix or by a size
   of one kind only.
 

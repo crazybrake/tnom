@@ -16,9 +16,11 @@ change. the state is of 2026-11-09.
   read; `deny_unknown_fields` is on the structs that only the vault stores.
   a payload that one client writes and another reads (`App`, `SelfApp`,
   `JoinRequest`, the group and self extensions) skips unknown fields, has a
-  `version`, and refuses another version. a chat record of an unknown kind
-  or a higher version gives the line `GroupEvent::Newer` ("NAME sent a
-  message from a newer version; update the app"); tests:
+  `version`, and refuses another version. the group and self extensions are
+  written back by each member, so a new field there raises the version
+  (protocol.md, "the rule of growth"). a chat record of an unknown kind or
+  a higher version gives the line `GroupEvent::Newer` ("NAME sent a message
+  from a newer version; update the app"); tests:
   `a_join_request_with_an_unknown_field_opens`,
   `a_join_request_of_another_version_is_refused`,
   `an_app_record_with_an_unknown_field_reads`,

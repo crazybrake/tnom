@@ -762,6 +762,15 @@ of a higher version gives the history line "NAME sent a message from a
 newer version; update the app"; a record of a known kind and version with
 bad fields is dropped with no line.
 
+the rule of growth. the skip of unknown fields holds only for a record that
+a client reads and does not write back (`App`, `SelfApp`, `JoinRequest`,
+`LinkRequest`, `GatewayGrant`, the refusal). the group extension
+(`GroupState`, `InviteRecord`), the own name in a leaf (`MemberInfo`), and
+the self extension (`SelfState`, `DeviceEntry`) are state that each member
+writes back in its next commit: an older client would drop a field that it
+does not know. so a new field in these structures raises their version, and
+an older client refuses the state.
+
 the welcome goes to the answer slot of the joiner as `IMW2`, the log number
 of the add commit (8 bytes), the chain hash at that number (32 bytes), and
 the MLS welcome. the joiner reads the group log from that number and starts

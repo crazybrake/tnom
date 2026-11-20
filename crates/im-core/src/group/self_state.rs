@@ -14,6 +14,8 @@ pub const SELF_EXTENSION_TYPE: u16 = 0xF0A5;
 const SELF_VERSION: u16 = 1;
 
 /// One device of the person: its leaf in the self group.
+/// A new field raises the version: a member writes it back, and an
+/// older client would drop an unknown field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceEntry {
     pub leaf: MemberId,
@@ -22,6 +24,8 @@ pub struct DeviceEntry {
 }
 
 /// The device list of a person and the device that may commit.
+/// A new field raises the version: a member writes it back, and an
+/// older client would drop an unknown field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfState {
     pub devices: Vec<DeviceEntry>,

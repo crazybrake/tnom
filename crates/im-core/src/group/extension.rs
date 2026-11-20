@@ -18,6 +18,8 @@ const MEMBER_VERSION: u16 = 1;
 const MAX_OWN_NAME: usize = 32;
 
 /// The own name of a member, in its leaf.
+/// A new field raises the version: a member writes it back, and an
+/// older client would drop an unknown field.
 #[derive(Serialize, Deserialize)]
 struct MemberInfo {
     version: u16,
@@ -74,6 +76,9 @@ pub enum InviteKind {
     Link,
 }
 
+/// An invitation in the group state.
+/// A new field raises the version: a member writes it back, and an
+/// older client would drop an unknown field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteRecord {
     pub id: Token,
@@ -87,6 +92,8 @@ pub struct InviteRecord {
 
 /// Group data that only members know. MLS commits change it, so each
 /// member has the same value.
+/// A new field raises the version: a member writes it back, and an
+/// older client would drop an unknown field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
     pub version: u16,

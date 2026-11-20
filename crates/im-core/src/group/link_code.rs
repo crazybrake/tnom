@@ -834,7 +834,9 @@ mod tests {
     fn a_contact_code_reader_refuses_a_link_code() {
         let text = code().encode().unwrap();
         let err = ContactCode::read(&text).err().unwrap();
-        assert!(err.downcast_ref::<UnsupportedCode>().is_some());
+        assert!(err
+            .downcast_ref::<super::super::contact::DeviceLinkCode>()
+            .is_some());
     }
 
     #[test]

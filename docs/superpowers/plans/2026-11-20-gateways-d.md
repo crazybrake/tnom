@@ -512,7 +512,66 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
 - [ ] **step 4: run** the same; expected: PASS.
 - [ ] **step 5: commit** "wire: bounds of answers and key suites".
 
-### Task 10: documents of D2 and the stage gate
+### Task 10: a warning in place of a block for a code in a chat
+
+owner decision of 2026-11-20: a code in the message field is not blocked
+any more; it goes out after a clear warning. this closes `BUGS.md` "a group
+code cannot be sent to a person in a chat".
+
+**Files:**
+
+- Modify: `crates/im-app/src/{commands,state}.rs`,
+  `crates/im-gui/src/model/composer.rs`, `crates/im-gui/src/views/` (the
+  composer and a confirm sheet), `crates/im-tui/src/app.rs`
+- Modify: `BUGS.md` (remove the entry), `docs/backlog.md` (the guard points
+  of "gateways stage C follow-ups")
+- Test: `crates/im-app/tests/{commands,state}.rs`, the GUI composer model
+  tests, `crates/im-tui/tests/screen.rs`
+
+**Interfaces:**
+
+- Consumes: `code_family`, the guard of task 7 (a word `im:` with at least
+  64 base64url characters counts as a code).
+- Produces:
+  - `SecretKind` gets the kinds `ChatCode` (a contact or group code with no
+    right), `RightCode` (a personal invitation, `IMINV010`, or a voucher:
+    it gives access to a server), and keeps `LinkCode`.
+  - `pub fn code_warning(kind: SecretKind, chat: &str, people: usize) -> Option<&'static str>`-like
+    text helper in `im-app` (exact form left to the builder) with these
+    texts:
+    - `ChatCode`: "This is an invitation code. Send it to CHAT?"
+    - `RightCode`: "This code gives access to your server. Anyone in CHAT
+      can use it, and it works only once. Send it?" (in a group, CHAT is
+      "the N members of CHAT")
+  - a device link code stays refused (`LINK_CODE_REFUSED`): it has no use
+    for another person (Claude's call).
+  - GUI: a paste of a code into the message field no longer opens "Enter a
+    code"; the text stays in the field. Send opens a confirm sheet with the
+    warning and three buttons: "Send", "Join this code" (opens "Enter a
+    code" with the code), "Cancel" (the text stays).
+  - terminal: Enter on a line with a code shows the warning as a local line
+    and keeps the line in the input; a second Enter on the same unchanged
+    text sends it; any edit or Esc clears the confirm. `/join CODE [NOTE]`
+    stays as it is.
+
+- [ ] **Step 1: write the failing tests**: `commands.rs`:
+      `a_group_code_is_a_chat_code`, `a_personal_code_is_a_right_code`,
+      `a_voucher_is_a_right_code`; `state.rs`:
+      `a_code_in_a_chat_waits_for_a_confirm`,
+      `a_second_send_of_the_same_code_goes_out`,
+      `an_edit_clears_the_confirm`, `a_link_code_is_still_refused`; GUI
+      composer model: `a_pasted_code_stays_in_the_field`,
+      `send_of_a_code_asks_first`; TUI screen:
+      `a_code_line_shows_the_warning`.
+- [ ] **Step 2: run** `cargo test -q -p im-app`; expected: FAIL.
+- [ ] **Step 3: implement** the kinds, the warning, the confirm state in
+      `im-app`, then the GUI sheet and the terminal confirm.
+- [ ] **Step 4: run** `cargo test -q -p im-app`,
+      `cargo test -q -p im-gui --lib composer`, `cargo test -q -p im-tui`,
+      `cargo build -p im-gui -p im-tui`; expected: PASS.
+- [ ] **Step 5: commit** "app: a warning before a code goes into a chat".
+
+### Task 11: documents of D2 and the stage gate
 
 **Files:**
 

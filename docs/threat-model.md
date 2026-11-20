@@ -531,6 +531,10 @@ GUI copies the shown code into one. the copy can stay in freed memory. the
 terminal has the same limit, because the strings of ratatui are not
 zeroized. the code lives at most 10 minutes and works one time.
 
+the GUI keeps a pasted code in the input field when the person cancels the
+sheet "Send a code?": the field text is not zeroized, and the undo history
+of the field can keep it after an edit.
+
 the reply to a link goes to an answer slot of the join box. the read token
 of the slot is random on the new device and is not in the code, so a person
 who sees the code cannot read the slot, and has the link secret only. the

@@ -456,7 +456,9 @@ comfort problem.
 two sources of an equal name: the person gives an existing name to a new
 chat or in a rename; or the name comes from outside, because the owner of a
 group sets its title and can use the name of a chat that the person has
-already, by chance or to deceive.
+already, by chance or to deceive. since stage D the note of the creator of
+a direct code names the receiver's chat too (the chat takes the note as its
+label), so this is a third name from outside.
 
 owner decision 2026-11-14: the shown name of each chat is different from
 the others in one profile. the chat that came into the list of the client
@@ -624,7 +626,10 @@ this work needs a spec before a plan.
   pending-commit item of version 3). the joiner gets no refusal: it waits
   until the answer expires and then sees "The invitation ended with no
   answer". to do: the tree out of band, or a size check before the commit,
-  and a refusal for the joiner.
+  and a refusal for the joiner. the manager now sees "This group is too
+  large to add a person by a link" (`Problem::GroupTooLarge`). the removal
+  of stage D for a welcome that finds its slot answered (`refused_joiners`)
+  can also remove this leaf.
 
 - direct join: the read token and the request are not saved before the post
   (`client.rs`, `join`). after a lost reply the creator adds an orphan
@@ -975,6 +980,10 @@ found in stage D, task 7 (2026-11-20).
 - a link offer of a build before the envelope has no stored envelope salt
   (`LinkOffer.salt`); each view seals its code again with a new salt, so
   the shown text changes until the offer ends (at most 10 minutes).
+- a damaged link code (an `im:` word of 64 or more base64url characters
+  that does not open) is classified as a chat code (an invitation), not as
+  a link code. with the setting `code-warning` off it goes into a chat with
+  no warning, while a link code that opens is always refused.
 
 ## links and references
 

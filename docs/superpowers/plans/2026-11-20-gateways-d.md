@@ -561,6 +561,10 @@ code cannot be sent to a person in a chat".
     `/set code-warning on|off` (`/set` with no words lists the settings).
     off: a chat code and a right code go out with no warning; a device link
     code stays refused (Claude's call).
+  - a code inside a sentence counts too (owner, 2026-11-20): each word of
+    the text that starts with `im:` and has at least 64 base64url
+    characters is a code for the warning, not only a line that starts with
+    `im:`.
 
 - [ ] **Step 1: write the failing tests**: `commands.rs`:
       `a_group_code_is_a_chat_code`, `a_personal_code_is_a_right_code`,
@@ -568,6 +572,7 @@ code cannot be sent to a person in a chat".
       `a_code_in_a_chat_waits_for_a_confirm`,
       `a_second_send_of_the_same_code_goes_out`,
       `an_edit_clears_the_confirm`, `a_link_code_is_still_refused`,
+      `a_code_inside_a_sentence_asks_first`,
       `with_the_warning_off_a_code_goes_at_once`,
       `the_code_warning_is_on_in_a_new_profile`; GUI composer model:
       `a_pasted_code_stays_in_the_field`, `send_of_a_code_asks_first`; TUI

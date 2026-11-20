@@ -774,6 +774,27 @@ server choice in the New sheet and the invitation screen, with the home
 gateway as the default; the form of the choice in the TUI. (owner,
 2026-11-19)
 
+## files and pictures
+
+owner decision 2026-11-20: files go to a separate file store on the server,
+not into the chat log. the log has records of at most `MAX_ENVELOPE` (128
+KiB), 64 MiB for each log, and 14 days of retention; chunks in the log
+would push the messages out.
+
+- the client encrypts a file with a random key; the chat gets a record
+  `App::File` with the version, the ID, the name, the type, the size, the
+  key, and the hash. the server keeps only the ciphertext.
+- the store is a change of the server protocol: operations to put and read
+  chunks, a feature name in `hello`, a quota, a retention, and a payment by
+  tokens, with no link between the sender and the readers.
+- the operator must be able to clean the store (retention, removal of
+  unread or old files) and to grow it: more disks, and a shard of the store
+  over more machines. the design must not tie a file to one disk or one
+  process.
+- an old client shows a file record as "a message from a newer version"
+  (stage D, task 1).
+- size of the work: a stage of its own, about the size of stage C.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning

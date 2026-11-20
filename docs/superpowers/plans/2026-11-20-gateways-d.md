@@ -111,9 +111,24 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
       check that the readers compare it strictly. write one unit test for
       `App`: `an_app_record_with_an_unknown_field_reads` in the test module
       of `state.rs` (or next to the reader of `App`).
-- [ ] **step 5: run** `cargo test -q -p im-core --test contact` and
-      `cargo test -q -p im-core --lib group:: client::state`; expected:
-      PASS.
+- [ ] **step 4b: a record from a newer version** (owner decision of
+      2026-11-20). today a chat record of an unknown `kind`, or of a known
+      kind with a higher `version`, fails `decode` in `client/sync.rs:1086`
+      and is dropped with no trace. make such a record (valid JSON, an
+      object with a string `kind`) store one history line
+      `GroupEvent::Newer { sender: MemberId }` (`client/state.rs:464`,
+      serde default for old vaults), shown by `names::event_line` as "NAME
+      sent a message from a newer version; update the app". JSON that is
+      not valid stays dropped. tests in
+      `crates/im-evidence/tests/groups.rs`:
+      `events_a_record_of_an_unknown_kind_gives_a_newer_line` and
+      `events_a_text_of_a_higher_version_gives_a_newer_line` (send the raw
+      record with a test seam that the module has, or add a
+      `#[doc(hidden)] pub fn send_raw_app(&mut self, chat, json: &[u8])` on
+      `Client`); also one in `direct_chat.rs` for a direct chat.
+- [ ] **step 5: run** `cargo test -q -p im-core --test contact`,
+      `cargo test -q -p im-core --lib group:: client::state`, and
+      `cargo test -q -p im-evidence --test groups events_`; expected: PASS.
 - [ ] **step 6: commit** "core: versions and open fields in client
   payloads".
 

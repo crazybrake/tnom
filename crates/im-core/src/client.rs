@@ -29,7 +29,7 @@ use crate::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
             NewerCode, UnsupportedCode, LIFETIME, REQUEST_VERSION,
         },
-        extension::valid_own_name,
+        extension::{valid_own_name, valid_title},
         new_identity, AnswerRef, GroupKind, GroupState, InviteKind,
         MemberId, Rights, Role,
     },
@@ -213,6 +213,31 @@ pub enum CodePreview {
     Group { title: String },
 }
 
+/// The input of a new direct chat: the local name of the chat for its
+/// creator and the optional note for the receiver of the code.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewDirect {
+    /// The local name. It has the rules of a local label, and it is not
+    /// empty. It never leaves the device.
+    pub name: String,
+    /// The note of the code, with the rules of `valid_own_name`.
+    pub note: Option<String>,
+}
+
+impl NewDirect {
+    /// The trimmed name and the note, or an error. Nothing is made on
+    /// the server before this check.
+    fn checked(&self) -> Result<(String, Option<String>)> {
+        let name = self.name.trim();
+        ensure!(valid_title(name), "invalid chat name");
+        let note = self.note.as_deref().map(str::trim);
+        if let Some(note) = note {
+            ensure!(valid_own_name(note), "invalid note");
+        }
+        Ok((name.to_owned(), note.map(str::to_owned)))
+    }
+}
+
 /// Reads a code and says what it names. An unknown or damaged code is a
 /// `JoinProblem`. An expired direct code still previews.
 pub fn preview_code(text: &str) -> Result<CodePreview, JoinProblem> {
@@ -226,7 +251,7 @@ pub fn preview_code(text: &str) -> Result<CodePreview, JoinProblem> {
     Ok(match (&code.admission, code.title) {
         (Some(_), Some(title)) => CodePreview::Group { title },
         _ => CodePreview::Direct {
-            note: None,
+            note: code.note,
             access: code.right.is_some(),
         },
     })
@@ -969,15 +994,18 @@ impl Client {
 
     /// Creates a personal invitation (a direct code with a right) on
     /// the home gateway.
-    pub fn create_invitation(&mut self) -> Result<String> {
+    pub fn create_invitation(
+        &mut self,
+        new: &NewDirect,
+    ) -> Result<String> {
         let gateway = self.state()?.home()?.id;
-        self.create_invitation_on(gateway)
+        self.create_invitation_on(gateway, new)
     }
 
     /// Creates a code for a new direct chat on the home gateway.
-    pub fn create_contact(&mut self) -> Result<String> {
+    pub fn create_contact(&mut self, new: &NewDirect) -> Result<String> {
         let gateway = self.state()?.home()?.id;
-        self.create_contact_on(gateway)
+        self.create_contact_on(gateway, new)
     }
 
     /// The features that the server of a gateway names in its
@@ -995,8 +1023,9 @@ impl Client {
     pub fn create_contact_on(
         &mut self,
         gateway: GatewayId,
+        new: &NewDirect,
     ) -> Result<String> {
-        self.create_direct(gateway, false)
+        self.create_direct(gateway, new, false)
     }
 
     /// Creates a direct code that also holds a right to register on
@@ -1007,15 +1036,18 @@ impl Client {
     pub fn create_invitation_on(
         &mut self,
         gateway: GatewayId,
+        new: &NewDirect,
     ) -> Result<String> {
-        self.create_direct(gateway, true)
+        self.create_direct(gateway, new, true)
     }
 
     fn create_direct(
         &mut self,
         gateway: GatewayId,
+        new: &NewDirect,
         with_right: bool,
     ) -> Result<String> {
+        let (name, note) = new.checked()?;
         if with_right {
             self.need_invitation(gateway)?;
         }
@@ -1074,6 +1106,7 @@ impl Client {
             title: None,
             admission: None,
             right,
+            note,
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {
@@ -1102,6 +1135,7 @@ impl Client {
                 gateway,
             )?;
             chat.group = Some(gid);
+            chat.label = Some(name.clone());
             chat.creator = Some(own);
             chat.paid = paid;
             chat.log = Some(log.clone());
@@ -1216,7 +1250,7 @@ impl Client {
             self.post_join(&state, gateway, &code, package, &read)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let chat = Chat::new(
+            let mut chat = Chat::new(
                 own.clone(),
                 Stage::Joining {
                     reply: None,
@@ -1231,6 +1265,9 @@ impl Client {
                 },
                 gateway,
             )?;
+            // The note is the text of the creator: it names the chat
+            // only when it is valid, else no label is set.
+            chat.label = code.note.clone();
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;

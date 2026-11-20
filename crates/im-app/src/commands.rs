@@ -1,4 +1,5 @@
 use crate::action::Action;
+use im_core::client::NewDirect;
 use im_core::codes::{code_family, CodeFamily};
 use im_core::group::{Rights, Role};
 use im_core::server_code::{is_server_code, SERVER_CODE_PREFIX};
@@ -53,8 +54,9 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("open", "NAME", "open a chat", Availability::Always),
     spec(
         "contact",
-        "[access]",
-        "create a code for a new direct chat; access adds a right",
+        "[access] NAME [| NOTE]",
+        "create a code for a new direct chat named NAME; the receiver \
+         sees NOTE; access adds a right",
         Availability::Always,
     ),
     spec(
@@ -568,6 +570,32 @@ fn access_action(rest: &str) -> Option<Action> {
     }
 }
 
+/// `/contact [access] NAME [| NOTE]`: the name is the text before a
+/// `|` with spaces on both sides, the note the text after it. No name
+/// is no command. An empty note is no note.
+fn contact_action(rest: &str) -> Option<Action> {
+    let (word, tail) =
+        rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let (access, text) =
+        if word == "access" { (true, tail) } else { (false, rest) };
+    let (name, note) = match text.trim().split_once(" | ") {
+        Some((name, note)) => (name.trim(), note.trim()),
+        None => (text.trim(), ""),
+    };
+    if name.is_empty() || name.starts_with("| ") {
+        return None;
+    }
+    let new = NewDirect {
+        name: name.to_owned(),
+        note: (!note.is_empty()).then(|| note.to_owned()),
+    };
+    Some(if access {
+        Action::ContactAccess(new)
+    } else {
+        Action::Contact(new)
+    })
+}
+
 fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
     if let Some(found) = group_action(spec.name, rest) {
         return match found {
@@ -581,8 +609,10 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("help", false) if single => Action::Help(Some(rest.to_owned())),
         ("chats", true) => Action::ShowChats,
         ("open", false) => Action::Open(rest.to_owned()),
-        ("contact", true) => Action::Contact,
-        ("contact", false) if rest == "access" => Action::ContactAccess,
+        ("contact", _) => match contact_action(rest) {
+            Some(action) => action,
+            None => return Parsed::Usage(spec),
+        },
         ("rename", _) => Action::Rename(rest.to_owned()),
         ("search", false) => Action::Search(rest.to_owned()),
         ("status", true) => Action::Status,

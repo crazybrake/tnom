@@ -627,6 +627,7 @@ mod tests {
                 kind: InviteKind::Link,
             }),
             right: None,
+            note: None,
         }
         .encode()
         .unwrap();

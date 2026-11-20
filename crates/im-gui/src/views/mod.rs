@@ -197,10 +197,18 @@ pub(crate) fn nothing() -> impl IntoElement {
 }
 
 #[cfg(test)]
+fn direct_name(word: &str, new: &im_core::client::NewDirect) -> String {
+    match &new.note {
+        Some(note) => format!("{word} {} note {note}", new.name),
+        None => format!("{word} {}", new.name),
+    }
+}
+
+#[cfg(test)]
 fn action_name(action: &Action) -> String {
     match action {
-        Action::Contact => "Contact".into(),
-        Action::ContactAccess => "ContactAccess".into(),
+        Action::Contact(new) => direct_name("Contact", new),
+        Action::ContactAccess(new) => direct_name("ContactAccess", new),
         Action::Join(code, None) => format!("Join {}", code.as_str()),
         Action::Join(code, Some(note)) => {
             format!("Join {} note {note}", code.as_str())

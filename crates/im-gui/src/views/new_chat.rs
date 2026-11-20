@@ -19,13 +19,14 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenu;
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, Disableable};
 use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
 use im_app::text::preview_line;
 use im_app::view::ViewId;
-use im_core::client::AccessProblem;
+use im_core::client::{AccessProblem, NewDirect};
+use im_core::group::extension::valid_own_name;
 use im_core::group::valid_title;
 use std::rc::Rc;
 use zeroize::Zeroizing;
@@ -48,6 +49,12 @@ pub struct NewChat {
     pub(crate) naming: bool,
     pub(crate) title: Entity<InputState>,
     title_error: Option<&'static str>,
+    /// True while the "New chat" sheet is open.
+    pub(crate) chatting: bool,
+    /// The local name of the new chat; empty each time.
+    pub(crate) chat_name: Entity<InputState>,
+    /// The note for the receiver of the code; empty each time.
+    pub(crate) chat_note: Entity<InputState>,
     /// The shown invitation and its QR code.
     qr: Option<(Zeroizing<String>, Rc<QrModules>)>,
     copied: bool,
@@ -73,7 +80,37 @@ impl NewChat {
             InputState::new(window, cx)
                 .placeholder("Note for the approver (optional)")
         });
+        let chat_name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Chat name, only on this device")
+        });
+        let chat_note = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Note for the receiver (optional)")
+        });
         let subscriptions = vec![
+            cx.subscribe_in(
+                &chat_name,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.create_chat(window, cx)
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &chat_note,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.create_chat(window, cx)
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
             cx.observe(&bridge, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &title,
@@ -114,6 +151,9 @@ impl NewChat {
             field,
             note,
             naming: false,
+            chatting: false,
+            chat_name,
+            chat_note,
             title,
             title_error: None,
             qr: None,
@@ -125,7 +165,10 @@ impl NewChat {
 
     /// True while the menu or a sheet of this view is open.
     pub(crate) fn is_open(&self) -> bool {
-        self.menu_at.is_some() || self.joining || self.naming
+        self.menu_at.is_some()
+            || self.joining
+            || self.naming
+            || self.chatting
     }
 
     /// Closes the menu and the "Enter a code" sheet.
@@ -141,6 +184,9 @@ impl NewChat {
         }
         if self.naming {
             self.cancel_group(window, cx);
+        }
+        if self.chatting {
+            self.cancel_chat(window, cx);
         }
         cx.notify();
     }
@@ -170,10 +216,10 @@ impl NewChat {
                                 label,
                                 Rc::new({
                                     let access = access.clone();
-                                    move |_, cx| {
-                                        let _ = access
-                                            .update(cx, |n, cx| {
-                                                n.invite_access(cx)
+                                    move |window, cx| {
+                                        let _ =
+                                            access.update(cx, |n, cx| {
+                                                n.invite_access(window, cx)
                                             });
                                     }
                                 }),
@@ -190,9 +236,9 @@ impl NewChat {
                     contact_label(&snapshot.gateways),
                     Rc::new({
                         let invite = invite.clone();
-                        move |_, cx| {
-                            let _ =
-                                invite.update(cx, |n, cx| n.invite(cx));
+                        move |window, cx| {
+                            let _ = invite
+                                .update(cx, |n, cx| n.invite(window, cx));
                         }
                     }),
                 ),
@@ -238,24 +284,99 @@ impl NewChat {
         cx.notify();
     }
 
-    pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
+    /// Opens the "New chat" sheet for a code of the chat only.
+    pub(crate) fn invite(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_chat_sheet(false, window, cx);
+    }
+
+    /// Opens the "New chat" sheet for a personal invitation: the code
+    /// also gives the new person access to the server.
+    pub(crate) fn invite_access(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_chat_sheet(true, window, cx);
+    }
+
+    fn open_chat_sheet(
+        &mut self,
+        with_access: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.menu_at = None;
         self.popup = None;
-        self.copied = false;
-        self.with_access = false;
-        perform_in(&self.bridge, self.view, Action::Contact, cx);
+        self.with_access = with_access;
+        self.chatting = true;
+        self.chat_note
+            .update(cx, |note, cx| note.set_value("", window, cx));
+        self.chat_name.update(cx, |name, cx| {
+            name.set_value("", window, cx);
+            name.focus(window, cx);
+        });
         cx.notify();
     }
 
-    /// A personal invitation: the code also gives the new person
-    /// access to the server.
-    pub(crate) fn invite_access(&mut self, cx: &mut Context<Self>) {
-        self.menu_at = None;
-        self.popup = None;
+    /// The name and the note of the sheet, or None while Create is off.
+    fn new_chat_input(&self, cx: &App) -> Option<NewDirect> {
+        let name = self.chat_name.read(cx).value().trim().to_owned();
+        let note = self.chat_note.read(cx).value().trim().to_owned();
+        let ok = valid_title(&name)
+            && (note.is_empty() || valid_own_name(&note));
+        ok.then(|| NewDirect {
+            name,
+            note: (!note.is_empty()).then_some(note),
+        })
+    }
+
+    /// Makes the code for the new chat; the code sheet then shows it.
+    pub(crate) fn create_chat(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.chatting {
+            return;
+        }
+        let Some(new) = self.new_chat_input(cx) else {
+            return;
+        };
+        self.clear_chat_fields(window, cx);
+        self.chatting = false;
         self.copied = false;
-        self.with_access = true;
-        perform_in(&self.bridge, self.view, Action::ContactAccess, cx);
+        let action = if self.with_access {
+            Action::ContactAccess(new)
+        } else {
+            Action::Contact(new)
+        };
+        perform_in(&self.bridge, self.view, action, cx);
         cx.notify();
+    }
+
+    pub(crate) fn cancel_chat(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_chat_fields(window, cx);
+        self.chatting = false;
+        cx.notify();
+    }
+
+    fn clear_chat_fields(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat_name
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.chat_note
+            .update(cx, |field, cx| field.set_value("", window, cx));
     }
 
     /// Opens the "Enter a code" sheet, with a pasted code in the field.
@@ -494,6 +615,45 @@ impl NewChat {
 }
 
 impl NewChat {
+    fn chat_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let server = on_server(
+            &self.bridge.read(cx).session.state.snapshot.gateways,
+        );
+        let ready = self.new_chat_input(cx).is_some();
+        let card = sheet("New chat", cx)
+            .child(div().text_sm().text_color(muted).child(format!(
+                "The name stays on this device. The receiver sees the \
+                 note before the chat starts. The code is made{server}."
+            )))
+            .child(Input::new(&self.chat_name))
+            .child(Input::new(&self.chat_note))
+            .child(
+                buttons()
+                    .child(
+                        Button::new("chat-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.cancel_chat(window, cx)
+                                },
+                            )),
+                    )
+                    .child(
+                        Button::new("chat-create")
+                            .primary()
+                            .label("Create")
+                            .disabled(!ready)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.create_chat(window, cx)
+                                },
+                            )),
+                    ),
+            );
+        layer(card, cx).into_any_element()
+    }
+
     fn group_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
@@ -622,6 +782,10 @@ impl Render for NewChat {
             layers = layers.child(self.join(cx));
             shown = true;
         }
+        if self.chatting {
+            layers = layers.child(self.chat_sheet(cx));
+            shown = true;
+        }
         if self.naming {
             layers = layers.child(self.group_sheet(cx));
             shown = true;
@@ -705,6 +869,52 @@ mod tests {
                 "Join im:abc note from work",
                 "Join im:abc"
             ]
+        );
+    }
+
+    #[gpui::test]
+    fn new_chat_asks_for_a_name_first(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.invite(window, cx);
+                assert!(view.chatting && view.is_open());
+                // an empty name keeps the sheet and sends nothing.
+                assert!(view.new_chat_input(cx).is_none());
+                view.create_chat(window, cx);
+                assert!(view.chatting);
+                view.chat_name.update(cx, |f, cx| {
+                    f.set_value("  Ann  ", window, cx)
+                });
+                view.chat_note.update(cx, |f, cx| {
+                    f.set_value(" from work ", window, cx)
+                });
+                view.create_chat(window, cx);
+                assert!(!view.chatting);
+                // both fields are empty each time the sheet opens.
+                view.invite_access(window, cx);
+                assert_eq!(view.chat_name.read(cx).value().as_ref(), "");
+                assert_eq!(view.chat_note.read(cx).value().as_ref(), "");
+                view.chat_name
+                    .update(cx, |f, cx| f.set_value("Bob", window, cx));
+                view.create_chat(window, cx);
+                view.invite(window, cx);
+                view.cancel_chat(window, cx);
+                assert!(!view.chatting);
+            });
+        });
+        let performed =
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone());
+        assert_eq!(
+            performed,
+            ["Contact Ann note from work", "ContactAccess Bob"]
         );
     }
 

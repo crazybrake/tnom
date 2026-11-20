@@ -111,6 +111,7 @@ mod tests {
             title: None,
             admission: None,
             right: None,
+            note: None,
         }
         .encode()
         .unwrap();

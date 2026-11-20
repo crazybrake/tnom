@@ -2,8 +2,8 @@ use anyhow::{anyhow, Result};
 use im_core::{
     client::{
         ChatId, Client, ConnectionInfo, Connector, DeviceProblem,
-        GatewayId, GroupProblem, InviteOptions, JoinProblem, Problem,
-        RedeemProblem, Snapshot,
+        GatewayId, GroupProblem, InviteOptions, JoinProblem, NewDirect,
+        Problem, RedeemProblem, Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -130,10 +130,10 @@ pub enum Command {
         setup: Option<Start>,
     },
     Setup(Start),
-    CreateContact,
+    CreateContact(NewDirect),
     /// A contact code with a right to register (a personal
     /// invitation).
-    CreateInvitation,
+    CreateInvitation(NewDirect),
     Import(Zeroizing<String>, Option<String>),
     Send(ChatId, Zeroizing<String>),
     Verify(ChatId, String),
@@ -364,12 +364,12 @@ fn unlock(
 
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
-        Command::CreateContact => {
-            let text = Zeroizing::new(client.create_contact()?);
+        Command::CreateContact(new) => {
+            let text = Zeroizing::new(client.create_contact(&new)?);
             Event::Invitation(text, client.snapshot()?)
         }
-        Command::CreateInvitation => {
-            let text = Zeroizing::new(client.create_invitation()?);
+        Command::CreateInvitation(new) => {
+            let text = Zeroizing::new(client.create_invitation(&new)?);
             Event::Invitation(text, client.snapshot()?)
         }
         Command::Import(text, note) => {
@@ -822,7 +822,9 @@ mod tests {
         };
         let mut alice = client("a");
         let mut bob = client("b");
-        let code = alice.create_contact().unwrap();
+        let code = alice
+            .create_contact(&NewDirect { name: "Bob".into(), note: None })
+            .unwrap();
         let chat = bob.join(&code).unwrap();
         for _ in 0..6 {
             alice.sync().unwrap();

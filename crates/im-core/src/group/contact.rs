@@ -1,7 +1,9 @@
 //! The invitation code for a chat or a group, and the join request it
 //! allows.
 
-use super::{valid_title, GroupKind, InviteKind};
+use super::{
+    extension::valid_own_name, valid_title, GroupKind, InviteKind,
+};
 use crate::codes::{
     check_magic, code_family, plain_family, CodeAge, CodeFamily,
     CHAT_MAGICS, LINK_MAGICS,
@@ -53,6 +55,11 @@ pub struct ContactCode {
     /// Its gateway and its expiry are those of the code. It is a
     /// secret: the holder of the code can use it.
     pub right: Option<AccessRight>,
+    /// The note of the creator of a direct code, with the rules of
+    /// `valid_own_name`. A group code has none. The body ends with its
+    /// length (u8) and its UTF-8 text; length 0 is no note. An invalid
+    /// note reads as `None`.
+    pub note: Option<String>,
 }
 
 /// The random MLS ID of the group and the kind of the invitation. All
@@ -141,6 +148,12 @@ impl ContactCode {
             }
             _ => return Err(anyhow!("invalid code title")),
         };
+        if let Some(note) = &self.note {
+            ensure!(
+                group.is_none() && valid_own_name(note),
+                "invalid code note"
+            );
+        }
         let mut bytes = Zeroizing::new(Vec::with_capacity(256));
         bytes.extend_from_slice(if group.is_some() {
             GROUP_MAGIC
@@ -165,6 +178,11 @@ impl ContactCode {
             bytes.extend_from_slice(&right.invite_key.0);
             bytes.extend_from_slice(&right.chat_start.to_be_bytes());
             bytes.extend_from_slice(&right.invite_start.to_be_bytes());
+        }
+        if group.is_none() {
+            let note = self.note.as_deref().unwrap_or("");
+            bytes.push(note.len() as u8);
+            bytes.extend_from_slice(note.as_bytes());
         }
         if let Some((title, admission)) = group {
             bytes.extend_from_slice(&seal_group(
@@ -238,6 +256,7 @@ impl ContactCode {
             .map_err(|_| invalid())?
             .to_owned();
         let mut right = None;
+        let mut note = None;
         let (title, admission) = match kind {
             GroupKind::Direct => {
                 if with_right {
@@ -261,7 +280,12 @@ impl ContactCode {
                         invite_start: number(104),
                     });
                 }
+                let length = take(1)?[0] as usize;
+                let text = std::str::from_utf8(take(length)?)
+                    .map_err(|_| invalid())?;
                 ensure!(input.is_empty(), "invalid code");
+                note = Some(text.to_owned())
+                    .filter(|text| valid_own_name(text));
                 (None, None)
             }
             GroupKind::Group => {
@@ -280,6 +304,7 @@ impl ContactCode {
             title,
             admission,
             right,
+            note,
         })
     }
 
@@ -557,6 +582,7 @@ mod chat_code_tests {
             title: None,
             admission: None,
             right: Some(right.clone()),
+            note: None,
         };
         let text = code.encode().unwrap();
         assert!(is_chat_code(&text));
@@ -579,6 +605,7 @@ mod chat_code_tests {
             title: None,
             admission: None,
             right: None,
+            note: None,
         }
     }
 

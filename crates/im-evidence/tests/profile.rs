@@ -1,7 +1,7 @@
 mod common;
 
 use anyhow::Result;
-use common::Fixture;
+use common::{named, Fixture};
 use im_core::client::{Client, Problem};
 use im_core::vault::{record_put, Vault};
 use im_wire::Fixed;
@@ -65,7 +65,7 @@ fn a_new_enrollment_secret_is_checked_and_saved() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let fresh = fixture.rotate_enrollment()?;
-    let refused = alice.create_contact().unwrap_err();
+    let refused = alice.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(
         Problem::from_error(&refused),
         Some(Problem::EnrollmentRejected)
@@ -80,7 +80,7 @@ fn a_new_enrollment_secret_is_checked_and_saved() -> Result<()> {
         Some(Problem::EnrollmentRejected)
     );
     alice.set_enrollment(fresh)?;
-    assert!(alice.create_contact()?.starts_with("im:"));
+    assert!(alice.create_contact(&named("Chat"))?.starts_with("im:"));
     drop(alice);
     let mut alice = fixture.reopen("a")?;
     assert!(alice.create_group("Team").is_ok());

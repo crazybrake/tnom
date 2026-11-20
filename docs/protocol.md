@@ -477,6 +477,14 @@ the text is `im:` and the canonical base64url form of:
    the expiry of the code is the expiry of the right (24 hours). the reader
    refuses a code with other trailing data.
 
+9. a direct code (`IMINV008`, or `IMINV010` with a right) ends with the
+   note of its creator: one length byte, then that many UTF-8 bytes. length
+   0 is no note. the note has the rules of an own name (1 to 64 bytes, no
+   line break). the encoder refuses an invalid note; the reader takes an
+   invalid note as no note and keeps the code usable. a group code has no
+   note. the note is a hint for the receiver: it is not authenticated and
+   it never goes to the server.
+
 a person with access and an invitation left makes the code with
 `Client::create_invitation_on`: one `MakeRight` of 24 hours pays one
 invitation. the client reuses a kept right only when it has at least half

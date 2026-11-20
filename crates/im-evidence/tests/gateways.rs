@@ -4,6 +4,7 @@ mod common;
 
 use anyhow::Result;
 use common::devices::{link, settle};
+use common::named;
 use common::{pump, Fault, Fixture, Service};
 use im_core::client::{
     Client, GatewayView, InviteOptions, Problem, Setup, Snapshot,
@@ -58,7 +59,7 @@ fn chat_on_b(
     alice: &mut Client,
     bob: &mut Client,
 ) -> Result<(String, String)> {
-    let code = bob.create_contact_on(B)?;
+    let code = bob.create_contact_on(B, &named("Chat"))?;
     let bob_chat = bob.snapshot()?.chats.last().unwrap().id.clone();
     let alice_chat = alice.join(&code)?;
     pump(alice, bob)?;
@@ -70,7 +71,7 @@ fn a_chat_on_the_second_gateway_works() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = fixture.client("a")?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = bob.create_contact_on(B)?;
+    let code = bob.create_contact_on(B, &named("Chat"))?;
     let on_a = fixture.shared.requests();
     let on_b = b.shared.requests();
     // A joiner pays nothing, so it needs no access on the gateway.
@@ -97,7 +98,7 @@ fn one_gateway_down_leaves_the_others_working() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let bob_a = bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let alice_a = alice.snapshot()?.chats[0].id.clone();
@@ -140,7 +141,7 @@ fn a_code_of_an_unknown_gateway_joins_with_no_access() -> Result<()> {
     let mut carol = client(&fixture, &b, "c", true)?;
     let before = alice.snapshot()?;
     assert_eq!(before.gateways.len(), 1);
-    let code = carol.create_contact_on(B)?;
+    let code = carol.create_contact_on(B, &named("Chat"))?;
     // The joiner makes no log, so it needs no access to join.
     let id = alice.join(&code)?;
     let after = alice.snapshot()?;
@@ -214,7 +215,7 @@ fn a_reopened_profile_keeps_each_chat_on_its_gateway() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let bob_a = bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let (alice_b, bob_b) = chat_on_b(&mut alice, &mut bob)?;
@@ -243,7 +244,7 @@ fn a_chat_on_another_gateway_goes_to_a_linked_device() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let alice_a = alice.snapshot()?.chats[0].id.clone();

@@ -6,7 +6,7 @@ use common::devices::{
     contact, events, from_link, group_of, link, once, only_chat,
     request_of, settle, stock_of, sync_all, texts,
 };
-use common::{advance_server_clock, Fault, Fixture, PASSWORD};
+use common::{advance_server_clock, named, Fault, Fixture, PASSWORD};
 use im_core::client::{
     Client, DeviceProblem, DeviceView, Setup, TransferState, TransferView,
     Verification,
@@ -745,7 +745,7 @@ fn a_device_links_without_an_enrollment() -> Result<()> {
     let (mut phone, sas) = from_link(&fixture, "a2", &code)?;
     assert_eq!(phone.snapshot()?.link_sas.as_deref(), Some(&*sas));
     // Before the reply, no action that makes a log can run.
-    let error = phone.create_contact().unwrap_err();
+    let error = phone.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(problem(&error), Some(DeviceProblem::NotLinked));
     let error = phone.create_group("Club").unwrap_err();
     assert_eq!(problem(&error), Some(DeviceProblem::NotLinked));
@@ -757,7 +757,7 @@ fn a_device_links_without_an_enrollment() -> Result<()> {
     assert_eq!(chats.len(), 1);
     let p_chat = chats[0].id.clone();
     // The enrollment of the reply makes new logs work.
-    phone.create_contact()?;
+    phone.create_contact(&named("Chat"))?;
     phone.create_group("Club")?;
     phone.send(p_chat.clone(), "from the phone")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
@@ -779,7 +779,7 @@ fn a_device_with_no_reply_stays_unlinked_and_can_retry() -> Result<()> {
     phone.sync()?;
     let snapshot = phone.snapshot()?;
     assert!(snapshot.link_sas.is_none());
-    let error = phone.create_contact().unwrap_err();
+    let error = phone.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(problem(&error), Some(DeviceProblem::NotLinked));
     // A new code works on the same profile.
     let code = first.link_device(PASSWORD)?;
@@ -788,7 +788,7 @@ fn a_device_with_no_reply_stays_unlinked_and_can_retry() -> Result<()> {
     assert_eq!(request_of(&first), Some(("Phone".to_owned(), sas)));
     first.confirm_link(true)?;
     sync_all(&mut [&mut first, &mut phone])?;
-    phone.create_contact()?;
+    phone.create_contact(&named("Chat"))?;
     Ok(())
 }
 
@@ -1031,7 +1031,7 @@ fn a_linked_device_pays_with_its_own_tokens() -> Result<()> {
     let first = stock_of(&fixture, "a", 0);
     assert!(!first.is_empty());
     let issued = fixture.shared.count("issue");
-    phone.create_contact()?;
+    phone.create_contact(&named("Chat"))?;
     assert_eq!(fixture.shared.count("issue"), issued + 1);
     drop(phone);
     let second = stock_of(&fixture, "a2", 0);

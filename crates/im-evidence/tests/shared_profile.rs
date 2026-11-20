@@ -141,7 +141,10 @@ fn first_session(server: &Server) -> Result<Session> {
         setup: Some(server.setup().into()),
     });
     assert!(wait(&mut session, |s| matches!(s.state.phase, Phase::Open)));
-    session.perform(Action::Contact);
+    session.perform(Action::Contact(im_core::client::NewDirect {
+        name: "Chat".into(),
+        note: None,
+    }));
     assert!(wait(&mut session, is_open), "no chat after /contact");
     Ok(session)
 }

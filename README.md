@@ -419,28 +419,36 @@ whose chat is gone closes.
 
 ### start a chat
 
-1. the first person runs `/contact`, presses `y` to copy the one-time code,
-   and gives it to the other person through another channel.
+1. the first person runs `/contact NAME [| NOTE]` (example:
+   `/contact Ann Lee | from the club`), presses `y` to copy the one-time
+   code, and gives it to the other person through another channel. NAME is
+   the local name of the chat and stays on this device. NOTE is optional;
+   the other person sees it before they accept, and their chat starts with
+   it as its name. `/contact` with no name shows the usage.
 2. the other person runs `/join CODE`.
 3. each person runs `/verify` and compares the code through an independent
    trusted channel, then presses Enter to confirm it.
 4. type a message and press Enter to send it.
 
 A personal invitation gives a new person the chat and access to your
-server. Run `/contact access` (example: `/contact access`, then `y`). The
-code works once and ends in 24 hours. One invitation of your budget pays
-for it, and a profile with no registration or no invitation left gets a
-text and no code ("You have no invitations left on this server now" or
-"Invitations need a registration on this server; redeem a voucher"). The
-new person pastes the code into the first-start form of `im` or `im-gui`;
-the app registers the profile, makes its self group, and joins the chat. If
-the right was used already, the person gets the chat only and the text
-"This invitation was already used; you have the chat only". In the GUI,
-`+ New` has two choices: "Contact code (the chat only)" and "Invitation
-with access (uses 1 of N)"; the second is off, with the reason, at 0
-invitations, in the delay of an invited person, and with no registration.
-The menu, the sheets, and the terminal answers name the server ("on
-SERVER") where the chat or the invitation is made: your home server.
+server. Run `/contact access NAME [| NOTE]` (example:
+`/contact access Ann | from the club`, then `y`). The code works once and
+ends in 24 hours. One invitation of your budget pays for it, and a profile
+with no registration or no invitation left gets a text and no code ("You
+have no invitations left on this server now" or "Invitations need a
+registration on this server; redeem a voucher"). The new person pastes the
+code into the first-start form of `im` or `im-gui`; the app registers the
+profile, makes its self group, and joins the chat. If the right was used
+already, the person gets the chat only and the text "This invitation was
+already used; you have the chat only". In the GUI, both choices first open
+the "New chat" sheet with "Chat name, only on this device" and "Note for
+the receiver (optional)", both empty each time; Create is off while the
+name is empty. `+ New` has two choices: "Contact code (the chat only)" and
+"Invitation with access (uses 1 of N)"; the second is off, with the reason,
+at 0 invitations, in the delay of an invited person, and with no
+registration. The menu, the sheets, and the terminal answers name the
+server ("on SERVER") where the chat or the invitation is made: your home
+server.
 
 ### start a group
 
@@ -474,7 +482,7 @@ owner role to another member before it leaves.
 | `/help [CMD]` | show all commands or one command |
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
-| `/contact [access]` | create a code for a new direct chat; `access` adds a one-time right to register on your server |
+| `/contact [access] NAME [\| NOTE]` | create a code for a new direct chat named NAME; the receiver sees NOTE; `access` adds a one-time right to register on your server |
 | `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group |
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |

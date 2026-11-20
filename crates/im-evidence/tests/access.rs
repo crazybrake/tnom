@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::Result;
 use common::devices::{once, only_chat, settle};
-use common::{advance_server_clock, Fault, Fixture};
+use common::{advance_server_clock, named, Fault, Fixture};
 use im_core::client::{
     AskEnd, AskView, Client, GatewayProblem, InviteOptions, JoinProblem,
     Problem, RedeemProblem, Setup,
@@ -78,7 +78,7 @@ fn server_key(fixture: &Fixture) -> Value {
 fn a_registered_gateway_pays_a_new_chat_with_a_token() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     let logs = seen(&fixture, "create_log");
     assert_eq!(logs.len(), 1);
     assert!(logs[0]["token"]["key"].is_string());
@@ -96,10 +96,10 @@ fn a_lost_create_reply_does_not_spend_twice() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
     fixture.fault(Fault::LoseCreateLogReply);
-    client.create_contact().unwrap_err();
+    client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(stock(&client), 50);
     assert!(client.snapshot()?.chats.is_empty());
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     let logs = seen(&fixture, "create_log");
     assert_eq!(logs.len(), 3);
     assert_eq!(logs[0]["token"], logs[1]["token"]);
@@ -117,14 +117,14 @@ fn an_empty_budget_stops_new_chats_with_a_clear_problem() -> Result<()> {
         AccessSettings { chat_budget: 1, ..Default::default() },
     );
     let mut client = registered(&fixture)?;
-    let error = client.create_contact().unwrap_err();
+    let error = client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::ChatLimit));
     assert_eq!(error.to_string(), "Chat limit of this server reached");
     assert!(client.snapshot()?.chats.is_empty());
     assert_eq!(stock(&client), 0);
     let issued = seen(&fixture, "issue").len();
     assert!(issued > 0);
-    let error = client.create_contact().unwrap_err();
+    let error = client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::ChatLimit));
     assert_eq!(seen(&fixture, "issue").len(), issued);
     assert!(seen(&fixture, "create_log").is_empty());
@@ -139,7 +139,7 @@ fn the_rest_of_a_budget_is_used_with_smaller_batches() -> Result<()> {
         AccessSettings { chat_budget: 31, ..Default::default() },
     );
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     let sizes: Vec<usize> = seen(&fixture, "issue")
         .iter()
         .map(|request| request["blinded"].as_array().unwrap().len())
@@ -158,7 +158,7 @@ fn the_client_uses_the_batch_size_of_the_gateway() -> Result<()> {
         AccessSettings { batch_size: 20, ..Default::default() },
     );
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     let issues = seen(&fixture, "issue");
     assert_eq!(issues[0]["blinded"].as_array().unwrap().len(), 20);
     assert_eq!(stock(&client), 19);
@@ -169,7 +169,7 @@ fn the_client_uses_the_batch_size_of_the_gateway() -> Result<()> {
 fn the_stock_refills_under_ten() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     drop(client);
     fixture.edit_state("a", |state| {
         let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
@@ -177,7 +177,7 @@ fn the_stock_refills_under_ten() -> Result<()> {
     })?;
     let mut client = fixture.reopen("a")?;
     assert_eq!(stock(&client), 9);
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     assert_eq!(seen(&fixture, "issue").len(), 2);
     assert_eq!(stock(&client), 58);
     Ok(())
@@ -187,7 +187,7 @@ fn the_stock_refills_under_ten() -> Result<()> {
 fn tokens_of_an_old_key_are_exchanged() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     drop(client);
     let before = stock_keys(&fixture, "a");
     assert_eq!(before.len(), 49);
@@ -208,9 +208,9 @@ fn tokens_of_an_old_key_are_exchanged() -> Result<()> {
 fn tokens_of_a_rotated_key_are_dropped_and_issued_again() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     fixture.shared.service.lock().unwrap().rotate_token_keys()?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     assert_eq!(client.snapshot()?.chats.len(), 2);
     assert_eq!(seen(&fixture, "issue").len(), 2);
     // the old token got `expired`: three log requests in all
@@ -229,7 +229,7 @@ fn refused_with_no_issue(
     drop(fixture.client("a")?);
     fixture.register("a")?;
     let mut client = fixture.reopen_tampered("a", change)?;
-    let error = client.create_contact().unwrap_err();
+    let error = client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
     assert_eq!(
         client.snapshot()?.gateways[0].halted,
@@ -269,7 +269,7 @@ fn an_enrolled_profile_has_access_before_its_self_group() -> Result<()> {
     let snapshot = client.snapshot()?;
     assert!(!snapshot.has_self);
     assert!(snapshot.has_access);
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     Ok(())
 }
 
@@ -277,7 +277,7 @@ fn an_enrolled_profile_has_access_before_its_self_group() -> Result<()> {
 fn a_gateway_with_only_enrollment_still_works() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = fixture.client("a")?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     let logs = seen(&fixture, "create_log");
     assert_eq!(logs.len(), 1);
     assert!(logs[0]["enrollment"].is_string());
@@ -343,7 +343,7 @@ fn a_voucher_makes_a_profile_that_can_chat() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let bob_chat = bob.join(&code)?;
     common::pump(&mut alice, &mut bob)?;
     let alice_chat = alice.snapshot()?.chats[0].id.clone();
@@ -448,7 +448,7 @@ fn an_enrolled_profile_gets_a_registration_by_a_voucher() -> Result<()> {
     let id = client.redeem(&fixture.voucher())?;
     assert_eq!(id, 0);
     assert!(client.snapshot()?.gateways[0].registered);
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     let logs = seen(&fixture, "create_log");
     assert_eq!(logs.len(), 2);
     for log in &logs {
@@ -514,7 +514,7 @@ fn split_pair(
     let mut bob = fixture
         .voucher_client_replacing("b", other_invite_key(fixture))?;
     assert_eq!(bob.redeem(&voucher_of(b))?, 1);
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let bob_chat = bob.join(&code)?;
     common::pump(&mut alice, &mut bob)?;
     let alice_chat = alice.snapshot()?.chats[0].id.clone();
@@ -528,7 +528,7 @@ fn peers_tell_their_list_in_the_chat() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     common::pump(&mut alice, &mut bob)?;
     drop((alice, bob));
@@ -560,14 +560,14 @@ fn a_split_key_halts_only_its_gateway() -> Result<()> {
     assert_eq!(view.gateways[0].halted, Some(GatewayProblem::KeySplit));
     assert_eq!(view.gateways[0].halted_chat, Some(bob_chat.clone()));
     assert_eq!(view.gateways[1].halted, None);
-    let error = bob.create_contact().unwrap_err();
+    let error = bob.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
     // reads and sends go on
     bob.send(bob_chat.clone(), "still here")?;
     common::pump(&mut alice, &mut bob)?;
     assert_eq!(texts(&alice, &alice_chat), ["look", "still here"]);
     // another gateway works
-    assert!(!bob.create_contact_on(1)?.is_empty());
+    assert!(!bob.create_contact_on(1, &named("Chat"))?.is_empty());
     // bob told his list too, so alice finds the split as well
     assert_eq!(
         alice.snapshot()?.gateways[0].halted,
@@ -588,10 +588,10 @@ fn a_person_can_resume_a_halted_gateway() -> Result<()> {
     let fixture = Fixture::new()?;
     let b = fixture.second()?;
     let (_alice, mut bob, _, _) = split_pair(&fixture, &b)?;
-    assert!(bob.create_contact().is_err());
+    assert!(bob.create_contact(&named("Chat")).is_err());
     bob.resume_gateway(0)?;
     assert_eq!(bob.snapshot()?.gateways[0].halted, None);
-    assert!(!bob.create_contact()?.is_empty());
+    assert!(!bob.create_contact(&named("Chat"))?.is_empty());
     Ok(())
 }
 
@@ -603,7 +603,7 @@ fn a_turnover_makes_a_new_keys_record() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     common::pump(&mut alice, &mut bob)?;
     drop((alice, bob));
@@ -615,7 +615,7 @@ fn a_turnover_makes_a_new_keys_record() -> Result<()> {
     let mut bob = fixture.reopen("b")?;
     fixture.shared.service.lock().unwrap().rotate_token_keys()?;
     // her payment fails on the old key, so she reads the new list
-    alice.create_contact()?;
+    alice.create_contact(&named("Chat"))?;
     alice.sync()?;
     let asked = seen(&fixture, "token_keys").len();
     bob.sync()?;
@@ -668,7 +668,7 @@ fn first_chat(client: &Client) -> String {
 fn deleting_an_unused_contact_gives_the_token_back() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     assert_eq!(stock(&client), 49);
     drop(client);
     let log = log_of(&fixture, "a");
@@ -680,7 +680,7 @@ fn deleting_an_unused_contact_gives_the_token_back() -> Result<()> {
     assert_eq!(seen(&fixture, "delete_log").len(), 1);
     assert!(!log_is_read(&fixture, &log));
     // the new token pays a new log
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     assert_eq!(stock(&client), 49);
     Ok(())
 }
@@ -690,7 +690,7 @@ fn deleting_a_chat_after_the_peer_left_refunds() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = registered(&fixture)?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let bob_chat = bob.join(&code)?;
     common::pump(&mut alice, &mut bob)?;
     let chat = first_chat(&alice);
@@ -711,7 +711,7 @@ fn deleting_a_chat_while_the_peer_reads_refunds_nothing() -> Result<()> {
     let (mut alice, mut bob, alice_chat, _) = {
         let mut alice = registered(&fixture)?;
         let mut bob = fixture.client("b")?;
-        let code = alice.create_contact()?;
+        let code = alice.create_contact(&named("Chat"))?;
         let bob_chat = bob.join(&code)?;
         common::pump(&mut alice, &mut bob)?;
         let chat = first_chat(&alice);
@@ -763,7 +763,7 @@ fn deleting_a_group_with_no_other_member_refunds() -> Result<()> {
 fn a_chat_paid_by_enrollment_is_deleted_with_no_refund() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = fixture.client("a")?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     client.leave(first_chat(&client))?;
     assert!(client.snapshot()?.chats.is_empty());
     assert!(seen(&fixture, "delete_log").is_empty());
@@ -774,7 +774,7 @@ fn a_chat_paid_by_enrollment_is_deleted_with_no_refund() -> Result<()> {
 fn a_failed_refund_still_deletes_the_chat() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     fixture.fault(Fault::DeleteLogUnavailable);
     client.leave(first_chat(&client))?;
     assert!(client.snapshot()?.chats.is_empty());
@@ -810,7 +810,7 @@ fn a_used_direct_code_costs_no_token() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut bob = fixture.client("b")?;
     let mut carol = fixture.client("c")?;
-    let code = bob.create_contact()?;
+    let code = bob.create_contact(&named("Chat"))?;
     carol.join(&code)?;
     // The creator answers one request and closes the box of the code.
     common::pump(&mut bob, &mut carol)?;
@@ -835,7 +835,7 @@ fn an_unavailable_join_box_costs_no_place() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = registered(&fixture)?;
     fixture.fault(Fault::CreateJoinBoxUnavailable);
-    alice.create_contact().unwrap_err();
+    alice.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(stock(&alice), 50);
     assert_eq!(seen(&fixture, "delete_log").len(), 1);
     assert!(alice.snapshot()?.chats.is_empty());
@@ -853,11 +853,11 @@ fn an_unavailable_create_keeps_the_token() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
     fixture.fault(Fault::CreateLogUnavailable);
-    let error = client.create_contact().unwrap_err();
+    let error = client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
     assert_eq!(stock(&client), 50);
     fixture.fault(Fault::None);
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     // one token paid the one chat
     assert_eq!(stock(&client), 49);
     Ok(())
@@ -867,7 +867,7 @@ fn an_unavailable_create_keeps_the_token() -> Result<()> {
 fn an_exchange_with_one_spent_token_keeps_the_rest() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     drop(client);
     // put the token that the server spent back in the stock
     let spent = seen(&fixture, "create_log")[0]["token"].clone();
@@ -894,7 +894,7 @@ fn four_dead_tokens_end_a_new_chat_with_a_clear_problem() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
     for _ in 0..4 {
-        client.create_contact()?;
+        client.create_contact(&named("Chat"))?;
     }
     drop(client);
     let spent: Vec<Value> = seen(&fixture, "create_log")
@@ -908,7 +908,7 @@ fn four_dead_tokens_end_a_new_chat_with_a_clear_problem() -> Result<()> {
         }
     })?;
     let mut client = fixture.reopen("a")?;
-    let error = client.create_contact().unwrap_err();
+    let error = client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::Invalid));
     assert_eq!(client.snapshot()?.chats.len(), 4);
     assert_eq!(stock(&client), 46);
@@ -919,7 +919,7 @@ fn four_dead_tokens_end_a_new_chat_with_a_clear_problem() -> Result<()> {
 fn a_failed_refill_leaves_a_small_stock_in_use() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut client = registered(&fixture)?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     drop(client);
     fixture.edit_state("a", |state| {
         let chat = state["gateways"][0]["chat"].as_array_mut().unwrap();
@@ -927,7 +927,7 @@ fn a_failed_refill_leaves_a_small_stock_in_use() -> Result<()> {
     })?;
     let mut client = fixture.reopen("a")?;
     fixture.fault(Fault::IssueUnavailable);
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     assert_eq!(stock(&client), 8);
     // with no stock the error of the refill is the error of the chat
     drop(client);
@@ -935,7 +935,7 @@ fn a_failed_refill_leaves_a_small_stock_in_use() -> Result<()> {
         state["gateways"][0]["chat"] = Value::Array(Vec::new());
     })?;
     let mut client = fixture.reopen("a")?;
-    let error = client.create_contact().unwrap_err();
+    let error = client.create_contact(&named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
     Ok(())
 }
@@ -984,7 +984,7 @@ fn a_lost_redeem_reply_keeps_the_voucher_at_first_start() -> Result<()> {
     let mut client = start_from(&fixture, "a", &code)?;
     assert!(client.snapshot()?.gateways[0].registered);
     assert!(stock(&client) > 0);
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     assert_eq!(seen(&fixture, "redeem").len(), 1);
     assert_eq!(seen(&fixture, "issue").len(), 1);
     Ok(())
@@ -1105,7 +1105,7 @@ fn a_lost_join_post_reply_leaves_no_log_to_take_back() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     fixture.fault(Fault::LosePostReply);
     assert!(bob.join(&code).is_err());
     fixture.fault(Fault::None);
@@ -1160,7 +1160,7 @@ fn the_chat_is_deleted_before_the_refund_request() -> Result<()> {
         Vault::open(&fixture.root.path().join("a"), common::PASSWORD)?,
         Box::new(connector),
     )?;
-    client.create_contact()?;
+    client.create_contact(&named("Chat"))?;
     client.leave(first_chat(&client))?;
     assert_eq!(*chats.lock().unwrap(), [0]);
     assert_eq!(stock(&client), 50);
@@ -1234,7 +1234,7 @@ fn a_profile_starts_from_a_group_link_alone() -> Result<()> {
     drop(vault);
     // each action that makes a log is refused with one text
     let mut bob = fixture.reopen("b")?;
-    assert_no_access(&bob.create_contact().unwrap_err());
+    assert_no_access(&bob.create_contact(&named("Chat")).unwrap_err());
     assert_no_access(&bob.create_group("Mine").unwrap_err());
     assert_no_access(&bob.link_device(common::PASSWORD).unwrap_err());
     assert_eq!(fixture.shared.count("create_log"), logs);
@@ -1248,7 +1248,7 @@ fn a_profile_starts_from_a_group_link_alone() -> Result<()> {
 fn a_profile_starts_from_a_contact_code_alone() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let logs = fixture.shared.count("create_log");
     let (mut bob, chat) = from_code(&fixture, "b", &code)?;
     settle(&mut [&mut alice, &mut bob])?;
@@ -1262,7 +1262,7 @@ fn a_profile_starts_from_a_contact_code_alone() -> Result<()> {
     let snapshot = bob.snapshot()?;
     assert!(!snapshot.has_self);
     assert!(!snapshot.chats[0].can_create);
-    assert_no_access(&bob.create_contact().unwrap_err());
+    assert_no_access(&bob.create_contact(&named("Chat")).unwrap_err());
     Ok(())
 }
 
@@ -1270,7 +1270,7 @@ fn a_profile_starts_from_a_contact_code_alone() -> Result<()> {
 fn a_later_voucher_makes_the_self_group() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let (mut bob, chat) = from_code(&fixture, "b", &code)?;
     settle(&mut [&mut alice, &mut bob])?;
     assert!(!bob.snapshot()?.has_self);
@@ -1282,7 +1282,7 @@ fn a_later_voucher_makes_the_self_group() -> Result<()> {
     assert!(snapshot.chats[0].can_create);
     // the chat survives, and the profile makes logs now
     assert_eq!(snapshot.chats[0].id, chat);
-    bob.create_contact()?;
+    bob.create_contact(&named("Chat"))?;
     bob.create_group("Mine")?;
     Ok(())
 }
@@ -1331,7 +1331,7 @@ fn a_refused_code_leaves_no_profile_and_a_good_code_then_works(
     let vault = Vault::open(&path, common::PASSWORD)?;
     assert!(Client::connection(&vault)?.is_none());
     // a new code starts on the same vault
-    let good = alice.create_contact()?;
+    let good = alice.create_contact(&named("Chat"))?;
     let (mut bob, chat) =
         Client::initialize_from_code(vault, fixture.connector(), &good)?;
     settle(&mut [&mut alice, &mut bob])?;
@@ -1386,12 +1386,12 @@ fn a_finished_profile_is_not_overwritten_by_a_code() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     settle(&mut [&mut alice, &mut bob])?;
     drop(bob);
     let before = fixture.read_state("b")?;
-    let other = alice.create_contact()?;
+    let other = alice.create_contact(&named("Chat"))?;
     let vault =
         Vault::open(&fixture.root.path().join("b"), common::PASSWORD)?;
     let error =
@@ -1410,7 +1410,7 @@ fn the_self_group_stays_on_its_gateway_after_a_voucher_on_a_lower_one(
     let t = fixture.second()?;
     let mut alice = fixture.client("a")?;
     alice.set_link_pause(std::time::Duration::ZERO);
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     // S has id 0 and no secret
     let (mut bob, _) = from_code(&fixture, "b", &code)?;
     // a voucher on T (id 1) makes the self group there
@@ -1436,10 +1436,10 @@ fn a_voucher_on_another_gateway_lets_a_code_start_make_logs() -> Result<()>
     let fixture = Fixture::new()?;
     let t = fixture.second()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let (mut bob, _) = from_code(&fixture, "b", &code)?;
     bob.redeem(&t.voucher())?;
-    assert!(!bob.create_contact()?.is_empty());
+    assert!(!bob.create_contact(&named("Chat"))?.is_empty());
     bob.create_group("Mine")?;
     // both logs are on T
     assert_eq!(t.shared.count("create_log"), 3);
@@ -1450,7 +1450,7 @@ fn a_voucher_on_another_gateway_lets_a_code_start_make_logs() -> Result<()>
 fn a_sync_makes_the_self_group_that_a_first_try_missed() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let (mut bob, _) = from_code(&fixture, "b", &code)?;
     fixture.fault(Fault::CreateLogUnavailable);
     bob.redeem(&fixture.voucher())?;
@@ -1465,11 +1465,11 @@ fn a_sync_makes_the_self_group_that_a_first_try_missed() -> Result<()> {
 fn a_code_start_that_leaves_its_only_chat_has_no_access() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let (mut bob, chat) = from_code(&fixture, "b", &code)?;
     settle(&mut [&mut alice, &mut bob])?;
     bob.leave(chat)?;
-    let error = bob.create_contact().unwrap_err();
+    let error = bob.create_contact(&named("Chat")).unwrap_err();
     assert_no_access(&error);
     Ok(())
 }
@@ -1479,7 +1479,7 @@ fn a_chat_of_a_linked_device_lands_on_the_self_gateway() -> Result<()> {
     let fixture = Fixture::new()?;
     let t = fixture.second()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     // D1: first gateway S (id 0), self group on T (id 1)
     let (mut d1, _) = from_code(&fixture, "b", &code)?;
     d1.set_link_pause(std::time::Duration::ZERO);
@@ -1531,7 +1531,7 @@ fn a_right_registers_a_new_profile_on_a_second_gateway() -> Result<()> {
     let view = bob.snapshot()?;
     assert!(view.gateways[1].registered);
     assert_eq!(view.gateways[1].chat_tokens, 50);
-    assert!(!bob.create_contact_on(1)?.is_empty());
+    assert!(!bob.create_contact_on(1, &named("Chat"))?.is_empty());
     assert_eq!(seen(&fixture, "issue").len(), 1);
     assert_eq!(seen(&fixture, "make_right").len(), 1);
     assert_eq!(seen(&fixture, "redeem").len(), 2);
@@ -1903,7 +1903,7 @@ fn a_member_with_no_access_asks_and_gets_access() -> Result<()> {
     );
     assert_eq!(seen(&fixture, "make_right").len(), 1);
     // bob can now make logs on the gateway of the group
-    assert!(!bob.create_contact()?.is_empty());
+    assert!(!bob.create_contact(&named("Chat"))?.is_empty());
     // the one-time key of the ask is gone on the asker
     drop(bob);
     let state = fixture.read_state("b")?;
@@ -2400,7 +2400,7 @@ fn a_new_person_starts_from_a_personal_invitation() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let (before, _) = alice.balance(0)?;
-    let code = alice.create_invitation_on(0)?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
     let (mut bob, chat) = from_code(&fixture, "b", &code)?;
     settle(&mut [&mut alice, &mut bob])?;
     let snapshot = bob.snapshot()?;
@@ -2410,7 +2410,7 @@ fn a_new_person_starts_from_a_personal_invitation() -> Result<()> {
     assert_eq!(setup_of(&bob, &chat), Setup::Ready);
     assert_eq!(seen(&fixture, "make_right").len(), 1);
     // the new person makes logs now
-    bob.create_contact()?;
+    bob.create_contact(&named("Chat"))?;
     // the budget of the inviter went down by one
     let (after, _) = alice.balance(0)?;
     assert_eq!(after, before - 1);
@@ -2428,7 +2428,7 @@ fn a_registered_person_joins_and_does_not_redeem() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.voucher_client("b")?;
-    let code = alice.create_invitation_on(0)?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
     let redeems = seen(&fixture, "redeem").len();
     let chat = bob.join(&code)?;
     settle(&mut [&mut alice, &mut bob])?;
@@ -2441,7 +2441,7 @@ fn a_registered_person_joins_and_does_not_redeem() -> Result<()> {
 fn a_used_right_still_gives_the_chat_with_a_text() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
-    let code = alice.create_invitation_on(0)?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
     // another profile uses the right first
     let right =
         im_core::group::contact::ContactCode::read(&code)?.right.unwrap();
@@ -2453,7 +2453,7 @@ fn a_used_right_still_gives_the_chat_with_a_text() -> Result<()> {
     let snapshot = bob.snapshot()?;
     assert!(!snapshot.gateways[0].registered);
     assert!(!snapshot.has_access);
-    assert_no_access(&bob.create_contact().unwrap_err());
+    assert_no_access(&bob.create_contact(&named("Chat")).unwrap_err());
     Ok(())
 }
 
@@ -2467,7 +2467,7 @@ fn a_personal_invitation_with_no_budget_is_refused_before_a_log(
         alice.make_right(0, GRANT_LIFE)?;
     }
     let logs = fixture.shared.count("create_log");
-    let error = alice.create_invitation_on(0).unwrap_err();
+    let error = alice.create_invitation_on(0, &named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::NoBudget));
     assert_eq!(fixture.shared.count("create_log"), logs);
     assert!(alice.snapshot()?.chats.is_empty());
@@ -2501,7 +2501,7 @@ fn a_refused_redeem_stops_the_join_and_a_retry_works() -> Result<()> {
         AccessSettings { daily_registrations: 1, ..Default::default() },
     );
     let mut alice = fixture.voucher_client("a")?;
-    let code = alice.create_invitation_on(0)?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
     // a first start: no profile, no chat, setup resumes
     let error = from_code(&fixture, "b", &code).err().unwrap();
     assert_eq!(redeem_problem(&error), Some(RedeemProblem::Full));
@@ -2534,7 +2534,7 @@ fn a_registered_profile_stays_open_when_the_join_is_refused() -> Result<()>
 {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
-    let code = alice.create_invitation_on(0)?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
     fixture.fault(Fault::PostUnavailable);
     let vault =
         Vault::create(&fixture.root.path().join("b"), common::PASSWORD)?;
@@ -2564,7 +2564,7 @@ fn a_registered_profile_stays_open_when_the_join_gets_no_reply(
 ) -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.voucher_client("a")?;
-    let code = alice.create_invitation_on(0)?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
     fixture.fault(Fault::LosePostReply);
     let vault =
         Vault::create(&fixture.root.path().join("b"), common::PASSWORD)?;
@@ -2578,7 +2578,7 @@ fn a_registered_profile_stays_open_when_the_join_gets_no_reply(
     assert!(snapshot.gateways[0].registered);
     assert!(snapshot.has_self);
     // the profile works: it joins with a new code
-    let next = alice.create_contact()?;
+    let next = alice.create_contact(&named("Chat"))?;
     let chat = bob.join(&next)?;
     settle(&mut [&mut alice, &mut bob])?;
     assert_eq!(setup_of(&bob, &chat), Setup::Ready);
@@ -2607,7 +2607,7 @@ fn an_enrolled_profile_cannot_invite_and_saves_nothing() -> Result<()> {
     assert_eq!(error.to_string(), TEXT);
     // the ask is still open, and nothing went to the server
     assert_eq!(asks(&alice, &group)[0].end, None);
-    let error = alice.create_invitation_on(0).unwrap_err();
+    let error = alice.create_invitation_on(0, &named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::NoRegistration));
     let error = alice.make_right(0, PERSONAL_LIFE).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::NoRegistration));

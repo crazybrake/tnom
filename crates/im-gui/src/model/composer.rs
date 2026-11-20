@@ -170,6 +170,7 @@ mod tests {
             title: None,
             admission: None,
             right: Some(right),
+            note: None,
         }
         .encode()
         .unwrap()

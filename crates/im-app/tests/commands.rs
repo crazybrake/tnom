@@ -123,10 +123,41 @@ fn extra_arguments_are_a_usage_error() {
 
 #[test]
 fn contact_access_makes_a_command() {
-    assert!(matches!(run("/contact"), Action::Contact));
-    assert!(matches!(run("/contact access"), Action::ContactAccess));
-    assert!(usage("/contact more"));
-    assert!(usage("/contact access now"));
+    assert!(matches!(run("/contact Ann"), Action::Contact(_)));
+    assert!(matches!(
+        run("/contact access Ann"),
+        Action::ContactAccess(_)
+    ));
+    // no name is a usage error
+    assert!(usage("/contact"));
+    assert!(usage("/contact access"));
+    assert!(usage("/contact | note only"));
+}
+
+#[test]
+fn contact_takes_a_name_and_a_note() {
+    let Action::Contact(new) = run("/contact Ann Lee | from work") else {
+        panic!("a contact is expected");
+    };
+    assert_eq!(new.name, "Ann Lee");
+    assert_eq!(new.note.as_deref(), Some("from work"));
+    let Action::ContactAccess(new) = run("/contact access Bob |  x  ")
+    else {
+        panic!("an access contact is expected");
+    };
+    assert_eq!(
+        (new.name.as_str(), new.note.as_deref()),
+        ("Bob", Some("x"))
+    );
+    // no note, and a bar with no spaces is part of the name
+    let Action::Contact(new) = run("/contact a|b") else {
+        panic!("a contact is expected");
+    };
+    assert_eq!((new.name.as_str(), new.note), ("a|b", None));
+    let Action::Contact(new) = run("/contact Ann | ") else {
+        panic!("a contact is expected");
+    };
+    assert_eq!(new.note, None);
 }
 
 #[test]
@@ -139,6 +170,7 @@ fn every_registry_entry_parses_to_an_action() {
             "rights" => "+send",
             "device" => "link",
             "access" => "accept",
+            "contact" => "Ann",
             _ if spec.args.starts_with('[') || spec.args.is_empty() => "",
             _ => "x",
         };
@@ -275,7 +307,10 @@ fn a_wrapped_code_is_joined_without_its_frame() {
 
 #[test]
 fn contact_creates_a_code_for_a_direct_chat() {
-    assert!(matches!(parse("/contact"), Parsed::Run(Action::Contact)));
+    assert!(matches!(
+        parse("/contact Ann"),
+        Parsed::Run(Action::Contact(_))
+    ));
     assert!(matches!(parse("/invite"), Parsed::Run(Action::Invite)));
     let lines = help_lines().join("\n");
     assert!(lines.contains("create a code for a new direct chat"));
@@ -605,6 +640,7 @@ fn all_codes() -> Vec<String> {
         title: None,
         admission: None,
         right: None,
+        note: None,
     };
     let group = ContactCode {
         kind: GroupKind::Group,
@@ -657,6 +693,7 @@ fn clone_of(
         title: code.title.clone(),
         admission: code.admission.clone(),
         right: code.right.clone(),
+        note: code.note.clone(),
     }
 }
 

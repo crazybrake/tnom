@@ -166,6 +166,26 @@ change. the state is of 2026-11-09.
   `a_personal_invitation_with_no_budget_is_refused_before_a_log`,
   `a_kept_right_with_little_life_is_not_given_out_again`;
   `im-core/tests/contact.rs` `a_personal_code_round_trips_with_its_right`.
+- the name and the note of a new direct chat: `NewDirect { name, note }`
+  (`im-core/src/client.rs`) goes to `create_contact(_on)` and
+  `create_invitation(_on)`; the name (`valid_title`, not empty) is the
+  `label` of the chat of the creator, checked before anything is made on
+  the server. `ContactCode.note` (`group/contact.rs`) ends the body of
+  `IMINV008` and `IMINV010` (u8 length, UTF-8; `valid_own_name`; an invalid
+  note reads as none). `preview_code` gives it in
+  `CodePreview::Direct.note`; `Client::join` makes the label of the
+  receiver chat from it, else no label. the "new chat" fallback is for old
+  profiles only. terminal: `/contact [access] NAME [| NOTE]`
+  (`im-app/src/commands.rs` `contact_action`); GUI: the "New chat" sheet in
+  `im-gui/src/views/new_chat.rs`. tests: `im-evidence/tests/direct_chat.rs`
+  `a_new_direct_chat_has_the_name_of_its_creator`,
+  `the_receiver_sees_the_note_before_it_joins`,
+  `the_receiver_chat_is_named_by_the_note`,
+  `a_code_with_no_note_gives_a_random_name`; `im-core/tests/contact.rs`
+  `a_note_round_trips_in_a_direct_code`,
+  `a_note_round_trips_in_a_personal_code`; `im-app/tests/commands.rs`
+  `contact_takes_a_name_and_a_note`; `im-gui`
+  `new_chat_asks_for_a_name_first`.
 - screens of a personal invitation: `/contact access`
   (`Action::ContactAccess`, `Command::CreateInvitation`,
   `Client::create_invitation` on the home gateway, `GatewayView.home`) in

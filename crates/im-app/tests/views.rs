@@ -170,7 +170,7 @@ fn a_gone_chat_leaves_each_view() {
 fn an_event_panel_goes_to_the_sender_view() {
     let mut state = open(vec![chat("a", "ann")]);
     let second = state.add_view(false);
-    state.dispatch_in(second, Action::Contact);
+    state.dispatch_in(second, Action::Contact(direct()));
     state.apply(Event::Invitation(
         Zeroizing::new("im:code".to_owned()),
         snapshot(vec![chat("a", "ann")]),
@@ -285,4 +285,8 @@ fn status_shows_the_invitation_balance() {
         lines[1].1
     );
     assert!(lines[2].1.starts_with("invitations:"));
+}
+
+fn direct() -> im_core::client::NewDirect {
+    im_core::client::NewDirect { name: "Ann".into(), note: None }
 }

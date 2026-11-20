@@ -235,8 +235,12 @@ fn real_tls_chat_receipts_and_all_profiles_survive_service_restart(
         RunningService::start(listener.try_clone()?, queue, material)?;
     let mut alice = client(alice_vault, &connection, &enrollment)?;
     let mut bob = client(bob_vault, &connection, &enrollment)?;
-    let invitation =
-        alice.create_contact().context("create TLS contact code")?;
+    let invitation = alice
+        .create_contact(&im_core::client::NewDirect {
+            name: "Chat".into(),
+            note: None,
+        })
+        .context("create TLS contact code")?;
     let bob_chat = bob.join(&invitation).context("join over TLS")?;
     assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
     assert!(bob.send(bob_chat.clone(), "blocked before setup").is_err());

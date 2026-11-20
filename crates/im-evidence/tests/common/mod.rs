@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, Result};
 use im_core::{
-    client::{Client, ConnectionInfo, Connector},
+    client::{Client, ConnectionInfo, Connector, NewDirect},
     mailbox::{Mailbox, ServiceError},
     vault::{random_bytes, Vault},
 };
@@ -19,6 +19,11 @@ use tempfile::{tempdir, TempDir};
 use zeroize::Zeroizing;
 
 pub const PASSWORD: &[u8] = b"synthetic integration password";
+
+/// The input of a new direct chat with a name and no note.
+pub fn named(name: &str) -> NewDirect {
+    NewDirect { name: name.to_owned(), note: None }
+}
 
 // Each test runs in its own thread, so each test has its own clock.
 thread_local! {
@@ -760,7 +765,7 @@ impl Fixture {
     pub fn pair(&self) -> Result<(Client, Client, String, String)> {
         let mut alice = self.client("a")?;
         let mut bob = self.client("b")?;
-        let code = alice.create_contact()?;
+        let code = alice.create_contact(&named("Chat"))?;
         let bob_chat = bob.join(&code)?;
         pump(&mut alice, &mut bob)?;
         let alice_chat = alice.snapshot()?.chats[0].id.clone();

@@ -1,6 +1,6 @@
 //! Helpers of the tests of linked devices.
 
-use super::{Fixture, PASSWORD};
+use super::{named, Fixture, PASSWORD};
 use anyhow::Result;
 use im_core::client::{Client, InviteOptions};
 use im_core::group::InviteKind;
@@ -73,7 +73,7 @@ pub fn contact(
     name: &str,
 ) -> Result<(Client, String)> {
     let mut peer = fixture.client(name)?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let id = peer.join(&code)?;
     for _ in 0..4 {
         alice.sync()?;

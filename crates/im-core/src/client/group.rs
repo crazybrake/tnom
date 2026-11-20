@@ -316,6 +316,7 @@ impl Client {
                 kind: options.kind,
             }),
             right: None,
+            note: None,
         };
         let text = code.encode()?;
         self.vault.transaction(|conn| {

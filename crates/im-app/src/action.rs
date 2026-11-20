@@ -1,5 +1,5 @@
 use crate::worker::Start;
-use im_core::client::ChatId;
+use im_core::client::{ChatId, NewDirect};
 use im_core::group::{MemberId, Role};
 use im_core::server_code::ServerCode;
 use im_wire::Token;
@@ -14,10 +14,11 @@ pub enum Action {
     SelectChat(ChatId),
     /// The view shows no chat, as the GUI chat list does.
     Unselect,
-    Contact,
+    /// A code for a new direct chat, with its name and note.
+    Contact(NewDirect),
     /// A contact code that also holds a right to register on the
     /// home gateway (a personal invitation).
-    ContactAccess,
+    ContactAccess(NewDirect),
     /// A code and the optional note for the approver of a group.
     Join(Zeroizing<String>, Option<String>),
     /// In a group, the value names a member.

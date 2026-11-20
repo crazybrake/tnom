@@ -1,7 +1,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{pump, Fixture};
+use common::{named, pump, Fixture};
 use im_core::client::JoinProblem;
 use im_core::vault::Vault;
 
@@ -90,7 +90,7 @@ fn join_problem(error: anyhow::Error) -> Option<JoinProblem> {
 fn joining_your_own_invitation_names_the_reason() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
-    let invitation = alice.create_contact()?;
+    let invitation = alice.create_contact(&named("Chat"))?;
     let error = alice.join(&invitation).unwrap_err();
     assert_eq!(join_problem(error), Some(JoinProblem::OwnInvitation));
     Ok(())
@@ -101,7 +101,7 @@ fn joining_a_damaged_invitation_names_the_reason() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let invitation = alice.create_contact()?;
+    let invitation = alice.create_contact(&named("Chat"))?;
     for text in
         ["im:abc", "not a code", &invitation[..invitation.len() / 2]]
     {
@@ -127,7 +127,7 @@ fn a_code_with_a_known_pin_uses_that_gateway() -> Result<()> {
         connection,
         fixture.enrollment.clone(),
     )?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     let seen = bob.snapshot()?;
     assert_eq!(seen.gateways.len(), 1);

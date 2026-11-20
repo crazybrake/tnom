@@ -1,7 +1,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{advance_server_clock, Fault, Fixture, Lie};
+use common::{advance_server_clock, named, Fault, Fixture, Lie};
 use im_core::client::{
     ChatView, Client, GroupProblem, InviteOptions, JoinProblem, Setup,
 };
@@ -148,9 +148,10 @@ fn an_old_contact_code_says_older_version() -> Result<()> {
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
     let group = alice.create_group("Team")?;
-    for text in
-        [alice.create_contact()?, alice.create_invite(group, once())?]
-    {
+    for text in [
+        alice.create_contact(&named("Chat"))?,
+        alice.create_invite(group, once())?,
+    ] {
         // The body of today with the magic of the plain form before
         // the envelope (IMINV005 direct, IMINV006 group), and with an
         // older magic in the envelope.

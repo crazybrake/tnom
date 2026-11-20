@@ -22,6 +22,7 @@ fn code() -> ContactCode {
         title: None,
         admission: None,
         right: None,
+        note: None,
     }
 }
 
@@ -407,4 +408,60 @@ fn a_refusal_opens_only_for_its_request() {
     // A join request under the same secret is no refusal.
     let request = seal_request(&[4; 32], &request(3)).unwrap();
     assert!(!open_refusal(&[4; 32], &request, &[0; 3]));
+}
+
+#[test]
+fn a_note_round_trips_in_a_direct_code() {
+    let mut with_note = code();
+    with_note.note = Some("from work".into());
+    let coded = with_note.encode().unwrap();
+    assert_eq!(&raw(&coded)[..8], b"IMINV008");
+    let read = ContactCode::decode(&coded, NOW).unwrap();
+    assert_eq!(read.note.as_deref(), Some("from work"));
+    assert_eq!(
+        im_core::client::preview_code(&coded),
+        Ok(im_core::client::CodePreview::Direct {
+            note: Some("from work".into()),
+            access: false
+        })
+    );
+    // a code with no note ends with a zero length
+    let bytes = raw(&code().encode().unwrap());
+    assert_eq!(*bytes.last().unwrap(), 0);
+    assert_eq!(ContactCode::read(&text(&bytes)).unwrap().note, None);
+}
+
+#[test]
+fn a_note_round_trips_in_a_personal_code() {
+    let mut personal = personal_code();
+    personal.note = Some("Ann".into());
+    let text = personal.encode().unwrap();
+    assert_eq!(&raw(&text)[..8], b"IMINV010");
+    let read = ContactCode::decode(&text, NOW).unwrap();
+    assert_eq!(read.note.as_deref(), Some("Ann"));
+    assert_eq!(read.right, personal.right);
+}
+
+#[test]
+fn a_bad_note_is_refused_on_encode_and_reads_as_none() {
+    for bad in ["", "   ", "a\nb", &"x".repeat(200)] {
+        let mut direct = code();
+        direct.note = Some(bad.to_owned());
+        assert!(direct.encode().is_err(), "{bad:?}");
+    }
+    // a group code holds no note
+    let mut group = group_code();
+    group.note = Some("x".into());
+    assert!(group.encode().is_err());
+    // a code from a peer that sent an invalid note is still usable
+    let mut bytes = raw(&code().encode().unwrap());
+    bytes.pop();
+    let note = b"a\nb";
+    bytes.push(note.len() as u8);
+    bytes.extend_from_slice(note);
+    let read = ContactCode::read(&text(&bytes)).unwrap();
+    assert_eq!(read.note, None);
+    // a note that is cut short fails
+    bytes.pop();
+    assert!(ContactCode::read(&text(&bytes)).is_err());
 }

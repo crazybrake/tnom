@@ -49,7 +49,12 @@ pub fn preview_line(code: &str) -> Option<String> {
         return None;
     }
     Some(match preview_code(code) {
-        Ok(CodePreview::Direct { .. }) => "A direct chat".to_owned(),
+        Ok(CodePreview::Direct { note: Some(note), .. }) => {
+            format!("A direct chat, note: {}", clean_text(&note))
+        }
+        Ok(CodePreview::Direct { note: None, .. }) => {
+            "A direct chat".to_owned()
+        }
         Ok(CodePreview::Group { title }) => {
             format!("Group: {}", clean_text(&title))
         }

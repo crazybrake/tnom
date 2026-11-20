@@ -1175,7 +1175,7 @@ fn a_profile_with_no_self_group_answers_the_no_access_text() {
         false,
     ));
     for action in [
-        Action::Contact,
+        Action::Contact(direct()),
         Action::CreateGroup("Team".into()),
         Action::StartLink,
     ] {
@@ -1286,8 +1286,8 @@ fn an_enrolled_profile_with_no_self_group_can_make_a_contact() {
     shot.has_self = false;
     shot.has_access = true;
     state.apply(Event::Update(shot, true));
-    let commands = state.dispatch(Action::Contact);
-    assert!(matches!(&commands[..], [Command::CreateContact]));
+    let commands = state.dispatch(Action::Contact(direct()));
+    assert!(matches!(&commands[..], [Command::CreateContact(_)]));
 }
 
 #[test]
@@ -1297,7 +1297,7 @@ fn a_code_start_profile_gets_the_no_access_text_for_a_contact() {
     shot.has_self = false;
     shot.has_access = false;
     state.apply(Event::Update(shot, true));
-    assert!(state.dispatch(Action::Contact).is_empty());
+    assert!(state.dispatch(Action::Contact(direct())).is_empty());
     assert_eq!(
         notice(&state),
         "You have no access to this server. Ask a member for access."
@@ -1443,22 +1443,22 @@ fn open_with_gateway(gateway: im_core::client::GatewayView) -> AppState {
 #[test]
 fn contact_access_makes_a_personal_invitation() {
     let mut state = open_with_gateway(home_gateway(true, Some((2, 0))));
-    let commands = state.dispatch(Action::ContactAccess);
-    assert!(matches!(&commands[..], [Command::CreateInvitation]));
+    let commands = state.dispatch(Action::ContactAccess(direct()));
+    assert!(matches!(&commands[..], [Command::CreateInvitation(_)]));
 }
 
 #[test]
 fn contact_access_with_no_balance_known_asks_the_core() {
     let mut state = open_with_gateway(home_gateway(true, None));
-    let commands = state.dispatch(Action::ContactAccess);
-    assert!(matches!(&commands[..], [Command::CreateInvitation]));
+    let commands = state.dispatch(Action::ContactAccess(direct()));
+    assert!(matches!(&commands[..], [Command::CreateInvitation(_)]));
 }
 
 #[test]
 fn contact_access_is_refused_with_no_invitation_left() {
     let mut state =
         open_with_gateway(home_gateway(true, Some((0, 1_700_000_000))));
-    assert!(state.dispatch(Action::ContactAccess).is_empty());
+    assert!(state.dispatch(Action::ContactAccess(direct())).is_empty());
     assert!(errored(&state));
     assert_eq!(
         notice(&state),
@@ -1469,7 +1469,7 @@ fn contact_access_is_refused_with_no_invitation_left() {
 #[test]
 fn contact_access_is_refused_with_no_registration() {
     let mut state = open_with_gateway(home_gateway(false, None));
-    assert!(state.dispatch(Action::ContactAccess).is_empty());
+    assert!(state.dispatch(Action::ContactAccess(direct())).is_empty());
     assert_eq!(
         notice(&state),
         "Invitations need a registration on this server; redeem a voucher"
@@ -1483,7 +1483,7 @@ fn contact_access_with_no_access_gets_the_no_access_text() {
         Snapshot { has_access: false, ..snapshot(vec![chat("a", "ann")]) },
         true,
     ));
-    assert!(state.dispatch(Action::ContactAccess).is_empty());
+    assert!(state.dispatch(Action::ContactAccess(direct())).is_empty());
     assert_eq!(
         notice(&state),
         "You have no access to this server. Ask a member for access."
@@ -1516,8 +1516,8 @@ fn the_answer_of_a_contact_names_the_server() {
     let mut gateway = home_gateway(true, Some((2, 0)));
     gateway.name = "alpha".into();
     let mut state = open_with_gateway(gateway);
-    let commands = state.dispatch(Action::ContactAccess);
-    assert!(matches!(&commands[..], [Command::CreateInvitation]));
+    let commands = state.dispatch(Action::ContactAccess(direct()));
+    assert!(matches!(&commands[..], [Command::CreateInvitation(_)]));
     state.apply(Event::Invitation(
         secret("code"),
         snapshot(vec![chat("a", "ann")]),
@@ -1557,4 +1557,8 @@ fn a_preview_line_names_the_code_or_its_problem() {
         preview_line("im:abc").as_deref(),
         Some(im_core::client::JoinProblem::Invalid.description())
     );
+}
+
+fn direct() -> im_core::client::NewDirect {
+    im_core::client::NewDirect { name: "Ann".into(), note: None }
 }

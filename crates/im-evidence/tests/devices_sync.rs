@@ -5,7 +5,7 @@ use common::devices::{
     contact, events, from_link, group_of, link, once, only_chat, settle,
     stock_of, sync_all, texts,
 };
-use common::{Fixture, PASSWORD};
+use common::{named, Fixture, PASSWORD};
 use im_core::client::{Client, Verification};
 use im_core::group::Role;
 use std::time::Duration;
@@ -560,7 +560,7 @@ fn a_chat_on_the_second_gateway_moves_to_a_new_device() -> Result<()> {
     let mut alice = fixture.reopen("a")?;
     alice.set_link_pause(Duration::ZERO);
     let mut bob = fixture.client_on("b", &b)?;
-    let code = bob.create_contact()?;
+    let code = bob.create_contact(&named("Chat"))?;
     let a_chat = alice.join(&code)?;
     common::pump(&mut alice, &mut bob)?;
     let b_chat = only_chat(&bob)?;

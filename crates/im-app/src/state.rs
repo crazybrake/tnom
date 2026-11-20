@@ -1209,23 +1209,23 @@ impl AppState {
                 }
                 self.cur_mut().panel = Panel::None;
             }
-            Action::Contact => {
+            Action::Contact(new) => {
                 if self.no_access() {
                     return Vec::new();
                 }
                 self.action_pending = true;
                 self.contact_on =
                     crate::text::home_server(&self.snapshot.gateways);
-                return vec![Command::CreateContact];
+                return vec![Command::CreateContact(new)];
             }
-            Action::ContactAccess => {
+            Action::ContactAccess(new) => {
                 if self.no_access() || self.no_invitation() {
                     return Vec::new();
                 }
                 self.action_pending = true;
                 self.contact_on =
                     crate::text::home_server(&self.snapshot.gateways);
-                return vec![Command::CreateInvitation];
+                return vec![Command::CreateInvitation(new)];
             }
             Action::Join(code, note) => {
                 self.action_pending = true;

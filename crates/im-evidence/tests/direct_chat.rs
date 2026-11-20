@@ -1,7 +1,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{advance_server_clock, pump, Fault, Fixture};
+use common::{advance_server_clock, named, pump, Fault, Fixture};
 use im_core::client::{Delivery, JoinProblem, Problem, Setup};
 use im_wire::{Blob, Operation};
 
@@ -14,7 +14,7 @@ fn contact_join_sync_gives_two_ready_chats() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     assert!(code.starts_with("im:"));
     bob.join(&code)?;
     assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
@@ -32,7 +32,7 @@ fn a_joiner_makes_no_log() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     for client in [&alice, &bob] {
@@ -52,7 +52,7 @@ fn the_same_request_twice_adds_the_person_once() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     fixture.fault(Fault::DoubleJoin);
     bob.join(&code)?;
     fixture.fault(Fault::None);
@@ -72,7 +72,7 @@ fn a_used_code_fails_with_a_clear_reason() -> Result<()> {
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
     let mut carol = fixture.client("c")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let error = carol.join(&code).unwrap_err();
@@ -85,7 +85,7 @@ fn a_used_code_fails_with_a_clear_reason() -> Result<()> {
 fn own_code_is_refused() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     let error = alice.join(&code).unwrap_err();
     assert_eq!(join_problem(error), Some(JoinProblem::OwnInvitation));
     Ok(())
@@ -96,8 +96,9 @@ fn each_chat_has_its_own_identity() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    for _ in 0..2 {
-        let code = alice.create_contact()?;
+    for number in 0..2 {
+        let code =
+            alice.create_contact(&named(&format!("Chat {number}")))?;
         bob.join(&code)?;
         pump(&mut alice, &mut bob)?;
     }
@@ -108,6 +109,15 @@ fn each_chat_has_its_own_identity() -> Result<()> {
         assert_ne!(chats[0].verification_code, chats[1].verification_code);
         assert_ne!(chats[0].label, chats[1].label);
     }
+    // the creator has the chosen names, the joiner the random ones
+    let labels: Vec<_> = alice
+        .snapshot()?
+        .chats
+        .iter()
+        .map(|chat| chat.label.clone())
+        .collect();
+    assert!(labels.contains(&"Chat 0".to_owned()));
+    assert!(labels.contains(&"Chat 1".to_owned()));
     Ok(())
 }
 
@@ -252,7 +262,7 @@ fn an_expired_code_adds_nobody() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     drop(alice);
     fixture.edit_state("a", |state| {
@@ -270,7 +280,7 @@ fn a_refused_answer_closes_the_chat_once() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
-    let code = alice.create_contact()?;
+    let code = alice.create_contact(&named("Chat"))?;
     bob.join(&code)?;
     fixture.fault(Fault::RejectAnswers);
     let _ = alice.sync();
@@ -383,5 +393,89 @@ fn events_a_record_of_an_unknown_kind_gives_a_newer_line() -> Result<()> {
     let line = messages[0].event.as_deref().unwrap_or_default();
     assert!(line
         .ends_with("sent a message from a newer version; update the app"));
+    Ok(())
+}
+
+fn noted(name: &str, note: &str) -> im_core::client::NewDirect {
+    im_core::client::NewDirect {
+        name: name.to_owned(),
+        note: Some(note.to_owned()),
+    }
+}
+
+#[test]
+fn a_new_direct_chat_has_the_name_of_its_creator() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact(&named("  Bob from work  "))?;
+    // the creator sees the name at once, also before the join
+    assert_eq!(alice.snapshot()?.chats[0].label, "Bob from work");
+    bob.join(&code)?;
+    pump(&mut alice, &mut bob)?;
+    assert_eq!(alice.snapshot()?.chats[0].label, "Bob from work");
+    // an empty, blank, or bad name fails before anything is made
+    let logs = fixture.shared.count("create_log");
+    for bad in ["", "   ", "a\nb", &"x".repeat(100)] {
+        assert!(alice.create_contact(&named(bad)).is_err(), "{bad:?}");
+        assert!(alice.create_invitation(&named(bad)).is_err());
+    }
+    assert!(alice.create_contact(&noted("Ann", "a\nb")).is_err());
+    assert_eq!(fixture.shared.count("create_log"), logs);
+    assert_eq!(alice.snapshot()?.chats.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_receiver_sees_the_note_before_it_joins() -> Result<()> {
+    use im_core::client::{preview_code, CodePreview};
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let code = alice.create_contact(&noted("Bob", "Ann from the club"))?;
+    assert_eq!(
+        preview_code(&code),
+        Ok(CodePreview::Direct {
+            note: Some("Ann from the club".into()),
+            access: false
+        })
+    );
+    // the note is not the name
+    assert_ne!(alice.snapshot()?.chats[0].label, "Ann from the club");
+    Ok(())
+}
+
+#[test]
+fn the_receiver_chat_is_named_by_the_note() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact(&noted("Bob", "Ann from the club"))?;
+    bob.join(&code)?;
+    // the chat has the note as its name at once, and keeps it
+    assert_eq!(bob.snapshot()?.chats[0].label, "Ann from the club");
+    pump(&mut alice, &mut bob)?;
+    assert_eq!(bob.snapshot()?.chats[0].label, "Ann from the club");
+    assert_eq!(alice.snapshot()?.chats[0].label, "Bob");
+    // the receiver can rename it
+    let id = bob.snapshot()?.chats[0].id.clone();
+    bob.rename(id, "Ann")?;
+    assert_eq!(bob.snapshot()?.chats[0].label, "Ann");
+    Ok(())
+}
+
+#[test]
+fn a_code_with_no_note_gives_a_random_name() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact(&named("Bob"))?;
+    bob.join(&code)?;
+    pump(&mut alice, &mut bob)?;
+    // no label is set; the local name is the one that the client
+    // makes, never the old fallback text of a chat with no name.
+    let label = bob.snapshot()?.chats[0].label.clone();
+    assert!(label.starts_with("peer "), "{label}");
+    assert_ne!(label, "new chat");
+    assert_ne!(alice.snapshot()?.chats[0].label, "new chat");
     Ok(())
 }

@@ -829,6 +829,10 @@ pub(super) fn receive_group(
         return Ok(());
     };
     match chat_crypto::open_group(conn, &gid, payload.data()) {
+        Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
+            chat.add_newer(from, record.seq, record.stored_at);
+            Ok(())
+        }
         Ok(Opened::Text(body, from, leaf)) => match decode(&body) {
             Ok(App::Text {
                 version,

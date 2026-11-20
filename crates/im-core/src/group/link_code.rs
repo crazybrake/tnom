@@ -184,7 +184,6 @@ impl LinkCode {
 /// What D2 posts to the join box: its self group key package and its
 /// name. D1 answers in the answer slot of the post.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LinkRequest {
     /// The self group key package of D2.
     pub key_package: Vec<u8>,
@@ -246,7 +245,6 @@ pub fn open_link_request(
 /// A gateway of the profile, given to a device that links or that is
 /// linked. It holds secrets, so it has no `Debug`.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GatewayGrant {
     pub endpoint: String,
     pub pin: Token,

@@ -19,7 +19,6 @@ const MAX_OWN_NAME: usize = 32;
 
 /// The own name of a member, in its leaf.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct MemberInfo {
     version: u16,
     name: String,
@@ -76,7 +75,6 @@ pub enum InviteKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct InviteRecord {
     pub id: Token,
     pub kind: InviteKind,
@@ -90,7 +88,6 @@ pub struct InviteRecord {
 /// Group data that only members know. MLS commits change it, so each
 /// member has the same value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GroupState {
     pub version: u16,
     pub kind: GroupKind,

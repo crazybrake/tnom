@@ -24,7 +24,6 @@ const LINK_LABEL: &[u8] = b"im-device-link-v1";
 
 /// The proof that a root accepts a leaf in one group.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceLink {
     pub root: MemberId,
     pub signature: Blob,
@@ -32,7 +31,6 @@ pub struct DeviceLink {
 
 /// The wire form of a link, with its version.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireLink {
     version: u16,
     root: MemberId,

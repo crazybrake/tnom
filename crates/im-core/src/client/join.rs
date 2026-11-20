@@ -5,7 +5,9 @@
 use super::state::*;
 use super::{ChatId, Client, GatewayId, JoinProblem};
 use crate::chat_crypto;
-use crate::group::contact::{seal_request, ContactCode, JoinRequest};
+use crate::group::contact::{
+    seal_request, ContactCode, JoinRequest, REQUEST_VERSION,
+};
 use crate::group::{new_identity, AnswerRef, GroupKind};
 use crate::mailbox::ServiceError;
 use anyhow::{anyhow, Result};
@@ -127,7 +129,9 @@ impl Client {
                 let request = seal_request(
                     &pending.secret.0,
                     &JoinRequest {
+                        version: REQUEST_VERSION,
                         key_package: pending.package.data().to_vec(),
+                        note: None,
                     },
                 )?;
                 pending.request = Some(Blob::new(request)?);

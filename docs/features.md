@@ -13,7 +13,17 @@ change. the state is of 2026-11-09.
   `profile.lock` lets one client at a time open a profile.
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
-  read; `deny_unknown_fields` is on most structs.
+  read; `deny_unknown_fields` is on the structs that only the vault stores.
+  a payload that one client writes and another reads (`App`, `SelfApp`,
+  `JoinRequest`, the group and self extensions) skips unknown fields, has a
+  `version`, and refuses another version. a chat record of an unknown kind
+  or a higher version gives the line `GroupEvent::Newer` ("NAME sent a
+  message from a newer version; update the app"); tests:
+  `a_join_request_with_an_unknown_field_opens`,
+  `a_join_request_of_another_version_is_refused`,
+  `an_app_record_with_an_unknown_field_reads`,
+  `events_a_record_of_an_unknown_kind_gives_a_newer_line`,
+  `events_a_text_of_a_higher_version_gives_a_newer_line`.
 - a profile keeps a list of gateways (servers): `Gateway` in
   `im-core/src/client/gateway.rs`; `State::load` reads the old single
   connection as gateway 0. each chat holds its gateway ID. tests:

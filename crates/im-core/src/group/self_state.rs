@@ -15,7 +15,6 @@ const SELF_VERSION: u16 = 1;
 
 /// One device of the person: its leaf in the self group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceEntry {
     pub leaf: MemberId,
     pub name: String,
@@ -24,7 +23,6 @@ pub struct DeviceEntry {
 
 /// The device list of a person and the device that may commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SelfState {
     pub devices: Vec<DeviceEntry>,
     pub primary: MemberId,
@@ -32,7 +30,6 @@ pub struct SelfState {
 
 /// The JSON form of `im.self.v1`.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Wire {
     version: u16,
     devices: Vec<DeviceEntry>,

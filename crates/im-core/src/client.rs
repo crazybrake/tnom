@@ -27,7 +27,7 @@ use crate::{
     group::{
         contact::{
             seal_request, ContactCode, ExpiredCode, JoinRequest,
-            NewerCode, UnsupportedCode, LIFETIME,
+            NewerCode, UnsupportedCode, LIFETIME, REQUEST_VERSION,
         },
         new_identity, AnswerRef, GroupKind, GroupState, InviteKind,
         MemberId, Rights, Role,
@@ -1163,7 +1163,11 @@ impl Client {
     ) -> Result<u64> {
         let request = seal_request(
             &code.secret,
-            &JoinRequest { key_package: package },
+            &JoinRequest {
+                version: REQUEST_VERSION,
+                key_package: package,
+                note: None,
+            },
         )?;
         let posted = self.mailboxes.get(state, gateway)?.request(
             Operation::PostJoin {
@@ -1352,6 +1356,32 @@ impl Client {
         text: &str,
     ) -> Result<MessageId> {
         self.send_text(id, text, false)
+    }
+
+    /// Sends the bytes as a chat record, as a client of another
+    /// version would. They need not be a known `App`.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn send_raw_app(&mut self, id: ChatId, json: &[u8]) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(&id)?;
+            let chat = &state.chats[index];
+            ensure!(chat.ready(), "chat is not ready");
+            let gid = chat.group.as_ref().ok_or_else(invalid)?;
+            let signer = crate::group::load_signer(conn, chat.own_leaf())?;
+            let payload =
+                Blob::new(chat_crypto::seal(conn, gid, &signer, json)?)?;
+            state.outbox.push(Outgoing {
+                chat: id.clone(),
+                payload,
+                purpose: Purpose::Receipt,
+                to: None,
+                record_hash: None,
+                attempted: false,
+            });
+            state.save(conn)
+        })
     }
 
     fn send_text(

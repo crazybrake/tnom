@@ -39,7 +39,7 @@ pub(super) const MAX_PAUSE: Duration = Duration::from_secs(60);
 
 /// An event between the devices of one person in the self group.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum SelfApp {
     /// The primary offers a chat to a new device.
     Offer { version: u16, to: MemberId, chat: Box<ChatOffer> },
@@ -120,7 +120,6 @@ impl<'de> Deserialize<'de> for Secret {
 
 /// The log tokens of the primary when it sends the welcome.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct WelcomeAccess {
     pub write: Token,
     pub manage: Option<Token>,
@@ -128,7 +127,6 @@ pub(super) struct WelcomeAccess {
 
 /// What a new device needs to use a chat.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ChatOffer {
     pub gid: Blob,
     pub kind: GroupKind,

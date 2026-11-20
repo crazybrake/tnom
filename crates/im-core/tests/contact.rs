@@ -1,7 +1,8 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use im_core::group::contact::{
-    open_request, seal_request, ContactCode, GroupAdmission, JoinRequest,
-    UnsupportedCode, LIFETIME,
+    open_request, seal_request, seal_request_bytes, ContactCode,
+    GroupAdmission, JoinRequest, UnsupportedCode, LIFETIME,
+    REQUEST_VERSION,
 };
 use im_core::group::{GroupKind, InviteKind};
 use im_wire::Fixed;
@@ -46,7 +47,11 @@ fn text(bytes: &[u8]) -> String {
 }
 
 fn request(size: usize) -> JoinRequest {
-    JoinRequest { key_package: vec![7; size] }
+    JoinRequest {
+        version: REQUEST_VERSION,
+        key_package: vec![7; size],
+        note: None,
+    }
 }
 
 #[test]
@@ -323,4 +328,29 @@ fn a_group_magic_with_the_direct_kind_fails() {
     let mut bytes = raw(&personal_code().encode().unwrap());
     bytes[..8].copy_from_slice(b"IMINV006");
     assert!(ContactCode::read(&text(&bytes)).is_err());
+}
+
+#[test]
+fn a_join_request_with_an_unknown_field_opens() {
+    let json = br#"{"version":1,"key_package":[1],"later":true}"#;
+    let sealed = seal_request_bytes(&[4; 32], json).unwrap();
+    let opened = open_request(&[4; 32], &sealed).unwrap();
+    assert_eq!(opened.key_package, vec![1]);
+    assert_eq!(opened.note, None);
+}
+
+#[test]
+fn a_join_request_of_another_version_is_refused() {
+    let json = br#"{"version":2,"key_package":[1]}"#;
+    let sealed = seal_request_bytes(&[4; 32], json).unwrap();
+    assert!(open_request(&[4; 32], &sealed).is_err());
+}
+
+#[test]
+fn a_join_request_keeps_its_note() {
+    let mut asked = request(10);
+    asked.note = Some("anna".to_owned());
+    let sealed = seal_request(&[4; 32], &asked).unwrap();
+    let opened = open_request(&[4; 32], &sealed).unwrap();
+    assert_eq!(opened.note.as_deref(), Some("anna"));
 }

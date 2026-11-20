@@ -371,3 +371,17 @@ fn a_peer_cannot_delete_the_other_peers_message() -> Result<()> {
     assert!(!own.deleted);
     Ok(())
 }
+
+#[test]
+fn events_a_record_of_an_unknown_kind_gives_a_newer_line() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, alice_chat, _) = fixture.pair()?;
+    alice.send_raw_app(alice_chat, br#"{"kind":"poll","version":1}"#)?;
+    pump(&mut alice, &mut bob)?;
+    let messages = &bob.snapshot()?.chats[0].messages;
+    assert_eq!(messages.len(), 1);
+    let line = messages[0].event.as_deref().unwrap_or_default();
+    assert!(line
+        .ends_with("sent a message from a newer version; update the app"));
+    Ok(())
+}

@@ -42,7 +42,9 @@ limits are:
 - maximum encoded frame: 262144 bytes.
 - maximum record: 131072 bytes before base64 encoding.
 - maximum message text: 32768 bytes of valid UTF-8.
-- maximum join request: 8192 bytes.
+- maximum join request: 8192 bytes. its JSON holds `version` (now 1),
+  `key_package`, and an optional `note`; a reader skips unknown fields and
+  refuses another version.
 - maximum fetch batch: 32 records or join requests.
 - record retention: 14 days. each log keeps at most 64 MiB of payload, and
   the oldest records go first. all logs together keep at most 8 GiB.

@@ -1889,3 +1889,46 @@ fn an_admin_with_no_access_approves_but_makes_no_link() -> Result<()> {
     assert_eq!(fixture.shared.count("create_join_box"), boxes);
     Ok(())
 }
+
+const NEWER: &str = "sent a message from a newer version; update the app";
+
+#[test]
+fn events_a_record_of_an_unknown_kind_gives_a_newer_line() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice
+        .send_raw_app(ids[0].clone(), br#"{"kind":"poll","version":1}"#)?;
+    // Not valid JSON: dropped with no line.
+    alice.send_raw_app(ids[0].clone(), b"not json")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let seen = events(&bob, &ids[1]);
+    assert_eq!(
+        seen.iter().filter(|line| line.ends_with(NEWER)).count(),
+        1
+    );
+    assert!(incoming(&bob, &ids[1]).is_empty());
+    Ok(())
+}
+
+#[test]
+fn events_a_text_of_a_higher_version_gives_a_newer_line() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let raw = format!(
+        r#"{{"kind":"text","version":2,"message_id":"{}","text":"hi","timestamp":1,"later":1}}"#,
+        "A".repeat(43)
+    );
+    alice.send_raw_app(ids[0].clone(), raw.as_bytes())?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    let seen = events(&bob, &ids[1]);
+    assert_eq!(
+        seen.iter().filter(|line| line.ends_with(NEWER)).count(),
+        1
+    );
+    assert!(incoming(&bob, &ids[1]).is_empty());
+    Ok(())
+}

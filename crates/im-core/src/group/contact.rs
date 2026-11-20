@@ -388,10 +388,18 @@ fn open_group(
     Ok((GroupAdmission { group_id, kind }, title))
 }
 
+/// The version of the join request that this build writes and reads.
+pub const REQUEST_VERSION: u16 = 1;
+
+/// A client payload: another client writes it, so an unknown field is
+/// skipped and a version other than `REQUEST_VERSION` is refused.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JoinRequest {
+    pub version: u16,
     pub key_package: Vec<u8>,
+    /// The name that the joiner gives itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 fn cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
@@ -413,9 +421,18 @@ pub fn seal_request(
     request: &JoinRequest,
 ) -> Result<Vec<u8>> {
     let plaintext = Zeroizing::new(serde_json::to_vec(request)?);
+    seal_request_bytes(secret, &plaintext)
+}
+
+/// Encrypts the bytes of a join request as they are.
+#[doc(hidden)]
+pub fn seal_request_bytes(
+    secret: &[u8; 32],
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
     let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
     let ciphertext = cipher(secret)
-        .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
+        .encrypt(XNonce::from_slice(&nonce), plaintext)
         .map_err(|_| anyhow!("request encryption failed"))?;
     let mut sealed = nonce.to_vec();
     sealed.extend_from_slice(&ciphertext);
@@ -437,8 +454,10 @@ pub fn open_request(
             .decrypt(XNonce::from_slice(nonce), ciphertext)
             .map_err(|_| anyhow!("invalid join request"))?,
     );
-    serde_json::from_slice(&plaintext)
-        .map_err(|_| anyhow!("invalid join request"))
+    let request: JoinRequest = serde_json::from_slice(&plaintext)
+        .map_err(|_| anyhow!("invalid join request"))?;
+    ensure!(request.version == REQUEST_VERSION, "invalid join request");
+    Ok(request)
 }
 
 #[cfg(test)]

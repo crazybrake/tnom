@@ -87,6 +87,10 @@ fn line(
         GroupEvent::PeerLeft => {
             "The other person left the chat".to_owned()
         }
+        GroupEvent::Newer { sender } => format!(
+            "{} sent a message from a newer version; update the app",
+            who(sender).0
+        ),
         GroupEvent::Device { root, added } => {
             let (name, own) = who(root);
             match (own, added) {

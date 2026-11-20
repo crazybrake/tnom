@@ -475,6 +475,11 @@ pub(super) enum GroupEvent {
         root: MemberId,
         added: bool,
     },
+    /// A member sent a record that this version cannot read: a kind
+    /// or a version from a newer client.
+    Newer {
+        sender: MemberId,
+    },
 }
 
 /// The changes from `old` to `new`, in a fixed order. `by_leave` tells
@@ -701,7 +706,7 @@ pub(super) struct Outgoing {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum App {
     Text {
         version: u16,
@@ -1049,6 +1054,11 @@ impl Chat {
         }
     }
 
+    /// Adds the line for a record of a newer version at `seq`.
+    pub fn add_newer(&mut self, sender: MemberId, seq: u64, at: u64) {
+        self.add_events(vec![GroupEvent::Newer { sender }], (seq, at), 0);
+    }
+
     pub fn new(
         own: MemberId,
         stage: Stage,
@@ -1238,12 +1248,58 @@ pub(super) fn decode(bytes: &[u8]) -> Result<App> {
     serde_json::from_slice(bytes).map_err(|_| invalid())
 }
 
+/// The version of each `App` record that this build writes.
+const APP_VERSION: u16 = 1;
+
+impl App {
+    fn version(&self) -> u16 {
+        match self {
+            Self::Text { version, .. }
+            | Self::Receipt { version, .. }
+            | Self::Delete { version, .. }
+            | Self::Access { version, .. }
+            | Self::Left { version }
+            | Self::Caps { version, .. }
+            | Self::Keys { version, .. }
+            | Self::AccessAsk { version, .. }
+            | Self::AccessOffer { version, .. }
+            | Self::AccessGrant { version, .. }
+            | Self::AccessRefuse { version, .. }
+            | Self::AccessCancel { version, .. } => *version,
+        }
+    }
+}
+
+/// Whether a record comes from a newer client: a JSON object with a
+/// string `kind` that is no known kind, or a known kind with a higher
+/// version. Bytes that are no such JSON are no newer record.
+pub(super) fn is_newer(bytes: &[u8]) -> bool {
+    match serde_json::from_slice::<App>(bytes) {
+        Ok(app) => app.version() > APP_VERSION,
+        Err(_) => serde_json::from_slice::<serde_json::Value>(bytes)
+            .is_ok_and(|value| {
+                value.get("kind").is_some_and(|k| k.is_string())
+            }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn bare_chat() -> Chat {
         Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap()
+    }
+
+    #[test]
+    fn an_app_record_with_an_unknown_field_reads() {
+        let json = br#"{"kind":"left","version":1,"later":true}"#;
+        assert!(matches!(decode(json), Ok(App::Left { version: 1 })));
+        assert!(!is_newer(json));
+        assert!(is_newer(br#"{"kind":"left","version":2}"#));
+        assert!(is_newer(br#"{"kind":"poll"}"#));
+        assert!(!is_newer(br#"{"kind":1}"#));
+        assert!(!is_newer(b"[1]"));
     }
 
     #[test]

@@ -1083,6 +1083,10 @@ fn receive(
     };
     // A record of another device of this person.
     let mine = sender == chat.own;
+    if is_newer(&plaintext) {
+        chat.add_newer(sender, record.seq, record.stored_at);
+        return Ok(());
+    }
     match decode(&plaintext) {
         Ok(App::Text { version, message_id, text, timestamp, .. }) => {
             if !valid_text(version, &text) {

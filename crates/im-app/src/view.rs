@@ -30,6 +30,8 @@ pub struct ViewState {
 /// second send of the same text sends it; an edit, Esc, or a chat
 /// change drops it.
 pub struct CodeConfirm {
+    /// The chat of the first send.
+    pub chat: ChatId,
     pub text: Zeroizing<String>,
     pub kind: SecretKind,
     /// The warning for the person, with the clean chat name.

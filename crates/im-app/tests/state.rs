@@ -1731,10 +1731,6 @@ fn a_code_inside_a_sentence_asks_first() {
 
 #[test]
 fn with_the_warning_off_a_code_goes_at_once() {
-    let mut state = open(vec![chat("a", "ann")]);
-    let mut snap = snapshot(vec![chat("a", "ann")]);
-    snap.code_warning = false;
-    state.apply(Event::Update(snap, false));
     for right in [false, true] {
         let mut state = open(vec![chat("a", "ann")]);
         let mut snap = snapshot(vec![chat("a", "ann")]);
@@ -1745,6 +1741,7 @@ fn with_the_warning_off_a_code_goes_at_once() {
         assert!(warning(&state).is_none());
     }
     // `/set code-warning on|off` writes the setting to the profile.
+    let mut state = open(vec![chat("a", "ann")]);
     let im_app::commands::Parsed::Run(action) =
         im_app::commands::parse("/set code-warning on")
     else {

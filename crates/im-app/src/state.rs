@@ -1159,11 +1159,14 @@ impl AppState {
             self.fail(commands::LINK_CODE_REFUSED);
             return true;
         }
-        let confirmed = self
-            .cur_mut()
-            .code_confirm
-            .take()
-            .is_some_and(|c| c.text.as_str() == text.as_str());
+        let Some(chat) = self.active_chat() else {
+            return true;
+        };
+        let id = chat.id.clone();
+        let confirmed =
+            self.cur_mut().code_confirm.take().is_some_and(|c| {
+                c.chat == id && c.text.as_str() == text.as_str()
+            });
         if confirmed || !self.snapshot.code_warning {
             return false;
         }
@@ -1177,8 +1180,12 @@ impl AppState {
         else {
             return true;
         };
-        self.cur_mut().code_confirm =
-            Some(CodeConfirm { text: text.clone(), kind, warning });
+        self.cur_mut().code_confirm = Some(CodeConfirm {
+            chat: id,
+            text: text.clone(),
+            kind,
+            warning,
+        });
         true
     }
 

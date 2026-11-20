@@ -311,11 +311,14 @@ registered people.
 - limit: a leak before the first redeem gives the registration to the wrong
   person. the inviter cannot take it back after the redeem.
 - control: a code in a message asks first. the composer reads each word
-  that starts with `im:`, `imv1:`, or `ims1:`, also inside a sentence, by
-  its magic. a personal invitation, a voucher, or a server code shows "This
-  code gives access to your server. Anyone in CHAT can use it, and it works
-  only once. Send it?" and goes only at a second send of the same text. a
-  device link code never goes into a chat.
+  that starts with `im:`, `imv1:`, or `ims1:`, also inside a sentence or
+  after a quote, a bracket, or a colon, by its magic. a personal
+  invitation, a voucher, or a server code shows "This code gives access to
+  your server. Anyone in CHAT can use it, and it works only once. Send it?"
+  and goes only at a second send of the same text. a device link code never
+  goes into a chat, and a one-line command never carries a code into a
+  chat. in the GUI, only the Send button of the sheet sends; Enter in the
+  field under it does nothing.
 - limit: the warning is a setting of the profile (`/set code-warning off`,
   default on). with it off, and after a confirm, each member of the chat
   can redeem the right first.

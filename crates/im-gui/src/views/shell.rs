@@ -881,6 +881,46 @@ mod tests {
     }
 
     #[gpui::test]
+    fn esc_closes_the_code_sheet_and_enter_under_it_sends_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |bridge, _| {
+            bridge.session.perform(Action::SelectChat("b".into()))
+        });
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        let code = format!("see im:{}", "a".repeat(70));
+        cx.simulate_input(&code);
+        cx.simulate_keystrokes("enter enter enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-confirm-sheet").is_some());
+        let sends = |cx: &mut gpui::VisualTestContext| {
+            performed(&bridge, cx)
+                .iter()
+                .filter(|name| name.starts_with("Send "))
+                .count()
+        };
+        assert_eq!(sends(cx), 1);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-confirm-sheet").is_none());
+        let confirm = bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.view().code_confirm.is_some()
+        });
+        assert!(!confirm);
+        cx.update(|window, cx| {
+            let composer = screen.read(cx).composer.read(cx);
+            assert_eq!(composer.model.text.as_str(), code);
+            let input = composer.input.clone();
+            assert!(gpui::Focusable::focus_handle(&input, cx)
+                .is_focused(window));
+        });
+        assert_eq!(sends(cx), 1);
+    }
+
+    #[gpui::test]
     fn send_in_the_code_sheet_sends_the_code(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = bridge(cx, &dir, false);

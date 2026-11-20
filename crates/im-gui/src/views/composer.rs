@@ -168,11 +168,21 @@ impl ComposerView {
         cx.notify();
     }
 
+    /// Enter in the field. While the sheet of a code is open, Enter does
+    /// nothing: only its "Send" button sends, so that a double Enter or
+    /// a key repeat cannot send before the warning shows.
     pub(crate) fn enter(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.code_warning(cx).is_some() {
+            return;
+        }
+        self.send(window, cx);
+    }
+
+    fn send(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
@@ -293,7 +303,7 @@ impl ComposerView {
                             .label("Send")
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
-                                    this.enter(window, cx)
+                                    this.send(window, cx)
                                 },
                             )),
                     ),

@@ -343,11 +343,16 @@ change. the state is of 2026-11-09.
   `SecretKind::LinkCode` is refused (`LINK_CODE_REFUSED`). the confirm is
   `ViewState.code_confirm` in `state.rs` (`waits_for_confirm`): a second
   send of the same text sends it; an edit, Esc (`ClosePanel`),
-  `CancelCodeSend`, or a chat change drops it. a text with a code is never
-  stored as a draft or kept for Up. terminal: the warning lines above the
-  composer (`view/frame.rs`, `confirm_lines`). GUI: the sheet "Send a
+  `CancelCodeSend`, or a chat change drops it; it holds the chat ID and the
+  exact text. a word starts a code after any character that is not
+  base64url (a quote, a bracket, a backtick, a colon). a one-line command
+  with a code is refused (`COMMAND_CODE_REFUSED`). a text with a code is
+  never stored as a draft or kept for Up. terminal: the warning lines above
+  the composer (`view/frame.rs`, `confirm_lines`). GUI: the sheet "Send a
   code?" with Send, "Join this code" (opens "Enter a code" with the code),
-  and Cancel (`views/composer.rs`).
+  and Cancel (`views/composer.rs`); the sheet is a `Layer::Dialog`
+  (`views/shell_keys.rs`), so Esc closes it, and Enter in the field under
+  it does nothing.
 - setting `code-warning` (default on): `State.code_warning` in the vault
   (serde default true), `Client::set_code_warning`,
   `Snapshot.code_warning`. terminal: `/set` lists the settings,
@@ -358,11 +363,15 @@ change. the state is of 2026-11-09.
   `im-app/tests/commands.rs` (`a_bare_code_of_any_*`,
   `a_group_code_is_a_chat_code`, `a_personal_code_is_a_right_code`,
   `a_voucher_is_a_right_code`, `a_real_code_inside_a_sentence_is_a_secret`,
-  `set_shows_or_changes_the_code_warning`), `im-app/tests/state.rs`
-  (`a_code_in_a_chat_waits_for_a_confirm`, `an_edit_clears_the_confirm`,
-  `with_the_warning_off_a_code_goes_at_once`, and the others of task 10),
-  `im-gui/src/model/composer.rs`, `im-gui/src/views/shell.rs`
-  (`a_pasted_code_stays_*`, `send_in_the_code_sheet_sends_the_code`),
+  `set_shows_or_changes_the_code_warning`,
+  `a_command_line_with_a_code_is_refused`,
+  `a_code_after_a_quote_a_bracket_or_a_colon_is_seen`),
+  `im-app/tests/state.rs` (`a_code_in_a_chat_waits_for_a_confirm`,
+  `an_edit_clears_the_confirm`, `with_the_warning_off_a_code_goes_at_once`,
+  and the others of task 10), `im-gui/src/model/composer.rs`,
+  `im-gui/src/views/shell.rs` (`a_pasted_code_stays_*`,
+  `send_in_the_code_sheet_sends_the_code`,
+  `esc_closes_the_code_sheet_and_enter_under_it_sends_nothing`),
   `im-gui/src/views/devices.rs`
   (`the_code_warning_switch_turns_the_warning_off`),
   `im-tui/tests/screen.rs` (`a_code_line_shows_the_warning`),

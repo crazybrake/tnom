@@ -183,7 +183,9 @@ fn find_code(input: &str) -> Option<(usize, SecretKind)> {
     let mut found: Option<(usize, SecretKind)> = None;
     let mut before = None;
     for (start, c) in input.char_indices() {
-        let at_word = before.is_none_or(is_frame);
+        // A code can follow a quote, a bracket, a backtick, or a word
+        // and a colon (`code:im:`), not a base64url character.
+        let at_word = before.is_none_or(|b: char| !is_code_char(b));
         before = Some(c);
         if !at_word || c != 'i' {
             continue;
@@ -384,6 +386,10 @@ pub enum SecretKind {
     /// A device link code: it never goes into a chat.
     LinkCode,
 }
+
+/// The reason to refuse a command line that holds a code.
+pub const COMMAND_CODE_REFUSED: &str =
+    "A command cannot carry a code; use /join CODE";
 
 /// The reason to refuse a bare device link code.
 pub const LINK_CODE_REFUSED: &str =
@@ -735,6 +741,14 @@ pub fn parse(input: &str) -> Parsed {
         }
         // A text with a code is a message, never a command: the state
         // warns before it goes.
+        // A command line never carries a code: it is never a message.
+        Some(_)
+            if input.starts_with('/')
+                && !input.starts_with("//")
+                && !input.contains('\n') =>
+        {
+            return Parsed::Refused(COMMAND_CODE_REFUSED);
+        }
         Some(_) => {
             let text = input.strip_prefix("//").map(|t| format!("/{t}"));
             return Parsed::Text(Zeroizing::new(

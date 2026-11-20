@@ -114,7 +114,9 @@ impl Shell {
         let panel = !matches!(state.view_in(self.view).panel, Panel::None);
         let feed = self.feed.read(cx);
         let info = self.info.read(cx).has_dialog();
+        let code = state.view_in(self.view).code_confirm.is_some();
         if feed.has_dialog()
+            || code
             || self.new_chat.read(cx).is_open()
             || self.devices.read(cx).is_open()
             || self.about.read(cx).is_open()
@@ -344,7 +346,13 @@ impl Shell {
                 }
             }
             Layer::Dialog => {
-                if self.info.read(cx).has_dialog() {
+                let state = &self.bridge().read(cx).session.state;
+                if state.view_in(self.view).code_confirm.is_some() {
+                    // the text stays in the field, and the field takes
+                    // the focus again.
+                    self.composer.update(cx, |c, cx| c.cancel_code(cx));
+                    self.focus_composer(window, cx);
+                } else if self.info.read(cx).has_dialog() {
                     self.info.update(cx, |info, cx| info.close_dialog(cx));
                 } else if self.feed.read(cx).has_dialog() {
                     self.feed.update(cx, |feed, cx| {

@@ -551,16 +551,21 @@ message.
 
 a code in a message asks first. each word that starts with `im:` (read by
 its magic, or a damaged code of 64 or more base64url characters), `imv1:`,
-or `ims1:` is a code, at the start of a line or inside a sentence. Enter on
-such a text shows a warning above the composer and keeps the text; a second
-Enter on the same text sends it, and an edit, Esc, or a chat change cancels
-it. a contact code or a group code gives "This is an invitation code. Send
-it to CHAT?". a personal invitation, a voucher, or a server code gives
-"This code gives access to your server. Anyone in CHAT can use it, and it
-works only once. Send it?" (in a group, CHAT is "the N members of CHAT"). a
-device link code is refused: use it on the new device. a text with a code
-is never stored as a draft or kept for Up. `/enroll` accepts a server code
-only for the server of the profile.
+or `ims1:` is a code, at the start of a line, inside a sentence, or after a
+quote, a bracket, a backtick, or a colon (`code:im:...`). Enter on such a
+text shows a warning above the composer and keeps the text; a second Enter
+on the same text sends it, and an edit, Esc, or a chat change cancels it. a
+contact code or a group code gives "This is an invitation code. Send it to
+CHAT?". a personal invitation, a voucher, or a server code gives "This code
+gives access to your server. Anyone in CHAT can use it, and it works only
+once. Send it?" (in a group, CHAT is "the N members of CHAT"). a device
+link code is refused: use it on the new device. a one-line command that
+holds a code is refused too ("A command cannot carry a code; use /join
+CODE"); `/join` and `/device join` take their code as before. in the GUI,
+Enter shows the sheet "Send a code?"; while the sheet is open, Enter in the
+field does nothing, only its Send button sends, and Esc or Cancel closes it
+and keeps the text. a text with a code is never stored as a draft or kept
+for Up. `/enroll` accepts a server code only for the server of the profile.
 
 `/set` lists the settings of the profile, one on each line
 (`code-warning: on`). `/set code-warning on|off` turns the warning on or

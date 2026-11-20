@@ -312,6 +312,58 @@ fn a_bare_code_of_any_form_is_a_secret_text() {
 }
 
 #[test]
+fn a_command_line_with_a_code_is_refused() {
+    let codes = all_codes();
+    for code in [&codes[1], &codes[2]] {
+        for input in [format!("/rename {code}"), format!("/help x {code}")]
+        {
+            let Parsed::Refused(reason) = parse(&input) else {
+                panic!("{input} was not refused");
+            };
+            assert_eq!(reason, im_app::commands::COMMAND_CODE_REFUSED);
+        }
+        // `//` sends a text that starts with `/`, after the warning.
+        let Parsed::Text(text) = parse(&format!("//x {code}")) else {
+            panic!("expected text");
+        };
+        assert_eq!(text.as_str(), format!("/x {code}"));
+        // A text with line breaks is a message, never a command.
+        assert!(is_text(&format!("/x\n{code}")));
+        // `/join` stays a join.
+        assert!(matches!(
+            parse(&format!("/join {code}")),
+            Parsed::Run(Action::Join(..))
+        ));
+    }
+}
+
+#[test]
+fn a_code_after_a_quote_a_bracket_or_a_colon_is_seen() {
+    let codes = all_codes();
+    let link = link_code();
+    for (code, kind) in [
+        (&codes[1], SecretKind::ChatCode),
+        (&codes[2], SecretKind::RightCode),
+        (&link, SecretKind::LinkCode),
+    ] {
+        for input in [
+            format!("see \"{code}\""),
+            format!("see ({code})"),
+            format!("see `{code}`"),
+            format!("code:{code}"),
+            format!("«{code}»"),
+        ] {
+            assert_eq!(secret_kind(&input), Some(kind), "{input}");
+            let refused = matches!(parse(&input), Parsed::Refused(_));
+            assert_eq!(refused, kind == SecretKind::LinkCode, "{input}");
+        }
+    }
+    // A code inside a base64url word is no code start.
+    let inner = format!("x{}", codes[1]);
+    assert_eq!(secret_kind(&inner), None);
+}
+
+#[test]
 fn a_group_code_is_a_chat_code() {
     let codes = all_codes();
     assert_eq!(secret_kind(&codes[1]), Some(SecretKind::ChatCode));

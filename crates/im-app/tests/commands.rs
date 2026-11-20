@@ -508,7 +508,8 @@ fn device_join_line_is_secret() {
     assert!(!is_secret_text("/devices"));
 }
 
-const LINK: &str = "im:SU1MTkswMDQAAAAA";
+// An old plain link code (IMLNK004, the form before the envelope).
+const OLD_LINK: &str = "im:SU1MTkswMDQAAAAA";
 
 #[test]
 fn multi_line_device_join_is_never_text() {
@@ -525,15 +526,23 @@ fn multi_line_device_join_is_never_text() {
 
 #[test]
 fn a_bare_link_code_is_a_secret_and_never_text() {
-    for input in [LINK, "│ im:SU1MTkswMDQAAA │"] {
-        assert!(is_secret_text(input), "{input}");
-        assert_eq!(secret_kind(input), Some(SecretKind::LinkCode));
-        assert!(matches!(parse(input), Parsed::Refused(_)));
+    let link = link_code();
+    for input in [
+        link.clone(),
+        format!("│ {link} │"),
+        OLD_LINK.to_owned(),
+        "│ im:SU1MTkswMDQAAA │".to_owned(),
+    ] {
+        assert!(is_secret_text(&input), "{input}");
+        assert_eq!(secret_kind(&input), Some(SecretKind::LinkCode));
+        assert!(matches!(parse(&input), Parsed::Refused(_)));
     }
-    assert!(matches!(
-        parse(&format!("title\n{LINK}\n")),
-        Parsed::Refused(_)
-    ));
+    for code in [link.as_str(), OLD_LINK] {
+        assert!(matches!(
+            parse(&format!("title\n{code}\n")),
+            Parsed::Refused(_)
+        ));
+    }
     assert_eq!(secret_kind("im:abc"), None);
     assert!(matches!(parse("im:abc"), Parsed::Text(_)));
 }

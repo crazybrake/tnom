@@ -161,11 +161,12 @@ pub(super) struct LinkOffer {
     pub expires_at: u64,
     pub after: u64,
     pub request: Option<LinkWaiting>,
-    /// The code text, made once: the envelope takes a fresh salt for
-    /// each seal, and the code must stay one text while it is open. An
-    /// offer of an older build has none; its text is made again.
+    /// The envelope salt of the code: the code must stay one text while
+    /// it is open, and the text is made again from the offer and this
+    /// salt (the text itself is not kept). Cleared when a request comes.
+    /// An offer of an older build has none; each view seals it again.
     #[serde(default)]
-    pub code: Option<String>,
+    pub salt: Option<Fixed<16>>,
 }
 
 /// An offer or a join of an older build has other fields. It is
@@ -1565,7 +1566,7 @@ mod tests {
             expires_at: 99,
             after: 0,
             request: None,
-            code: None,
+            salt: None,
         };
         value["offer"] = serde_json::to_value(offer).unwrap();
         let own: OwnDevices = serde_json::from_value(value).unwrap();

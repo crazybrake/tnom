@@ -978,8 +978,8 @@ the person sees both. see also "chats with the same name".
 
 found in stage D, task 7 (2026-11-20).
 
-- a link offer of a build before the envelope has no stored code text
-  (`LinkOffer.code`); each view seals its code again with a new salt, so
+- a link offer of a build before the envelope has no stored envelope salt
+  (`LinkOffer.salt`); each view seals its code again with a new salt, so
   the shown text changes until the offer ends (at most 10 minutes).
 
 ## links and references

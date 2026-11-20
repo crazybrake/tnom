@@ -103,7 +103,22 @@ pub fn is_link_code(text: &str) -> bool {
 }
 
 impl LinkCode {
+    /// Seals the code with a fresh salt.
     pub fn encode(&self) -> Result<Zeroizing<String>> {
+        im_wire::envelope::seal(&self.body()?)
+    }
+
+    /// Seals the code with a given salt: the same code and salt give
+    /// the same text, so that an open code shows as one text.
+    pub fn encode_with_salt(
+        &self,
+        salt: &[u8; im_wire::envelope::SALT],
+    ) -> Result<Zeroizing<String>> {
+        im_wire::envelope::seal_with_salt(&self.body()?, salt)
+    }
+
+    /// The body in the envelope: the magic first.
+    fn body(&self) -> Result<Zeroizing<Vec<u8>>> {
         ensure!(
             !self.endpoint.is_empty()
                 && self.endpoint.len() <= MAX_ENDPOINT,
@@ -121,7 +136,7 @@ impl LinkCode {
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
         bytes.extend_from_slice(self.endpoint.as_bytes());
-        im_wire::envelope::seal(&bytes)
+        Ok(bytes)
     }
 
     /// Accepts only the canonical form, so that one code has one text,

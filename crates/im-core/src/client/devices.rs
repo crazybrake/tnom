@@ -151,16 +151,17 @@ fn link_code(
     })
 }
 
-/// The text of an open link code: the one made with the offer, so that
-/// each view shows the same text.
+/// The text of an open link code: sealed with the salt of the offer, so
+/// that each view shows the same text.
 fn offer_text(
     state: &State,
     own: &OwnDevices,
     offer: &LinkOffer,
 ) -> Result<Zeroizing<String>> {
-    match &offer.code {
-        Some(code) => Ok(Zeroizing::new(code.clone())),
-        None => link_code(state, own, offer)?.encode(),
+    let code = link_code(state, own, offer)?;
+    match &offer.salt {
+        Some(salt) => code.encode_with_salt(&salt.0),
+        None => code.encode(),
     }
 }
 
@@ -286,17 +287,16 @@ impl Client {
         else {
             return Err(anyhow!("unexpected service response"));
         };
-        let mut offer = LinkOffer {
+        let offer = LinkOffer {
             join_box,
             write,
             secret: token()?,
             expires_at: now()? + LINK_LIFETIME,
             after: 0,
             request: None,
-            code: None,
+            salt: Some(Fixed(crate::vault::random_bytes::<16>()?)),
         };
-        let text = link_code(&state, &own, &offer)?.encode()?;
-        offer.code = Some(text.to_string());
+        let text = offer_text(&state, &own, &offer)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let own = state.own.as_mut().ok_or_else(invalid)?;
@@ -869,6 +869,8 @@ impl Client {
                         reply_key: request.reply_key.clone(),
                         leaf,
                     });
+                    // The code is not shown again: drop its salt.
+                    offer.salt = None;
                     found = true;
                     break;
                 }

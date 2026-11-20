@@ -232,22 +232,43 @@ mod tests {
         assert_eq!(composer.refused, Some(SERVER_CODE_REFUSED));
     }
 
+    /// A real link code, and an old plain one (IMLNK004, the form
+    /// before the envelope).
+    fn link_codes() -> [String; 2] {
+        let current = im_core::group::link_code::LinkCode {
+            endpoint: "gw.test:7443".into(),
+            pin: im_wire::Fixed([1; 32]),
+            join_box: im_wire::Fixed([2; 32]),
+            write: im_wire::Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: 99,
+            primary: im_core::group::MemberId(im_wire::Fixed([5; 32])),
+        }
+        .encode()
+        .unwrap()
+        .to_string();
+        [current, "im:SU1MTkswMDQAAAAA".to_owned()]
+    }
+
     #[test]
     fn a_pasted_link_code_is_refused() {
-        let mut composer = with("note ");
-        let code = "im:SU1MTkswMDQAAAAA";
-        assert_eq!(composer.paste(code), PasteResult::LinkCode);
-        assert_eq!(composer.text.as_str(), "note ");
-        assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
+        for code in link_codes() {
+            let mut composer = with("note ");
+            assert_eq!(composer.paste(&code), PasteResult::LinkCode);
+            assert_eq!(composer.text.as_str(), "note ");
+            assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
+        }
     }
 
     #[test]
     fn a_typed_link_code_is_not_sent_or_kept() {
-        let mut composer = with("im:SU1MTkswMDQAAAAA");
-        assert!(composer.enter().is_none());
-        assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
-        composer.text = Zeroizing::new(String::new());
-        assert!(!composer.up());
+        for code in link_codes() {
+            let mut composer = with(&code);
+            assert!(composer.enter().is_none());
+            assert_eq!(composer.refused, Some(LINK_CODE_REFUSED));
+            composer.text = Zeroizing::new(String::new());
+            assert!(!composer.up());
+        }
     }
 
     #[test]

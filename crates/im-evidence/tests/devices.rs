@@ -795,14 +795,24 @@ fn a_device_with_no_reply_stays_unlinked_and_can_retry() -> Result<()> {
 #[test]
 fn a_damaged_link_code_is_refused() -> Result<()> {
     let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let code = first.link_device(PASSWORD)?;
+    // One changed character in the envelope: the tag fails.
+    let mut chars: Vec<char> = code.chars().collect();
+    let at = chars.len() / 2;
+    chars[at] = if chars[at] == 'A' { 'B' } else { 'A' };
+    let damaged: String = chars.into_iter().collect();
     let vault = Vault::create(&fixture.root.path().join("x"), PASSWORD)?;
-    let result = Client::initialize_from_link(
+    let Err(error) = Client::initialize_from_link(
         vault,
         im_core::client::single(fixture.mailbox()),
-        "im:SU1MTkswMDQA",
+        &damaged,
         "Phone",
-    );
-    assert!(result.is_err());
+    ) else {
+        panic!("a damaged link code must fail");
+    };
+    assert_eq!(problem(&error), None);
+    assert_eq!(error.to_string(), "invalid link code");
     Ok(())
 }
 

@@ -20,7 +20,8 @@ pub const PREFIX: &str = "im:";
 /// characters.
 pub const SIZES: [usize; 4] = [384, 768, 1536, 2944];
 
-const SALT: usize = 16;
+/// The bytes of the salt at the start of the sealed text.
+pub const SALT: usize = 16;
 const TAG: usize = 16;
 const LABEL: &[u8] = b"im-code-envelope-v1\0";
 const MAX_TEXT: usize = 4096;
@@ -32,23 +33,33 @@ fn cipher(salt: &[u8]) -> XChaCha20Poly1305 {
     XChaCha20Poly1305::new(&key)
 }
 
-/// Seals a body that starts with an 8-byte magic.
+/// Seals a body that starts with an 8-byte magic, with a fresh salt.
 pub fn seal(body: &[u8]) -> Result<Zeroizing<String>> {
+    let mut salt = [0u8; SALT];
+    rand::rngs::OsRng.fill_bytes(&mut salt);
+    seal_with_salt(body, &salt)
+}
+
+/// Seals a body with a given salt: one body and one salt give one text.
+/// For a code that a view shows again while it is open; the salt is
+/// kept, not the text.
+pub fn seal_with_salt(
+    body: &[u8],
+    salt: &[u8; SALT],
+) -> Result<Zeroizing<String>> {
     ensure!(body.len() >= 8, "a body starts with an 8-byte magic");
     ensure!(body.len() <= SIZES[3] - 2, "the body is too long");
     let size = *SIZES.iter().find(|s| **s >= body.len() + 2).unwrap();
     let mut plain = Zeroizing::new(vec![0u8; size]);
     plain[..2].copy_from_slice(&(body.len() as u16).to_be_bytes());
     plain[2..2 + body.len()].copy_from_slice(body);
-    let mut salt = [0u8; SALT];
-    rand::rngs::OsRng.fill_bytes(&mut salt);
     let sealed = Zeroizing::new(
-        cipher(&salt)
+        cipher(salt)
             .encrypt(&XNonce::default(), plain.as_slice())
             .map_err(|_| anyhow::anyhow!("sealing failed"))?,
     );
     let mut raw = Zeroizing::new(Vec::with_capacity(SALT + sealed.len()));
-    raw.extend_from_slice(&salt);
+    raw.extend_from_slice(salt);
     raw.extend_from_slice(&sealed);
     let mut text = Zeroizing::new(String::with_capacity(
         PREFIX.len() + raw.len().div_ceil(3) * 4,
@@ -140,6 +151,15 @@ mod tests {
     fn two_seals_of_one_body_differ() {
         let b = body(100);
         assert_ne!(*seal(&b).unwrap(), *seal(&b).unwrap());
+    }
+
+    #[test]
+    fn one_salt_gives_one_text() {
+        let b = body(100);
+        let one = seal_with_salt(&b, &[7; SALT]).unwrap();
+        assert_eq!(*one, *seal_with_salt(&b, &[7; SALT]).unwrap());
+        assert_ne!(*one, *seal_with_salt(&b, &[8; SALT]).unwrap());
+        assert_eq!(open(&one).unwrap().as_slice(), b.as_slice());
     }
 
     #[test]

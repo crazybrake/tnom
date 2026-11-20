@@ -105,15 +105,17 @@ box IDs and all tokens are random 32-byte values.
   joiner keeps. the same bytes with the same hash get the first number; the
   same bytes with another hash get `conflict`.
 - `answer` takes `log`, `manage`, `join_box`, `number`, and `answer` (at
-  most 92160 bytes, `invalid` over it). it stores one answer for a request.
-  a second answer gets `conflict`, an unknown number gets `invalid`, and an
-  answer that takes the payload of the log over 64 MiB gets `quota`. the
-  payload of a log counts its records, the requests of its join boxes, and
-  their answers. `post_join` and `append` get `quota` by the same sum, and
-  the total limit of the server counts the same bytes. a trim of a full log
-  removes records only. a request or an answer first removes the oldest
-  records of its log to make room, as an append does; it gets `quota` only
-  when requests and answers alone would pass the limit.
+  most 92160 bytes, `invalid` over it; the answer of a group join is a
+  welcome, and a welcome carries the ratchet tree, so it grows with the
+  group). it stores one answer for a request. a second answer gets
+  `conflict`, an unknown number gets `invalid`, and an answer that takes
+  the payload of the log over 64 MiB gets `quota`. the payload of a log
+  counts its records, the requests of its join boxes, and their answers.
+  `post_join` and `append` get `quota` by the same sum, and the total limit
+  of the server counts the same bytes. a trim of a full log removes records
+  only. a request or an answer first removes the oldest records of its log
+  to make room, as an append does; it gets `quota` only when requests and
+  answers alone would pass the limit.
 - `fetch_answer` takes `join_box`, `number`, and `read`. it gives
   `answer {answer}`, with `answer: null` before the manager answers. a
   token that does not match the hash, an unknown number, and an expired
@@ -353,15 +355,20 @@ after the gateway deleted it), and the client says that the code has ended.
 
 voucher code: `imd --voucher N` (for example `imd --voucher 5`) prints N
 codes, one on each line. a code is `im:` and the base64url form, with no
-padding, of: the magic `IMVCH001` (8 bytes), the endpoint length (2 bytes,
+padding, of: the magic `IMVCH002` (8 bytes), the endpoint length (2 bytes,
 big endian) and the UTF-8 endpoint (1 to 1024 bytes), the server pin (32
 bytes), the right (32 bytes), and the first 4 bytes of the SHA-256 of all
-before. the client sends the right in `redeem`. an `im:` code with the stem
-`IMVCH` and a number above 1 gives "This code is from a newer version;
-update the app". the old form `imv1:` (the version byte 1 in place of the
-magic, then the same fields) is still read until stage E; it is not
-written. a voucher is no chat code and no link code: the readers of those
-codes check their own magics.
+before. these bytes go into the [code envelope](#code-envelope): the text
+is `im:` and the envelope, not the plain base64url form. the client sends
+the right in `redeem`. a plain code with the magic `IMVCH001` (the form
+before stage D) is read as "This code is from an older version; ask for a
+new code" and is never decoded: print new vouchers with
+`imd --voucher N --qr`. an `im:` code with the stem `IMVCH` and a number
+above 2 gives "This code is from a newer version; update the app". the old
+form `imv1:` (the version byte 1 in place of the magic, then the same
+fields) keeps its form: it is still read until stage E and is not written.
+a voucher is no chat code and no link code: the readers of those codes
+check their own magics.
 
 `imd --voucher N --qr` (default off; an error without `--voucher`) prints
 each code with a QR code below it, drawn as the QR code of the server code.
@@ -437,27 +444,55 @@ code gets a row in the same change.
 | text | magic | made by | holds | life | used in |
 | --- | --- | --- | --- | --- | --- |
 | `ims1:` server code | version byte 1 | `imd --setup` | endpoint, pin, enrollment secret, 4-byte check | no end; the secret serves many people; goes away in stage E | first start of `im` and `im-gui`, `/enroll` |
-| `im:` voucher | `IMVCH001` (`imv1:` is read until stage E) | `imd --voucher N`, with `--qr` also a QR code | endpoint, pin, right, 4-byte check | no end; one use, one person | first start, `redeem` ([access tokens](#access-tokens)) |
-| `im:` direct contact code | `IMINV005` | a client | endpoint, pin, join box, join secret, expiry | 24 hours | `/join`, the code sheet of the GUI, first start ([contact code](#contact-code)) |
-| `im:` group code | `IMINV006` | a member with the right to invite | the same, and the sealed group ID and the invitation kind | one-time code: 24 hours, one use; link: 1 to 30 days, many uses, each with approval | join of a group ([invitations and joining](#invitations-and-joining)) |
-| `im:` personal invitation | `IMINV007` | a client with an invitation left; costs 1 invitation | a direct code and a right to register | 24 hours (the life of the right) | first start of a clean profile ([contact code](#contact-code)) |
-| `im:` device link code | `IMLNK004` | a device that the account has (D1) | endpoint, pin, join box, write token, link secret, first leaf, expiry | 10 minutes | link of a device ([link code](#link-code)) |
+| `im:` voucher | `IMVCH002` (`imv1:` is read until stage E) | `imd --voucher N`, with `--qr` also a QR code | endpoint, pin, right, 4-byte check | no end; one use, one person | first start, `redeem` ([access tokens](#access-tokens)) |
+| `im:` direct contact code | `IMINV008` | a client | endpoint, pin, join box, join secret, expiry | 24 hours | `/join`, the code sheet of the GUI, first start ([contact code](#contact-code)) |
+| `im:` group code | `IMINV009` | a member with the right to invite | the same, and the sealed group ID and the invitation kind | one-time code: 24 hours, one use; link: 1 to 30 days, many uses, each with approval | join of a group ([invitations and joining](#invitations-and-joining)) |
+| `im:` personal invitation | `IMINV010` | a client with an invitation left; costs 1 invitation | a direct code and a right to register | 24 hours (the life of the right) | first start of a clean profile ([contact code](#contact-code)) |
+| `im:` device link code | `IMLNK005` | a device that the account has (D1) | endpoint, pin, join box, write token, link secret, first leaf, expiry | 10 minutes | link of a device ([link code](#link-code)) |
 
-the five `im:` codes share the prefix and differ by the magic. a reader
-takes only its own magics: a voucher is no chat code and no link code. a
-magic has a stem of five letters (`IMINV`, `IMLNK`, `IMVCH`) and a number
-of three digits. a known stem with a lower number than the reader takes
-(for example `IMINV003`, `IMINV004`, `IMLNK003`) gives "This code is from
-an older version; ask for a new code". a higher number gives "This code is
-from a newer version; update the app". the check is the same in all readers
-(`check_magic` in `crates/im-core/src/codes.rs`).
+the five `im:` codes share the prefix and differ by the magic, which sits
+inside the [code envelope](#code-envelope). a reader takes only its own
+magics: a voucher is no chat code and no link code. a magic has a stem of
+five letters (`IMINV`, `IMLNK`, `IMVCH`) and a number of three digits. a
+known stem with a lower number than the reader takes (for example
+`IMINV003`, `IMINV007`, `IMLNK004`, `IMVCH001`) gives "This code is from an
+older version; ask for a new code". the stage D forms are `IMINV008`,
+`IMINV009`, `IMINV010`, `IMLNK005`, and `IMVCH002`. a plain code of the
+older forms (the magic in plain base64url, with no envelope) is only
+recognized by its first 8 bytes and never decoded. a higher number gives
+"This code is from a newer version; update the app". the check is the same
+in all readers (`check_magic` in `crates/im-core/src/codes.rs`).
+
+## code envelope
+
+since stage D each `im:` code (direct, group, personal, device link,
+voucher) is a text of this form: `im:` and the base64url form (no padding,
+canonical) of a 16-byte random salt and the XChaCha20-Poly1305 ciphertext
+of the inner bytes. the inner bytes are: the length of the body (2 bytes,
+big endian), the body (the bytes of the code with its magic, as in the
+sections below), and zero bytes up to a fixed size. the size of the inner
+bytes is 384, 768, 1536, or 2944 (`im_wire::envelope`; the cipher adds a
+16-byte tag); the writer takes the smallest that fits. the key is SHA-256
+over `im-code-envelope-v1`, one zero byte, and the salt. the nonce is 24
+zero bytes: the salt is random for each code, so a key is never used twice.
+
+the envelope gives no secrecy: anybody who has the text can compute the
+key. its aim is that the text shows no kind (no readable `IMINV` prefix in
+the base64url) and that the size shows no kind (the padding puts a direct
+code, a group code, and a link code into the same few sizes). a reader
+trims the text, removes spaces and line breaks inside it (a code that a
+mail or a chat wrapped), refuses a text over 4096 characters, and accepts
+only the canonical form. a text that does not open is no code. the open
+offer of a device link keeps its salt (`LinkOffer.salt`, see
+[storage](storage.md)), so that the text of the offer is the same each time
+it is shown.
 
 ## contact code
 
-the text is `im:` and the canonical base64url form of:
+the body (the bytes inside the [code envelope](#code-envelope)) is:
 
-1. the magic: `IMINV005` for a direct code, `IMINV006` for a group code,
-   `IMINV007` for a direct code with a right (a personal invitation).
+1. the magic: `IMINV008` for a direct code, `IMINV009` for a group code,
+   `IMINV010` for a direct code with a right (a personal invitation).
 2. the kind, 1 byte: 0 for a direct chat, 1 for a group.
 3. the expiry, 8 bytes. a direct code and a one-time group code live 24
    hours. a group link lives at most 30 days.
@@ -469,7 +504,7 @@ the text is `im:` and the canonical base64url form of:
    XChaCha20-Poly1305. the key is SHA-256 over `im-invite-group-v2`, one
    zero byte, and the join secret. a random 24-byte nonce comes first.
 
-8. a personal code (`IMINV007`) only: the right, 112 bytes after the
+8. a personal code (`IMINV010`) only: the right, 112 bytes after the
    endpoint, in this order: the right secret (32), the chat key ID (32),
    the invite key ID (32), the chat key start (8, big endian), and the
    invite key start (8, big endian). the endpoint, the pin, and the expiry
@@ -495,18 +530,18 @@ a registration joins and does not redeem. a right that was used already
 (`Used`) still gives the chat, with no access.
 
 reject a code that is not canonical, has trailing data, is expired, or has
-a title that does not match its kind. a code with the magic `IMINV003` or
-`IMINV004` is from an older version (the join request named a reply log):
-the client refuses it with "This code is from an older version; ask for a
-new code" and never joins with it. a magic of the stem `IMINV` with a
-number above each magic that the reader knows is from a newer version: the
-client refuses it with "This code is from a newer version; update the app".
-any other magic is invalid. all readers share one check
-(`codes::check_magic`) that returns older, newer, or unknown. all codes of
-one group name the same group ID, so a client can find its chat or its join
-attempt for that group. a joiner accepts only a welcome for that group ID.
-the sealed part keeps the group name out of a code that someone sees over a
-shoulder or in a log.
+a title that does not match its kind. a code with the magic `IMINV003` to
+`IMINV007` is from an older version (`IMINV003` and `IMINV004`: the join
+request named a reply log; `IMINV005` to `IMINV007`: the plain form): the
+client refuses it with "This code is from an older version; ask for a new
+code" and never joins with it. a magic of the stem `IMINV` with a number
+above each magic that the reader knows is from a newer version: the client
+refuses it with "This code is from a newer version; update the app". any
+other magic is invalid. all readers share one check (`codes::check_magic`)
+that returns older, newer, or unknown. all codes of one group name the same
+group ID, so a client can find its chat or its join attempt for that group.
+a joiner accepts only a welcome for that group ID. the sealed part keeps
+the group name out of a code that someone sees over a shoulder or in a log.
 
 the endpoint and the server pin of a code are those of the gateway of its
 chat. a joiner finds the gateway by the pin; a new pin adds a gateway with
@@ -894,13 +929,13 @@ stays.
 
 ### link code
 
-the text code of a link is `im:` and the base64url form (no padding,
-canonical) of these bytes, in this order. the code is at most 4096
-characters and has no other form.
+the text code of a link is `im:` and the [code envelope](#code-envelope) of
+these bytes, in this order. the code is at most 4096 characters and has no
+other form.
 
 | bytes | field |
 | --- | --- |
-| 8 | magic `IMLNK004` |
+| 8 | magic `IMLNK005` |
 | 8 | expiry, seconds, big-endian |
 | 32 | server pin |
 | 32 | join box log ID |
@@ -912,13 +947,13 @@ characters and has no other form.
 
 a code lives 10 minutes. a reader refuses an expired code, a code that
 expires later than 10 minutes plus 5 minutes of clock skew, and a code with
-bytes left over. a code with an old magic (`IMLNK001` to `IMLNK003`) is
+bytes left over. a code with an old magic (`IMLNK001` to `IMLNK004`) is
 from an older version: the link reader refuses it with "This code is from
 an older version; ask for a new code". the contact code reader refuses each
 link magic as unsupported (older). a link magic of the stem `IMLNK` with a
-number above `IMLNK004` is from a newer version: the reader refuses it with
+number above `IMLNK005` is from a newer version: the reader refuses it with
 "This code is from a newer version; update the app". an older build does
-not know `IMLNK004`: it refuses such a code as invalid.
+not know `IMLNK005`: it refuses such a code as invalid.
 
 a link code makes no log and costs no chat token. D2 needs no secret to
 start: it posts its request with an `answer_hash` and reads the reply from

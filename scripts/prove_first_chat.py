@@ -43,17 +43,10 @@ def complete_invitation(text):
         return False
     if base64.urlsafe_b64encode(data).decode().rstrip("=") != value:
         return False
-    # IMINV005 is a direct code; IMINV006 a group code with the sealed
-    # group ID, invitation kind, and title.
-    magic = {b"IMINV005": 0, b"IMINV006": 1}.get(data[:8])
-    if len(data) < 148 or magic is None or data[8] != magic:
-        return False
-    endpoint = int.from_bytes(data[145:147], "big")
-    if not 0 < endpoint <= 1024:
-        return False
-    if data[8] == 0:
-        return len(data) == 147 + endpoint
-    return len(data) > 147 + endpoint + 24 + 16 + 33
+    # since stage D a code is a code envelope: a 16-byte salt and a cipher
+    # of 384, 768, 1536, or 2944 bytes with a 16-byte tag. the proof cannot
+    # open it (the app does); it checks the sealed length.
+    return len(data) - 32 in (384, 768, 1536, 2944)
 
 
 def projection_screen(pyte):
@@ -277,7 +270,7 @@ SYMBOL_PAIRS = re.findall(
     (ROOT / "crates/im-core/src/identity/symbols.rs").read_text("utf-8"))
 SYMBOL_WORDS = {word for _, word in SYMBOL_PAIRS}
 NAME_ROW = re.compile(r"\s*\d\d:\d\d\s+([a-z]+-[a-z]+)\b")
-REQUEST_ROW = re.compile(r"\d+\s+([a-z]+-[a-z]+)$")
+REQUEST_ROW = re.compile(r"\d+\.?\s+([a-z]+-[a-z]+)(?:\s+note:.*?)?\s+code:")
 CTRL_C = "\x03"
 CTRL_F = "\x06"
 CTRL_J = "\n"
@@ -609,7 +602,7 @@ class Proof:
         return [row for row in self.panel_rows(actor)
                 if re.fullmatch(r"[A-Za-z0-9_:-]+", row)]
 
-    def invitation(self, command="/contact"):
+    def invitation(self, command="/contact peer"):
         actor = self.alice
         self.send(actor, command + "\r")
         self.wait("invitation_view", lambda: "y copy" in actor.text())
@@ -1254,7 +1247,7 @@ class Proof:
         named = self.secret("bob-named")
         self.send(bob, named + "\r")
         self.wait("group_own_name_hint", lambda: any(
-            named in line and "(" + own + ")" in line
+            named in line and "(note: " + own + ")" in line
             for line in self.feed_region(alice)))
         self.pass_check("group_own_name_hint")
 

@@ -111,12 +111,15 @@ application tables, all inside the encrypted database, represent:
   the reply, and the expiry. the read token and the request are saved
   before the first post; a post that was lost is sent again with the same
   bytes and the same hash at the next sync. the open link of D1
-  (`LinkOffer`) has no reply log; its waiting request (`LinkWaiting`) holds
-  the number of the request, and the reply goes to that slot. a stored
-  offer or join with the reply log fields of before stage C does not load
-  as a link: it is dropped at load, so that attempt ends, and the rest of
-  the profile opens. a stored pending commit with a reply log target sends
-  no welcome and ends.
+  (`LinkOffer`) has no reply log; it keeps only the salt of its code
+  envelope (`LinkOffer.salt`, 16 bytes), not the text of the code, so the
+  text is made again and is the same each time it is shown (a stored offer
+  of a build before the envelope has no salt; see the backlog). its waiting
+  request (`LinkWaiting`) holds the number of the request, and the reply
+  goes to that slot. a stored offer or join with the reply log fields of
+  before stage C does not load as a link: it is dropped at load, so that
+  attempt ends, and the rest of the profile opens. a stored pending commit
+  with a reply log target sends no welcome and ends.
 - an unfinished first link: `Client::initialize_from_link` saves the state
   before its first `PostJoin`. when the server refuses that request (an
   answer with an error code), the call returns the error and the state

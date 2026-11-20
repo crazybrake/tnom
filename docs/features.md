@@ -48,9 +48,17 @@ change. the state is of 2026-11-09.
   `balance`, `make_right`). a version under `MIN_VERSION` gets
   `Code::Upgrade` (`QueueService::handle_frame`; `Problem::Upgrade`). the
   client asks once for each connection (`Mailboxes::features`,
-  `Client::server_features`). `ListedKey.suite` is signed in the key list.
-  tests: `im-wire` lib (`a_request_of_version_3_does_not_parse`),
-  `im-server/tests/logs.rs` (`an_old_version_gets_upgrade`,
+  `Client::server_features`). `ListedKey.suite` is signed in the key list;
+  a suite is 1 to 255 bytes (`SignedKeyList::verify`). `MAX_ANSWER` is
+  92160 bytes (`im-wire`): the answer of a group join is a welcome, which
+  carries the ratchet tree and grows with the group; a welcome over the
+  bound gives `Problem::Invalid` for the manager and no refusal for the
+  joiner, who waits until the answer expires. tests:
+  `im-wire/src/keylist.rs` (`a_key_with_an_empty_suite_is_refused`,
+  `a_key_with_a_long_suite_is_refused`), `im-wire/src/lib.rs`
+  (`an_answer_of_the_largest_size_fits_an_envelope`). tests: `im-wire` lib
+  (`a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`
+  (`an_old_version_gets_upgrade`,
   `hello_names_the_range_and_the_features`), `tests/access.rs`
   (`a_listed_key_names_its_suite`), `im-evidence/tests/gateways.rs`
   (`a_client_learns_the_features_of_a_gateway`).
@@ -99,7 +107,7 @@ change. the state is of 2026-11-09.
   (`find_or_add`). tests: `gateways.rs`
   (`a_chat_on_another_gateway_goes_to_a_linked_device`), `devices_sync.rs`
   (`a_chat_on_the_second_gateway_moves_to_a_new_device`).
-- the gateways of a profile reach its other devices (`IMLNK004`):
+- the gateways of a profile reach its other devices (`IMLNK005`):
   `LinkReply.gateways` (a list of `GatewayGrant`, the first entry is the
   first gateway) in `group/link_code.rs`, built in `confirm_link` and read
   in `await_link_welcome` (`client/devices.rs`); `SelfApp::Gateway` after
@@ -141,9 +149,27 @@ change. the state is of 2026-11-09.
   `a_higher_magic_of_a_known_stem_is_newer`,
   `a_contact_reader_calls_a_higher_link_magic_newer`,
   `a_newer_link_code_says_newer_version` (`DeviceProblem::Newer`).
-- a contact code (`group/contact.rs`, magic `IMINV005`) holds the endpoint,
+- a contact code (`group/contact.rs`, magic `IMINV008`) holds the endpoint,
   pin, join box, write token, and secret; it lives 24 hours.
-- a personal invitation code (magic `IMINV007`, `ContactCode.right`) is a
+- the code envelope (`im-wire/src/envelope.rs`): each `im:` code is `im:` +
+  base64url(salt 16 || XChaCha20-Poly1305 of (u16 length || body || zero
+  padding)). the key is SHA-256("im-code-envelope-v1\0" || salt) and the
+  nonce is fixed (the salt is random for each code). the inner size is 384,
+  768, 1536, or 2944 bytes. it gives no secrecy; the text shows no kind and
+  the size shows no kind. `open` removes inner spaces and line breaks,
+  refuses a text over 4096 characters, and accepts the canonical form only.
+  new magics: `IMINV008` (direct), `IMINV009` (group), `IMINV010` (direct
+  with a right), `IMLNK005`, `IMVCH002` (`CHAT_MAGICS`, `LINK_MAGICS`,
+  `code_family` in `im-core/src/codes.rs`). a plain code of the older forms
+  (`IMINV005` to `IMINV007`, `IMLNK004`, `IMVCH001`) reads as "older
+  version" and is never decoded; `imv1:` and `ims1:` keep their forms. an
+  open link offer keeps only its salt (`LinkOffer.salt`), so its text does
+  not change between views. tests: `im-wire/src/envelope.rs`
+  (`a_body_round_trips`, `each_sealed_text_has_a_sealed_length`,
+  `spaces_and_line_breaks_around_a_code_are_read`,
+  `a_plain_old_code_gives_its_magic`), `im-wire/src/voucher.rs`
+  (`a_voucher_round_trips_in_the_envelope`).
+- a personal invitation code (magic `IMINV010`, `ContactCode.right`) is a
   direct code that also holds an invitation right of 24 hours.
   `Client::create_invitation_on` checks the budget (`need_invitation`),
   makes the chat, then the right (`make_right`); the expiry of the code is
@@ -278,8 +304,8 @@ change. the state is of 2026-11-09.
 
 ## invitations and admission
 
-- a group code (`IMINV006`) seals the MLS group ID, the invitation kind,
-  and the title. an old `IMINV003` or `IMINV004` code is refused
+- a group code (`IMINV009`) seals the MLS group ID, the invitation kind,
+  and the title. an old `IMINV003` to `IMINV007` code is refused
   (`UnsupportedCode`, `JoinProblem::Unsupported`).
 - a one-time code admits once with no approval (its creator adds the
   request). each link request waits for `may_approve`; `create_invite`
@@ -353,6 +379,16 @@ change. the state is of 2026-11-09.
   and Cancel (`views/composer.rs`); the sheet is a `Layer::Dialog`
   (`views/shell_keys.rs`), so Esc closes it, and Enter in the field under
   it does nothing.
+- the texts of the warning (`code_warning` in `commands.rs`): a chat code
+  (direct or group code with no right): "This is an invitation code. Send
+  it to CHAT?" (for a group: "to the N members of CHAT"); a right code (a
+  personal invitation, a voucher, a server code): "This code gives access
+  to your server. Anyone in CHAT can use it, and it works only once. Send
+  it?"; a device link code is always refused: "This is a device link code.
+  Use it on your new device."; a slash command with a code is refused: "A
+  command cannot carry a code; use /join CODE". confirm: in the terminal a
+  second Enter sends the same text; in the GUI only the Send button of the
+  sheet sends; Esc, an edit, or a chat switch cancels.
 - setting `code-warning` (default on): `State.code_warning` in the vault
   (serde default true), `Client::set_code_warning`,
   `Snapshot.code_warning`. terminal: `/set` lists the settings,
@@ -564,7 +600,7 @@ change. the state is of 2026-11-09.
 
 ## redeem a voucher (client)
 
-- `Client::redeem(code)` (`client.rs`) uses an `im:` code (`IMVCH001`; the
+- `Client::redeem(code)` (`client.rs`) uses an `im:` code (`IMVCH002`; the
   old `imv1:` is read) (`im_wire::voucher::VoucherCode`) on the gateway
   with the pin of the code, or adds the gateway. it refuses a gateway with
   a registration (`RedeemProblem::Registered`) before any request. the work
@@ -723,7 +759,7 @@ change. the state is of 2026-11-09.
   has its own identity, and its pin is SHA-256 of its certificate
   (`Shared::sign_key_list`).
 - the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
-- vouchers, `imd --voucher N`, code `im:` + `IMVCH001`:
+- vouchers, `imd --voucher N`, code `im:` + `IMVCH002` in the envelope:
   `im-wire/src/voucher.rs`, `QueueService::add_vouchers`, `main.rs`
   (`vouchers`, `code_text`; `--qr` draws a QR code for each code). tests:
   `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`,

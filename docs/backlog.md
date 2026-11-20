@@ -426,7 +426,7 @@ page must say:
   secret, as many uses as you like, goes away in stage E), `imv1:` (one
   use, one person), and `im:` (a contact, a group, a device link). see the
   table of the codes in `docs/protocol.md`.
-- who can invite: a personal invitation holds the right (`IMINV007`), and a
+- who can invite: a personal invitation holds the right (`IMINV010`), and a
   person has a budget of invitations. a group link or a contact code gives
   the chat only; a person with no access asks for it in a chat.
 - servers do not sync and do not know each other. the client holds a list
@@ -621,8 +621,10 @@ this work needs a spec before a plan.
   group of about 150 to 300 members (estimate, not measured) cannot admit
   by a link answer. an oversized welcome is found only after the add
   commit, so the leaf of the joiner stays in the group (same class as the
-  pending-commit item of version 3). to do: the tree out of band, or a size
-  check before the commit.
+  pending-commit item of version 3). the joiner gets no refusal: it waits
+  until the answer expires and then sees "The invitation ended with no
+  answer". to do: the tree out of band, or a size check before the commit,
+  and a refusal for the joiner.
 
 - direct join: the read token and the request are not saved before the post
   (`client.rs`, `join`). after a lost reply the creator adds an orphan
@@ -688,8 +690,6 @@ this work needs a spec before a plan.
   only with `debug_assert`.
 - a code pasted back as a join box shows "older version" for a current
   `IMLNK003` and for a damaged link code (`contact.rs:167`).
-- magic lists: `is_chat_code`, `ContactCode::read`, and the read dispatch
-  keep separate magic checks; use one shared table.
 - `Start::begin`/`initialize_from_code`: a refused code leaves MLS identity
   and group records orphaned in the vault. an orphan join box stays when
   `make_right` fails after `CreateJoinBox`.
@@ -843,25 +843,18 @@ points: the link of a paid invoice to the redeem by connection and time
 
 ## the screen of a new invitation code
 
-found by the owner on 2026-11-19 in the GUI, after stage C. five points
+found by the owner on 2026-11-19 in the GUI, after stage C. three points
 about the screen that makes a contact code or an invitation with access:
 
-1. a label of the code: the person who makes a code can add a label (by
-   hand is enough), so that the receiver knows whose invitation it is
-   before the receiver accepts it.
-2. no empty chat for a code: each new code makes a chat with the name "new
-   chat" at once (the fallback name in `crates/im-core/src/client.rs`). a
-   chat with nobody in it has no use. to do: show the chat only when a
-   person joins; until then, keep only the code and its join box.
-3. the code after "close": the sheet has the buttons "Copy" and "Close".
+1. the code after "close": the sheet has the buttons "Copy" and "Close".
    after "Close" with no copy, the person cannot find the code again. to
    do: decide where an unused code shows again (for example in the chat
    that waits, or in a list of open codes), or ask before the sheet closes.
-4. the "Copied" label: after a copy, the button text changes to "Copied"
+2. the "Copied" label: after a copy, the button text changes to "Copied"
    and the sheet stays open; the person cannot tell if a second press
    copies again. to do: keep the action clear (the button copies on each
    press; "Copied" shows for a short time only).
-5. no way to cancel: a person who changes their mind has no "Cancel" that
+3. no way to cancel: a person who changes their mind has no "Cancel" that
    makes nothing. today the code (and its chat and join box) exist already
    when the sheet opens. to do: a cancel that makes nothing, or a cancel
    that deletes what was made (a spent invitation cannot come back; say so

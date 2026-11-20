@@ -16,7 +16,8 @@ independent trusted channel before marking a peer verified.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
-trust. stages A, B, and C of five are in.
+trust. stages A, B, C, and D of five are in (stage D is done on the branch
+`feat/gateways-d` and not merged to `master` yet).
 
 stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
 `crates/im-token`), registration by an operator voucher (`imd --voucher`)
@@ -40,7 +41,7 @@ gateway gives the token back. a profile with an enrollment secret keeps
 working on that path.
 
 stage C, invitations: a person makes a personal invitation code with access
-(`IMINV007`). it costs one invitation of the inviter and ends after 24
+(`IMINV010`). it costs one invitation of the inviter and ends after 24
 hours; the joiner gets the chat and a registration on the server. a group
 link or a plain contact code gives the chat only, with no access. a profile
 can start from a code alone: it has the gateway of the code, no secret, and
@@ -70,6 +71,19 @@ no answer". a full outbox queues no refusal (the joiner then sees the
 no-answer line), and a server without the feature `answers` gets none (the
 manager's chat shows the upgrade problem). a chat record of a newer version
 shows "NAME sent a message from a newer version; update the app".
+
+the codes of stage D: each `im:` code (direct, group, personal invitation,
+device link, voucher) is sealed in an envelope of a random salt and a fixed
+size (384, 768, 1536, or 2944 bytes of inner data), so that the text shows
+no kind and the size shows no kind. the envelope is no secret; it only
+hides the kind. a code of the older plain form (before stage D) reads as
+"This code is from an older version; ask for a new code". the voucher form
+changed too: vouchers printed by an older `imd` do not read; make new ones
+with `imd --voucher N --qr`. a direct code carries an optional note of its
+creator, and the receiver's chat takes the note as its label (see
+`/contact` below). the key list of a gateway takes a suite of 1 to 255
+bytes, and an answer in a join box can hold 92160 bytes, so that the
+welcome of a larger group fits.
 
 a code in a message is not blocked any more (stage D): a contact code, a
 group code, a personal invitation, a voucher, or a server code goes into a
@@ -727,8 +741,8 @@ server first.
 ```sh
 $ imd --voucher 2 --public-endpoint gw.example.org:7443
 Password:
-im:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
-im:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
+im:gXq2k0b1...
+im:Zr7Wc3Hn...
 ```
 
 `--qr` (default off; it needs `--voucher`) prints a QR code below each

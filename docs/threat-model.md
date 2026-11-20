@@ -322,6 +322,20 @@ registered people.
 - limit: the warning is a setting of the profile (`/set code-warning off`,
   default on). with it off, and after a confirm, each member of the chat
   can redeem the right first.
+- control: the code envelope. since stage D each `im:` code is sealed in an
+  envelope with a random salt and a fixed size from four (see the
+  [protocol](protocol.md#code-envelope)). it hides the kind: the text has
+  no readable magic, and the size does not tell a direct code from a group
+  code, a link code, or a voucher. a filter or a person who sees a pasted
+  text cannot see at once that it is a voucher.
+- limit: the envelope is no secret. the key comes from the salt that is in
+  the text, so anybody who has the text opens it. a person or a program
+  that holds a code holds what it gives. the size shows the length class of
+  the body only. a plain code of the older form keeps its visible magic; it
+  is read as "older version" and never decoded. the composer warning above
+  reads the magic after the envelope is opened, and it also stops a word of
+  64 or more base64url characters after `im:` that does not open, because a
+  damaged or cut code can be a secret.
 - the life of an invitation right: `make_right` stores the hash of the
   right with an end (at most 30 days; 24 hours for a personal code, 7 days
   for a grant in a chat). a `redeem` after the end gets `expired` until the

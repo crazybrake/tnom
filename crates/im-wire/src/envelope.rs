@@ -42,25 +42,32 @@ pub fn seal(body: &[u8]) -> Result<Zeroizing<String>> {
     plain[2..2 + body.len()].copy_from_slice(body);
     let mut salt = [0u8; SALT];
     rand::rngs::OsRng.fill_bytes(&mut salt);
-    let sealed = cipher(&salt)
-        .encrypt(&XNonce::default(), plain.as_slice())
-        .map_err(|_| anyhow::anyhow!("sealing failed"))?;
-    let mut raw = Vec::with_capacity(SALT + sealed.len());
+    let sealed = Zeroizing::new(
+        cipher(&salt)
+            .encrypt(&XNonce::default(), plain.as_slice())
+            .map_err(|_| anyhow::anyhow!("sealing failed"))?,
+    );
+    let mut raw = Zeroizing::new(Vec::with_capacity(SALT + sealed.len()));
     raw.extend_from_slice(&salt);
     raw.extend_from_slice(&sealed);
-    Ok(Zeroizing::new(format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(raw))))
+    let mut text = Zeroizing::new(String::with_capacity(
+        PREFIX.len() + raw.len().div_ceil(3) * 4,
+    ));
+    text.push_str(PREFIX);
+    URL_SAFE_NO_PAD.encode_string(raw.as_slice(), &mut text);
+    Ok(text)
 }
 
 /// Trims ASCII whitespace at both ends and removes `\r`, `\n`, and
 /// spaces inside (a code wrapped over lines).
-fn clean(text: &str) -> Option<String> {
+fn clean(text: &str) -> Option<Zeroizing<String>> {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
     if text.len() > MAX_TEXT {
         return None;
     }
-    Some(
-        text.chars().filter(|c| !matches!(c, '\r' | '\n' | ' ')).collect(),
-    )
+    let mut out = Zeroizing::new(String::with_capacity(text.len()));
+    out.extend(text.chars().filter(|c| !matches!(c, '\r' | '\n' | ' ')));
+    Some(out)
 }
 
 /// Opens a text. Total: any input gives a body or `None`. The text is
@@ -70,8 +77,10 @@ fn clean(text: &str) -> Option<String> {
 pub fn open(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     let text = clean(text)?;
     let b64 = text.strip_prefix(PREFIX)?;
-    let raw = URL_SAFE_NO_PAD.decode(b64).ok()?;
-    if URL_SAFE_NO_PAD.encode(&raw) != b64 {
+    let raw = Zeroizing::new(URL_SAFE_NO_PAD.decode(b64).ok()?);
+    let mut again = Zeroizing::new(String::with_capacity(b64.len() + 4));
+    URL_SAFE_NO_PAD.encode_string(raw.as_slice(), &mut again);
+    if again.as_str() != b64 {
         return None;
     }
     if raw.len() < SALT + TAG || !SIZES.contains(&(raw.len() - SALT - TAG))

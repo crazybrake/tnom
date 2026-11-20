@@ -516,6 +516,8 @@ pub enum RedeemProblem {
     /// The gateway shows another key than the code names for the same
     /// period. Nothing is used and nothing is stopped.
     Split,
+    /// The code is from an older version of the app.
+    Older,
     /// The code is from a newer version of the app.
     Newer,
 }
@@ -524,6 +526,7 @@ impl RedeemProblem {
     fn from_code_error(error: VoucherError) -> Self {
         match error {
             VoucherError::Invalid => Self::Invalid,
+            VoucherError::Older => Self::Older,
             VoucherError::Newer => Self::Newer,
         }
     }
@@ -544,6 +547,9 @@ impl RedeemProblem {
             Self::Lost => {
                 "The server did not answer; try the same code again \
                  in a while"
+            }
+            Self::Older => {
+                "This code is from an older version; ask for a new code"
             }
             Self::Newer => {
                 "This code is from a newer version; update the app"

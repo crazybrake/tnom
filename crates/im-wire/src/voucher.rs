@@ -29,8 +29,11 @@ pub struct VoucherCode {
 /// Why a text is no voucher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoucherError {
-    /// The text is damaged, it is no voucher, or it is of an older form.
+    /// The text is damaged or it is no voucher.
     Invalid,
+    /// A voucher of an older form: the plain `im:` code before the
+    /// envelope, or a number below the current one in the envelope.
+    Older,
     /// A voucher in the envelope with a number above the highest one
     /// that this reader knows.
     Newer,
@@ -88,8 +91,9 @@ impl VoucherCode {
         Self::decode_checked(text).ok()
     }
 
-    /// Reads both forms and tells a code of a newer version. An old
-    /// plain `im:` voucher (the form before the envelope) is invalid.
+    /// Reads both forms and tells a code of a newer or an older
+    /// version. An old plain `im:` voucher (the form before the
+    /// envelope) is older.
     pub fn decode_checked(text: &str) -> Result<Self, VoucherError> {
         let text = text.trim();
         if let Some(body) = text.strip_prefix(VOUCHER_PREFIX) {
@@ -100,7 +104,16 @@ impl VoucherCode {
             return Self::read(&bytes, &[VERSION])
                 .ok_or(VoucherError::Invalid);
         }
-        let body = envelope::open(text).ok_or(VoucherError::Invalid)?;
+        let Some(body) = envelope::open(text) else {
+            let plain = envelope::plain_magic(text);
+            return Err(
+                if plain.is_some_and(|m| voucher_number(&m).is_some()) {
+                    VoucherError::Older
+                } else {
+                    VoucherError::Invalid
+                },
+            );
+        };
         let current = voucher_number(VOUCHER_MAGIC);
         match voucher_number(&body) {
             Some(n) if Some(n) > current => Err(VoucherError::Newer),
@@ -108,7 +121,8 @@ impl VoucherCode {
                 Self::read(&body, VOUCHER_MAGIC)
                     .ok_or(VoucherError::Invalid)
             }
-            _ => Err(VoucherError::Invalid),
+            Some(_) => Err(VoucherError::Older),
+            None => Err(VoucherError::Invalid),
         }
     }
 
@@ -266,7 +280,7 @@ mod tests {
         assert!(has_voucher_magic(&old));
         assert_eq!(
             VoucherCode::decode_checked(&old),
-            Err(VoucherError::Invalid)
+            Err(VoucherError::Older)
         );
     }
 
@@ -302,7 +316,7 @@ mod tests {
         let older = envelope::seal(&bytes).unwrap();
         assert_eq!(
             VoucherCode::decode_checked(&older),
-            Err(VoucherError::Invalid)
+            Err(VoucherError::Older)
         );
         assert_eq!(
             VoucherCode::decode_checked("im:abc"),

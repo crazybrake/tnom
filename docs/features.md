@@ -174,7 +174,11 @@ change. the state is of 2026-11-09.
   (`a_body_round_trips`, `each_sealed_text_has_a_sealed_length`,
   `spaces_and_line_breaks_around_a_code_are_read`,
   `a_plain_old_code_gives_its_magic`), `im-wire/src/voucher.rs`
-  (`a_voucher_round_trips_in_the_envelope`).
+  (`a_voucher_round_trips_in_the_envelope`). an older voucher (plain
+  `IMVCH001`, or a lower number in the envelope) gives
+  `VoucherError::Older` and `RedeemProblem::Older` ("This code is from an
+  older version; ask for a new code"); test: `im-app/src/onboard.rs`
+  (`an_older_voucher_gets_the_older_text`).
 - a personal invitation code (magic `IMINV010`, `ContactCode.right`) is a
   direct code that also holds an invitation right of 24 hours.
   `Client::create_invitation_on` checks the budget (`need_invitation`),

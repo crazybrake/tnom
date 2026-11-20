@@ -51,6 +51,7 @@ pub fn check_voucher_code(text: &str) -> Result<(), &'static str> {
     VoucherCode::decode_checked(text).map(|_| ()).map_err(|error| {
         match error {
             VoucherError::Invalid => RedeemProblem::Invalid,
+            VoucherError::Older => RedeemProblem::Older,
             VoucherError::Newer => RedeemProblem::Newer,
         }
         .description()
@@ -188,6 +189,15 @@ mod tests {
             check_voucher_code("imv1:damaged"),
             Err("This code is damaged; ask for a new code")
         );
+    }
+
+    #[test]
+    fn an_older_voucher_gets_the_older_text() {
+        let older =
+            "This code is from an older version; ask for a new code";
+        // The plain form before the envelope, and an older number in it.
+        assert_eq!(check_voucher_code(&plain(b"IMVCH001")), Err(older));
+        assert_eq!(check_voucher_code(&sealed(b"IMVCH001")), Err(older));
     }
 
     #[test]

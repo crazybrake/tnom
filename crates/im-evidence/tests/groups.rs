@@ -151,14 +151,21 @@ fn an_old_contact_code_says_older_version() -> Result<()> {
     for text in
         [alice.create_contact()?, alice.create_invite(group, once())?]
     {
-        let mut bytes = URL_SAFE_NO_PAD
-            .decode(text.strip_prefix("im:").unwrap())
-            .unwrap();
-        let old = if bytes[7] == b'5' { b"IMINV003" } else { b"IMINV004" };
+        // The body of today with the magic of the plain form before
+        // the envelope (IMINV005 direct, IMINV006 group), and with an
+        // older magic in the envelope.
+        let mut bytes = im_wire::envelope::open(&text).unwrap().to_vec();
+        let old = if bytes[7] == b'8' { b"IMINV005" } else { b"IMINV006" };
         bytes[..8].copy_from_slice(old);
-        let code = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
-        let error = bob.join(&code).unwrap_err();
-        assert_eq!(join_problem(error), Some(JoinProblem::Unsupported));
+        let plain = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        let sealed = im_wire::envelope::seal(&bytes)?.to_string();
+        for code in [plain, sealed] {
+            let error = bob.join(&code).unwrap_err();
+            assert_eq!(
+                join_problem(error),
+                Some(JoinProblem::Unsupported)
+            );
+        }
     }
     Ok(())
 }

@@ -151,6 +151,19 @@ fn link_code(
     })
 }
 
+/// The text of an open link code: the one made with the offer, so that
+/// each view shows the same text.
+fn offer_text(
+    state: &State,
+    own: &OwnDevices,
+    offer: &LinkOffer,
+) -> Result<Zeroizing<String>> {
+    match &offer.code {
+        Some(code) => Ok(Zeroizing::new(code.clone())),
+        None => link_code(state, own, offer)?.encode(),
+    }
+}
+
 /// The device views of a snapshot: the devices, the open link of the
 /// primary, and the SAS of a new device while it waits.
 pub(super) fn views(
@@ -178,7 +191,7 @@ pub(super) fn views(
         Some(offer) if offer.expires_at > now => Some(LinkView {
             code: match &offer.request {
                 Some(_) => None,
-                None => Some(link_code(state, own, offer)?.encode()?),
+                None => Some(offer_text(state, own, offer)?),
             },
             request: offer.request.as_ref().map(|waiting| {
                 (waiting.name.clone(), waiting.sas.clone())
@@ -246,7 +259,7 @@ impl Client {
                 if offer.expires_at > now()? {
                     ensure!(offer.request.is_none(), DeviceProblem::Busy);
                     let state = self.state()?;
-                    let text = link_code(&state, &own, offer)?.encode()?;
+                    let text = offer_text(&state, &own, offer)?;
                     return Ok(text.to_string());
                 }
                 self.close_offer()?;
@@ -273,15 +286,17 @@ impl Client {
         else {
             return Err(anyhow!("unexpected service response"));
         };
-        let offer = LinkOffer {
+        let mut offer = LinkOffer {
             join_box,
             write,
             secret: token()?,
             expires_at: now()? + LINK_LIFETIME,
             after: 0,
             request: None,
+            code: None,
         };
         let text = link_code(&state, &own, &offer)?.encode()?;
+        offer.code = Some(text.to_string());
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let own = state.own.as_mut().ok_or_else(invalid)?;

@@ -2,9 +2,11 @@
 //! allows.
 
 use super::{valid_title, GroupKind, InviteKind};
-use crate::codes::{check_magic, CodeAge};
+use crate::codes::{
+    check_magic, code_family, plain_family, CodeAge, CodeFamily,
+    CHAT_MAGICS, LINK_MAGICS,
+};
 use anyhow::{anyhow, ensure, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
@@ -14,29 +16,21 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-pub const PREFIX: &str = "im:";
 pub const LIFETIME: u64 = 24 * 60 * 60;
 /// The longest life of a group link: 30 days.
 pub const MAX_LINK_LIFE: u64 = 30 * LIFETIME;
-/// A direct code. A group code of this format had no group ID.
-const MAGIC: &[u8; 8] = b"IMINV005";
+/// A direct code.
+const MAGIC: &[u8; 8] = CHAT_MAGICS[0];
 /// A group code with the sealed group ID and invitation kind.
-const GROUP_MAGIC: &[u8; 8] = b"IMINV006";
+const GROUP_MAGIC: &[u8; 8] = CHAT_MAGICS[1];
 /// A direct code that also holds a right to register on the gateway.
-const RIGHT_MAGIC: &[u8; 8] = b"IMINV007";
-/// The magics of the contact family that this reader takes. One table
-/// for `is_chat_code` and `read`, so that they cannot differ.
-const CHAT_MAGICS: [&[u8; 8]; 3] = [MAGIC, GROUP_MAGIC, RIGHT_MAGIC];
-/// The part of a right that a code of `IMINV007` holds: the right (32),
+const RIGHT_MAGIC: &[u8; 8] = CHAT_MAGICS[2];
+/// The part of a right that a code of `IMINV010` holds: the right (32),
 /// the chat key ID (32), the invite key ID (32), the chat key start (8),
 /// the invite key start (8). The endpoint, the pin, and the expiry are
 /// those of the code.
 const RIGHT_BYTES: usize = 112;
-/// A device link code: not a contact code.
-const LINK_MAGICS: [&[u8; 8]; 4] =
-    [b"IMLNK001", b"IMLNK002", b"IMLNK003", b"IMLNK004"];
 const MAX_ENDPOINT: usize = 1024;
-const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-join-request-v1\0";
 const REFUSAL_LABEL: &[u8] = b"im-join-refusal-v1\0";
@@ -113,30 +107,13 @@ fn invalid() -> anyhow::Error {
     anyhow!("invalid contact code")
 }
 
-/// The text is a contact code or a group code, read by its magic
-/// only: the current magics, and an older or newer number of the
-/// contact family (`IMINV`). `ContactCode::read` then gives the text
-/// for an older or a newer code. A link code, a voucher, and any other
-/// text give false. The rest of the code is not checked here.
+/// The text is a code of the chat family (`IMINV`), read by its magic
+/// only: in the envelope with any number, or an old plain code.
+/// `ContactCode::read` then gives the text for an older or a newer
+/// code. A link code, a voucher, and any other text give false. The
+/// rest of the code is not checked here.
 pub fn is_chat_code(text: &str) -> bool {
-    let text = text.trim();
-    if text.len() > MAX_CODE || !text.is_ascii() {
-        return false;
-    }
-    let Some(body) = text.strip_prefix(PREFIX) else {
-        return false;
-    };
-    // 12 characters are 9 bytes: the magic and one more.
-    let Some(head) = body.get(..12) else {
-        return false;
-    };
-    let Ok(bytes) = URL_SAFE_NO_PAD.decode(head) else {
-        return false;
-    };
-    matches!(
-        check_magic(&bytes, &CHAT_MAGICS),
-        Ok(()) | Err(CodeAge::Older | CodeAge::Newer)
-    )
+    code_family(text) == Some(CodeFamily::Chat)
 }
 
 impl ContactCode {
@@ -196,8 +173,7 @@ impl ContactCode {
                 title,
             )?);
         }
-        let text = URL_SAFE_NO_PAD.encode(bytes.as_slice());
-        Ok(Zeroizing::new(format!("{PREFIX}{text}")))
+        im_wire::envelope::seal(&bytes)
     }
 
     /// Accepts only the canonical form, so that one code has one text,
@@ -210,16 +186,17 @@ impl ContactCode {
 
     /// Reads a code with no check of its expiry: an expired code for a
     /// group that the profile has still opens that chat.
+    /// An old plain code of the chat or the link family (the form before
+    /// the envelope) gives `UnsupportedCode`.
     pub fn read(text: &str) -> Result<Self> {
-        ensure!(text.len() <= MAX_CODE && text.is_ascii(), "invalid code");
-        let body = text.strip_prefix(PREFIX).ok_or_else(invalid)?;
-        let bytes = Zeroizing::new(
-            URL_SAFE_NO_PAD.decode(body).map_err(|_| invalid())?,
-        );
-        ensure!(
-            URL_SAFE_NO_PAD.encode(bytes.as_slice()) == body,
-            "invalid code"
-        );
+        let Some(bytes) = im_wire::envelope::open(text) else {
+            return Err(match plain_family(text) {
+                Some(CodeFamily::Chat | CodeFamily::Link) => {
+                    UnsupportedCode.into()
+                }
+                _ => invalid(),
+            });
+        };
         let mut input = bytes.as_slice();
         let mut take = |length: usize| -> Result<&[u8]> {
             ensure!(input.len() >= length, "invalid code");
@@ -248,8 +225,6 @@ impl ContactCode {
         let kind = match (take(1)?[0], current) {
             (0, false) => GroupKind::Direct,
             (1, true) => GroupKind::Group,
-            (1, false) if with_right => return Err(invalid()),
-            (1, false) => return Err(UnsupportedCode.into()),
             _ => return Err(invalid()),
         };
         let expires_at = u64::from_be_bytes(take(8)?.try_into()?);
@@ -519,32 +494,43 @@ pub fn open_refusal(
 mod chat_code_tests {
     use super::*;
 
-    fn text(magic: &[u8; 8]) -> String {
+    fn sealed(magic: &[u8; 8]) -> String {
         let mut bytes = magic.to_vec();
         bytes.extend_from_slice(&[0; 20]);
-        format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
+        im_wire::envelope::seal(&bytes).unwrap().to_string()
+    }
+
+    /// The plain form before the envelope.
+    fn plain(magic: &[u8; 8]) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&[0; 20]);
+        format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
     #[test]
     fn a_chat_code_is_read_by_its_magic_only() {
-        for magic in [
-            b"IMINV005",
-            b"IMINV006",
-            b"IMINV007",
-            b"IMINV004",
-            b"IMINV003",
-        ] {
-            assert!(is_chat_code(&text(magic)));
+        // The current magics, an older one, and a newer one.
+        for magic in [b"IMINV008", b"IMINV009", b"IMINV010", b"IMINV007"] {
+            assert!(is_chat_code(&sealed(magic)));
         }
-        // A newer number of the family.
-        assert!(is_chat_code(&text(b"IMINV099")));
-        assert!(is_chat_code(&text(b"IMINV008")));
-        for magic in [b"IMLNK004", b"IMLNK003", b"IMVCH001", b"XXXXXXXX"] {
-            assert!(!is_chat_code(&text(magic)));
+        assert!(is_chat_code(&sealed(b"IMINV099")));
+        // An old plain code is of the family too: the guard keeps it
+        // out of a chat, and the reader calls it older.
+        for magic in [b"IMINV005", b"IMINV006", b"IMINV007"] {
+            assert!(is_chat_code(&plain(magic)));
+            let error = ContactCode::read(&plain(magic)).err().unwrap();
+            assert!(error.is::<UnsupportedCode>(), "{error}");
+        }
+        for magic in [b"IMLNK005", b"IMLNK004", b"IMVCH002", b"XXXXXXXX"] {
+            assert!(!is_chat_code(&sealed(magic)));
+            assert!(!is_chat_code(&plain(magic)));
         }
         assert!(!is_chat_code("im:"));
         assert!(!is_chat_code("im:SU1JTlY"));
         assert!(!is_chat_code("hello"));
+        let newer = ContactCode::read(&sealed(b"IMINV099")).err().unwrap();
+        assert!(newer.is::<NewerCode>(), "{newer}");
     }
 
     #[test]
@@ -576,7 +562,9 @@ mod chat_code_tests {
         assert!(is_chat_code(&text));
         let read = ContactCode::read(&text).unwrap();
         assert_eq!(read.right, Some(right));
-        assert_eq!(read.encode().unwrap().as_str(), text.as_str());
+        // The envelope has a fresh salt; the body inside is the same.
+        let open = |t: &str| im_wire::envelope::open(t).unwrap();
+        assert_eq!(*open(&read.encode().unwrap()), *open(&text));
     }
 
     fn base(kind: GroupKind) -> ContactCode {

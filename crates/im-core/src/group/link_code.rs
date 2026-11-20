@@ -3,9 +3,11 @@
 
 use super::contact::{NewerCode, UnsupportedCode};
 use super::{extension::valid_own_name, LogRef, MemberId};
-use crate::codes::{check_magic, CodeAge};
+use crate::codes::{
+    check_magic, code_family, plain_family, CodeAge, CodeFamily,
+    LINK_MAGICS,
+};
 use anyhow::{anyhow, ensure, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
@@ -24,12 +26,10 @@ use tls_codec::{Deserialize as _, Serialize as _};
 use zeroize::Zeroizing;
 
 pub const LINK_LIFETIME: u64 = 10 * 60;
-const PREFIX: &str = "im:";
-const MAGIC: &[u8; 8] = b"IMLNK004";
+const MAGIC: &[u8; 8] = LINK_MAGICS[0];
 const MAX_ENDPOINT: usize = 1024;
 /// The most bytes of the JSON list of gateway grants in a reply.
 const MAX_GRANTS: usize = 64 * 1024;
-const MAX_CODE: usize = 4096;
 const NONCE: usize = 24;
 const KEY_LABEL: &[u8] = b"im-link-request-v1\0";
 const SAS_LABEL: &[u8] = b"im-link-sas-v1\0";
@@ -94,13 +94,12 @@ impl std::fmt::Display for ExpiredLink {
 
 impl std::error::Error for ExpiredLink {}
 
-/// True if the text starts like a link code. No expiry, no decode.
+/// True if the text is a code of the link family (`IMLNK`), by its
+/// magic only: in the envelope with any number, or an old plain code.
+/// `LinkCode::decode` then tells an older or a newer code. No expiry,
+/// no decode.
 pub fn is_link_code(text: &str) -> bool {
-    // 12 characters hold exactly 9 bytes: the whole magic and 1 more.
-    text.strip_prefix(PREFIX)
-        .and_then(|body| body.get(..12))
-        .and_then(|head| URL_SAFE_NO_PAD.decode(head).ok())
-        .is_some_and(|head| head.starts_with(MAGIC))
+    code_family(text) == Some(CodeFamily::Link)
 }
 
 impl LinkCode {
@@ -122,22 +121,19 @@ impl LinkCode {
             &(self.endpoint.len() as u16).to_be_bytes(),
         );
         bytes.extend_from_slice(self.endpoint.as_bytes());
-        let text = URL_SAFE_NO_PAD.encode(bytes.as_slice());
-        Ok(Zeroizing::new(format!("{PREFIX}{text}")))
+        im_wire::envelope::seal(&bytes)
     }
 
     /// Accepts only the canonical form, so that one code has one text,
-    /// and only a code that is not expired.
+    /// and only a code that is not expired. An old plain link code (the
+    /// form before the envelope) gives `UnsupportedCode`.
     pub fn decode(text: &str, now: u64) -> Result<Self> {
-        ensure!(text.len() <= MAX_CODE && text.is_ascii(), "invalid code");
-        let body = text.strip_prefix(PREFIX).ok_or_else(invalid)?;
-        let bytes = Zeroizing::new(
-            URL_SAFE_NO_PAD.decode(body).map_err(|_| invalid())?,
-        );
-        ensure!(
-            URL_SAFE_NO_PAD.encode(bytes.as_slice()) == body,
-            "invalid code"
-        );
+        let Some(bytes) = im_wire::envelope::open(text) else {
+            return Err(match plain_family(text) {
+                Some(CodeFamily::Link) => UnsupportedCode.into(),
+                _ => invalid(),
+            });
+        };
         let mut input = bytes.as_slice();
         let mut take = |length: usize| -> Result<&[u8]> {
             ensure!(input.len() >= length, "invalid link code");
@@ -146,7 +142,7 @@ impl LinkCode {
             Ok(head)
         };
         let magic = take(8)?;
-        match check_magic(magic, &[MAGIC]) {
+        match check_magic(magic, &LINK_MAGICS) {
             Err(CodeAge::Newer) => return Err(NewerCode.into()),
             Err(CodeAge::Older) => return Err(UnsupportedCode.into()),
             _ => {}
@@ -506,7 +502,8 @@ mod tests {
     #[test]
     fn a_link_code_has_one_text() {
         let mut one = code();
-        one.endpoint = "127.0.0.1:70".into(); // 254 bytes: spare bits
+        // 416 bytes in the envelope: the last character has spare bits.
+        one.endpoint = "127.0.0.1:70".into();
         let text = one.encode().unwrap();
         // The last character carries unused bits: change them.
         let mut other = text.to_string();
@@ -746,6 +743,42 @@ mod tests {
         assert_ne!(base, sas(&[4; 32], &a, &b, &Fixed([14; 32])));
     }
 
+    /// The plain form before the envelope.
+    fn plain_code(bytes: &[u8]) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    fn sealed(bytes: &[u8]) -> String {
+        im_wire::envelope::seal(bytes).unwrap().to_string()
+    }
+
+    /// The body of today, with another magic.
+    fn body(magic: &[u8; 8]) -> Vec<u8> {
+        let text = code().encode().unwrap();
+        let mut bytes = im_wire::envelope::open(&text).unwrap().to_vec();
+        bytes[..8].copy_from_slice(magic);
+        bytes
+    }
+
+    #[test]
+    fn a_link_code_round_trips_in_the_envelope() {
+        let text = code().encode().unwrap();
+        let bytes = im_wire::envelope::open(&text).unwrap();
+        assert_eq!(&bytes[..8], b"IMLNK005");
+        // The layout after the magic is that of IMLNK004.
+        assert_eq!(bytes.len(), 8 + 8 + 32 * 5 + 2 + 14);
+        let wrapped = format!(" {}\n{} ", &text[..40], &text[40..]);
+        let back = LinkCode::decode(&wrapped, 1_000).unwrap();
+        assert_eq!(back.primary, MemberId(Fixed([5; 32])));
+        assert!(is_link_code(&text));
+        // The plain form of today's layout is from an older version.
+        let old = plain_code(&body(b"IMLNK004"));
+        assert!(is_link_code(&old));
+        let error = LinkCode::decode(&old, 1_000).err().unwrap();
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
+    }
+
     #[test]
     fn an_old_link_code_is_invalid() {
         let mut bytes = vec![];
@@ -754,8 +787,9 @@ mod tests {
         bytes.extend_from_slice(&[7; 32 * 5]);
         bytes.extend_from_slice(&5u16.to_be_bytes());
         bytes.extend_from_slice(b"a:700");
-        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
-        assert!(!is_link_code(&text));
+        let text = plain_code(&bytes);
+        // Of the link family, so that the guard keeps it out of a chat.
+        assert!(is_link_code(&text));
         let error = LinkCode::decode(&text, 1_000).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
         let error = ContactCode::read(&text).err().unwrap();
@@ -764,21 +798,19 @@ mod tests {
 
     #[test]
     fn an_imlnk009_code_is_from_a_newer_version() {
-        let mut bytes = vec![];
-        bytes.extend_from_slice(b"IMLNK009");
-        bytes.extend_from_slice(&[7; 32 * 6 + 8]);
-        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        let text = sealed(&body(b"IMLNK009"));
+        assert!(is_link_code(&text));
         let error = LinkCode::decode(&text, 1_000).err().unwrap();
         assert!(error.downcast_ref::<NewerCode>().is_some());
+        // An older magic in the envelope is older.
+        let text = sealed(&body(b"IMLNK004"));
+        let error = LinkCode::decode(&text, 1_000).err().unwrap();
+        assert!(error.downcast_ref::<UnsupportedCode>().is_some());
     }
 
     #[test]
     fn a_contact_reader_calls_a_higher_link_magic_newer() {
-        let mut bytes = vec![];
-        bytes.extend_from_slice(b"IMLNK009");
-        bytes.extend_from_slice(&[7; 32 * 6 + 8]);
-        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
-        assert!(!is_link_code(&text));
+        let text = sealed(&body(b"IMLNK009"));
         let error = ContactCode::read(&text).err().unwrap();
         assert!(error.downcast_ref::<NewerCode>().is_some());
     }
@@ -791,15 +823,25 @@ mod tests {
     }
 
     #[test]
-    fn an_imlnk003_code_is_older_and_not_a_link_code() {
+    fn a_chat_code_is_no_link_code() {
+        let mut bytes = body(b"IMINV008");
+        bytes.truncate(40);
+        let text = sealed(&bytes);
+        assert!(!is_link_code(&text));
+        assert!(LinkCode::decode(&text, 1_000).is_err());
+        assert!(!is_link_code(&plain_code(&bytes)));
+        assert!(!is_link_code("im:abc"));
+    }
+
+    #[test]
+    fn an_imlnk003_code_is_older() {
         let mut bytes = vec![];
         bytes.extend_from_slice(b"IMLNK003");
         bytes.extend_from_slice(&(1_000 + LINK_LIFETIME).to_be_bytes());
         bytes.extend_from_slice(&[7; 32 * 7]);
         bytes.extend_from_slice(&5u16.to_be_bytes());
         bytes.extend_from_slice(b"a:700");
-        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
-        assert!(!is_link_code(&text));
+        let text = plain_code(&bytes);
         let error = LinkCode::decode(&text, 1_000).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
     }
@@ -812,15 +854,10 @@ mod tests {
         bytes.extend_from_slice(&[7; 32 * 6]);
         bytes.extend_from_slice(&5u16.to_be_bytes());
         bytes.extend_from_slice(b"a:700");
-        let text = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
-        assert!(!is_link_code(&text));
+        let text = plain_code(&bytes);
         let error = LinkCode::decode(&text, 1_000).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
         let error = ContactCode::read(&text).err().unwrap();
         assert!(error.downcast_ref::<UnsupportedCode>().is_some());
-        // the current code starts with the new prefix
-        let current = code().encode().unwrap();
-        assert!(current.starts_with("im:SU1MTkswMDQ"));
-        assert!(is_link_code(&current));
     }
 }

@@ -230,6 +230,7 @@ impl Service {
             right: right.unwrap(),
         }
         .encode()
+        .to_string()
     }
 
     /// The shown name of the gateway.
@@ -688,6 +689,7 @@ impl Fixture {
             right: right.unwrap(),
         }
         .encode()
+        .to_string()
     }
 
     /// A new profile whose first gateway comes from a new voucher.

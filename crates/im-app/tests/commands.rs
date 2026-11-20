@@ -626,7 +626,7 @@ fn all_codes() -> Vec<String> {
         .iter()
         .map(|c| c.encode().unwrap().to_string())
         .collect();
-    codes.push(voucher.encode());
+    codes.push(voucher.encode().to_string());
     assert!(codes[3].starts_with("im:"));
     // The old voucher form.
     codes.push("imv1:AQAMZ3cudGVzdDo3NDQzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into());
@@ -685,7 +685,7 @@ fn a_note_stays_apart_from_an_expired_or_newer_code() {
     // An expired group code still reads: the join shows "expired".
     let group = expired.encode().unwrap().to_string();
     // A code of a newer number.
-    let newer = "im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned();
+    let newer = with_magic(&all_codes()[0], b"IMINV099");
     for code in [group, newer] {
         let Parsed::Run(Action::Join(got, note)) =
             parse(&format!("/join {code} from work"))
@@ -694,5 +694,96 @@ fn a_note_stays_apart_from_an_expired_or_newer_code() {
         };
         assert_eq!(got.as_str(), code);
         assert_eq!(note.as_deref(), Some("from work"));
+    }
+}
+
+// The body of a real code with another magic, in the envelope.
+fn with_magic(code: &str, magic: &[u8; 8]) -> String {
+    let mut body = im_wire::envelope::open(code).unwrap().to_vec();
+    body[..8].copy_from_slice(magic);
+    im_wire::envelope::seal(&body).unwrap().to_string()
+}
+
+// The body of a real code with another magic, in the plain form before
+// the envelope.
+fn plain_with_magic(code: &str, magic: &[u8; 8]) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let mut body = im_wire::envelope::open(code).unwrap().to_vec();
+    body[..8].copy_from_slice(magic);
+    format!("im:{}", URL_SAFE_NO_PAD.encode(body))
+}
+
+fn link_code() -> String {
+    im_core::group::link_code::LinkCode {
+        endpoint: "127.0.0.1:7443".into(),
+        pin: Fixed([1; 32]),
+        join_box: Fixed([2; 32]),
+        write: Fixed([3; 32]),
+        secret: zeroize::Zeroizing::new([4; 32]),
+        expires_at: 1_800_000_600,
+        primary: im_core::group::MemberId(Fixed([5; 32])),
+    }
+    .encode()
+    .unwrap()
+    .to_string()
+}
+
+#[test]
+fn an_old_plain_personal_code_is_kept_out_of_a_chat() {
+    let codes = all_codes();
+    // The old plain form of each family: an IMINV007 code still holds a
+    // live right on the gateway.
+    let old = [
+        (plain_with_magic(&codes[2], b"IMINV007"), SecretKind::Invitation),
+        (plain_with_magic(&codes[0], b"IMINV005"), SecretKind::Invitation),
+        (plain_with_magic(&codes[1], b"IMINV006"), SecretKind::Invitation),
+        (plain_with_magic(&codes[3], b"IMVCH001"), SecretKind::Invitation),
+        (
+            plain_with_magic(&link_code(), b"IMLNK004"),
+            SecretKind::LinkCode,
+        ),
+    ];
+    for (code, kind) in old {
+        let (head, tail) = code.split_at(40);
+        for input in [
+            code.clone(),
+            format!("│ {code} │"),
+            format!("╭ Code ──╮\n│ {head} │\n│ {tail} │\n╰──╯\n"),
+        ] {
+            assert_eq!(secret_kind(&input), Some(kind), "{input}");
+            assert!(is_secret_text(&input));
+            assert!(!matches!(parse(&input), Parsed::Text(_)));
+        }
+    }
+}
+
+#[test]
+fn an_enveloped_code_is_kept_out_of_a_chat() {
+    let codes = all_codes();
+    let link = link_code();
+    let mut each = vec![
+        (codes[0].clone(), SecretKind::Invitation),
+        (codes[1].clone(), SecretKind::Invitation),
+        (codes[2].clone(), SecretKind::Invitation),
+        (codes[3].clone(), SecretKind::Invitation),
+        (link.clone(), SecretKind::LinkCode),
+        // A newer number of each family is a secret too.
+        (with_magic(&codes[0], b"IMINV099"), SecretKind::Invitation),
+        (with_magic(&codes[3], b"IMVCH099"), SecretKind::Invitation),
+        (with_magic(&link, b"IMLNK099"), SecretKind::LinkCode),
+    ];
+    each.push((format!("{} from work", codes[2]), SecretKind::Invitation));
+    for (code, kind) in each {
+        let (head, tail) = code.split_at(40);
+        for input in [
+            code.clone(),
+            format!("  {code}\n"),
+            format!("{head}\n{tail}"),
+            format!("╭ Code ──╮\n│ {head} │\n│ {tail} │\n╰──╯\n"),
+        ] {
+            assert_eq!(secret_kind(&input), Some(kind), "{input}");
+            assert!(is_secret_text(&input));
+            assert!(!matches!(parse(&input), Parsed::Text(_)));
+        }
     }
 }

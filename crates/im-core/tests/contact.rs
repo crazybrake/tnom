@@ -38,11 +38,18 @@ fn group_code() -> ContactCode {
     }
 }
 
+/// The body inside the envelope of a code: the magic first.
 fn raw(text: &str) -> Vec<u8> {
-    URL_SAFE_NO_PAD.decode(text.strip_prefix("im:").unwrap()).unwrap()
+    im_wire::envelope::open(text).unwrap().to_vec()
 }
 
+/// A body in the envelope.
 fn text(bytes: &[u8]) -> String {
+    im_wire::envelope::seal(bytes).unwrap().to_string()
+}
+
+/// A body in the plain form before the envelope.
+fn plain(bytes: &[u8]) -> String {
     format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
@@ -62,7 +69,8 @@ fn a_code_round_trips_and_is_canonical() {
     assert_eq!(decoded.endpoint, "127.0.0.1:7443");
     assert!(decoded.join_box == Fixed([2; 32]));
     assert_eq!(*decoded.secret, [4; 32]);
-    assert_eq!(decoded.encode().unwrap().as_str(), text.as_str());
+    // A fresh salt each time; the body inside is the same.
+    assert_eq!(raw(&decoded.encode().unwrap()), raw(&text));
 }
 
 #[test]
@@ -224,11 +232,13 @@ fn a_one_time_code_lives_one_day() {
 
 #[test]
 fn an_old_group_code_is_unsupported() {
-    // The format before the group ID: a direct magic with kind 1.
+    // The format before the group ID: the plain magic IMINV005 with
+    // kind 1.
     let mut bytes = raw(&code().encode().unwrap());
+    bytes[..8].copy_from_slice(b"IMINV005");
     bytes[8] = 1;
     bytes.extend_from_slice(&[0; 40]);
-    let Err(error) = ContactCode::decode(&text(&bytes), NOW) else {
+    let Err(error) = ContactCode::decode(&plain(&bytes), NOW) else {
         panic!("an old group code must fail");
     };
     assert!(error.is::<UnsupportedCode>(), "{error}");
@@ -247,13 +257,15 @@ fn an_expired_code_still_names_its_group() {
 
 #[test]
 fn the_first_contact_formats_say_older_version() {
-    for old in [b"IMINV003", b"IMINV004"] {
+    for old in [b"IMINV003", b"IMINV004", b"IMINV005", b"IMINV006"] {
         let mut bytes = raw(&code().encode().unwrap());
         bytes[..8].copy_from_slice(old);
-        let Err(error) = ContactCode::decode(&text(&bytes), NOW) else {
-            panic!("an old code must fail");
-        };
-        assert!(error.is::<UnsupportedCode>(), "{error}");
+        for form in [text(&bytes), plain(&bytes)] {
+            let Err(error) = ContactCode::decode(&form, NOW) else {
+                panic!("an old code must fail");
+            };
+            assert!(error.is::<UnsupportedCode>(), "{error}");
+        }
     }
 }
 
@@ -280,13 +292,44 @@ fn personal_code() -> ContactCode {
 fn a_personal_code_round_trips_with_its_right() {
     let text = personal_code().encode().unwrap();
     let bytes = raw(&text);
-    assert_eq!(&bytes[..8], b"IMINV007");
+    assert_eq!(&bytes[..8], b"IMINV010");
     let decoded = ContactCode::decode(&text, NOW).unwrap();
     assert_eq!(decoded.right, personal_code().right);
     assert_eq!(decoded.kind, GroupKind::Direct);
-    assert_eq!(decoded.encode().unwrap().as_str(), text.as_str());
-    // a code with no right keeps the magic IMINV005
-    assert_eq!(&raw(&code().encode().unwrap())[..8], b"IMINV005");
+    assert_eq!(raw(&decoded.encode().unwrap()), bytes);
+    // a code with no right has the magic IMINV008
+    assert_eq!(&raw(&code().encode().unwrap())[..8], b"IMINV008");
+    assert_eq!(&raw(&group_code().encode().unwrap())[..8], b"IMINV009");
+}
+
+#[test]
+fn a_direct_code_and_a_personal_code_have_one_length() {
+    let direct = code().encode().unwrap();
+    let personal = personal_code().encode().unwrap();
+    assert_eq!(direct.len(), personal.len());
+    assert_ne!(raw(&direct).len(), raw(&personal).len());
+}
+
+#[test]
+fn an_old_plain_personal_code_is_older() {
+    // The layout of IMINV007 is the body of today with the old magic,
+    // in the plain form before the envelope.
+    let mut bytes = raw(&personal_code().encode().unwrap());
+    bytes[..8].copy_from_slice(b"IMINV007");
+    let old = plain(&bytes);
+    let Err(error) = ContactCode::read(&old) else {
+        panic!("an old plain code must fail");
+    };
+    assert!(error.is::<UnsupportedCode>(), "{error}");
+    assert_eq!(
+        im_core::client::preview_code(&old),
+        Err(im_core::client::JoinProblem::Unsupported)
+    );
+    // An old magic in the envelope is older too.
+    let Err(error) = ContactCode::read(&text(&bytes)) else {
+        panic!("an old magic must fail");
+    };
+    assert!(error.is::<UnsupportedCode>(), "{error}");
 }
 
 #[test]
@@ -322,11 +365,11 @@ fn a_personal_code_with_a_cut_or_an_extra_byte_fails() {
 #[test]
 fn a_group_magic_with_the_direct_kind_fails() {
     let mut bytes = raw(&code().encode().unwrap());
-    bytes[..8].copy_from_slice(b"IMINV006");
+    bytes[..8].copy_from_slice(b"IMINV009");
     assert!(ContactCode::read(&text(&bytes)).is_err());
     // the same for a code with a right
     let mut bytes = raw(&personal_code().encode().unwrap());
-    bytes[..8].copy_from_slice(b"IMINV006");
+    bytes[..8].copy_from_slice(b"IMINV009");
     assert!(ContactCode::read(&text(&bytes)).is_err());
 }
 

@@ -32,14 +32,15 @@ pub fn check_link_code(text: &str) -> Result<(), &'static str> {
 }
 
 /// The text is a voucher code: the old `imv1:` prefix, or an `im:`
-/// code with the magic stem `IMVCH` (any number; a newer one gets its
-/// own text from `check_voucher_code`).
+/// code with the magic stem `IMVCH`, in the envelope with any number (a
+/// newer one gets its own text from `check_voucher_code`) or in the old
+/// plain form.
 pub fn is_voucher_code(text: &str) -> bool {
     text.trim().starts_with(VOUCHER_PREFIX) || has_voucher_magic(text)
 }
 
-/// The text is a contact code or a group code, by its magic. A link
-/// code and a voucher are no chat code.
+/// The text is a contact code or a group code, by its magic (an old
+/// plain code too). A link code and a voucher are no chat code.
 pub fn is_chat_code(text: &str) -> bool {
     im_core::group::contact::is_chat_code(text)
 }
@@ -116,16 +117,29 @@ mod tests {
         assert!(is_chat_code(&code));
         assert!(is_chat_code(&format!("  {}\n", code.as_str())));
         // An older and a newer magic are chat codes too: the start then
-        // gives the text of their age.
-        assert!(is_chat_code("im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
-        assert!(is_chat_code("im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
-        assert!(!is_chat_code(
-            "im:SU1MTkswMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-        ));
+        // gives the text of their age. An old plain code too.
+        assert!(is_chat_code(&sealed(b"IMINV004")));
+        assert!(is_chat_code(&sealed(b"IMINV099")));
+        assert!(is_chat_code(&plain(b"IMINV007")));
+        assert!(!is_chat_code(&sealed(b"IMLNK005")));
+        assert!(!is_chat_code(&plain(b"IMLNK004")));
         assert!(!is_chat_code("hello"));
         assert!(!is_chat_code("imv1:AAAA"));
-        // The magic of a link code: no chat code.
-        assert!(!is_chat_code("im:SU1MTkswMDQAAAAA"));
+    }
+
+    /// A body with the magic and padding, in the envelope.
+    fn sealed(magic: &[u8; 8]) -> String {
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&[0; 24]);
+        im_wire::envelope::seal(&bytes).unwrap().to_string()
+    }
+
+    /// The same body in the plain form before the envelope.
+    fn plain(magic: &[u8; 8]) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&[0; 24]);
+        format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
     fn voucher() -> String {
@@ -136,6 +150,7 @@ mod tests {
             right: Fixed([2; 32]),
         }
         .encode()
+        .to_string()
     }
 
     #[test]
@@ -150,20 +165,22 @@ mod tests {
 
     #[test]
     fn a_chat_code_and_a_link_code_are_no_voucher() {
-        // IMINV005 and IMLNK004, then padding.
-        assert!(!is_voucher_code("im:SU1JTlYwMDUAAAAAAAAAAAAAAAAAAAAA"));
-        assert!(!is_voucher_code("im:SU1MTkswMDQAAAAAAAAAAAAAAAAAAAAA"));
+        assert!(!is_voucher_code(&sealed(b"IMINV008")));
+        assert!(!is_voucher_code(&sealed(b"IMLNK005")));
+        assert!(!is_voucher_code(&plain(b"IMINV005")));
+        // An old plain voucher is a voucher by its magic.
+        assert!(is_voucher_code(&plain(b"IMVCH001")));
         assert!(!is_voucher_code("hello"));
         assert!(is_voucher_code("imv1:damaged"));
     }
 
     #[test]
     fn a_newer_voucher_gets_the_newer_text() {
-        // IMVCH002 and padding: a voucher form, from a newer version.
-        let newer = "im:SU1WQ0gwMDIAAAAAAAAAAAAAAAAAAAAA";
-        assert!(is_voucher_code(newer));
+        // IMVCH003 and padding: a voucher form, from a newer version.
+        let newer = sealed(b"IMVCH003");
+        assert!(is_voucher_code(&newer));
         assert_eq!(
-            check_voucher_code(newer),
+            check_voucher_code(&newer),
             Err("This code is from a newer version; update the app")
         );
         assert_eq!(

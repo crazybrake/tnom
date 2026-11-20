@@ -827,7 +827,7 @@ impl Client {
     /// makes nothing on the server, so a person with no registration
     /// can start here. The profile has no self group and no access
     /// until a voucher, an enrollment, or the right of a personal
-    /// code (`IMINV007`) gives it a gateway.
+    /// code (`IMINV010`) gives it a gateway.
     ///
     /// The state with the gateway is saved before the join. A refusal
     /// of the code or of the server, also a refusal that came as an
@@ -1000,7 +1000,7 @@ impl Client {
     }
 
     /// Creates a direct code that also holds a right to register on
-    /// the gateway (a personal invitation, magic `IMINV007`). One
+    /// the gateway (a personal invitation, magic `IMINV010`). One
     /// invitation of the budget pays the right. The budget is checked
     /// before anything is made. The expiry of the code is the expiry
     /// of the right. A new person opens it at the first start.

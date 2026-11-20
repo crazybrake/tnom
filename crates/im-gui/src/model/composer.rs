@@ -139,6 +139,7 @@ mod tests {
             right: im_wire::Fixed([2; 32]),
         }
         .encode()
+        .to_string()
     }
 
     /// A real direct code with a right, the personal invitation.

@@ -604,7 +604,7 @@ mod tests {
         let Start::Voucher(voucher) = start else {
             panic!("expected a voucher start");
         };
-        assert_eq!(voucher.code.as_str(), text);
+        assert_eq!(voucher.code.as_str(), text.as_str());
         assert!(wizard.input.is_empty());
     }
 
@@ -652,12 +652,28 @@ mod tests {
 
     #[test]
     fn an_older_or_newer_chat_code_is_hidden_and_sent() {
+        // A magic of 8 bytes and 20 zero bytes: an older and a newer
+        // magic in the envelope, and an old plain code.
+        let body = |magic: &[u8; 8]| {
+            let mut body = magic.to_vec();
+            body.extend_from_slice(&[0; 20]);
+            body
+        };
+        let sealed =
+            |magic| im_wire::envelope::seal(&body(magic)).unwrap();
+        let plain = |magic| {
+            use base64::{
+                engine::general_purpose::URL_SAFE_NO_PAD, Engine,
+            };
+            format!("im:{}", URL_SAFE_NO_PAD.encode(body(magic)))
+        };
         for text in [
-            "im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-            "im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            sealed(b"IMINV004").to_string(),
+            sealed(b"IMINV099").to_string(),
+            plain(b"IMINV007"),
         ] {
             let mut wizard = Wizard::incomplete();
-            wizard.input.push_str(text);
+            wizard.input.push_str(&text);
             assert!(wizard.masked());
             // The worker gives the text of the age of the code.
             assert!(matches!(
@@ -670,9 +686,22 @@ mod tests {
     #[test]
     fn a_bad_link_code_is_refused_and_cleared() {
         let mut wizard = Wizard::incomplete();
-        // The magic of a link code, but no fields: it is damaged.
-        wizard.input.push_str("im:SU1MTkswMDQAAAAA");
+        // The magic of a link code in the envelope, but no fields: it
+        // is damaged.
+        let mut body = b"IMLNK005".to_vec();
+        body.extend_from_slice(&[0; 20]);
+        let damaged = im_wire::envelope::seal(&body).unwrap();
+        wizard.input.push_str(&damaged);
+        assert!(wizard.masked());
         assert_eq!(wizard.submit().err(), Some(onboard::NOT_LINK_CODE));
+        assert!(wizard.input.is_empty());
+        // An old plain link code is from an older version.
+        wizard.input.push_str("im:SU1MTkswMDQAAAAA");
+        assert!(wizard.masked());
+        assert_eq!(
+            wizard.submit().err(),
+            Some("This code is from an older version; ask for a new code")
+        );
         assert!(wizard.input.is_empty());
     }
 

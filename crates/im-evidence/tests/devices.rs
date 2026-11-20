@@ -813,10 +813,9 @@ fn a_newer_link_code_says_newer_version() -> Result<()> {
     let mut second = fixture.client("d2")?;
     let code = first.link_device(PASSWORD)?;
     // Make the magic IMLNK009 with the same bytes after it.
-    let body = code.strip_prefix("im:").unwrap();
-    let mut bytes = URL_SAFE_NO_PAD.decode(body)?;
+    let mut bytes = im_wire::envelope::open(&code).unwrap().to_vec();
     bytes[..8].copy_from_slice(b"IMLNK009");
-    let newer = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
+    let newer = im_wire::envelope::seal(&bytes)?.to_string();
     let error = second.join_device(&newer, "Phone").unwrap_err();
     assert_eq!(problem(&error), Some(DeviceProblem::Newer));
     assert_eq!(
@@ -850,12 +849,16 @@ fn an_old_link_code_says_older_version() -> Result<()> {
     let mut first = fixture.client("d1")?;
     let mut second = fixture.client("d2")?;
     let code = first.link_device(PASSWORD)?;
-    let body = code.strip_prefix("im:").unwrap();
-    let mut bytes = URL_SAFE_NO_PAD.decode(body)?;
-    bytes[..8].copy_from_slice(b"IMLNK003");
-    let old = format!("im:{}", URL_SAFE_NO_PAD.encode(bytes));
-    let error = second.join_device(&old, "Phone").unwrap_err();
-    assert_eq!(problem(&error), Some(DeviceProblem::Older));
+    // The body of today in the plain form before the envelope, and an
+    // older magic in the envelope.
+    let mut bytes = im_wire::envelope::open(&code).unwrap().to_vec();
+    bytes[..8].copy_from_slice(b"IMLNK004");
+    let plain = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+    let sealed = im_wire::envelope::seal(&bytes)?.to_string();
+    for old in [plain, sealed] {
+        let error = second.join_device(&old, "Phone").unwrap_err();
+        assert_eq!(problem(&error), Some(DeviceProblem::Older));
+    }
     assert_eq!(
         DeviceProblem::Older.description(),
         "This code is from an older version; ask for a new code"

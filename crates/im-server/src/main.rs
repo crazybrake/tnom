@@ -615,7 +615,7 @@ fn vouchers(cli: &Cli, vault: Vault, tls: &TlsRecord, count: u32) -> Exit {
             let text = code_text("", &code.encode());
             println!("{}", *text);
         } else {
-            println!("{}", code.encode());
+            println!("{}", *code.encode());
         }
     }
     Exit::Ok

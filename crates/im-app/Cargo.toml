@@ -14,5 +14,6 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 im-server = { path = "../im-server" }
 tempfile.workspace = true

@@ -1035,12 +1035,11 @@ mod tests {
         ));
     }
 
-    // A magic of 8 bytes and 20 zero bytes, in the code form.
-    const OLDER: &str = "im:SU1JTlYwMDQAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    const NEWER: &str = "im:SU1JTlYwOTkAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-
-    fn code_of(text: &str) -> Zeroizing<String> {
-        Zeroizing::new(text.to_owned())
+    // A magic of 8 bytes and 20 zero bytes, in the envelope.
+    fn sealed(magic: &[u8; 8]) -> Zeroizing<String> {
+        let mut body = magic.to_vec();
+        body.extend_from_slice(&[0; 20]);
+        im_wire::envelope::seal(&body).unwrap()
     }
 
     fn start_with(code: Zeroizing<String>) -> Event {
@@ -1060,14 +1059,14 @@ mod tests {
 
     #[test]
     fn a_refused_chat_code_reports_its_reason() {
-        let older = start_with(code_of(OLDER));
+        let older = start_with(sealed(b"IMINV004"));
         assert!(matches!(
             older,
             Event::UnlockFailed(UnlockFailure::Code(
                 "This code is from an older version; ask for a new code"
             ))
         ));
-        let newer = start_with(code_of(NEWER));
+        let newer = start_with(sealed(b"IMINV099"));
         assert!(matches!(
             newer,
             Event::UnlockFailed(UnlockFailure::Code(

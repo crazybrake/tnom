@@ -502,6 +502,7 @@ fn voucher_of(b: &common::Service) -> String {
         right,
     }
     .encode()
+    .to_string()
 }
 
 /// Alice and bob with a chat; bob's first gateway shows other keys.

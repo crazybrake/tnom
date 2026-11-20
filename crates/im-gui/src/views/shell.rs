@@ -850,7 +850,7 @@ mod tests {
             let new_chat = screen.new_chat.read(cx);
             assert!(new_chat.joining);
             let field = new_chat.field.read(cx).value();
-            assert_eq!(field.as_ref(), code);
+            assert_eq!(field.as_ref(), code.as_str());
         });
     }
 

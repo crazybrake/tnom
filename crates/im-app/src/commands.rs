@@ -1,5 +1,5 @@
 use crate::action::Action;
-use im_core::group::link_code::is_link_code;
+use im_core::codes::{code_family, CodeFamily};
 use im_core::group::{Rights, Role};
 use im_core::server_code::{is_server_code, SERVER_CODE_PREFIX};
 use zeroize::Zeroizing;
@@ -170,38 +170,66 @@ fn has_code_line(input: &str, prefix: &str) -> bool {
     input.lines().any(|line| without_frame(line).starts_with(prefix))
 }
 
-// True when a line, without its frame, is a chat code or a voucher.
-// The magic table of each code decides, so that a code of any `im:`
-// form is seen. A panel copy can have a border and a title line.
-fn is_chat_line(line: &str) -> bool {
-    let bare = without_frame(line).trim_end_matches(is_frame);
-    crate::onboard::is_chat_code(bare)
-        || crate::onboard::is_voucher_code(bare)
+// The family of a text that is one whole code: in the envelope or an
+// old plain code (`code_family`), or an old `imv1:` voucher.
+fn family(text: &str) -> Option<CodeFamily> {
+    if text.starts_with(im_wire::voucher::VOUCHER_PREFIX) {
+        return Some(CodeFamily::Voucher);
+    }
+    code_family(text)
 }
 
-fn has_chat_line(input: &str) -> bool {
-    input.lines().any(is_chat_line)
+/// The first code in a text: the byte offset of its first word and its
+/// family. A code starts at a line that, without its frame, starts with
+/// the `im:` or the `imv1:` prefix; it can go on over the next words (a
+/// code wrapped over lines, or a panel copy with a border), and the
+/// words lose their frame. A code inside a line of other text is text.
+/// The magic table of each family decides, so that a code of each `im:`
+/// form is seen, an old plain code too.
+fn find_code(input: &str) -> Option<(usize, CodeFamily)> {
+    // The capacity never grows, so no partial copy stays in freed memory.
+    let mut joined = Zeroizing::new(String::with_capacity(MAX_JOIN_CODE));
+    let mut offset = 0;
+    for line in input.split_inclusive('\n') {
+        let start = offset + line.len() - without_frame(line).len();
+        offset += line.len();
+        let rest = &input[start..];
+        if !rest.starts_with("im:") && !rest.starts_with("imv1:") {
+            continue;
+        }
+        joined.clear();
+        for word in rest.split(is_frame).filter(|word| !word.is_empty()) {
+            if joined.len() + word.len() > MAX_JOIN_CODE {
+                break;
+            }
+            joined.push_str(word);
+            if let Some(family) = family(&joined) {
+                return Some((start, family));
+            }
+        }
+    }
+    None
+}
+
+// A chat code or a voucher: an invitation to a chat or to a server.
+fn has_chat_code(input: &str) -> bool {
+    matches!(
+        find_code(input),
+        Some((_, CodeFamily::Chat | CodeFamily::Voucher))
+    )
 }
 
 /// The invitation code in a text, with no frame, white space, or
-/// `/join`. The code starts at the first line that is a code (by its
-/// magic) and can go on over the next lines; with no such line, all the
-/// text is the code.
+/// `/join`. The code starts at the first word that starts a code (by
+/// its magic) and can go on over the next lines; with no such word, all
+/// the text is the code.
 pub fn invitation_code(input: &str) -> Zeroizing<String> {
     code_from(join_rest(input).unwrap_or(input))
 }
 
 /// A pasted code with no frame and no white space.
 pub fn code_from(rest: &str) -> Zeroizing<String> {
-    let mut start = 0;
-    let mut offset = 0;
-    for line in rest.split_inclusive('\n') {
-        if is_chat_line(line) || is_link_line(line) {
-            start = offset + line.len() - without_frame(line).len();
-            break;
-        }
-        offset += line.len();
-    }
+    let start = find_code(rest).map_or(0, |(start, _)| start);
     // The capacity never grows, so no partial copy stays in freed memory.
     let mut code = Zeroizing::new(String::with_capacity(rest.len()));
     for c in rest[start..].chars().filter(|c| !is_frame(*c)) {
@@ -276,26 +304,21 @@ pub enum SecretKind {
 pub const LINK_CODE_REFUSED: &str =
     "This is a device link code. Use it on your new device.";
 
-fn is_link_line(line: &str) -> bool {
-    is_link_code(without_frame(line).trim_end_matches(is_frame))
-}
-
-fn has_link_line(input: &str) -> bool {
-    input.lines().any(is_link_line)
-}
-
 /// The kind of secret in a text that holds an invitation code, a
 /// server code, or a link code, on any number of lines. Such text is
 /// never stored as a draft and never sent as a message.
 pub fn secret_kind(input: &str) -> Option<SecretKind> {
     if is_server_code(input) || has_code_line(input, SERVER_CODE_PREFIX) {
         Some(SecretKind::ServerCode)
-    } else if join_rest(input).is_some() || has_chat_line(input) {
+    } else if join_rest(input).is_some() {
         Some(SecretKind::Invitation)
-    } else if has_link_line(input) {
-        Some(SecretKind::LinkCode)
     } else {
-        None
+        match find_code(input)?.1 {
+            CodeFamily::Chat | CodeFamily::Voucher => {
+                Some(SecretKind::Invitation)
+            }
+            CodeFamily::Link => Some(SecretKind::LinkCode),
+        }
     }
 }
 
@@ -557,7 +580,7 @@ pub fn parse(input: &str) -> Parsed {
     if let Some(rest) = join_rest(input) {
         return parse_join(rest);
     }
-    if has_chat_line(input) {
+    if has_chat_code(input) {
         return parse_join("");
     }
     if let Some(rest) = device_join_rest(input) {

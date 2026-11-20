@@ -853,10 +853,29 @@ to do: the running server takes operator commands on a local control socket
 `imd --voucher N` then sends the command to the running server when one
 runs, and opens the profile itself only when none runs. the same path
 serves `--stats` (live numbers in place of the file), the key rotation, and
-later `--backup` (see "server statistics and backups"). open points: the
-authentication of the socket (file mode and peer credentials, or the
-profile password), a log line for each command with no secret in it, and
-the output of codes and QR codes through the socket.
+later `--backup` (see "server statistics and backups").
+
+owner decisions (2026-11-21) on the access to the socket:
+
+- the socket is local only, mode 0600, in the profile directory.
+- with no password: read-only commands. the statistics (see "server
+  statistics and backups"), the status of the server (version, uptime,
+  connections now, the database size, free disk, the age of the last
+  backup, the key periods and when they end), and a self-check (the
+  database opens and passes `PRAGMA quick_check`, the TLS certificate and
+  its end date, the token keys of the current period, the free disk above a
+  limit, the clock, the last errors by kind).
+- with the profile password: each command that makes or changes a secret or
+  the state: `--voucher N`, `--rotate-token-keys`, `--rotate-enrollment`,
+  `--backup`, `--restore`. the client of the socket asks for the password
+  each time; the server checks it as at the start (the vault key
+  derivation) and keeps no session. a wrong password gets a delay, and a
+  count of failures goes to the log and the statistics.
+
+open points: a log line for each command with no secret in it; the output
+of codes and QR codes through the socket (the codes must not go to the
+log); a lock, so that two commands that change the state do not run at the
+same time.
 
 ## a paid source of vouchers (Lightning or Cashu)
 

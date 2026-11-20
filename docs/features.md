@@ -48,7 +48,12 @@ change. the state is of 2026-11-09.
   (`an_own_name_hint_says_note`); `im_core::client::preview_code` names a
   code with no network (`a_preview_names_a_direct_chat_or_a_group`); the
   GUI "Enter a code" sheet shows the preview and a note field for a group.
-  the terminal `/join` sends `Action::JoinAsk`: the first Enter shows
+  a current device link code there gives `DeviceLinkCode`
+  (`group/contact.rs`) and `JoinProblem::LinkCode` ("This is a device link
+  code. Use it on your new device.", the text of `LINK_CODE_REFUSED`);
+  tests: `a_preview_line_names_the_code_or_its_problem`,
+  `a_chat_code_is_read_by_its_magic_only` (contact.rs unit tests). the
+  terminal `/join` sends `Action::JoinAsk`: the first Enter shows
   `preview_line` and the note (`ViewState.join_confirm`, "Enter joins; Esc
   cancels."), a second Enter of the same code and note joins, and an edit,
   Esc, or a chat change drops it; a code that does not read joins at once

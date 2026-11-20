@@ -580,13 +580,15 @@ contact code or a group code gives "This is an invitation code. Send it to
 CHAT?". a personal invitation, a voucher, or a server code gives "This code
 gives access to your server. Anyone in CHAT can use it first. Send it?" (in
 a group, CHAT is "the N members of CHAT"). a device link code is refused:
-use it on the new device. a one-line command that holds a code is refused
-too ("A command cannot carry a code; use /join CODE"); `/join` and
-`/device join` take their code as before. in the GUI, Enter shows the sheet
-"Send a code?"; while the sheet is open, Enter in the field does nothing,
-only its Send button sends, and Esc or Cancel closes it and keeps the text.
-a text with a code is never stored as a draft or kept for Up. `/enroll`
-accepts a server code only for the server of the profile.
+use it on the new device. in `/join` and in the GUI "Enter a code", a
+device link code shows "This is a device link code. Use it on your new
+device." a one-line command that holds a code is refused too ("A command
+cannot carry a code; use /join CODE"); `/join` and `/device join` take
+their code as before. in the GUI, Enter shows the sheet "Send a code?";
+while the sheet is open, Enter in the field does nothing, only its Send
+button sends, and Esc or Cancel closes it and keeps the text. a text with a
+code is never stored as a draft or kept for Up. `/enroll` accepts a server
+code only for the server of the profile.
 
 `/set` lists the settings of the profile, one on each line
 (`code-warning: on`). `/set code-warning on|off` turns the warning on or

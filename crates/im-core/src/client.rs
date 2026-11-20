@@ -26,8 +26,9 @@ use crate::{
     chat_crypto,
     group::{
         contact::{
-            seal_request, ContactCode, ExpiredCode, JoinRequest,
-            NewerCode, UnsupportedCode, LIFETIME, REQUEST_VERSION,
+            seal_request, ContactCode, DeviceLinkCode, ExpiredCode,
+            JoinRequest, NewerCode, UnsupportedCode, LIFETIME,
+            REQUEST_VERSION,
         },
         extension::{valid_own_name, valid_title},
         new_identity, AnswerRef, GroupKind, GroupState, InviteKind,
@@ -194,6 +195,9 @@ fn code_problem(error: anyhow::Error) -> anyhow::Error {
     }
     if error.is::<NewerCode>() {
         return JoinProblem::Newer.into();
+    }
+    if error.is::<DeviceLinkCode>() {
+        return JoinProblem::LinkCode.into();
     }
     match error.downcast_ref::<ExpiredCode>() {
         Some(ExpiredCode { kind: GroupKind::Group }) => {
@@ -468,6 +472,8 @@ pub enum JoinProblem {
     Unsupported,
     /// A code of a newer version.
     Newer,
+    /// A device link code: it is for a new device, not for a chat.
+    LinkCode,
 }
 
 impl JoinProblem {
@@ -483,6 +489,9 @@ impl JoinProblem {
             Self::Expired => "This invitation is used up or expired",
             Self::Unsupported => {
                 "This code is from an older version; ask for a new code"
+            }
+            Self::LinkCode => {
+                "This is a device link code. Use it on your new device."
             }
             Self::Newer => {
                 "This code is from a newer version; update the app"

@@ -1559,6 +1559,11 @@ fn a_preview_line_names_the_code_or_its_problem() {
         preview_line("im:abc").as_deref(),
         Some(im_core::client::JoinProblem::Invalid.description())
     );
+    // A device link code in "Enter a code" or `/join` says what it is.
+    assert_eq!(
+        preview_line(&link_code()).as_deref(),
+        Some(im_app::commands::LINK_CODE_REFUSED)
+    );
 }
 
 fn direct() -> im_core::client::NewDirect {

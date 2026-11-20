@@ -84,6 +84,19 @@ impl std::fmt::Display for UnsupportedCode {
 
 impl std::error::Error for UnsupportedCode {}
 
+/// A current device link code where a chat code goes. It is for a new
+/// device of the person, not for a chat.
+#[derive(Debug)]
+pub struct DeviceLinkCode;
+
+impl std::fmt::Display for DeviceLinkCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("device link code")
+    }
+}
+
+impl std::error::Error for DeviceLinkCode {}
+
 /// A code of a newer version than this reader knows.
 #[derive(Debug)]
 pub struct NewerCode;
@@ -224,7 +237,7 @@ impl ContactCode {
         };
         let magic = take(8)?;
         if LINK_MAGICS.iter().any(|link| *link == magic) {
-            return Err(UnsupportedCode.into());
+            return Err(DeviceLinkCode.into());
         }
         let current = magic == GROUP_MAGIC;
         let with_right = magic == RIGHT_MAGIC;
@@ -556,6 +569,9 @@ mod chat_code_tests {
         assert!(!is_chat_code("hello"));
         let newer = ContactCode::read(&sealed(b"IMINV099")).err().unwrap();
         assert!(newer.is::<NewerCode>(), "{newer}");
+        // A current link code gets its own reason.
+        let link = ContactCode::read(&sealed(b"IMLNK005")).err().unwrap();
+        assert!(link.is::<DeviceLinkCode>(), "{link}");
     }
 
     #[test]

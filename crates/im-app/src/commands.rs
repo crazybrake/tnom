@@ -343,12 +343,14 @@ pub fn code_and_note(rest: &str) -> (Zeroizing<String>, Option<String>) {
             code.push_str(word);
             let end = match preview_code(&code) {
                 Ok(_) => true,
-                // The magic of a newer or older code shows at once, so
-                // the first word names the code and a wrapped code of
+                // The magic of a newer or older code or of a link code
+                // shows at once, so the first word names the code and a wrapped code of
                 // this kind is not joined; its problem shows.
-                Err(JoinProblem::Newer | JoinProblem::Unsupported) => {
-                    index == first
-                }
+                Err(
+                    JoinProblem::Newer
+                    | JoinProblem::Unsupported
+                    | JoinProblem::LinkCode,
+                ) => index == first,
                 Err(_) => false,
             };
             if end {

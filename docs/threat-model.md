@@ -70,6 +70,17 @@ authenticity in that case.
   the joiner makes no log on the server, so a joiner gets no free log. only
   the holder of the read token that matches the posted hash reads an
   answer.
+- control: the note of a join request is a claim of the joiner, not an
+  identity. only the readers of the join box see it; it is gone after the
+  decision, and it never goes into own names or the group state. the
+  approver compares the request code (72 bits from the group ID and the
+  signature key of the leaf) on another channel.
+- control: a reject sends a sealed refusal through `Answer`. only a holder
+  of the `manage` token can post it, and the key comes from the join
+  secret, so the server cannot read it or forge one that a joiner accepts.
+  limit: the server can tell a refusal from a welcome by its size and by
+  the add commit that follows a welcome, so it learns the decision of the
+  approver, not the person.
 - limit: possession before first use can let a different person establish a
   contact. invitation possession alone must not produce verified status.
 - evidence: `completed_invitation_rejects_second_identity`,

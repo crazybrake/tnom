@@ -682,6 +682,37 @@ number from the server and is not stored twice (another hash gets
 cursors of the client keep a request from a second approval, also in a
 closed box.
 
+the note and the request code. the optional `note` of a join request
+follows the rules of an own name (1 to 32 bytes, the character rules of
+"own names"); the joiner checks it before any post, and the approver stores
+only a valid one. a note is not part of the group state. the request code
+is the first 72 bits of SHA-256 over `im-request-code-v1`, one zero byte,
+the group ID, and the signature key of the leaf in the key package; it is
+shown as 12 symbols of the verification code. the joiner and the approver
+both know its inputs, so they compare it on another channel.
+
+the refusal. a manager that rejects a request writes a sealed refusal
+through `Answer` into the answer slot of the request, with its `manage`
+token. the refusal is `nonce (24 bytes)` and XChaCha20-Poly1305 over JSON
+`{"version":1,"request":<SHA-256 of the key package>}`. the key is SHA-256
+over `im-join-refusal-v1`, one zero byte, and the join secret. the joiner
+opens the slot with its read token; a text that opens, names its key
+package, and has version 1 is a refusal, and the joiner shows "Your request
+to join was refused". a refusal for a slot that has an answer already gets
+`conflict` and is dropped. a server without the feature `answers` gets no
+refusal. the joiner of an attempt that ends by its time shows "The
+invitation ended with no answer".
+
+client payloads. a JSON payload that one client writes and another reads
+(`App`, `SelfApp`, `JoinRequest`, `LinkRequest`, `GatewayGrant`, the
+refusal, and the group and self extensions) has `version`, skips unknown
+fields, and is refused when its version is not the one that the reader
+knows. `LinkRequest` and `GatewayGrant` have `version: 1`; a grant with no
+version (older profile) reads as 1. a chat record of an unknown `kind` or
+of a higher version gives the history line "NAME sent a message from a
+newer version; update the app"; a record of a known kind and version with
+bad fields is dropped with no line.
+
 the welcome goes to the answer slot of the joiner as `IMW2`, the log number
 of the add commit (8 bytes), the chain hash at that number (32 bytes), and
 the MLS welcome. the joiner reads the group log from that number and starts

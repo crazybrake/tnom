@@ -58,7 +58,18 @@ clients of version 3 cannot use a server of version 4. what waits: no
 screen adds a second gateway by a voucher, shows a halted gateway or lifts
 its halt (stage E). client and server accept TLS 1.3 only.
 [docs/standards.md](docs/standards.md) names the standard behind each
-design choice. the group join name comes in stage D.
+design choice.
+
+the group join (stage D1) has a note and a request code. a person can add a
+note to `/join CODE [NOTE]` (default: none); it is a claim, not an
+identity, only the readers of the join box see it, and it is gone after the
+decision. both sides show a request code of 12 symbols. `/reject N` now
+sends a sealed refusal, and the joiner sees "Your request to join was
+refused"; an attempt that ends by its time shows "The invitation ended with
+no answer". a full outbox queues no refusal (the joiner then sees the
+no-answer line), and a server without the feature `answers` gets none (the
+manager's chat shows the upgrade problem). a chat record of a newer version
+shows "NAME sent a message from a newer version; update the app".
 
 group admission follows the [group admission plan][admission]: a one-time
 code admits once, each link request waits for an owner or an admin with

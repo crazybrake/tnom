@@ -24,6 +24,12 @@ change. the state is of 2026-11-09.
   `an_app_record_with_an_unknown_field_reads`,
   `events_a_record_of_an_unknown_kind_gives_a_newer_line`,
   `events_a_text_of_a_higher_version_gives_a_newer_line`.
+- a reject sends a sealed refusal through `Answer` (`seal_refusal`,
+  `open_refusal` in `group/contact.rs`; `Problem::RequestRefused` and
+  `Problem::NoAnswer` in `client.rs`). an attempt closed by the old-join
+  migration (`close_old_joins`) gets no such line. the note and the request
+  code (`identity::request_symbols`) are in `JoinRequest`, `PendingJoin`,
+  and `StoredRequest`; `LinkRequest` and `GatewayGrant` have `version` 1.
 - screens of a group join request: `/join CODE [NOTE]`
   (`join_takes_a_note_after_the_code`), `/requests` rows with note and code
   (`requests_list_shows_note_and_code`), the request code and the refusal

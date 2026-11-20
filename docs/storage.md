@@ -232,11 +232,14 @@ application tables, all inside the encrypted database, represent:
   holds the expected MLS group ID, the invitation kind, the join box with
   its write token, the invitation secret, the random read token of the
   answer, the key package, the exact sealed request, and whether the post
-  is not tried, unknown, or stored. the welcome removes these.
+  is not tried, unknown, or stored, and the optional note of the joiner
+  (`PendingJoin.note`). the welcome removes these.
 - a group chat also holds the group state of the last merged epoch, waiting
-  join requests, a read cursor for each join box, a pending commit with its
-  log number and follow-up records, the join boxes to close, a saved token
-  rotation, and whether it holds the write token.
+  join requests (`StoredRequest`, with the optional valid `note`; the note
+  is removed with the request at the decision), a read cursor for each join
+  box, a pending commit with its log number and follow-up records, the join
+  boxes to close, a saved token rotation, and whether it holds the write
+  token.
 - local names and aliases of group members, and the members whose codes the
   person compared. these never leave the device.
 - the own names from the group leaves, the hash chain of the group log with

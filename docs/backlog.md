@@ -308,23 +308,6 @@ release beyond the devices of the owner.
 - a rotated waiting commit with no `seq` is dropped at `left`, and the new
   write token never reaches the others (as before stage 3a).
 
-## group join name and request code
-
-owner decision 2026-11-13. a join request must let the approver decide:
-
-- the joiner types an own name for this group, kept in `im.member.v1` of
-  the key package leaf. the field is empty each time: no default name and
-  no prefill of the last name, because one name links chats.
-- the joiner sees a request code: a hash of the request key and the group
-  ID (64 to 80 bits) in the symbols of `identity/`, and tells it on another
-  channel. the approver sees "says: NAME" and the same code next to the
-  request. the 4-byte short ID is not enough: a 32-bit prefix can be
-  ground.
-- part of the design of gateways step 1 (the invitation flow). owner order
-  of 2026-11-13: gateways design, gateways code, devices stages 3b and 3c;
-  the iOS client later. a simplification pass was tried and stopped the
-  same day: the core had little duplication.
-
 ## slow tests
 
 done in part on 2026-11-14: `Cargo.toml` gives `argon2`, `blake2`, and
@@ -410,12 +393,10 @@ version in the repo, with tests that the new build reads them.
 found in the design of gateways stage C (2026-11-15). a group link is
 reusable and can go far. a holder of the link, also with no access to the
 server, can post until the box has 64 open requests (rows with no answer);
-a real joiner then gets `quota`. a reject is local to the client and writes
-no answer, so a rejected request keeps its slot until the server removes it
-after 14 days. a post makes no storage beyond the box limit, so the gateway
-is safe; the group is not. to do: a short refusal answer on reject, so that
-an approver frees the slot at once, or a limit for each poster that does
-not link posters.
+a real joiner then gets `quota`. a post makes no storage beyond the box
+limit, so the gateway is safe; the group is not. the refusal answer is done
+(stage D1): a reject frees the slot at once. still open: a limit for each
+poster that does not link posters.
 
 ## product name
 

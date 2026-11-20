@@ -979,7 +979,7 @@ class Proof:
         carol = self.start_client("carol", True)
         code = self.invitation()
         self.send(alice, ESC)
-        self.send(carol, "/join " + code + "\r")
+        self.send_join(carol, code)
         self.wait("parallel_join_is_announced", lambda: (
             "new ●" in alice.screen.display[0]
             and "New chat with" in alice.text()))
@@ -1070,8 +1070,15 @@ class Proof:
         self.send(actor, ESC)
         self.wait("panel_closed", lambda: title not in actor.text())
 
-    def join_group(self, actor, code):
+    def send_join(self, actor, code):
+        # The first Enter shows what the code names; a second one joins.
         self.send(actor, "/join " + code + "\r")
+        self.wait(actor.name + "_join_preview", lambda: (
+            "Enter joins" in actor.text()))
+        self.send(actor, "\r")
+
+    def join_group(self, actor, code):
+        self.send_join(actor, code)
         try:
             self.wait(actor.name + "_join_sent", lambda: (
                 "Invitation accepted" in actor.text()
@@ -1116,7 +1123,7 @@ class Proof:
             "Waiting to join" in bob.text()
             and "1 members" in self.top(alice)))
         # A second import while waiting posts no second request.
-        self.send(bob, "/join " + code + "\r")
+        self.send_join(bob, code)
         self.settle(2.0)
         self.require("link_reimport_reuses_the_attempt", (
             "3 requests" in self.top(alice)))
@@ -1135,7 +1142,7 @@ class Proof:
             for actor in (alice, bob, carol, dave)))
         self.pass_check("group_link_with_approval")
         # The code of a group that bob is in opens that chat again.
-        self.send(bob, "/join " + code + "\r")
+        self.send_join(bob, code)
         self.wait("member_import_opens_the_group", lambda: (
             "already" in bob.text() and title in self.top(bob)))
         self.settle(2.0)
@@ -1339,7 +1346,7 @@ class Proof:
         self.bob = self.start_client("bob", True)
         invitation = self.invitation()
         self.send(self.alice, ESC)
-        self.send(self.bob, "/join " + invitation + "\r")
+        self.send_join(self.bob, invitation)
         self.wait("both_setup_ready", lambda: all(
             "! unverified" in actor.screen.display[0]
             for actor in (self.alice, self.bob)))

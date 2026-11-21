@@ -280,6 +280,14 @@ spent start budget; the line does not tell which. the text "invite from
 DATE" is also not clear: it must say "no invitations left; the next one on
 DATE" (and "N invitations left" when there are some).
 
+the GUI shows the same text (owner, 2026-11-21): the Info panel of a group,
+section "Servers, invitations left", has the row "174.138.2.230 invite from
+2026-11-28". under a heading "invitations left" a person expects a number
+and does not see that it is 0. the text comes from `balance_text` in
+[`text.rs`](crates/im-app/src/text.rs), which both clients use, so one fix
+changes both. a better row: "0 left, next on 2026-11-28", and "3 left" when
+there are some.
+
 cause:
 
 - step 1 is not found yet. the notice (`note_asks`) and the answer

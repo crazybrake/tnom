@@ -58,7 +58,7 @@ state is in the table below.
 | gateways B: client tokens, gateways | [design][gw-d], [access][gw-a] | [plan][gw-pb] | merged |
 | gateways C: invitations | [design][gw-c-d] | [plan][gw-pc] | merged |
 | gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | merged |
-| gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | part 0 merged; main part planned on `feat/gateways-e2` |
+| gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | part 0 merged; main part done on `feat/gateways-e2`, not merged |
 | devices 3b: synced data | [design][devices-d] | no plan yet | later |
 | devices 3c: history | [design][devices-d] | no plan yet | later |
 | iOS client | no design yet | no plan yet | later |

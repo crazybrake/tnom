@@ -16,7 +16,11 @@ independent trusted channel before marking a peer verified.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
-trust. stages A, B, C, and D of five are in `master`; stage E is next.
+trust. stages A, B, C, and D of five are in `master`. stage E (part 0
+merged; the main part on `feat/gateways-e2`) adds the moved-chat line, the
+access line, the delay of a new member (`invite_state`), no note for a
+one-time group code, and `imd` under a supervisor
+([imd as a service](docs/server-service.md)).
 
 stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
 [`crates/im-token`](crates/im-token/src/lib.rs)), registration by an

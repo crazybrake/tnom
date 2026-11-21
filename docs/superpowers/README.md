@@ -82,10 +82,17 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - the start of `imd` under a supervisor (systemd, launchd, Docker): the
   password from a file, from systemd credentials, or from the environment
   ([backlog](../backlog.md), "start of the server under a supervisor").
+- a grey line at the start of a chat that came to a new device: its older
+  messages are on the other own devices ([backlog](../backlog.md), "a moved
+  chat says where its older messages are").
 - the screens that these changes need, in the terminal and in the GUI.
 
 the other candidates are in the [backlog](../backlog.md). the owner picks
 the final scope at the start of the design.
+
+the devices stages stopped after 3a on purpose: the owner put the gateways
+first, because access by invitation was needed sooner. the order after
+gateways E is devices 3b, then devices 3c, then the iOS client.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

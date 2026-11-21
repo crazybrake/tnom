@@ -380,7 +380,9 @@ cause: each code starts with `im:`, and iOS registers `im:` as the URL
 scheme of iMessage. the camera treats the text of the QR code as a link of
 that scheme.
 
-proposed fix (the owner decides; it touches the code format):
+proposed fix: the owner decided on 2026-11-21 that `im:` changes to a more
+unique prefix (way 2 below); the choice goes with the product name. way 1
+stays only as a stopgap.
 
 - the QR code holds the code with no `im:` prefix (the envelope inside has
   its own magic, `IMINV010` and the others), and each code field takes a

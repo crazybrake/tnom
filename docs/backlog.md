@@ -422,6 +422,12 @@ the owner picks the product name later. all names come from
 `crates/im-core/src/brand.rs`; the GUI process name in the menu bar is
 still "im-gui" and must come from `DISPLAY_NAME`.
 
+
+the code prefix `im:` changes with the name (owner, 2026-11-21): iOS holds
+`im:` for iMessage, so the iPhone camera opens our QR codes in Messages
+([BUGS.md](../BUGS.md), "the iPhone camera opens an invitation QR code in
+Messages"). the new prefix must be one that no known app holds; the iOS
+client registers it. old codes with `im:` stay readable.
 ## documents for users
 
 the owner asked on 2026-11-10 for documents for users, for the site and for

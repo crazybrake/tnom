@@ -931,6 +931,7 @@ mod tests {
                 halted: None,
                 halted_chat: None,
                 invite_balance: Some((0, 1_800_000_000)),
+                invite_delayed: false,
                 home: true,
             }],
             last_chat: None,

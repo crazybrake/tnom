@@ -1711,6 +1711,53 @@ fn a_gateway_without_the_feature_needs_an_upgrade() -> Result<()> {
 }
 
 #[test]
+fn a_right_registration_reads_its_delay() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let code = alice.create_invitation_on(0, &named("Chat"))?;
+    let (mut bob, _) = from_code(&fixture, "b", &code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    bob.balance(0)?;
+    alice.balance(0)?;
+    assert!(bob.snapshot()?.gateways[0].invite_delayed);
+    assert!(!alice.snapshot()?.gateways[0].invite_delayed);
+    assert!(!seen(&fixture, "invite_state").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_gateway_without_invite_state_gets_no_such_request() -> Result<()> {
+    struct Older(common::Direct);
+    impl im_core::mailbox::Mailbox for Older {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            let mut reply = self.0.request(operation)?;
+            if let Reply::Hello { features, .. } = &mut reply {
+                features.retain(|name| name != "invite_state");
+            }
+            Ok(reply)
+        }
+    }
+    let fixture = Fixture::new()?;
+    let shared = fixture.shared.clone();
+    let connector = move |_: &im_core::client::ConnectionInfo| {
+        Ok(Box::new(Older(common::Direct(shared.clone())))
+            as Box<dyn im_core::mailbox::Mailbox>)
+    };
+    let vault =
+        Vault::create(&fixture.root.path().join("a"), common::PASSWORD)?;
+    let mut alice = Client::initialize_with_voucher(
+        vault,
+        Box::new(connector),
+        &fixture.voucher(),
+    )?;
+    alice.balance(0)?;
+    assert!(seen(&fixture, "invite_state").is_empty());
+    assert!(!seen(&fixture, "balance").is_empty());
+    assert!(!alice.snapshot()?.gateways[0].invite_delayed);
+    Ok(())
+}
+
+#[test]
 fn a_lost_right_of_one_life_is_kept_for_a_call_of_that_life() -> Result<()>
 {
     for (first, second) in

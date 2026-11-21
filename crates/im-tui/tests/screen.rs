@@ -196,6 +196,7 @@ fn bottom_line_shows_offline_when_the_server_of_the_chat_is_down() {
         halted: None,
         halted_chat: None,
         invite_balance: None,
+        invite_delayed: false,
         home: false,
     }];
     let lines = screen(80, 12, &state, &mut ui);
@@ -571,6 +572,7 @@ fn status_panel_lists_each_gateway_with_its_invitations() {
         halted: None,
         halted_chat: None,
         invite_balance: Some((3, 0)),
+        invite_delayed: false,
         home: true,
     }];
     state.apply(im_app::worker::Event::Ready(shot));

@@ -1040,6 +1040,7 @@ mod tests {
             halted: None,
             halted_chat: None,
             invite_balance: balance,
+            invite_delayed: false,
             home: true,
         };
         assert!(balance_dropped(&[gateway(true, None)]));

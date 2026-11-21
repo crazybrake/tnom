@@ -44,6 +44,9 @@ const BALANCE_FRESH: Duration = Duration::from_secs(3600);
 pub(super) struct Balance {
     pub invite: u32,
     pub next_at: u64,
+    /// The registration waits for its first invitation: the delay of
+    /// a person who joined by an invitation.
+    pub delayed: bool,
     at: Instant,
 }
 
@@ -1240,13 +1243,30 @@ impl Client {
             .registration
             .clone()
             .ok_or(ClientProblem(Problem::NoAccess))?;
-        let reply = self.ask(gateway, Operation::Balance { secret })?;
-        let Reply::Balance { invite, next_at } = reply else {
-            return Err(unexpected());
+        // a gateway that names `invite_state` also tells the delay;
+        // an older one gets the `Balance` that it knows.
+        let detail = self
+            .need_feature(&state, gateway, features::INVITE_STATE)
+            .is_ok();
+        let (invite, next_at, delayed) = if detail {
+            let reply =
+                self.ask(gateway, Operation::InviteState { secret })?;
+            let Reply::InviteState { invite, next_at, delayed } = reply
+            else {
+                return Err(unexpected());
+            };
+            (invite, next_at, delayed)
+        } else {
+            let reply =
+                self.ask(gateway, Operation::Balance { secret })?;
+            let Reply::Balance { invite, next_at } = reply else {
+                return Err(unexpected());
+            };
+            (invite, next_at, false)
         };
         self.balances.insert(
             gateway,
-            Balance { invite, next_at, at: Instant::now() },
+            Balance { invite, next_at, delayed, at: Instant::now() },
         );
         Ok((invite, next_at))
     }

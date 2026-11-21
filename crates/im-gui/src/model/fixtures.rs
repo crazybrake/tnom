@@ -27,6 +27,7 @@ pub fn gateway(id: u32, name: &str) -> im_core::client::GatewayView {
         halted: None,
         halted_chat: None,
         invite_balance: Some((1, 0)),
+        invite_delayed: false,
         home: id == 1,
     }
 }

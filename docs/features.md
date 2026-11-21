@@ -772,6 +772,16 @@ change. the state is of 2026-11-21. the file of each module is in the
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
   `tests/server_process.rs` (`access_flags_are_checked_at_start`).
+- the delay on the screens: `Client::balance` asks `invite_state` when the
+  gateway names it, else `balance`; `GatewayView.invite_delayed` carries
+  the flag. texts: `balance_text(balance, delayed)` gives "0 left, you can
+  invite from DATE"; the off "Invitation with access" and an accept of an
+  ask say "A new member can invite from DATE". tests: `access.rs`
+  `a_right_registration_reads_its_delay`,
+  `a_gateway_without_invite_state_gets_no_such_request`; `views.rs`
+  `the_balance_text_names_the_delay`; `members.rs`
+  `the_off_reason_names_the_delay`; `state.rs`
+  `accept_in_the_delay_names_its_end`.
 - `invite_state` (stage E): the balance and `delayed` of a registration;
   the column `registrations.delay_until` is set by the redeem of an
   invitation right. code: `im-server/src/access.rs` (`invite_state`,

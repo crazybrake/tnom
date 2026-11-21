@@ -1307,6 +1307,7 @@ fn accept_with_no_invitation_left_fails_at_once() {
         halted: None,
         halted_chat: None,
         invite_balance: Some((0, 0)),
+        invite_delayed: false,
         home: true,
     }];
     state.apply(Event::Update(shot, true));
@@ -1415,6 +1416,7 @@ fn enrolled_only() -> im_core::client::GatewayView {
         halted: None,
         halted_chat: None,
         invite_balance: None,
+        invite_delayed: false,
         home: true,
     }
 }
@@ -1476,6 +1478,7 @@ fn home_gateway(
     im_core::client::GatewayView {
         registered,
         invite_balance: balance,
+        invite_delayed: false,
         ..enrolled_only()
     }
 }
@@ -1883,6 +1886,7 @@ fn a_chat_is_offline_only_when_its_gateway_is_down() {
         halted: None,
         halted_chat: None,
         invite_balance: None,
+        invite_delayed: false,
         home: id == 1,
     };
     let on = |id: &str, gw: &str| {
@@ -2017,4 +2021,34 @@ fn a_note_with_an_at_once_code_is_refused() {
     );
     let commands = state.dispatch(Action::Join(code, None));
     assert!(matches!(&commands[..], [Command::Import(_, None)]));
+}
+
+#[test]
+fn accept_in_the_delay_names_its_end() {
+    use im_core::client::GatewayView;
+    let mut asked = direct_with_peer(true);
+    asked.gateway = "home".into();
+    asked.asks = vec![ask_view("x", "dave", false, false)];
+    let mut state = open(vec![asked.clone()]);
+    let mut shot = snapshot(vec![asked]);
+    shot.gateways = vec![GatewayView {
+        id: 1,
+        name: "home".into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: Some((0, 1_800_000_000)),
+        invite_delayed: true,
+        home: true,
+    }];
+    state.apply(Event::Update(shot, true));
+    assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
+    let day = im_app::time::day(1_800_000_000);
+    assert_eq!(
+        notice(&state),
+        format!("A new member can invite from {day}")
+    );
 }

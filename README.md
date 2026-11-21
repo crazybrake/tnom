@@ -520,7 +520,7 @@ owner role to another member before it leaves.
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |
-| `/status` | show connection, server, profile, version, and the invitations left on each server ("N left" or "0 left, next on DATE"; ", offline" for a server that did not answer) |
+| `/status` | show connection, server, profile, version, and the invitations left on each server ("N left", "0 left, next on DATE", or "0 left, you can invite from DATE" in the first days of a person who joined by an invitation; ", offline" for a server that did not answer) |
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
 | `/devices` | show the devices of this person |
 | `/device link` | ask for the password, show a link code |

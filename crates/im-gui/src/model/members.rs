@@ -240,15 +240,17 @@ pub fn access_invitation(
             );
         }
         if let Some((0, next_at)) = home.invite_balance {
-            let mut reason =
-                AccessProblem::NoBudget.description().to_owned();
-            if next_at > 0 {
-                reason.push_str(&format!(
-                    "; the next one comes on {}. A new member gets the \
-                     first one some days after the join.",
-                    im_app::time::day(next_at)
-                ));
-            }
+            let day = im_app::time::day(next_at);
+            let reason = if home.invite_delayed && next_at > 0 {
+                format!("A new member can invite from {day}")
+            } else if next_at > 0 {
+                format!(
+                    "{}; the next one comes on {day}",
+                    AccessProblem::NoBudget.description()
+                )
+            } else {
+                AccessProblem::NoBudget.description().to_owned()
+            };
             return AccessInvitation::Off(
                 format!("{LABEL}{}", on_server(gateways)),
                 reason,
@@ -780,8 +782,21 @@ mod tests {
             halted: None,
             halted_chat: None,
             invite_balance: balance,
+            invite_delayed: false,
             home: true,
         }
+    }
+
+    #[test]
+    fn the_off_reason_names_the_delay() {
+        use super::{access_invitation, AccessInvitation::*};
+        let mut home = gateway(true, Some((0, 1_800_000_000)));
+        home.invite_delayed = true;
+        let Off(_, text) = access_invitation(&[home]) else {
+            panic!("the choice is on in the delay");
+        };
+        let day = im_app::time::day(1_800_000_000);
+        assert_eq!(text, format!("A new member can invite from {day}"));
     }
 
     #[test]
@@ -800,13 +815,6 @@ mod tests {
         };
         assert!(text.starts_with(reason));
         assert!(text.contains("the next one comes on 20"), "{text}");
-        assert!(
-            text.ends_with(
-                ". A new member gets the first one some days after the \
-                 join."
-            ),
-            "{text}"
-        );
         // a balance leaves it on
         assert_eq!(
             access_invitation(&[gateway(true, Some((3, 0)))]),

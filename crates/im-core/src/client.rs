@@ -443,6 +443,9 @@ pub struct GatewayView {
     /// and the time of the next step. Kept in memory only; none until
     /// the first read in this process.
     pub invite_balance: Option<(u32, u64)>,
+    /// The balance came with the delay of a person who joined by an
+    /// invitation: `next_at` is the end of that delay.
+    pub invite_delayed: bool,
     /// The home gateway: the one that holds the self group, or would
     /// hold it. New contacts and invitations are made on it.
     pub home: bool,
@@ -1795,6 +1798,10 @@ impl Client {
                     .balances
                     .get(&gateway.id)
                     .map(|balance| (balance.invite, balance.next_at)),
+                invite_delayed: self
+                    .balances
+                    .get(&gateway.id)
+                    .is_some_and(|balance| balance.delayed),
                 home: home == Some(gateway.id),
             })
             .collect();

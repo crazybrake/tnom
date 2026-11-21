@@ -813,12 +813,24 @@ impl AppState {
     /// a balance that is not known yet blocks nothing.
     fn no_chat_budget(&mut self) -> bool {
         let Some(chat) = self.active_chat() else { return false };
-        let spent = crate::text::chat_gateway(&self.snapshot, chat)
-            .is_some_and(|g| matches!(g.invite_balance, Some((0, _))));
-        if spent {
-            self.fail(AccessProblem::NoBudget.description());
-        }
-        spent
+        let Some(gateway) =
+            crate::text::chat_gateway(&self.snapshot, chat)
+        else {
+            return false;
+        };
+        let Some((0, next_at)) = gateway.invite_balance else {
+            return false;
+        };
+        let text = if gateway.invite_delayed && next_at > 0 {
+            format!(
+                "A new member can invite from {}",
+                crate::time::day(next_at)
+            )
+        } else {
+            AccessProblem::NoBudget.description().to_owned()
+        };
+        self.fail(text);
+        true
     }
 
     /// A personal invitation is made on the home gateway. It needs a

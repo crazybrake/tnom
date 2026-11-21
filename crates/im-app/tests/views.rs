@@ -267,6 +267,7 @@ fn gateway(
         halted: None,
         halted_chat: None,
         invite_balance: balance,
+        invite_delayed: false,
         home: true,
     }
 }
@@ -304,17 +305,40 @@ fn a_gateway_line_says_offline() {
 }
 
 #[test]
+fn the_balance_text_names_the_delay() {
+    use im_app::text::balance_text;
+    let day = im_app::time::day(1_700_000_000);
+    assert_eq!(
+        balance_text(Some((0, 1_700_000_000)), true),
+        Some(format!("0 left, you can invite from {day}"))
+    );
+    assert_eq!(
+        balance_text(Some((0, 1_700_000_000)), false),
+        Some(format!("0 left, next on {day}"))
+    );
+}
+
+#[test]
 fn the_balance_text_says_how_many_are_left() {
     use im_app::text::balance_text;
     let day = im_app::time::day(1_700_000_000);
     assert_eq!(
-        balance_text(Some((0, 1_700_000_000))),
+        balance_text(Some((0, 1_700_000_000)), false),
         Some(format!("0 left, next on {day}"))
     );
-    assert_eq!(balance_text(Some((0, 0))), Some("0 left".to_owned()));
-    assert_eq!(balance_text(Some((3, 0))), Some("3 left".to_owned()));
-    assert_eq!(balance_text(Some((1, 99))), Some("1 left".to_owned()));
-    assert_eq!(balance_text(None), None);
+    assert_eq!(
+        balance_text(Some((0, 0)), false),
+        Some("0 left".to_owned())
+    );
+    assert_eq!(
+        balance_text(Some((3, 0)), false),
+        Some("3 left".to_owned())
+    );
+    assert_eq!(
+        balance_text(Some((1, 99)), false),
+        Some("1 left".to_owned())
+    );
+    assert_eq!(balance_text(None, false), None);
 }
 
 #[test]
@@ -331,6 +355,7 @@ fn status_shows_the_invitation_balance() {
         halted: None,
         halted_chat: None,
         invite_balance: balance,
+        invite_delayed: false,
         home: true,
     };
     let mut shot = snapshot(Vec::new());

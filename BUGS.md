@@ -166,20 +166,14 @@ proposed fix: Enter in the password field runs the same action as the main
 button of the step, in each step of the login and the first start. add a
 view test that types a password and Enter.
 
-## Enter does not close the status sheet in the GUI
-
-found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
-
-what a person sees: a click on "Online" opens the sheet "Status" with the
-server lines and a button "Close". Enter does nothing; the person must
-click "Close".
-
-cause: `status_sheet` (`crates/im-gui/src/views/info.rs`) draws the sheet
-with a primary button, but no key handler maps Enter (or Esc, not checked)
-to `Action::ClosePanel`.
-
-proposed fix: Enter and Esc close the sheet, as the primary button does;
-the same rule for each sheet that has one primary button. add a key test.
+not reproduced in tests (part 0 of stage E, 2026-11-21): a real Enter key
+in the password field unlocks on the first try, after a cancelled Touch ID,
+and after a wrong password (`enter_in_the_password_field_unlocks`,
+`enter_unlocks_after_a_cancelled_touch_id`,
+`enter_unlocks_again_after_a_wrong_password` in
+`crates/im-gui/src/views/root.rs`). the owner's exact steps are needed: the
+first start or an open profile, Touch ID on or off, the keyboard layout,
+and the branch of the build.
 
 ## the text of the "+" menu does not fit its box
 
@@ -418,25 +412,6 @@ fix (owner, 2026-11-21): a one-time group code asks for no note.
   client sends a note that nobody reads.
 - the design of stage D and the [protocol](docs/protocol.md) say that the
   note is for a link code only.
-
-## Enter does not save a new group title in the GUI
-
-found on 2026-11-21 in `im-gui`.
-
-what a person sees: in the Info panel of a group, a person types a new
-title and presses Enter. nothing happens. the title changes only after a
-click on the button.
-
-cause: the field `title` in [`info.rs`](crates/im-gui/src/views/info.rs)
-has no subscription for `InputEvent::PressEnter`. the fields of the rename
-sheet, of the alias, of the own name, and of the chat name have one.
-`submit_title` ([`group_info.rs`](crates/im-gui/src/views/group_info.rs))
-runs only from the button. the test `the_title_field_performs_title` calls
-`submit_title` directly, so it does not see the defect.
-
-proposed fix: subscribe to `PressEnter` of `title` and call `submit_title`,
-as for the other fields. a GPUI test types a title, sends Enter, and
-expects the action `Title`.
 
 ## each chat shows "offline" when one server of the profile is down
 

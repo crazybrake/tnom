@@ -1210,9 +1210,13 @@ devices; the defects are in [BUGS.md](../BUGS.md).
 - `GatewayView` cannot tell the delay of an invited person from a spent
   budget. decide: a field from the server reply (the end of the delay), or
   a time that the client keeps at the redeem of a right.
-- the GUI tests of a field call the submit function directly, so a missing
-  `PressEnter` subscription goes through. check each `InputState` in the
-  views for Enter, and test with a key event.
+- GUI fields with no Enter subscription (checked in part 0 of stage E,
+  2026-11-21): the link uses and link days of the group Info (`info.rs`,
+  `link_uses`, `link_days`), the code field of the Devices window
+  (`devices.rs`, `im:...`), and the endpoint and pin of the advanced
+  first-start form (`onboarding.rs`, root `submit` only for `main`, `name`,
+  `enrollment`). decide for each: Enter runs the main button of its sheet.
+  test with a key event, as `enter_saves_the_group_title` does.
 
 ## colors of the chats in the GUI
 

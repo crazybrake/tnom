@@ -101,6 +101,11 @@ impl InfoPanel {
                     this.set_own_name(cx)
                 }
             }),
+            cx.subscribe(&title, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.submit_title(cx)
+                }
+            }),
             cx.observe_in(&bridge, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),

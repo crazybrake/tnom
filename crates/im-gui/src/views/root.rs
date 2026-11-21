@@ -423,6 +423,98 @@ mod tests {
     }
 
     #[gpui::test]
+    fn enter_in_the_password_field_unlocks(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(field_focused(window, cx));
+        let mut cx = gpui::VisualTestContext::from_window(*window, cx);
+        cx.simulate_input("secret password");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let screen =
+            window.update(&mut cx, |root, _, _| root.flow.screen).unwrap();
+        assert_eq!(screen, Screen::Working);
+    }
+
+    #[gpui::test]
+    fn enter_unlocks_after_a_cancelled_touch_id(cx: &mut TestAppContext) {
+        use crate::model::settings::GuiSettings;
+        use crate::platform::KeychainError;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        let settings = GuiSettings {
+            touch_id: true,
+            show_text: false,
+            ..GuiSettings::default()
+        };
+        settings.save(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        platform.queue_read(Err(KeychainError::Cancelled));
+        let window = cx.add_window(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        cx.run_until_parked();
+        let mut cx = gpui::VisualTestContext::from_window(*window, cx);
+        cx.simulate_input("secret password");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let screen =
+            window.update(&mut cx, |root, _, _| root.flow.screen).unwrap();
+        assert_eq!(screen, Screen::Working);
+    }
+
+    #[gpui::test]
+    fn enter_unlocks_again_after_a_wrong_password(
+        cx: &mut TestAppContext,
+    ) {
+        use im_app::worker::{Event, UnlockFailure};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let platform = Arc::new(FakePlatform::new());
+        let window = cx.add_window(|window, cx| {
+            Root::new(shared, platform, window, cx)
+        });
+        cx.run_until_parked();
+        let mut cx = gpui::VisualTestContext::from_window(*window, cx);
+        cx.simulate_input("wrong");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        bridge.update(&mut cx, |bridge, cx| {
+            let state = &mut bridge.session.state;
+            state.apply(Event::UnlockFailed(UnlockFailure::Password));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let screen =
+            window.update(&mut cx, |root, _, _| root.flow.screen).unwrap();
+        assert_eq!(screen, Screen::Password);
+        cx.simulate_input("secret password");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let screen =
+            window.update(&mut cx, |root, _, _| root.flow.screen).unwrap();
+        assert_eq!(screen, Screen::Working);
+    }
+
+    #[gpui::test]
     fn the_server_code_field_has_the_focus(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         cx.update(gpui_component::init);

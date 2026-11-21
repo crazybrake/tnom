@@ -1494,6 +1494,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn enter_saves_the_group_title(cx: &mut TestAppContext) {
+        use gpui::Focusable;
+        let (info, bridge, cx) = info(cx);
+        cx.update(|window, cx| {
+            let field = info.read(cx).title.clone();
+            field.update(cx, |f, cx| f.set_value("Team B", window, cx));
+            field.focus_handle(cx).focus(window, cx);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(performed(&bridge, cx), ["Title Team B"]);
+    }
+
+    #[gpui::test]
     fn a_check_box_changes_one_admin_right(cx: &mut TestAppContext) {
         let (info, bridge, cx) = info(cx);
         info.update(cx, |info, cx| {

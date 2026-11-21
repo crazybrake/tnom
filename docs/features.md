@@ -454,6 +454,13 @@ change. the state is of 2026-11-21. the file of each module is in the
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:
   `views/info.rs`.
+- GUI Enter: each field runs the main button of its screen; the Status
+  sheet closes on Enter (`views/shell_keys.rs`, `status_open`). tests send
+  a real key event: `root.rs` `enter_in_the_password_field_unlocks`,
+  `enter_unlocks_after_a_cancelled_touch_id`,
+  `enter_unlocks_again_after_a_wrong_password`; `group_info.rs`
+  `enter_saves_the_group_title`; `shell.rs`
+  `enter_closes_the_status_sheet`.
 - GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
   `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
 - GUI member menu from a sender name, and the member sheet:

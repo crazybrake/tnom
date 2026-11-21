@@ -825,6 +825,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn enter_closes_the_status_sheet(cx: &mut TestAppContext) {
+        use im_app::state::Panel;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.perform(Action::Status);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let panel = |cx: &mut gpui::VisualTestContext| {
+            bridge.read_with(cx, |bridge, _| {
+                let state = &bridge.session.state;
+                matches!(state.view_in(ViewId::MAIN).panel, Panel::Status)
+            })
+        };
+        assert!(panel(cx), "the Status sheet is open");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!panel(cx), "Enter closes the Status sheet");
+    }
+
+    #[gpui::test]
     fn a_pasted_code_stays_and_join_this_code_opens_enter_a_code(
         cx: &mut TestAppContext,
     ) {

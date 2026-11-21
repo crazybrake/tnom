@@ -102,6 +102,11 @@ impl Shell {
         }
     }
 
+    fn status_open(&self, cx: &App) -> bool {
+        let state = &self.bridge().read(cx).session.state;
+        matches!(state.view_in(self.view).panel, Panel::Status)
+    }
+
     fn layers(&self, window: &Window, cx: &App) -> Vec<Layer> {
         let mut layers = Vec::new();
         if self.layout(window, cx).info == Info::Over {
@@ -168,6 +173,14 @@ impl Shell {
         let Some(key) = key_of(&stroke.key, mods) else {
             return;
         };
+        // the Status sheet has one button, Close: Enter presses it, and
+        // the field under the sheet gets no Enter.
+        if key == Key::Enter && self.status_open(cx) {
+            cx.stop_propagation();
+            let view = self.view;
+            super::perform_in(self.bridge(), view, Action::ClosePanel, cx);
+            return;
+        }
         let (zone, field) = self.zone(window, cx);
         // inside the info panel Tab goes from field to button; the last
         // one leaves for the next zone through the window order.

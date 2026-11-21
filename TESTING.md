@@ -4,8 +4,8 @@
 
 this document tells how the project is tested, how to run the tests, and
 how much of the code the tests reach. the coverage below is of 2026-11-21,
-branch `feat/gateways-d` (stage D), on macOS: 1478 tests passed, none
-failed.
+branch `feat/gateways-d` (stage D), on macOS (1478 tests passed, none
+failed) and on Linux x86_64 (all tests passed).
 
 ## kinds of tests
 
@@ -26,10 +26,10 @@ failed.
   [GUI stand][gui-stand].
 - Linux: [`tests/linux/Dockerfile`][linux] gives a Linux image that runs
   the terminal proof on Linux binaries. on Linux, `cargo test` skips the
-  `im-gui` tests. the last Linux run was at the first-chat stage
-  (2026-10-30: 119 tests, 81 PTY checks, see the
-  [terminal evidence](docs/evidence/03-first-chat.md#linux-reproduction));
-  the later stages are not checked on Linux yet.
+  `im-gui` tests. the workspace tests and the coverage run pass on Linux
+  (2026-11-21, stage D). the terminal proof ran on Linux last at the
+  first-chat stage (2026-10-30, see the
+  [terminal evidence](docs/evidence/03-first-chat.md#linux-reproduction)).
 
 the [feature map](docs/features.md) names the tests of each feature.
 
@@ -61,18 +61,22 @@ coverage is the part of the code lines that the tests execute. it is
 measured with [cargo-llvm-cov] over all tests of the workspace. the
 terminal proof and the manual GUI checks are not in this number.
 
-| crate | lines | covered |
+| crate | macOS aarch64 | Linux x86_64 |
 | --- | ---: | ---: |
-| `im-wire` | 781 | 95.9% |
-| `im-token` | 395 | 95.9% |
-| `im-core` | 15526 | 93.5% |
-| `im-net` | 586 | 88.7% |
-| `im-app` | 2916 | 87.9% |
-| `im-gui` | 12786 | 87.1% |
-| `im-tui` | 3246 | 81.8% |
-| `im-cli` | 179 | 81.6% |
-| `im-server` | 2517 | 81.2% |
-| workspace | 38938 | 89.1% |
+| `im-wire` | 95.9% | 95.3% |
+| `im-token` | 95.9% | 95.9% |
+| `im-core` | 93.5% | 93.0% |
+| `im-net` | 88.7% | 87.0% |
+| `im-app` | 87.9% | 86.9% |
+| `im-gui` | 87.1% | stub only |
+| `im-tui` | 81.8% | 82.4% |
+| `im-cli` | 81.6% | 80.9% |
+| `im-server` | 81.2% | 81.3% |
+| workspace | 89.1% | 89.8% |
+| lines measured | 38938 | 25248 |
+
+on Linux, `im-gui` is a stub of three lines, so the Linux total has no GUI
+code; that is why it has fewer lines.
 
 the line count includes the unit test modules in the source files, so the
 number for the product code alone is a little lower. the least covered

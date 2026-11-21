@@ -357,6 +357,13 @@ backlog on `feat/gateways-b`, section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
+## iOS search revealed by pulling down
+
+the owner wants both the chat list search and the search inside a chat
+to stay hidden until a downward pull reveals the field. preserve
+ordinary scrolling and keep the existing desktop search behavior.
+search inside a chat also has a separate live report in [defects](../BUGS.md).
+
 ## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a
@@ -1132,9 +1139,11 @@ wishes of the owner, 2026-11-19, for `tnom-gui`:
    show no second frame (or no arrow-key move in the list, as Telegram does
    in that mode). in the wide window (the list and the open chat together)
    the frame may stay.
-2. a move into a chat: in a narrow window, the open of a chat has no
-   animation. to do: the chat slides in from the side, as a swipe does, and
-   slides out on "back".
+2. a move into a chat on macOS: in a narrow window, opening a chat has no
+   animation. the iOS entry and back gestures are tracked in the
+   [iOS chat entry plan][ios-chat-entry].
+
+[ios-chat-entry]: superpowers/plans/2026-11-21-chat-list-recency.md
 
 ## messages and keys in the GUI
 

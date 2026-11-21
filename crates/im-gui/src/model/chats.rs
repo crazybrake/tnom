@@ -3,6 +3,7 @@ use im_app::state::AppState;
 use im_app::text::clean_text;
 use im_core::client::{ChatId, ChatView, Verification};
 use im_core::group::GroupKind;
+use std::cmp::Reverse;
 
 const PREVIEW_CHARS: usize = 80;
 pub const DELETED: &str = "Message deleted";
@@ -25,13 +26,26 @@ pub struct ChatRow {
     pub group: bool,
 }
 
-/// The rows in snapshot order. The filter ignores case.
+/// Newer messages come first. Keep snapshot order when dates match.
+pub fn ordered_chats(state: &AppState) -> Vec<&ChatView> {
+    let mut chats: Vec<_> = state.snapshot.chats.iter().collect();
+    chats.sort_by_cached_key(|chat| {
+        Reverse(
+            chat.messages
+                .iter()
+                .filter(|message| message.event.is_none())
+                .map(|message| message.timestamp)
+                .max(),
+        )
+    });
+    chats
+}
+
+/// The rows in recency order. The filter ignores case.
 pub fn chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
     let filter = filter.trim().to_lowercase();
-    state
-        .snapshot
-        .chats
-        .iter()
+    ordered_chats(state)
+        .into_iter()
         .filter(|chat| chat.label.to_lowercase().contains(&filter))
         .map(|chat| ChatRow {
             id: chat.id.clone(),
@@ -96,6 +110,30 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["a"]);
         assert_eq!(chat_rows(&state, "").len(), 2);
+    }
+
+    #[test]
+    fn newest_message_wins_and_empty_chats_follow_at_the_end() {
+        let empty = chat("empty", "Empty");
+        let mut old = chat("old", "Old");
+        let mut first = message("m1", "old", false);
+        first.timestamp = 10;
+        let mut event = message("e", "", false);
+        event.timestamp = 100;
+        event.event = Some("A member joined".into());
+        old.messages = vec![first.clone(), event];
+
+        let mut latest = chat("latest", "Latest");
+        let mut recent = message("m2", "new", false);
+        recent.timestamp = 20;
+        latest.messages = vec![recent, first.clone()];
+        let mut same = chat("same", "Same time");
+        same.messages = vec![first];
+
+        let state = state(vec![empty, old, latest, same]);
+        let ids: Vec<_> =
+            chat_rows(&state, "").into_iter().map(|row| row.id).collect();
+        assert_eq!(ids, ["latest", "old", "same", "empty"]);
     }
 
     #[test]

@@ -43,7 +43,7 @@ navigation state intact until the swipe completes. menus, sheets, and
 search close on release. all 53 shell tests passed, including preview
 bounds and cancellation. the device build installed and launched.
 the owner confirmed that the previous screen is visible during the
-swipe on the installed app. the lock-screen biometric check is pending.
+swipe on the installed app.
 
 ## biometric lifecycle
 
@@ -53,15 +53,22 @@ protected-data loss. the system may make the scene temporarily inactive
 during a legitimate prompt, so simple inactivity blocks new reads.
 test rejection of an inactive read in the UIKit host. on the phone,
 check foreground unlock and lock the screen with a prompt pending.
-the owner saw periodic Face ID activity on the system lock screen.
-there is no evidence that the application caused every occurrence.
+the owner reproduced the activity with im open and saw none with im
+fully closed. a diagnostic trace showed an active callback after the
+protected-data lock notification and before background, while UIKit
+still reported data available. no Keychain read occurred in that sampled
+interval. block resume after the lock notification until the matching
+availability notification. automatic foreground unlock remains enabled.
+all five UIKit host tests passed. the owner repeated the check on the
+installed fix and confirmed normal behavior.
 
 ## verification
 
 the 52 shell tests passed, including the edge-back navigation test. all
-four UIKit host tests passed, including rejection of an inactive Keychain
-read. the iOS device build passed. the UIKit host does not exercise the
-edge gesture or a real Face ID prompt; those need an installed-app check.
+four initial UIKit host tests passed, including rejection of an inactive
+Keychain read. the follow-up passed five tests, including the active-scene
+callback during lock. the iOS device builds passed. the owner checked the
+swipe and the Face ID behavior on the installed updates.
 
 ## links and references
 

@@ -29,6 +29,12 @@ final class InputTests: XCTestCase {
             .waitForExistence(timeout: 5))
     }
 
+    func testActiveCallbackCannotReopenTheLockTransition() {
+        let app = launch()
+        app.buttons["Lock transition"].tap()
+        status(app, "activation=1,0,0,1")
+    }
+
     func testMessageOnly() {
         let app = launch()
         app.buttons["Message"].tap()

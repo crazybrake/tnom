@@ -184,7 +184,8 @@ static void wakeFrame(void *context) {
                          fromCoordinateSpace:space];
     CGRect overlap = CGRectIntersection(window.bounds, keyboard);
     CGFloat height = CGRectIsNull(overlap) ? 0 : overlap.size.height;
-    im_ios_metrics(safe.top, safe.bottom, safe.left, safe.right, height);
+    im_ios_metrics(safe.top, safe.bottom, safe.left, safe.right,
+                   height, UIAccessibilityIsReduceMotionEnabled());
 }
 - (void)keyboardChanged:(NSNotification *)note {
     NSValue *frame = note.userInfo[UIKeyboardFrameEndUserInfoKey];
@@ -259,9 +260,9 @@ static void wakeFrame(void *context) {
     gpui_ios_will_enter_foreground(NULL);
 }
 - (void)becomeActive {
-    if (!self.gpuiWindow) return;
+    if (!self.gpuiWindow || self.active) return;
+    if (!im_native_biometry_active(true)) return;
     self.active = YES;
-    im_native_biometry_active(true);
     im_ios_active(true);
     gpui_ios_did_become_active(NULL);
     self.frames.paused = NO;
@@ -272,12 +273,19 @@ static void wakeFrame(void *context) {
 }
 - (void)applicationProtectedDataWillBecomeUnavailable:
     (UIApplication *)app {
+    im_native_biometry_protected_data(false);
     if (!self.gpuiWindow) return;
-    im_native_cancel_biometry();
+    self.active = NO;
+    self.backSettling = 0;
     [self hideContents];
     self.closingProfile = YES;
     im_ios_background();
     [self poll];
+}
+- (void)applicationProtectedDataDidBecomeAvailable:(UIApplication *)app {
+    im_native_biometry_protected_data(true);
+    if (self.window.windowScene.activationState ==
+        UISceneActivationStateForegroundActive) [self becomeActive];
 }
 @end
 

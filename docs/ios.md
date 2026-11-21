@@ -13,7 +13,9 @@ groups, invitations, verification, search, names, admission, roles,
 deletion, history, drafts, and receipts. permission checks and encrypted
 storage are the same Rust code used on macOS.
 
-the phone uses one window. tap a chat to open it and use the back button
+the phone uses one window. chats with newer messages appear first; empty
+chats come last. tap a chat to slide it in from the right, or to open it
+immediately with Reduce Motion enabled. use the back button
 to return to the list. a rightward swipe starting in the first 36 points
 of the usable area, or in the left safe-area inset, also goes back one
 step. it closes the top sheet, menu, or search before leaving Info or a
@@ -147,8 +149,12 @@ requires a device passcode, and is bound to the current biometric set.
 cancelled or unavailable biometrics lead to password entry. the Keychain
 read starts only for the active scene with protected data available.
 entering the background or losing access to protected data invalidates
-any outstanding authentication context and discards its result. no Apple
-push credentials are needed for local builds or password unlock.
+any outstanding authentication context and discards its result. the
+protected-data lock notification blocks profile resume and new biometric
+reads until the matching availability notification. this also blocks an
+active-scene callback during lock. normal foreground return still starts
+automatic unlock when enabled. no Apple push credentials are needed for
+local builds or password unlock.
 
 the native host creates one UIWindow from a UIWindowScene and embeds the
 GPUI view controller. the scene delegate forwards active and background

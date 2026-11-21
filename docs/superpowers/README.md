@@ -68,7 +68,8 @@ state is in the table below.
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; not merged |
-| iOS edge back and biometric lifecycle | existing iOS design | [plan](plans/2026-11-21-ios-edge-back.md) | swipe live checked; biometric check pending |
+| iOS edge back and biometric lifecycle | existing iOS design | [plan](plans/2026-11-21-ios-edge-back.md) | implemented and live checked; not merged |
+| GUI chat order and iOS chat entry | existing iOS design | [plan](plans/2026-11-21-chat-list-recency.md) | implemented and live checked; not merged |
 
 
 ## the next stages

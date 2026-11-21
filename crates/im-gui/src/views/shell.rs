@@ -28,10 +28,10 @@ use crate::model::layout::{
 };
 use crate::model::settings::{GuiSettings, WindowPlace};
 use gpui::{
-    div, prelude::FluentBuilder, px, Anchor, App, AppContext, Context,
-    Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, Styled,
-    Subscription, Window,
+    div, prelude::FluentBuilder, px, Anchor, Animation, AnimationExt, App,
+    AppContext, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels,
+    Point, Render, Styled, Subscription, Task, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::PopupMenu;
@@ -41,8 +41,11 @@ use im_app::state::Phase;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub use super::shell_keys::bind_keys;
+
+const CHAT_OPEN: Duration = Duration::from_millis(220);
 
 pub struct Shell {
     bridge: Entity<Bridge>,
@@ -61,6 +64,8 @@ pub struct Shell {
     /// The layout of the last frame, for tests.
     pub(crate) last_layout: Option<Layout>,
     pub(super) phone_back_offset: Pixels,
+    pub(super) phone_open_timer: Option<Task<()>>,
+    phone_open_sequence: u64,
     /// A chat window moves when a person drags its header; the press
     /// place, and true after a drag so that its click does nothing.
     bar_press: Option<Point<Pixels>>,
@@ -206,6 +211,8 @@ impl Shell {
             menu_chat: None,
             last_layout: None,
             phone_back_offset: px(0.),
+            phone_open_timer: None,
+            phone_open_sequence: 0,
             bar_press: None,
             bar_moved: false,
             start_move: Window::start_window_move,
@@ -407,6 +414,19 @@ impl Shell {
 
     // A chat opened from the list: one panel mode shows the chat.
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.narrow == Narrow::List
+            && crate::mobile::is_phone(cx)
+            && !cx.reduce_motion()
+        {
+            self.phone_open_sequence += 1;
+            self.phone_open_timer = Some(cx.spawn(async |this, cx| {
+                cx.background_executor().timer(CHAT_OPEN).await;
+                let _ = this.update(cx, |shell, cx| {
+                    shell.phone_open_timer = None;
+                    cx.notify();
+                });
+            }));
+        }
         self.narrow = Narrow::Chat;
         self.focus_composer(window, cx);
         cx.notify();
@@ -421,8 +441,7 @@ impl Shell {
     ) {
         let state = &self.bridge.read(cx).session.state;
         if state.view_in(self.view).active.as_ref() == Some(&chat) {
-            self.narrow = Narrow::Chat;
-            self.focus_composer(window, cx);
+            self.opened(window, cx);
             return;
         }
         if self.secondary {
@@ -439,6 +458,7 @@ impl Shell {
 
     /// One panel mode: show the list in place of the chat.
     pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
+        self.phone_open_timer = None;
         self.narrow = Narrow::List;
         cx.notify();
     }
@@ -652,6 +672,9 @@ impl Render for Shell {
         let shown = self.layout(window, cx);
         self.last_layout = Some(shown);
         let offset = self.phone_back_offset;
+        let opening = shown.back
+            && self.phone_open_timer.is_some()
+            && !cx.reduce_motion();
         let (chat_offset, info_offset) = if offset > px(0.) {
             match self.layers(window, cx).last() {
                 Some(Layer::InfoOver) => (px(0.), offset),
@@ -674,7 +697,9 @@ impl Render for Shell {
             .key_handlers(div(), cx)
             .relative()
             .size_full()
-            .when(offset > px(0.), |screen| screen.overflow_hidden())
+            .when(opening || offset > px(0.), |screen| {
+                screen.overflow_hidden()
+            })
             .flex()
             .bg(background)
             .on_mouse_move(
@@ -684,7 +709,7 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drop_border()),
             );
-        if shown.list || chat_offset > px(0.) {
+        if shown.list || opening || chat_offset > px(0.) {
             let list = div()
                 .debug_selector(|| "back-preview-list".into())
                 .h_full()
@@ -716,8 +741,8 @@ impl Render for Shell {
         }
         if shown.chat {
             let chat = self.chat_column(&shown, info_offset, window, cx);
-            screen = screen.child(if chat_offset > px(0.) {
-                div()
+            if opening || chat_offset > px(0.) {
+                let chat = div()
                     .absolute()
                     .top_0()
                     .left(chat_offset)
@@ -725,10 +750,24 @@ impl Render for Shell {
                     .flex()
                     .bg(background)
                     .occlude()
-                    .child(chat)
+                    .child(chat);
+                if opening {
+                    let width = crate::mobile::content_bounds(window, cx)
+                        .size
+                        .width;
+                    screen = screen.child(chat.with_animation(
+                        ("phone-open-chat", self.phone_open_sequence),
+                        Animation::new(CHAT_OPEN),
+                        move |chat, progress| {
+                            chat.left(width * (1. - progress).powi(3))
+                        },
+                    ));
+                } else {
+                    screen = screen.child(chat);
+                }
             } else {
-                chat
-            });
+                screen = screen.child(chat);
+            }
         }
         if shown.info == Info::Column {
             screen = screen.child(
@@ -1584,6 +1623,48 @@ mod tests {
         let at = screen.read_with(cx, |s, _| s.menu.as_ref().map(|m| m.1));
         let at = at.expect("the menu is open");
         assert!(at.x > px(900.) && at.y < px(70.), "menu at {at:?}");
+    }
+
+    #[gpui::test]
+    fn opening_a_phone_chat_slides_over_the_list_unless_motion_is_reduced(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        let open = |cx: &mut gpui::VisualTestContext| {
+            screen.update(cx, |s, cx| {
+                s.sidebar
+                    .update(cx, |list, cx| list.select("a".into(), cx));
+            });
+            cx.run_until_parked();
+        };
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        open(cx);
+        assert!(cx.debug_bounds("back-preview-list").is_some());
+        assert!(
+            cx.debug_bounds("message-feed").unwrap().origin.x > px(0.)
+        );
+
+        cx.executor().advance_clock(super::CHAT_OPEN);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("back-preview-list").is_none());
+        assert_eq!(
+            cx.debug_bounds("message-feed").unwrap().origin.x,
+            px(0.)
+        );
+
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        open(cx);
+        assert!(cx.debug_bounds("back-preview-list").is_none());
+        assert_eq!(
+            cx.debug_bounds("message-feed").unwrap().origin.x,
+            px(0.)
+        );
     }
 
     #[gpui::test]

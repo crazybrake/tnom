@@ -220,8 +220,10 @@ pub extern "C" fn im_ios_metrics(
     left: f32,
     right: f32,
     keyboard: f32,
+    reduce_motion: bool,
 ) {
     update(|cx| {
+        cx.set_reduce_motion(reduce_motion);
         let mobile = Mobile {
             insets: Insets { top, bottom, left, right, keyboard },
         };

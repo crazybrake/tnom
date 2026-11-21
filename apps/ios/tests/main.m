@@ -87,6 +87,11 @@ static void record_edit(void) {
     [read addTarget:self action:@selector(readWhileInactive)
         forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:read];
+    UIButton *lock = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lock setTitle:@"Lock transition" forState:UIControlStateNormal];
+    [lock addTarget:self action:@selector(lockTransition)
+        forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:lock];
     self.status = [UILabel new];
     self.status.accessibilityIdentifier = @"Status";
     self.status.numberOfLines = 0;
@@ -118,6 +123,18 @@ static void record_edit(void) {
                 @"biometry=%d bytes=%zu", result, length];
         });
     });
+}
+- (void)lockTransition {
+    BOOL initial = im_native_biometry_active(true);
+    im_native_biometry_protected_data(false);
+    BOOL duringLock = im_native_biometry_active(true);
+    im_native_cancel_biometry();
+    BOOL afterBackground = im_native_biometry_active(true);
+    im_native_biometry_protected_data(true);
+    BOOL afterUnlock = im_native_biometry_active(true);
+    self.status.text = [NSString stringWithFormat:
+        @"activation=%d,%d,%d,%d",
+        initial, duringLock, afterBackground, afterUnlock];
 }
 - (void)showStatus {
     self.status.text = [NSString stringWithFormat:

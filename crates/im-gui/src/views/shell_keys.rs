@@ -3,6 +3,7 @@
 //! open layers, before the focused field sees them.
 use super::shell::Shell;
 use super::sidebar::Cursor;
+use crate::model::chats::ordered_chats;
 use crate::model::keys::{
     key_of, next_zone, previous_zone, resolve, Focus, Key, Layer, Mods,
     Move, Shown, Zone,
@@ -364,6 +365,7 @@ impl Shell {
         if !commit && offset > 0. {
             let preview = matches!(layer, None | Some(Layer::InfoOver));
             if preview {
+                self.phone_open_timer = None;
                 self.phone_back_offset = px(offset);
                 cx.notify();
             }
@@ -452,8 +454,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let state = &self.bridge().read(cx).session.state;
-        let ids: Vec<_> =
-            state.snapshot.chats.iter().map(|c| c.id.clone()).collect();
+        let ids: Vec<_> = ordered_chats(state)
+            .into_iter()
+            .map(|chat| chat.id.clone())
+            .collect();
         if ids.is_empty() {
             return;
         }
@@ -475,8 +479,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let state = &self.bridge().read(cx).session.state;
-        let chat =
-            state.snapshot.chats.get(number - 1).map(|c| c.id.clone());
+        let chat = ordered_chats(state)
+            .get(number - 1)
+            .map(|chat| chat.id.clone());
         if let Some(chat) = chat {
             self.open_chat(chat, window, cx);
         }

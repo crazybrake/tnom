@@ -585,6 +585,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   `enter_unlocks_again_after_a_wrong_password`; `group_info.rs`
   `enter_saves_the_group_title`; `shell.rs`
   `enter_closes_the_status_sheet`.
+- GUI chat order: [list model](../crates/im-gui/src/model/chats.rs)
+  sorts by newest message timestamp. group events do not move the chat.
+  ties keep snapshot order, and empty chats come last. the list cursor
+  stays with its chat across refresh, and navigation uses the same order.
+- iOS chat entry: [shell](../crates/im-gui/src/views/shell.rs) slides the
+  chat in from the right over the list and respects Reduce Motion.
+  shell tests exercise list selection and back navigation.
 - GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
   `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
 - GUI member menu from a sender name, and the member sheet:
@@ -626,7 +633,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   the shell view tests check the layer positions and back order.
 - iOS biometric lifecycle: the scene gates Keychain reads and cancels
   them on background or protected-data loss. the
-  [native adapter](../apps/ios/native/Platform.m) rejects inactive reads.
+  [native adapter](../apps/ios/native/Platform.m) blocks resume from the
+  lock notification until data becomes available. the native host test
+  covers an active callback within this interval.
 - iOS feed keyboard dismissal: `views/feed.rs` emits
   `FeedEvent::DismissKeyboard` for phone feed taps, including empty space;
   `views/shell.rs` requests native dismissal. menus and dialogs retain

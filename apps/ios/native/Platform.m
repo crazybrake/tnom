@@ -22,16 +22,25 @@ static int status(OSStatus result) {
 
 // The scene state and current read context belong to the main queue.
 static bool biometryActive;
+static bool protectedDataLocking;
 static LAContext *biometryRead;
 
-void im_native_biometry_active(bool active) {
-    biometryActive = active;
+bool im_native_biometry_active(bool active) {
+    biometryActive = active && !protectedDataLocking
+        && UIApplication.sharedApplication.protectedDataAvailable;
+    return biometryActive;
 }
 
 void im_native_cancel_biometry(void) {
     biometryActive = false;
     [biometryRead invalidate];
     biometryRead = nil;
+}
+
+void im_native_biometry_protected_data(bool available) {
+    // The will-lock notification arrives before the UIKit flag changes.
+    protectedDataLocking = !available;
+    if (!available) im_native_cancel_biometry();
 }
 
 int im_native_read_password(const char *account, uint8_t *output,

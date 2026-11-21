@@ -135,6 +135,7 @@ folder yet.
 
 ## links and references
 
+- [release 0.1](../release.md)
 - [backlog](../backlog.md)
 - [defects](../../BUGS.md)
 - [feature map](../features.md)

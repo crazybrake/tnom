@@ -1,0 +1,124 @@
+# release 0.1
+
+## status
+
+approved by the owner on 2026-11-21, after the product audit of the same
+day. update the marks of a scenario when a test or a live check changes
+them; a change of the scope needs the owner.
+
+this file tells what release 0.1 needs, what works, and what blocks it. the
+work itself goes through the [plans](superpowers/README.md), the
+[backlog](backlog.md), and the [defects](../BUGS.md); this file only points
+to them. it is not a second list of tasks.
+
+## scope
+
+the owner decided on 2026-11-21:
+
+- users: the owner and a few friends, on the server of the owner.
+- clients: the terminal client `im` and the macOS client `im-gui`. the iOS
+  client waits for a later release.
+- stages: gateways E, devices 3b, and devices 3c are in 0.1.
+- data: from the release of 0.1, each new version of the client and of the
+  server keeps the data of the version before it: the profiles, the chats,
+  and the server database. a new database or a new profile is not a way to
+  update.
+- versions: a new server works with each older client of 0.1.x. an old
+  client keeps its features and does not get the new ones; a person who
+  needs a new feature updates the client. the server tells its features in
+  `hello`, and a feature that the client does not know gives `upgrade` only
+  for that feature. clients of two or three versions in one chat are
+  normal: a record of a newer kind shows in an older client as a line that
+  asks for an update, and the chat goes on.
+- backup: 0.1 has no backup of a profile. the documents and the first start
+  tell the users: a profile lives only on its devices; a lost device with
+  no second own device is a lost profile.
+
+out of 0.1: a backup of a profile, "remove this device and sign out"
+([backlog](backlog.md)), iOS, servers of other operators as a main path,
+public users, the product name.
+
+## how a scenario is ready
+
+a closed task does not make a scenario ready. each scenario has two marks:
+
+- auto: an end-to-end test goes through the full scenario. for the core, a
+  test in [`crates/im-evidence/tests/`](../crates/im-evidence/tests/); for
+  the terminal, a check of
+  [`scripts/prove_first_chat.py`](../scripts/prove_first_chat.py); for the
+  GUI, a view test or a run of the
+  [GUI stand](../tools/gui-stand/README.md).
+- live: the owner did the scenario on real devices. the mark names the
+  date, the commit, and the client.
+
+a scenario is ready when both marks are there for the current commit of the
+release, and no open defect of [BUGS.md](../BUGS.md) blocks it.
+
+values: yes, part (a part of the scenario is covered), no.
+
+## scenarios
+
+| # | scenario | stage | auto | live | blocks |
+| --- | --- | --- | --- | --- | --- |
+| 1 | the owner runs `imd` on the own host, it starts again after a reboot, and it keeps its data | E | part | none recorded | supervisor start (E) |
+| 2 | a friend starts a profile from a voucher of the owner (terminal, macOS) | B | yes (core) | none recorded | prove script uses enrollment |
+| 3 | a friend starts a profile from a personal invitation, with no voucher | C | yes (core) | none recorded | — |
+| 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal) | none recorded | delete on a down server |
+| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal) | part (2026-11-21) | join note of a one-time code |
+| 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core) | fail (2026-11-21) | `/access accept`, balance texts |
+| 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core) | none recorded | — |
+| 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | no | no | stage 3b |
+| 9 | a new own device gets the saved messages and the history of each chat | 3c | no | no | stage 3c |
+| 10 | a profile opens again after a restart, with Touch ID on macOS; a crash loses no sent message | GUI, first chat | yes (core) | none recorded | Enter in the login window |
+| 11 | the server is down for a time, and the clients go on when it comes back | first chat, B | yes (core, terminal) | fail (2026-11-21) | "offline" on each chat |
+| 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | — | no | no | no rule and no test of an update |
+| 13 | a new user learns that a profile has no backup, at the first start and in the documents | — | no | no | no text yet |
+| 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | — | part | no | no stored samples of released frames |
+
+## audit findings
+
+found on 2026-11-21:
+
+1. the core is well covered: about 300 end-to-end tests in
+   `crates/im-evidence/tests/`. the layer between the core and the screens
+   is not: the worker and the state of `im-app`, and the GUI views. each
+   defect that the owner found on 2026-11-21 is in that layer. an example:
+   `one_gateway_down_leaves_the_others_working` passes in the core, but the
+   GUI marks each chat "offline", because the worker makes one flag of the
+   whole sync.
+1. no live check is recorded with its commit. "live" in the table above
+   comes only from [BUGS.md](../BUGS.md).
+1. the [manual check of im-gui](evidence/gui-manual-check.md) starts from a
+   server code and an enrollment. stage E removes the enrollment, so the
+   list needs the voucher and the invitation start.
+1. `scripts/prove_first_chat.py` starts its profiles by enrollment
+   (`explicit_setup_enrollment`). stage E must move it to vouchers, or the
+   terminal proof stops.
+1. scenario 12: stage C needed a new server database; the owner decided
+   that this is not allowed after the release of 0.1. no own rule of
+   updates was found: the profile and the server database need a version
+   and steps from each released version, and the repo needs stored samples
+   of each released profile and database, with tests that the new build
+   opens them (the same idea as "protocol rules for the release" in the
+   [backlog](backlog.md)).
+1. scenario 13: there is no backup of a profile, and the owner decided that
+   0.1 says so to its users. no text says it yet.
+1. scenario 14: version 4 of the protocol has `hello`, named features, and
+   the code `upgrade`, so a new feature can ask for an update. no test
+   keeps the frames of a released client and checks that a new server takes
+   them; the backlog item "protocol rules for the release" proposes the
+   stored samples. this item is now in 0.1.
+
+## blockers
+
+the defects of [BUGS.md](../BUGS.md) that block a scenario are in part 0 of
+stage E ([plans](superpowers/README.md), "the next stages"). the stages
+that are still open: E, 3b, 3c.
+
+## links and references
+
+- [plans and designs](superpowers/README.md)
+- [feature map](features.md)
+- [backlog](backlog.md)
+- [defects](../BUGS.md)
+- [testing](../TESTING.md)

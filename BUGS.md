@@ -270,6 +270,10 @@ refuse". bob runs `/access accept` in the same chat:
 dave gets no access, and bob has no way to give it. the terminal offered an
 action that cannot work.
 
+the steps, as far as the owner knows: a direct chat; bob's profile started
+by a voucher, dave's profile by an invitation (not sure). bob had made
+codes before in the same live check, so his budget could be spent.
+
 cause:
 
 - step 1 is not found yet. the notice (`note_asks`) and the answer

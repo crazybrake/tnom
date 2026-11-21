@@ -83,7 +83,10 @@ found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
 
 what a person sees: in a narrow window, the sheet of a new invitation shows
 only a part of the QR code; the rest is cut at the edge of the window, so a
-camera cannot read it.
+camera cannot read it. the buttons "Copy" and "Close" are below the QR code
+and go out of the window too, so the person cannot copy the code either
+(found later the same day): the invitation is made, but the person can
+neither scan it nor copy it.
 
 cause: not checked yet. a guess: the QR code has a fixed module of 4 px
 (`MODULE` in `crates/im-gui/src/views/new_chat.rs`, `qr_code`), so its side
@@ -94,7 +97,11 @@ code is about 560 characters), so the QR code has more modules than before.
 
 proposed fix: size the module from the free width of the sheet (the side
 fits the sheet width minus the padding, with a lower limit of 2 px for each
-module), and keep the quiet zone. add a view check of a narrow width.
+module), and keep the quiet zone. the buttons must stay visible in each
+window size: put "Copy" and "Close" above the QR code or in a fixed footer
+of the sheet, and let the body of the sheet scroll when the window is lower
+than the sheet. add a view check of a narrow and a low window that finds
+the Copy button inside the window.
 
 ## the owner of a group can do nothing with its invitations in the terminal
 

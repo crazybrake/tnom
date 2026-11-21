@@ -58,7 +58,7 @@ state is in the table below.
 | gateways B: client tokens, gateways | [design][gw-d], [access][gw-a] | [plan][gw-pb] | merged |
 | gateways C: invitations | [design][gw-c-d] | [plan][gw-pc] | merged |
 | gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | merged |
-| gateways E: open-profile voucher, end of enrollment | no design yet | [part 0][gw-pe0] | part 0 done on `feat/gateways-e`, not merged |
+| gateways E: open-profile voucher, end of enrollment | no design yet | [part 0][gw-pe0] | part 0 merged (2026-11-21); main part: design next |
 | devices 3b: synced data | [design][devices-d] | no plan yet | later |
 | devices 3c: history | [design][devices-d] | no plan yet | later |
 | iOS client | no design yet | no plan yet | later |
@@ -89,7 +89,7 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - the screens that these changes need, in the terminal and in the GUI.
 
 part 0 of stage E fixes defects before the main work (owner, 2026-11-21).
-it is done on `feat/gateways-e` (2026-11-21); the login Enter and step 1 of
+it is merged to `master` (2026-11-21); the login Enter and step 1 of
 `/access accept` stay open in [defects](../../BUGS.md). each one is in
 [defects](../../BUGS.md) or in the [backlog](../backlog.md):
 

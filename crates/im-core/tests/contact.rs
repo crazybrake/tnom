@@ -465,3 +465,19 @@ fn a_bad_note_is_refused_on_encode_and_reads_as_none() {
     bytes.pop();
     assert!(ContactCode::read(&text(&bytes)).is_err());
 }
+
+#[test]
+fn a_voucher_is_previewed_as_a_voucher() {
+    use im_core::client::{preview_code, CodePreview};
+    use im_wire::voucher::VoucherCode;
+    let voucher = VoucherCode {
+        endpoint: "gw.test:7443".into(),
+        pin: Fixed([1; 32]),
+        right: Fixed([2; 32]),
+    };
+    let coded = voucher.encode();
+    assert_eq!(
+        preview_code(&coded),
+        Ok(CodePreview::Voucher { server: "gw.test".into() })
+    );
+}

@@ -221,6 +221,9 @@ pub enum CodePreview {
     Direct { note: Option<String>, access: bool },
     /// A group, with its title.
     Group { title: String },
+    /// A voucher of an operator: it gives access to the server, not a
+    /// chat. `server` is the host of its endpoint.
+    Voucher { server: String },
 }
 
 /// The input of a new direct chat: the local name of the chat for its
@@ -251,6 +254,10 @@ impl NewDirect {
 /// Reads a code and says what it names. An unknown or damaged code is a
 /// `JoinProblem`. An expired direct code still previews.
 pub fn preview_code(text: &str) -> Result<CodePreview, JoinProblem> {
+    if let Ok(voucher) = VoucherCode::decode_checked(text.trim()) {
+        let server = gateway::host_of(&voucher.endpoint).to_owned();
+        return Ok(CodePreview::Voucher { server });
+    }
     let code =
         ContactCode::read(text.trim()).map_err(
             |error| match code_problem(error).downcast::<JoinProblem>() {

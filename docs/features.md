@@ -489,6 +489,15 @@ change. the state is of 2026-11-21. the file of each module is in the
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:
   `views/info.rs`.
+- voucher in an open profile: `preview_code` reads a voucher as
+  `CodePreview::Voucher { server }`; `Action::Join` of a voucher sends
+  `Command::Redeem` (`Client::redeem`, which adds a new gateway when
+  needed), so the GUI "Enter a code" and the terminal `/join` take a
+  voucher ("A voucher for SERVER"). tests: `im-core/tests/contact.rs`
+  `a_voucher_is_previewed_as_a_voucher`, `im-app/tests/state.rs`
+  `a_voucher_in_join_redeems`, `a_typed_join_of_a_voucher_names_it_first`;
+  the redeem itself: `access.rs`
+  `an_enrolled_profile_gets_a_registration_by_a_voucher`.
 - GUI "+" menu: "Invitation with access" is off with "Checking the
   invitations left…" until the worker read the balance of the home gateway,
   so it does not go on and then off (`access_invitation` in

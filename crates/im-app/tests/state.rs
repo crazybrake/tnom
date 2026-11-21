@@ -1946,3 +1946,38 @@ fn cancel_drops_the_delete_here_question() {
     assert!(state.dispatch(Action::CancelDeleteHere).is_empty());
     assert_eq!(state.delete_here, None);
 }
+
+fn voucher() -> Zeroizing<String> {
+    use im_wire::voucher::VoucherCode;
+    VoucherCode {
+        endpoint: "gw.test:7443".into(),
+        pin: Fixed([1; 32]),
+        right: Fixed([2; 32]),
+    }
+    .encode()
+}
+
+#[test]
+fn a_voucher_in_join_redeems() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = voucher();
+    let commands = state.dispatch(Action::Join(code.clone(), None));
+    let [Command::Redeem { code: sent }] = commands.as_slice() else {
+        panic!("expected a redeem");
+    };
+    assert_eq!(sent, &code);
+}
+
+#[test]
+fn a_typed_join_of_a_voucher_names_it_first() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = voucher();
+    assert!(state
+        .dispatch(Action::JoinAsk(code.clone(), None))
+        .is_empty());
+    let line = &state.view_in(im_app::view::ViewId::MAIN).join_confirm;
+    let line = line.as_ref().expect("a confirm").line.clone();
+    assert_eq!(line, "A voucher for gw.test");
+    let commands = state.dispatch(Action::JoinAsk(code, None));
+    assert!(matches!(&commands[..], [Command::Redeem { .. }]));
+}

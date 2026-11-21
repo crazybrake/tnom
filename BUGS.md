@@ -21,27 +21,6 @@ proposed fix: give the text a minimum width, and let the reason and the
 buttons move under the text when the row has no space. add a view check of
 a narrow width.
 
-## a profile with no registration cannot get one
-
-found on 2026-11-19 in `im-gui`, branch `feat/gateways-c` (`bf05f42`).
-
-what a person sees: alice (a profile that started by enrollment) gets an
-ask from bob. the bar shows "Invitations need a registration on this
-server; redeem a voucher", and Accept is off. alice cannot do what the text
-says: no screen of an open profile takes a voucher.
-
-cause: an enrollment gives access but no registration, so no invitation
-budget (stage C, correct). the redeem of a voucher in an open profile has
-no screen in the GUI or in the terminal; it is left for stage E. a voucher
-pasted in an open profile goes to "Enter a code" or the `/join` usage, and
-the join fails (see `docs/backlog.md`, "gateways stage C follow-ups").
-
-proposed fix: an open profile redeems a voucher: the GUI "Enter a code"
-takes a voucher, the terminal gets `/redeem CODE`. the core `redeem`
-exists. after it, the profile has a registration, a self group, and an
-invitation budget. until then, a profile that must invite starts from a
-voucher.
-
 ## an action that is off looks like a label in the chat Info
 
 found on 2026-11-19 in `im-gui`, branch `feat/gateways-c` (`bf05f42`).

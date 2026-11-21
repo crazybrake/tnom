@@ -208,7 +208,7 @@ impl Gateway {
 }
 
 /// The host part of an endpoint `host:port`.
-fn host_of(endpoint: &str) -> &str {
+pub(crate) fn host_of(endpoint: &str) -> &str {
     endpoint.rsplit_once(':').map_or(endpoint, |(host, _)| host)
 }
 

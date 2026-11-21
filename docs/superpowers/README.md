@@ -70,9 +70,9 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 [backlog](../backlog.md):
 
 - a person with an open profile and no registration on a gateway redeems a
-  voucher there. now only the first start reads a voucher
-  ([defects](../../BUGS.md), "a profile with no registration cannot get
-  one").
+  voucher there: done early, with part 0 (2026-11-21): "Enter a code" and
+  `/join` take a voucher. left for the main part: a screen that names the
+  voucher path for a profile with no access.
 - the old access by enrollment goes away: the enrollment secret and the
   server code `ims1:`. a new profile starts only by a voucher or by an
   invitation.

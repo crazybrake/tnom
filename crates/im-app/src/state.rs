@@ -5,8 +5,8 @@ use crate::text::{clean_text, preview_line};
 use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
-    preview_code, AccessProblem, AskView, ChatId, ChatView, InviteOptions,
-    Problem, Setup, Snapshot, Verification,
+    preview_code, AccessProblem, AskView, ChatId, ChatView, CodePreview,
+    InviteOptions, Problem, Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
@@ -1365,6 +1365,14 @@ impl AppState {
             }
             Action::Join(code, note) => {
                 self.action_pending = true;
+                // a voucher in the code field gives access to its server;
+                // it has no note.
+                if matches!(
+                    preview_code(&code),
+                    Ok(CodePreview::Voucher { .. })
+                ) {
+                    return vec![Command::Redeem { code }];
+                }
                 return vec![Command::Import(code, note)];
             }
             Action::JoinAsk(code, note) => {

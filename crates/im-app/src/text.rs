@@ -58,6 +58,9 @@ pub fn preview_line(code: &str) -> Option<String> {
         Ok(CodePreview::Group { title }) => {
             format!("Group: {}", clean_text(&title))
         }
+        Ok(CodePreview::Voucher { server }) => {
+            format!("A voucher for {}", clean_text(&server))
+        }
         Err(problem) => problem.description().to_owned(),
     })
 }

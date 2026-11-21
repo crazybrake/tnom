@@ -515,7 +515,7 @@ owner role to another member before it leaves.
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
 | `/contact [access] NAME [\| NOTE]` | create a code for a new direct chat named NAME; the receiver sees NOTE; `access` adds a one-time right to register on your server |
-| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group; the first Enter shows what the code names, a second Enter joins |
+| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group; the first Enter shows what the code names, a second Enter joins. a voucher (`im:` code of an operator) gives access to its server, also a new one: "A voucher for SERVER", then Enter |
 | `/join im:... met at the club` | example: join with the note "met at the club" |
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |

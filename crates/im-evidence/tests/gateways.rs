@@ -275,7 +275,7 @@ fn a_client_learns_the_features_of_a_gateway() -> Result<()> {
     let mut alice = fixture.client("alice")?;
     let features = alice.server_features(0)?;
     let exact: std::collections::BTreeSet<String> =
-        ["answers", "balance", "make_right"]
+        ["answers", "balance", "invite_state", "make_right"]
             .into_iter()
             .map(String::from)
             .collect();

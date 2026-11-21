@@ -61,10 +61,6 @@ pub enum Panel {
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
-/// The question after a leave that could not reach the server.
-pub const DELETE_HERE_TEXT: &str = "The server of this chat does not \
-    answer. Delete the chat on this device only? The other people do not \
-    see that you left.";
 /// The terminal command that answers it.
 pub const DELETE_HERE_HINT: &str = "/leave here";
 /// The terminal commands that add people to a new group.
@@ -280,6 +276,18 @@ impl AppState {
             Some(gateway) => Some(gateway.problem.is_none()),
             None => Some(online),
         }
+    }
+
+    /// The question of a delete on this device only, with the name of
+    /// its chat; none while no such question waits.
+    pub fn delete_here_text(&self) -> Option<String> {
+        let id = self.delete_here.as_ref()?;
+        let chat = self.snapshot.chats.iter().find(|c| c.id == *id)?;
+        let name = clean_text(&chat.label);
+        Some(format!(
+            "The server of {name} does not answer. Delete {name} on this \
+             device only? The other people do not see that you left."
+        ))
     }
 
     pub fn active_chat_of(&self, id: ViewId) -> Option<&ChatView> {
@@ -859,6 +867,10 @@ impl AppState {
 
     // A chat shows in one view at most, so other views let it go.
     fn select_in(&mut self, view: ViewId, id: ChatId) {
+        // the question of a delete on this device only is for its chat.
+        if self.delete_here.as_ref().is_some_and(|chat| *chat != id) {
+            self.delete_here = None;
+        }
         for (other, state) in self.views.iter_mut() {
             if *other != view && state.active.as_ref() == Some(&id) {
                 state.clear();
@@ -1124,7 +1136,8 @@ impl AppState {
             Event::ServerDown(chat) => {
                 self.action_pending = false;
                 self.delete_here = Some(chat);
-                self.say(DELETE_HERE_TEXT);
+                let text = self.delete_here_text().unwrap_or_default();
+                self.say(text);
                 if let Some(notice) = &mut self.notice {
                     notice.hint = Some(DELETE_HERE_HINT);
                 }
@@ -1642,14 +1655,16 @@ impl AppState {
                 }
             }
             Action::DeleteHere => {
-                let chat = self
-                    .delete_here
-                    .take()
-                    .or_else(|| self.cur().active.clone());
-                let Some(chat) = chat else {
+                let Some(chat) = self.cur().active.clone() else {
                     self.fail(SELECT_FIRST);
                     return Vec::new();
                 };
+                self.delete_here = None;
+                self.action_pending = true;
+                return vec![Command::DeleteHere(chat)];
+            }
+            Action::DeleteHereOf(chat) => {
+                self.delete_here = None;
                 self.action_pending = true;
                 return vec![Command::DeleteHere(chat)];
             }

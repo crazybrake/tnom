@@ -274,10 +274,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   with `ChatServerDown` and keeps the chat; the worker sends
   `Event::ServerDown`, and the person can delete the chat on this device
   only (`Client::delete_here`, `/leave here`, the GUI sheet "Delete on this
-  device?"). the peer then sees no "left" line, and a group keeps the own
-  entry until a manager removes it; the owner rule of `leave` holds. tests:
-  `chat_view.rs` `a_direct_chat_on_a_server_that_is_off_is_deleted_here`,
-  `groups.rs` `a_group_on_a_server_that_is_off_is_deleted_here`,
+  device?"); it sends no request (no refund; the `left` event for the own
+  devices waits for the next sync), and the question names its chat and
+  ends when another chat opens. the peer then sees no "left" line, and a
+  group keeps the own entry until a manager removes it; the owner rule of
+  `leave` holds. tests: `chat_view.rs`
+  `a_direct_chat_on_a_server_that_is_off_is_deleted_here`, `access.rs`
+  `a_delete_here_sends_nothing_to_the_server`, `state.rs`
+  `a_typed_leave_here_acts_on_the_active_chat`, `groups.rs`
+  `a_group_on_a_server_that_is_off_is_deleted_here`,
   `an_owner_with_others_cannot_delete_here`, `im-app/tests/state.rs`
   `a_failed_leave_on_a_down_server_offers_the_delete_here`, `commands.rs`
   `leave_here_is_the_delete_here_action`, `im-gui`
@@ -310,14 +315,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   an hour. the GUI Info of a chat shows only the server of that chat and
   its balance (`chat_gateway_line`, heading "Server of this chat").
 - online state: the profile is online when at least one gateway answered in
-  the last sync (`sync_online` in `im-app/src/worker.rs`). the header of a
-  chat says "offline" only when the gateway of that chat is down
+  the last sync (`sync_online` in `im-app/src/worker.rs`,
+  `Client::last_pass_answered`; a gateway with no request in the pass is no
+  answer). the header of a GUI chat and the bottom line of the terminal say
+  "offline" only when the gateway of that chat is down
   (`AppState::chat_online`), and a gateway line of `/status` and of the
   Status sheet ends with ", offline". tests: `worker.rs`
   `one_gateway_down_is_still_online`, `the_only_gateway_down_is_offline`;
   `im-app/tests/state.rs`
   `a_chat_is_offline_only_when_its_gateway_is_down`; `views.rs`
-  `a_gateway_line_says_offline`.
+  `a_gateway_line_says_offline`; `gateways.rs`
+  `a_pass_with_each_gateway_down_has_no_answer`; `im-tui`
+  `bottom_line_shows_offline_when_the_server_of_the_chat_is_down`.
 - GUI: `Banner::Ask` bars (`model/banners.rs`, `views/feed.rs`), member
   menu items `AskAccess`, `OfferAccess` with `access_block` for the reason
   (`model/members.rs`), servers list in Info.

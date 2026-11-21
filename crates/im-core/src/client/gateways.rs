@@ -52,6 +52,8 @@ struct Watched {
     /// Where the mailbox is connected to.
     connection: ConnectionInfo,
     down: bool,
+    /// A request got a reply since the start of the pass.
+    answered: bool,
     /// The features that the server named in its `hello`, asked at
     /// the first need and kept until the connection drops.
     features: Option<BTreeSet<String>>,
@@ -60,8 +62,10 @@ struct Watched {
 impl Mailbox for Watched {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
         let reply = self.mailbox.request(operation);
-        if reply.as_ref().is_err_and(is_down) {
-            self.down = true;
+        match &reply {
+            Err(error) if is_down(error) => self.down = true,
+            Err(_) => {}
+            Ok(_) => self.answered = true,
         }
         reply
     }
@@ -80,6 +84,8 @@ pub(super) struct Mailboxes {
     refused: BTreeSet<GatewayId>,
     /// In a pass, a gateway that is down gets no more requests.
     pass: bool,
+    /// At least one gateway gave a reply in the last pass.
+    last_answered: bool,
 }
 
 impl Mailboxes {
@@ -90,6 +96,7 @@ impl Mailboxes {
             deadline: None,
             refused: BTreeSet::new(),
             pass: false,
+            last_answered: false,
         }
     }
 
@@ -129,6 +136,7 @@ impl Mailboxes {
                     mailbox,
                     connection: connection.clone(),
                     down: false,
+                    answered: false,
                     features: None,
                 },
             );
@@ -194,6 +202,12 @@ impl Mailboxes {
             || self.open.get(&id).is_some_and(|mailbox| mailbox.down)
     }
 
+    /// At least one gateway gave a reply in the last pass. A gateway
+    /// that got no request in it counts as no answer.
+    pub fn last_answered(&self) -> bool {
+        self.last_answered
+    }
+
     /// Starts a pass with each gateway up.
     pub fn start_pass(&mut self) {
         self.clear();
@@ -209,6 +223,8 @@ impl Mailboxes {
                 .map(|(id, _)| id),
         );
         let down = ids.map(|id| (*id, Problem::Unavailable)).collect();
+        self.last_answered =
+            self.open.values().any(|mailbox| mailbox.answered);
         self.clear();
         self.pass = false;
         down
@@ -218,6 +234,7 @@ impl Mailboxes {
         self.refused.clear();
         for mailbox in self.open.values_mut() {
             mailbox.down = false;
+            mailbox.answered = false;
         }
     }
 

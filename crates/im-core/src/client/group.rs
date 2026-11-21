@@ -1531,17 +1531,25 @@ impl Client {
         self.delete_and_tell(&chat)
     }
 
-    /// Deletes a chat on this device only, with no record to the server
-    /// of the chat: for a server that does not answer. The other people
-    /// see no "left" line, and a group keeps the own entry until a
-    /// manager removes it. The own devices get the leave, as for
-    /// `leave`, and the owner rule of `leave` holds.
+    /// Deletes a chat on this device only, with no request at all: for
+    /// a server that does not answer, so the delete does not wait for
+    /// its timeouts. The other people see no "left" line, and a group
+    /// keeps the own entry until a manager removes it. The `left` event
+    /// for the own devices waits in the outbox for the next sync; there
+    /// is no refund. The owner rule of `leave` holds.
     pub fn delete_here(&mut self, id: ChatId) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(&id)?;
         let chat = state.chats[index].clone();
         owner_may_go(&chat)?;
-        self.delete_and_tell(&chat)
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(gid) = &chat.group {
+                super::transfer::queue_left(&mut state, gid)?;
+            }
+            delete_chat(conn, &mut state, &chat.id)?;
+            state.save(conn)
+        })
     }
 
     /// Deletes a direct chat on this device. A ready chat first tells

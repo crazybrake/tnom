@@ -1249,6 +1249,28 @@ to do:
 - tests: two and more chats get different colors; a picked color stays
   after a restart; the default comes back after a reset.
 
+## part 0 of stage E review residuals
+
+found in the final review of part 0 of stage E (2026-11-21).
+
+- `mark_down` (`client/group.rs`, via `gateways::is_down`) calls each error
+  that is not a `ServiceError` "down": also a TLS pin mismatch or an
+  invalid reply. and a direct chat whose log the server refuses for good
+  (`Expired`) gets no delete-here sheet in the GUI; the terminal has
+  `/leave here`.
+- the hint "The ask is in CHAT" of `/access accept` does not apply the name
+  and the id filters of the command; two direct chats with one label give a
+  hint that does not tell which.
+- `chat_gateway` (`im-app/src/text.rs`) finds the gateway of a chat by its
+  shown name; two gateways on one host with other ports have the same name.
+  carry a `GatewayId` in `ChatView`.
+- Enter for the Status sheet is caught before the other layers
+  (`shell_keys.rs`): a sheet that opens above Status loses its Enter.
+- a QR code of more than about 159 modules is wider than the sheet at the
+  lower limit of 2 px; the free width does not count the 1 px border.
+- `note_asks` notices only the first new ask of a snapshot (older than part
+  0).
+
 ## remove a server from a profile
 
 found on 2026-11-21, when a first server of a profile went off for good

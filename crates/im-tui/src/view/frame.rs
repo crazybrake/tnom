@@ -130,7 +130,12 @@ fn status_line(
     width: u16,
     feed: &Feed,
 ) -> Line<'static> {
-    let (mark, mark_style) = match state.online {
+    // in a chat, the state of the server of that chat.
+    let online = match state.active_chat() {
+        Some(chat) => state.chat_online(chat),
+        None => state.online,
+    };
+    let (mark, mark_style) = match online {
         Some(true) => ("● online", style.good()),
         Some(false) => ("● offline", style.error()),
         None => ("● connecting", style.warning()),

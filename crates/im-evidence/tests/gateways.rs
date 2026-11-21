@@ -115,6 +115,7 @@ fn one_gateway_down_leaves_the_others_working() -> Result<()> {
     let error = bob.sync().unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::Unavailable));
     assert!(b.shared.requests() - before <= 1);
+    assert!(bob.last_pass_answered(), "gateway a answered in the pass");
     let _ = alice.sync();
     assert_eq!(texts(&alice.snapshot()?, &alice_a), ["on a"]);
     alice.send(alice_a.clone(), "from a")?;
@@ -281,5 +282,22 @@ fn a_client_learns_the_features_of_a_gateway() -> Result<()> {
     assert_eq!(features, exact);
     alice.server_features(0)?;
     assert_eq!(fixture.shared.count("hello"), 1);
+    Ok(())
+}
+
+#[test]
+fn a_pass_with_each_gateway_down_has_no_answer() -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "a", true)?;
+    let mut bob = client(&fixture, &b, "b", true)?;
+    let code = alice.create_contact(&named("Chat"))?;
+    bob.join(&code)?;
+    pump(&mut alice, &mut bob)?;
+    bob.sync()?;
+    assert!(bob.last_pass_answered());
+    fixture.fault(Fault::Down);
+    b.shared.fault(Fault::Down);
+    assert!(bob.sync().is_err());
+    assert!(!bob.last_pass_answered(), "nothing answered");
     Ok(())
 }

@@ -81,6 +81,8 @@ pub enum Action {
     /// Deletes the active chat on this device only, with no record to
     /// its server (`/leave here`).
     DeleteHere,
+    /// The same for the chat that the question names (the GUI sheet).
+    DeleteHereOf(ChatId),
     /// Drops the question of a delete on this device only.
     CancelDeleteHere,
     /// Sets or removes the own name in the active group.

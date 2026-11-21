@@ -180,6 +180,30 @@ fn bottom_line_shows_state_profile_and_hints() {
 }
 
 #[test]
+fn bottom_line_shows_offline_when_the_server_of_the_chat_is_down() {
+    use im_core::client::{GatewayView, Problem};
+    let mut on_old = chat("a", "bob");
+    on_old.gateway = "old".into();
+    let (mut state, mut ui) = open(vec![on_old]);
+    state.online = Some(true);
+    state.snapshot.gateways = vec![GatewayView {
+        id: 1,
+        name: "old".into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem: Some(Problem::Unavailable),
+        halted: None,
+        halted_chat: None,
+        invite_balance: None,
+        home: false,
+    }];
+    let lines = screen(80, 12, &state, &mut ui);
+    let last = lines.last().unwrap();
+    assert!(last.contains("offline"), "{last}");
+}
+
+#[test]
 fn a_notice_is_on_the_bottom_line() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.notice = Some(im_app::state::Notice {

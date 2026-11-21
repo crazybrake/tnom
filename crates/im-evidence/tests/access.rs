@@ -706,6 +706,27 @@ fn deleting_a_chat_after_the_peer_left_refunds() -> Result<()> {
 }
 
 #[test]
+fn a_delete_here_sends_nothing_to_the_server() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = registered(&fixture)?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact(&named("Chat"))?;
+    let bob_chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
+    let chat = first_chat(&alice);
+    bob.leave(bob_chat)?;
+    common::pump(&mut alice, &mut bob)?;
+    fixture.fault(Fault::Down);
+    let before = fixture.shared.requests();
+    alice.delete_here(chat)?;
+    // a server that does not answer gets no refund and no flush, so the
+    // delete does not wait for its timeouts.
+    assert_eq!(fixture.shared.requests(), before);
+    assert!(alice.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
 fn deleting_a_chat_while_the_peer_reads_refunds_nothing() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, alice_chat, _) = {

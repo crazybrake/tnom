@@ -517,17 +517,13 @@ pub fn delete_here_sheet(
     cx: &App,
 ) -> Option<AnyElement> {
     let state = &bridge.read(cx).session.state;
-    state.delete_here.as_ref()?;
+    let chat = state.delete_here.clone()?;
+    let text = state.delete_here_text()?;
     let muted = cx.theme().muted_foreground;
     let (keep, delete) = (bridge.clone(), bridge.clone());
     let card = sheet("Delete on this device?", cx)
         .debug_selector(|| "delete-here-sheet".into())
-        .child(
-            div()
-                .text_sm()
-                .text_color(muted)
-                .child(im_app::state::DELETE_HERE_TEXT),
-        )
+        .child(div().text_sm().text_color(muted).child(text))
         .child(
             buttons()
                 .child(
@@ -548,12 +544,8 @@ pub fn delete_here_sheet(
                         .label("Delete")
                         .debug_selector(|| "delete-here-yes".into())
                         .on_click(move |_, _, cx| {
-                            perform_in(
-                                &delete,
-                                view,
-                                Action::DeleteHere,
-                                cx,
-                            )
+                            let act = Action::DeleteHereOf(chat.clone());
+                            perform_in(&delete, view, act, cx)
                         }),
                 ),
         );

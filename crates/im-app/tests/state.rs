@@ -1912,16 +1912,31 @@ fn a_failed_leave_on_a_down_server_offers_the_delete_here() {
     let shown = state.notice.as_ref().expect("a question");
     assert_eq!(
         shown.text,
-        "The server of this chat does not answer. Delete the chat on this \
-         device only? The other people do not see that you left."
+        "The server of ann does not answer. Delete ann on this device \
+         only? The other people do not see that you left."
     );
+    assert_eq!(state.delete_here_text().as_deref(), Some(&shown.text[..]));
     assert_eq!(shown.hint, Some("/leave here"));
-    let commands = state.dispatch(Action::DeleteHere);
+    let commands = state.dispatch(Action::DeleteHereOf("a".into()));
     let [Command::DeleteHere(id)] = commands.as_slice() else {
         panic!("expected a delete here command");
     };
     assert_eq!(id, "a");
     assert_eq!(state.delete_here, None);
+}
+
+#[test]
+fn a_typed_leave_here_acts_on_the_active_chat() {
+    let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
+    state.dispatch(Action::SelectChat("a".into()));
+    state.apply(Event::ServerDown("a".into()));
+    state.dispatch(Action::SelectChat("b".into()));
+    assert_eq!(state.delete_here, None, "another chat drops the question");
+    let commands = state.dispatch(Action::DeleteHere);
+    let [Command::DeleteHere(id)] = commands.as_slice() else {
+        panic!("expected a delete here command");
+    };
+    assert_eq!(id, "b");
 }
 
 #[test]

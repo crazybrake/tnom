@@ -539,6 +539,11 @@ impl Client {
         first.map_or(Ok(()), Err)
     }
 
+    /// At least one gateway gave a reply in the last `sync`.
+    pub fn last_pass_answered(&self) -> bool {
+        self.mailboxes.last_answered()
+    }
+
     /// Sends waiting records and reads each chat log. The first network
     /// error is the result; the other chats still get their turn. A
     /// gateway that is down gets no more requests in this pass.

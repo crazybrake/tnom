@@ -489,7 +489,7 @@ impl DevicesSheet {
                         .debug_selector(|| "link-qr".into())
                         .flex()
                         .justify_center()
-                        .child(qr_code(qr)),
+                        .child(qr_code(qr, 400.)),
                 )
                 .child(
                     div()

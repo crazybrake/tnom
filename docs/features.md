@@ -463,6 +463,11 @@ change. the state is of 2026-11-21. the file of each module is in the
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:
   `views/info.rs`.
+- GUI invitation sheet: the QR module is 2 to 4 px from the free width of
+  the sheet (`module_size` in `views/new_chat.rs`); Copy and Close are
+  above the QR code, and the sheet scrolls in a low window. tests:
+  `the_module_fits_the_free_width`,
+  `the_copy_button_stays_in_a_narrow_window`.
 - GUI Enter: each field runs the main button of its screen; the Status
   sheet closes on Enter (`views/shell_keys.rs`, `status_open`). tests send
   a real key event: `root.rs` `enter_in_the_password_field_unlocks`,

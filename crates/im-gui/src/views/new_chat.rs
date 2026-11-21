@@ -14,7 +14,8 @@ use gpui::{
     anchored, canvas, deferred, div, fill, point, px, size, Anchor,
     AnyElement, App, AppContext, Bounds, ClipboardItem, Context,
     DismissEvent, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
+    ParentElement, Pixels, Point, Render, StatefulInteractiveElement,
+    Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -32,6 +33,8 @@ use std::rc::Rc;
 use zeroize::Zeroizing;
 
 const MODULE: f32 = 4.;
+// `p_5` of `sheet` in views/mod.rs.
+const SHEET_PADDING: f32 = 20.;
 const BAD_TITLE: &str = "Use a title of 1 to 64 bytes without line breaks";
 
 pub struct NewChat {
@@ -511,7 +514,11 @@ impl NewChat {
         self.copied = false;
     }
 
-    fn invitation(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn invitation(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some((code, qr)) = &self.qr else {
             return nothing().into_any_element();
         };
@@ -534,17 +541,12 @@ impl NewChat {
                  Send it on a channel that you trust."
             )
         };
+        // the sheet is 440 px wide, less in a narrow window, with 20 px
+        // of padding on each side.
+        let width = f32::from(window.viewport_size().width).min(440.);
+        let free = width - 2. * SHEET_PADDING;
         let card = sheet("Invite a person", cx)
             .child(div().text_sm().text_color(muted).child(text))
-            .child(div().flex().justify_center().child(qr_code(qr)))
-            .child(
-                div()
-                    .text_xs()
-                    .font_family("Menlo")
-                    .text_color(muted)
-                    .overflow_hidden()
-                    .child(code.as_str().to_owned()),
-            )
             .child(
                 buttons()
                     .child(Button::new("close").label("Close").on_click(
@@ -561,13 +563,33 @@ impl NewChat {
                         Button::new("copy")
                             .primary()
                             .label(copied)
+                            .debug_selector(|| "invite-copy".into())
                             .on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.copy(cx)
                                 }),
                             ),
                     ),
+            )
+            // the buttons stay above the code, so that a narrow or low
+            // window cannot push them out of sight.
+            .child(div().flex().justify_center().child(qr_code(qr, free)))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family("Menlo")
+                    .text_color(muted)
+                    .max_h(px(48.))
+                    .overflow_hidden()
+                    .child(code.as_str().to_owned()),
             );
+        let card = div()
+            .id("invite-sheet")
+            .max_h_full()
+            .max_w_full()
+            .overflow_y_scroll()
+            .child(card);
+        let card = div().max_h_full().max_w_full().flex().child(card);
         layer(card, cx).into_any_element()
     }
 
@@ -724,8 +746,16 @@ fn new_items(has_access: bool) -> Vec<NewItem> {
     }
 }
 
-pub(super) fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
-    let side = qr.side as f32 * MODULE;
+/// The size of one QR module in px for `free` px of width: the code
+/// shrinks in a narrow window, from 4 px down to 2 px (still readable
+/// by a phone camera at this size).
+pub(super) fn module_size(side: usize, free: f32) -> f32 {
+    (free / side.max(1) as f32).floor().clamp(2., MODULE)
+}
+
+pub(super) fn qr_code(qr: &Rc<QrModules>, free: f32) -> AnyElement {
+    let module = module_size(qr.side, free);
+    let side = qr.side as f32 * module;
     let qr = qr.clone();
     div()
         .bg(gpui::white())
@@ -734,7 +764,7 @@ pub(super) fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
             canvas(
                 |_, _, _| {},
                 move |bounds: Bounds<gpui::Pixels>, _, window, _| {
-                    let step = px(MODULE);
+                    let step = px(module);
                     for y in 0..qr.side {
                         for x in 0..qr.side {
                             if !qr.is_dark(x, y) {
@@ -758,7 +788,7 @@ pub(super) fn qr_code(qr: &Rc<QrModules>) -> AnyElement {
 impl Render for NewChat {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.sync_qr(cx);
@@ -775,7 +805,7 @@ impl Render for NewChat {
             shown = true;
         }
         if self.qr.is_some() {
-            layers = layers.child(self.invitation(cx));
+            layers = layers.child(self.invitation(window, cx));
             shown = true;
         }
         if self.joining {
@@ -820,6 +850,54 @@ mod tests {
             new_items(false),
             [NewItem::NoAccess, NewItem::EnterCode]
         );
+    }
+
+    #[test]
+    fn the_module_fits_the_free_width() {
+        use super::module_size;
+        assert_eq!(module_size(57, 280.), 4.);
+        assert_eq!(module_size(97, 280.), 2.);
+        assert_eq!(module_size(200, 280.), 2.);
+    }
+
+    #[gpui::test]
+    fn the_copy_button_stays_in_a_narrow_window(cx: &mut TestAppContext) {
+        use im_app::worker::Event;
+        use im_core::client::Snapshot;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let shot = || Snapshot {
+            has_self: true,
+            has_access: true,
+            chats: Vec::new(),
+            own_label: String::new(),
+            server: String::new(),
+            gateways: Vec::new(),
+            last_chat: None,
+            code_warning: true,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
+            transfers: Vec::new(),
+        };
+        bridge.session.state.apply(Event::Ready(shot()));
+        let code = format!("im:{}", "A".repeat(557));
+        bridge
+            .session
+            .state
+            .apply(Event::Invitation(Zeroizing::new(code), shot()));
+        let bridge = cx.new(|_| bridge);
+        let (_view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(bridge, ViewId::MAIN, window, cx)
+        });
+        let window = gpui::size(gpui::px(360.), gpui::px(400.));
+        cx.simulate_resize(window);
+        cx.run_until_parked();
+        let copy = cx.debug_bounds("invite-copy").expect("Copy is drawn");
+        assert!(copy.right() <= window.width, "{copy:?}");
+        assert!(copy.bottom() <= window.height, "{copy:?}");
+        assert!(copy.left() >= gpui::px(0.) && copy.top() >= gpui::px(0.));
     }
 
     #[gpui::test]

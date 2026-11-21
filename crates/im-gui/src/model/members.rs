@@ -254,12 +254,18 @@ pub fn access_invitation(
                 reason,
             );
         }
-        if let Some((left, _)) = home.invite_balance {
-            return AccessInvitation::On(format!(
-                "{LABEL} (uses 1 of {left}){}",
-                on_server(gateways)
-            ));
-        }
+        let Some((left, _)) = home.invite_balance else {
+            // the worker reads the balance after the profile opens; until
+            // then the item waits, so that it does not go on and then off.
+            return AccessInvitation::Off(
+                format!("{LABEL}{}", on_server(gateways)),
+                "Checking the invitations left…".to_owned(),
+            );
+        };
+        return AccessInvitation::On(format!(
+            "{LABEL} (uses 1 of {left}){}",
+            on_server(gateways)
+        ));
     }
     AccessInvitation::On(format!(
         "{LABEL} (uses 1){}",
@@ -801,14 +807,18 @@ mod tests {
             ),
             "{text}"
         );
-        // a balance, or none known, leaves it on
+        // a balance leaves it on
         assert_eq!(
             access_invitation(&[gateway(true, Some((3, 0)))]),
             On("Invitation with access (uses 1 of 3) on home".into())
         );
+        // before the first read of the balance the item waits
         assert_eq!(
             access_invitation(&[gateway(true, None)]),
-            On("Invitation with access (uses 1) on home".into())
+            Off(
+                "Invitation with access on home".into(),
+                "Checking the invitations left…".into()
+            )
         );
         assert_eq!(
             access_invitation(&[]),

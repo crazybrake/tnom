@@ -901,6 +901,59 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_long_reason_in_the_menu_wraps(cx: &mut TestAppContext) {
+        use im_app::worker::Event;
+        use im_core::client::{GatewayView, Snapshot};
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
+            has_access: true,
+            chats: Vec::new(),
+            own_label: String::new(),
+            server: String::new(),
+            gateways: vec![GatewayView {
+                id: 1,
+                name: "174.138.2.230".into(),
+                endpoint: String::new(),
+                registered: true,
+                chat_tokens: 0,
+                problem: None,
+                halted: None,
+                halted_chat: None,
+                invite_balance: Some((0, 1_800_000_000)),
+                home: true,
+            }],
+            last_chat: None,
+            code_warning: true,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
+            transfers: Vec::new(),
+        }));
+        let bridge = cx.new(|_| bridge);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(bridge, ViewId::MAIN, window, cx)
+        });
+        let window = gpui::size(gpui::px(800.), gpui::px(600.));
+        cx.simulate_resize(window);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_menu(
+                    gpui::point(gpui::px(700.), gpui::px(40.)),
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        let label = cx.debug_bounds("menu-label").expect("the reason");
+        assert!(label.size.width <= gpui::px(320.), "{label:?}");
+        assert!(label.right() <= window.width, "{label:?}");
+    }
+
+    #[gpui::test]
     fn accept_in_the_join_sheet_performs_join(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         let dir = tempfile::tempdir().unwrap();

@@ -81,6 +81,10 @@ pub(crate) enum MenuEntry {
 }
 
 /// A popup menu with keyboard control: Up, Down, Enter, and Esc.
+/// The width of a text line of a popup menu, so that a long reason
+/// wraps inside the menu.
+const MENU_TEXT_WIDTH: f32 = 300.;
+
 pub(crate) fn popup(
     entries: Vec<MenuEntry>,
     window: &mut Window,
@@ -106,9 +110,19 @@ pub(crate) fn popup(
                     })
                     .on_click(move |_, window, cx| run(window, cx)),
                 ),
-                MenuEntry::Label(text) => {
-                    menu.item(PopupMenuItem::label(text))
-                }
+                // a reason can be long: it wraps in a fixed width, in
+                // the muted color, and takes no click.
+                MenuEntry::Label(text) => menu.item(
+                    PopupMenuItem::element(move |_, cx| {
+                        div()
+                            .w(px(MENU_TEXT_WIDTH))
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .debug_selector(|| "menu-label".into())
+                            .child(text.clone())
+                    })
+                    .disabled(true),
+                ),
                 MenuEntry::Separator => menu.separator(),
             };
         }

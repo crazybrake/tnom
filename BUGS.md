@@ -149,27 +149,6 @@ and after a wrong password (`enter_in_the_password_field_unlocks`,
 first start or an open profile, Touch ID on or off, the keyboard layout,
 and the branch of the build.
 
-## the text of the "+" menu does not fit its box
-
-found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
-
-what a person sees: the "+" menu (the contact code, the invitation with
-access, "Enter a code", "New group…") shows texts that go past the right
-edge of the popup box.
-
-cause: the labels are long: "Contact code (the chat only)" plus " on
-SERVER" (`contact_label` in `crates/im-gui/src/model/members.rs`), the
-invitation label with its server, and the reason of an off item
-(`AccessProblem::NoAccess.description()`). the popup (`popup` in
-`crates/im-gui/src/views/mod.rs`, gpui-component `PopupMenu`) has a width
-of its own and does not wrap or grow for them.
-
-proposed fix: short menu labels ("Contact code", "Invitation with access",
-"Enter a code", "New group…") and the server and the reason on a second
-muted line of the item, or a menu width from the longest label up to the
-window width, with wrap of the reason. add a view check with a long server
-name in a narrow window.
-
 ## the hint of a command goes away at the space after its name
 
 found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.

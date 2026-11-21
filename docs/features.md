@@ -489,6 +489,13 @@ change. the state is of 2026-11-21. the file of each module is in the
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:
   `views/info.rs`.
+- GUI "+" menu: "Invitation with access" is off with "Checking the
+  invitations left…" until the worker read the balance of the home gateway,
+  so it does not go on and then off (`access_invitation` in
+  `model/members.rs`); a reason line of a menu wraps in 300 px
+  (`MENU_TEXT_WIDTH` in `views/mod.rs`). tests:
+  `the_access_choice_is_off_at_zero_balance`,
+  `a_long_reason_in_the_menu_wraps`.
 - GUI invitation sheet: the QR module is 2 to 4 px from the free width of
   the sheet (`module_size` in `views/new_chat.rs`); Copy and Close are
   above the QR code, and the sheet scrolls in a low window. tests:

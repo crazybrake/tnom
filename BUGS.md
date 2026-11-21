@@ -252,26 +252,30 @@ and the Info of a chat shows only the server of that chat.
 
 cause:
 
-- step 1 is not found yet. the notice (`note_asks`) and the answer
-  (`answer_ask`, both in `crates/im-app/src/state.rs`) read the same
-  snapshot and the same filter (open, not own; `offer == mine`), and the
-  chat was the same. something changed between the two tries; to find with
-  a test that repeats the steps (is the chat a group or a direct chat, how
-  dave's profile started, whether a sync came between). the backlog item
-  "no end-to-end test of an ask in a direct chat from a profile with no
-  access" is the same gap.
+- step 1, the likely cause (part 0 of stage E, 2026-11-21; not proven with
+  the owner's steps): `note_asks` noticed a new ask in any chat of the
+  snapshot, with no chat name, but `answer_ask` looked only in the active
+  chat. the notice and the answer read the same snapshot, so at the first
+  try the ask was not in the active chat. a second direct chat with the
+  same name ("dave") would look like the same chat. fixed: the notice names
+  the chat ("dave asks for access to the server in CHAT"), and an answer in
+  another chat says "The ask is in CHAT; open it to answer"
+  (`an_ask_in_another_chat_is_named_by_the_notice`).
 - step 2: bob's invitation budget on the server is 0. the server gives 3
   invitations at the start (`--invite-start`), one more each 7 days
   (`--invite-refill-days`) up to 20, and an invited person gets none in its
   first 7 days (`--invite-delay-days`). a `/contact access` code spends one
   at once, also when nobody uses it.
 - the notice offers `/access accept` with no check of the budget, so the
-  person learns only after the try that the action cannot work.
+  person learns only after the try that the action cannot work. fixed for
+  the answer: an accept with a balance of 0 on the gateway of the chat
+  fails at once with "You have no invitations left on this server now" and
+  sends nothing (`accept_with_no_invitation_left_fails_at_once`).
 
 proposed fix:
 
-- find and fix step 1 with an end-to-end test of the steps (dave asks in
-  the chat, bob answers at once, and after a sync).
+- the owner checks step 1 again with the named notice; if the ask was in
+  the same chat, an end-to-end test of the steps is still needed.
 - the notice and the GUI bar read the balance: with a budget of 0 they say
   "dave asks for access to the server. You have no invitations left now;
   the next one comes in N days. /access refuse", and the accept is off with

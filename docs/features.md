@@ -313,8 +313,12 @@ change. the state is of 2026-11-21. the file of each module is in the
 - `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
   invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
   used ends the ask as `AskEnd::Unusable`.
-- the notice of a new ask or offer has a neutral text ("NAME asks for
-  access to the server", "NAME offers you access"). the command hint
+- the notice of a new ask or offer has a neutral text that names its chat
+  ("NAME asks for access to the server in CHAT", "NAME offers you access in
+  CHAT"); an answer in another chat names the chat of the ask, and an
+  accept with a balance of 0 fails before the worker
+  (`an_ask_in_another_chat_is_named_by_the_notice`,
+  `accept_with_no_invitation_left_fails_at_once`). the command hint
   (`Notice.hint`, `ACCESS_HINT`) is shown only by the terminal view
   (`im-tui/src/view/frame.rs`); the GUI has buttons. tests:
   `the_notice_of_an_ask_has_no_command_and_the_hint_has_it`,

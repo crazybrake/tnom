@@ -493,14 +493,32 @@ impl AppState {
             .collect();
         found.sort_by_key(|ask| ask.made_at);
         let Some(ask) = found.first().copied() else {
-            self.fail("No ask or offer waits for an answer here");
+            let elsewhere = self.snapshot.chats.iter().find(|other| {
+                other.id != chat.id
+                    && other.asks.iter().any(|ask| {
+                        ask.end.is_none() && ask.offer == ask.mine
+                    })
+            });
+            match elsewhere {
+                Some(other) => {
+                    let place = clean_text(&other.label);
+                    self.fail(format!(
+                        "The ask is in {place}; open it to answer"
+                    ));
+                }
+                None => {
+                    self.fail("No ask or offer waits for an answer here")
+                }
+            }
             return Vec::new();
         };
         let (ask_id, is_offer) = (ask.id.clone(), ask.offer);
         // A yes to an ask spends an invitation of this person.
         if accept
             && !is_offer
-            && (self.no_chat_access() || self.no_registration())
+            && (self.no_chat_access()
+                || self.no_registration()
+                || self.no_chat_budget())
         {
             return Vec::new();
         }
@@ -699,17 +717,18 @@ impl AppState {
                 .flat_map(|chat| &chat.asks)
                 .any(|ask| ask.id == *id)
         };
-        let new = snapshot
-            .chats
-            .iter()
-            .flat_map(|chat| &chat.asks)
-            .find(|ask| waits(ask) && !known(&ask.id));
-        let Some(ask) = new else { return };
+        let new = snapshot.chats.iter().find_map(|chat| {
+            let ask =
+                chat.asks.iter().find(|a| waits(a) && !known(&a.id))?;
+            Some((chat, ask))
+        });
+        let Some((chat, ask)) = new else { return };
         let who = clean_text(&ask.from_name);
+        let place = clean_text(&chat.label);
         let text = if ask.offer {
-            format!("{who} offers you access")
+            format!("{who} offers you access in {place}")
         } else {
-            format!("{who} asks for access to the server")
+            format!("{who} asks for access to the server in {place}")
         };
         self.say(text);
         if let Some(notice) = &mut self.notice {
@@ -769,6 +788,19 @@ impl AppState {
         }
         self.fail(AccessProblem::NoRegistration.description());
         true
+    }
+
+    /// A yes to an ask spends one invitation on the gateway of the
+    /// active chat. A balance of 0 is refused here, before the worker;
+    /// a balance that is not known yet blocks nothing.
+    fn no_chat_budget(&mut self) -> bool {
+        let Some(chat) = self.active_chat() else { return false };
+        let spent = crate::text::chat_gateway(&self.snapshot, chat)
+            .is_some_and(|g| matches!(g.invite_balance, Some((0, _))));
+        if spent {
+            self.fail(AccessProblem::NoBudget.description());
+        }
+        spent
     }
 
     /// A personal invitation is made on the home gateway. It needs a

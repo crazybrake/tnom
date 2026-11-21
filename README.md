@@ -550,14 +550,14 @@ owner role to another member before it leaves.
 
 Access inside a chat: a member with no access runs `/access ask fox` (in a
 direct chat, `/access ask` with no name asks the other person). The asked
-member sees "fox asks for access to the server" and runs `/access accept`
-(or `/access refuse`). A yes spends one invitation. A member with access
-can also run `/access offer fox`; the other member answers with
-`/access accept`. In the GUI use "Ask for access" and "Invite to my server"
-in the member menu (in the Info of a direct chat for the other person), and
-the bar above the feed. The commands need a member whose app names
-`access-v1`. A profile that started by enrollment has access but no
-registration and no invitations: it answers "Invitations need a
+member sees "fox asks for access to the server in CHAT" and runs
+`/access accept` (or `/access refuse`). A yes spends one invitation. A
+member with access can also run `/access offer fox`; the other member
+answers with `/access accept`. In the GUI use "Ask for access" and "Invite
+to my server" in the member menu (in the Info of a direct chat for the
+other person), and the bar above the feed. The commands need a member whose
+app names `access-v1`. A profile that started by enrollment has access but
+no registration and no invitations: it answers "Invitations need a
 registration on this server; redeem a voucher", and the GUI turns these
 items off with that reason.
 

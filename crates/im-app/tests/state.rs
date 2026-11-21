@@ -1274,6 +1274,53 @@ fn accept_answers_the_open_ask_to_this_person() {
 }
 
 #[test]
+fn an_ask_in_another_chat_is_named_by_the_notice() {
+    let other = chat("a", "Bob");
+    let mut state = open(vec![other.clone(), direct_with_peer(true)]);
+    state.dispatch(Action::SelectChat("a".into()));
+    let mut asked = direct_with_peer(true);
+    asked.asks = vec![ask_view("x", "dave", false, false)];
+    state.apply(Event::Update(snapshot(vec![other, asked]), true));
+    assert_eq!(
+        notice(&state),
+        "dave asks for access to the server in Ann"
+    );
+    assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
+    assert_eq!(notice(&state), "The ask is in Ann; open it to answer");
+}
+
+#[test]
+fn accept_with_no_invitation_left_fails_at_once() {
+    use im_core::client::GatewayView;
+    let mut asked = direct_with_peer(true);
+    asked.gateway = "home".into();
+    asked.asks = vec![ask_view("x", "dave", false, false)];
+    let mut state = open(vec![asked.clone()]);
+    let mut shot = snapshot(vec![asked]);
+    shot.gateways = vec![GatewayView {
+        id: 1,
+        name: "home".into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: Some((0, 0)),
+        home: true,
+    }];
+    state.apply(Event::Update(shot, true));
+    assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
+    assert_eq!(
+        notice(&state),
+        "You have no invitations left on this server now"
+    );
+    // a refusal spends nothing
+    let commands = state.dispatch(Action::AnswerAsk(None, false));
+    assert!(matches!(&commands[..], [Command::AnswerAsk(_, _, false)]));
+}
+
+#[test]
 fn an_answer_without_an_ask_shows_a_notice() {
     let mut state = open(vec![group(Role::Member, 0)]);
     assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
@@ -1408,7 +1455,10 @@ fn the_notice_of_an_ask_has_no_command_and_the_hint_has_it() {
     view.asks = vec![ask_view("b", "fox-owl", false, false)];
     state.apply(Event::Update(snapshot(vec![view]), false));
     let shown = state.notice.as_ref().unwrap();
-    assert_eq!(shown.text, "fox-owl asks for access to the server");
+    assert_eq!(
+        shown.text,
+        "fox-owl asks for access to the server in Team"
+    );
     assert!(!shown.text.contains('/'));
     assert_eq!(shown.hint, Some("/access accept or /access refuse"));
     let mut view = group(Role::Member, 0);
@@ -1416,7 +1466,7 @@ fn the_notice_of_an_ask_has_no_command_and_the_hint_has_it() {
     let mut state = open(vec![group(Role::Member, 0)]);
     state.apply(Event::Update(snapshot(vec![view]), false));
     let shown = state.notice.as_ref().unwrap();
-    assert_eq!(shown.text, "fox-owl offers you access");
+    assert_eq!(shown.text, "fox-owl offers you access in Team");
 }
 
 fn home_gateway(

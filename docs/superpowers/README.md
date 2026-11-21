@@ -58,7 +58,7 @@ state is in the table below.
 | gateways B: client tokens, gateways | [design][gw-d], [access][gw-a] | [plan][gw-pb] | merged |
 | gateways C: invitations | [design][gw-c-d] | [plan][gw-pc] | merged |
 | gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | merged |
-| gateways E: open-profile voucher, end of enrollment | no design yet | [part 0][gw-pe0] | part 0 merged (2026-11-21); main part: design next |
+| gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | part 0 merged; main part planned on `feat/gateways-e2` |
 | devices 3b: synced data | [design][devices-d] | no plan yet | later |
 | devices 3c: history | [design][devices-d] | no plan yet | later |
 | iOS client | no design yet | no plan yet | later |
@@ -169,6 +169,8 @@ folder yet.
 [gw-a]: specs/2026-11-13-gateways-access-design.md
 [gw-pa]: plans/2026-11-13-gateways-a-server-access.md
 [gw-pe0]: plans/2026-11-21-gateways-e-part-0.md
+[gw-pe1]: plans/2026-11-21-gateways-e-main.md
+[gw-e-d]: specs/2026-11-21-gateways-e-design.md
 [gw-pb]: plans/2026-11-14-gateways-b-client-access.md
 [gw-c-d]: specs/2026-11-15-gateways-c-invitations-design.md
 [gw-pc]: plans/2026-11-15-gateways-c-invitations.md

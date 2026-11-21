@@ -285,7 +285,7 @@ fn the_info_line_is_only_the_gateway_of_the_chat() {
     ];
     assert_eq!(
         chat_gateway_line(&shot, &on_two),
-        Some(("two".to_owned(), "invitations: 1".to_owned()))
+        Some(("two".to_owned(), "1 left".to_owned()))
     );
     assert_eq!(chat_gateway_line(&shot, &on_three), None);
 }
@@ -301,6 +301,20 @@ fn a_gateway_line_says_offline() {
     let lines = gateway_lines(&shot);
     assert!(lines[0].1.ends_with(", offline"), "{}", lines[0].1);
     assert!(!lines[1].1.contains("offline"), "{}", lines[1].1);
+}
+
+#[test]
+fn the_balance_text_says_how_many_are_left() {
+    use im_app::text::balance_text;
+    let day = im_app::time::day(1_700_000_000);
+    assert_eq!(
+        balance_text(Some((0, 1_700_000_000))),
+        Some(format!("0 left, next on {day}"))
+    );
+    assert_eq!(balance_text(Some((0, 0))), Some("0 left".to_owned()));
+    assert_eq!(balance_text(Some((3, 0))), Some("3 left".to_owned()));
+    assert_eq!(balance_text(Some((1, 99))), Some("1 left".to_owned()));
+    assert_eq!(balance_text(None), None);
 }
 
 #[test]
@@ -328,15 +342,15 @@ fn status_shows_the_invitation_balance() {
     ];
     let lines = gateway_lines(&shot);
     assert_eq!(lines.len(), 3, "a gateway with no registration is off");
-    assert_eq!(lines[0], ("home".to_owned(), "invitations: 3".to_owned()));
+    assert_eq!(lines[0], ("home".to_owned(), "3 left".to_owned()));
     // in the delay the balance is 0 and the time is its end
     assert_eq!(lines[1].0, "work");
     assert!(
-        lines[1].1.starts_with("invite from 2023-11-1"),
+        lines[1].1.starts_with("0 left, next on 2023-11-1"),
         "{}",
         lines[1].1
     );
-    assert!(lines[2].1.starts_with("invitations:"));
+    assert!(lines[2].1.starts_with("invitations not known"));
 }
 
 fn direct() -> im_core::client::NewDirect {

@@ -62,15 +62,15 @@ pub fn preview_line(code: &str) -> Option<String> {
     })
 }
 
-/// The invitation balance of a gateway for a status line: "invitations:
-/// N", or "invite from DATE" while the delay of an invited person
-/// runs. None while the balance is unknown.
+/// The invitation balance of a gateway for a status line: "N left",
+/// and "0 left, next on DATE" while the next one is still to come.
+/// None while the balance is unknown.
 pub fn balance_text(balance: Option<(u32, u64)>) -> Option<String> {
     let (invite, next_at) = balance?;
     Some(if invite == 0 && next_at > 0 {
-        format!("invite from {}", crate::time::day(next_at))
+        format!("0 left, next on {}", crate::time::day(next_at))
     } else {
-        format!("invitations: {invite}")
+        format!("{invite} left")
     })
 }
 
@@ -114,7 +114,7 @@ pub fn chat_gateway_line(
 
 fn gateway_line(gateway: &GatewayView) -> (String, String) {
     let mut balance = balance_text(gateway.invite_balance)
-        .unwrap_or_else(|| "invitations: not known yet".to_owned());
+        .unwrap_or_else(|| "invitations not known yet".to_owned());
     if gateway.problem.is_some() {
         balance.push_str(", offline");
     }

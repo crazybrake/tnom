@@ -244,17 +244,11 @@ codes before in the same live check, so his budget could be spent. bob's
 `/status` shows `Gateway:  127.0.0.1, invite from 2026-11-28`: a balance of
 0 and the next invitation in 7 days. this is either the delay of an invited
 person (so bob's profile started by an invitation, not by a voucher) or a
-spent start budget; the line does not tell which. the text "invite from
-DATE" is also not clear: it must say "no invitations left; the next one on
-DATE" (and "N invitations left" when there are some).
+spent start budget; the line does not tell which.
 
-the GUI shows the same text (owner, 2026-11-21): the Info panel of a group,
-section "Servers, invitations left", has the row "174.138.2.230 invite from
-2026-11-28". under a heading "invitations left" a person expects a number
-and does not see that it is 0. the text comes from `balance_text` in
-[`text.rs`](crates/im-app/src/text.rs), which both clients use, so one fix
-changes both. a better row: "0 left, next on 2026-11-28", and "3 left" when
-there are some.
+the texts of the balance are fixed (part 0 of stage E, 2026-11-21):
+`balance_text` gives "0 left, next on DATE" and "N left" in both clients,
+and the Info of a chat shows only the server of that chat.
 
 cause:
 
@@ -346,13 +340,14 @@ proposed fix:
   now" (and, in the delay, "you can invite from DATE").
 - the ask control is not offered on a gateway where the profile has a
   registration, so the second ask does not happen.
-- the reason of the off item names the delay: "a new member can invite from
-  DATE". for this, the server tells the end of the delay (or the client
-  keeps the time of its redeem by a right) and `GatewayView` carries it.
+- the reason of the off item names the delay. part 0 of stage E added a
+  general sentence ("A new member gets the first one some days after the
+  join."); the exact day of the end of the delay still needs: for this, the
+  server tells the end of the delay (or the client keeps the time of its
+  redeem by a right) and `GatewayView` carries it.
 - a live check can use `imd --invite-delay-days 0` (default 7), so that an
   invited person invites at once.
-- see also "bob cannot accept the access ask of dave in the terminal": the
-  same texts of the balance.
+- see also "bob cannot accept the access ask of dave in the terminal".
 
 ## the note of a joiner by a one-time code is lost
 

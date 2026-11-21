@@ -244,7 +244,8 @@ pub fn access_invitation(
                 AccessProblem::NoBudget.description().to_owned();
             if next_at > 0 {
                 reason.push_str(&format!(
-                    "; the next one comes on {}",
+                    "; the next one comes on {}. A new member gets the \
+                     first one some days after the join.",
                     im_app::time::day(next_at)
                 ));
             }
@@ -793,6 +794,13 @@ mod tests {
         };
         assert!(text.starts_with(reason));
         assert!(text.contains("the next one comes on 20"), "{text}");
+        assert!(
+            text.ends_with(
+                ". A new member gets the first one some days after the \
+                 join."
+            ),
+            "{text}"
+        );
         // a balance, or none known, leaves it on
         assert_eq!(
             access_invitation(&[gateway(true, Some((3, 0)))]),

@@ -554,7 +554,7 @@ fn status_panel_lists_each_gateway_with_its_invitations() {
     state.dispatch(im_app::action::Action::Status);
     let text = screen(80, 20, &state, &mut ui).join("\n");
     assert!(text.contains("home"), "{text}");
-    assert!(text.contains("invitations: 3"), "{text}");
+    assert!(text.contains("3 left"), "{text}");
 }
 
 #[test]

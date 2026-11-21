@@ -340,8 +340,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   view.
 - tests: `im-app/tests/commands.rs` `access_ask_parses_a_member_name`,
   `views.rs` `status_shows_the_invitation_balance`,
-  `the_info_line_is_only_the_gateway_of_the_chat`, `state.rs` `an_ask_*`;
-  `im-gui` `the_info_shows_only_the_server_of_the_chat`; `im-gui`
+  `the_info_line_is_only_the_gateway_of_the_chat`,
+  `the_balance_text_says_how_many_are_left` ("N left", "0 left, next on
+  DATE"), `state.rs` `an_ask_*`; `im-gui`
+  `the_info_shows_only_the_server_of_the_chat`; `im-gui`
   `an_open_ask_shows_a_bar_for_the_asked`,
   `the_member_menu_offers_access_with_a_budget`;
   `im-evidence/tests/access.rs`

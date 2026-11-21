@@ -26,7 +26,10 @@ failed.
   [GUI stand][gui-stand].
 - Linux: [`tests/linux/Dockerfile`][linux] gives a Linux image that runs
   the terminal proof on Linux binaries. on Linux, `cargo test` skips the
-  `im-gui` tests.
+  `im-gui` tests. the last Linux run was at the first-chat stage
+  (2026-10-30: 119 tests, 81 PTY checks, see the
+  [terminal evidence](docs/evidence/03-first-chat.md#linux-reproduction));
+  the later stages are not checked on Linux yet.
 
 the [feature map](docs/features.md) names the tests of each feature.
 

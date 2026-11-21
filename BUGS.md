@@ -272,7 +272,13 @@ action that cannot work.
 
 the steps, as far as the owner knows: a direct chat; bob's profile started
 by a voucher, dave's profile by an invitation (not sure). bob had made
-codes before in the same live check, so his budget could be spent.
+codes before in the same live check, so his budget could be spent. bob's
+`/status` shows `Gateway:  127.0.0.1, invite from 2026-11-28`: a balance of
+0 and the next invitation in 7 days. this is either the delay of an invited
+person (so bob's profile started by an invitation, not by a voucher) or a
+spent start budget; the line does not tell which. the text "invite from
+DATE" is also not clear: it must say "no invitations left; the next one on
+DATE" (and "N invitations left" when there are some).
 
 cause:
 

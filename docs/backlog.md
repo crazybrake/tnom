@@ -1270,6 +1270,9 @@ found in the final review of part 0 of stage E (2026-11-21).
   lower limit of 2 px; the free width does not count the 1 px border.
 - `note_asks` notices only the first new ask of a snapshot (older than part
   0).
+- the code text under the QR code of an invitation sheet is cut at 48 px,
+  so its third line shows half (owner, live check 2026-11-21). show two
+  whole lines and "…"; Copy gives the full code.
 
 ## remove a server from a profile
 

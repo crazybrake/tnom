@@ -623,6 +623,15 @@ fn refresh_balances(client: &mut Client) {
     }
 }
 
+/// A registered gateway with no balance in memory: an action dropped
+/// it (a spent invitation), so it is read again in the next sync, not
+/// an hour later.
+fn balance_dropped(gateways: &[im_core::client::GatewayView]) -> bool {
+    gateways.iter().any(|gateway| {
+        gateway.registered && gateway.invite_balance.is_none()
+    })
+}
+
 /// The profile is online when the sync had no network error, or when
 /// at least one gateway gave a reply in it: one server that is down
 /// does not make each chat offline. A gateway that got no request in
@@ -739,6 +748,13 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                         Ok(Some(event)) => {
                             if events.send(event).is_err() {
                                 return;
+                            }
+                            let dropped =
+                                client.snapshot().is_ok_and(|s| {
+                                    balance_dropped(&s.gateways)
+                                });
+                            if !background && dropped {
+                                last_balance = None;
                             }
                         }
                         Ok(None) => {}
@@ -1009,6 +1025,27 @@ mod tests {
     fn permanent_service_failure_is_not_an_offline_connection() {
         let failure = Err(ServiceError(Code::Expired).into());
         assert!(sync_online(&failure, false));
+    }
+
+    #[test]
+    fn a_dropped_balance_is_read_again() {
+        use im_core::client::GatewayView;
+        let gateway = |registered, balance| GatewayView {
+            id: 1,
+            name: "gw".into(),
+            endpoint: String::new(),
+            registered,
+            chat_tokens: 0,
+            problem: None,
+            halted: None,
+            halted_chat: None,
+            invite_balance: balance,
+            home: true,
+        };
+        assert!(balance_dropped(&[gateway(true, None)]));
+        assert!(!balance_dropped(&[gateway(true, Some((2, 0)))]));
+        // a gateway with no registration has no balance to read
+        assert!(!balance_dropped(&[gateway(false, None)]));
     }
 
     #[test]

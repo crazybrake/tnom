@@ -366,3 +366,27 @@ app from the Dock does not. keep the log of a GUI in a file when the
 terminal is gone (`--log-file`), because standard output then goes nowhere.
 a check: start two GUI copies from a terminal, close the terminal, and see
 both windows stay.
+
+## the iPhone camera opens an invitation QR code in Messages
+
+found on 2026-11-21: the QR code of an invitation in `im-gui`, read with
+the camera of an iPhone.
+
+what a person sees: the camera reads the QR code and offers "Open in
+Messages". the code does not go to our app, and a tap opens Messages, which
+has nothing to do with it.
+
+cause: each code starts with `im:`, and iOS registers `im:` as the URL
+scheme of iMessage. the camera treats the text of the QR code as a link of
+that scheme.
+
+proposed fix (the owner decides; it touches the code format):
+
+- the QR code holds the code with no `im:` prefix (the envelope inside has
+  its own magic, `IMINV010` and the others), and each code field takes a
+  code with or without the prefix. the camera then offers to copy the text.
+- or a prefix of our own that no other app holds, chosen with the product
+  name ([backlog](docs/backlog.md), "product name"); the iOS client can
+  then register it, so that a tap opens our app.
+- a test: the QR text of each code kind has no `im:`, and the code fields
+  read it.

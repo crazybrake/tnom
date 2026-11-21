@@ -501,8 +501,11 @@ change. the state is of 2026-11-21. the file of each module is in the
 - GUI "+" menu: "Invitation with access" is off with "Checking the
   invitations left…" until the worker read the balance of the home gateway,
   so it does not go on and then off (`access_invitation` in
-  `model/members.rs`); a reason line of a menu wraps in 300 px
-  (`MENU_TEXT_WIDTH` in `views/mod.rs`). tests:
+  `model/members.rs`); an action that spends an invitation drops the kept
+  balance, and the worker reads it again in the next sync, not an hour
+  later (`balance_dropped` in `im-app/src/worker.rs`, test
+  `a_dropped_balance_is_read_again`); a reason line of a menu wraps in 300
+  px (`MENU_TEXT_WIDTH` in `views/mod.rs`). tests:
   `the_access_choice_is_off_at_zero_balance`,
   `a_long_reason_in_the_menu_wraps`.
 - GUI invitation sheet: the QR module is 2 to 4 px from the free width of

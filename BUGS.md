@@ -437,3 +437,82 @@ runs only from the button. the test `the_title_field_performs_title` calls
 proposed fix: subscribe to `PressEnter` of `title` and call `submit_title`,
 as for the other fields. a GPUI test types a title, sends Enter, and
 expects the action `Title`.
+
+## each chat shows "offline" when one server of the profile is down
+
+found on 2026-11-21 in the GUI, a build of branch `feat/ios-client`
+(`57b7085`); the code is the same on `master`.
+
+what a person sees: bob had a profile on server 1. alice sent bob an
+invitation to server 2, and bob accepted it. the chats on server 2 work:
+messages go and come. but the header of each chat says "offline". server 1
+of bob is off.
+
+cause (from the code; the log of bob is not checked yet):
+
+- the flag `online` is one for the whole profile. the worker sets it from
+  the result of the whole sync pass: `sync_online` in
+  [`worker.rs`](crates/im-app/src/worker.rs) is true only when
+  `Client::sync` has no error, or when the error is a known `Problem`.
+- `pass` in [`sync.rs`](crates/im-core/src/client/sync.rs) goes through all
+  gateways and chats (`refresh_due`, `sync_self`, `flush`, each chat) and
+  returns the first error. a connect to server 1 fails on each pass with a
+  network error. that error is not a `ServiceError` or a `ClientProblem`,
+  so `Problem::from_error` gives `None`, and `online` is false.
+- `header_lines` in [`header.rs`](crates/im-gui/src/model/header.rs) shows
+  "offline" in each chat when the flag is false. the state of each gateway
+  exists (`Mailboxes::end_pass`, `GatewayView.problem`), but the header
+  does not use it.
+
+proposed fix:
+
+- the header of a chat says "offline" only when the gateway of that chat is
+  down (`GatewayView.problem` of the gateway of the chat).
+- the status of the profile says "online" when at least one gateway works,
+  and the status sheet names each gateway that is down.
+- a test: two gateways, one off; the chat on the working gateway is not
+  "offline", the chat on the gateway that is off is.
+- check with the log of bob (`-v --log-file PATH`): each `sync` line has
+  `online=false` and a connect error to server 1.
+
+related: no screen and no core call removes a gateway from a profile, so a
+server that is off for good stays in each pass.
+
+## a chat on a server that is down cannot be deleted
+
+found on 2026-11-21 in the GUI, a build of branch `feat/ios-client`
+(`57b7085`); the code is the same on `master`.
+
+what a person sees: the server of a chat is off. the person deletes the
+chat; the delete fails, and the chat stays. a retry fails again as long as
+the server is off, so a chat on a server that is off for good cannot be
+deleted.
+
+cause: the delete first tells the others on the server, and only then
+deletes the chat on the device (both in
+[`group.rs`](crates/im-core/src/client/group.rs)):
+
+- direct chat, `leave_direct`: a ready chat seals a `Left` record and
+  appends it to the gateway of the chat with `?`; `delete_and_tell` runs
+  only after a good append. the comment says it: "a failed append keeps the
+  chat, and the person can try again".
+- group, `leave`: with other members and a write token, the remove
+  proposals of each own leaf go to the gateway with `?` before
+  `delete_and_tell`.
+
+the retry is correct for a short break, but not for a server that does not
+come back.
+
+proposed fix (the owner picks one):
+
+1. delete at once, tell later: the delete on the device always works. the
+   sealed `Left` record or the remove proposals go to an outbox of the
+   gateway that does not need the chat or its keys; they go out when the
+   server comes back. the own devices already have a like path
+   (`departing`, `departure_out`, `depart` in sync).
+1. try first; on a failure, offer "Delete on this device only". the peer
+   then sees no "left" line, and a group keeps the own leaf until a manager
+   removes it; the screen must say this.
+
+a test: the gateway of a direct chat and of a group is off; the delete
+removes the chat on the device.

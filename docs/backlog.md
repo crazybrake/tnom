@@ -983,6 +983,17 @@ wishes of the owner, 2026-11-19, for `im-gui`:
 6. the sender name in a group bubble is bold, not only a little smaller
    than the text (today `text_sender` in
    `crates/im-gui/src/views/theme.rs`).
+7. search marks the found text (owner, 2026-11-21): now the search bar only
+   moves the feed from one message with a hit to the next. to do: mark each
+   match of the query inside the text of each message on the screen, and
+   the current hit in a stronger color. the hits come from
+   [`search.rs`](../crates/im-app/src/search.rs) (`Hit` holds the message
+   and the byte start of a match; the length comes from the query, see
+   `match_length`); the feed is
+   [`views/feed.rs`](../crates/im-gui/src/views/feed.rs). the terminal also
+   marks only the whole message of the current hit
+   ([`view/feed.rs`](../crates/im-tui/src/view/feed.rs)); do the same there
+   if it costs little.
 
 the reply with a quote is in the section "reply to a message" (stage E).
 

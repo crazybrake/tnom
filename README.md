@@ -650,6 +650,7 @@ removes the box characters and line breaks from such a selection.
 | `--log-format text\|json` | both | select the log format |
 | `--color auto\|always\|never` | both | select color use |
 | `--password-fd N` | both | read the password from a descriptor |
+| `--password-file PATH`, env `IMD_PASSWORD_FILE` | `imd` | read the password from a file (no default); for systemd, launchd, Docker, see [imd as a service](docs/server-service.md); example: `imd --password-file /etc/imd/password` |
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |
 | `-l`, `--listen HOST:PORT` | `imd` | select the listen address |

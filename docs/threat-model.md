@@ -515,6 +515,15 @@ window place and two switches of `im-gui`. it holds no chat ID or name, so
 a person who reads the files sees how the window was, not with whom. the
 file names, sizes, and times of the profile files are not hidden.
 
+`imd` under a supervisor reads its password from a file descriptor, a file
+(`--password-file`, `IMD_PASSWORD_FILE`), or a systemd credential
+([imd as a service](server-service.md)). a password file is a secret on
+disk: whoever reads it opens the server profile. `imd` refuses a file that
+the group or the others can write, and warns about a file that the others
+can read. there is no password source in the environment, because the
+environment of a process shows in `/proc/PID/environ`, `systemctl show`,
+and `docker inspect`.
+
 the macOS GUI keeps an optional copy of the profile password in the
 Keychain (plan B). the item is a plain generic password that belongs to the
 app. the Touch ID check is made by the code of the app, not by the OS,

@@ -24,9 +24,9 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs::OpenOptions,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     net::{TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
@@ -57,6 +57,15 @@ struct Cli {
         hide_env_values = true
     )]
     profile: Option<OsString>,
+    /// Read the password from this file: a regular file that the group
+    /// and the others cannot write. For systemd or Docker secrets
+    #[arg(
+        long,
+        env = "IMD_PASSWORD_FILE",
+        value_name = "PATH",
+        hide_env_values = true
+    )]
+    password_file: Option<PathBuf>,
     /// Listen address
     #[arg(
         short,
@@ -522,10 +531,75 @@ fn command(env: &Env) -> Command {
     Cli::command().after_help(format!("Default profile: {default}"))
 }
 
-fn password(common: &CommonArgs) -> Result<Zeroizing<String>, Exit> {
-    if let Some(fd) = common.password_fd {
-        return read_password_fd(fd);
+/// The name of the systemd credential that holds the password.
+const CREDENTIAL: &str = "imd-password";
+
+const NO_SOURCE: &str = "No password source and no terminal: use \
+    --password-fd N, --password-file PATH, IMD_PASSWORD_FILE, or a \
+    systemd credential imd-password in $CREDENTIALS_DIRECTORY";
+
+/// Reads the password, in this order: `--password-fd`, `--password-file`
+/// or `IMD_PASSWORD_FILE`, the systemd credential, the terminal. The
+/// error text never holds the password.
+fn password(cli: &Cli) -> Result<Zeroizing<String>, (Exit, &'static str)> {
+    let unread = |exit| (exit, "The password could not be read");
+    if let Some(fd) = cli.common.password_fd {
+        return read_password_fd(fd).map_err(unread);
     }
+    if let Some(path) = &cli.password_file {
+        tracing::info!("password from a file");
+        return read_password_file(path);
+    }
+    if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
+        let path = PathBuf::from(dir).join(CREDENTIAL);
+        if path.exists() {
+            tracing::info!("password from a systemd credential");
+            return read_password_file(&path);
+        }
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err((Exit::Config, NO_SOURCE));
+    }
+    prompt_password().map_err(unread)
+}
+
+/// Reads a password file: a regular file (after a link) that the group
+/// and the others cannot write. A file that others can read is used
+/// with a warning. One line end at the end is removed.
+fn read_password_file(
+    path: &Path,
+) -> Result<Zeroizing<String>, (Exit, &'static str)> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path)
+        .map_err(|_| (Exit::Config, "The password file cannot be read"))?;
+    if !meta.file_type().is_file() {
+        return Err((
+            Exit::Config,
+            "The password file is not a regular file",
+        ));
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o022 != 0 {
+        return Err((
+            Exit::NoPermission,
+            "The password file is unsafe: others can write it",
+        ));
+    }
+    if mode & 0o004 != 0 {
+        eprintln!("Warning: others can read the password file");
+    }
+    let bytes = Zeroizing::new(std::fs::read(path).map_err(|_| {
+        (Exit::Config, "The password file cannot be read")
+    })?);
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        (Exit::Config, "The password file is not UTF-8 text")
+    })?;
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    Ok(Zeroizing::new(text.to_owned()))
+}
+
+fn prompt_password() -> Result<Zeroizing<String>, Exit> {
     // The prompt turns off terminal signals and raises SIGINT itself on
     // Ctrl-C. Without a handler the process ends before the prompt puts
     // the terminal back, and the terminal then ignores Ctrl-C.
@@ -688,10 +762,10 @@ fn run() -> Exit {
     if !exists && !cli.setup && !cli.rotate_enrollment {
         return fail(Exit::Config, &SetupRequired.to_string());
     }
-    let secret = match password(&cli.common) {
+    let secret = match password(&cli) {
         Ok(secret) => secret,
-        Err(Exit::Interrupted) => return Exit::Interrupted,
-        Err(exit) => return fail(exit, "The password could not be read"),
+        Err((Exit::Interrupted, _)) => return Exit::Interrupted,
+        Err((exit, text)) => return fail(exit, text),
     };
     let vault = if exists && (cli.show_enrollment || cli.print_pin) {
         Vault::open_read_only(&profile, secret.as_bytes())

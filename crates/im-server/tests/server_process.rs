@@ -338,6 +338,126 @@ mod operator {
         assert!(!text.contains("Listening"), "{text}");
     }
 
+    /// `imd` with no password fd and no terminal: stdin is empty.
+    fn service(home: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_imd"));
+        command
+            .env_clear()
+            .env("HOME", home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn password_file(dir: &Path, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("imd-password");
+        std::fs::write(&path, format!("{PASSWORD}\n")).unwrap();
+        std::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(mode),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn imd_starts_from_a_password_file() {
+        let (root, profile, _) = prepared();
+        let file = password_file(root.path(), 0o600);
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.arg("--password-file").arg(&file);
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+
+    #[test]
+    fn imd_starts_from_imd_password_file() {
+        let (root, profile, _) = prepared();
+        let file = password_file(root.path(), 0o600);
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.env("IMD_PASSWORD_FILE", &file);
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+
+    #[test]
+    fn imd_starts_from_a_systemd_credential() {
+        let (root, profile, _) = prepared();
+        let dir = root.path().join("credentials");
+        std::fs::create_dir(&dir).unwrap();
+        password_file(&dir, 0o400);
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.env("CREDENTIALS_DIRECTORY", &dir);
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+
+    #[test]
+    fn a_password_file_that_others_can_write_is_refused() {
+        let (root, profile, _) = prepared();
+        let file = password_file(root.path(), 0o622);
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.arg("--password-file").arg(&file);
+        let output = command.output().unwrap();
+        assert_ne!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("others can write"), "{text}");
+        assert!(!text.contains(PASSWORD), "{text}");
+    }
+
+    #[test]
+    fn a_password_file_that_others_can_read_starts_with_a_warning() {
+        let (root, profile, _) = prepared();
+        let file = password_file(root.path(), 0o644);
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.arg("--password-file").arg(&file);
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("others can read"), "{text}");
+    }
+
+    #[test]
+    fn a_fifo_as_the_password_file_is_refused() {
+        let (root, profile, _) = prepared();
+        let fifo = root.path().join("fifo");
+        let path = cstring(fifo.as_os_str().as_bytes());
+        // SAFETY: the path is a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.arg("--password-file").arg(&fifo);
+        let output = command.output().unwrap();
+        assert_ne!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("not a regular file"), "{text}");
+    }
+
+    #[test]
+    fn no_terminal_and_no_source_names_the_sources() {
+        let (root, profile, _) = prepared();
+        let mut command = service(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        let output = command.output().unwrap();
+        assert_ne!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stderr).unwrap();
+        for name in [
+            "--password-fd",
+            "--password-file",
+            "IMD_PASSWORD_FILE",
+            "CREDENTIALS_DIRECTORY",
+        ] {
+            assert!(text.contains(name), "{name}: {text}");
+        }
+    }
+
     #[test]
     fn check_with_a_missing_profile_exits_78() {
         let root = tempfile::tempdir().unwrap();

@@ -913,6 +913,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`a_full_ceiling_logs_a_warning`), `tests/server_process.rs`
   (`stats_file_has_mode_0600_and_no_person_data`,
   `stats_command_needs_no_password`).
+- password sources of `imd`: `--password-fd`, `--password-file` or
+  `IMD_PASSWORD_FILE`, `$CREDENTIALS_DIRECTORY/imd-password`, the terminal
+  (`password`, `read_password_file` in `im-server/src/main.rs`); no
+  environment value. tests: `server_process.rs`
+  `imd_starts_from_a_password_file`, `imd_starts_from_imd_password_file`,
+  `imd_starts_from_a_systemd_credential`,
+  `a_password_file_that_others_can_write_is_refused`,
+  `a_password_file_that_others_can_read_starts_with_a_warning`,
+  `a_fifo_as_the_password_file_is_refused`,
+  `no_terminal_and_no_source_names_the_sources`. guide:
+  [imd as a service](server-service.md).
 
 ## proofs
 

@@ -236,8 +236,8 @@ and shows nothing.
 proposed fix:
 
 - the field limits the input to the rule, or shows a muted counter ("12 of
-  32") and, past the limit, a short reason under the field ("The note is
-  too long: at most 32 bytes"); the same for a character that is not
+  64") and, past the limit, a short reason under the field ("The note is
+  too long: at most 64 bytes"); the same for a character that is not
   allowed. the same rule for the chat name, the group title, and the note
   of a joiner.
 - owner decision 2026-11-21: a note has a limit of 64 bytes (the title

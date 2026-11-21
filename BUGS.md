@@ -310,3 +310,29 @@ proposed fix:
   (the operator of the server).
 - the docs say in one place what the invitation budget is and what spends
   it.
+
+## Devices and About in the main menu go grey while the "+" menu is open
+
+found on 2026-11-21 in `im-gui`, `master` (`9770389`).
+
+what a person sees: a click on "+" opens the menu to send or enter an
+invitation. while that menu is open, the items Devices and About in the
+macOS main menu are grey and do nothing.
+
+cause (not checked): macOS asks GPUI if an action is available, and GPUI
+looks for a handler on the path from the focused element to the root. the
+"+" menu takes the focus
+([`new_chat.rs`](crates/im-gui/src/views/new_chat.rs), `focus` of the
+`PopupMenu` in the function that opens it) and shows in a `deferred` layer.
+the handlers of `ShowDevices` and `ShowAbout` are on the root of the shell
+([`shell_keys.rs`](crates/im-gui/src/views/shell_keys.rs), `key_handlers`).
+if the popup is not on that path, the items go grey. a second possible
+cause: while a dialog layer is open (`Layer::Dialog`, also for the "+"
+menu), the shell turns the keys of the window off.
+
+proposed fix: find which cause it is with a GPUI test that opens the "+"
+menu and asks `is_action_available` for `ShowDevices`. then register
+`ShowDevices` and `ShowAbout` at the app level (`cx.on_action` in
+[`main.rs`](crates/im-gui/src/main.rs)), so that they do not depend on the
+focus, or close the "+" menu before the action runs. the same check for the
+other popups (the chat menu, the message menu).

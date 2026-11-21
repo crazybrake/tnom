@@ -495,7 +495,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `join_with_note` refuses it before any request. tests: `contact.rs`
   `a_once_code_previews_at_once`, `im-app/tests/state.rs`
   `a_note_with_an_at_once_code_is_refused`, `new_chat.rs`
-  `the_join_sheet_has_no_note_for_an_at_once_code`, `groups.rs`
+  `the_join_sheet_has_no_note_for_an_at_once_code`,
+  `a_hidden_note_is_not_sent` (a note typed for a link code is dropped when
+  the code changes to a one-time code), `groups.rs`
   `join_with_note_refuses_an_at_once_code`.
 - voucher in an open profile: `preview_code` reads a voucher as
   `CodePreview::Voucher { server }`; `Action::Join` of a voucher sends
@@ -784,9 +786,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `an_ask_for_a_gateway_with_a_registration_is_refused_at_once`.
 - the delay on the screens: `Client::balance` asks `invite_state` when the
   gateway names it, else `balance`; `GatewayView.invite_delayed` carries
-  the flag. texts: `balance_text(balance, delayed)` gives "0 left, you can
-  invite from DATE"; the off "Invitation with access" and an accept of an
-  ask say "A new member can invite from DATE". tests: `access.rs`
+  the flag. the flag ends at the end that the kept balance named
+  (`delay_runs`, test `a_delay_ends_at_its_time`). texts:
+  `balance_text(balance, delayed)` gives "0 left, you can invite from
+  DATE"; the off "Invitation with access" and an accept of an ask say "A
+  new member can invite from DATE". tests: `access.rs`
   `a_right_registration_reads_its_delay`,
   `a_gateway_without_invite_state_gets_no_such_request`; `views.rs`
   `the_balance_text_names_the_delay`; `members.rs`

@@ -1221,6 +1221,29 @@ found in the final review of part 0 of stage E (2026-11-21).
   so its third line shows half (owner, live check 2026-11-21). show two
   whole lines and "…"; Copy gives the full code.
 
+## stage E review residuals
+
+found in the final review of the main part of stage E (2026-11-21).
+
+- the moved-chat line shows also on a chat that the primary made or joined
+  after the link, and on a third device for a chat of the phone: `maker` is
+  set only on the primary (`transfer.rs`). messages sent before the
+  transfer ended are absent, so the line is partly true. a flag "made after
+  the link" in the offer would make it exact.
+- after a good redeem of a grant, an error of
+  `self.state()?.gateway(gateway)?` in `asks.rs` ends the pass before the
+  grant is cleared; the next pass gets `RedeemProblem::Registered`, writes
+  `AskEnd::Unusable`, and shows no access line although the access works.
+  read the name with no `?`, and treat `Registered` on a grant redeem as
+  success.
+- the password file of `imd` is checked with `metadata` and read with a
+  second open: a swap to a FIFO between them blocks the start. open once
+  with `O_NONBLOCK`, `fstat` the handle, check, and read from it.
+- the `InviteState` read right after a grant redeem goes on the shared
+  mailbox connection, while the redeem used its own: a timing link between
+  the new registration and the chat traffic. decide whether the threat
+  model names it.
+
 ## remove a server from a profile
 
 found on 2026-11-21, when a first server of a profile went off for good

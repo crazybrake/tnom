@@ -1779,6 +1779,7 @@ impl Client {
 
     fn gateway_views(&self, state: &State) -> Vec<GatewayView> {
         let home = state.home().map(|home| home.id).ok();
+        let now = now().unwrap_or(0);
         let mut views: Vec<GatewayView> = state
             .gateways
             .iter()
@@ -1801,7 +1802,13 @@ impl Client {
                 invite_delayed: self
                     .balances
                     .get(&gateway.id)
-                    .is_some_and(|balance| balance.delayed),
+                    .is_some_and(|balance| {
+                        tokens::delay_runs(
+                            balance.delayed,
+                            balance.next_at,
+                            now,
+                        )
+                    }),
                 home: home == Some(gateway.id),
             })
             .collect();

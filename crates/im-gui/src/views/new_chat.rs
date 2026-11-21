@@ -413,7 +413,10 @@ impl NewChat {
         let code = invitation_code(&text);
         let note = Fields::take(&self.note, window, cx);
         let note = note.trim();
-        let note = (!note.is_empty()).then(|| note.to_owned());
+        // the note field shows only for a link code: a note typed there
+        // does not go with a code that the field no longer shows it for.
+        let shown = note_shown(code.as_str());
+        let note = (shown && !note.is_empty()).then(|| note.to_owned());
         self.joining = false;
         if !code.is_empty() {
             perform_in(
@@ -598,12 +601,7 @@ impl NewChat {
         let text = Fields::peek(&self.field, cx);
         let code = invitation_code(&text);
         let line = preview_line(code.as_str());
-        // a note goes only with a link code: a one-time code admits at
-        // once, and nobody reads it.
-        let group = matches!(
-            im_core::client::preview_code(code.as_str()),
-            Ok(im_core::client::CodePreview::Group { at_once: false, .. })
-        );
+        let group = note_shown(code.as_str());
         let card = sheet("Enter a code", cx)
             .child(
                 div()
@@ -752,6 +750,15 @@ fn new_items(has_access: bool) -> Vec<NewItem> {
     } else {
         vec![NewItem::NoAccess, NewItem::EnterCode]
     }
+}
+
+/// A note goes only with a group link code: a one-time code admits at
+/// once, and nobody reads it.
+fn note_shown(code: &str) -> bool {
+    matches!(
+        im_core::client::preview_code(code),
+        Ok(im_core::client::CodePreview::Group { at_once: false, .. })
+    )
 }
 
 /// The size of one QR module in px for `free` px of width: the code
@@ -987,6 +994,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_hidden_note_is_not_sent(cx: &mut TestAppContext) {
+        use im_core::group::InviteKind;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_code(
+                    Some(group_code(InviteKind::Link)),
+                    window,
+                    cx,
+                );
+                view.note.update(cx, |f, cx| {
+                    f.set_value("from work", window, cx)
+                });
+                // the person pastes a one-time code over the link code
+                let once = group_code(InviteKind::Once);
+                view.field.update(cx, |f, cx| {
+                    f.set_value(once.as_str(), window, cx)
+                });
+                view.accept(window, cx);
+            })
+        });
+        let performed =
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone());
+        assert_eq!(performed.len(), 1);
+        assert!(!performed[0].contains("note"), "{}", performed[0]);
+    }
+
+    #[gpui::test]
     fn the_join_sheet_has_no_note_for_an_at_once_code(
         cx: &mut TestAppContext,
     ) {
@@ -1036,7 +1078,7 @@ mod tests {
                 assert_eq!(view.field.read(cx).value().as_ref(), "");
                 // The note is empty each time and trimmed.
                 view.enter_code(
-                    Some(Zeroizing::new("im:abc".into())),
+                    Some(group_code(im_core::group::InviteKind::Link)),
                     window,
                     cx,
                 );
@@ -1055,14 +1097,14 @@ mod tests {
         });
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
-        assert_eq!(
-            performed,
-            [
-                "Join im:abcdef",
-                "Join im:abc note from work",
-                "Join im:abc"
-            ]
+        assert_eq!(performed.len(), 3);
+        assert_eq!(performed[0], "Join im:abcdef");
+        assert!(
+            performed[1].ends_with(" note from work"),
+            "{}",
+            performed[1]
         );
+        assert_eq!(performed[2], "Join im:abc");
     }
 
     #[gpui::test]

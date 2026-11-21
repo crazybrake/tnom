@@ -1357,8 +1357,24 @@ fn open(
         .collect())
 }
 
+/// A kept balance still shows the delay only until the end that it
+/// named: after that the delay is over, also before the next read.
+pub(super) fn delay_runs(delayed: bool, next_at: u64, now: u64) -> bool {
+    delayed && now < next_at
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_delay_ends_at_its_time() {
+        use super::delay_runs;
+        assert!(delay_runs(true, 200, 100));
+        // the kept balance is older than the end of the delay
+        assert!(!delay_runs(true, 200, 200));
+        assert!(!delay_runs(true, 200, 300));
+        assert!(!delay_runs(false, 200, 100));
+    }
+
     use super::*;
 
     fn seen(kind: TokenKind, byte: u8, starts_at: u64) -> SeenKey {

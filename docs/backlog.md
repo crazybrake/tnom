@@ -1222,6 +1222,37 @@ devices; the defects are in [BUGS.md](../BUGS.md).
   in `im-server`, `im-tui`, and the tests of `im-core`). fix them or pin
   the toolchain, so that the clippy step of AGENTS.md passes again.
 
+## colors of the chats in the GUI
+
+the owner asked on 2026-11-21: a person sets and picks the color of a chat
+in the GUI, and the GUI has more default colors. the owner has two chats,
+and both have the same color.
+
+now: the color of an avatar comes from a hash of a stable key (the chat ID
+or the member key): `color_index` in
+[`avatar.rs`](../crates/im-gui/src/model/avatar.rs) takes the first byte of
+SHA-256 modulo `COLORS` (8), and `HUES` in
+[`theme.rs`](../crates/im-gui/src/views/theme.rs) has 8 hues. two chats get
+the same color with a chance of 1 in 8; at 4 chats, the chance that two of
+them share a color is above one half.
+
+to do:
+
+- more default colors, for example 16 to 24 hues and two lightness steps,
+  each one readable with white letters in the light and the dark theme.
+- a default that does not repeat while free colors are left: a new chat
+  takes a color that no other chat in the list has, and the hash only
+  breaks a tie. the color is kept, so it does not change when a chat is
+  added or removed.
+- a person picks the color of a chat (the Info panel or the context menu of
+  the chat), and can go back to the default.
+- the picked color is a local setting of the profile. decide: devices stage
+  3b syncs it to the own devices, as it does the own chat names; it never
+  goes to the peers.
+- the same rule for the colors of members in a group, if they also repeat.
+- tests: two and more chats get different colors; a picked color stays
+  after a restart; the default comes back after a reset.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

@@ -1253,6 +1253,28 @@ to do:
 - tests: two and more chats get different colors; a picked color stays
   after a restart; the default comes back after a reset.
 
+## checks on GitHub Actions
+
+the owner asked on 2026-11-21: when the repo goes to GitHub, add GitHub
+Actions, so that each push and each pull request runs the checks. now the
+checks run only on the machine of the owner (AGENTS.md, "tests";
+[TESTING.md](../TESTING.md)).
+
+- the steps of AGENTS.md: `cargo build --locked --workspace`,
+  `cargo fmt --all --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
+  `cargo test --locked --workspace`.
+- a macOS runner: `im-gui` builds only on macOS. a Linux runner for the
+  other crates and `imd`, if the time of the macOS runner is too long.
+- a cache of `target/` and of the cargo registry, so that a run takes
+  minutes.
+- the packages outside the workspace (`tools/gui-stand`, `apps/ios/rust`
+  when it is in `master`) build in their own job, or stay out.
+- no secrets in the jobs: the tests make their own servers and vouchers.
+  `vouchers.txt`, `TODO.md`, `cont.txt`, and `images/` are not in the repo.
+- later: the coverage run of TESTING.md, and a check of the stored samples
+  of released versions ([release 0.1](release.md), scenarios 12 and 14).
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

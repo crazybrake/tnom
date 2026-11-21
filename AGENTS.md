@@ -22,6 +22,12 @@
    proposed fix. read its outline (`rg -n '^#' BUGS.md`) with the backlog.
    remove an entry in the commit that fixes it. a defect found in a review
    or a test goes to [`docs/backlog.md`](docs/backlog.md).
+1. release: [`docs/release.md`](docs/release.md) gives the scope of the
+   next release and its scenarios. read it at the start of each stage and
+   before each merge to `master`: tell the owner which scenarios the work
+   changes, and update the auto and live marks of a scenario only from a
+   test that ran or a live check of the owner, with the commit. do not
+   change the scope without the owner.
 1. a module that is added, removed, or moved updates
    [`docs/code-map.md`](docs/code-map.md) in the same change.
 
@@ -161,3 +167,4 @@ do not read whole directories. read only the lines that the task needs.
 - [coding style](docs/rules/code.md)
 - [backlog](docs/backlog.md)
 - [defects](BUGS.md)
+- [release](docs/release.md)

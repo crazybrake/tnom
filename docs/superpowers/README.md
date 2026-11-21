@@ -12,10 +12,9 @@ invitation, with no account and no phone number: a person gets in with a
 voucher of the operator or with an invitation of a person who is already
 in. it has five stages, A to E.
 
-current stage: gateways stage D (a group join that the approver can judge:
-a note, a request code, a refusal answer; one envelope for all `im:` codes)
-is done on the branch `feat/gateways-d`. it waits for the live check of the
-owner and for the merge to `master`.
+last stage: gateways stage D (a group join that the approver can judge: a
+note, a request code, a refusal answer; one envelope for all `im:` codes)
+is merged to `master` on 2026-11-21.
 
 next: gateways stage E, the last stage of gateways. see
 [the next stages](#the-next-stages).
@@ -58,7 +57,7 @@ state is in the table below.
 | gateways A: server tokens, vouchers | [design][gw-d], [access][gw-a] | [plan][gw-pa] | merged |
 | gateways B: client tokens, gateways | [design][gw-d], [access][gw-a] | [plan][gw-pb] | merged |
 | gateways C: invitations | [design][gw-c-d] | [plan][gw-pc] | merged |
-| gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | done, not merged |
+| gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | merged |
 | gateways E: open-profile voucher, end of enrollment | no design yet | no plan yet | next |
 | devices 3b: synced data | [design][devices-d] | no plan yet | later |
 | devices 3c: history | [design][devices-d] | no plan yet | later |

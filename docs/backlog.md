@@ -1173,10 +1173,6 @@ to do, in the order of the password sources:
   file that is not a regular file or has a mode wider than `0600`.
 - `$CREDENTIALS_DIRECTORY/imd-password`: systemd `LoadCredential` or
   `LoadCredentialEncrypted`, read with no option.
-- env `IMD_PASSWORD`: optional, for a container only. remove it from the
-  environment after the read, and write a warning to the log. the
-  environment shows in `/proc/PID/environ`, `systemctl show`, and
-  `docker inspect`, and goes to child processes.
 - the terminal prompt when no other source is set.
 
 with no terminal and no source, `imd` exits with an error that names the
@@ -1188,8 +1184,9 @@ documents: README.md (each option, its default, an example), a systemd
 unit, a launchd plist, and a Docker example, the
 [threat model](threat-model.md) (the password sources and their risks).
 tests: `imd` starts with no terminal for each source; a wide file mode is
-refused; `IMD_PASSWORD` is not in the environment of the process after the
-start.
+refused. no password in an environment variable (owner, 2026-11-21): it
+shows in `/proc/PID/environ` even after the process removes it. the design
+of stage E has the details.
 
 ## file references as links in the documents
 

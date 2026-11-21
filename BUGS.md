@@ -103,31 +103,6 @@ proposed fix:
 - a test of the panel text and of the code that is made again (it must join
   as the first code does).
 
-## Enter does not unlock in the GUI login window
-
-found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
-
-what a person sees: in the window that asks for the password of the
-profile, Enter does nothing; the person must click the button.
-
-cause: not checked yet. `crates/im-gui/src/views/root.rs` subscribes to
-`InputEvent::PressEnter` of the fields `main`, `name`, and `enrollment` and
-calls `submit`. a guess: the login step uses another field or another view,
-or `submit` does nothing in the state of that step.
-
-proposed fix: Enter in the password field runs the same action as the main
-button of the step, in each step of the login and the first start. add a
-view test that types a password and Enter.
-
-not reproduced in tests (part 0 of stage E, 2026-11-21): a real Enter key
-in the password field unlocks on the first try, after a cancelled Touch ID,
-and after a wrong password (`enter_in_the_password_field_unlocks`,
-`enter_unlocks_after_a_cancelled_touch_id`,
-`enter_unlocks_again_after_a_wrong_password` in
-`crates/im-gui/src/views/root.rs`). the owner's exact steps are needed: the
-first start or an open profile, Touch ID on or off, the keyboard layout,
-and the branch of the build.
-
 ## the hint of a command goes away at the space after its name
 
 found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.

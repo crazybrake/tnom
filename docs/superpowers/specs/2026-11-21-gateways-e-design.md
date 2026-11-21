@@ -2,20 +2,19 @@
 
 ## status
 
-the owner agreed on the scope and the approaches on 2026-11-21. part 0 of
-stage E (defect fixes, the voucher in an open profile) is merged. this file
-is the design of the main part.
+part 0 of stage E (defect fixes, the voucher in an open profile) is merged.
+this file is the design of the main part.
 
 ## intent
 
 stage E closes the access work before release 0.1
 ([release](../../release.md)): the owner and a few friends on the owner's
-server, the terminal client and the macOS client. the owner found on live
-devices that a person who gets access does not learn it, that a new member
-reads "no invitations left" when the server only waits, that a one-time
-group code asks for a note that nobody reads, and that a chat on a new
-device looks empty, as if data were lost. the operator also needs to run
-`imd` as a service, with no terminal.
+server, the terminal client and the macOS client. live checks showed a
+person who gets access does not learn it, that a new member reads "no
+invitations left" when the server only waits, that a one-time group code
+asks for a note that nobody reads, and that a chat on a new device looks
+empty, as if data were lost. the operator also needs to run `imd` as a
+service, with no terminal.
 
 success: each case above gives the person a true line on the screen, and
 `imd` starts under systemd, launchd, or Docker with no shell wrapper.
@@ -33,9 +32,9 @@ success: each case above gives the person a true line on the screen, and
 
 ## non-goals
 
-- the end of enrollment. the owner decided on 2026-11-21: enrollment and
-  `ims1:` stay in the core and the server. their removal from the GUI and
-  the terminal first start waits for a later stage.
+- the end of enrollment: enrollment and `ims1:` stay in the core and the
+  server. their removal from the GUI and the terminal first start waits for
+  a later stage.
 - `imd --setup` with no terminal: setup stays an interactive, one-time step
   of the operator (approach E-a below).
 - the history of a moved chat (devices stage 3c).
@@ -80,7 +79,7 @@ the reply `Balance { invite, next_at }` gives the end of the delay in
 
 ### parts A, B, D
 
-one sensible way each; the owner agreed on them as written below.
+one sensible way each, as written below.
 
 ## part A: the moved chat
 
@@ -115,8 +114,7 @@ today the asking device redeems a grant in sync (`asks.rs`, the loop over
   "You can invite from DATE." the date comes from `invite_state` of that
   gateway, read right after the redeem. with no feature, or when that read
   fails (a network error), the line has no second sentence and is still
-  true; the date shows in Status and in the "+" menu at the next read
-  (builder call, 2026-11-21).
+  true; the date shows in Status and in the "+" menu at the next read.
 - the ask control is not offered for a gateway where the profile has a
   registration (the GUI bar and the member menu, and `/access ask` answers
   with the existing `HasAccess` text before any request).
@@ -136,13 +134,13 @@ fails gives no line.
 - reply `Reply::InviteState { invite: u32, next_at: u64, delayed: bool }`:
   `invite` and `next_at` as `Balance`; `delayed` is true while
   `now < delay_until` of the registration.
-- server storage (builder call, 2026-11-21): the existing fields cannot
-  tell the delay from a spent budget, because `invite_refill_at` is in the
-  future in both cases. the registrations table gets a column `delay_until`
-  (seconds, 0 for none). a registration from a right writes
-  `now + invite_delay`; a voucher registration writes 0. the schema
-  migration adds the column with 0 for each existing row, so each old
-  registration reads "not delayed", and the data of the server stays.
+- server storage: the existing fields cannot tell the delay from a spent
+  budget, because `invite_refill_at` is in the future in both cases. the
+  registrations table gets a column `delay_until` (seconds, 0 for none). a
+  registration from a right writes `now + invite_delay`; a voucher
+  registration writes 0. the schema migration adds the column with 0 for
+  each existing row, so each old registration reads "not delayed", and the
+  data of the server stays.
 - errors as `Balance`: `unauthorized` for an unknown secret.
 - `Balance` stays as it is, for old clients.
 - the protocol document gets the operation, the reply, the feature, and an
@@ -173,8 +171,7 @@ gateway without the feature gives `false` with no request of the new kind;
 
 ## part D: no note for a one-time group code
 
-the owner decided on 2026-11-21 (the BUGS.md entry "the note of a joiner by
-a one-time code is lost"):
+the BUGS.md entry "the note of a joiner by a one-time code is lost":
 
 - `CodePreview::Group` tells if the code admits at once
   (`InviteKind::Once`): a new field `at_once: bool`.
@@ -204,7 +201,7 @@ the order of the password sources at a start of the service (not
    the group and the others, else `imd` refuses to start with a clear
    error. a file that the others can read gives a warning in the log. the
    owner can be any user, because Docker mounts its secrets as root with
-   mode `0444` (builder call, 2026-11-21). one trailing newline is removed.
+   mode `0444`. one trailing newline is removed.
 1. `$CREDENTIALS_DIRECTORY/imd-password`: systemd `LoadCredential` or
    `LoadCredentialEncrypted`, read with no option.
 1. the terminal prompt, as today, when no other source is set.
@@ -215,9 +212,9 @@ the order of the password sources at a start of the service (not
   names which source was used (not the value).
 - the password is held in `Zeroizing`.
 - `--setup` is unchanged (approach E-a).
-- no password in an environment variable (the owner decided on 2026-11-21):
-  a value there shows in `/proc/PID/environ`, `systemctl show`, and
-  `docker inspect` even after the process removes it.
+- no password in an environment variable: a value there shows in
+  `/proc/PID/environ`, `systemctl show`, and `docker inspect` even after
+  the process removes it.
 
 documents: README.md (each option and variable, its default, an example), a
 systemd unit with `LoadCredential`, a launchd plist with a password file,

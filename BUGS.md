@@ -209,9 +209,10 @@ the text after `/` holds white space
 (`prefix.contains(char:: is_whitespace)`), so the hint lives only while the
 name is typed.
 
-proposed fix: when the first word is the full name of one command, keep its
-usage line (`/access ARGS` and the summary) while the person types the
-arguments; show the argument that is next, if the registry can name it. the
-list of names stays only for an incomplete first word. a line that holds a
-code shows no hint text with the code in it. add tests in
-`crates/im-app/tests/commands.rs` and a screen test in `im-tui`.
+proposed fix (agreed by the owner on 2026-11-21): when the first word is
+the full name of one command, keep its usage line (`/access ARGS` and the
+summary) while the person types the arguments; show the argument that is
+next, if the registry can name it. the list of names stays only for an
+incomplete first word. a line that holds a code shows no hint text with the
+code in it. add tests in `crates/im-app/tests/commands.rs` and a screen
+test in `im-tui`.

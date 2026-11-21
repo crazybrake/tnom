@@ -240,8 +240,10 @@ proposed fix:
   too long: at most 32 bytes"); the same for a character that is not
   allowed. the same rule for the chat name, the group title, and the note
   of a joiner.
-- consider a longer limit for a note than for an own name (for example 64
-  bytes, the title limit): a note is a short message to one person, and 32
-  bytes are about 16 Cyrillic letters. the limit is part of the code
-  format, so a change needs the same change in the reader.
+- owner decision 2026-11-21: a note has a limit of 64 bytes (the title
+  limit), not 32. this holds for the note of a direct code and for the note
+  of a joiner; the own name keeps 32. one rule `valid_note` in
+  `extension.rs`, used on encode and on read of the code and of the join
+  request; the docs (`protocol.md`, `features.md`) and the tests of the
+  limit change with it.
 - a view test: a note past the limit shows the reason, and Create is off.

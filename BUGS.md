@@ -255,30 +255,48 @@ proposed fix:
   limit change with it.
 - a view test: a note past the limit shows the reason, and Create is off.
 
-## /access accept finds no ask that the terminal just announced
+## bob cannot accept the access ask of dave in the terminal
 
 found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
 
-what a person sees: dave asks for access to the server. the terminal shows
-at the bottom "dave asks for access to the server. /access accept or
-/access refuse". the person runs `/access accept` and gets "No ask or offer
-waits for an answer here".
+what a person sees: dave asks bob for access to the server. bob's terminal
+shows "dave asks for access to the server. /access accept or /access
+refuse". bob runs `/access accept` in the same chat:
 
-cause (probable, to confirm with the steps of the owner): the notice comes
-from `note_asks` (`crates/im-app/src/state.rs`), which looks at the asks of
-all chats of the snapshot and names no chat. `answer_ask` (same file) looks
-only at the asks of the active chat. when the ask is in another chat than
-the open one (for example the direct chat with dave, while the person reads
-a group), the answer finds nothing. to check also: an ask in a group where
-`from_name` differs from the name that the person types.
+1. the first answer is "No ask or offer waits for an answer here";
+2. a later try in the same chat is "You have no invitations left on this
+   server now".
+
+dave gets no access, and bob has no way to give it. the terminal offered an
+action that cannot work.
+
+cause:
+
+- step 1 is not found yet. the notice (`note_asks`) and the answer
+  (`answer_ask`, both in `crates/im-app/src/state.rs`) read the same
+  snapshot and the same filter (open, not own; `offer == mine`), and the
+  chat was the same. something changed between the two tries; to find with
+  a test that repeats the steps (is the chat a group or a direct chat, how
+  dave's profile started, whether a sync came between). the backlog item
+  "no end-to-end test of an ask in a direct chat from a profile with no
+  access" is the same gap.
+- step 2: bob's invitation budget on the server is 0. the server gives 3
+  invitations at the start (`--invite-start`), one more each 7 days
+  (`--invite-refill-days`) up to 20, and an invited person gets none in its
+  first 7 days (`--invite-delay-days`). a `/contact access` code spends one
+  at once, also when nobody uses it.
+- the notice offers `/access accept` with no check of the budget, so the
+  person learns only after the try that the action cannot work.
 
 proposed fix:
 
-- the notice names the chat: "dave asks for access to the server (chat
-  dave). /access accept or /access refuse".
-- `/access accept` and `/access refuse` with no open ask in the active chat
-  take the one open ask of the other chats when there is exactly one, and
-  say which chat it was; with more than one they list the chats and ask the
-  person to open one. the GUI bar already lives in the chat of the ask.
-- tests in `crates/im-app/tests/state.rs`: an ask in chat A while chat B is
-  open; the answer with one and with two open asks.
+- find and fix step 1 with an end-to-end test of the steps (dave asks in
+  the chat, bob answers at once, and after a sync).
+- the notice and the GUI bar read the balance: with a budget of 0 they say
+  "dave asks for access to the server. You have no invitations left now;
+  the next one comes in N days. /access refuse", and the accept is off with
+  that reason (the GUI shows the off button with its reason).
+- the refusal of an accept names the next refill time and how to get more
+  (the operator of the server).
+- the docs say in one place what the invitation budget is and what spends
+  it.

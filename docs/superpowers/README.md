@@ -80,6 +80,9 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - a reply with a quote of a message. there is no reply record yet, so the
   stage first adds its format ([backlog](../backlog.md), "reply to a
   message").
+- the start of `imd` under a supervisor (systemd, launchd, Docker): the
+  password from a file, from systemd credentials, or from the environment
+  ([backlog](../backlog.md), "start of the server under a supervisor").
 - the screens that these changes need, in the terminal and in the GUI.
 
 the other candidates are in the [backlog](../backlog.md). the owner picks

@@ -1121,6 +1121,41 @@ found in the re-review of the final fix wave of stage D (2026-11-20).
     warning); the GUI switch of the warning is in the Devices window,
     because an open profile has no settings screen.
 
+## start of the server under a supervisor (stage E)
+
+the owner decided on 2026-11-21: this goes into stage E. now `imd` can run
+under systemd, launchd, or supervisord only with `--password-fd N` and a
+shell wrapper, and no document tells how. without a terminal and without
+`--password-fd`, the password prompt fails with "The password could not be
+read". the first `--setup` writes the enrollment secret and the server code
+only to `/dev/tty`, so it needs a terminal.
+
+to do, in the order of the password sources:
+
+- `--password-fd N`: as now, for scripts and tests.
+- `--password-file PATH` and env `IMD_PASSWORD_FILE` (the `*_FILE` form of
+  Docker secrets): the path is in the environment, not the secret. refuse a
+  file that is not a regular file or has a mode wider than `0600`.
+- `$CREDENTIALS_DIRECTORY/imd-password`: systemd `LoadCredential` or
+  `LoadCredentialEncrypted`, read with no option.
+- env `IMD_PASSWORD`: optional, for a container only. remove it from the
+  environment after the read, and write a warning to the log. the
+  environment shows in `/proc/PID/environ`, `systemctl show`, and
+  `docker inspect`, and goes to child processes.
+- the terminal prompt when no other source is set.
+
+with no terminal and no source, `imd` exits with an error that names the
+sources. `--setup` with no terminal: when stage E removes enrollment and
+`ims1:`, setup only makes the profile and the TLS key, so it can run with
+no terminal; vouchers stay a separate command.
+
+documents: README.md (each option, its default, an example), a systemd
+unit, a launchd plist, and a Docker example, the
+[threat model](threat-model.md) (the password sources and their risks).
+tests: `imd` starts with no terminal for each source; a wide file mode is
+refused; `IMD_PASSWORD` is not in the environment of the process after the
+start.
+
 ## file references as links in the documents
 
 the [markdown rules](rules/markdown.md) say since 2026-11-21 that a

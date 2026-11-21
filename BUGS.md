@@ -522,36 +522,3 @@ if the server never comes back, the peer cannot get the "left" line in any
 way, so the delete on the device alone loses nothing. the full answer for a
 server that is off for good is the removal of the server from the profile
 ([backlog](docs/backlog.md), "remove a server from a profile").
-
-## the Info of a chat lists each server of the profile
-
-found on 2026-11-21 in the GUI.
-
-what a person sees: the person opens the Info of a chat. under "Servers,
-invitations left" the panel lists each server of the profile with its
-invitations, also the servers that have no relation to this chat. the
-person expects to see only the server of this chat.
-
-cause: the Info panel ([`info.rs`](crates/im-gui/src/views/info.rs), the
-block "The servers of the profile and their invitations left") calls
-`gateway_lines` of [`text.rs`](crates/im-app/src/text.rs), which gives a
-line for each registered gateway of the snapshot. it does not filter by the
-gateway of the chat (`ChatView.gateway`). the same `gateway_lines` is
-correct in the Status sheet of the GUI and in the terminal `/status`: they
-describe the whole profile.
-
-proposed fix:
-
-- the Info of a chat shows one row: the server of this chat and its
-  invitations (`chat_balance` in
-  [`members.rs`](crates/im-gui/src/model/members.rs) already finds it),
-  with a heading in the singular ("Server of this chat").
-- the full list stays in the Status sheet.
-- the row uses the per-gateway state, so that it can say "offline" for this
-  server only (see "each chat shows "offline" when one server of the
-  profile is down").
-- the match is by the shown name (`gateway.name == chat.gateway`); a
-  gateway ID in `ChatView` is safer, because two gateways can have the same
-  name.
-- a view test: a profile with two gateways; the Info of a chat on one of
-  them shows only that one.

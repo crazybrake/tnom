@@ -17,7 +17,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
-use im_app::text::{clean_text, gateway_lines};
+use im_app::text::{chat_gateway_line, clean_text, gateway_lines};
 use im_app::view::ViewId;
 use im_core::client::{ChatId, Setup, Verification};
 use im_core::group::GroupKind;
@@ -446,22 +446,24 @@ impl Render for InfoPanel {
                 ),
             );
         }
-        // The servers of the profile and their invitations left.
-        let servers = {
+        // The server of this chat and its invitations left; the Status
+        // sheet lists each server of the profile.
+        let server = {
             let state = &self.bridge.read(cx).session.state;
-            gateway_lines(&state.snapshot)
+            state
+                .active_chat_of(self.view)
+                .and_then(|chat| chat_gateway_line(&state.snapshot, chat))
         };
-        if !servers.is_empty() {
-            panel = panel.child(label("Servers, invitations left"));
-            for (name, balance) in servers {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(div().flex_1().truncate().child(name))
-                        .child(div().child(balance)),
-                );
-            }
+        if let Some((name, balance)) = server {
+            let selector = format!("info-server-{name}");
+            panel = panel.child(label("Server of this chat")).child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .debug_selector(move || selector)
+                    .child(div().flex_1().truncate().child(name))
+                    .child(div().child(balance)),
+            );
         }
         if std::mem::take(&mut self.refocus) {
             let focus = self.group.focus.clone();
@@ -603,6 +605,49 @@ mod tests {
         info.update(cx, |info, cx| info.confirm_leave(true, cx));
         let done = bridge.read_with(cx, |b, _| b.performed.clone());
         assert_eq!(done, ["Leave"]);
+    }
+
+    #[gpui::test]
+    fn the_info_shows_only_the_server_of_the_chat(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::{chat, gateway};
+        use gpui::AppContext;
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::Snapshot;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut ann = chat("a", "Ann");
+        ann.gateway = "two".into();
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
+            has_access: true,
+            chats: vec![ann],
+            own_label: String::new(),
+            server: String::new(),
+            gateways: vec![gateway(1, "one"), gateway(2, "two")],
+            last_chat: None,
+            code_warning: true,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
+            transfers: Vec::new(),
+        }));
+        bridge.session.perform(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("info-server-two").is_some());
+        assert!(cx.debug_bounds("info-server-one").is_none());
     }
 
     #[gpui::test]

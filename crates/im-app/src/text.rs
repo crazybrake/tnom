@@ -1,5 +1,5 @@
 use im_core::client::{
-    unsafe_display_char, GatewayView, RequestView, Snapshot,
+    unsafe_display_char, ChatView, GatewayView, RequestView, Snapshot,
 };
 use im_core::identity::SYMBOLS;
 
@@ -89,12 +89,31 @@ pub fn gateway_lines(snapshot: &Snapshot) -> Vec<(String, String)> {
         .gateways
         .iter()
         .filter(|gateway| gateway.registered)
-        .map(|gateway| {
-            let balance = balance_text(gateway.invite_balance)
-                .unwrap_or_else(|| {
-                    "invitations: not known yet".to_owned()
-                });
-            (clean_text(&gateway.name), balance)
-        })
+        .map(gateway_line)
         .collect()
+}
+
+/// The gateway of a chat, by the shown name that the chat keeps.
+pub fn chat_gateway<'a>(
+    snapshot: &'a Snapshot,
+    chat: &ChatView,
+) -> Option<&'a GatewayView> {
+    snapshot.gateways.iter().find(|gateway| gateway.name == chat.gateway)
+}
+
+/// The line of `gateway_lines` for the gateway of one chat only. None
+/// when the gateway is not known or has no registration.
+pub fn chat_gateway_line(
+    snapshot: &Snapshot,
+    chat: &ChatView,
+) -> Option<(String, String)> {
+    chat_gateway(snapshot, chat)
+        .filter(|gateway| gateway.registered)
+        .map(gateway_line)
+}
+
+fn gateway_line(gateway: &GatewayView) -> (String, String) {
+    let balance = balance_text(gateway.invite_balance)
+        .unwrap_or_else(|| "invitations: not known yet".to_owned());
+    (clean_text(&gateway.name), balance)
 }

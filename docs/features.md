@@ -296,7 +296,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `/access cancel` (`im-app/src/commands.rs`, `state.rs`, `worker.rs`).
   `/status` lists the invitation balance of each registered gateway
   (`im-app/src/text.rs` `gateway_lines`); the worker reads it at most once
-  an hour.
+  an hour. the GUI Info of a chat shows only the server of that chat and
+  its balance (`chat_gateway_line`, heading "Server of this chat").
 - GUI: `Banner::Ask` bars (`model/banners.rs`, `views/feed.rs`), member
   menu items `AskAccess`, `OfferAccess` with `access_block` for the reason
   (`model/members.rs`), servers list in Info.
@@ -329,8 +330,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   before its self group. `has_self` stays for a device link and the devices
   view.
 - tests: `im-app/tests/commands.rs` `access_ask_parses_a_member_name`,
-  `views.rs` `status_shows_the_invitation_balance`, `state.rs` `an_ask_*`;
-  `im-gui` `an_open_ask_shows_a_bar_for_the_asked`,
+  `views.rs` `status_shows_the_invitation_balance`,
+  `the_info_line_is_only_the_gateway_of_the_chat`, `state.rs` `an_ask_*`;
+  `im-gui` `the_info_shows_only_the_server_of_the_chat`; `im-gui`
+  `an_open_ask_shows_a_bar_for_the_asked`,
   `the_member_menu_offers_access_with_a_budget`;
   `im-evidence/tests/access.rs`
   `a_grant_that_cannot_be_used_shows_its_end_to_the_asker`.

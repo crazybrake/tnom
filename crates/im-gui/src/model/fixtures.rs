@@ -16,6 +16,21 @@ pub fn request(name: &str) -> im_core::client::RequestView {
     }
 }
 
+pub fn gateway(id: u32, name: &str) -> im_core::client::GatewayView {
+    im_core::client::GatewayView {
+        id,
+        name: name.into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: Some((1, 0)),
+        home: id == 1,
+    }
+}
+
 pub fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
         id: id.into(),

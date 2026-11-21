@@ -252,6 +252,44 @@ fn a_kept_chat_is_not_written_again() {
     assert!(state.take_last_chat_command().is_none());
 }
 
+fn gateway(
+    name: &str,
+    registered: bool,
+    balance: Option<(u32, u64)>,
+) -> im_core::client::GatewayView {
+    im_core::client::GatewayView {
+        id: 1,
+        name: name.into(),
+        endpoint: String::new(),
+        registered,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: balance,
+        home: true,
+    }
+}
+
+#[test]
+fn the_info_line_is_only_the_gateway_of_the_chat() {
+    use im_app::text::chat_gateway_line;
+    let mut on_two = chat("a", "alice");
+    on_two.gateway = "two".into();
+    let mut on_three = chat("b", "bob");
+    on_three.gateway = "three".into();
+    let mut shot = snapshot(vec![on_two.clone(), on_three.clone()]);
+    shot.gateways = vec![
+        gateway("one", true, Some((3, 0))),
+        gateway("two", true, Some((1, 0))),
+    ];
+    assert_eq!(
+        chat_gateway_line(&shot, &on_two),
+        Some(("two".to_owned(), "invitations: 1".to_owned()))
+    );
+    assert_eq!(chat_gateway_line(&shot, &on_three), None);
+}
+
 #[test]
 fn status_shows_the_invitation_balance() {
     use im_app::text::gateway_lines;

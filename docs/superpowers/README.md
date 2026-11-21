@@ -88,6 +88,12 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
   no note; Enter saves a new group title in the GUI.
 - the screens that these changes need, in the terminal and in the GUI.
 
+part 0 of stage E fixes defects before the main work (owner, 2026-11-21):
+
+- the Info of a chat shows only the server of that chat, not each server of
+  the profile ([defects](../../BUGS.md), "the Info of a chat lists each
+  server of the profile").
+
 the reply with a quote is not in stage E (owner, 2026-11-21): it waits for
 a later stage ([backlog](../backlog.md), "reply to a message"). the other
 candidates are in the [backlog](../backlog.md). the owner picks the final

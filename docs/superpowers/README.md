@@ -85,14 +85,36 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - the access ask and the join note, as the owner found them on live devices
   ([defects](../../BUGS.md)): an invited person learns that the access
   works and when the first invitation comes; a one-time group code asks for
-  no note; Enter saves a new group title in the GUI.
+  no note.
 - the screens that these changes need, in the terminal and in the GUI.
 
-part 0 of stage E fixes defects before the main work (owner, 2026-11-21):
+part 0 of stage E fixes defects before the main work (owner, 2026-11-21).
+each one is in [defects](../../BUGS.md) or in the [backlog](../backlog.md):
 
+- `cargo clippy --workspace --all-targets -- -D warnings` passes again with
+  rustc 1.99.1: fix the new lints or pin the toolchain (backlog, "access
+  and note follow-ups").
+- the QR code of an invitation fits a narrow window, and Copy and Close
+  stay visible ("the QR code of an invitation goes past the edge of a
+  narrow window").
+- `/access accept` in the terminal accepts the ask that the chat shows; a
+  test repeats the steps of the owner first ("bob cannot accept the access
+  ask of dave in the terminal").
+- the texts of the invitation balance and of the delay of a new member: "0
+  left, next on DATE", and a reason that names the delay ("bob cannot
+  accept…", "an invited person gets access but cannot invite, and does not
+  learn why").
+- Enter runs the main action in the GUI fields: the login window, the
+  Status sheet, the group title; a test with a key event ("Enter does not
+  unlock in the GUI login window", "Enter does not close the status sheet
+  in the GUI", "Enter does not save a new group title in the GUI").
+- a chat says "offline" only when its own server is down ("each chat shows
+  "offline" when one server of the profile is down").
+- a chat on a server that is down can be deleted; the owner picks one of
+  the two proposed ways at the start of the design ("a chat on a server
+  that is down cannot be deleted").
 - the Info of a chat shows only the server of that chat, not each server of
-  the profile ([defects](../../BUGS.md), "the Info of a chat lists each
-  server of the profile").
+  the profile ("the Info of a chat lists each server of the profile").
 
 the reply with a quote is not in stage E (owner, 2026-11-21): it waits for
 a later stage ([backlog](../backlog.md), "reply to a message"). the other

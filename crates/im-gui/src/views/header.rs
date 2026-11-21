@@ -32,7 +32,7 @@ impl Shell {
         let t = theme::tokens();
         let state = &self.bridge().read(cx).session.state;
         let lines = state.active_chat_of(self.view).map(|chat| {
-            (chat.id.clone(), header_lines(chat, state.online))
+            (chat.id.clone(), header_lines(chat, state.chat_online(chat)))
         });
         let theme = cx.theme();
         let ring = theme.ring;

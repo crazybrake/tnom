@@ -413,46 +413,6 @@ fix (owner, 2026-11-21): a one-time group code asks for no note.
 - the design of stage D and the [protocol](docs/protocol.md) say that the
   note is for a link code only.
 
-## each chat shows "offline" when one server of the profile is down
-
-found on 2026-11-21 in the GUI, a build of branch `feat/ios-client`
-(`57b7085`); the code is the same on `master`.
-
-what a person sees: bob had a profile on server 1. alice sent bob an
-invitation to server 2, and bob accepted it. the chats on server 2 work:
-messages go and come. but the header of each chat says "offline". server 1
-of bob is off.
-
-cause (from the code; the log of bob is not checked yet):
-
-- the flag `online` is one for the whole profile. the worker sets it from
-  the result of the whole sync pass: `sync_online` in
-  [`worker.rs`](crates/im-app/src/worker.rs) is true only when
-  `Client::sync` has no error, or when the error is a known `Problem`.
-- `pass` in [`sync.rs`](crates/im-core/src/client/sync.rs) goes through all
-  gateways and chats (`refresh_due`, `sync_self`, `flush`, each chat) and
-  returns the first error. a connect to server 1 fails on each pass with a
-  network error. that error is not a `ServiceError` or a `ClientProblem`,
-  so `Problem::from_error` gives `None`, and `online` is false.
-- `header_lines` in [`header.rs`](crates/im-gui/src/model/header.rs) shows
-  "offline" in each chat when the flag is false. the state of each gateway
-  exists (`Mailboxes::end_pass`, `GatewayView.problem`), but the header
-  does not use it.
-
-proposed fix:
-
-- the header of a chat says "offline" only when the gateway of that chat is
-  down (`GatewayView.problem` of the gateway of the chat).
-- the status of the profile says "online" when at least one gateway works,
-  and the status sheet names each gateway that is down.
-- a test: two gateways, one off; the chat on the working gateway is not
-  "offline", the chat on the gateway that is off is.
-- check with the log of bob (`-v --log-file PATH`): each `sync` line has
-  `online=false` and a connect error to server 1.
-
-related: no screen and no core call removes a gateway from a profile, so a
-server that is off for good stays in each pass.
-
 ## a chat on a server that is down cannot be deleted
 
 found on 2026-11-21 in the GUI, a build of branch `feat/ios-client`

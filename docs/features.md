@@ -298,6 +298,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`im-app/src/text.rs` `gateway_lines`); the worker reads it at most once
   an hour. the GUI Info of a chat shows only the server of that chat and
   its balance (`chat_gateway_line`, heading "Server of this chat").
+- online state: the profile is online when at least one gateway answered in
+  the last sync (`sync_online` in `im-app/src/worker.rs`). the header of a
+  chat says "offline" only when the gateway of that chat is down
+  (`AppState::chat_online`), and a gateway line of `/status` and of the
+  Status sheet ends with ", offline". tests: `worker.rs`
+  `one_gateway_down_is_still_online`, `the_only_gateway_down_is_offline`;
+  `im-app/tests/state.rs`
+  `a_chat_is_offline_only_when_its_gateway_is_down`; `views.rs`
+  `a_gateway_line_says_offline`.
 - GUI: `Banner::Ask` bars (`model/banners.rs`, `views/feed.rs`), member
   menu items `AskAccess`, `OfferAccess` with `access_block` for the reason
   (`model/members.rs`), servers list in Info.

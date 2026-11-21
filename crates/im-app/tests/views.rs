@@ -291,6 +291,19 @@ fn the_info_line_is_only_the_gateway_of_the_chat() {
 }
 
 #[test]
+fn a_gateway_line_says_offline() {
+    use im_app::text::gateway_lines;
+    use im_core::client::Problem;
+    let mut down = gateway("old", true, Some((0, 0)));
+    down.problem = Some(Problem::Unavailable);
+    let mut shot = snapshot(Vec::new());
+    shot.gateways = vec![down, gateway("new", true, Some((2, 0)))];
+    let lines = gateway_lines(&shot);
+    assert!(lines[0].1.ends_with(", offline"), "{}", lines[0].1);
+    assert!(!lines[1].1.contains("offline"), "{}", lines[1].1);
+}
+
+#[test]
 fn status_shows_the_invitation_balance() {
     use im_app::text::gateway_lines;
     use im_core::client::GatewayView;

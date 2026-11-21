@@ -2,8 +2,8 @@ use anyhow::{anyhow, Result};
 use im_core::{
     client::{
         ChatId, Client, ConnectionInfo, Connector, DeviceProblem,
-        GatewayId, GroupProblem, InviteOptions, JoinProblem, NewDirect,
-        Problem, RedeemProblem, Snapshot,
+        GatewayId, GatewayView, GroupProblem, InviteOptions, JoinProblem,
+        NewDirect, Problem, RedeemProblem, Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -608,11 +608,15 @@ fn refresh_balances(client: &mut Client) {
     }
 }
 
-fn sync_online(result: &Result<()>) -> bool {
+/// The profile is online when the sync had no network error, or when
+/// at least one gateway answered in it: one server that is down does
+/// not make each chat offline.
+fn sync_online(result: &Result<()>, gateways: &[GatewayView]) -> bool {
     result.is_ok()
         || result
             .as_ref()
             .is_err_and(|error| Problem::from_error(error).is_some())
+        || gateways.iter().any(|gateway| gateway.problem.is_none())
 }
 
 fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
@@ -748,7 +752,12 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             if let Some(client) = client.as_mut() {
                 let started = Instant::now();
                 let result = client.sync();
-                let online = sync_online(&result);
+                let mut snapshot = client.snapshot();
+                let gateways = match &snapshot {
+                    Ok(snapshot) => snapshot.gateways.as_slice(),
+                    Err(_) => &[],
+                };
+                let online = sync_online(&result, gateways);
                 let spent = started.elapsed().as_millis() as u64;
                 let _ = events.try_send(Event::Synced(spent));
                 tracing::debug!(spent_ms = spent, online, "sync");
@@ -768,8 +777,10 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 {
                     last_balance = Some(Instant::now());
                     refresh_balances(client);
+                    // the new balances go out in this update.
+                    snapshot = client.snapshot();
                 }
-                if let Ok(snapshot) = client.snapshot() {
+                if let Ok(snapshot) = snapshot {
                     if events
                         .send(Event::Update(snapshot, online))
                         .is_err()
@@ -984,7 +995,37 @@ mod tests {
     #[test]
     fn permanent_service_failure_is_not_an_offline_connection() {
         let failure = Err(ServiceError(Code::Expired).into());
-        assert!(sync_online(&failure));
+        assert!(sync_online(&failure, &[]));
+    }
+
+    fn gateway_with(problem: Option<Problem>) -> GatewayView {
+        GatewayView {
+            id: 1,
+            name: "gw".into(),
+            endpoint: String::new(),
+            registered: true,
+            chat_tokens: 0,
+            problem,
+            halted: None,
+            halted_chat: None,
+            invite_balance: None,
+            home: true,
+        }
+    }
+
+    #[test]
+    fn one_gateway_down_is_still_online() {
+        let failure = Err(anyhow!("connection refused"));
+        let gateways =
+            [gateway_with(Some(Problem::Unavailable)), gateway_with(None)];
+        assert!(sync_online(&failure, &gateways));
+    }
+
+    #[test]
+    fn the_only_gateway_down_is_offline() {
+        let failure = Err(anyhow!("connection refused"));
+        let gateways = [gateway_with(Some(Problem::Unavailable))];
+        assert!(!sync_online(&failure, &gateways));
     }
 
     #[test]

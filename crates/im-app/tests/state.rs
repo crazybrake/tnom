@@ -1819,3 +1819,37 @@ fn an_edit_esc_or_a_chat_change_clears_the_join_confirm() {
     assert!(state.dispatch(ask()).is_empty());
     assert!(imports(&state.dispatch(ask())));
 }
+
+#[test]
+fn a_chat_is_offline_only_when_its_gateway_is_down() {
+    use im_core::client::{GatewayView, Problem};
+    let gateway = |id, name: &str, problem| GatewayView {
+        id,
+        name: name.into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem,
+        halted: None,
+        halted_chat: None,
+        invite_balance: None,
+        home: id == 1,
+    };
+    let on = |id: &str, gw: &str| {
+        let mut c = chat(id, id);
+        c.gateway = gw.into();
+        c
+    };
+    let (one, two, three) = (on("a", "one"), on("b", "two"), on("c", "x"));
+    let mut state = open(vec![one.clone(), two.clone(), three.clone()]);
+    assert_eq!(state.chat_online(&one), None, "no sync yet");
+    let mut shot = snapshot(vec![one.clone(), two.clone(), three.clone()]);
+    shot.gateways = vec![
+        gateway(1, "one", Some(Problem::Unavailable)),
+        gateway(2, "two", None),
+    ];
+    state.apply(Event::Update(shot, true));
+    assert_eq!(state.chat_online(&one), Some(false));
+    assert_eq!(state.chat_online(&two), Some(true));
+    assert_eq!(state.chat_online(&three), Some(true), "unknown gateway");
+}

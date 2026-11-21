@@ -261,6 +261,17 @@ impl AppState {
             .map(|(id, _)| *id)
     }
 
+    /// The connection of one chat: the state of its own gateway after
+    /// the last sync. A gateway that is not known yet gives the state
+    /// of the profile; none before the first sync.
+    pub fn chat_online(&self, chat: &ChatView) -> Option<bool> {
+        let online = self.online?;
+        match crate::text::chat_gateway(&self.snapshot, chat) {
+            Some(gateway) => Some(gateway.problem.is_none()),
+            None => Some(online),
+        }
+    }
+
     pub fn active_chat_of(&self, id: ViewId) -> Option<&ChatView> {
         let chat = self.views.get(&id)?.active.as_ref()?;
         self.snapshot.chats.iter().find(|c| &c.id == chat)

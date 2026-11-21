@@ -113,7 +113,10 @@ pub fn chat_gateway_line(
 }
 
 fn gateway_line(gateway: &GatewayView) -> (String, String) {
-    let balance = balance_text(gateway.invite_balance)
+    let mut balance = balance_text(gateway.invite_balance)
         .unwrap_or_else(|| "invitations: not known yet".to_owned());
+    if gateway.problem.is_some() {
+        balance.push_str(", offline");
+    }
     (clean_text(&gateway.name), balance)
 }

@@ -1022,7 +1022,7 @@ fn a_sixth_device_is_refused_by_its_author() -> Result<()> {
     assert_eq!(leaves(&mut t.a, &gid)?, 7);
     let (_sixth, package) = new_device(&mut t.a, &gid, false)?;
     let plan = Plan { adds: vec![package], ..empty() };
-    let error = make_commit(&mut t.a, &gid, plan).err().expect("err");
+    let error = make_commit(&mut t.a, &gid, plan).expect_err("err");
     assert!(matches!(
         error.downcast_ref::<RuleBroken>(),
         Some(RuleBroken(RuleError::Devices))
@@ -1044,7 +1044,7 @@ fn an_old_key_package_is_refused_after_the_first_device() -> Result<()> {
     let (_old_home, old_id, old) = new_package(true)?;
     let next = invite(&mut t, &old_id)?;
     let plan = Plan { adds: vec![old], state: Some(next), ..empty() };
-    let error = make_commit(&mut t.a, &gid, plan).err().expect("err");
+    let error = make_commit(&mut t.a, &gid, plan).expect_err("err");
     assert!(error.downcast_ref::<RuleBroken>().is_none());
     // The same add with a package of a current client works.
     let (_new_home, new_id, new) = new_package(false)?;

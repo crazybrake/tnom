@@ -361,6 +361,9 @@ impl Client {
     /// `unauthorized`: the request is gone), a missing feature is
     /// `Upgrade`, and `Unavailable`, `Quota`, or a network error is
     /// a retry for the next sync.
+    // The three logs of the join box are separate values in each
+    // caller; a struct only for this call would hide them.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn give_answer(
         &mut self,
         state: &State,

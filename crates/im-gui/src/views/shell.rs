@@ -418,7 +418,7 @@ impl Shell {
     }
 
     /// Back to the list, with the focus on the rows.
-    pub(crate) fn to_list(
+    pub(crate) fn open_list(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -1213,14 +1213,6 @@ devices; the defects are in [BUGS.md](../BUGS.md).
 - the GUI tests of a field call the submit function directly, so a missing
   `PressEnter` subscription goes through. check each `InputState` in the
   views for Enter, and test with a key event.
-- `cargo clippy --workspace --all-targets -- -D warnings` fails on `master`
-  with rustc and clippy 1.99.1: new lints in code that did not change
-  (`too_many_arguments` in `give_answer` of
-  [`sync.rs`](../crates/im-core/src/client/sync.rs), `collapsible_match` in
-  [`adopt.rs`](../crates/im-core/src/client/adopt.rs), `large_enum_variant`
-  of `Unlocked` in [`worker.rs`](../crates/im-app/src/worker.rs), and more
-  in `im-server`, `im-tui`, and the tests of `im-core`). fix them or pin
-  the toolchain, so that the clippy step of AGENTS.md passes again.
 
 ## colors of the chats in the GUI
 

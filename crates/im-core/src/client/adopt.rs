@@ -187,6 +187,9 @@ fn advance(
                     && chat.ready()
                     && !reads_only(chat) =>
             {
+                // The rekey writes a commit, so it stays out of the
+                // match guard.
+                #[allow(clippy::collapsible_match)]
                 if commit_rekey(conn, &mut state.chats[index])? {
                     adopt.step = AdoptStep::Rekeying;
                 }

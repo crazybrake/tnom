@@ -113,10 +113,12 @@ fn stats_command_needs_no_password() {
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("No statistics yet"), "{text}");
     assert!(!text.contains("Password"), "{text}");
-    let mut stats = im_server::stats::Stats::default();
-    stats.live_logs = 7;
-    stats.stored_bytes = 3 << 20;
-    stats.total_limit = 8 << 30;
+    let mut stats = im_server::stats::Stats {
+        live_logs: 7,
+        stored_bytes: 3 << 20,
+        total_limit: 8 << 30,
+        ..Default::default()
+    };
     stats.daily.push(im_server::stats::DayRow {
         day: 20_000,
         registrations: 12,
@@ -384,7 +386,9 @@ mod operator {
         let codes = text
             .lines()
             .filter(|line| line.starts_with("im:"))
-            .map(|line| VoucherCode::decode(line).unwrap())
+            .inspect(|line| {
+                VoucherCode::decode(line).unwrap();
+            })
             .count();
         assert_eq!(codes, 2);
         assert!(text.contains('\u{2588}') || text.contains('\u{2580}'));

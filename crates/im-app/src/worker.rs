@@ -264,7 +264,7 @@ struct LazyMailbox {
 }
 
 enum Unlocked {
-    Client(Client, Option<&'static str>),
+    Client(Box<Client>, Option<&'static str>),
     NeedsSetup(Vault),
 }
 
@@ -356,15 +356,15 @@ fn unlock(
     };
     drop(password);
     match setup {
-        Some(start) => start
-            .begin(vault)
-            .map(|(client, notice)| Unlocked::Client(client, notice)),
+        Some(start) => start.begin(vault).map(|(client, notice)| {
+            Unlocked::Client(Box::new(client), notice)
+        }),
         None => {
             if Client::connection(&vault)?.is_none() {
                 return Ok(Unlocked::NeedsSetup(vault));
             }
             Client::open(vault, connector())
-                .map(|client| Unlocked::Client(client, None))
+                .map(|client| Unlocked::Client(Box::new(client), None))
         }
     }
 }
@@ -632,7 +632,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                     Ok(Unlocked::Client(opened, notice)) => {
                         match opened.snapshot() {
                             Ok(snapshot) => {
-                                client = Some(opened);
+                                client = Some(*opened);
                                 if events
                                     .send(Event::Ready(snapshot))
                                     .is_err()

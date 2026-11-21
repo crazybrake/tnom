@@ -16,7 +16,9 @@ use std::rc::Rc;
 
 /// Opens a chat in its own window. `main.rs` sets it, so that the views
 /// do not need the window code.
-pub struct OpenWindow(pub Rc<dyn Fn(ChatId, &mut App)>);
+type OpenFn = dyn Fn(ChatId, &mut App);
+
+pub struct OpenWindow(pub Rc<OpenFn>);
 
 impl Global for OpenWindow {}
 

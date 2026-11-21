@@ -1841,12 +1841,15 @@ fn redeem_of_a_right_never_shares_a_connection() -> Result<()> {
 
 // ---- asks for access inside a chat ----
 
+/// Each guest and its chat ID.
+type Guests = Vec<(Client, String)>;
+
 /// Alice (with a registration) owns a group; each name in `guests`
 /// joins it from a one-time code alone, with no access.
 fn group_with_guests(
     fixture: &Fixture,
     guests: &[&str],
-) -> Result<(Client, String, Vec<(Client, String)>)> {
+) -> Result<(Client, String, Guests)> {
     let mut alice = fixture.voucher_client("a")?;
     let group = alice.create_group("Team")?;
     let mut joined = Vec::new();

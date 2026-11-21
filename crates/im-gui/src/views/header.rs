@@ -68,7 +68,7 @@ impl Shell {
                 .tooltip("Chats")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
-                        this.to_list(window, cx)
+                        this.open_list(window, cx)
                     }
                 }));
             if let Some(count) = self.back_count(cx) {

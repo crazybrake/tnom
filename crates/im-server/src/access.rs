@@ -1139,8 +1139,10 @@ mod tests {
         assert!(bad(|s| s.batch_size = 0).contains("greater"));
         assert!(bad(|s| s.invite_refill = 0).contains("greater"));
         assert!(bad(|s| s.key_period = 0).contains("greater"));
-        let mut settings = AccessSettings::default();
-        settings.invite_delay = 0;
+        let settings = AccessSettings {
+            invite_delay: 0,
+            ..AccessSettings::default()
+        };
         settings.validate().unwrap();
     }
 

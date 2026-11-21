@@ -981,7 +981,7 @@ mod tests {
         form.input = "A".repeat(43).into();
         assert!(matches!(form.submit(), Ok(Some(_))));
         assert!(form.is_working());
-        app.session.state.apply(Event::Failed(false, "refused".into()));
+        app.session.state.apply(Event::Failed(false, "refused"));
         app.sync();
         let form = app.ui.form.as_ref().expect("enroll form");
         assert!(!form.is_working());

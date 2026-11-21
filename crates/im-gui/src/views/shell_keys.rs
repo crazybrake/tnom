@@ -223,7 +223,7 @@ impl Shell {
         let shown = self.layout(window, cx);
         match step {
             Move::Close(layer) => self.close_layer(layer, window, cx),
-            Move::ToList => self.to_list(window, cx),
+            Move::ToList => self.open_list(window, cx),
             Move::FocusList => {
                 if shown.list {
                     self.focus_list(window, cx)

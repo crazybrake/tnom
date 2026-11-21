@@ -4,6 +4,12 @@
    the file with `rumdl` (see below).
 1. keep each code span (text in backticks) on one line. a line that is
    longer than 75 because of a code span is correct.
+1. a reference to a file, a document, or a section is a link, not text in
+   backticks: `[storage](docs/storage.md)`, or a code span inside the link
+   text: ``[`vault.rs`](crates/im-core/src/vault.rs)``. a pattern of paths
+   (`{a,b}.rs`) becomes one link for each file. backticks alone are for
+   code: symbols, commands, options, codes, and paths that are not in the
+   repository (`target/`, `~/.config/im`).
 1. the last section is "links and references".
 1. start each sentence with a small letter. use capital letters only for I
    and for names.

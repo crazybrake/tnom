@@ -1121,6 +1121,19 @@ found in the re-review of the final fix wave of stage D (2026-11-20).
     warning); the GUI switch of the warning is in the Devices window,
     because an open profile has no settings screen.
 
+## file references as links in the documents
+
+the [markdown rules](rules/markdown.md) say since 2026-11-21 that a
+reference to a file is a link, not text in backticks. AGENTS.md, README.md,
+the [code map](code-map.md), and the
+[plans and designs](superpowers/README.md) follow it. the other documents
+do not: the [feature map](features.md) has about 250 crate-relative paths
+(`client/sync.rs`), and BUGS.md, this backlog, the
+[standards](standards.md), and the protocol and threat model have more. to
+do: a script that turns each path that exists into a relative link, then a
+check of the diff; a check in the markdown rules that finds new paths in
+backticks.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

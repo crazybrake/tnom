@@ -9,18 +9,21 @@
    (protocol, storage, threat model, standards). each program parameter (a
    flag of `im`, `im-gui`, `imd`, or a server setting) has its default and
    an example in README.md and in the matching document under docs/.
-1. backlog: read `docs/backlog.md` by its outline
+1. plans: [`docs/superpowers/README.md`](docs/superpowers/README.md) is the
+   start point: the order of the stages, the state of each, and the next
+   step. update its table when a stage starts, ends, or merges.
+1. backlog: read [`docs/backlog.md`](docs/backlog.md) by its outline
    (`rg -n '^#' docs/backlog.md`) at the start of each stage or plan and
    before each merge to `master`. remove the done items. tell the owner
    each item that is a defect or that the current work touches. write each
    new finding that is out of the current task into it in the same session.
-1. defects: `BUGS.md` holds the open defects that the owner found on live
-   devices: what a person sees, the cause if known, the proposed fix. read
-   its outline (`rg -n '^#' BUGS.md`) with the backlog. remove an entry in
-   the commit that fixes it. a defect found in a review or a test goes to
-   `docs/backlog.md`.
-1. a module that is added, removed, or moved updates `docs/code-map.md` in
-   the same change.
+1. defects: [`BUGS.md`](BUGS.md) holds the open defects that the owner
+   found on live devices: what a person sees, the cause if known, the
+   proposed fix. read its outline (`rg -n '^#' BUGS.md`) with the backlog.
+   remove an entry in the commit that fixes it. a defect found in a review
+   or a test goes to [`docs/backlog.md`](docs/backlog.md).
+1. a module that is added, removed, or moved updates
+   [`docs/code-map.md`](docs/code-map.md) in the same change.
 
 # tests
 
@@ -33,15 +36,18 @@ costs the owner time.
    `cargo test -q -p CRATE --lib NAME`.
 1. before the commit of a task: the tests that the task adds or changes,
    the unit tests of each module that it changes, and each test file that
-   uses the changed code. `docs/features.md` names the tests of a feature.
-   do not run a full slow crate (`im-core`, `im-evidence`) for a change in
-   one module.
+   uses the changed code. [`docs/features.md`](docs/features.md) names the
+   tests of a feature. do not run a full slow crate (`im-core`,
+   `im-evidence`) for a change in one module.
 1. a change of a shared form needs more: a wire type, the stored state, or
    a function with many callers gets the tests of each crate that uses it.
 1. the full workspace,
    `caffeinate -i cargo test -q --workspace 2>&1 | tail -n 30`, runs one
    time for a stage or a branch: before the final review and before a merge
    to `master`. it does not run for each task or for each commit.
+1. at the end of a stage, the coverage run of [TESTING.md](TESTING.md)
+   (`cargo llvm-cov --workspace`) can take the place of the full run: it
+   runs each test too. update the table of TESTING.md with its result.
 1. a plan step that says "the tests of the crates it touches" means the set
    of this section, not each test of each crate. a new plan names the test
    files of each task.
@@ -58,9 +64,9 @@ costs the owner time.
 
 # workspace
 
-ten crates under `crates/`; `docs/code-map.md` gives each module in one
-line. the executables: `im` (crate `im-tui`), `im-gui` (macOS only), and
-`imd` (crate `im-server`).
+ten crates under `crates/`; [`docs/code-map.md`](docs/code-map.md) gives
+each module in one line. the executables: `im` (crate `im-tui`), `im-gui`
+(macOS only), and `imd` (crate `im-server`).
 
 ```sh
 cargo build --locked --workspace
@@ -84,52 +90,53 @@ do not read whole directories. read only the lines that the task needs.
 1. `.superpowers/` holds the work files of a plan (ledger, task briefs,
    reports). read and write them; git ignores the directory, and it never
    goes into a commit.
-1. modules: `docs/code-map.md` gives the file of each module and the crate
-   of each executable.
-1. features and their code: `docs/features.md`. read it first to find the
-   files, rules, and tests of a feature; update it with the feature.
-1. current status: README.md, section "current status". `docs/handoff.md`
-   describes the project before the code existed. do not use it as the
-   current state.
+1. modules: [`docs/code-map.md`](docs/code-map.md) gives the file of each
+   module and the crate of each executable.
+1. features and their code: [`docs/features.md`](docs/features.md). read it
+   first to find the files, rules, and tests of a feature; update it with
+   the feature.
+1. current status: [README.md](README.md#current-status), section "current
+   status". [`docs/handoff.md`](docs/handoff.md) describes the project
+   before the code existed. do not use it as the current state.
 
 | area | start here |
 | --- | --- |
-| profiles and storage | `crates/im-core/src/vault.rs` |
-| verification code, symbols | `crates/im-core/src/identity/` |
-| MLS and chat crypto | `crates/im-core/src/mls.rs`, `chat_crypto/` |
-| group MLS: commits, leave | `crates/im-core/src/chat_crypto/group.rs` |
-| client API | `crates/im-core/src/client.rs`, `client/{state,sync}.rs` |
-| client groups, invitations | `crates/im-core/src/client/group.rs` |
-| group join attempt | `crates/im-core/src/client/join.rs` |
-| group code format | `crates/im-core/src/group/contact.rs` |
-| deletion, names, chain | `crates/im-core/src/client/{delete,names,chain}.rs` |
-| chat identity, contact codes | `crates/im-core/src/group/` |
-| group state, rules | `crates/im-core/src/group/{extension,rules}.rs` |
-| wire types and frames | `crates/im-wire/src/lib.rs` |
-| codes: envelope, voucher | `crates/im-wire/src/{envelope,voucher}.rs` |
-| gateways, tokens, keys | `crates/im-core/src/client/{gateway,tokens,keycheck}.rs` |
-| asks for access in a chat | `crates/im-core/src/client/asks.rs` |
-| own devices, link, transfer | `crates/im-core/src/client/{devices,transfer}.rs` |
-| VOPRF tokens | `crates/im-token/src/lib.rs` |
-| TCP and pinned TLS | `crates/im-net/src/{tls,connector,mailbox}.rs` |
-| log service | `crates/im-server/src/lib.rs` |
-| server executable | `crates/im-server/src/main.rs` |
-| server access, statistics | `crates/im-server/src/{access,stats}.rs` |
-| GUI: model, views, platform | `crates/im-gui/src/{model,views,platform}/` |
-| terminal view | `crates/im-tui/src/view/` |
-| keys and event loop | `crates/im-tui/src/{keys,app}.rs` |
-| composer | `crates/im-tui/src/composer.rs` |
-| input history | `crates/im-app/src/history.rs` |
-| commands and state | `crates/im-app/src/{commands,state}.rs` |
-| worker thread | `crates/im-app/src/worker.rs` |
-| options and logs | `crates/im-cli/src/` |
-| product name, paths | `crates/im-core/src/{brand,paths}.rs` |
-| tests across crates | `crates/im-evidence/tests/` |
-| GUI check with live data | `tools/gui-stand/README.md` |
-| open work, defects | `docs/backlog.md`, `BUGS.md` |
-| terminal proof | `scripts/prove_first_chat.py` |
-| protocol, storage, threats | `docs/{protocol,storage,threat-model}.md` |
-| design and open questions | `PROJECT.md` (read by section) |
+| profiles and storage | [`crates/im-core/src/vault.rs`](crates/im-core/src/vault.rs) |
+| verification code, symbols | [`crates/im-core/src/identity/`](crates/im-core/src/identity/) |
+| MLS and chat crypto | [`crates/im-core/src/mls.rs`](crates/im-core/src/mls.rs), [`chat_crypto/`](crates/im-core/src/chat_crypto/) |
+| group MLS: commits, leave | [`crates/im-core/src/chat_crypto/group.rs`](crates/im-core/src/chat_crypto/group.rs) |
+| client API | [`crates/im-core/src/client.rs`](crates/im-core/src/client.rs), [`state.rs`](crates/im-core/src/client/state.rs), [`sync.rs`](crates/im-core/src/client/sync.rs) |
+| client groups, invitations | [`crates/im-core/src/client/group.rs`](crates/im-core/src/client/group.rs) |
+| group join attempt | [`crates/im-core/src/client/join.rs`](crates/im-core/src/client/join.rs) |
+| group code format | [`crates/im-core/src/group/contact.rs`](crates/im-core/src/group/contact.rs) |
+| deletion, names, chain | [`delete.rs`](crates/im-core/src/client/delete.rs), [`names.rs`](crates/im-core/src/client/names.rs), [`chain.rs`](crates/im-core/src/client/chain.rs) |
+| chat identity, contact codes | [`crates/im-core/src/group/`](crates/im-core/src/group/) |
+| group state, rules | [`extension.rs`](crates/im-core/src/group/extension.rs), [`rules.rs`](crates/im-core/src/group/rules.rs) |
+| wire types and frames | [`crates/im-wire/src/lib.rs`](crates/im-wire/src/lib.rs) |
+| codes: envelope, voucher | [`envelope.rs`](crates/im-wire/src/envelope.rs), [`voucher.rs`](crates/im-wire/src/voucher.rs) |
+| gateways, tokens, keys | [`gateway.rs`](crates/im-core/src/client/gateway.rs), [`tokens.rs`](crates/im-core/src/client/tokens.rs), [`keycheck.rs`](crates/im-core/src/client/keycheck.rs) |
+| asks for access in a chat | [`crates/im-core/src/client/asks.rs`](crates/im-core/src/client/asks.rs) |
+| own devices, link, transfer | [`devices.rs`](crates/im-core/src/client/devices.rs), [`transfer.rs`](crates/im-core/src/client/transfer.rs) |
+| VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |
+| TCP and pinned TLS | [`tls.rs`](crates/im-net/src/tls.rs), [`connector.rs`](crates/im-net/src/connector.rs), [`mailbox.rs`](crates/im-net/src/mailbox.rs) |
+| log service | [`crates/im-server/src/lib.rs`](crates/im-server/src/lib.rs) |
+| server executable | [`crates/im-server/src/main.rs`](crates/im-server/src/main.rs) |
+| server access, statistics | [`access.rs`](crates/im-server/src/access.rs), [`stats.rs`](crates/im-server/src/stats.rs) |
+| GUI: model, views, platform | [`model`](crates/im-gui/src/model/), [`views`](crates/im-gui/src/views/), [`platform`](crates/im-gui/src/platform/) |
+| terminal view | [`crates/im-tui/src/view/`](crates/im-tui/src/view/) |
+| keys and event loop | [`keys.rs`](crates/im-tui/src/keys.rs), [`app.rs`](crates/im-tui/src/app.rs) |
+| composer | [`crates/im-tui/src/composer.rs`](crates/im-tui/src/composer.rs) |
+| input history | [`crates/im-app/src/history.rs`](crates/im-app/src/history.rs) |
+| commands and state | [`commands.rs`](crates/im-app/src/commands.rs), [`state.rs`](crates/im-app/src/state.rs) |
+| worker thread | [`crates/im-app/src/worker.rs`](crates/im-app/src/worker.rs) |
+| options and logs | [`crates/im-cli/src/`](crates/im-cli/src/) |
+| product name, paths | [`brand.rs`](crates/im-core/src/brand.rs), [`paths.rs`](crates/im-core/src/paths.rs) |
+| tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |
+| GUI check with live data | [`tools/gui-stand/README.md`](tools/gui-stand/README.md) |
+| open work, defects | [`docs/backlog.md`](docs/backlog.md), [`BUGS.md`](BUGS.md) |
+| terminal proof | [`scripts/prove_first_chat.py`](scripts/prove_first_chat.py) |
+| protocol, storage, threats | [`protocol.md`](docs/protocol.md), [`storage.md`](docs/storage.md), [`threat-model.md`](docs/threat-model.md) |
+| design and open questions | [`PROJECT.md`](PROJECT.md) (read by section) |
 
 # git
 
@@ -147,6 +154,8 @@ do not read whole directories. read only the lines that the task needs.
 # links and references
 
 - [code map](docs/code-map.md)
+- [testing](TESTING.md)
+- [plans and designs](docs/superpowers/README.md)
 - [feature map](docs/features.md)
 - [markdown rules](docs/rules/markdown.md)
 - [coding style](docs/rules/code.md)

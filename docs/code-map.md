@@ -30,166 +30,278 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 
 ## im-wire
 
-- `lib.rs`: `Request`, `Operation`, answers, frames, `MAX_ANSWER`.
-- `envelope.rs`: one envelope for each `im:` code (contact, link, voucher).
-- `voucher.rs`: the voucher code: endpoint, TLS pin, and a right.
-- `keylist.rs`: the signed list of the token keys of a gateway.
+- [`lib.rs`](../crates/im-wire/src/lib.rs): `Request`, `Operation`,
+  answers, frames, `MAX_ANSWER`.
+- [`envelope.rs`](../crates/im-wire/src/envelope.rs): one envelope for each
+  `im:` code (contact, link, voucher).
+- [`voucher.rs`](../crates/im-wire/src/voucher.rs): the voucher code:
+  endpoint, TLS pin, and a right.
+- [`keylist.rs`](../crates/im-wire/src/keylist.rs): the signed list of the
+  token keys of a gateway.
 
 ## im-token
 
-- `lib.rs`: VOPRF tokens, ristretto255-SHA512.
+- [`lib.rs`](../crates/im-token/src/lib.rs): VOPRF tokens,
+  ristretto255-SHA512.
 
 ## im-core
 
-- `brand.rs`: the only definition of the product names.
-- `paths.rs`: default profile places of the client and the server.
-- `vault.rs`: the encrypted profile store (SQLCipher), records.
-- `profile_lock.rs`: one client for each profile.
-- `logging.rs`: log support with no log writer.
-- `codes.rs`: the magic check that all readers of codes share.
-- `server_code.rs`: the old server code `ims1:`.
-- `mailbox.rs`: the `Mailbox` trait and `ServiceError`.
-- `mls.rs`: the OpenMLS provider and codec.
-- `identity/mod.rs`: the verification code of a chat.
-- `identity/symbols.rs`: verification symbols and request codes.
-- `chat_crypto/mod.rs`: MLS for direct chats.
-- `chat_crypto/group.rs`: group commits, removals, leave proposals.
-- `chat_crypto/self_group.rs`: the self group of the own devices.
-- `group/mod.rs`: an identity and a server log for each chat.
-- `group/identity.rs`: `MemberId` and the signer of one chat.
-- `group/extension.rs`: `GroupState`, roles, rights, invitation records.
-- `group/rules.rs`: the pure checks of a commit before a merge.
-- `group/contact.rs`: invitation codes, join requests, refusals.
-- `group/link_code.rs`: the link code of a new device and its SAS.
-- `group/device.rs`: the binding of a device leaf to a person root.
-- `group/self_state.rs`: the device list of the self group.
-- `client.rs`: `Client`, `Problem`, `Setup`, the public client API.
-- `client/state.rs`: the stored `State` and its old forms.
-- `client/sync.rs`: sync of the logs and the answers to requests.
-- `client/sync/own_device.rs`: records of an own device.
-- `client/group.rs`: create, invite, approve, and the group sync.
-- `client/join.rs`: one durable attempt to join a group.
-- `client/asks.rs`: asks for access inside a chat.
-- `client/names.rs`: own names, aliases, group titles.
-- `client/delete.rs`: message deletion.
-- `client/chain.rs`: the hash chain over a group log.
-- `client/gateway.rs`: the gateways of a profile.
-- `client/gateways.rs`: one mailbox for each gateway.
-- `client/tokens.rs`: the token stock, payment of a log, refill.
-- `client/keycheck.rs`: the key list of a gateway against the peers.
-- `client/devices.rs`: link of a new device to the self group.
-- `client/transfer.rs`: the primary brings a new device into each chat.
-- `client/adopt.rs`: a device brings the primary into its chat.
+- [`brand.rs`](../crates/im-core/src/brand.rs): the only definition of the
+  product names.
+- [`paths.rs`](../crates/im-core/src/paths.rs): default profile places of
+  the client and the server.
+- [`vault.rs`](../crates/im-core/src/vault.rs): the encrypted profile store
+  (SQLCipher), records.
+- [`profile_lock.rs`](../crates/im-core/src/profile_lock.rs): one client
+  for each profile.
+- [`logging.rs`](../crates/im-core/src/logging.rs): log support with no log
+  writer.
+- [`codes.rs`](../crates/im-core/src/codes.rs): the magic check that all
+  readers of codes share.
+- [`server_code.rs`](../crates/im-core/src/server_code.rs): the old server
+  code `ims1:`.
+- [`mailbox.rs`](../crates/im-core/src/mailbox.rs): the `Mailbox` trait and
+  `ServiceError`.
+- [`mls.rs`](../crates/im-core/src/mls.rs): the OpenMLS provider and codec.
+- [`identity/mod.rs`](../crates/im-core/src/identity/mod.rs): the
+  verification code of a chat.
+- [`identity/symbols.rs`](../crates/im-core/src/identity/symbols.rs):
+  verification symbols and request codes.
+- [`chat_crypto/mod.rs`](../crates/im-core/src/chat_crypto/mod.rs): MLS for
+  direct chats.
+- [`chat_crypto/group.rs`](../crates/im-core/src/chat_crypto/group.rs):
+  group commits, removals, leave proposals.
+- [`chat_crypto/self_group.rs`](../crates/im-core/src/chat_crypto/self_group.rs):
+  the self group of the own devices.
+- [`group/mod.rs`](../crates/im-core/src/group/mod.rs): an identity and a
+  server log for each chat.
+- [`group/identity.rs`](../crates/im-core/src/group/identity.rs):
+  `MemberId` and the signer of one chat.
+- [`group/extension.rs`](../crates/im-core/src/group/extension.rs):
+  `GroupState`, roles, rights, invitation records.
+- [`group/rules.rs`](../crates/im-core/src/group/rules.rs): the pure checks
+  of a commit before a merge.
+- [`group/contact.rs`](../crates/im-core/src/group/contact.rs): invitation
+  codes, join requests, refusals.
+- [`group/link_code.rs`](../crates/im-core/src/group/link_code.rs): the
+  link code of a new device and its SAS.
+- [`group/device.rs`](../crates/im-core/src/group/device.rs): the binding
+  of a device leaf to a person root.
+- [`group/self_state.rs`](../crates/im-core/src/group/self_state.rs): the
+  device list of the self group.
+- [`client.rs`](../crates/im-core/src/client.rs): `Client`, `Problem`,
+  `Setup`, the public client API.
+- [`client/state.rs`](../crates/im-core/src/client/state.rs): the stored
+  `State` and its old forms.
+- [`client/sync.rs`](../crates/im-core/src/client/sync.rs): sync of the
+  logs and the answers to requests.
+- [`client/sync/own_device.rs`](../crates/im-core/src/client/sync/own_device.rs):
+  records of an own device.
+- [`client/group.rs`](../crates/im-core/src/client/group.rs): create,
+  invite, approve, and the group sync.
+- [`client/join.rs`](../crates/im-core/src/client/join.rs): one durable
+  attempt to join a group.
+- [`client/asks.rs`](../crates/im-core/src/client/asks.rs): asks for access
+  inside a chat.
+- [`client/names.rs`](../crates/im-core/src/client/names.rs): own names,
+  aliases, group titles.
+- [`client/delete.rs`](../crates/im-core/src/client/delete.rs): message
+  deletion.
+- [`client/chain.rs`](../crates/im-core/src/client/chain.rs): the hash
+  chain over a group log.
+- [`client/gateway.rs`](../crates/im-core/src/client/gateway.rs): the
+  gateways of a profile.
+- [`client/gateways.rs`](../crates/im-core/src/client/gateways.rs): one
+  mailbox for each gateway.
+- [`client/tokens.rs`](../crates/im-core/src/client/tokens.rs): the token
+  stock, payment of a log, refill.
+- [`client/keycheck.rs`](../crates/im-core/src/client/keycheck.rs): the key
+  list of a gateway against the peers.
+- [`client/devices.rs`](../crates/im-core/src/client/devices.rs): link of a
+  new device to the self group.
+- [`client/transfer.rs`](../crates/im-core/src/client/transfer.rs): the
+  primary brings a new device into each chat.
+- [`client/adopt.rs`](../crates/im-core/src/client/adopt.rs): a device
+  brings the primary into its chat.
 
 ## im-net
 
-- `tls.rs`: pinned TLS (rustls).
-- `connector.rs`: `Connector`, `Channel`, `TlsConnector`.
-- `resolver.rs`: name resolution of an endpoint.
-- `deadline.rs`: time limits of a connection.
-- `mailbox.rs`: `RemoteMailbox`, the client side of the service.
+- [`tls.rs`](../crates/im-net/src/tls.rs): pinned TLS (rustls).
+- [`connector.rs`](../crates/im-net/src/connector.rs): `Connector`,
+  `Channel`, `TlsConnector`.
+- [`resolver.rs`](../crates/im-net/src/resolver.rs): name resolution of an
+  endpoint.
+- [`deadline.rs`](../crates/im-net/src/deadline.rs): time limits of a
+  connection.
+- [`mailbox.rs`](../crates/im-net/src/mailbox.rs): `RemoteMailbox`, the
+  client side of the service.
 
 ## im-server
 
-- `main.rs`: the `imd` executable and its options (README, section "usage",
-  gives each option).
-- `lib.rs`: `QueueService`, logs, requests, and the server features.
-- `access.rs`: registrations, rights, token keys, spent sets.
-- `voucher.rs`: a re-export of the voucher code of `im-wire`.
-- `stats.rs`: daily counters and totals in `stats.json`.
+- [`main.rs`](../crates/im-server/src/main.rs): the `imd` executable and
+  its options ([README](../README.md#usage) gives each option).
+- [`lib.rs`](../crates/im-server/src/lib.rs): `QueueService`, logs,
+  requests, and the server features.
+- [`access.rs`](../crates/im-server/src/access.rs): registrations, rights,
+  token keys, spent sets.
+- [`voucher.rs`](../crates/im-server/src/voucher.rs): a re-export of the
+  voucher code of `im-wire`.
+- [`stats.rs`](../crates/im-server/src/stats.rs): daily counters and totals
+  in `stats.json`.
 
 ## im-app
 
-- `lib.rs`: the application layer, with no terminal types.
-- `state.rs`: `State`, phases, panels, notices.
-- `action.rs`: `Action`, each user operation.
-- `commands.rs`: slash commands, their parser, and the code warning.
-- `session.rs`: `Session`: state and the worker, ordered commands.
-- `worker.rs`: the worker thread that calls the client library.
-- `view.rs`: the state of one window: open chat, search, panel.
-- `onboard.rs`: first start from a link code, for both clients.
-- `history.rs`: the input history of one chat, in memory only.
-- `search.rs`: case-insensitive search hits.
-- `text.rs`: safe terminal text and the shared lines of the screens.
-- `time.rs`: local date and time of a message.
+- [`lib.rs`](../crates/im-app/src/lib.rs): the application layer, with no
+  terminal types.
+- [`state.rs`](../crates/im-app/src/state.rs): `State`, phases, panels,
+  notices.
+- [`action.rs`](../crates/im-app/src/action.rs): `Action`, each user
+  operation.
+- [`commands.rs`](../crates/im-app/src/commands.rs): slash commands, their
+  parser, and the code warning.
+- [`session.rs`](../crates/im-app/src/session.rs): `Session`: state and the
+  worker, ordered commands.
+- [`worker.rs`](../crates/im-app/src/worker.rs): the worker thread that
+  calls the client library.
+- [`view.rs`](../crates/im-app/src/view.rs): the state of one window: open
+  chat, search, panel.
+- [`onboard.rs`](../crates/im-app/src/onboard.rs): first start from a link
+  code, for both clients.
+- [`history.rs`](../crates/im-app/src/history.rs): the input history of one
+  chat, in memory only.
+- [`search.rs`](../crates/im-app/src/search.rs): case-insensitive search
+  hits.
+- [`text.rs`](../crates/im-app/src/text.rs): safe terminal text and the
+  shared lines of the screens.
+- [`time.rs`](../crates/im-app/src/time.rs): local date and time of a
+  message.
 
 ## im-cli
 
-- `args.rs`: options of the executables.
-- `logging.rs`: the log writer.
-- `exit.rs`: exit codes.
-- `password.rs`: password input.
+- [`args.rs`](../crates/im-cli/src/args.rs): options of the executables.
+- [`logging.rs`](../crates/im-cli/src/logging.rs): the log writer.
+- [`exit.rs`](../crates/im-cli/src/exit.rs): exit codes.
+- [`password.rs`](../crates/im-cli/src/password.rs): password input.
 
 ## im-tui
 
-- `main.rs`: the `im` executable.
-- `app.rs`: the event loop: input, session, and view.
-- `setup.rs`: the first-start wizard.
-- `keys.rs`: the key map.
-- `composer.rs`: the composer text and its edits.
-- `terminal.rs`: the terminal guard and its restore.
-- `clipboard.rs`: copy of an invitation code after a key press.
-- `view/mod.rs`: draws the state; it holds no application rules.
-- `view/frame.rs`: the frame and the cut of text to cells.
-- `view/feed.rs`: the message feed and its scroll.
-- `view/panels.rs`: the chat picker and the other panels.
-- `view/forms.rs`: the forms of the first start and of a join.
+- [`main.rs`](../crates/im-tui/src/main.rs): the `im` executable.
+- [`app.rs`](../crates/im-tui/src/app.rs): the event loop: input, session,
+  and view.
+- [`setup.rs`](../crates/im-tui/src/setup.rs): the first-start wizard.
+- [`keys.rs`](../crates/im-tui/src/keys.rs): the key map.
+- [`composer.rs`](../crates/im-tui/src/composer.rs): the composer text and
+  its edits.
+- [`terminal.rs`](../crates/im-tui/src/terminal.rs): the terminal guard and
+  its restore.
+- [`clipboard.rs`](../crates/im-tui/src/clipboard.rs): copy of an
+  invitation code after a key press.
+- [`view/mod.rs`](../crates/im-tui/src/view/mod.rs): draws the state; it
+  holds no application rules.
+- [`view/frame.rs`](../crates/im-tui/src/view/frame.rs): the frame and the
+  cut of text to cells.
+- [`view/feed.rs`](../crates/im-tui/src/view/feed.rs): the message feed and
+  its scroll.
+- [`view/panels.rs`](../crates/im-tui/src/view/panels.rs): the chat picker
+  and the other panels.
+- [`view/forms.rs`](../crates/im-tui/src/view/forms.rs): the forms of the
+  first start and of a join.
 
 ## im-gui
 
 the crate body exists only on macOS. `model/` is pure and has no GPUI
 types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 
-- `main.rs`: the `im-gui` executable.
-- `bridge.rs`: `Bridge`, the app session for the views.
-- `assets.rs`: the icons.
-- `platform/`: the Keychain with Touch ID (`macos.rs`, `fake.rs`).
-- `model/unlock.rs`: the first start and unlock as a state machine.
-- `model/chats.rs`, `feed.rs`, `header.rs`, `banners.rs`: rows of the list,
+- [`main.rs`](../crates/im-gui/src/main.rs): the `im-gui` executable.
+- [`bridge.rs`](../crates/im-gui/src/bridge.rs): `Bridge`, the app session
+  for the views.
+- [`assets.rs`](../crates/im-gui/src/assets.rs): the icons.
+- [`platform/`](../crates/im-gui/src/platform/): the Keychain with Touch ID
+  (`macos.rs`, `fake.rs`).
+- [`model/unlock.rs`](../crates/im-gui/src/model/unlock.rs): the first
+  start and unlock as a state machine.
+- [`model/chats.rs`](../crates/im-gui/src/model/chats.rs),
+  [`feed.rs`](../crates/im-gui/src/model/feed.rs),
+  [`header.rs`](../crates/im-gui/src/model/header.rs),
+  [`banners.rs`](../crates/im-gui/src/model/banners.rs): rows of the list,
   the feed, the header, and the banners.
-- `model/composer.rs`: the composer text and the secret checks.
-- `model/keys.rs`: what a key does in a focus zone.
-- `model/layout.rs`: which panels a window shows at a width.
-- `model/members.rs`: group members, the sections the rights allow.
-- `model/chat_menu.rs`, `menu.rs`: the chat menu and the message menu.
-- `model/verify.rs`, `qr.rs`, `avatar.rs`: verification rows, the QR code,
-  the avatar.
-- `model/settings.rs`: GUI settings next to the profile, no secrets.
-- `model/fixtures.rs`: chat values for the model tests.
-- `views/root.rs`, `shell.rs`, `shell_keys.rs`, `windows.rs`: the window
+- [`model/composer.rs`](../crates/im-gui/src/model/composer.rs): the
+  composer text and the secret checks.
+- [`model/keys.rs`](../crates/im-gui/src/model/keys.rs): what a key does in
+  a focus zone.
+- [`model/layout.rs`](../crates/im-gui/src/model/layout.rs): which panels a
+  window shows at a width.
+- [`model/members.rs`](../crates/im-gui/src/model/members.rs): group
+  members, the sections the rights allow.
+- [`model/chat_menu.rs`](../crates/im-gui/src/model/chat_menu.rs),
+  [`menu.rs`](../crates/im-gui/src/model/menu.rs): the chat menu and the
+  message menu.
+- [`model/verify.rs`](../crates/im-gui/src/model/verify.rs),
+  [`qr.rs`](../crates/im-gui/src/model/qr.rs),
+  [`avatar.rs`](../crates/im-gui/src/model/avatar.rs): verification rows,
+  the QR code, the avatar.
+- [`model/settings.rs`](../crates/im-gui/src/model/settings.rs): GUI
+  settings next to the profile, no secrets.
+- [`model/fixtures.rs`](../crates/im-gui/src/model/fixtures.rs): chat
+  values for the model tests.
+- [`views/root.rs`](../crates/im-gui/src/views/root.rs),
+  [`shell.rs`](../crates/im-gui/src/views/shell.rs),
+  [`shell_keys.rs`](../crates/im-gui/src/views/shell_keys.rs),
+  [`windows.rs`](../crates/im-gui/src/views/windows.rs): the window
   content, the main window, its keys, the secondary windows.
-- `views/onboarding.rs`: draws the first start and unlock.
-- `views/sidebar.rs`, `feed.rs`, `header.rs`, `composer.rs`, `search.rs`:
-  the chat list, the feed, the header, the composer, the search bar.
-- `views/info.rs`, `group_info.rs`, `verify.rs`: the Info panel, its group
-  part, the verification sheet.
-- `views/new_chat.rs`: the "+ New" menu, the contact code and its QR code.
-- `views/devices.rs`: the Devices window and the code warning switch.
-- `views/chat_menu.rs`, `toast.rs`, `about.rs`, `theme.rs`: the chat menu,
-  the toasts, the About window, sizes and colors.
+- [`views/onboarding.rs`](../crates/im-gui/src/views/onboarding.rs): draws
+  the first start and unlock.
+- [`views/sidebar.rs`](../crates/im-gui/src/views/sidebar.rs),
+  [`feed.rs`](../crates/im-gui/src/views/feed.rs),
+  [`header.rs`](../crates/im-gui/src/views/header.rs),
+  [`composer.rs`](../crates/im-gui/src/views/composer.rs),
+  [`search.rs`](../crates/im-gui/src/views/search.rs): the chat list, the
+  feed, the header, the composer, the search bar.
+- [`views/info.rs`](../crates/im-gui/src/views/info.rs),
+  [`group_info.rs`](../crates/im-gui/src/views/group_info.rs),
+  [`verify.rs`](../crates/im-gui/src/views/verify.rs): the Info panel, its
+  group part, the verification sheet.
+- [`views/new_chat.rs`](../crates/im-gui/src/views/new_chat.rs): the "+
+  New" menu, the contact code and its QR code.
+- [`views/devices.rs`](../crates/im-gui/src/views/devices.rs): the Devices
+  window and the code warning switch.
+- [`views/chat_menu.rs`](../crates/im-gui/src/views/chat_menu.rs),
+  [`toast.rs`](../crates/im-gui/src/views/toast.rs),
+  [`about.rs`](../crates/im-gui/src/views/about.rs),
+  [`theme.rs`](../crates/im-gui/src/views/theme.rs): the chat menu, the
+  toasts, the About window, sizes and colors.
 
 ## tests
 
 - `crates/*/tests/`: integration tests of each crate.
-- `crates/im-evidence/tests/`: tests across crates, with a real server and
-  real clients.
-- `scripts/prove_first_chat.py`: the terminal proof in PTYs.
-- `tests/linux/Dockerfile`: the Linux build check.
-- `tools/gui-stand/`: the GUI check with live data.
+- [`crates/im-evidence/tests/`](../crates/im-evidence/tests/): tests across
+  crates, with a real server and real clients.
+- [`scripts/prove_first_chat.py`](../scripts/prove_first_chat.py): the
+  terminal proof in PTYs.
+- [`tests/linux/Dockerfile`](../tests/linux/Dockerfile): the Linux build
+  check.
+- [`tools/gui-stand/`](../tools/gui-stand/README.md): the GUI check with
+  live data.
 
 ## documents
 
-- `README.md`: for people: status, build, usage. not a task guide.
-- `docs/features.md`: features, their rules, code, and tests.
-- `docs/protocol.md`, `storage.md`, `threat-model.md`, `standards.md`: the
-  reference documents.
-- `docs/backlog.md`: open work with no plan. `BUGS.md`: open defects found
-  on live devices.
-- `docs/superpowers/specs/`, `plans/`: designs and plans by date.
-- `docs/adr/`: decision records.
-- `docs/evidence/`: evidence of the first stages. `runs/` is generated.
-- `docs/ideas/`: ideas with no decision.
-- `docs/handoff.md`: the project before the code. not the current state.
+- [testing](../TESTING.md): the kinds of tests, how to run them, coverage.
+- [README](../README.md): for people: status, build, usage. not a task
+  guide.
+- [feature map](features.md): features, their rules, code, and tests.
+- [protocol](protocol.md), [storage](storage.md),
+  [threat model](threat-model.md), [standards](standards.md): the reference
+  documents.
+- [backlog](backlog.md): open work with no plan. [defects](../BUGS.md):
+  open defects found on live devices.
+- [plans and designs](superpowers/README.md): the stages, their state, the
+  next step. `specs/` and `plans/` hold the designs and plans by date.
+- [`docs/adr/`](adr/): decision records.
+- [`docs/evidence/`](evidence/): evidence of the first stages. `runs/` is
+  generated.
+- [`docs/ideas/`](ideas/): ideas with no decision.
+- [handoff](handoff.md): the project before the code. not the current
+  state.
 
 ## links and references
 

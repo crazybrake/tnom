@@ -20,10 +20,11 @@ trust. stages A, B, C, and D of five are in (stage D is done on the branch
 `feat/gateways-d` and not merged to `master` yet).
 
 stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
-`crates/im-token`), registration by an operator voucher (`imd --voucher`)
-or an invitation right, chat and invitation tokens with budgets and a daily
-ceiling of new registrations, an emergency key turnover
-(`imd --rotate-token-keys`), and statistics (`imd --stats`).
+[`crates/im-token`](crates/im-token/src/lib.rs)), registration by an
+operator voucher (`imd --voucher`) or an invitation right, chat and
+invitation tokens with budgets and a daily ceiling of new registrations, an
+emergency key turnover (`imd --rotate-token-keys`), and statistics
+(`imd --stats`).
 
 stage B, the client side of access: a new profile starts from a voucher
 code (`im:`, or the old `imv1:`) in the first-start form of `im`, as it
@@ -130,8 +131,9 @@ same profiles, one client at a time: a lock file `profile.lock` makes the
 second client say "The profile is open in another im client; close it
 first". the log server prints a server code (`ims1:`) that holds the
 endpoint, the pin, and the enrollment secret, and both clients accept it at
-first start. `docs/evidence/gui-manual-check.md` lists the checks that need
-a person, a window, and a finger.
+first start.
+[`docs/evidence/gui-manual-check.md`](docs/evidence/gui-manual-check.md)
+lists the checks that need a person, a window, and a finger.
 
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
@@ -144,12 +146,13 @@ again. a direct chat can be deleted; the peer then sees that the person
 left. the author or a member with `delete` deletes a message for all, and
 the server removes its ciphertext. members keep a hash chain over the group
 log and see when the server shows them a different or incomplete history.
-Up recalls sent input. on 2026-11-21 (stage D) macOS passes 1478 Rust tests
-(Linux skips the `im-gui` tests) and 161 real terminal-process checks with
-`--probe-burst`. the proof covers complete 32768-byte raw and paced
-messages, verification, restart, recovery, and a group of four people with
-titles, names, aliases, and deletion. each chat has its own identity and
-its own log on the server. the project is not published and not ready for
+Up recalls sent input. the tests reach 89% of the code lines (2026-11-21,
+stage D); [TESTING.md](TESTING.md) gives the kinds of tests, how to run
+them, and the coverage of each crate. a terminal proof checks real
+processes; it covers complete 32768-byte raw and paced messages,
+verification, restart, recovery, and a group of four people with titles,
+names, aliases, and deletion. each chat has its own identity and its own
+log on the server. the project is not published and not ready for
 production use: the open work is in [docs/backlog.md](docs/backlog.md), and
 the open defects found on live devices are in [BUGS.md](BUGS.md).
 
@@ -387,15 +390,16 @@ app then offers Touch ID: with "Use Touch ID" the app keeps the password in
 the Keychain and asks for a finger at each start, and with "No" it asks for
 the password. the limit of this plan is in the threat model.
 
-on macOS `cargo run` starts programs through `scripts/sign-gui.sh` (see
-`.cargo/config.toml`). the script signs `im-gui` with a local certificate
-"im local signing", so that the Keychain sees each new build as the same
-app and "Always Allow" stays. the first run makes the certificate in the
-login keychain, and macOS asks once to trust it for code signing.
-`IM_NO_SIGN=1` skips the signature. other programs and tests run as is. the
-threat model says what this signature permits.
-`scripts/tests/sign-gui-cleans.sh` checks that the script leaves no key
-file on disk.
+on macOS `cargo run` starts programs through
+[`scripts/sign-gui.sh`](scripts/sign-gui.sh) (see `.cargo/config.toml`).
+the script signs `im-gui` with a local certificate "im local signing", so
+that the Keychain sees each new build as the same app and "Always Allow"
+stays. the first run makes the certificate in the login keychain, and macOS
+asks once to trust it for code signing. `IM_NO_SIGN=1` skips the signature.
+other programs and tests run as is. the threat model says what this
+signature permits.
+[`scripts/tests/sign-gui-cleans.sh`](scripts/tests/sign-gui-cleans.sh)
+checks that the script leaves no key file on disk.
 
 `im` and `im-gui` can use the same profile, but only one at a time. the
 second client shows "The profile is open in another im client; close it
@@ -695,9 +699,9 @@ because dependency logs at trace level can contain key material.
 ### access settings of the server
 
 the server keeps the settings of access in `AccessSettings`
-(`crates/im-server/src/access.rs`). each setting has a flag of `imd`. the
-settings are the same for each person. the server reads them at start, so a
-change needs a restart.
+([`crates/im-server/src/access.rs`](crates/im-server/src/access.rs)). each
+setting has a flag of `imd`. the settings are the same for each person. the
+server reads them at start, so a change needs a restart.
 
 | flag | default | meaning |
 | --- | --- | --- |
@@ -849,8 +853,10 @@ contributor: tests, documentation, navigation, and git.
 ## links and references
 
 - [about im](ABOUT.md)
+- [testing](TESTING.md)
 - [feature map](docs/features.md)
 - [code map](docs/code-map.md)
+- [plans and designs](docs/superpowers/README.md)
 - [backlog](docs/backlog.md)
 - [open defects](BUGS.md)
 - [group admission plan][admission]

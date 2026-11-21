@@ -10,3 +10,4 @@ __pycache__/
 .DS_Store
 /tools/gui-stand/*/target/
 /tools/gui-stand/*/Cargo.lock
+*.profraw

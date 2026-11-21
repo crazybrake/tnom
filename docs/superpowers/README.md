@@ -1,0 +1,132 @@
+# plans and designs
+
+## status
+
+this file is the start point of the planning. it gives the order of the
+work, the state of each stage, and the next step. update it when a stage
+starts, when its branch is done, and when the owner merges it. the state is
+of 2026-11-21.
+
+"gateways" is the work on servers (gateways) that give access by
+invitation, with no account and no phone number: a person gets in with a
+voucher of the operator or with an invitation of a person who is already
+in. it has five stages, A to E.
+
+current stage: gateways stage D (a group join that the approver can judge:
+a note, a request code, a refusal answer; one envelope for all `im:` codes)
+is done on the branch `feat/gateways-d`. it waits for the live check of the
+owner and for the merge to `master`.
+
+next: gateways stage E, the last stage of gateways. see
+[the next stages](#the-next-stages).
+
+## how a stage goes
+
+1. an idea or a defect goes to the [backlog](../backlog.md) or to
+   [defects](../../BUGS.md).
+1. the owner picks a stage. a design (`specs/DATE-NAME-design.md`) records
+   the decisions of the owner discussion.
+1. a plan (`plans/DATE-NAME.md`) splits the design into tasks. each task
+   names its files and its tests.
+1. the work goes on a branch `feat/NAME`. the work files of the plan
+   (ledger, task briefs, reports) are in `.superpowers/`, out of git.
+1. at the end: the full workspace tests, a final review, and the owner
+   merges to `master`. the residual findings go to the
+   [backlog](../backlog.md).
+
+the date in a file name is the day that the file started, not a state. the
+state is in the table below.
+
+## stages
+
+| stage | design | plan | state |
+| --- | --- | --- | --- |
+| first chat | [design][first-d] | [plan][first-p] | merged |
+| console UI | [design][console-d] | [plan][console-p] | merged |
+| groups: foundation | [design][groups-d] | [plan][groups-p1] | merged |
+| groups: roles | [design][groups-d] | [plan][groups-p2] | merged |
+| groups: finish | [design][groups-d] | [plan][groups-p3] | merged |
+| group admission | [design][groups-d] | [plan][admission-p] | merged |
+| group events | [design][events-d] | [plan][events-p] | merged |
+| GUI base | [design][gui-d] | [plan][gui-p] | merged |
+| GUI groups | [design][gui-d] | [plan][gui-groups-p] | merged |
+| GUI redesign A | [design][redesign-d] | [plan][redesign-p] | merged |
+| GUI requests | [design][requests-d] | [plan][requests-p] | merged |
+| devices 1: binding | [design][devices-d] | [plan][devices-p1] | merged |
+| devices 2: link | [design][devices-d] | [plan][devices-p2] | merged |
+| devices 3a: chats | [design][devices-d] | [plan][devices-p3a] | merged |
+| gateways A: server tokens, vouchers | [design][gw-d], [access][gw-a] | [plan][gw-pa] | merged |
+| gateways B: client tokens, gateways | [design][gw-d], [access][gw-a] | [plan][gw-pb] | merged |
+| gateways C: invitations | [design][gw-c-d] | [plan][gw-pc] | merged |
+| gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | done, not merged |
+| gateways E: open-profile voucher, end of enrollment | no design yet | no plan yet | next |
+| devices 3b: synced data | [design][devices-d] | no plan yet | later |
+| devices 3c: history | [design][devices-d] | no plan yet | later |
+| iOS client | no design yet | no plan yet | later |
+
+## the next stages
+
+gateways stage E closes the access work. its scope, from the owner
+decisions, the [stage D design][gw-d-d] ("non-goals"), and the
+[backlog](../backlog.md):
+
+- a person with an open profile and no registration on a gateway redeems a
+  voucher there. now only the first start reads a voucher
+  ([defects](../../BUGS.md), "a profile with no registration cannot get
+  one").
+- the old access by enrollment goes away: the enrollment secret and the
+  server code `ims1:`. a new profile starts only by a voucher or by an
+  invitation.
+- a reply with a quote of a message. there is no reply record yet, so the
+  stage first adds its format ([backlog](../backlog.md), "reply to a
+  message").
+- the screens that these changes need, in the terminal and in the GUI.
+
+the other candidates are in the [backlog](../backlog.md). the owner picks
+the final scope at the start of the design.
+
+devices stage 3b syncs the data of a person between the own devices: own
+names for peers, chat names, verified marks, read markers, and the last
+open chat. stage 3c brings saved messages and the history of a chat to a
+new device. see the [multi-device design][devices-d].
+
+the iOS client has a work branch `feat/ios-client` with no design in this
+folder yet.
+
+## links and references
+
+- [backlog](../backlog.md)
+- [defects](../../BUGS.md)
+- [feature map](../features.md)
+- [project instructions](../../AGENTS.md)
+
+[first-d]: specs/2026-10-30-first-chat-design.md
+[first-p]: plans/2026-10-30-first-chat.md
+[console-d]: specs/2026-10-31-console-ui-design.md
+[console-p]: plans/2026-10-31-console-ui.md
+[groups-d]: specs/2026-11-03-groups-design.md
+[groups-p1]: plans/2026-11-03-groups-foundation.md
+[groups-p2]: plans/2026-11-04-groups-roles.md
+[groups-p3]: plans/2026-11-07-groups-finish.md
+[admission-p]: plans/2026-11-08-group-admission.md
+[events-d]: specs/2026-11-08-group-events-design.md
+[events-p]: plans/2026-11-08-group-events.md
+[gui-d]: specs/2026-11-07-gui-macos-design.md
+[gui-p]: plans/2026-11-07-gui-base.md
+[gui-groups-p]: plans/2026-11-08-gui-groups.md
+[redesign-d]: specs/2026-11-08-gui-redesign-design.md
+[redesign-p]: plans/2026-11-08-gui-redesign-phase-a.md
+[requests-d]: specs/2026-11-09-gui-requests-design.md
+[requests-p]: plans/2026-11-09-gui-requests.md
+[devices-d]: specs/2026-11-10-multi-device-design.md
+[devices-p1]: plans/2026-11-10-devices-stage-1.md
+[devices-p2]: plans/2026-11-11-devices-stage-2.md
+[devices-p3a]: plans/2026-11-12-devices-stage-3a.md
+[gw-d]: specs/2026-11-13-gateways-design.md
+[gw-a]: specs/2026-11-13-gateways-access-design.md
+[gw-pa]: plans/2026-11-13-gateways-a-server-access.md
+[gw-pb]: plans/2026-11-14-gateways-b-client-access.md
+[gw-c-d]: specs/2026-11-15-gateways-c-invitations-design.md
+[gw-pc]: plans/2026-11-15-gateways-c-invitations.md
+[gw-d-d]: specs/2026-11-20-gateways-d-design.md
+[gw-pd]: plans/2026-11-20-gateways-d.md

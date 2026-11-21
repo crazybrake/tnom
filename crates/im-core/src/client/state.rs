@@ -506,6 +506,13 @@ pub(super) enum GroupEvent {
     /// The chat came to this device from another own device; its older
     /// messages stay there. A local line, never sent.
     MovedHere,
+    /// A grant of this chat gave access to `server`. `invite_from` is
+    /// the end of the delay of a new member, when the server told it.
+    /// A local line, never sent.
+    Access {
+        server: String,
+        invite_from: Option<u64>,
+    },
 }
 
 /// The changes from `old` to `new`, in a fixed order. `by_leave` tells
@@ -1088,6 +1095,23 @@ impl Chat {
                 event: Some(event),
             });
         }
+    }
+
+    /// A local line at the end of the chat, at time `at`.
+    pub fn add_local_line(&mut self, event: GroupEvent, at: u64) {
+        let id = format!("local-{at}-{}", self.messages.len());
+        self.messages.push(History {
+            id,
+            outgoing: false,
+            text: String::new(),
+            timestamp: at,
+            delivery: Delivery::PeerReceived,
+            sender: None,
+            seq: None,
+            record_token: None,
+            deleted: false,
+            event: Some(event),
+        });
     }
 
     /// The first line of a chat that came from another own device.

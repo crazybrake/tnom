@@ -58,6 +58,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   writer.
 - [`codes.rs`](../crates/im-core/src/codes.rs): the magic check that all
   readers of codes share.
+- [`time.rs`](../crates/im-core/src/time.rs): the local date and time of a
+  timestamp, for the texts of the core and of the clients.
 - [`server_code.rs`](../crates/im-core/src/server_code.rs): the old server
   code `ims1:`.
 - [`mailbox.rs`](../crates/im-core/src/mailbox.rs): the `Mailbox` trait and
@@ -174,7 +176,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 - [`text.rs`](../crates/im-app/src/text.rs): safe terminal text and the
   shared lines of the screens.
 - [`time.rs`](../crates/im-app/src/time.rs): local date and time of a
-  message.
+  message; the code is in `im-core/src/time.rs`.
 
 ## im-cli
 

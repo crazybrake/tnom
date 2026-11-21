@@ -2089,6 +2089,42 @@ fn a_refused_ask_ends_with_refused() -> Result<()> {
     Ok(())
 }
 
+fn access_lines(client: &Client, chat: &str) -> Vec<String> {
+    common::devices::events(client, chat)
+        .unwrap()
+        .into_iter()
+        .filter(|line| line.starts_with("You have access to"))
+        .collect()
+}
+
+#[test]
+fn a_redeemed_grant_says_access_now() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, group, mut guests) =
+        group_with_guests(&fixture, &["b"])?;
+    let (mut bob, chat) = guests.remove(0);
+    let to = alice.root_of_chat(&group)?;
+    bob.ask_access(&chat, &to, None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let id = asks(&alice, &group)[0].id.clone();
+    alice.answer_ask(&group, &id, true)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    // more passes add no second line
+    settle(&mut [&mut alice, &mut bob])?;
+    let lines = access_lines(&bob, &chat);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let server = bob.snapshot()?.gateways[0].name.clone();
+    assert!(
+        lines[0].starts_with(&format!("You have access to {server} now.")),
+        "{}",
+        lines[0]
+    );
+    // a registration from a right waits: the line names the day
+    assert!(lines[0].contains("You can invite from "), "{}", lines[0]);
+    assert!(access_lines(&alice, &group).is_empty());
+    Ok(())
+}
+
 #[test]
 fn a_grant_that_cannot_be_used_shows_its_end_to_the_asker() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -2107,6 +2143,7 @@ fn a_grant_that_cannot_be_used_shows_its_end_to_the_asker() -> Result<()> {
     let _ = bob.sync();
     assert!(!bob.snapshot()?.gateways[0].registered);
     assert_eq!(asks(&bob, &chat)[0].end, Some(AskEnd::Unusable));
+    assert!(access_lines(&bob, &chat).is_empty());
     Ok(())
 }
 

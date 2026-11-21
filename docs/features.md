@@ -772,6 +772,16 @@ change. the state is of 2026-11-21. the file of each module is in the
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
   `tests/server_process.rs` (`access_flags_are_checked_at_start`).
+- the access line: after a good redeem of a grant the core adds one local
+  line to the chat of the ask, "You have access to SERVER now." and, in the
+  delay, "You can invite from DATE." (`GroupEvent::Access`, written with
+  the end of the grant in one transaction, so a retry adds none;
+  `asks.rs`). `/access ask` for a server with a registration fails at once
+  with the `HasAccess` text. dates come from `im-core/src/time.rs`. tests:
+  `access.rs` `a_redeemed_grant_says_access_now`,
+  `a_grant_that_cannot_be_used_shows_its_end_to_the_asker`; `names.rs`
+  `the_access_line_has_its_text`; `state.rs`
+  `an_ask_for_a_gateway_with_a_registration_is_refused_at_once`.
 - the delay on the screens: `Client::balance` asks `invite_state` when the
   gateway names it, else `balance`; `GatewayView.invite_delayed` carries
   the flag. texts: `balance_text(balance, delayed)` gives "0 left, you can

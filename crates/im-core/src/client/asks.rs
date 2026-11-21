@@ -775,11 +775,29 @@ impl Client {
                 let right = open_right(&state, chat, ask)
                     .filter(|right| at < right.expires_at.min(last));
                 let result = match &right {
-                    Some(right) => self.redeem_right(right).map(drop),
-                    None => Ok(()),
+                    Some(right) => self.redeem_right(right).map(Some),
+                    None => Ok(None),
                 };
                 let again = result.as_ref().err().is_some_and(retry);
                 let failed = right.is_none() || result.is_err();
+                // A good redeem tells the person once: the line goes in
+                // with the end of the grant, in one transaction. The
+                // date of the first invitation is read once; a failed
+                // read leaves the line without it.
+                let line = match &result {
+                    Ok(Some(gateway)) => {
+                        let gateway = *gateway;
+                        let server =
+                            self.state()?.gateway(gateway)?.name.clone();
+                        let invite_from = self
+                            .balance(gateway)
+                            .ok()
+                            .filter(|_| self.delayed(gateway))
+                            .map(|(_, next_at)| next_at);
+                        Some(GroupEvent::Access { server, invite_from })
+                    }
+                    _ => None,
+                };
                 if !again {
                     let (chat_id, id) = (chat.id.clone(), ask.id.clone());
                     self.vault.transaction(|conn| {
@@ -797,10 +815,13 @@ impl Client {
                                 ask.end = Some(AskEnd::Unusable);
                             }
                         }
+                        if let Some(line) = line.clone() {
+                            state.chats[index].add_local_line(line, at);
+                        }
                         state.save(conn)
                     })?;
                 }
-                if let (true, Err(error)) = (again, result) {
+                if let (true, Err(error)) = (again, result.map(drop)) {
                     first.get_or_insert(error);
                 }
             }

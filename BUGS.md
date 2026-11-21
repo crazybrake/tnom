@@ -244,48 +244,6 @@ menu and asks `is_action_available` for `ShowDevices`. then register
 focus, or close the "+" menu before the action runs. the same check for the
 other popups (the chat menu, the message menu).
 
-## an invited person gets access but cannot invite, and does not learn why
-
-found on 2026-11-21 in `im-gui`.
-
-what a person sees: alice started by a voucher. bob asks alice for access
-in a chat, and alice accepts. bob then asks again and sees "You already
-have access to this server". in the "+" menu, "Invitation with access"
-stays off. bob does not know that the access works, or when he can invite.
-
-cause:
-
-- the access works. the text comes from `ask_access`
-  ([`asks.rs`](crates/im-core/src/client/asks.rs), the check
-  `AccessProblem::HasAccess`): bob asked again on a server where he has a
-  registration. after the redeem of a grant, no line tells bob "you have
-  access to this server now".
-- the menu item is off by design: a registration from an invitation gets no
-  invitation for `--invite-delay-days` (default 7); a voucher registration
-  has no delay ([protocol](docs/protocol.md), "budgets").
-  `access_invitation` in [`members.rs`](crates/im-gui/src/model/members.rs)
-  turns the item off at a balance of 0.
-- the reason of the off item is "You have no invitations left on this
-  server now; the next one comes on DATE". a new person reads it as "I
-  spent them", but bob spent nothing. the client cannot tell the delay from
-  a spent budget: `GatewayView.invite_balance` holds only the count and
-  `next_at`.
-
-proposed fix:
-
-- after the redeem of a grant, the chat shows "You have access to SERVER
-  now" (and, in the delay, "you can invite from DATE").
-- the ask control is not offered on a gateway where the profile has a
-  registration, so the second ask does not happen.
-- the reason of the off item names the delay. part 0 of stage E added a
-  general sentence ("A new member gets the first one some days after the
-  join."); the exact day of the end of the delay still needs: for this, the
-  server tells the end of the delay (or the client keeps the time of its
-  redeem by a right) and `GatewayView` carries it.
-- a live check can use `imd --invite-delay-days 0` (default 7), so that an
-  invited person invites at once.
-- see also "bob cannot accept the access ask of dave in the terminal".
-
 ## the GUI dies when its terminal closes
 
 found on 2026-11-21 in `im-gui`, started from a terminal.

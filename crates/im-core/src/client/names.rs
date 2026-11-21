@@ -103,6 +103,19 @@ fn line(
         GroupEvent::MovedHere => {
             "Earlier messages are on your other devices".to_owned()
         }
+        GroupEvent::Access { server, invite_from } => {
+            let server: String = server
+                .chars()
+                .map(|c| if unsafe_display_char(c) { ' ' } else { c })
+                .collect();
+            match invite_from {
+                Some(at) => format!(
+                    "You have access to {server} now. You can invite from {}.",
+                    crate::time::day(*at)
+                ),
+                None => format!("You have access to {server} now."),
+            }
+        }
     }
 }
 
@@ -268,6 +281,24 @@ mod tests {
             "ann was removed"
         );
         assert_eq!(named(&GroupEvent::Left(member(1))), "ann left");
+    }
+
+    #[test]
+    fn the_access_line_has_its_text() {
+        let event = GroupEvent::Access {
+            server: "gw.test".into(),
+            invite_from: None,
+        };
+        assert_eq!(named(&event), "You have access to gw.test now.");
+        let event = GroupEvent::Access {
+            server: "gw.test".into(),
+            invite_from: Some(1_700_000_000),
+        };
+        let day = crate::time::day(1_700_000_000);
+        assert_eq!(
+            named(&event),
+            format!("You have access to gw.test now. You can invite from {day}.")
+        );
     }
 
     #[test]

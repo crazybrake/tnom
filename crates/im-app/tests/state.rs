@@ -2052,3 +2052,31 @@ fn accept_in_the_delay_names_its_end() {
         format!("A new member can invite from {day}")
     );
 }
+
+#[test]
+fn an_ask_for_a_gateway_with_a_registration_is_refused_at_once() {
+    use im_core::client::GatewayView;
+    let mut view = direct_with_peer(true);
+    view.gateway = "home".into();
+    let mut state = open(vec![view.clone()]);
+    let mut shot = snapshot(vec![view]);
+    shot.gateways = vec![GatewayView {
+        id: 1,
+        name: "home".into(),
+        endpoint: String::new(),
+        registered: true,
+        chat_tokens: 0,
+        problem: None,
+        halted: None,
+        halted_chat: None,
+        invite_balance: None,
+        invite_delayed: false,
+        home: true,
+    }];
+    state.apply(Event::Update(shot, true));
+    assert!(state.dispatch(Action::AskAccess(String::new())).is_empty());
+    assert_eq!(
+        notice(&state),
+        im_core::client::AccessProblem::HasAccess.description()
+    );
+}

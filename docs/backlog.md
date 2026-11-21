@@ -1189,13 +1189,6 @@ backticks.
 found while the owner checked an access ask and a group join on live
 devices; the defects are in [BUGS.md](../BUGS.md).
 
-- no end-to-end test covers the full path voucher, ask, grant, redeem, and
-  the state of the invitation menu of the invited person in its delay. add
-  one to [`access.rs`](../crates/im-evidence/tests/access.rs) with
-  `invite_delay` above 0.
-- `GatewayView` cannot tell the delay of an invited person from a spent
-  budget. decide: a field from the server reply (the end of the delay), or
-  a time that the client keeps at the redeem of a right.
 - GUI fields with no Enter subscription (checked in part 0 of stage E,
   2026-11-21): the link uses and link days of the group Info (`info.rs`,
   `link_uses`, `link_days`), the code field of the Devices window

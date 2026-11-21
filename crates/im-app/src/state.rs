@@ -435,6 +435,14 @@ impl AppState {
         if offer && (self.no_chat_access() || self.no_registration()) {
             return Vec::new();
         }
+        // A person with a registration on the server of the chat has
+        // access already: the ask is refused before any request.
+        let registered = crate::text::chat_gateway(&self.snapshot, &chat)
+            .is_some_and(|gateway| gateway.registered);
+        if !offer && registered {
+            self.fail(AccessProblem::HasAccess.description());
+            return Vec::new();
+        }
         let (member, access) = if chat.kind == GroupKind::Direct {
             let Some(peer) = chat.peer_access.clone() else {
                 self.fail("The other person is not in this chat yet");

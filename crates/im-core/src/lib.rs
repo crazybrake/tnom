@@ -10,4 +10,5 @@ pub mod mls;
 pub mod paths;
 pub mod profile_lock;
 pub mod server_code;
+pub mod time;
 pub mod vault;

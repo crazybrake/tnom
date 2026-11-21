@@ -1271,6 +1271,12 @@ impl Client {
         Ok((invite, next_at))
     }
 
+    /// The kept balance of a gateway came with the delay of a new
+    /// member.
+    pub(super) fn delayed(&self, gateway: GatewayId) -> bool {
+        self.balances.get(&gateway).is_some_and(|b| b.delayed)
+    }
+
     /// The balance for a screen: the kept one when it is under an hour
     /// old, else a new read. None for a gateway with no registration.
     pub fn refresh_balance(

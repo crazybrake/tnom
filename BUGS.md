@@ -385,3 +385,26 @@ fix (owner, 2026-11-21): a one-time group code asks for no note.
   client sends a note that nobody reads.
 - the design of stage D and the [protocol](docs/protocol.md) say that the
   note is for a link code only.
+
+## the GUI dies when its terminal closes
+
+found on 2026-11-21 in `im-gui`, started from a terminal.
+
+what a person sees: the person starts `im-gui` from a terminal in the
+background (`im-gui &`, or several copies for several profiles). when the
+terminal window closes, each GUI copy that it started quits at once. a GUI
+cannot stay open after its terminal closes, except with `nohup`.
+
+cause (not checked yet): a program that a shell starts stays in the session
+of that terminal. when the terminal closes, the shell gets SIGHUP and sends
+it to its jobs, and the default action of SIGHUP ends the process. `im-gui`
+sets no handler for SIGHUP and does not leave the session of the terminal
+(no `rg` hit for `SIGHUP` or `setsid` in `crates/im-gui`).
+
+proposed fix: at the start of `im-gui`, before the window opens, leave the
+terminal: ignore SIGHUP (`signal(SIGHUP, SIG_IGN)`), or start a new session
+(`setsid`), so that a window app does not end with its terminal, as a Mac
+app from the Dock does not. keep the log of a GUI in a file when the
+terminal is gone (`--log-file`), because standard output then goes nowhere.
+a check: start two GUI copies from a terminal, close the terminal, and see
+both windows stay.

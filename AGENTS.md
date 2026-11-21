@@ -14,6 +14,13 @@
    before each merge to `master`. remove the done items. tell the owner
    each item that is a defect or that the current work touches. write each
    new finding that is out of the current task into it in the same session.
+1. defects: `BUGS.md` holds the open defects that the owner found on live
+   devices: what a person sees, the cause if known, the proposed fix. read
+   its outline (`rg -n '^#' BUGS.md`) with the backlog. remove an entry in
+   the commit that fixes it. a defect found in a review or a test goes to
+   `docs/backlog.md`.
+1. a module that is added, removed, or moved updates `docs/code-map.md` in
+   the same change.
 
 # tests
 
@@ -45,6 +52,21 @@ costs the owner time.
    require them.
 1. each long run starts with `caffeinate -i`: the Mac sleeps, and then a
    run of minutes takes hours.
+1. disk: each run of one crate or one test file builds its own binaries,
+   and `target/` grows by tens of GB. check `du -sh target` at the start of
+   a stage; tell the owner before `cargo clean`.
+
+# workspace
+
+ten crates under `crates/`; `docs/code-map.md` gives each module in one
+line. the executables: `im` (crate `im-tui`), `im-gui` (macOS only), and
+`imd` (crate `im-server`).
+
+```sh
+cargo build --locked --workspace
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+```
 
 # navigation
 
@@ -62,6 +84,8 @@ do not read whole directories. read only the lines that the task needs.
 1. `.superpowers/` holds the work files of a plan (ledger, task briefs,
    reports). read and write them; git ignores the directory, and it never
    goes into a commit.
+1. modules: `docs/code-map.md` gives the file of each module and the crate
+   of each executable.
 1. features and their code: `docs/features.md`. read it first to find the
    files, rules, and tests of a feature; update it with the feature.
 1. current status: README.md, section "current status". `docs/handoff.md`
@@ -78,25 +102,31 @@ do not read whole directories. read only the lines that the task needs.
 | client groups, invitations | `crates/im-core/src/client/group.rs` |
 | group join attempt | `crates/im-core/src/client/join.rs` |
 | group code format | `crates/im-core/src/group/contact.rs` |
-| deletion, names, chain | `im-core/src/client/{delete,names,chain}.rs` |
+| deletion, names, chain | `crates/im-core/src/client/{delete,names,chain}.rs` |
 | chat identity, contact codes | `crates/im-core/src/group/` |
 | group state, rules | `crates/im-core/src/group/{extension,rules}.rs` |
 | wire types and frames | `crates/im-wire/src/lib.rs` |
+| codes: envelope, voucher | `crates/im-wire/src/{envelope,voucher}.rs` |
+| gateways, tokens, keys | `crates/im-core/src/client/{gateway,tokens,keycheck}.rs` |
+| asks for access in a chat | `crates/im-core/src/client/asks.rs` |
+| own devices, link, transfer | `crates/im-core/src/client/{devices,transfer}.rs` |
+| VOPRF tokens | `crates/im-token/src/lib.rs` |
 | TCP and pinned TLS | `crates/im-net/src/{tls,connector,mailbox}.rs` |
 | log service | `crates/im-server/src/lib.rs` |
 | server executable | `crates/im-server/src/main.rs` |
+| server access, statistics | `crates/im-server/src/{access,stats}.rs` |
 | GUI: model, views, platform | `crates/im-gui/src/{model,views,platform}/` |
 | terminal view | `crates/im-tui/src/view/` |
 | keys and event loop | `crates/im-tui/src/{keys,app}.rs` |
 | composer | `crates/im-tui/src/composer.rs` |
-| input history | `crates/im-tui/src/history.rs` |
+| input history | `crates/im-app/src/history.rs` |
 | commands and state | `crates/im-app/src/{commands,state}.rs` |
 | worker thread | `crates/im-app/src/worker.rs` |
 | options and logs | `crates/im-cli/src/` |
 | product name, paths | `crates/im-core/src/{brand,paths}.rs` |
 | tests across crates | `crates/im-evidence/tests/` |
 | GUI check with live data | `tools/gui-stand/README.md` |
-| open work | `docs/backlog.md` |
+| open work, defects | `docs/backlog.md`, `BUGS.md` |
 | terminal proof | `scripts/prove_first_chat.py` |
 | protocol, storage, threats | `docs/{protocol,storage,threat-model}.md` |
 | design and open questions | `PROJECT.md` (read by section) |
@@ -106,4 +136,19 @@ do not read whole directories. read only the lines that the task needs.
 1. commit messages: one line summary, after empty line: short description,
    then bullet list with *why*, not only *what* was changed. line length <=
    75
-1. README.md should be updated on each significant changes
+1. README.md is for people: status, build, and usage. update it with each
+   significant change; put task rules and file maps in this file and in
+   `docs/`, not in README.md.
+1. the owner merges to `master` and pushes. do not merge, push, or rewrite
+   history unless the owner asks.
+1. do not commit `TODO.md`, `cont.txt`, `images/`, or `vouchers.txt`: they
+   are the owner's work files, and vouchers are secrets.
+
+# links and references
+
+- [code map](docs/code-map.md)
+- [feature map](docs/features.md)
+- [markdown rules](docs/rules/markdown.md)
+- [coding style](docs/rules/code.md)
+- [backlog](docs/backlog.md)
+- [defects](BUGS.md)

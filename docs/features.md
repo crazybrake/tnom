@@ -5,7 +5,8 @@
 this map lists each feature, the code that makes it, its key rules, and the
 tests that prove it. read it before you open code: it tells you which file
 and which lines a task needs. update it in the same commit as a feature
-change. the state is of 2026-11-09.
+change. the state is of 2026-11-21. the file of each module is in the
+[code map](code-map.md).
 
 ## profiles and storage
 
@@ -121,7 +122,7 @@ change. the state is of 2026-11-09.
   the shown name of the gateway of a chat. tests:
   `im-evidence/tests/gateways.rs` (`a_chat_on_the_second_gateway_works`,
   `one_gateway_down_leaves_the_others_working`,
-  `a_code_of_an_unknown_gateway_with_no_access_adds_no_chat`,
+  `a_code_of_an_unknown_gateway_joins_with_no_access`,
   `a_group_code_of_another_gateway_joins_there`,
   `a_reopened_profile_keeps_each_chat_on_its_gateway`), `chat_view.rs`
   (`a_code_with_a_known_pin_uses_that_gateway`). the test harness
@@ -798,7 +799,7 @@ change. the state is of 2026-11-09.
   `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`,
   `voucher_qr_prints_a_qr_for_each_code_and_needs_voucher`), `main.rs`
   (`voucher_qr_prints_a_qr_for_each_code`), `voucher.rs`
-  (`a_voucher_is_an_im_code`, `an_old_voucher_still_decodes`), `onboard.rs`
+  (`a_code_reads_back`, `an_old_voucher_still_decodes`), `onboard.rs`
   (`an_im_voucher_is_no_chat_code_and_no_link_code`).
 - statistics, `stats.json` each minute, `imd --stats`, warnings of the
   ceiling and the storage: `im-server/src/stats.rs`,
@@ -965,8 +966,8 @@ change. the state is of 2026-11-09.
 
 ## open work
 
-see `docs/backlog.md`: rights for one member, GUI requests of 2026-11-09,
-reply to a message, anonymous direct contact, and more devices.
+see `docs/backlog.md` for open work with no plan, and `BUGS.md` for open
+defects found on live devices.
 
 ## links and references
 
@@ -974,3 +975,5 @@ reply to a message, anonymous direct contact, and more devices.
 - [storage](storage.md)
 - [threat model](threat-model.md)
 - [backlog](backlog.md)
+- [code map](code-map.md)
+- [defects](../BUGS.md)

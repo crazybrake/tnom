@@ -144,13 +144,14 @@ again. a direct chat can be deleted; the peer then sees that the person
 left. the author or a member with `delete` deletes a message for all, and
 the server removes its ciphertext. members keep a hash chain over the group
 log and see when the server shows them a different or incomplete history.
-Up recalls sent input. macOS passes 1114 Rust tests (Linux skips the
-`im-gui` tests) and 162 real terminal-process checks with `--probe-burst`.
-the proof covers complete 32768-byte raw and paced messages, verification,
-restart, recovery, and a group of four people with titles, names, aliases,
-and deletion. each chat has its own identity and its own log on the server.
-the project is not published and not ready for production use: the open
-items are in [docs/backlog.md](docs/backlog.md).
+Up recalls sent input. on 2026-11-21 (stage D) macOS passes 1478 Rust tests
+(Linux skips the `im-gui` tests) and 161 real terminal-process checks with
+`--probe-burst`. the proof covers complete 32768-byte raw and paced
+messages, verification, restart, recovery, and a group of four people with
+titles, names, aliases, and deletion. each chat has its own identity and
+its own log on the server. the project is not published and not ready for
+production use: the open work is in [docs/backlog.md](docs/backlog.md), and
+the open defects found on live devices are in [BUGS.md](BUGS.md).
 
 ## components and dependencies
 
@@ -243,8 +244,8 @@ run these commands from the repository root:
 cargo build --locked --workspace
 ```
 
-the executables are `target/debug/imd` and `target/debug/im`. to build
-optimized executables in `target/release`:
+the executables are `target/debug/imd`, `target/debug/im`, and, on macOS,
+`target/debug/im-gui`. to build optimized executables in `target/release`:
 
 ```sh
 cargo build --locked --release --workspace
@@ -839,13 +840,20 @@ lines; rare comments directly before a function may have up to ten. update
 this README when a significant change affects it. follow the repository
 instructions for checks and commit messages.
 
+to find the code of a task, start with the [feature map](docs/features.md)
+(each feature, its code, and its tests) and the
+[code map](docs/code-map.md) (each module in one line).
+[AGENTS.md](AGENTS.md) holds the rules for AI agents and for each
+contributor: tests, documentation, navigation, and git.
+
 ## links and references
 
-- [group admission plan][admission]
-
-[admission]: docs/superpowers/plans/2026-11-08-group-admission.md
-
+- [about im](ABOUT.md)
 - [feature map](docs/features.md)
+- [code map](docs/code-map.md)
+- [backlog](docs/backlog.md)
+- [open defects](BUGS.md)
+- [group admission plan][admission]
 - [project overview](PROJECT.md)
 - [repository instructions](AGENTS.md)
 - [coding style](docs/rules/code.md)
@@ -878,6 +886,7 @@ instructions for checks and commit messages.
 - [Rust installation guide]
 - [Cargo build documentation]
 
+[admission]: docs/superpowers/plans/2026-11-08-group-admission.md
 [design]: docs/superpowers/specs/2026-10-30-first-chat-design.md
 [gateways]: docs/superpowers/specs/2026-11-13-gateways-design.md
 [gw-access]: docs/superpowers/specs/2026-11-13-gateways-access-design.md

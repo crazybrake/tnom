@@ -75,6 +75,13 @@ terminal proof and the manual GUI checks are not in this number.
 | workspace | 89.1% | 89.8% |
 | lines measured | 38938 | 25248 |
 
+the two runs had the same code (no change under `crates/` between them):
+
+| run | commit | system | Rust | tool |
+| --- | --- | --- | --- | --- |
+| macOS aarch64 | `42bbb26` | macOS 26.7.3 | 1.99.1 (Homebrew) | cargo-llvm-cov 0.9.2 |
+| Linux x86_64 | `aff55bc` | Ubuntu 24.04.5 LTS | 1.100.0 (rustup) | cargo-llvm-cov 0.9.2 |
+
 on Linux, `im-gui` is a stub of three lines, so the Linux total has no GUI
 code; that is why it has fewer lines.
 

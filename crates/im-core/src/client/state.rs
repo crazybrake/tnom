@@ -503,6 +503,9 @@ pub(super) enum GroupEvent {
     Newer {
         sender: MemberId,
     },
+    /// The chat came to this device from another own device; its older
+    /// messages stay there. A local line, never sent.
+    MovedHere,
 }
 
 /// The changes from `old` to `new`, in a fixed order. `by_leave` tells
@@ -1085,6 +1088,25 @@ impl Chat {
                 event: Some(event),
             });
         }
+    }
+
+    /// The first line of a chat that came from another own device.
+    pub fn add_moved_line(&mut self, at: u64) {
+        self.messages.insert(
+            0,
+            History {
+                id: "moved".to_owned(),
+                outgoing: false,
+                text: String::new(),
+                timestamp: at,
+                delivery: Delivery::PeerReceived,
+                sender: None,
+                seq: None,
+                record_token: None,
+                deleted: false,
+                event: Some(GroupEvent::MovedHere),
+            },
+        );
     }
 
     /// Adds the line for a record of a newer version at `seq`.

@@ -776,6 +776,12 @@ fn welcomed(
     if maker.is_some() || !told.is_empty() {
         known_caps(&mut chat, told);
     }
+    // a chat that the primary moved here has older messages on the
+    // other devices; a chat that an own device made after the link
+    // (a maker) has none.
+    if maker.is_none() {
+        chat.add_moved_line(now()?);
+    }
     state.chats.push(chat);
     if let Some(own) = state.own.as_mut() {
         own.arrivals.remove(position);

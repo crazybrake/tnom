@@ -277,23 +277,6 @@ the stage of device removal.
 - the first device is named "device 1"; there is no rename of a device.
 - the GUI `build.rs` repeats the commit logic of `im-cli`.
 
-## a moved chat says where its older messages are
-
-the owner decided on 2026-11-21: a small task, a candidate for stage E. a
-chat that comes to a new device by the transfer of stage 3a is empty: the
-older messages stay on the other own devices (MLS gives a new leaf no key
-of an older epoch, and the server keeps only ciphertext for 14 days). the
-empty chat looks like a loss of data. the transfer of the history is stage
-3c.
-
-to do: when a transferred chat arrives on the new device
-([`transfer.rs`](../crates/im-core/src/client/transfer.rs)), add one grey
-system line at its start: "Earlier messages are on your other devices". no
-protocol change; the line is local to the new device. stage 3c then
-replaces it with the moved history, or with "older messages were not moved"
-for a part over the log limit. test: a transferred direct chat and a group
-show the line once, as the first row; a chat made after the link does not.
-
 ## devices stage 3a follow-ups
 
 from the final review of stage 3a. the first item must be done before a

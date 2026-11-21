@@ -100,6 +100,9 @@ fn line(
                 (false, false) => format!("{name} removed a device"),
             }
         }
+        GroupEvent::MovedHere => {
+            "Earlier messages are on your other devices".to_owned()
+        }
     }
 }
 
@@ -265,5 +268,13 @@ mod tests {
             "ann was removed"
         );
         assert_eq!(named(&GroupEvent::Left(member(1))), "ann left");
+    }
+
+    #[test]
+    fn the_moved_line_has_its_text() {
+        assert_eq!(
+            named(&GroupEvent::MovedHere),
+            "Earlier messages are on your other devices"
+        );
     }
 }

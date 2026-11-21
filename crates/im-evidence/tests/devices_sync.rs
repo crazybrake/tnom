@@ -609,3 +609,65 @@ fn a_redeem_on_one_device_reaches_the_other() -> Result<()> {
     assert!(stock_of(&fixture, "a2", 1).is_empty());
     Ok(())
 }
+
+const MOVED: &str = "Earlier messages are on your other devices";
+
+fn first_line(client: &Client, id: &str) -> Result<Option<String>> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id).unwrap();
+    Ok(chat.messages.first().and_then(|m| m.event.clone()))
+}
+
+#[test]
+fn a_moved_chat_says_where_its_older_messages_are() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_chat, _) = fixture.pair()?;
+    alice.send(a_chat, "before the link")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_chat = only_chat(&phone)?;
+    assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(MOVED));
+    let lines = events(&phone, &p_chat)?;
+    assert_eq!(lines.iter().filter(|l| *l == MOVED).count(), 1);
+    // the device that had the chat shows no such line
+    for chat in alice.snapshot()?.chats {
+        assert!(!events(&alice, &chat.id)?.iter().any(|l| l == MOVED));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_moved_group_says_where_its_older_messages_are() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group, once())?;
+    bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_group = only_chat(&phone)?;
+    assert_eq!(first_line(&phone, &p_group)?.as_deref(), Some(MOVED));
+    Ok(())
+}
+
+#[test]
+fn a_chat_made_on_the_other_device_has_no_moved_line() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, _) = contact(&fixture, &mut phone, "b")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let a_chat = only_chat(&alice)?;
+    assert!(!events(&alice, &a_chat)?.iter().any(|l| l == MOVED));
+    let p_chat = only_chat(&phone)?;
+    assert!(!events(&phone, &p_chat)?.iter().any(|l| l == MOVED));
+    Ok(())
+}

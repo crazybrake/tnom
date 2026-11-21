@@ -1032,6 +1032,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   `client/sync/own_device.rs`, `chat_crypto/tests.rs`,
   `chat_crypto/group/tests.rs`; `im-core/tests/group_rules.rs`,
   `im-evidence/tests/caps.rs`; see [protocol](protocol.md#devices).
+- a moved chat: a chat that the primary moved to a new device starts there
+  with the local line "Earlier messages are on your other devices"
+  (`GroupEvent::MovedHere`, `Chat::add_moved_line`, the arrival in
+  `client/transfer.rs`); a chat that an own device made after the link has
+  no such line. tests: `devices_sync.rs`
+  `a_moved_chat_says_where_its_older_messages_are`,
+  `a_moved_group_says_where_its_older_messages_are`,
+  `a_chat_made_on_the_other_device_has_no_moved_line`; `names.rs`
+  `the_moved_line_has_its_text`.
 
 ## open work
 

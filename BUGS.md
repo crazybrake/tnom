@@ -216,3 +216,32 @@ next, if the registry can name it. the list of names stays only for an
 incomplete first word. a line that holds a code shows no hint text with the
 code in it. add tests in `crates/im-app/tests/commands.rs` and a screen
 test in `im-tui`.
+
+## Create goes off with no reason for a long note of a new chat
+
+found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
+
+what a person sees: in the sheet "New chat", the person types a long text
+in the optional field "Note for the receiver". at some length the button
+Create goes grey. the sheet does not tell why, so the person does not know
+that the note is the cause, or how long a note may be.
+
+cause: the note has the rules of an own name (`valid_own_name` in
+`crates/im-core/src/group/extension.rs`): at most `MAX_OWN_NAME` = 32 bytes
+(less in characters for non-Latin text, for example 16 in Cyrillic) and no
+control characters. the sheet turns Create off when the note is not valid
+(`crates/im-gui/src/views/new_chat.rs`, the `ready` check near line 330)
+and shows nothing.
+
+proposed fix:
+
+- the field limits the input to the rule, or shows a muted counter ("12 of
+  32") and, past the limit, a short reason under the field ("The note is
+  too long: at most 32 bytes"); the same for a character that is not
+  allowed. the same rule for the chat name, the group title, and the note
+  of a joiner.
+- consider a longer limit for a note than for an own name (for example 64
+  bytes, the title limit): a note is a short message to one person, and 32
+  bytes are about 16 Cyrillic letters. the limit is part of the code
+  format, so a change needs the same change in the reader.
+- a view test: a note past the limit shows the reason, and Create is off.

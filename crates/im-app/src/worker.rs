@@ -1,9 +1,10 @@
 use anyhow::{anyhow, Result};
 use im_core::{
     client::{
-        ChatId, Client, ConnectionInfo, Connector, DeviceProblem,
-        GatewayId, GatewayView, GroupProblem, InviteOptions, JoinProblem,
-        NewDirect, Problem, RedeemProblem, Snapshot,
+        ChatId, ChatServerDown, Client, ConnectionInfo, Connector,
+        DeviceProblem, GatewayId, GatewayView, GroupProblem,
+        InviteOptions, JoinProblem, NewDirect, Problem, RedeemProblem,
+        Snapshot,
     },
     group::{MemberId, Rights, Role},
     mailbox::{Mailbox, ServiceError},
@@ -159,6 +160,7 @@ pub enum Command {
     SetAdminRights(ChatId, Rights),
     Remove(ChatId, MemberId),
     Leave(ChatId),
+    DeleteHere(ChatId),
     VerifyMember(ChatId, MemberId, String),
     Enroll(Token),
     /// Uses a voucher code on a gateway of this profile.
@@ -212,6 +214,8 @@ pub enum Event {
     UnlockFailed(UnlockFailure),
     /// A failure with no link to the action that the user waits for.
     Problem(&'static str),
+    /// A leave could not reach the server of this chat; the chat stays.
+    ServerDown(ChatId),
     Stopped,
 }
 
@@ -497,10 +501,22 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             let direct = client.snapshot()?.chats.iter().any(|c| {
                 c.id == chat && c.kind == im_core::group::GroupKind::Direct
             });
-            client.leave(chat)?;
+            if let Err(error) = client.leave(chat.clone()) {
+                if error.downcast_ref::<ChatServerDown>().is_some() {
+                    return Ok(Some(Event::ServerDown(chat)));
+                }
+                return Err(error);
+            }
             let text =
                 if direct { "Chat deleted" } else { "You left the group" };
             Event::Changed(text, client.snapshot()?)
+        }
+        Command::DeleteHere(chat) => {
+            client.delete_here(chat)?;
+            Event::Changed(
+                "Chat deleted on this device",
+                client.snapshot()?,
+            )
         }
         Command::VerifyMember(chat, member, code) => {
             client.verify_member(chat, &member, &code)?;

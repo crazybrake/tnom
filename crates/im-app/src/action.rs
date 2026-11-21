@@ -78,6 +78,11 @@ pub enum Action {
     Leave {
         confirmed: bool,
     },
+    /// Deletes the active chat on this device only, with no record to
+    /// its server (`/leave here`).
+    DeleteHere,
+    /// Drops the question of a delete on this device only.
+    CancelDeleteHere,
     /// Sets or removes the own name in the active group.
     SetName(Option<String>),
     /// A member, and a local alias for it, or none to remove one.

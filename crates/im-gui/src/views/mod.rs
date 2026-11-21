@@ -250,6 +250,8 @@ fn action_name(action: &Action) -> String {
         Action::Title(title) => format!("Title {title}"),
         Action::Rights(changes) => format!("Rights {changes:?}"),
         Action::Leave { .. } => "Leave".into(),
+        Action::DeleteHere => "DeleteHere".into(),
+        Action::CancelDeleteHere => "CancelDeleteHere".into(),
         Action::SetName(name) => {
             format!("SetName {}", name.as_deref().unwrap_or(""))
         }

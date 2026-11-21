@@ -18,7 +18,7 @@ pub use asks::{AskEnd, AskView, ASK_LIFE};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};
-pub use group::{GroupProblem, InviteOptions};
+pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use transfer::{TransferState, TransferView};
 

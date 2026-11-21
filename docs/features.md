@@ -270,7 +270,18 @@ change. the state is of 2026-11-21. the file of each module is in the
 - delete a chat: `/leave` (asks twice in the TUI) or "Delete the chat" in
   the GUI Info. `leave_direct` (`client/group.rs`) appends an encrypted
   `App::Left`; the peer closes the chat with `Problem::PeerLeft` and a
-  system line. offline delete is not possible.
+  system line. when the server of the chat does not answer, `leave` fails
+  with `ChatServerDown` and keeps the chat; the worker sends
+  `Event::ServerDown`, and the person can delete the chat on this device
+  only (`Client::delete_here`, `/leave here`, the GUI sheet "Delete on this
+  device?"). the peer then sees no "left" line, and a group keeps the own
+  entry until a manager removes it; the owner rule of `leave` holds. tests:
+  `chat_view.rs` `a_direct_chat_on_a_server_that_is_off_is_deleted_here`,
+  `groups.rs` `a_group_on_a_server_that_is_off_is_deleted_here`,
+  `an_owner_with_others_cannot_delete_here`, `im-app/tests/state.rs`
+  `a_failed_leave_on_a_down_server_offers_the_delete_here`, `commands.rs`
+  `leave_here_is_the_delete_here_action`, `im-gui`
+  `a_leave_on_a_down_server_asks_to_delete_here`.
 - tests: `im-evidence/tests/direct_chat.rs`, `chat_view.rs`.
 
 ## groups

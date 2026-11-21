@@ -2148,3 +2148,35 @@ fn join_approve_after_reject_on_another_device_removes_the_leaf(
     assert_eq!(view(&phone, &phone_group).problem, None);
     Ok(())
 }
+
+#[test]
+fn a_group_on_a_server_that_is_off_is_deleted_here() -> Result<()> {
+    use im_core::client::ChatServerDown;
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    fixture.fault(Fault::Down);
+    let error = bob.leave(ids[1].clone()).unwrap_err();
+    assert!(error.downcast_ref::<ChatServerDown>().is_some(), "{error:#}");
+    bob.delete_here(ids[1].clone())?;
+    assert!(bob.snapshot()?.chats.is_empty());
+    drop(bob);
+    fixture.fault(Fault::None);
+    let bob = fixture.reopen("b")?;
+    assert!(bob.snapshot()?.chats.is_empty(), "the delete is saved");
+    Ok(())
+}
+
+#[test]
+fn an_owner_with_others_cannot_delete_here() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    fixture.fault(Fault::Down);
+    let error = alice.delete_here(ids[0].clone()).unwrap_err();
+    assert_eq!(problem(&error), Some(GroupProblem::OwnerMustStay));
+    assert_eq!(alice.snapshot()?.chats.len(), 1);
+    Ok(())
+}

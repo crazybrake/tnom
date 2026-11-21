@@ -120,8 +120,10 @@ impl Shell {
         let feed = self.feed.read(cx);
         let info = self.info.read(cx).has_dialog();
         let code = state.view_in(self.view).code_confirm.is_some();
+        let delete_here = state.delete_here.is_some();
         if feed.has_dialog()
             || code
+            || delete_here
             || self.new_chat.read(cx).is_open()
             || self.devices.read(cx).is_open()
             || self.about.read(cx).is_open()
@@ -360,7 +362,15 @@ impl Shell {
             }
             Layer::Dialog => {
                 let state = &self.bridge().read(cx).session.state;
-                if state.view_in(self.view).code_confirm.is_some() {
+                if state.delete_here.is_some() {
+                    let view = self.view;
+                    super::perform_in(
+                        self.bridge(),
+                        view,
+                        Action::CancelDeleteHere,
+                        cx,
+                    );
+                } else if state.view_in(self.view).code_confirm.is_some() {
                     // the text stays in the field, and the field takes
                     // the focus again.
                     self.composer.update(cx, |c, cx| c.cancel_code(cx));

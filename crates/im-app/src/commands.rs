@@ -113,8 +113,9 @@ pub const REGISTRY: &[CommandSpec] = &[
     ),
     spec(
         "leave",
-        "",
-        "leave this group, or delete this direct chat",
+        "[here]",
+        "leave this group, or delete this direct chat; here: on this \
+         device only, when its server does not answer",
         Availability::InChat,
     ),
     spec(
@@ -608,6 +609,7 @@ fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
             Some(Action::Alias((*member).to_owned(), Some(name)))
         }
         ("leave", []) => Some(Action::Leave { confirmed: false }),
+        ("leave", ["here"]) => Some(Action::DeleteHere),
         ("verify", []) => Some(Action::ShowVerify(None)),
         ("verify", [member]) => {
             Some(Action::ShowVerify(Some((*member).to_owned())))

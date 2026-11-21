@@ -1903,3 +1903,31 @@ fn a_chat_is_offline_only_when_its_gateway_is_down() {
     assert_eq!(state.chat_online(&two), Some(true));
     assert_eq!(state.chat_online(&three), Some(true), "unknown gateway");
 }
+
+#[test]
+fn a_failed_leave_on_a_down_server_offers_the_delete_here() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::ServerDown("a".into()));
+    assert_eq!(state.delete_here.as_deref(), Some("a"));
+    let shown = state.notice.as_ref().expect("a question");
+    assert_eq!(
+        shown.text,
+        "The server of this chat does not answer. Delete the chat on this \
+         device only? The other people do not see that you left."
+    );
+    assert_eq!(shown.hint, Some("/leave here"));
+    let commands = state.dispatch(Action::DeleteHere);
+    let [Command::DeleteHere(id)] = commands.as_slice() else {
+        panic!("expected a delete here command");
+    };
+    assert_eq!(id, "a");
+    assert_eq!(state.delete_here, None);
+}
+
+#[test]
+fn cancel_drops_the_delete_here_question() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.apply(Event::ServerDown("a".into()));
+    assert!(state.dispatch(Action::CancelDeleteHere).is_empty());
+    assert_eq!(state.delete_here, None);
+}

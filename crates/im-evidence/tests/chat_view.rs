@@ -1,7 +1,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{named, pump, Fixture};
+use common::{named, pump, Fault, Fixture};
 use im_core::client::JoinProblem;
 use im_core::vault::Vault;
 
@@ -185,5 +185,29 @@ fn deleting_a_direct_chat_tells_the_peer() -> Result<()> {
     assert!(bob.snapshot()?.chats.is_empty());
     assert_eq!(bob.stored_groups()?, 0);
     assert_eq!(fixture.shared.appends.lock().unwrap().len(), before);
+    Ok(())
+}
+
+#[test]
+fn a_direct_chat_on_a_server_that_is_off_is_deleted_here() -> Result<()> {
+    use im_core::client::ChatServerDown;
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, chat, _) = fixture.pair()?;
+    pump(&mut alice, &mut bob)?;
+    fixture.fault(Fault::Down);
+    let error = alice.leave(chat.clone()).unwrap_err();
+    assert!(error.downcast_ref::<ChatServerDown>().is_some(), "{error:#}");
+    assert_eq!(
+        alice.snapshot()?.chats.len(),
+        1,
+        "a failed leave keeps it"
+    );
+    alice.delete_here(chat)?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert_eq!(alice.stored_groups()?, 0);
+    drop(alice);
+    fixture.fault(Fault::None);
+    let alice = fixture.reopen("a")?;
+    assert!(alice.snapshot()?.chats.is_empty(), "the delete is saved");
     Ok(())
 }

@@ -61,6 +61,12 @@ pub enum Panel {
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
+/// The question after a leave that could not reach the server.
+pub const DELETE_HERE_TEXT: &str = "The server of this chat does not \
+    answer. Delete the chat on this device only? The other people do not \
+    see that you left.";
+/// The terminal command that answers it.
+pub const DELETE_HERE_HINT: &str = "/leave here";
 /// The terminal commands that add people to a new group.
 pub const GROUP_HINT: &str = "/invite or /link";
 /// The terminal command that enrolls again.
@@ -119,6 +125,9 @@ pub struct AppState {
     kept_chat: Option<ChatId>,
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
+    /// A chat whose leave could not reach its server: the question of a
+    /// delete on this device only waits for an answer.
+    pub delete_here: Option<ChatId>,
     action_pending: bool,
     /// The server of a contact code that was asked for, until its
     /// answer comes.
@@ -182,6 +191,7 @@ impl AppState {
             pending_drafts: BTreeMap::new(),
             kept_chat: None,
             leave_asked: None,
+            delete_here: None,
             action_pending: false,
             contact_on: None,
             generation: 0,
@@ -1111,6 +1121,14 @@ impl AppState {
                 self.unlock_failure = Some(failure);
                 self.apply(Event::Failed(true, message));
             }
+            Event::ServerDown(chat) => {
+                self.action_pending = false;
+                self.delete_here = Some(chat);
+                self.say(DELETE_HERE_TEXT);
+                if let Some(notice) = &mut self.notice {
+                    notice.hint = Some(DELETE_HERE_HINT);
+                }
+            }
             Event::Stopped => self.phase = Phase::Stopped,
         }
     }
@@ -1623,6 +1641,19 @@ impl AppState {
                     }
                 }
             }
+            Action::DeleteHere => {
+                let chat = self
+                    .delete_here
+                    .take()
+                    .or_else(|| self.cur().active.clone());
+                let Some(chat) = chat else {
+                    self.fail(SELECT_FIRST);
+                    return Vec::new();
+                };
+                self.action_pending = true;
+                return vec![Command::DeleteHere(chat)];
+            }
+            Action::CancelDeleteHere => self.delete_here = None,
             Action::Rename(name) => match self.cur().active.clone() {
                 Some(id) => {
                     self.action_pending = true;

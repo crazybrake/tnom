@@ -67,6 +67,30 @@ impl fmt::Display for GroupProblem {
 
 impl std::error::Error for GroupProblem {}
 
+/// The leave of a chat could not tell the others: the server of the
+/// chat does not answer. The chat stays; `delete_here` deletes it on
+/// this device only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatServerDown;
+
+impl fmt::Display for ChatServerDown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("The server of this chat does not answer")
+    }
+}
+
+impl std::error::Error for ChatServerDown {}
+
+/// A failed request to the gateway of a chat that is down gets the
+/// context `ChatServerDown`; other errors stay as they are.
+fn mark_down(error: anyhow::Error) -> anyhow::Error {
+    if super::gateways::is_down(&error) {
+        error.context(ChatServerDown)
+    } else {
+        error
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InviteOptions {
     pub kind: InviteKind,
@@ -1476,16 +1500,11 @@ impl Client {
         if chat.kind == GroupKind::Direct {
             return self.leave_direct(&chat);
         }
+        owner_may_go(&chat)?;
         if let (Some(group), Some(gid), Some(log)) =
             (&chat.group_state, &chat.group, &chat.log)
         {
             let others = group.roles.keys().any(|m| *m != chat.own);
-            if others {
-                ensure!(
-                    group.roles.get(&chat.own) != Some(&Role::Owner),
-                    GroupProblem::OwnerMustStay
-                );
-            }
             // A reader has no write token; its entry stays until a
             // manager removes it.
             if others && chat.writable && chat.ready() {
@@ -1494,17 +1513,34 @@ impl Client {
                     chat_crypto::leave_all(conn, gid, &signer)
                 })?;
                 for proposal in proposals {
-                    self.mailboxes.get(&state, chat.gateway)?.request(
-                        Operation::Append {
-                            log: log.log.clone(),
-                            write: log.write.clone(),
-                            record: Blob::new(proposal)?,
-                            record_hash: None,
-                        },
-                    )?;
+                    let record = Blob::new(proposal)?;
+                    self.mailboxes
+                        .get(&state, chat.gateway)
+                        .and_then(|mailbox| {
+                            mailbox.request(Operation::Append {
+                                log: log.log.clone(),
+                                write: log.write.clone(),
+                                record,
+                                record_hash: None,
+                            })
+                        })
+                        .map_err(mark_down)?;
                 }
             }
         }
+        self.delete_and_tell(&chat)
+    }
+
+    /// Deletes a chat on this device only, with no record to the server
+    /// of the chat: for a server that does not answer. The other people
+    /// see no "left" line, and a group keeps the own entry until a
+    /// manager removes it. The own devices get the leave, as for
+    /// `leave`, and the owner rule of `leave` holds.
+    pub fn delete_here(&mut self, id: ChatId) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(&id)?;
+        let chat = state.chats[index].clone();
+        owner_may_go(&chat)?;
         self.delete_and_tell(&chat)
     }
 
@@ -1517,14 +1553,17 @@ impl Client {
                 seal(conn, chat, &App::Left { version: 1 })
             })?;
             let state = self.state()?;
-            self.mailboxes.get(&state, chat.gateway)?.request(
-                Operation::Append {
-                    log: log.log.clone(),
-                    write: log.write.clone(),
-                    record,
-                    record_hash: None,
-                },
-            )?;
+            self.mailboxes
+                .get(&state, chat.gateway)
+                .and_then(|mailbox| {
+                    mailbox.request(Operation::Append {
+                        log: log.log.clone(),
+                        write: log.write.clone(),
+                        record,
+                        record_hash: None,
+                    })
+                })
+                .map_err(mark_down)?;
         }
         self.delete_and_tell(chat)
     }
@@ -1882,6 +1921,17 @@ impl Client {
             state.save(conn)
         })
     }
+}
+
+/// The owner of a group with other members gives the role away first.
+fn owner_may_go(chat: &Chat) -> Result<()> {
+    let Some(group) = &chat.group_state else { return Ok(()) };
+    let others = group.roles.keys().any(|m| *m != chat.own);
+    ensure!(
+        !others || group.roles.get(&chat.own) != Some(&Role::Owner),
+        GroupProblem::OwnerMustStay
+    );
+    Ok(())
 }
 
 #[cfg(test)]

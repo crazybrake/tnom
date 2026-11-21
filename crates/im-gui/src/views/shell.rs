@@ -6,7 +6,7 @@ use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
 use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
-use super::info::{status_sheet, InfoPanel};
+use super::info::{delete_here_sheet, status_sheet, InfoPanel};
 use super::new_chat::NewChat;
 use super::perform_in;
 use super::search::{Closed, SearchBar};
@@ -687,6 +687,9 @@ impl Render for Shell {
         if let Some(status) = status_sheet(&self.bridge, self.view, cx) {
             screen = screen.child(status);
         }
+        if let Some(ask) = delete_here_sheet(&self.bridge, self.view, cx) {
+            screen = screen.child(ask);
+        }
         if let Some(menu) = self.chat_menu_element() {
             screen = screen.child(menu);
         }
@@ -822,6 +825,29 @@ mod tests {
             let composer = screen.composer.read(cx);
             assert_eq!(composer.model.text.as_str(), "hello\nthere");
         });
+    }
+
+    #[gpui::test]
+    fn a_leave_on_a_down_server_asks_to_delete_here(
+        cx: &mut TestAppContext,
+    ) {
+        use im_app::worker::Event;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("delete-here-sheet").is_none());
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.apply(Event::ServerDown("a".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("delete-here-sheet").is_some());
+        let at = cx.debug_bounds("delete-here-yes").expect("yes").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert_eq!(performed(&bridge, cx).last().unwrap(), "DeleteHere");
+        assert!(cx.debug_bounds("delete-here-sheet").is_none());
     }
 
     #[gpui::test]

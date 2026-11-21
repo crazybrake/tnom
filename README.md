@@ -547,6 +547,7 @@ owner role to another member before it leaves.
 | `/name [NAME]` | set or remove your own name in this group |
 | `/alias MEMBER [NAME]` | set or remove a local alias for a member |
 | `/leave` | leave this group, or delete this direct chat |
+| `/leave here` | delete this chat on this device only, when its server does not answer; the other people do not see that you left |
 
 Access inside a chat: a member with no access runs `/access ask fox` (in a
 direct chat, `/access ask` with no name asks the other person). The asked

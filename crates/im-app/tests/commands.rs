@@ -1014,3 +1014,8 @@ fn a_short_im_word_goes_as_a_message() {
         Some(SecretKind::ChatCode)
     );
 }
+
+#[test]
+fn leave_here_is_the_delete_here_action() {
+    assert!(matches!(run("/leave here"), Action::DeleteHere));
+}

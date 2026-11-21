@@ -509,6 +509,57 @@ pub fn status_lines(state: &AppState) -> Vec<(String, String)> {
     lines
 }
 
+/// The question after a leave that could not reach the server of the
+/// chat: delete the chat on this device only, or keep it.
+pub fn delete_here_sheet(
+    bridge: &Entity<Bridge>,
+    view: ViewId,
+    cx: &App,
+) -> Option<AnyElement> {
+    let state = &bridge.read(cx).session.state;
+    state.delete_here.as_ref()?;
+    let muted = cx.theme().muted_foreground;
+    let (keep, delete) = (bridge.clone(), bridge.clone());
+    let card = sheet("Delete on this device?", cx)
+        .debug_selector(|| "delete-here-sheet".into())
+        .child(
+            div()
+                .text_sm()
+                .text_color(muted)
+                .child(im_app::state::DELETE_HERE_TEXT),
+        )
+        .child(
+            buttons()
+                .child(
+                    Button::new("delete-here-no")
+                        .label("Cancel")
+                        .on_click(move |_, _, cx| {
+                            perform_in(
+                                &keep,
+                                view,
+                                Action::CancelDeleteHere,
+                                cx,
+                            )
+                        }),
+                )
+                .child(
+                    Button::new("delete-here-yes")
+                        .danger()
+                        .label("Delete")
+                        .debug_selector(|| "delete-here-yes".into())
+                        .on_click(move |_, _, cx| {
+                            perform_in(
+                                &delete,
+                                view,
+                                Action::DeleteHere,
+                                cx,
+                            )
+                        }),
+                ),
+        );
+    Some(layer(card, cx).into_any_element())
+}
+
 /// The Status sheet while `Panel::Status` is open.
 pub fn status_sheet(
     bridge: &Entity<Bridge>,

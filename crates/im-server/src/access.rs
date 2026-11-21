@@ -142,7 +142,8 @@ pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
             created_at INTEGER NOT NULL,
             chat_issued INTEGER NOT NULL DEFAULT 0,
             invite_balance INTEGER NOT NULL,
-            invite_refill_at INTEGER NOT NULL
+            invite_refill_at INTEGER NOT NULL,
+            delay_until INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS key_list (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -172,6 +173,20 @@ pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
     if exchanged == 0 {
         conn.execute_batch(
             "ALTER TABLE daily ADD COLUMN exchanged INTEGER
+             NOT NULL DEFAULT 0;",
+        )?;
+    }
+    // A table from before the delay column: each old registration is
+    // not in a delay.
+    let delay: i64 = conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('registrations')
+         WHERE name = 'delay_until'",
+        [],
+        |row| row.get(0),
+    )?;
+    if delay == 0 {
+        conn.execute_batch(
+            "ALTER TABLE registrations ADD COLUMN delay_until INTEGER
              NOT NULL DEFAULT 0;",
         )?;
     }
@@ -392,6 +407,9 @@ pub(crate) struct Registration {
     pub chat_issued: u32,
     pub invite_balance: u32,
     pub invite_refill_at: u64,
+    /// The end of the delay of a registration from an invitation; 0
+    /// for none.
+    pub delay_until: u64,
 }
 
 /// Adds a registration under the hash of its secret. The first
@@ -402,16 +420,18 @@ pub(crate) fn add_registration(
     now: u64,
     settings: &AccessSettings,
     first_refill: u64,
+    delay_until: u64,
 ) -> Result<()> {
     conn.execute(
         "INSERT INTO registrations
-         (hash, created_at, invite_balance, invite_refill_at)
-         VALUES (?1, ?2, ?3, ?4)",
+         (hash, created_at, invite_balance, invite_refill_at, delay_until)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             hash.as_slice(),
             now as i64,
             settings.invite_start,
-            first_refill as i64
+            first_refill as i64,
+            delay_until as i64
         ],
     )?;
     Ok(())
@@ -424,7 +444,7 @@ pub(crate) fn registration(
     Ok(conn
         .query_row(
             "SELECT created_at, chat_issued, invite_balance,
-                    invite_refill_at
+                    invite_refill_at, delay_until
              FROM registrations WHERE hash = ?1",
             [hash.as_slice()],
             |row| {
@@ -433,6 +453,7 @@ pub(crate) fn registration(
                     chat_issued: row.get(1)?,
                     invite_balance: row.get(2)?,
                     invite_refill_at: row.get::<_, i64>(3)? as u64,
+                    delay_until: row.get::<_, i64>(4)? as u64,
                 })
             },
         )
@@ -756,7 +777,18 @@ pub(crate) fn redeem(
         RightKind::Voucher => now,
         RightKind::Invite => now.saturating_add(settings.invite_delay),
     };
-    add_registration(conn, &secret, now, settings, first_refill)?;
+    let delay_until = match kind {
+        RightKind::Voucher => 0,
+        RightKind::Invite => first_refill,
+    };
+    add_registration(
+        conn,
+        &secret,
+        now,
+        settings,
+        first_refill,
+        delay_until,
+    )?;
     count(conn, now, Counter::Registrations, 1)?;
     let key = current_key(conn, settings, TokenKind::Chat, now)?;
     let (evaluated, proof) = evaluate(&key, blinded)?;
@@ -825,6 +857,29 @@ pub(crate) fn balance(
                 from + settings.invite_refill.max(1)
             },
         },
+    })
+}
+
+/// The balance as `balance` gives it, and whether the registration is
+/// still in the delay of a person who joined by an invitation.
+pub(crate) fn invite_state(
+    conn: &Connection,
+    settings: &AccessSettings,
+    now: u64,
+    secret: &Token,
+) -> Result<Reply> {
+    let Some(reg) = registration(conn, &hash(&secret.0))? else {
+        return reject(Code::Unauthorized);
+    };
+    let Reply::Balance { invite, next_at } =
+        balance(conn, settings, now, secret)?
+    else {
+        return reject(Code::Invalid);
+    };
+    Ok(Reply::InviteState {
+        invite,
+        next_at,
+        delayed: now < reg.delay_until,
     })
 }
 
@@ -1098,7 +1153,7 @@ mod tests {
     fn a_registration_starts_with_the_settings() {
         let conn = db();
         let s = AccessSettings::default();
-        add_registration(&conn, &[5; 32], 10, &s, 10 + s.invite_delay)
+        add_registration(&conn, &[5; 32], 10, &s, 10 + s.invite_delay, 0)
             .unwrap();
         assert_eq!(
             registration(&conn, &[5; 32]).unwrap(),
@@ -1107,9 +1162,35 @@ mod tests {
                 chat_issued: 0,
                 invite_balance: 3,
                 invite_refill_at: 10 + 7 * DAY,
+                delay_until: 0,
             })
         );
         assert_eq!(registration(&conn, &[6; 32]).unwrap(), None);
+    }
+
+    #[test]
+    fn an_old_table_gets_delay_until() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE registrations (
+                hash BLOB PRIMARY KEY NOT NULL,
+                created_at INTEGER NOT NULL,
+                chat_issued INTEGER NOT NULL DEFAULT 0,
+                invite_balance INTEGER NOT NULL,
+                invite_refill_at INTEGER NOT NULL
+            );
+            INSERT INTO registrations VALUES (x'05', 1, 0, 3, 9);",
+        )
+        .unwrap();
+        create_tables(&conn).unwrap();
+        let delay: i64 = conn
+            .query_row(
+                "SELECT delay_until FROM registrations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(delay, 0);
     }
 
     #[test]

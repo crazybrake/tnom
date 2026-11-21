@@ -21,7 +21,8 @@ use std::{
 use zeroize::Zeroizing;
 
 /// The names of the features of this server, sorted.
-pub const FEATURES: &[&str] = &["answers", "balance", "make_right"];
+pub const FEATURES: &[&str] =
+    &["answers", "balance", "invite_state", "make_right"];
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -1265,6 +1266,9 @@ fn dispatch(
         }
         Operation::Balance { secret } => {
             access::balance(conn, settings, now, &secret)
+        }
+        Operation::InviteState { secret } => {
+            access::invite_state(conn, settings, now, &secret)
         }
         Operation::DeleteLog { log, manage, blinded } => {
             authorize(conn, &log, &manage, Access::Manage)?;

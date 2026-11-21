@@ -153,6 +153,7 @@ pub mod features {
     pub const ANSWERS: &str = "answers";
     pub const MAKE_RIGHT: &str = "make_right";
     pub const BALANCE: &str = "balance";
+    pub const INVITE_STATE: &str = "invite_state";
 }
 pub const MAX_JOIN_REQUEST: usize = 8192;
 /// The most bytes of an answer in a join box (the raw bytes of the
@@ -295,6 +296,11 @@ pub enum Operation {
     Balance {
         secret: Token,
     },
+    /// The same as `Balance`, and whether the registration is in the
+    /// delay of a person who joined by an invitation. Changes nothing.
+    InviteState {
+        secret: Token,
+    },
     /// Removes a log made with a token and gives one chat token back.
     DeleteLog {
         log: LogId,
@@ -384,6 +390,13 @@ pub enum Reply {
     Balance {
         invite: u32,
         next_at: u64,
+    },
+    /// `Balance` and `delayed`: true while a registration from an
+    /// invitation waits for its first invitation.
+    InviteState {
+        invite: u32,
+        next_at: u64,
+        delayed: bool,
     },
 }
 
@@ -496,6 +509,7 @@ impl Operation {
             Self::Exchange { .. } => "exchange",
             Self::MakeRight { .. } => "make_right",
             Self::Balance { .. } => "balance",
+            Self::InviteState { .. } => "invite_state",
             Self::DeleteLog { .. } => "delete_log",
         }
     }
@@ -532,5 +546,22 @@ mod tests {
         let new =
             br#"{"version":4,"request_id":1,"operation":{"op":"hello"}}"#;
         assert!(serde_json::from_slice::<Request>(new).is_ok());
+    }
+
+    #[test]
+    fn invite_state_has_its_json_form() {
+        let op = Operation::InviteState { secret: Fixed([1; 32]) };
+        let text = serde_json::to_string(&op).unwrap();
+        assert!(
+            text.starts_with(r#"{"op":"invite_state","secret":"#),
+            "{text}"
+        );
+        let reply = br#"{"kind":"invite_state","invite":0,"next_at":9,"delayed":true}"#;
+        let Reply::InviteState { invite, next_at, delayed } =
+            serde_json::from_slice(reply).unwrap()
+        else {
+            panic!("expected an invite state");
+        };
+        assert_eq!((invite, next_at, delayed), (0, 9, true));
     }
 }

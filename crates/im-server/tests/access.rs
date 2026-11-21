@@ -907,6 +907,49 @@ fn balance_shows_the_refill_and_the_delay() {
     );
 }
 
+fn invite_state_of(
+    service: &mut QueueService,
+    secret: &Token,
+) -> (u32, u64, bool) {
+    let Reply::InviteState { invite, next_at, delayed } =
+        ok(service, Operation::InviteState { secret: secret.clone() })
+    else {
+        panic!("expected an invite state")
+    };
+    (invite, next_at, delayed)
+}
+
+#[test]
+fn invite_state_tells_the_delay_of_a_right_registration() {
+    let (_dir, mut service) = service_with(AccessSettings::default());
+    let (secret, _) = register(&mut service, 1);
+    assert_eq!(
+        invite_state_of(&mut service, &secret),
+        (3, START + 7 * DAY, false)
+    );
+    // a spent budget is no delay
+    let _ = invite_tokens(&mut service, &secret, 3);
+    assert_eq!(
+        invite_state_of(&mut service, &secret),
+        (0, START + 7 * DAY, false)
+    );
+    let right = service.add_invite().unwrap();
+    let (invited, _) = redeem_with(&mut service, &right);
+    let end = START + 7 * DAY;
+    assert_eq!(invite_state_of(&mut service, &invited), (0, end, true));
+    assert_eq!(balance_of(&mut service, &invited), (0, end));
+    at(end);
+    assert_eq!(
+        invite_state_of(&mut service, &invited),
+        (3, end + 7 * DAY, false)
+    );
+    denied(
+        &mut service,
+        Operation::InviteState { secret: Fixed([9; 32]) },
+        Code::Unauthorized,
+    );
+}
+
 #[test]
 fn balance_changes_nothing() {
     let (dir, mut service) = service_with(AccessSettings::default());

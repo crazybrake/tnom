@@ -772,6 +772,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
   `tests/server_process.rs` (`access_flags_are_checked_at_start`).
+- `invite_state` (stage E): the balance and `delayed` of a registration;
+  the column `registrations.delay_until` is set by the redeem of an
+  invitation right. code: `im-server/src/access.rs` (`invite_state`,
+  `create_tables`), `im-wire` (`Operation::InviteState`,
+  `Reply::InviteState`, `features::INVITE_STATE`). tests:
+  `im-server/tests/access.rs`
+  `invite_state_tells_the_delay_of_a_right_registration`, unit
+  `an_old_table_gets_delay_until`, `im-wire`
+  `invite_state_has_its_json_form`.
 - `make_right` and `balance` (stage C, part 3): `Operation::MakeRight`
   spends one `invite` token and stores a right with `rights.expires_at` (at
   most 30 days, else `invalid`; a known hash is `conflict`);

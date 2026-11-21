@@ -897,7 +897,10 @@ fn hello_names_the_range_and_the_features() {
         panic!("expected hello")
     };
     assert_eq!((min, max), (4, 4));
-    assert_eq!(features, ["answers", "balance", "make_right"]);
+    assert_eq!(
+        features,
+        ["answers", "balance", "invite_state", "make_right"]
+    );
 }
 
 #[test]

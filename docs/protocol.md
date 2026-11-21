@@ -29,9 +29,9 @@ with version 3.
 `hello {}` asks for the range and the features of the server. the reply is
 `hello {min, max, features}`: `min` and `max` are the versions that the
 server takes, and `features` is a sorted list of names (`answers`,
-`make_right`, `balance`). a side uses a feature only when the peer named
-it. the client sends one `hello` for each new connection when it needs the
-features, and keeps the set until the connection drops.
+`balance`, `invite_state`, `make_right`). a side uses a feature only when
+the peer named it. the client sends one `hello` for each new connection
+when it needs the features, and keeps the set until the connection drops.
 
 use strict schemas: reject unknown fields, duplicate fields, wrong types,
 and trailing data. binary JSON fields use base64url without padding, in the
@@ -200,6 +200,15 @@ operations:
   `next_at` is the end of the delay. at the maximum `next_at` is 0. an
   unknown secret gets `unauthorized`. it changes nothing. the feature name
   is `balance`.
+- `invite_state {secret}` gives `invite_state {invite, next_at, delayed}`:
+  `invite` and `next_at` as `balance`, and `delayed`, true while a
+  registration from an invitation right waits for its first invitation
+  (`now < delay_until` of the registration). a spent budget is not a delay.
+  an unknown secret gets `unauthorized`; it changes nothing. the feature
+  name is `invite_state`; a client sends it only to a server that names it,
+  and `balance` stays for older clients. example:
+  `{"op":"invite_state","secret":"…"}` gives
+  `{"kind":"invite_state","invite":0,"next_at":1764288000,"delayed":true}`.
 - `create_log` takes `enrollment` or `token` (a chat token), not both and
   not none, else `invalid`. a log made with a token is paid.
 - `create_join_box` takes `enrollment`, `token`, or none of them. with

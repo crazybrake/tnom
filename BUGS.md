@@ -254,3 +254,31 @@ proposed fix:
   request; the docs (`protocol.md`, `features.md`) and the tests of the
   limit change with it.
 - a view test: a note past the limit shows the reason, and Create is off.
+
+## /access accept finds no ask that the terminal just announced
+
+found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
+
+what a person sees: dave asks for access to the server. the terminal shows
+at the bottom "dave asks for access to the server. /access accept or
+/access refuse". the person runs `/access accept` and gets "No ask or offer
+waits for an answer here".
+
+cause (probable, to confirm with the steps of the owner): the notice comes
+from `note_asks` (`crates/im-app/src/state.rs`), which looks at the asks of
+all chats of the snapshot and names no chat. `answer_ask` (same file) looks
+only at the asks of the active chat. when the ask is in another chat than
+the open one (for example the direct chat with dave, while the person reads
+a group), the answer finds nothing. to check also: an ask in a group where
+`from_name` differs from the name that the person types.
+
+proposed fix:
+
+- the notice names the chat: "dave asks for access to the server (chat
+  dave). /access accept or /access refuse".
+- `/access accept` and `/access refuse` with no open ask in the active chat
+  take the one open ask of the other chats when there is exactly one, and
+  say which chat it was; with more than one they list the chats and ask the
+  person to open one. the GUI bar already lives in the chat of the ask.
+- tests in `crates/im-app/tests/state.rs`: an ask in chat A while chat B is
+  open; the answer with one and with two open asks.

@@ -503,7 +503,8 @@ deletes the chat on the device (both in
 the retry is correct for a short break, but not for a server that does not
 come back.
 
-proposed fix (the owner picks one):
+proposed fix (the owner picked way 2 on 2026-11-21, for part 0 of stage E;
+way 1 is not planned):
 
 1. delete at once, tell later: the delete on the device always works. the
    sealed `Left` record or the remove proposals go to an outbox of the
@@ -516,6 +517,11 @@ proposed fix (the owner picks one):
 
 a test: the gateway of a direct chat and of a group is off; the delete
 removes the chat on the device.
+
+if the server never comes back, the peer cannot get the "left" line in any
+way, so the delete on the device alone loses nothing. the full answer for a
+server that is off for good is the removal of the server from the profile
+([backlog](docs/backlog.md), "remove a server from a profile").
 
 ## the Info of a chat lists each server of the profile
 

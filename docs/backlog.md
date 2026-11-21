@@ -1253,6 +1253,26 @@ to do:
 - tests: two and more chats get different colors; a picked color stays
   after a restart; the default comes back after a reset.
 
+## remove a server from a profile
+
+found on 2026-11-21, when a first server of a profile went off for good
+([BUGS.md](../BUGS.md), "each chat shows "offline" when one server of the
+profile is down", "a chat on a server that is down cannot be deleted").
+
+no screen and no core call removes a gateway from a profile. a server that
+is off for good stays in each sync pass: each pass tries to connect to it,
+which gives delays and errors in the log.
+
+- a person removes a server from the profile: the chats on it are deleted
+  on each own device (with the delete on the device only, as part 0 of
+  stage E does for one chat), and its tokens, registration, and mailbox go
+  away.
+- the home gateway (the self group) needs a rule: it cannot be removed
+  while it is the only one, or the self group moves to another gateway
+  first.
+- the screens: the Status sheet of the GUI and a terminal command.
+- the owner has not put it into a stage yet.
+
 ## checks on GitHub Actions
 
 the owner asked on 2026-11-21: when the repo goes to GitHub, add GitHub

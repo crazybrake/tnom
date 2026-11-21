@@ -66,10 +66,10 @@ a shallow analysis on 2026-11-14, from this document and the sources:
 
 ## installed phone state
 
-the device is an iPhone 13 with iOS 27.2, named `cb (2)` in Xcode. the
-installed bundle is `org.example.tnom`. the owner signed into
-Xcode, enabled Developer Mode, and trusted the developer profile. a free
-Personal Team signs it; provisioning lasts seven days.
+the app is installed on a physical iPhone. device identifiers and signing
+settings stay in local records outside git. the owner signed into Xcode,
+enabled Developer Mode, and trusted the developer profile. a free Personal
+Team signs it; provisioning lasts seven days.
 
 the owner deleted the app and data once, then requested reinstallation. the
 latest installation after that contains failed-link recovery and safe error

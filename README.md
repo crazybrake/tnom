@@ -36,6 +36,18 @@ iOS document for defaults, device selection, and verification limits.
 a failed first device link resumes setup after unlock instead of opening
 an empty client. setup errors distinguish local storage, server
 connection, server refusal, and known device-link failures.
+swipe right near the left edge to close the top sheet or return from
+Info to a chat and from a chat to the list. with Reduce Motion off,
+Info and the chat follow the finger and reveal the previous screen. profile biometrics start only
+when the app is active and protected data is available.
+phone keyboard dismissal covers taps in empty chat space as well as
+messages. targeted view tests pass, and the owner confirmed dismissal.
+password and ordinary text use separate native input objects across a
+mode change, so message input does not retain the password suggestion.
+native transition and Rust ownership checks pass. the owner confirmed
+password fallback without a crash. after password unlock, neither the
+group composer nor the new-group form showed a key icon or flickered
+while typing.
 the [2026-11-14 handover](docs/ios-handoff-2026-11-14.md) records the
 installed build, unfinished changes, keyboard findings, and test limits.
 

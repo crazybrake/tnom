@@ -18,6 +18,7 @@ use super::toast::Toast;
 use super::verify::VerifySheet;
 use super::windows;
 use crate::bridge::Bridge;
+use crate::model::keys::Layer;
 
 /// The longest wait at the quit of the app for the worker to stop.
 const QUIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -59,6 +60,7 @@ pub struct Shell {
     pub(crate) menu_chat: Option<ChatId>,
     /// The layout of the last frame, for tests.
     pub(crate) last_layout: Option<Layout>,
+    pub(super) phone_back_offset: Pixels,
     /// A chat window moves when a person drags its header; the press
     /// place, and true after a drag so that its click does nothing.
     bar_press: Option<Point<Pixels>>,
@@ -106,7 +108,10 @@ impl Shell {
                 &feed,
                 window,
                 |this, _, event: &FeedEvent, window, cx| {
-                    let FeedEvent::Member(member, action) = event;
+                    let FeedEvent::Member(member, action) = event else {
+                        window.dismiss_virtual_keyboard();
+                        return;
+                    };
                     let (member, action) = (member.clone(), *action);
                     this.show_info(window, cx);
                     this.info.update(cx, |info, cx| {
@@ -200,6 +205,7 @@ impl Shell {
             menu: None,
             menu_chat: None,
             last_layout: None,
+            phone_back_offset: px(0.),
             bar_press: None,
             bar_moved: false,
             start_move: Window::start_window_move,
@@ -528,6 +534,7 @@ impl Shell {
     fn chat_column(
         &self,
         shown: &Layout,
+        info_offset: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -583,8 +590,11 @@ impl Shell {
             column = column.child(
                 div()
                     .id("info-over")
+                    .debug_selector(|| "info-over".into())
                     .absolute()
-                    .inset_0()
+                    .top_0()
+                    .left(info_offset)
+                    .size_full()
                     .occlude()
                     .flex()
                     .flex_col()
@@ -641,6 +651,16 @@ impl Render for Shell {
         }
         let shown = self.layout(window, cx);
         self.last_layout = Some(shown);
+        let offset = self.phone_back_offset;
+        let (chat_offset, info_offset) = if offset > px(0.) {
+            match self.layers(window, cx).last() {
+                Some(Layer::InfoOver) => (px(0.), offset),
+                None if shown.back => (offset, px(0.)),
+                _ => (px(0.), px(0.)),
+            }
+        } else {
+            (px(0.), px(0.))
+        };
         // a closed menu or a chat that moved away leaves no focus, and
         // with no focus no key reaches the window.
         if window.focused(cx).is_none() {
@@ -654,6 +674,7 @@ impl Render for Shell {
             .key_handlers(div(), cx)
             .relative()
             .size_full()
+            .when(offset > px(0.), |screen| screen.overflow_hidden())
             .flex()
             .bg(background)
             .on_mouse_move(
@@ -663,15 +684,18 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drop_border()),
             );
-        if shown.list {
-            let list = div().h_full().child(self.sidebar.clone());
-            let list = if shown.chat {
+        if shown.list || chat_offset > px(0.) {
+            let list = div()
+                .debug_selector(|| "back-preview-list".into())
+                .h_full()
+                .child(self.sidebar.clone());
+            let list = if shown.chat && shown.list {
                 list.w(px(self.list_width)).flex_none()
             } else {
                 list.flex_1()
             };
             screen = screen.child(list);
-            if shown.chat {
+            if shown.chat && shown.list {
                 screen = screen.child(
                     div()
                         .id("list-border")
@@ -691,7 +715,20 @@ impl Render for Shell {
             }
         }
         if shown.chat {
-            screen = screen.child(self.chat_column(&shown, window, cx));
+            let chat = self.chat_column(&shown, info_offset, window, cx);
+            screen = screen.child(if chat_offset > px(0.) {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(chat_offset)
+                    .size_full()
+                    .flex()
+                    .bg(background)
+                    .occlude()
+                    .child(chat)
+            } else {
+                chat
+            });
         }
         if shown.info == Info::Column {
             screen = screen.child(
@@ -824,6 +861,102 @@ mod tests {
         cx.add_window_view(|window, cx| {
             Shell::new(bridge, ViewId::MAIN, false, window, cx)
         })
+    }
+
+    fn check_feed_tap(
+        cx: &mut TestAppContext,
+        phone: bool,
+        message: bool,
+        expected_dismissals: usize,
+    ) {
+        use super::FeedEvent;
+        use gpui::Focusable;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        if phone {
+            cx.update(|cx| {
+                cx.set_global(crate::mobile::Mobile::default())
+            });
+        }
+        if message {
+            bridge.update(cx, |bridge, _| {
+                bridge.session.state.snapshot.chats[0].messages.push(
+                    crate::model::fixtures::message("m1", "hello", true),
+                );
+            });
+        }
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        let dismissals = Rc::new(Cell::new(0));
+        let seen = dismissals.clone();
+        let _events = cx.update(|_, cx| {
+            let feed = screen.read(cx).feed.clone();
+            cx.subscribe(&feed, move |_, event, _| {
+                if matches!(event, FeedEvent::DismissKeyboard) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+        cx.simulate_resize(gpui::size(px(393.), px(600.)));
+        cx.run_until_parked();
+        cx.simulate_input("keep this draft");
+        let selector = if message { "bubble-m1" } else { "message-feed" };
+        let bounds = cx.debug_bounds(selector).expect("feed target");
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(
+            dismissals.get(),
+            expected_dismissals,
+            "keyboard dismissal requests"
+        );
+        cx.update(|window, cx| {
+            let composer = screen.read(cx).composer.read(cx);
+            assert!(
+                !composer
+                    .input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "a feed tap leaves the composer"
+            );
+            assert_eq!(
+                bridge.read(cx).session.state.draft("a"),
+                "keep this draft"
+            );
+            screen.update(cx, |screen, cx| {
+                screen.focus_composer(window, cx)
+            });
+        });
+        cx.simulate_input(" and continue");
+        assert_eq!(
+            bridge.read_with(cx, |b, _| {
+                b.session.state.draft("a").to_owned()
+            }),
+            "keep this draft and continue"
+        );
+    }
+
+    #[gpui::test]
+    fn phone_feed_tap_leaves_input_and_keeps_draft(
+        cx: &mut TestAppContext,
+    ) {
+        check_feed_tap(cx, true, false, 1);
+    }
+
+    #[gpui::test]
+    fn phone_message_tap_dismisses_once_and_keeps_draft(
+        cx: &mut TestAppContext,
+    ) {
+        check_feed_tap(cx, true, true, 1);
+    }
+
+    #[gpui::test]
+    fn desktop_feed_tap_does_not_request_keyboard_dismissal(
+        cx: &mut TestAppContext,
+    ) {
+        check_feed_tap(cx, false, false, 0);
     }
 
     #[gpui::test]
@@ -1451,6 +1584,83 @@ mod tests {
         let at = screen.read_with(cx, |s, _| s.menu.as_ref().map(|m| m.1));
         let at = at.expect("the menu is open");
         assert!(at.x > px(900.) && at.y < px(70.), "menu at {at:?}");
+    }
+
+    #[gpui::test]
+    fn phone_back_reveals_the_previous_screen_without_navigating(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+
+        let preview = |cx: &mut gpui::VisualTestContext, offset| {
+            cx.update(|window, cx| {
+                screen.update(cx, |s, cx| {
+                    assert!(s.phone_back(window, cx, false, offset));
+                })
+            });
+            cx.run_until_parked();
+        };
+        assert!(cx.debug_bounds("back-preview-list").is_none());
+        preview(cx, 100.);
+        assert!(cx.debug_bounds("back-preview-list").is_some());
+        let feed = cx.debug_bounds("message-feed").unwrap();
+        assert_eq!(feed.origin.x, px(100.));
+        preview(cx, 0.);
+        assert!(cx.debug_bounds("back-preview-list").is_none());
+
+        keys(cx, "cmd-i");
+        let info = cx.debug_bounds("info-over").unwrap();
+        preview(cx, 100.);
+        let shifted = cx.debug_bounds("info-over").unwrap();
+        assert_eq!(shifted.origin.x, info.origin.x + px(100.));
+        assert_eq!(shifted.size, info.size);
+        assert_eq!(
+            cx.debug_bounds("message-feed").unwrap().origin.x,
+            px(0.)
+        );
+        preview(cx, 0.);
+        assert_eq!(cx.debug_bounds("info-over").unwrap(), info);
+    }
+
+    #[gpui::test]
+    fn phone_edge_back_closes_one_layer_at_a_time(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.update(|_, cx| cx.set_global(crate::mobile::Mobile::default()));
+        keys(cx, "cmd-i");
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.about.update(cx, |a, cx| a.show(cx));
+                assert!(s.phone_back(window, cx, false, 0.));
+                assert!(s.about.read(cx).is_open());
+                assert!(s.phone_back(window, cx, true, 0.));
+                assert!(!s.about.read(cx).is_open());
+                assert_eq!(
+                    s.layout(window, cx).info,
+                    crate::model::layout::Info::Over
+                );
+
+                assert!(s.phone_back(window, cx, true, 0.));
+                let shown = s.layout(window, cx);
+                assert_eq!(shown.info, crate::model::layout::Info::Closed);
+                assert!(shown.chat && !shown.list);
+
+                assert!(s.phone_back(window, cx, true, 0.));
+                let shown = s.layout(window, cx);
+                assert!(shown.list && !shown.chat);
+                assert!(!s.phone_back(window, cx, true, 0.));
+            });
+        });
+        let active = bridge
+            .read_with(cx, |b, _| b.session.state.view().active.clone());
+        assert_eq!(active.as_deref(), Some("a"));
     }
 
     #[gpui::test]

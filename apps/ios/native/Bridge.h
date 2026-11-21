@@ -2,6 +2,7 @@
 
 int im_ios_start(const char *profile);
 bool im_ios_poll(void);
+bool im_ios_back(bool commit, float offset);
 void im_ios_active(bool active);
 void im_ios_background(void);
 void im_ios_metrics(float top, float bottom, float left, float right,
@@ -17,7 +18,11 @@ void gpui_ios_will_resign_active(void *app);
 void gpui_ios_did_enter_background(void *app);
 void gpui_ios_will_enter_foreground(void *app);
 void gpui_ios_hide_keyboard(void *window);
+void *gpui_ios_text_input_view(void *window);
+void gpui_ios_set_text_input_view(void *window, void *input);
 
+void im_native_biometry_active(bool active);
+void im_native_cancel_biometry(void);
 int im_native_read_password(const char *account, uint8_t *output,
                             size_t capacity, size_t *length);
 int im_native_save_password(const char *account, const uint8_t *data,

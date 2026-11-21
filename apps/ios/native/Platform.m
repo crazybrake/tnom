@@ -20,19 +20,53 @@ static int status(OSStatus result) {
     return 4;
 }
 
+// The scene state and current read context belong to the main queue.
+static bool biometryActive;
+static LAContext *biometryRead;
+
+void im_native_biometry_active(bool active) {
+    biometryActive = active;
+}
+
+void im_native_cancel_biometry(void) {
+    biometryActive = false;
+    [biometryRead invalidate];
+    biometryRead = nil;
+}
+
 int im_native_read_password(const char *account, uint8_t *output,
                             size_t capacity, size_t *length) {
     @autoreleasepool {
+        // The Rust worker waits, leaving UIKit free to cancel the read.
+        __block LAContext *context = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIApplication *app = UIApplication.sharedApplication;
+            if (!biometryActive || !app.protectedDataAvailable
+                || biometryRead) return;
+            context = [LAContext new];
+            context.localizedReason = @"Unlock your im profile";
+            context.touchIDAuthenticationAllowableReuseDuration = 0;
+            biometryRead = context;
+        });
+        if (!context) return 2;
+
         NSMutableDictionary *attributes = query(account);
-        LAContext *context = [LAContext new];
-        context.localizedReason = @"Unlock your im profile";
-        context.touchIDAuthenticationAllowableReuseDuration = 0;
         attributes[(__bridge id)kSecUseAuthenticationContext] = context;
         attributes[(__bridge id)kSecReturnData] = @YES;
         CFTypeRef item = NULL;
         OSStatus result = SecItemCopyMatching(
             (__bridge CFDictionaryRef)attributes, &item);
-        if (result != errSecSuccess) return status(result);
+
+        __block bool current = false;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            current = biometryRead == context
+                && UIApplication.sharedApplication.protectedDataAvailable;
+            if (biometryRead == context) biometryRead = nil;
+        });
+        if (!current || result != errSecSuccess) {
+            if (item) CFRelease(item);
+            return current ? status(result) : 2;
+        }
         NSData *data = CFBridgingRelease(item);
         if (![data isKindOfClass:NSData.class] || data.length > capacity)
             return 4;
@@ -87,27 +121,49 @@ void im_native_delete_password(const char *account) {
     }
 }
 
-static void secure_view(UIView *view, bool secure) {
-    if ([view isKindOfClass:UITextView.class]) {
-        UITextView *input = (UITextView *)view;
-        if (input.secureTextEntry != secure) {
-            if (!secure) {
-                [input performSelector:@selector(resignFirstResponder)
-                            withObject:nil afterDelay:0];
-            }
-            input.secureTextEntry = secure;
-            input.textContentType = @"";
-            [input reloadInputViews];
-        }
-    }
-    for (UIView *child in view.subviews) secure_view(child, secure);
+@interface UITextView (ImComposition)
+- (void)gpuiResetComposition;
+@end
+
+static void replace_input(bool secure) {
+    void *window = gpui_ios_get_window();
+    UITextView *old = (__bridge UITextView *)
+        gpui_ios_text_input_view(window);
+    if (!old || old.secureTextEntry == secure) return;
+
+    // UIKit keeps password suggestions on a reused UITextView even
+    // after secureTextEntry and textContentType have been cleared.
+    UITextView *input = [[[old class] alloc] initWithFrame:old.frame];
+    input.alpha = old.alpha;
+    input.userInteractionEnabled = old.userInteractionEnabled;
+    input.scrollEnabled = old.scrollEnabled;
+    input.keyboardType = old.keyboardType;
+    input.autocorrectionType = old.autocorrectionType;
+    input.autocapitalizationType = old.autocapitalizationType;
+    input.secureTextEntry = secure;
+    input.textContentType = secure ? UITextContentTypePassword : nil;
+
+    // Discard composition before resigning: the current GPUI handler
+    // can already belong to the next logical field.
+    [NSObject cancelPreviousPerformRequestsWithTarget:old];
+    [old gpuiResetComposition];
+    [old resignFirstResponder];
+    UIView *parent = old.superview;
+    gpui_ios_set_text_input_view(window, (__bridge void *)input);
+    [old removeFromSuperview];
+    [parent addSubview:input];
 }
 
 void im_native_password_input(bool secure) {
     // Shared views call this only from the UIKit main thread.
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows)
-            secure_view(window, secure);
-    }
+    static bool requested;
+    static bool pending;
+    requested = secure;
+    if (pending) return;
+    pending = true;
+    // UIKit focus callbacks must run outside GPUI's entity borrow.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        pending = false;
+        replace_input(requested);
+    });
 }

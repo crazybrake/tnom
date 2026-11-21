@@ -1,0 +1,13 @@
+[package]
+name = "im-ios-input-handoff-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "../../input_handoff.rs"
+
+[dependencies]
+objc2 = "=0.6.5"

@@ -107,7 +107,7 @@ impl Shell {
         matches!(state.view_in(self.view).panel, Panel::Status)
     }
 
-    fn layers(&self, window: &Window, cx: &App) -> Vec<Layer> {
+    pub(super) fn layers(&self, window: &Window, cx: &App) -> Vec<Layer> {
         let mut layers = Vec::new();
         if self.layout(window, cx).info == Info::Over {
             layers.push(Layer::InfoOver);
@@ -341,6 +341,43 @@ impl Shell {
                 focus.focus(window, cx)
             }
         }
+    }
+
+    pub(super) fn phone_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        commit: bool,
+        offset: f32,
+    ) -> bool {
+        if self.phone_back_offset != px(0.) && (commit || offset <= 0.) {
+            self.phone_back_offset = px(0.);
+            cx.notify();
+        }
+        if !crate::mobile::is_phone(cx) || self.covered(cx) {
+            return false;
+        }
+        let layer = self.layers(window, cx).last().copied();
+        if layer.is_none() && !self.layout(window, cx).back {
+            return false;
+        }
+        if !commit && offset > 0. {
+            let preview = matches!(layer, None | Some(Layer::InfoOver));
+            if preview {
+                self.phone_back_offset = px(offset);
+                cx.notify();
+            }
+            return preview;
+        }
+        if commit {
+            window.dismiss_virtual_keyboard();
+            if let Some(layer) = layer {
+                self.close_layer(layer, window, cx);
+            } else {
+                self.open_list(window, cx);
+            }
+        }
+        true
     }
 
     fn close_layer(

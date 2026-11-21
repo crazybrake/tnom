@@ -1,0 +1,41 @@
+name: NativeInputTests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  NativeInputHost:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - ../native/Platform.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.native-input-tests
+        INFOPLIST_FILE: Info.plist
+        OTHER_LDFLAGS: >-
+          -framework LocalAuthentication -framework Security
+  NativeInputTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - InputTests.swift
+    dependencies:
+      - target: NativeInputHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.native-input-tests.runner
+schemes:
+  NativeInputTests:
+    build:
+      targets:
+        NativeInputHost: all
+    test:
+      targets:
+        - NativeInputTests

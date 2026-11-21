@@ -1,0 +1,152 @@
+#import "../native/Bridge.h"
+
+@class ProbeController;
+static __weak ProbeController *host;
+static void record_edit(void);
+
+// Model the backend's scratch buffer, with no profile or network.
+@interface ProbeInput : UITextView
+@end
+@implementation ProbeInput
+- (void)insertText:(NSString *)text {
+    [super insertText:text];
+    self.text = @"";
+    record_edit();
+}
+- (void)gpuiResetComposition {
+    self.text = @"";
+    [self unmarkText];
+}
+@end
+
+@interface ProbeController : UIViewController
+@property(nonatomic, strong) UITextView *input;
+@property(nonatomic, strong) UILabel *status;
+@property(nonatomic, assign) BOOL passwordMode;
+@property(nonatomic, assign) NSUInteger edits;
+@property(nonatomic, assign) NSUInteger replacements;
+- (void)showStatus;
+@end
+
+// Substitute only GPUI's pointer ownership at the FFI boundary.
+// The production adapter performs the actual UIKit lifecycle changes.
+void *gpui_ios_get_window(void) {
+    return (__bridge void *)host;
+}
+void *gpui_ios_text_input_view(void *window) {
+    return (__bridge void *)host.input;
+}
+void gpui_ios_set_text_input_view(void *window, void *input) {
+    host.input = (__bridge UITextView *)input;
+    host.replacements++;
+}
+static void record_edit(void) {
+    host.edits++;
+    im_native_password_input(host.passwordMode);
+    [host showStatus];
+}
+
+@implementation ProbeController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    host = self;
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.input = [[ProbeInput alloc]
+        initWithFrame:CGRectMake(0, 0, 1, 1)];
+    self.input.alpha = 0.01;
+    self.input.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.input.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    [self.view addSubview:self.input];
+
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 20;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:stack];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor
+                                           constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor
+                                            constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:safe.topAnchor
+                                       constant:20]
+    ]];
+    for (NSString *title in
+         @[@"Password", @"Message", @"Password screen"]) {
+        UIButton *button =
+            [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setTitle:title forState:UIControlStateNormal];
+        button.accessibilityIdentifier = title;
+        [button addTarget:self action:@selector(mode:)
+            forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:button];
+    }
+    UIButton *read = [UIButton buttonWithType:UIButtonTypeSystem];
+    [read setTitle:@"Read while inactive" forState:UIControlStateNormal];
+    [read addTarget:self action:@selector(readWhileInactive)
+        forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:read];
+    self.status = [UILabel new];
+    self.status.accessibilityIdentifier = @"Status";
+    self.status.numberOfLines = 0;
+    [stack addArrangedSubview:self.status];
+    [self showStatus];
+}
+- (void)mode:(UIButton *)button {
+    self.passwordMode =
+        [button.currentTitle hasPrefix:@"Password"];
+    im_native_password_input(self.passwordMode);
+    // A user taps the next GPUI field after its screen has rendered.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![button.currentTitle isEqualToString:@"Password screen"])
+            [self.input becomeFirstResponder];
+        [self showStatus];
+    });
+}
+- (void)readWhileInactive {
+    im_native_biometry_active(true);
+    im_native_cancel_biometry();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                   ^{
+        uint8_t bytes[1];
+        size_t length = 0;
+        int result = im_native_read_password("im-inactive-test", bytes,
+                                             sizeof(bytes), &length);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.status.text = [NSString stringWithFormat:
+                @"biometry=%d bytes=%zu", result, length];
+        });
+    });
+}
+- (void)showStatus {
+    self.status.text = [NSString stringWithFormat:
+        @"secure=%d responder=%d edits=%lu replacements=%lu",
+        self.input.secureTextEntry, self.input.isFirstResponder,
+        (unsigned long)self.edits, (unsigned long)self.replacements];
+}
+@end
+
+@interface ProbeScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+@implementation ProbeScene
+- (void)scene:(UIScene *)scene
+    willConnectToSession:(UISceneSession *)session
+                 options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc]
+        initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [ProbeController new];
+    [self.window makeKeyAndVisible];
+}
+@end
+@interface ProbeApp : UIResponder <UIApplicationDelegate>
+@end
+@implementation ProbeApp
+@end
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil,
+                                 NSStringFromClass(ProbeApp.class));
+    }
+}

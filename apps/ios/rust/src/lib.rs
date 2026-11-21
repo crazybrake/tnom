@@ -4,9 +4,9 @@
 mod platform;
 
 use gpui::{
-    div, px, App, AppContext, Application, ApplicationHandle, Context,
-    Entity, Global, IntoElement, ParentElement, Render, Styled, Window,
-    WindowOptions,
+    div, px, AnyWindowHandle, App, AppContext, Application,
+    ApplicationHandle, Context, Entity, Global, IntoElement,
+    ParentElement, Render, Styled, Window, WindowOptions,
 };
 use gpui_component::ActiveTheme;
 use im_gui::bridge::Bridge;
@@ -28,6 +28,7 @@ thread_local! {
 struct Shared {
     bridge: Entity<Bridge>,
     screen: Entity<PhoneRoot>,
+    window: AnyWindowHandle,
 }
 impl Global for Shared {}
 
@@ -113,7 +114,11 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     content: None,
                     active: false,
                 });
-                cx.set_global(Shared { bridge, screen: screen.clone() });
+                cx.set_global(Shared {
+                    bridge,
+                    screen: screen.clone(),
+                    window: window.window_handle(),
+                });
                 cx.new(|cx| gpui_component::Root::new(screen, window, cx))
             });
         if opened.is_err() {
@@ -127,6 +132,28 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
     } else {
         1
     }
+}
+
+/// A UIKit edge gesture queries first, then commits on completion.
+#[no_mangle]
+pub extern "C" fn im_ios_back(commit: bool, offset: f32) -> bool {
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else { return false };
+        let screen = shared.screen.read(cx);
+        if !screen.active || shared.bridge.read(cx).session.is_locking() {
+            return false;
+        }
+        let Some(root) = screen.content.clone() else { return false };
+        shared
+            .window
+            .update(cx, |_, window, cx| {
+                root.update(cx, |root, cx| {
+                    root.phone_back(window, cx, commit, offset)
+                })
+            })
+            .unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 /// Returns true while the worker still owns a closing profile.

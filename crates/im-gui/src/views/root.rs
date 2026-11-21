@@ -112,6 +112,24 @@ impl Root {
         root
     }
 
+    /// Query or perform one back step on an open phone screen.
+    pub fn phone_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        commit: bool,
+        offset: f32,
+    ) -> bool {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return false;
+        }
+        self.chats.as_ref().is_some_and(|shell| {
+            shell.update(cx, |shell, cx| {
+                shell.phone_back(window, cx, commit, offset)
+            })
+        })
+    }
+
     pub fn bridge(&self) -> &Entity<Bridge> {
         &self.bridge
     }

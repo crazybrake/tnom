@@ -1,10 +1,15 @@
 #import "Bridge.h"
 #import <QuartzCore/QuartzCore.h>
+#import <math.h>
 
-@interface ImApp : UIResponder <UIApplicationDelegate>
+@interface ImApp : UIResponder <UIApplicationDelegate,
+                              UIGestureRecognizerDelegate>
 @property(nonatomic, strong) CADisplayLink *frames;
 @property(nonatomic, strong) NSTimer *pump;
 @property(nonatomic, strong) UIView *cover;
+@property(nonatomic, assign) CFTimeInterval backSettling;
+@property(nonatomic, assign) CGFloat backFrom;
+@property(nonatomic, assign) BOOL backCommits;
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, assign) void *gpuiWindow;
 @property(nonatomic, assign) CGRect keyboard;
@@ -21,6 +26,9 @@
 @interface ImScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
+
+// Leave the rest of the screen to GPUI taps and scroll gestures.
+static const CGFloat backStartWidth = 36;
 
 static void wakeFrame(void *context) {
     ImApp *app = (__bridge ImApp *)context;
@@ -87,6 +95,12 @@ static void wakeFrame(void *context) {
         return;
     }
     self.window.rootViewController = controller;
+    self.window.backgroundColor = UIColor.systemBackgroundColor;
+    UIPanGestureRecognizer *back = [[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(edgeBack:)];
+    back.maximumNumberOfTouches = 1;
+    back.delegate = self;
+    [controller.view addGestureRecognizer:back];
     [self.window makeKeyAndVisible];
     self.frames = [CADisplayLink displayLinkWithTarget:self
                                             selector:@selector(frame)];
@@ -104,6 +118,62 @@ static void wakeFrame(void *context) {
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(keyboardHidden:)
         name:UIKeyboardWillHideNotification object:nil];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+       shouldReceiveTouch:(UITouch *)touch {
+    UIView *view = gesture.view;
+    CGFloat start = [touch locationInView:view].x;
+    return self.active && self.backSettling == 0 && start >= 0
+        && start < view.safeAreaInsets.left + backStartWidth;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    UIPanGestureRecognizer *back = (UIPanGestureRecognizer *)gesture;
+    CGPoint speed = [back velocityInView:back.view];
+    return self.active && speed.x > fabs(speed.y)
+        && im_ios_back(false, 0);
+}
+- (void)edgeBack:(UIPanGestureRecognizer *)back {
+    if (!self.active) return;
+    CGPoint offset = [back translationInView:self.window];
+    CGFloat width = self.window.bounds.size.width;
+    CGFloat shift = MIN(width, MAX(0, offset.x));
+    BOOL reduce = UIAccessibilityIsReduceMotionEnabled();
+    switch (back.state) {
+        case UIGestureRecognizerStateBegan:
+        case UIGestureRecognizerStateChanged:
+            if (!reduce) im_ios_back(false, shift);
+            break;
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateFailed: {
+            BOOL goBack = back.state == UIGestureRecognizerStateEnded
+                && offset.x >= 44 && offset.x > fabs(offset.y);
+            if (reduce || shift == 0 || !im_ios_back(false, shift)) {
+                im_ios_back(goBack, 0);
+                break;
+            }
+            self.backFrom = shift;
+            self.backCommits = goBack;
+            self.backSettling = CACurrentMediaTime();
+            self.frames.paused = NO;
+            break;
+        }
+        default:
+            break;
+    }
+}
+- (void)settleBack {
+    if (self.backSettling == 0) return;
+    CFTimeInterval elapsed = CACurrentMediaTime() - self.backSettling;
+    CGFloat progress = MIN(1, elapsed / 0.18);
+    if (progress == 1) {
+        self.backSettling = 0;
+        im_ios_back(self.backCommits, 0);
+    } else {
+        CGFloat goal = self.backCommits ? self.window.bounds.size.width : 0;
+        CGFloat eased = 1 - pow(1 - progress, 3);
+        im_ios_back(false, self.backFrom + (goal - self.backFrom) * eased);
+    }
 }
 - (void)geometry {
     UIWindow *window = self.window;
@@ -127,7 +197,9 @@ static void wakeFrame(void *context) {
 }
 - (void)frame {
     if (self.gpuiWindow && self.active) {
-        self.frames.paused = !gpui_ios_request_frame(self.gpuiWindow);
+        [self settleBack];
+        BOOL needsFrame = gpui_ios_request_frame(self.gpuiWindow);
+        self.frames.paused = !needsFrame && self.backSettling == 0;
     }
 }
 - (void)poll {
@@ -159,7 +231,10 @@ static void wakeFrame(void *context) {
 - (void)resignActive {
     if (!self.gpuiWindow) return;
     self.active = NO;
+    im_native_biometry_active(false);
     [self hideContents];
+    self.backSettling = 0;
+    im_ios_back(false, 0);
     im_ios_active(false);
     gpui_ios_will_resign_active(NULL);
     if (self.closing == UIBackgroundTaskInvalid) {
@@ -170,6 +245,7 @@ static void wakeFrame(void *context) {
 }
 - (void)enterBackground {
     if (!self.gpuiWindow) return;
+    im_native_cancel_biometry();
     self.closingProfile = YES;
     im_ios_background();
     gpui_ios_request_frame(self.gpuiWindow);
@@ -185,6 +261,7 @@ static void wakeFrame(void *context) {
 - (void)becomeActive {
     if (!self.gpuiWindow) return;
     self.active = YES;
+    im_native_biometry_active(true);
     im_ios_active(true);
     gpui_ios_did_become_active(NULL);
     self.frames.paused = NO;
@@ -196,6 +273,7 @@ static void wakeFrame(void *context) {
 - (void)applicationProtectedDataWillBecomeUnavailable:
     (UIApplication *)app {
     if (!self.gpuiWindow) return;
+    im_native_cancel_biometry();
     [self hideContents];
     self.closingProfile = YES;
     im_ios_background();

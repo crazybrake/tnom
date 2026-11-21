@@ -3,6 +3,41 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## the iOS Close button changes position between sheets
+
+reported by the owner on 2026-11-21 in the iOS GUI.
+
+what a person sees: Close is on the left of a button row in some sheets
+and on the right in others. a person must look for it again when moving
+between sheets.
+
+expected behavior: Close has one consistent position across the iOS GUI.
+the owner has not selected the exact position yet.
+
+cause: each sheet appends its buttons in its own order. Devices and the
+invitation sheet put Close before the other actions; the member sheet
+and About put it after them.
+
+proposed fix: use one placement rule for Close in the iOS sheets and
+check each affected sheet at a phone width.
+
+## the iOS participant sheet has a confusing layout
+
+reported by the owner on 2026-11-21 in the iOS client, source `5b41762`.
+
+what a person sees: the participant sheet opens without the previously
+reported crash, but the owner finds its layout confusing. the supplied
+screenshot shows a wide sheet at the top of the content area. Make Owner
+and Make Admin share a row; Make Reader wraps to the next row. much of the
+group Info page remains visible below the sheet.
+
+cause: not investigated. the screenshot shows the arrangement, but does
+not establish a focus, scrolling, or touch-routing defect.
+
+proposed fix: not selected. agree on the phone layout after the current
+live checks. the old crash did not reproduce in this owner check; this
+does not establish that every path through the sheet is crash-free.
+
 ## the bar of an ask breaks in a narrow window
 
 found on 2026-11-19 in `tnom-gui`, branch `feat/gateways-c` (`bf05f42`).

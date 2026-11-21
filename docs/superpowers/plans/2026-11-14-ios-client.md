@@ -101,7 +101,7 @@ rules prohibit reading generated `.superpowers/` files.
   Objective-C void-pointer ABI, and a stable per-profile Keychain account.
 - verification: all 1120 workspace tests passed; formatting, markdown,
   shell syntax, and whitespace checks passed.
-- installation: Personal Team signing and installation on iPhone 13
+- installation: Personal Team signing and installation on a physical iPhone
   passed. CoreDevice required its current transport UUID, not the UDID;
   install.sh now resolves it. local signing settings stay in ignored
   Local.xcconfig.

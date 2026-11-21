@@ -14,11 +14,18 @@ deletion, history, drafts, and receipts. permission checks and encrypted
 storage are the same Rust code used on macOS.
 
 the phone uses one window. tap a chat to open it and use the back button
-to return to the list. tap the chat title for Info or the ellipsis for
-chat actions. hold a message for its copy/delete menu. Devices and About
+to return to the list. a rightward swipe starting in the first 36 points
+of the usable area, or in the left safe-area inset, also goes back one
+step. it closes the top sheet, menu, or search before leaving Info or a
+chat. the chat list is visible under the moving chat, and the chat is
+visible under Info. cancelling restores the current screen. sheets,
+menus, and search close on release. with Reduce Motion on, all back
+steps take place immediately on release. tap the chat title for Info or the ellipsis for chat
+actions. hold a message for its copy/delete menu. Devices and About
 are at the bottom of the list. Return inserts a line; the adjacent Send
-button submits the message. tap a message or go back to dismiss the
-keyboard. sheets scroll in the usable area.
+button submits the message. tap the chat feed, including empty space, or
+go back to dismiss the keyboard. the draft stays available when you tap
+the input again. sheets scroll in the usable area.
 safe-area and keyboard bounds reduce the area available to the views.
 
 desktop-only window controls and Open in New Window are not offered on
@@ -115,7 +122,12 @@ the renderer constructor's configuration argument. it connects GPUI's
 virtual keyboard hooks to UIKit and uses length-aware NSString creation
 for clipboard writes. camera/video modules
 are enabled to satisfy backend references, but the app does not use them
-or request camera/microphone permissions. text editing stays upstream.
+or request camera/microphone permissions. the native adapter replaces
+GPUI's hidden UITextView when its secure-input mode changes. the backend
+hands over its retained pointer and window callback link; text forwarding
+and composition remain upstream. clearing the secure flag on the old
+object alone left the password suggestion above ordinary text input in
+the UIKit reproducer. repeated typing does not replace the input.
 
 the backend checkout, Cargo outputs, generated Xcode project, and app
 bundles are ignored by git. no upstream input logger is installed.
@@ -132,7 +144,10 @@ Face ID or Touch ID is optional. the Keychain account uses the stable
 profile name, so an app container move does not change it. the entry is
 device-only,
 requires a device passcode, and is bound to the current biometric set.
-cancelled or unavailable biometrics lead to password entry. no Apple
+cancelled or unavailable biometrics lead to password entry. the Keychain
+read starts only for the active scene with protected data available.
+entering the background or losing access to protected data invalidates
+any outstanding authentication context and discards its result. no Apple
 push credentials are needed for local builds or password unlock.
 
 the native host creates one UIWindow from a UIWindowScene and embeds the
@@ -167,15 +182,53 @@ release, and encrypted draft recovery. GPUI tests exercise mobile Return
 and Send behavior in addition to the existing macOS suite. geometry
 tests cover keyboard/safe-area overlap and landscape bounds.
 
+the feed now requests keyboard dismissal from its container, including
+empty chat space. shell tests cover the request, unchanged drafts, resumed
+editing, one request for a message tap, and unchanged desktop behavior.
+the owner confirmed keyboard dismissal on the updated app on 2026-11-21.
+draft preservation and resumed editing are covered by the view tests;
+they were not separately confirmed in that live check.
+
+the [native input tests](../apps/ios/tests/InputTests.swift) use the
+production native adapter in a separate UIKit host. they have no profile,
+network, or real credentials. the host substitutes the GPUI window pointer
+handoff. the simulator must use English for the Passwords button
+assertion. on the installed update the owner entered a password, then
+checked the group composer and the new-group form. neither showed the
+password key icon or keyboard flicker while typing.
+
+```sh
+# Run the native input checks on an available iOS simulator.
+bash apps/ios/test-input.sh SIMULATOR-UUID
+```
+
+the [handoff regression](../apps/ios/tests/handoff/Cargo.toml) runs on
+macOS with the real Objective-C runtime. it compiles the same
+[ownership helper](../apps/ios/input_handoff.rs) copied into the backend.
+it covers the `retain` return ABI, old and new backpointers, object
+lifetimes, and repeated or null replacement requests. it caught a crash
+that the UIKit host's pointer substitute could not catch.
+
+```sh
+# Check native reference ownership without building the whole client.
+caffeinate -i cargo test --manifest-path apps/ios/tests/handoff/Cargo.toml
+```
+
+`test-input.sh` requires one simulator ID; it has no default. it generates
+a separate Xcode project under `apps/ios/tests` and stores build and test
+results in its ignored `build` directory. it does not build Rust or install
+on a physical phone.
+
 if Device Hub hides the keyboard, use Device > Keyboard > Toggle Software
 Keyboard. a hardware-keyboard simulation can suppress UIKit display even
 when the app has correctly requested it.
 
 simulator build and end-to-end evidence are recorded after execution in
-the implementation record. Personal Team signing and startup on an
-iPhone 13 with iOS 27.2 passed; the owner confirmed Welcome, device-link
+the implementation record. Personal Team signing and startup on a
+physical iPhone passed; the owner confirmed Welcome, device-link
 code comparison, approval on the primary, and chats on the phone.
-Face ID still needs a device check. VoiceOver, Chinese/Japanese IME,
+the owner also confirmed repeat unlock through Face ID on 2026-11-21.
+VoiceOver, Chinese/Japanese IME,
 hardware keyboards, and the complete group/device workflow matrix remain
 manual checks.
 

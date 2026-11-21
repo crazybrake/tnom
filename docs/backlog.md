@@ -326,14 +326,33 @@ record these findings without treating a proposed change as a fix:
 - camera QR linking remains deferred; manual linking now works on the
   owner's iPhone, including chat arrival after primary confirmation.
 
+update from owner checks on 2026-11-21, source `5b41762`: an initial
+message-input check showed no key icon or flicker; its chat type was not
+recorded. a later group-chat check shows a password entry suggestion and
+keyboard flicker while typing. after re-entering the app and unlocking
+through Face ID, the owner reports no key icon or flicker, but tapping the
+chat area still does not hide the keyboard. the keyboard also flickers in
+the new-group form; a shared cause is not established. the participant
+sheet did not crash in the owner's check, but its layout needs review.
+a later update added the feed dismissal request; the owner confirmed
+that tapping the chat area hides the keyboard and that repeat Face ID
+unlock works. after password unlock in the updated app, the owner saw
+neither the key icon nor keyboard flicker in the group composer and the
+new-group form. the [password input plan][ios-password-plan] records
+those live results. the participant sheet layout and Close placement
+remain in [defects](../BUGS.md).
+
+[ios-password-plan]: superpowers/plans/2026-11-21-ios-password-input.md
+
 owner conclusion from the experiments of 2026-11-14: the defects are
 the interface (it does not look like iOS), a wrong focus, no cursor
 movement in the text as in a normal input field, and no autocorrection.
 the owner asks whether the iOS client should use the native kit (UIKit or
 SwiftUI) over the shared Rust core. this is an open decision, not a
-change of plan; decide it before more work on the GPUI input. the same
-question is in the main backlog on `feat/gateways-b`, section "native UI
-for the iOS client".
+change of plan. on 2026-11-21 the owner chose to fix the working GPUI
+client and rejected a toolkit migration for this work. keep the input
+fixes within that client. the historical discussion is also in the main
+backlog on `feat/gateways-b`, section "native UI for the iOS client".
 
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
@@ -383,20 +402,6 @@ an animated code as in Apple device setup was considered and not chosen:
   code. the link code of 300 bytes does not need it.
 
 reopen the idea only with a concrete threat that the animation removes.
-
-## iOS swipe to go back
-
-owner wish of 2026-11-14: add swipe gestures that return from a chat and
-from settings or info to the chat list. today the user must find the
-back button each time. points to check:
-
-- the edge swipe from the left, as in native iOS navigation, and its
-  conflict with horizontal scrolling and message long press.
-- the same gesture for each pushed screen: chat, participant sheet,
-  settings, and info.
-- the gesture needs a touch event path in GPUI Mobile. find where the
-  phone navigation state lives first (`views/shell.rs`, `mobile.rs`).
-- a test of the navigation state, and a check on the phone.
 
 ## iOS push notifications
 

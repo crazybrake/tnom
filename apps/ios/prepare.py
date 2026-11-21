@@ -38,7 +38,90 @@ if "fn show_soft_keyboard(" not in text:
     if text.count(marker) != 1:
         raise RuntimeError("pinned iOS window implementation changed")
     text = text.replace(marker, marker + hooks)
+# A fresh UIKit input must replace the pointer used for focus and IME.
+if "text_input_view: Cell<*mut AnyObject>" not in text:
+    old = "    text_input_view: *mut AnyObject,"
+    init = "                text_input_view,"
+    if text.count(old) != 1 or text.count(init) != 1:
+        raise RuntimeError("pinned text input ownership changed")
+    text = text.replace(old, "    text_input_view: Cell<*mut AnyObject>,")
+    text = text.replace(init,
+        "                text_input_view: Cell::new(text_input_view),")
+    text = text.replace("self.text_input_view",
+                        "self.text_input_view.get()")
+input_hooks = """
+    /// Borrow the UIKit input. The host uses this on the main thread.
+    pub fn text_input_view_ptr(&self) -> *mut AnyObject {
+        self.text_input_view.get()
+    }
+
+    /// The host supplies a fresh instance of our text-input subclass.
+    /// It clears composition and resigns the old input before this call.
+    pub unsafe fn set_text_input_view(&self, input: *mut AnyObject) {
+        unsafe {
+            super::input_handoff::replace(
+                &self.text_input_view,
+                input,
+                self as *const Self as *mut c_void,
+            );
+        }
+    }
+"""
+marker = "    /// Get the raw pointer to the UIViewController."
+if text.count(marker) != 1:
+    raise RuntimeError("pinned iOS input method anchor changed")
+if "pub fn text_input_view_ptr(" in text:
+    start = text.index("    /// Borrow the UIKit input.")
+    end = text.index(marker, start)
+    text = text[:start] + input_hooks.lstrip("\n") + "\n" + text[end:]
+else:
+    text = text.replace(marker, input_hooks + "\n" + marker)
 window.write_text(text)
+# The host test compiles this exact ownership implementation too.
+(source / "src/ios/input_handoff.rs").write_bytes(
+    (ROOT / "input_handoff.rs").read_bytes())
+module = source / "src/ios/mod.rs"
+text = module.read_text()
+if "mod input_handoff;" not in text:
+    if text.count("mod text_input;") != 1:
+        raise RuntimeError("pinned iOS module anchor changed")
+    module.write_text(text.replace("mod text_input;",
+                                  "mod input_handoff;\nmod text_input;"))
+ffi = source / "src/ios/ffi.rs"
+text = ffi.read_text()
+input_ffi = """
+
+/// Borrow the input from a live window on the UIKit main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpui_ios_text_input_view(
+    window: *mut c_void,
+) -> *mut c_void {
+    if window.is_null() {
+        return std::ptr::null_mut();
+    }
+    unsafe {
+        (&*(window as *const super::window::IosWindow))
+            .text_input_view_ptr().cast()
+    }
+}
+
+/// Retain a fresh text-input subclass instance for a live window.
+/// The host owns its UIKit hierarchy and calls on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpui_ios_set_text_input_view(
+    window: *mut c_void,
+    input: *mut c_void,
+) {
+    if !window.is_null() {
+        unsafe {
+            (&*(window as *const super::window::IosWindow))
+                .set_text_input_view(input.cast());
+        }
+    }
+}
+"""
+if "fn gpui_ios_text_input_view(" not in text:
+    ffi.write_text(text + input_ffi)
 platform = source / "src/ios/platform.rs"
 text = platform.read_text()
 old = ("                let ns_string: *mut AnyObject =\n"

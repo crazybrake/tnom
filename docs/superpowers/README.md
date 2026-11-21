@@ -65,7 +65,11 @@ state is in the table below.
 | devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2], [part 3][dev-3c-p3], [part 4][dev-3c-p4] | done on `feat/devices-3c` (parts 1-4, reviewed), not merged |
 | async I/O | no design yet | no plan yet | after 3c |
 | load tests | no design yet | no plan yet | after async I/O |
-| iOS client | no design yet | no plan yet | later |
+| iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
+| iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
+| iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; not merged |
+| iOS edge back and biometric lifecycle | existing iOS design | [plan](plans/2026-11-21-ios-edge-back.md) | swipe live checked; biometric check pending |
+
 
 ## the next stages
 
@@ -94,8 +98,12 @@ the reply with a quote waits for a later stage ([backlog](../backlog.md),
 "reply to a message"). the other candidates are in the
 [backlog](../backlog.md).
 
-the iOS client has a work branch `feat/ios-client` with no design in this
-folder yet.
+the iOS client has a work branch `feat/ios-client`, with its
+[design](specs/2026-11-14-ios-client-design.md) and
+[implementation plan](plans/2026-11-14-ios-client.md). current work checks
+the owner's input reports; the
+[keyboard dismissal plan](plans/2026-11-21-ios-keyboard-dismissal.md)
+covers the first fix. iOS remains outside release 0.1.
 
 ## links and references
 

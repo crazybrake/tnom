@@ -43,9 +43,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// A choice in the member menu of a sender name. The shell runs it in
-/// the Info panel, which owns the member actions and sheets.
+/// Feed interactions that the shell handles: keyboard dismissal or
+/// a member action in the Info panel.
 pub enum FeedEvent {
+    DismissKeyboard,
     Member(MemberId, MemberAction),
 }
 
@@ -818,10 +819,7 @@ fn bubble(
         );
     }
     let (pressed, id) = (feed.clone(), bubble.id.clone());
-    body = body.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-        if crate::mobile::is_phone(cx) {
-            window.dismiss_virtual_keyboard();
-        }
+    body = body.on_mouse_down(MouseButton::Left, move |_, _, cx| {
         let id = id.clone();
         let _ = pressed.update(cx, |feed, cx| {
             feed.cursor = Some(id);
@@ -1065,13 +1063,24 @@ impl Render for Feed {
     ) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
         let mut column = div()
+            .debug_selector(|| "message-feed".into())
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .track_focus(&self.focus)
-            .key_context("Feed");
+            .key_context("Feed")
+            .when(crate::mobile::is_phone(cx), |column| {
+                column.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if !this.has_menu() && !this.has_dialog() {
+                            cx.emit(FeedEvent::DismissKeyboard);
+                        }
+                    }),
+                )
+            });
         for banner in &self.banners {
             if *banner != Banner::ReadOnly {
                 column = column.child(banner_row(

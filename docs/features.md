@@ -618,6 +618,35 @@ change. the state is of 2026-11-21. the file of each module is in the
   narrow navigation, Return, Send, touch actions, and scrolling sheets.
   packaging, lifecycle, and known limits are in [iOS client](ios.md).
   current unfinished work and checks: [iOS handover][ios-handover].
+- iOS back gesture: [UIKit host](../apps/ios/native/main.m) recognizes
+  rightward swipes that start near the left edge.
+  [shell navigation][ios-shell-keys] closes one layer or returns from the
+  chat to the list and keeps the selection. the shell renders the real
+  chat list behind the dragged chat and the real chat behind Info.
+  the shell view tests check the layer positions and back order.
+- iOS biometric lifecycle: the scene gates Keychain reads and cancels
+  them on background or protected-data loss. the
+  [native adapter](../apps/ios/native/Platform.m) rejects inactive reads.
+- iOS feed keyboard dismissal: `views/feed.rs` emits
+  `FeedEvent::DismissKeyboard` for phone feed taps, including empty space;
+  `views/shell.rs` requests native dismissal. menus and dialogs retain
+  their own interaction. shell tests:
+  `phone_feed_tap_leaves_input_and_keeps_draft`,
+  `phone_message_tap_dismisses_once_and_keeps_draft`,
+  `desktop_feed_tap_does_not_request_keyboard_dismissal`.
+- iOS password input: [native adapter](../apps/ios/native/Platform.m)
+  replaces the hidden UIKit input on secure/ordinary mode changes.
+  [backend preparation](../apps/ios/prepare.py) provides the pointer
+  handoff; repeated typing keeps the same input. [UIKit tests][ios-input-tests]
+  cover ordinary input, password-to-message input, and return to password
+  entry, and showing a password field without typing. the UIKit host
+  substitutes GPUI pointer ownership. the separate [handoff test][ios-handoff-test]
+  compiles the exact [production helper](../apps/ios/input_handoff.rs)
+  with the real Objective-C runtime and checks ABI and object lifetimes.
+
+[ios-shell-keys]: ../crates/im-gui/src/views/shell_keys.rs
+[ios-input-tests]: ../apps/ios/tests/InputTests.swift
+[ios-handoff-test]: ../apps/ios/tests/handoff/Cargo.toml
 
 ## tokens and paid logs (client)
 

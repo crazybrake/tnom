@@ -344,3 +344,96 @@ menu and asks `is_action_available` for `ShowDevices`. then register
 [`main.rs`](crates/im-gui/src/main.rs)), so that they do not depend on the
 focus, or close the "+" menu before the action runs. the same check for the
 other popups (the chat menu, the message menu).
+
+## an invited person gets access but cannot invite, and does not learn why
+
+found on 2026-11-21 in `im-gui`.
+
+what a person sees: alice started by a voucher. bob asks alice for access
+in a chat, and alice accepts. bob then asks again and sees "You already
+have access to this server". in the "+" menu, "Invitation with access"
+stays off. bob does not know that the access works, or when he can invite.
+
+cause:
+
+- the access works. the text comes from `ask_access`
+  ([`asks.rs`](crates/im-core/src/client/asks.rs), the check
+  `AccessProblem::HasAccess`): bob asked again on a server where he has a
+  registration. after the redeem of a grant, no line tells bob "you have
+  access to this server now".
+- the menu item is off by design: a registration from an invitation gets no
+  invitation for `--invite-delay-days` (default 7); a voucher registration
+  has no delay ([protocol](docs/protocol.md), "budgets").
+  `access_invitation` in [`members.rs`](crates/im-gui/src/model/members.rs)
+  turns the item off at a balance of 0.
+- the reason of the off item is "You have no invitations left on this
+  server now; the next one comes on DATE". a new person reads it as "I
+  spent them", but bob spent nothing. the client cannot tell the delay from
+  a spent budget: `GatewayView.invite_balance` holds only the count and
+  `next_at`.
+
+proposed fix:
+
+- after the redeem of a grant, the chat shows "You have access to SERVER
+  now" (and, in the delay, "you can invite from DATE").
+- the ask control is not offered on a gateway where the profile has a
+  registration, so the second ask does not happen.
+- the reason of the off item names the delay: "a new member can invite from
+  DATE". for this, the server tells the end of the delay (or the client
+  keeps the time of its redeem by a right) and `GatewayView` carries it.
+- a live check can use `imd --invite-delay-days 0` (default 7), so that an
+  invited person invites at once.
+- see also "bob cannot accept the access ask of dave in the terminal": the
+  same texts of the balance.
+
+## the note of a joiner by a one-time code is lost
+
+found on 2026-11-21 in `im-gui`.
+
+what a person sees: bob accepts an invitation to a group and types a note
+for the person who invited him. the inviter never sees the note.
+
+cause (confirmed: the code was one-time): the note reaches the inviter and
+stays in `StoredRequest`, but a request of a one-time code
+(`InviteKind::Once`) has `auto: true` (`auto_admits` in
+[`group.rs`](crates/im-core/src/client/group.rs)). it is admitted with no
+decision, and the lists of requests skip each `auto` request
+(`filter(|r| !r.auto)` in `approve` and in the view). the
+[design of stage D](docs/superpowers/specs/2026-11-20-gateways-d-design.md)
+says that the note serves only the approval and does not stay. a one-time
+code has no approval, so nobody sees the note, but the join form still asks
+for one. this is a gap of the design.
+
+fix (owner, 2026-11-21): a one-time group code asks for no note.
+
+- `CodePreview::Group` ([`client.rs`](crates/im-core/src/client.rs),
+  `preview_code`) also tells if the code admits at once
+  (`InviteKind::Once`).
+- GUI "Enter a code" ([`new_chat.rs`](crates/im-gui/src/views/new_chat.rs))
+  shows the note field only for a group link code.
+- terminal: `/join CODE NOTE` with a one-time code is refused with "This
+  code admits you at once; nobody reads a note" and posts nothing;
+  `/join CODE` works.
+- core: `join_with_note` refuses a note for a one-time code, so that no
+  client sends a note that nobody reads.
+- the design of stage D and the [protocol](docs/protocol.md) say that the
+  note is for a link code only.
+
+## Enter does not save a new group title in the GUI
+
+found on 2026-11-21 in `im-gui`.
+
+what a person sees: in the Info panel of a group, a person types a new
+title and presses Enter. nothing happens. the title changes only after a
+click on the button.
+
+cause: the field `title` in [`info.rs`](crates/im-gui/src/views/info.rs)
+has no subscription for `InputEvent::PressEnter`. the fields of the rename
+sheet, of the alias, of the own name, and of the chat name have one.
+`submit_title` ([`group_info.rs`](crates/im-gui/src/views/group_info.rs))
+runs only from the button. the test `the_title_field_performs_title` calls
+`submit_title` directly, so it does not see the defect.
+
+proposed fix: subscribe to `PressEnter` of `title` and call `submit_title`,
+as for the other fields. a GPUI test types a title, sends Enter, and
+expects the action `Title`.

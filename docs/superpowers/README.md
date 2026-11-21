@@ -85,6 +85,10 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - a grey line at the start of a chat that came to a new device: its older
   messages are on the other own devices ([backlog](../backlog.md), "a moved
   chat says where its older messages are").
+- the access ask and the join note, as the owner found them on live devices
+  ([defects](../../BUGS.md)): an invited person learns that the access
+  works and when the first invitation comes; a one-time group code asks for
+  no note; Enter saves a new group title in the GUI.
 - the screens that these changes need, in the terminal and in the GUI.
 
 the other candidates are in the [backlog](../backlog.md). the owner picks

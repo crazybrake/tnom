@@ -142,3 +142,55 @@ proposed fix:
   uses left, approval, ends in 3 days".
 - a test of the panel text and of the code that is made again (it must join
   as the first code does).
+
+## Enter does not unlock in the GUI login window
+
+found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
+
+what a person sees: in the window that asks for the password of the
+profile, Enter does nothing; the person must click the button.
+
+cause: not checked yet. `crates/im-gui/src/views/root.rs` subscribes to
+`InputEvent::PressEnter` of the fields `main`, `name`, and `enrollment` and
+calls `submit`. a guess: the login step uses another field or another view,
+or `submit` does nothing in the state of that step.
+
+proposed fix: Enter in the password field runs the same action as the main
+button of the step, in each step of the login and the first start. add a
+view test that types a password and Enter.
+
+## Enter does not close the status sheet in the GUI
+
+found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
+
+what a person sees: a click on "Online" opens the sheet "Status" with the
+server lines and a button "Close". Enter does nothing; the person must
+click "Close".
+
+cause: `status_sheet` (`crates/im-gui/src/views/info.rs`) draws the sheet
+with a primary button, but no key handler maps Enter (or Esc, not checked)
+to `Action::ClosePanel`.
+
+proposed fix: Enter and Esc close the sheet, as the primary button does;
+the same rule for each sheet that has one primary button. add a key test.
+
+## the text of the "+" menu does not fit its box
+
+found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
+
+what a person sees: the "+" menu (the contact code, the invitation with
+access, "Enter a code", "New group…") shows texts that go past the right
+edge of the popup box.
+
+cause: the labels are long: "Contact code (the chat only)" plus " on
+SERVER" (`contact_label` in `crates/im-gui/src/model/members.rs`), the
+invitation label with its server, and the reason of an off item
+(`AccessProblem::NoAccess.description()`). the popup (`popup` in
+`crates/im-gui/src/views/mod.rs`, gpui-component `PopupMenu`) has a width
+of its own and does not wrap or grow for them.
+
+proposed fix: short menu labels ("Contact code", "Invitation with access",
+"Enter a code", "New group…") and the server and the reason on a second
+muted line of the item, or a menu width from the longest label up to the
+window width, with wrap of the reason. add a view check with a long server
+name in a narrow window.

@@ -194,3 +194,24 @@ proposed fix: short menu labels ("Contact code", "Invitation with access",
 muted line of the item, or a menu width from the longest label up to the
 window width, with wrap of the reason. add a view check with a long server
 name in a narrow window.
+
+## the hint of a command goes away at the space after its name
+
+found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
+
+what a person sees: the person types `/access`; the hint line shows the
+command with its arguments and its summary. at the space after the name
+(`/access `) the hint goes away, at the moment when the person needs the
+arguments.
+
+cause: `suggestions` (`crates/im-app/src/commands.rs`) returns no hint when
+the text after `/` holds white space
+(`prefix.contains(char:: is_whitespace)`), so the hint lives only while the
+name is typed.
+
+proposed fix: when the first word is the full name of one command, keep its
+usage line (`/access ARGS` and the summary) while the person types the
+arguments; show the argument that is next, if the registry can name it. the
+list of names stays only for an incomplete first word. a line that holds a
+code shows no hint text with the code in it. add tests in
+`crates/im-app/tests/commands.rs` and a screen test in `im-tui`.

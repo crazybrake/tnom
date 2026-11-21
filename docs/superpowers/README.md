@@ -76,9 +76,6 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - the old access by enrollment goes away: the enrollment secret and the
   server code `ims1:`. a new profile starts only by a voucher or by an
   invitation.
-- a reply with a quote of a message. there is no reply record yet, so the
-  stage first adds its format ([backlog](../backlog.md), "reply to a
-  message").
 - the start of `imd` under a supervisor (systemd, launchd, Docker): the
   password from a file, from systemd credentials, or from the environment
   ([backlog](../backlog.md), "start of the server under a supervisor").
@@ -91,8 +88,10 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
   no note; Enter saves a new group title in the GUI.
 - the screens that these changes need, in the terminal and in the GUI.
 
-the other candidates are in the [backlog](../backlog.md). the owner picks
-the final scope at the start of the design.
+the reply with a quote is not in stage E (owner, 2026-11-21): it waits for
+a later stage ([backlog](../backlog.md), "reply to a message"). the other
+candidates are in the [backlog](../backlog.md). the owner picks the final
+scope at the start of the design.
 
 the devices stages stopped after 3a on purpose: the owner put the gateways
 first, because access by invitation was needed sooner. the order after

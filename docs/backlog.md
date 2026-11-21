@@ -79,9 +79,10 @@ message and shows a short quote of it. the reference goes inside the
 encrypted text, so it is a protocol change; it needs a spec for the record
 format, a deleted or unknown target, and both clients.
 
-the owner decided on 2026-11-14: the reply with a quote goes into stage E
-of the gateways work (the stage of the GUI and terminal screens). the code
-has no reply record yet, so stage E first adds the record format to
+the owner decided on 2026-11-14 to put the reply into stage E of the
+gateways work, and on 2026-11-21 took it out of stage E: it waits for a
+later stage, so that stage E only closes the access work. the code has no
+reply record yet, so the stage of the reply first adds the record format to
 `im-core`.
 
 - GUI: the reply action and the quote in the message list.

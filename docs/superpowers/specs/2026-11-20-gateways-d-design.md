@@ -74,7 +74,8 @@ about the answer size and the key-list suite.
    shows as "says: NAME" (`own_name`).
 2. the note of a joiner does not stay: it serves the approval only. after
    the approval the approver names the member as it wants; the local name
-   stays random as today.
+   stays random as today. a note goes only with a link code; a one-time
+   code admits with no approval, and nobody reads a note (stage E).
 3. JSON between clients ignores unknown fields, so that a later version can
    extend it (no `deny_unknown_fields` there).
 4. a reject must show to the joiner as an explicit "refused". an attempt

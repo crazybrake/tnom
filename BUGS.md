@@ -286,39 +286,6 @@ proposed fix:
   invited person invites at once.
 - see also "bob cannot accept the access ask of dave in the terminal".
 
-## the note of a joiner by a one-time code is lost
-
-found on 2026-11-21 in `im-gui`.
-
-what a person sees: bob accepts an invitation to a group and types a note
-for the person who invited him. the inviter never sees the note.
-
-cause (confirmed: the code was one-time): the note reaches the inviter and
-stays in `StoredRequest`, but a request of a one-time code
-(`InviteKind::Once`) has `auto: true` (`auto_admits` in
-[`group.rs`](crates/im-core/src/client/group.rs)). it is admitted with no
-decision, and the lists of requests skip each `auto` request
-(`filter(|r| !r.auto)` in `approve` and in the view). the
-[design of stage D](docs/superpowers/specs/2026-11-20-gateways-d-design.md)
-says that the note serves only the approval and does not stay. a one-time
-code has no approval, so nobody sees the note, but the join form still asks
-for one. this is a gap of the design.
-
-fix (owner, 2026-11-21): a one-time group code asks for no note.
-
-- `CodePreview::Group` ([`client.rs`](crates/im-core/src/client.rs),
-  `preview_code`) also tells if the code admits at once
-  (`InviteKind::Once`).
-- GUI "Enter a code" ([`new_chat.rs`](crates/im-gui/src/views/new_chat.rs))
-  shows the note field only for a group link code.
-- terminal: `/join CODE NOTE` with a one-time code is refused with "This
-  code admits you at once; nobody reads a note" and posts nothing;
-  `/join CODE` works.
-- core: `join_with_note` refuses a note for a one-time code, so that no
-  client sends a note that nobody reads.
-- the design of stage D and the [protocol](docs/protocol.md) say that the
-  note is for a link code only.
-
 ## the GUI dies when its terminal closes
 
 found on 2026-11-21 in `im-gui`, started from a terminal.

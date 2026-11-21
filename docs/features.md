@@ -489,6 +489,14 @@ change. the state is of 2026-11-21. the file of each module is in the
 - macOS GUI (GPUI): models in `im-gui/src/model/` (pure, unit tests), views
   in `im-gui/src/views/`. group Info: `views/group_info.rs`; chat Info:
   `views/info.rs`.
+- a note only with a link code: `CodePreview::Group { at_once }` is true
+  for a one-time code; the GUI join sheet shows no note field for it,
+  `Action::Join` with a note fails with `JoinProblem::NoNoteAtOnce`, and
+  `join_with_note` refuses it before any request. tests: `contact.rs`
+  `a_once_code_previews_at_once`, `im-app/tests/state.rs`
+  `a_note_with_an_at_once_code_is_refused`, `new_chat.rs`
+  `the_join_sheet_has_no_note_for_an_at_once_code`, `groups.rs`
+  `join_with_note_refuses_an_at_once_code`.
 - voucher in an open profile: `preview_code` reads a voucher as
   `CodePreview::Voucher { server }`; `Action::Join` of a voucher sends
   `Command::Redeem` (`Client::redeem`, which adds a new gateway when

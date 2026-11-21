@@ -6,7 +6,7 @@ use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     preview_code, AccessProblem, AskView, ChatId, ChatView, CodePreview,
-    InviteOptions, Problem, Setup, Snapshot, Verification,
+    InviteOptions, JoinProblem, Problem, Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
@@ -1367,11 +1367,20 @@ impl AppState {
                 self.action_pending = true;
                 // a voucher in the code field gives access to its server;
                 // it has no note.
-                if matches!(
-                    preview_code(&code),
-                    Ok(CodePreview::Voucher { .. })
-                ) {
-                    return vec![Command::Redeem { code }];
+                match preview_code(&code) {
+                    Ok(CodePreview::Voucher { .. }) => {
+                        return vec![Command::Redeem { code }];
+                    }
+                    // a one-time code admits at once; nobody reads a
+                    // note, so the join waits for the code alone.
+                    Ok(CodePreview::Group { at_once: true, .. })
+                        if note.is_some() =>
+                    {
+                        self.action_pending = false;
+                        self.fail(JoinProblem::NoNoteAtOnce.description());
+                        return Vec::new();
+                    }
+                    _ => {}
                 }
                 return vec![Command::Import(code, note)];
             }

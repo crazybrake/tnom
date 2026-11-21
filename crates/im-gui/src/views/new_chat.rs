@@ -598,8 +598,12 @@ impl NewChat {
         let text = Fields::peek(&self.field, cx);
         let code = invitation_code(&text);
         let line = preview_line(code.as_str());
-        let group =
-            line.as_deref().is_some_and(|l| l.starts_with("Group:"));
+        // a note goes only with a link code: a one-time code admits at
+        // once, and nobody reads it.
+        let group = matches!(
+            im_core::client::preview_code(code.as_str()),
+            Ok(im_core::client::CodePreview::Group { at_once: false, .. })
+        );
         let card = sheet("Enter a code", cx)
             .child(
                 div()
@@ -613,7 +617,11 @@ impl NewChat {
                     div().text_sm().text_color(muted).child(line)
                 }),
             )
-            .children(group.then(|| Input::new(&self.note)))
+            .children(group.then(|| {
+                div()
+                    .debug_selector(|| "join-note".into())
+                    .child(Input::new(&self.note))
+            }))
             .child(
                 buttons()
                     .child(Button::new("cancel").label("Cancel").on_click(
@@ -951,6 +959,59 @@ mod tests {
         let label = cx.debug_bounds("menu-label").expect("the reason");
         assert!(label.size.width <= gpui::px(320.), "{label:?}");
         assert!(label.right() <= window.width, "{label:?}");
+    }
+
+    fn group_code(kind: im_core::group::InviteKind) -> Zeroizing<String> {
+        use im_core::group::contact::{ContactCode, GroupAdmission};
+        use im_core::group::GroupKind;
+        use im_wire::Fixed;
+        ContactCode {
+            endpoint: "gw.test:7443".into(),
+            pin: Fixed([1; 32]),
+            join_box: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+            secret: Zeroizing::new([4; 32]),
+            expires_at: u64::MAX / 2,
+            kind: GroupKind::Group,
+            title: Some("Team".into()),
+            admission: Some(GroupAdmission {
+                group_id: Fixed([8; 32]),
+                kind,
+            }),
+            right: None,
+            note: None,
+        }
+        .encode()
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn the_join_sheet_has_no_note_for_an_at_once_code(
+        cx: &mut TestAppContext,
+    ) {
+        use im_core::group::InviteKind;
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(bridge, ViewId::MAIN, window, cx)
+        });
+        for (kind, note) in
+            [(InviteKind::Link, true), (InviteKind::Once, false)]
+        {
+            cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.enter_code(Some(group_code(kind)), window, cx)
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("join-note").is_some(),
+                note,
+                "{kind:?}"
+            );
+        }
     }
 
     #[gpui::test]

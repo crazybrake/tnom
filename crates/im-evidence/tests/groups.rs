@@ -2180,3 +2180,22 @@ fn an_owner_with_others_cannot_delete_here() -> Result<()> {
     assert_eq!(alice.snapshot()?.chats.len(), 1);
     Ok(())
 }
+
+#[test]
+fn join_with_note_refuses_an_at_once_code() -> Result<()> {
+    use im_core::client::JoinProblem;
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let code = alice.create_invite(group, once())?;
+    let before = fixture.shared.requests();
+    let error = bob.join_with_note(&code, Some("hi")).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<JoinProblem>(),
+        Some(&JoinProblem::NoNoteAtOnce)
+    );
+    assert_eq!(fixture.shared.requests(), before, "nothing is posted");
+    bob.join(&code)?;
+    Ok(())
+}

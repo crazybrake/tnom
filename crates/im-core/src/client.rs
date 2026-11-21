@@ -219,8 +219,9 @@ pub enum CodePreview {
     /// A direct chat. `note` is the note of the inviter, if the code
     /// holds one; `access` is true when the code gives a right.
     Direct { note: Option<String>, access: bool },
-    /// A group, with its title.
-    Group { title: String },
+    /// A group, with its title. `at_once` is true for a one-time code:
+    /// it admits with no approval, so a note is read by nobody.
+    Group { title: String, at_once: bool },
     /// A voucher of an operator: it gives access to the server, not a
     /// chat. `server` is the host of its endpoint.
     Voucher { server: String },
@@ -266,7 +267,10 @@ pub fn preview_code(text: &str) -> Result<CodePreview, JoinProblem> {
             },
         )?;
     Ok(match (&code.admission, code.title) {
-        (Some(_), Some(title)) => CodePreview::Group { title },
+        (Some(admission), Some(title)) => CodePreview::Group {
+            title,
+            at_once: admission.kind == InviteKind::Once,
+        },
         _ => CodePreview::Direct {
             note: code.note,
             access: code.right.is_some(),
@@ -487,6 +491,8 @@ pub enum JoinProblem {
     Newer,
     /// A device link code: it is for a new device, not for a chat.
     LinkCode,
+    /// A note with a one-time group code, which admits with no approval.
+    NoNoteAtOnce,
 }
 
 impl JoinProblem {
@@ -508,6 +514,9 @@ impl JoinProblem {
             }
             Self::Newer => {
                 "This code is from a newer version; update the app"
+            }
+            Self::NoNoteAtOnce => {
+                "This code admits you at once; nobody reads a note"
             }
         }
     }
@@ -1223,6 +1232,13 @@ impl Client {
         }
         self.right_used = false;
         let code = ContactCode::read(text.trim()).map_err(code_problem)?;
+        // a one-time code admits at once: nobody reads a note, so none
+        // goes to the server.
+        let at_once = code
+            .admission
+            .as_ref()
+            .is_some_and(|admission| admission.kind == InviteKind::Once);
+        ensure!(!(at_once && note.is_some()), JoinProblem::NoNoteAtOnce);
         let state = self.state()?;
         let own_box = state.chats.iter().any(|chat| {
             matches!(&chat.stage, Stage::Creating { join_box, .. }

@@ -726,14 +726,16 @@ number from the server and is not stored twice (another hash gets
 cursors of the client keep a request from a second approval, also in a
 closed box.
 
-the note and the request code. the optional `note` of a join request
-follows the rules of an own name (1 to 32 bytes, the character rules of
-"own names"); the joiner checks it before any post, and the approver stores
-only a valid one. a note is not part of the group state. the request code
-is the first 72 bits of SHA-256 over `im-request-code-v1`, one zero byte,
-the group ID, and the signature key of the leaf in the key package; it is
-shown as 12 symbols of the verification code. the joiner and the approver
-both know its inputs, so they compare it on another channel.
+the note and the request code. a note goes only with a link code: a
+one-time code admits with no approval, so the client refuses a note for it
+(`JoinProblem::NoNoteAtOnce`) and posts nothing. the optional `note` of a
+join request follows the rules of an own name (1 to 32 bytes, the character
+rules of "own names"); the joiner checks it before any post, and the
+approver stores only a valid one. a note is not part of the group state.
+the request code is the first 72 bits of SHA-256 over `im-request-code-v1`,
+one zero byte, the group ID, and the signature key of the leaf in the key
+package; it is shown as 12 symbols of the verification code. the joiner and
+the approver both know its inputs, so they compare it on another channel.
 
 the refusal. a manager that rejects a request writes a sealed refusal
 through `Answer` into the answer slot of the request, with its `manage`

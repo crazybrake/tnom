@@ -55,7 +55,7 @@ pub fn preview_line(code: &str) -> Option<String> {
         Ok(CodePreview::Direct { note: None, .. }) => {
             "A direct chat".to_owned()
         }
-        Ok(CodePreview::Group { title }) => {
+        Ok(CodePreview::Group { title, .. }) => {
             format!("Group: {}", clean_text(&title))
         }
         Ok(CodePreview::Voucher { server }) => {

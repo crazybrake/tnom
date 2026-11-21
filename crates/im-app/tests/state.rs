@@ -1981,3 +1981,40 @@ fn a_typed_join_of_a_voucher_names_it_first() {
     let commands = state.dispatch(Action::JoinAsk(code, None));
     assert!(matches!(&commands[..], [Command::Redeem { .. }]));
 }
+
+fn once_code() -> Zeroizing<String> {
+    use im_core::group::contact::{ContactCode, GroupAdmission};
+    use im_core::group::InviteKind;
+    let code = ContactCode {
+        endpoint: "gw.test:7443".into(),
+        pin: Fixed([1; 32]),
+        join_box: Fixed([2; 32]),
+        write: Fixed([3; 32]),
+        secret: Zeroizing::new([4; 32]),
+        expires_at: u64::MAX / 2,
+        kind: GroupKind::Group,
+        title: Some("Team".into()),
+        admission: Some(GroupAdmission {
+            group_id: Fixed([8; 32]),
+            kind: InviteKind::Once,
+        }),
+        right: None,
+        note: None,
+    };
+    code.encode().unwrap()
+}
+
+#[test]
+fn a_note_with_an_at_once_code_is_refused() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = once_code();
+    let commands =
+        state.dispatch(Action::Join(code.clone(), Some("hi".into())));
+    assert!(commands.is_empty());
+    assert_eq!(
+        notice(&state),
+        "This code admits you at once; nobody reads a note"
+    );
+    let commands = state.dispatch(Action::Join(code, None));
+    assert!(matches!(&commands[..], [Command::Import(_, None)]));
+}

@@ -642,8 +642,26 @@ mod chat_code_tests {
         let text = group.encode().unwrap();
         assert_eq!(
             preview_code(&format!(" {} ", text.as_str())),
-            Ok(CodePreview::Group { title: "Team".into() })
+            Ok(CodePreview::Group { title: "Team".into(), at_once: true })
         );
         assert_eq!(preview_code("im:abc"), Err(JoinProblem::Invalid));
+    }
+
+    #[test]
+    fn a_once_code_previews_at_once() {
+        use crate::client::{preview_code, CodePreview};
+        let mut group = base(GroupKind::Group);
+        group.title = Some("Team".into());
+        for (kind, at_once) in
+            [(InviteKind::Once, true), (InviteKind::Link, false)]
+        {
+            group.admission =
+                Some(GroupAdmission { group_id: Fixed([8; 32]), kind });
+            let text = group.encode().unwrap();
+            assert_eq!(
+                preview_code(&text),
+                Ok(CodePreview::Group { title: "Team".into(), at_once })
+            );
+        }
     }
 }

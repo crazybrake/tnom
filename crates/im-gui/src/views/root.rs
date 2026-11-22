@@ -130,6 +130,25 @@ impl Root {
         })
     }
 
+    /// Query or reveal search from the header of an open phone screen.
+    pub fn phone_pull_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        y: f32,
+        upward: bool,
+        finish: bool,
+    ) -> bool {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return false;
+        }
+        self.chats.as_ref().is_some_and(|shell| {
+            shell.update(cx, |shell, cx| {
+                shell.phone_pull_search(window, cx, y, upward, finish)
+            })
+        })
+    }
+
     pub fn bridge(&self) -> &Entity<Bridge> {
         &self.bridge
     }

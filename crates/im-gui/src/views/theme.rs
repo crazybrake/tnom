@@ -4,6 +4,8 @@ use crate::model::avatar::{color_index, initials, COLORS};
 use gpui::{div, hsla, px, App, Div, Hsla, ParentElement, Pixels, Styled};
 use gpui_component::{ActiveTheme, Icon as Glyph};
 
+pub(super) const PHONE_CONTROL_SIZE: Pixels = px(44.);
+
 pub struct Tokens {
     /// Spacing steps: 4, 8, 12, 16, 24 pt.
     pub space: [Pixels; 5],
@@ -89,6 +91,7 @@ pub enum Icon {
     Search,
     Ellipsis,
     Back,
+    ArrowDown,
     Plus,
     Check,
     CheckCheck,
@@ -103,6 +106,9 @@ fn bytes(name: Icon) -> &'static [u8] {
         }
         Icon::Back => {
             include_bytes!("../../assets/icons/chevron-left.svg")
+        }
+        Icon::ArrowDown => {
+            include_bytes!("../../assets/icons/arrow-down.svg")
         }
         Icon::Plus => include_bytes!("../../assets/icons/plus.svg"),
         Icon::Check => include_bytes!("../../assets/icons/check.svg"),

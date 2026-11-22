@@ -134,9 +134,9 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
     }
 }
 
-/// A UIKit edge gesture queries first, then commits on completion.
-#[no_mangle]
-pub extern "C" fn im_ios_back(commit: bool, offset: f32) -> bool {
+fn with_active_root(
+    action: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>) -> bool,
+) -> bool {
     update(|cx| {
         let Some(shared) = cx.try_global::<Shared>() else { return false };
         let screen = shared.screen.read(cx);
@@ -147,13 +147,31 @@ pub extern "C" fn im_ios_back(commit: bool, offset: f32) -> bool {
         shared
             .window
             .update(cx, |_, window, cx| {
-                root.update(cx, |root, cx| {
-                    root.phone_back(window, cx, commit, offset)
-                })
+                root.update(cx, |root, cx| action(root, window, cx))
             })
             .unwrap_or(false)
     })
     .unwrap_or(false)
+}
+
+/// A UIKit edge gesture queries first, then commits on completion.
+#[no_mangle]
+pub extern "C" fn im_ios_back(commit: bool, offset: f32) -> bool {
+    with_active_root(|root, window, cx| {
+        root.phone_back(window, cx, commit, offset)
+    })
+}
+
+/// A downward pan can reveal search when it starts in a page header.
+#[no_mangle]
+pub extern "C" fn im_ios_pull_search(
+    y: f32,
+    upward: bool,
+    finish: bool,
+) -> bool {
+    with_active_root(|root, window, cx| {
+        root.phone_pull_search(window, cx, y, upward, finish)
+    })
 }
 
 /// Returns true while the worker still owns a closing profile.

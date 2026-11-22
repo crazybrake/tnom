@@ -54,6 +54,7 @@ pub struct Sidebar {
     bridge: Entity<Bridge>,
     view: ViewId,
     pub(crate) search: Entity<InputState>,
+    pub(crate) search_open: bool,
     /// The focus of the rows, apart from the search field.
     pub(crate) focus: FocusHandle,
     /// The row of the keyboard cursor.
@@ -101,6 +102,7 @@ impl Sidebar {
             bridge,
             view,
             search,
+            search_open: false,
             focus: cx.focus_handle(),
             cursor: None,
             keyboard: false,
@@ -203,6 +205,39 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn show_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal_search(cx);
+        self.search.update(cx, |search, cx| search.focus(window, cx));
+    }
+
+    pub(super) fn can_pull_search(&self, y: Pixels) -> bool {
+        let bounds = self.scroll.bounds();
+        self.scroll.offset().y >= px(-1.)
+            && (bounds.origin.y..bounds.bottom()).contains(&y)
+    }
+
+    pub(super) fn reveal_search(&mut self, cx: &mut Context<Self>) {
+        self.search_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn hide_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_open = false;
+        self.clear_filter(window, cx);
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
+        self.focus.focus(window, cx);
+    }
+
     /// Esc in the search field: the filter goes, and all chats show.
     pub(crate) fn clear_filter(
         &mut self,
@@ -221,6 +256,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.search_open = true;
         let text = letter.to_string();
         self.search.update(cx, |search, cx| {
             search.set_value(text, window, cx);
@@ -262,13 +298,27 @@ impl Sidebar {
             RowMark::New => Some(("•", theme.primary)),
         };
         let t = theme::tokens();
+        let query = self.search.read(cx).value();
+        let title = if crate::mobile::is_phone(cx) && self.search_open {
+            let highlights =
+                im_app::search::text_matches(&row.title, query.trim())
+                    .into_iter()
+                    .map(|range| {
+                        (range, super::search::match_style(false))
+                    });
+            gpui::StyledText::new(row.title.clone())
+                .with_highlights(highlights)
+                .into_any_element()
+        } else {
+            row.title.clone().into_any_element()
+        };
         let mut top = div().flex().items_center().gap_1().child(
             div()
                 .flex_1()
                 .truncate()
                 .text_size(t.text_title)
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .child(row.title.clone()),
+                .child(title),
         );
         if let Some((text, color)) = mark {
             top = top.child(div().text_color(color).child(text));
@@ -355,6 +405,7 @@ impl Render for Sidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.list_focused = self.focus.is_focused(window);
+        let phone = crate::mobile::is_phone(cx);
         let theme = cx.theme();
         let list = v_virtual_list(
             cx.entity(),
@@ -394,10 +445,17 @@ impl Render for Sidebar {
             .gap(t.space[1])
             .child(
                 div()
+                    .id("list-title")
+                    .debug_selector(|| "chat-list-title".into())
                     .flex_1()
                     .text_size(t.text_title)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Chats"),
+                    .child("Chats")
+                    .when(crate::mobile::is_phone(cx), |title| {
+                        title.on_click(cx.listener(|this, _, _, cx| {
+                            this.reveal_search(cx);
+                        }))
+                    }),
             )
             .child(status)
             .child(
@@ -433,12 +491,45 @@ impl Render for Sidebar {
             .size_full()
             .bg(theme.sidebar)
             .child(header)
-            .child(
-                div()
+            .when(!phone || self.search_open, |list| {
+                let row = div()
+                    .debug_selector(|| "chat-list-search".into())
                     .px(t.space[1])
-                    .pb(t.space[1])
-                    .child(Input::new(&self.search)),
-            )
+                    .when(!phone, |row| row.pb(t.space[1]))
+                    .flex()
+                    .when(phone, |row| row.items_center())
+                    .gap_2()
+                    .child(div().flex_1().child(Input::new(&self.search)))
+                    .when(phone, |row| {
+                        row.child(
+                            super::search::close_button(
+                                "close-list-search",
+                                true,
+                            )
+                            .debug_selector(|| "close-list-search".into())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.hide_search(window, cx)
+                                }),
+                            ),
+                        )
+                    });
+                let list = list.child(super::search::reveal_row(row, cx));
+                if phone && !self.search.read(cx).value().trim().is_empty()
+                {
+                    let count = self.rows.len();
+                    list.child(super::search::count_label(
+                        "list-search-count",
+                        if count == 1 {
+                            "1 chat".into()
+                        } else {
+                            format!("{count} chats")
+                        },
+                    ))
+                } else {
+                    list
+                }
+            })
             .child(
                 div()
                     .flex_1()

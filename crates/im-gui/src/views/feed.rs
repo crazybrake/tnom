@@ -39,7 +39,8 @@ use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
 use im_core::group::MemberId;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -100,7 +101,7 @@ pub struct Feed {
 /// The search marks of the open chat.
 #[derive(Default)]
 struct Marks {
-    hits: HashSet<MessageId>,
+    hits: HashMap<MessageId, Vec<(Range<usize>, gpui::HighlightStyle)>>,
     current: Option<MessageId>,
     /// The keyboard cursor, while the feed has the focus.
     cursor: Option<MessageId>,
@@ -280,12 +281,26 @@ impl Feed {
         let id = |index: usize| {
             chat.messages.get(index).map(|message| message.id.clone())
         };
+        let mut hits = HashMap::new();
+        let mut index = 0;
+        for group in found.hits.chunk_by(|a, b| a.message == b.message) {
+            if let Some(message) = chat.messages.get(group[0].message) {
+                let marks: Vec<_> = group
+                    .iter()
+                    .enumerate()
+                    .map(|(i, hit)| (*hit, index + i == found.current))
+                    .collect();
+                let (_, ranges) = super::search::matched_text(
+                    &message.text,
+                    &marks,
+                    false,
+                );
+                hits.insert(message.id.clone(), ranges);
+            }
+            index += group.len();
+        }
         Marks {
-            hits: found
-                .hits
-                .iter()
-                .filter_map(|h| id(h.message))
-                .collect(),
+            hits,
             current: found
                 .hits
                 .get(found.current)
@@ -777,7 +792,15 @@ fn bubble(
     }
     // min_w_0 lets the text wrap when the chat is narrower than the
     // bubble: a flex item is never smaller than its text by default.
-    let mut text = div().flex_1().min_w_0().child(bubble.text.clone());
+    let displayed = match marks.hits.get(&bubble.id) {
+        Some(highlights) if !bubble.deleted => {
+            gpui::StyledText::new(bubble.text.clone())
+                .with_highlights(highlights.clone())
+                .into_any_element()
+        }
+        _ => bubble.text.clone().into_any_element(),
+    };
+    let mut text = div().flex_1().min_w_0().child(displayed);
     if bubble.deleted {
         text = text.italic().opacity(0.7);
     }
@@ -804,7 +827,7 @@ fn bubble(
         body = body.border_2().border_color(theme.ring);
     } else if marks.current.as_ref() == Some(&bubble.id) {
         body = body.border_2().border_color(theme.warning);
-    } else if marks.hits.contains(&bubble.id) {
+    } else if marks.hits.contains_key(&bubble.id) {
         body = body.border_1().border_color(theme.warning.opacity(0.6));
     }
     if at_cursor {
@@ -1153,6 +1176,19 @@ impl Render for Feed {
         // the list puts 32 px under each row; the rows set their own
         // gap (`bubble`, `day_row`), so the list adds none.
         .with_row_style(gpui::StyleRefinement::default().pb(px(0.)));
+        let list = if crate::mobile::is_phone(cx) {
+            let foreground = cx.theme().foreground;
+            list.with_jump_button_renderer(move |button| {
+                button
+                    .icon(
+                        theme::icon(Icon::ArrowDown)
+                            .text_color(foreground),
+                    )
+                    .accessibility_label("Newest")
+            })
+        } else {
+            list
+        };
         let pill = self.pill_element(cx);
         column = column.child(
             div().relative().flex_1().min_h_0().child(list).children(pill),

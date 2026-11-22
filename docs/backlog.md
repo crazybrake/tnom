@@ -357,13 +357,6 @@ backlog on `feat/gateways-b`, section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
-## iOS search revealed by pulling down
-
-the owner wants both the chat list search and the search inside a chat
-to stay hidden until a downward pull reveals the field. preserve
-ordinary scrolling and keep the existing desktop search behavior.
-search inside a chat also has a separate live report in [defects](../BUGS.md).
-
 ## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a

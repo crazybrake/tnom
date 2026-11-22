@@ -3,12 +3,6 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## text search inside a chat does not work
-
-the owner reports that search for text inside a chat fails. the search
-term and visible result are not yet known. reproduce in iOS and
-compare with the shared macOS search before choosing a fix.
-
 ## the iOS Close button changes position between sheets
 
 reported by the owner on 2026-11-21 in the iOS GUI.

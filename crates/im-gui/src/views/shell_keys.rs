@@ -113,7 +113,11 @@ impl Shell {
         if self.layout(window, cx).info == Info::Over {
             layers.push(Layer::InfoOver);
         }
-        if self.search.read(cx).open {
+        if self.search.read(cx).open
+            || (crate::mobile::is_phone(cx)
+                && self.layout(window, cx).list
+                && self.sidebar.read(cx).search_open)
+        {
             layers.push(Layer::Search);
         }
         let state = &self.bridge().read(cx).session.state;
@@ -201,8 +205,7 @@ impl Shell {
         if field && zone == Zone::List && key == Key::Esc {
             cx.stop_propagation();
             self.sidebar
-                .update(cx, |list, cx| list.clear_filter(window, cx));
-            self.focus_list(window, cx);
+                .update(cx, |list, cx| list.hide_search(window, cx));
             return;
         }
         if field && zone == Zone::List && !list_field_key(key) {
@@ -344,6 +347,50 @@ impl Shell {
         }
     }
 
+    pub(super) fn phone_pull_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        y: f32,
+        upward: bool,
+        finish: bool,
+    ) -> bool {
+        if !crate::mobile::is_phone(cx)
+            || self.covered(cx)
+            || self.phone_open_timer.is_some()
+            || self.phone_back_offset > px(0.)
+        {
+            return false;
+        }
+        if !self.layout(window, cx).list {
+            return false;
+        }
+        let layers = self.layers(window, cx);
+        if upward {
+            let top = crate::mobile::content_bounds(window, cx).origin.y;
+            let height = super::theme::tokens().header_height
+                + px(super::search::PHONE_SEARCH_HEIGHT);
+            if layers != [Layer::Search]
+                || !(top..top + height).contains(&px(y))
+            {
+                return false;
+            }
+            if finish {
+                self.close_layer(Layer::Search, window, cx);
+            }
+        } else {
+            if !layers.is_empty()
+                || !self.sidebar.read(cx).can_pull_search(px(y))
+            {
+                return false;
+            }
+            if finish {
+                self.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+            }
+        }
+        true
+    }
+
     pub(super) fn phone_back(
         &mut self,
         window: &mut Window,
@@ -436,9 +483,18 @@ impl Shell {
                     );
                 }
             }
-            Layer::Search => self
-                .search
-                .update(cx, |search, cx| search.close(window, cx)),
+            Layer::Search => {
+                if crate::mobile::is_phone(cx)
+                    && self.layout(window, cx).list
+                {
+                    self.sidebar.update(cx, |list, cx| {
+                        list.hide_search(window, cx)
+                    });
+                } else {
+                    self.search
+                        .update(cx, |search, cx| search.close(window, cx));
+                }
+            }
             Layer::InfoOver => {
                 self.info.update(cx, |info, cx| info.toggle(window, cx))
             }

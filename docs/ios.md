@@ -16,18 +16,39 @@ storage are the same Rust code used on macOS.
 the phone uses one window. chats with newer messages appear first; empty
 chats come last. tap a chat to slide it in from the right, or to open it
 immediately with Reduce Motion enabled. use the back button
-to return to the list. a rightward swipe starting in the first 36 points
-of the usable area, or in the left safe-area inset, also goes back one
-step. it closes the top sheet, menu, or search before leaving Info or a
-chat. the chat list is visible under the moving chat, and the chat is
-visible under Info. cancelling restores the current screen. sheets,
-menus, and search close on release. with Reduce Motion on, all back
-steps take place immediately on release. tap the chat title for Info or the ellipsis for chat
-actions. hold a message for its copy/delete menu. Devices and About
-are at the bottom of the list. Return inserts a line; the adjacent Send
-button submits the message. tap the chat feed, including empty space, or
+to return to the list. a horizontal swipe to the right from the left 90
+percent of the screen also goes back one step. it closes the top sheet,
+menu, or search before leaving Info or a chat. the chat list is visible
+under the moving chat, and the chat is visible under Info. cancelling
+restores the current screen. sheets, menus, and search close on release.
+with Reduce Motion on, all back
+steps take place immediately on release. tap the chat title for Info or
+the ellipsis for chat actions. hold a message for its copy/delete menu.
+Devices and About are at the bottom of the list. Return inserts a line;
+the adjacent Send button submits the message. tap the chat feed,
+including empty space, or
 go back to dismiss the keyboard. the draft stays available when you tap
 the input again. sheets scroll in the usable area.
+
+pull down on the chat rows at the top of the list, or tap Chats, to
+reveal the list search. it expands without focusing the field. tap the
+field to filter chat titles as you type. matching title text is
+highlighted, and the count shows the number of chats. swipe up on the
+search row or tap the cross to close the filter. a pull elsewhere in a
+scrolled list scrolls it.
+
+in a chat, the magnifying glass opens message search in the header.
+the query runs as you type. the feed jumps to the message containing
+the first match, and the header shows its index and the total. the
+outlined round arrow buttons at the bottom right move to the previous or
+next match and keep the keyboard open. tap the chat to hide the keyboard.
+the separate down arrow at the bottom center jumps to the newest message.
+the arrows, search cross, and back buttons in the chat and Info have
+44-point touch targets.
+the feed highlights the exact text and emphasizes the current match.
+Results shows snippets around the matching text; tap one to jump to its
+message. a back swipe or the cross exits search.
+
 safe-area and keyboard bounds reduce the area available to the views.
 
 desktop-only window controls and Open in New Window are not offered on

@@ -626,11 +626,27 @@ change. the state is of 2026-11-21. the file of each module is in the
   packaging, lifecycle, and known limits are in [iOS client](ios.md).
   current unfinished work and checks: [iOS handover][ios-handover].
 - iOS back gesture: [UIKit host](../apps/ios/native/main.m) recognizes
-  rightward swipes that start near the left edge.
+  horizontal rightward swipes starting in the left 90 percent.
   [shell navigation][ios-shell-keys] closes one layer or returns from the
   chat to the list and keeps the selection. the shell renders the real
   chat list behind the dragged chat and the real chat behind Info.
   the shell view tests check the layer positions and back order.
+- iOS list search: pull down at the top of the rows or tap Chats.
+  the field expands and filters by name when the user types. matching
+  title text is highlighted and the count shows matching chats. swipe up
+  across the field or tap the cross to close it.
+- iOS message search: the magnifying glass opens the search header.
+  the query runs as the user types and selects its first hit. round
+  outlined arrows move among hits and keep the keyboard open. Results
+  shows snippets and jumps to a message. iOS search arrows, search
+  close buttons, and back buttons in a chat and Info have 44-point
+  touch targets. the feed uses an embedded down arrow on iOS to jump to
+  the newest messages.
+  message search keeps UTF-8 match bounds, and the GUI highlights the
+  matched text after display filtering. iOS shows the current hit and
+  the total. the cross closes the mode.
+- successful profile unlock opens the chat view without a notice.
+  unlock failures still show their error.
 - iOS biometric lifecycle: the scene gates Keychain reads and cancels
   them on background or protected-data loss. the
   [native adapter](../apps/ios/native/Platform.m) blocks resume from the

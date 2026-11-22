@@ -4,6 +4,7 @@ use im_core::client::MessageView;
 pub struct Hit {
     pub message: usize,
     pub start: usize,
+    pub end: usize,
 }
 
 // Returns the byte length of the match at the start of text.
@@ -26,32 +27,48 @@ fn match_length(text: &str, query: &[char]) -> Option<usize> {
     None
 }
 
+fn matching_ranges<'a>(
+    text: &'a str,
+    query: &'a [char],
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        while !query.is_empty() && start < text.len() {
+            if let Some(length) = match_length(&text[start..], query) {
+                let hit = start..start + length;
+                start = hit.end;
+                return Some(hit);
+            }
+            start += text[start..].chars().next()?.len_utf8();
+        }
+        None
+    })
+}
+
+/// Case-insensitive match ranges for a single display string.
+pub fn text_matches(
+    text: &str,
+    query: &str,
+) -> Vec<std::ops::Range<usize>> {
+    let query: Vec<_> =
+        query.chars().flat_map(char::to_lowercase).collect();
+    matching_ranges(text, &query).collect()
+}
+
 /// Finds each case-insensitive hit. The result holds only offsets.
 pub fn find(messages: &[MessageView], query: &str) -> Vec<Hit> {
-    let query: Vec<char> =
+    let query: Vec<_> =
         query.chars().flat_map(char::to_lowercase).collect();
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let mut hits = Vec::new();
-    for (message, view) in messages.iter().enumerate() {
-        // A system line is not a message.
-        if view.event.is_some() {
-            continue;
-        }
-        let mut start = 0;
-        while start < view.text.len() {
-            if let Some(length) = match_length(&view.text[start..], &query)
-            {
-                hits.push(Hit { message, start });
-                start += length;
-            } else {
-                start += view.text[start..]
-                    .chars()
-                    .next()
-                    .map_or(1, char::len_utf8);
-            }
-        }
-    }
-    hits
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(_, view)| view.event.is_none())
+        .flat_map(|(message, view)| {
+            matching_ranges(&view.text, &query).map(move |range| Hit {
+                message,
+                start: range.start,
+                end: range.end,
+            })
+        })
+        .collect()
 }

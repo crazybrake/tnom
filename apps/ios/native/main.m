@@ -9,6 +9,8 @@
 @property(nonatomic, strong) UIView *cover;
 @property(nonatomic, assign) CFTimeInterval backSettling;
 @property(nonatomic, assign) CGFloat backFrom;
+@property(nonatomic, strong) UIPanGestureRecognizer *searchPull;
+@property(nonatomic, assign) CGFloat searchStartY;
 @property(nonatomic, assign) BOOL backCommits;
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, assign) void *gpuiWindow;
@@ -27,8 +29,9 @@
 @property(nonatomic, strong) UIWindow *window;
 @end
 
-// Leave the rest of the screen to GPUI taps and scroll gestures.
-static const CGFloat backStartWidth = 36;
+// Reserve a narrow strip at the right edge for other gestures.
+static const CGFloat backStartFraction = 0.90;
+static const CGFloat backDirectionRatio = 1.5;
 
 static void wakeFrame(void *context) {
     ImApp *app = (__bridge ImApp *)context;
@@ -101,6 +104,11 @@ static void wakeFrame(void *context) {
     back.maximumNumberOfTouches = 1;
     back.delegate = self;
     [controller.view addGestureRecognizer:back];
+    self.searchPull = [[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(pullSearch:)];
+    self.searchPull.maximumNumberOfTouches = 1;
+    self.searchPull.delegate = self;
+    [controller.view addGestureRecognizer:self.searchPull];
     [self.window makeKeyAndVisible];
     self.frames = [CADisplayLink displayLinkWithTarget:self
                                             selector:@selector(frame)];
@@ -121,16 +129,33 @@ static void wakeFrame(void *context) {
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
        shouldReceiveTouch:(UITouch *)touch {
+    if (!self.active || self.backSettling != 0) return NO;
+    if (gesture == self.searchPull) {
+        self.searchStartY = [touch locationInView:self.window].y;
+        return im_ios_pull_search(self.searchStartY, false, false)
+            || im_ios_pull_search(self.searchStartY, true, false);
+    }
     UIView *view = gesture.view;
     CGFloat start = [touch locationInView:view].x;
-    return self.active && self.backSettling == 0 && start >= 0
-        && start < view.safeAreaInsets.left + backStartWidth;
+    return start >= 0
+        && start < CGRectGetWidth(view.bounds) * backStartFraction;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     UIPanGestureRecognizer *back = (UIPanGestureRecognizer *)gesture;
     CGPoint speed = [back velocityInView:back.view];
-    return self.active && speed.x > fabs(speed.y)
+    if (gesture == self.searchPull) {
+        return self.active && fabs(speed.y) > fabs(speed.x)
+            && im_ios_pull_search(self.searchStartY, speed.y < 0, false);
+    }
+    return self.active && speed.x > fabs(speed.y) * backDirectionRatio
         && im_ios_back(false, 0);
+}
+- (void)pullSearch:(UIPanGestureRecognizer *)pan {
+    if (!self.active || pan.state != UIGestureRecognizerStateEnded)
+        return;
+    CGPoint shift = [pan translationInView:self.window];
+    if (fabs(shift.y) >= 32 && fabs(shift.y) > fabs(shift.x))
+        im_ios_pull_search(self.searchStartY, shift.y < 0, true);
 }
 - (void)edgeBack:(UIPanGestureRecognizer *)back {
     if (!self.active) return;
@@ -147,7 +172,8 @@ static void wakeFrame(void *context) {
         case UIGestureRecognizerStateCancelled:
         case UIGestureRecognizerStateFailed: {
             BOOL goBack = back.state == UIGestureRecognizerStateEnded
-                && offset.x >= 44 && offset.x > fabs(offset.y);
+                && offset.x >= 44
+                && offset.x > fabs(offset.y) * backDirectionRatio;
             if (reduce || shift == 0 || !im_ios_back(false, shift)) {
                 im_ios_back(goBack, 0);
                 break;

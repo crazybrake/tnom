@@ -39,11 +39,15 @@ connection, server refusal, and known device-link failures.
 the GUI lists chats by their newest message, with the newest at the top
 and empty chats at the end. on iOS, a chat slides in from the right when
 opened from the list and Reduce Motion is off.
-swipe right near the left edge to close the top sheet or return from
+swipe right to close the top sheet or return from
 Info to a chat and from a chat to the list. with Reduce Motion off,
 Info and the chat follow the finger and reveal the previous screen. profile biometrics start only
 when the app is active and protected data is available. a protected-data
 lock blocks profile resume until iOS signals that the data is available.
+on iOS, pull down on the chat list at its top or tap Chats to reveal
+the list search. use the magnifying glass inside a chat to search
+messages and move between matches with the outlined round arrow buttons.
+the keyboard stays open when you tap the arrows.
 phone keyboard dismissal covers taps in empty chat space as well as
 messages. targeted view tests pass, and the owner confirmed dismissal.
 password and ordinary text use separate native input objects across a

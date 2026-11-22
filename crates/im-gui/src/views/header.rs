@@ -1,6 +1,6 @@
 //! The chat header: back, avatar, title, subtitle, search, and `⋯`.
 use super::shell::Shell;
-use super::theme::{self, Icon};
+use super::theme::{self, Icon, PHONE_CONTROL_SIZE};
 use super::windows::TRAFFIC_LIGHTS;
 use crate::model::header::{header_lines, Subtitle};
 use crate::model::layout::Layout;
@@ -10,8 +10,20 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, Selectable};
+use gpui_component::{ActiveTheme, Selectable, Sizable, Size};
 use im_app::state::Unread;
+
+pub(super) fn back_button(id: &'static str, cx: &gpui::App) -> Button {
+    Button::new(id).ghost().icon(theme::icon(Icon::Back)).when(
+        crate::mobile::is_phone(cx),
+        |button| {
+            button
+                .with_size(Size::Large)
+                .min_w(PHONE_CONTROL_SIZE)
+                .h(PHONE_CONTROL_SIZE)
+        },
+    )
+}
 
 impl Shell {
     fn back_count(&self, cx: &gpui::App) -> Option<String> {
@@ -62,9 +74,7 @@ impl Shell {
                 this.move_bar(event, window)
             }));
         if shown.back {
-            let mut back = Button::new("back")
-                .ghost()
-                .icon(theme::icon(Icon::Back))
+            let mut back = back_button("back", cx)
                 .tooltip("Chats")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
@@ -131,9 +141,14 @@ impl Shell {
         bar.child(who)
             .child(
                 Button::new("find")
+                    .debug_selector(|| "find-in-chat".into())
                     .ghost()
                     .icon(theme::icon(Icon::Search))
-                    .tooltip("Search (Cmd-F)")
+                    .tooltip(if crate::mobile::is_phone(cx) {
+                        "Search in chat"
+                    } else {
+                        "Search (Cmd-F)"
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         if !this.take_drag() {
                             this.find(window, cx)

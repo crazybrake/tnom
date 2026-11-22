@@ -6,6 +6,7 @@ use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
 use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
+use super::header::back_button;
 use super::info::{delete_here_sheet, status_sheet, InfoPanel};
 use super::new_chat::NewChat;
 use super::perform_in;
@@ -13,7 +14,7 @@ use super::search::{Closed, SearchBar};
 use super::sidebar::{
     HeaderPressed, MenuRequested, Selected, ShownElsewhere, Sidebar,
 };
-use super::theme::{self, Icon};
+use super::theme;
 use super::toast::Toast;
 use super::verify::VerifySheet;
 use super::windows;
@@ -33,7 +34,6 @@ use gpui::{
     IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels,
     Point, Render, Styled, Subscription, Task, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
@@ -176,6 +176,7 @@ impl Shell {
                     this.join_pasted(window, cx)
                 },
             ),
+            cx.observe(&search, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &search,
                 window,
@@ -428,6 +429,11 @@ impl Shell {
             }));
         }
         self.narrow = Narrow::Chat;
+        if crate::mobile::is_phone(cx) && self.sidebar.read(cx).search_open
+        {
+            self.sidebar
+                .update(cx, |list, cx| list.hide_search(window, cx));
+        }
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -499,8 +505,7 @@ impl Shell {
             return;
         }
         self.narrow = Narrow::List;
-        let search = self.sidebar.read(cx).search.clone();
-        search.update(cx, |search, cx| search.focus(window, cx));
+        self.sidebar.update(cx, |list, cx| list.show_search(window, cx));
         cx.notify();
     }
 
@@ -523,6 +528,9 @@ impl Shell {
             return;
         }
         self.search.update(cx, |search, cx| search.show(window, cx));
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
     }
 
     /// Opens the info panel; a second call leaves it open.
@@ -558,6 +566,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let search = self.search.read(cx);
+        let phone_search = crate::mobile::is_phone(cx) && search.open;
+        let results = phone_search && search.results;
         let mut column = div()
             .relative()
             .flex_1()
@@ -565,15 +576,24 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.header(shown, window, cx))
+            .when(!phone_search, |column| {
+                column.child(self.header(shown, window, cx))
+            })
             .child(self.search.clone())
-            .child(self.feed.clone())
-            .child(self.composer.clone());
+            .when(!results, |column| column.child(self.feed.clone()))
+            .when(!phone_search, |column| {
+                column.child(self.composer.clone())
+            });
+        if phone_search {
+            if let Some(arrows) =
+                SearchBar::floating_arrows(&self.search, cx)
+            {
+                column = column.child(arrows);
+            }
+        }
         if shown.info == Info::Over {
             let background = cx.theme().background;
-            let back = Button::new("info-back")
-                .ghost()
-                .icon(theme::icon(Icon::Back))
+            let back = back_button("info-back", cx)
                 .label("Info")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
@@ -1012,7 +1032,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.simulate_input("שלום");
         cx.run_until_parked();
-        assert_eq!(notice(&bridge, cx), "Profile unlocked");
+        assert_eq!(notice(&bridge, cx), "");
         assert_eq!(
             bridge.read_with(cx, |b, _| {
                 b.session.state.draft("a").to_owned()
@@ -1034,7 +1054,7 @@ mod tests {
         cx.simulate_input("hello");
         cx.simulate_keystrokes("shift-enter");
         cx.simulate_input("there");
-        assert_eq!(notice(&bridge, cx), "Profile unlocked");
+        assert_eq!(notice(&bridge, cx), "");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(notice(&bridge, cx), "Setup pending; draft kept");
@@ -1274,6 +1294,115 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed, ["Search hi", "ClosePanel"]);
+    }
+
+    #[gpui::test]
+    fn phone_chat_search_updates_live_and_steps_through_hits(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.chats[0].messages.push(
+                crate::model::fixtures::message(
+                    "m1",
+                    "Find me and find this",
+                    false,
+                ),
+            );
+        });
+        let (_, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-text-search").is_none());
+
+        let click = |cx: &mut gpui::VisualTestContext, selector| {
+            let at = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        click(cx, "find-in-chat");
+        cx.simulate_input("find");
+        cx.run_until_parked();
+        let current = |cx: &mut gpui::VisualTestContext| {
+            bridge.read_with(cx, |b, _| {
+                let search =
+                    b.session.state.view().search.as_ref().unwrap();
+                assert_eq!(search.query, "find");
+                assert_eq!(search.hits.len(), 2);
+                search.current
+            })
+        };
+        assert_eq!(current(cx), 0);
+        let up = cx.debug_bounds("search-up").unwrap().center();
+        let down = cx.debug_bounds("search-down").unwrap().center();
+        assert_eq!(up.x, down.x);
+        assert!(up.y < down.y && down.x > px(300.));
+        click(cx, "search-down");
+        assert_eq!(current(cx), 1);
+        click(cx, "search-up");
+        assert_eq!(current(cx), 0);
+        click(cx, "search-results");
+        assert!(cx.debug_bounds("message-feed").is_none());
+        click(cx, "chat-search-hit");
+        assert!(cx.debug_bounds("message-feed").is_some());
+
+        click(cx, "close-chat-search");
+        assert!(cx.debug_bounds("chat-text-search").is_none());
+        assert!(cx.debug_bounds("message-feed").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_list_search_reveals_from_rows_or_the_title_and_hides_upward(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let pull = |cx: &mut gpui::VisualTestContext, y, upward| {
+            let accepted = cx.update(|window, cx| {
+                screen.update(cx, |s, cx| {
+                    s.phone_pull_search(window, cx, y, upward, true)
+                })
+            });
+            cx.run_until_parked();
+            accepted
+        };
+        cx.run_until_parked();
+        assert!(!pull(cx, 150., false));
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        assert!(!pull(cx, 24., false));
+        assert!(pull(cx, 150., false));
+        assert!(cx.debug_bounds("chat-list-search").is_some());
+        cx.update(|window, cx| {
+            use gpui::Focusable;
+            let search = screen.read(cx).sidebar.read(cx).search.clone();
+            assert!(!search.focus_handle(cx).is_focused(window));
+        });
+        assert!(pull(cx, 66., true));
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        let title = cx.debug_bounds("chat-list-title").unwrap().center();
+        cx.simulate_click(title, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_some());
+        cx.update(|window, cx| {
+            let field = screen.read(cx).sidebar.read(cx).search.clone();
+            field.update(cx, |state, cx| state.focus(window, cx));
+        });
+        cx.simulate_input("Chat a");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("list-search-count").is_some());
+        assert!(cx.debug_bounds("search-up").is_none());
+        let close = cx.debug_bounds("close-list-search").unwrap().center();
+        cx.simulate_click(close, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_none());
     }
 
     #[gpui::test]

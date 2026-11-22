@@ -999,7 +999,7 @@ impl AppState {
             Event::Ready(snapshot) => {
                 self.phase = Phase::Open;
                 self.adopt(snapshot);
-                self.say("Profile unlocked");
+                self.notice = None;
             }
             Event::Update(snapshot, online) => {
                 self.adopt(snapshot);
@@ -1434,6 +1434,21 @@ impl AppState {
         match line {
             Some(line) => self.cur_mut().panel = Panel::Help(vec![line]),
             None => self.fail("Unknown command"),
+        }
+    }
+
+    /// Update a live GUI query and select its earliest match.
+    pub fn search_live(&mut self, view: ViewId, query: String) {
+        let found = self.active_chat_of(view).and_then(|chat| {
+            let hits = find(&chat.messages, &query);
+            (!hits.is_empty()).then_some(Matches {
+                query,
+                hits,
+                current: 0,
+            })
+        });
+        if let Some(view) = self.view_mut_of(view) {
+            view.search = found;
         }
     }
 

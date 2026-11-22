@@ -3,6 +3,7 @@
 int im_ios_start(const char *profile);
 bool im_ios_poll(void);
 bool im_ios_back(bool commit, float offset);
+bool im_ios_pull_search(float y, bool upward, bool finish);
 void im_ios_active(bool active);
 void im_ios_background(void);
 void im_ios_metrics(float top, float bottom, float left, float right,

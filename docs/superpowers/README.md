@@ -70,6 +70,7 @@ state is in the table below.
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; not merged |
 | iOS edge back and biometric lifecycle | existing iOS design | [plan](plans/2026-11-21-ios-edge-back.md) | implemented and live checked; not merged |
 | GUI chat order and iOS chat entry | existing iOS design | [plan](plans/2026-11-21-chat-list-recency.md) | implemented and live checked; not merged |
+| iOS pull-down search | existing iOS design | [plan](plans/2026-11-21-ios-pull-search.md) | implemented and live checked; unmerged |
 
 
 ## the next stages

@@ -339,8 +339,7 @@ that tapping the chat area hides the keyboard and that repeat Face ID
 unlock works. after password unlock in the updated app, the owner saw
 neither the key icon nor keyboard flicker in the group composer and the
 new-group form. the [password input plan][ios-password-plan] records
-those live results. the participant sheet layout and Close placement
-remain in [defects](../BUGS.md).
+those live results. the participant sheet layout remains in [defects](../BUGS.md).
 
 [ios-password-plan]: superpowers/plans/2026-11-21-ios-password-input.md
 

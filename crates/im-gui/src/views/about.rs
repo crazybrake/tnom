@@ -1,5 +1,5 @@
 //! The About window: the product name, the version, and the build.
-use super::{buttons, layer, nothing, sheet};
+use super::{buttons, layer, nothing};
 use gpui::{
     div, ClipboardItem, Context, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Window,
@@ -60,9 +60,11 @@ impl Render for AboutSheet {
             return nothing().into_any_element();
         }
         let muted = cx.theme().muted_foreground;
+        let close = super::sheet_close("about-close", cx)
+            .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        let (card, close) = super::sheet_with_close(&title(), close, cx);
         let card =
-            sheet(&title(), cx)
-                .debug_selector(|| "about-sheet".into())
+            card.debug_selector(|| "about-sheet".into())
                 .child(
                     div()
                         .debug_selector(|| "about-full-name".into())
@@ -85,15 +87,7 @@ impl Render for AboutSheet {
                                     |this, _, _, cx| this.copy(cx),
                                 )),
                         )
-                        .child(
-                            Button::new("about-close")
-                                .debug_selector(|| "about-close".into())
-                                .primary()
-                                .label("Close")
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| this.close(cx),
-                                )),
-                        ),
+                        .children(close.map(|button| button.primary())),
                 );
         layer(card, cx).into_any_element()
     }

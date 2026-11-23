@@ -645,6 +645,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   message search keeps UTF-8 match bounds, and the GUI highlights the
   matched text after display filtering. iOS shows the current hit and
   the total. the cross closes the mode.
+- iOS sheet dismissal: `views/mod.rs` places the close cross in the
+  title row. settings slide in and out at the bottom and keep the title
+  row visible while the content scrolls. the Info back button and
+  swipe share the rightward exit animation.
 - successful profile unlock opens the chat view without a notice.
   unlock failures still show their error.
 - iOS biometric lifecycle: the scene gates Keychain reads and cancels

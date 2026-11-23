@@ -563,7 +563,13 @@ pub fn status_sheet(
         return None;
     }
     let muted = cx.theme().muted_foreground;
-    let mut card = sheet("Status", cx);
+    let close_bridge = bridge.clone();
+    let close = super::sheet_close("close-status", cx).on_click(
+        move |_, _, cx| {
+            perform_in(&close_bridge, view, Action::ClosePanel, cx)
+        },
+    );
+    let (mut card, close) = super::sheet_with_close("Status", close, cx);
     for (name, value) in status_lines(state) {
         card = card.child(
             div()
@@ -573,14 +579,9 @@ pub fn status_sheet(
                 .child(div().flex_1().min_w_0().truncate().child(value)),
         );
     }
-    let bridge = bridge.clone();
-    let card = card.child(buttons().child(
-        Button::new("close-status").primary().label("Close").on_click(
-            move |_, _, cx| {
-                perform_in(&bridge, view, Action::ClosePanel, cx)
-            },
-        ),
-    ));
+    if let Some(close) = close {
+        card = card.child(buttons().child(close.primary()));
+    }
     Some(layer(card, cx).into_any_element())
 }
 

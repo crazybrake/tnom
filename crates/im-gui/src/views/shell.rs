@@ -45,6 +45,7 @@ use std::time::Duration;
 
 pub use super::shell_keys::bind_keys;
 
+pub(super) const INFO_CLOSE: Duration = Duration::from_millis(180);
 const CHAT_OPEN: Duration = Duration::from_millis(220);
 
 pub struct Shell {
@@ -65,6 +66,7 @@ pub struct Shell {
     pub(crate) last_layout: Option<Layout>,
     pub(super) phone_back_offset: Pixels,
     pub(super) phone_open_timer: Option<Task<()>>,
+    pub(super) phone_info_close: Option<Task<()>>,
     phone_open_sequence: u64,
     /// A chat window moves when a person drags its header; the press
     /// place, and true after a drag so that its click does nothing.
@@ -213,6 +215,7 @@ impl Shell {
             last_layout: None,
             phone_back_offset: px(0.),
             phone_open_timer: None,
+            phone_info_close: None,
             phone_open_sequence: 0,
             bar_press: None,
             bar_moved: false,
@@ -549,6 +552,46 @@ impl Shell {
         });
     }
 
+    pub(super) fn close_info(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.phone_info_close.is_some() {
+            return;
+        }
+        if !crate::mobile::is_phone(cx) || cx.reduce_motion() {
+            self.finish_info_close(window, cx);
+            return;
+        }
+        window.dismiss_virtual_keyboard();
+        self.phone_info_close =
+            Some(cx.spawn_in(window, async |this, cx| {
+                cx.background_executor().timer(INFO_CLOSE).await;
+                let _ = cx.update(|window, cx| {
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.finish_info_close(window, cx);
+                    });
+                });
+            }));
+        cx.notify();
+    }
+
+    fn finish_info_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.phone_info_close = None;
+        self.phone_back_offset = px(0.);
+        self.info.update(cx, |info, cx| {
+            if info.open {
+                info.toggle(window, cx);
+            }
+        });
+        cx.notify();
+    }
+
     pub(crate) fn show_devices(&mut self, cx: &mut Context<Self>) {
         let view = self.view;
         perform_in(&self.bridge, view, Action::ShowDevices, cx);
@@ -594,11 +637,11 @@ impl Shell {
         if shown.info == Info::Over {
             let background = cx.theme().background;
             let back = back_button("info-back", cx)
+                .debug_selector(|| "info-back".into())
                 .label("Info")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
-                        this.info
-                            .update(cx, |info, cx| info.toggle(window, cx))
+                        this.close_info(window, cx);
                     }
                 }));
             let t = theme::tokens();
@@ -627,23 +670,35 @@ impl Shell {
                 .child(back);
             // occlude: a click on the overlay never reaches the header
             // under it, which would open info again or leave the chat.
-            column = column.child(
-                div()
-                    .id("info-over")
-                    .debug_selector(|| "info-over".into())
-                    .absolute()
-                    .top_0()
-                    .left(info_offset)
-                    .size_full()
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .bg(background)
-                    .child(bar)
-                    .child(
-                        div().flex_1().min_h_0().child(self.info.clone()),
-                    ),
-            );
+            let panel = div()
+                .id("info-over")
+                .debug_selector(|| "info-over".into())
+                .absolute()
+                .top_0()
+                .left(info_offset)
+                .size_full()
+                .occlude()
+                .flex()
+                .flex_col()
+                .bg(background)
+                .child(bar)
+                .child(div().flex_1().min_h_0().child(self.info.clone()));
+            column = if self.phone_info_close.is_some() {
+                let width =
+                    crate::mobile::content_bounds(window, cx).size.width;
+                column.child(panel.with_animation(
+                    "phone-info-close",
+                    Animation::new(INFO_CLOSE),
+                    move |panel, progress| {
+                        let progress = 1. - (1. - progress).powi(3);
+                        panel.left(
+                            info_offset + (width - info_offset) * progress,
+                        )
+                    },
+                ))
+            } else {
+                column.child(panel)
+            };
         }
         column
     }
@@ -717,9 +772,12 @@ impl Render for Shell {
             .key_handlers(div(), cx)
             .relative()
             .size_full()
-            .when(opening || offset > px(0.), |screen| {
-                screen.overflow_hidden()
-            })
+            .when(
+                opening
+                    || offset > px(0.)
+                    || self.phone_info_close.is_some(),
+                |screen| screen.overflow_hidden(),
+            )
             .flex()
             .bg(background)
             .on_mouse_move(
@@ -1837,6 +1895,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_info_back_button_finishes_the_swipe_animation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        keys(cx, "cmd-i");
+        let at = cx.debug_bounds("info-back").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(screen.read_with(cx, |s, _| s.phone_info_close.is_some()));
+        assert!(cx.debug_bounds("info-over").is_some());
+        cx.executor().advance_clock(super::INFO_CLOSE);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("info-over").is_none());
+        assert!(cx.debug_bounds("message-feed").is_some());
+    }
+
+    #[gpui::test]
     fn phone_edge_back_closes_one_layer_at_a_time(
         cx: &mut TestAppContext,
     ) {
@@ -1844,6 +1923,7 @@ mod tests {
         let bridge = bridge(cx, &dir, true);
         let (screen, cx) = main_shell(bridge.clone(), cx);
         cx.update(|_, cx| cx.set_global(crate::mobile::Mobile::default()));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
         keys(cx, "cmd-i");
         cx.update(|window, cx| {
             screen.update(cx, |s, cx| {

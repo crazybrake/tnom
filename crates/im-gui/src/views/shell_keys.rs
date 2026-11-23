@@ -398,7 +398,10 @@ impl Shell {
         commit: bool,
         offset: f32,
     ) -> bool {
-        if self.phone_back_offset != px(0.) && (commit || offset <= 0.) {
+        if self.phone_info_close.is_some() {
+            return true;
+        }
+        if self.phone_back_offset != px(0.) && !commit && offset <= 0. {
             self.phone_back_offset = px(0.);
             cx.notify();
         }
@@ -419,6 +422,9 @@ impl Shell {
             return preview;
         }
         if commit {
+            if layer != Some(Layer::InfoOver) {
+                self.phone_back_offset = px(0.);
+            }
             window.dismiss_virtual_keyboard();
             if let Some(layer) = layer {
                 self.close_layer(layer, window, cx);
@@ -473,6 +479,18 @@ impl Shell {
                     self.about.update(cx, |a, cx| a.close(cx));
                 } else if self.devices.read(cx).is_open() {
                     self.devices.update(cx, |d, cx| d.close(window, cx));
+                } else if matches!(
+                    self.bridge()
+                        .read(cx)
+                        .session
+                        .state
+                        .view_in(self.view)
+                        .panel,
+                    Panel::Devices
+                ) {
+                    self.devices.update(cx, |d, cx| {
+                        d.dismiss_settings(window, cx)
+                    });
                 } else {
                     let view = self.view;
                     super::perform_in(
@@ -495,9 +513,7 @@ impl Shell {
                         .update(cx, |search, cx| search.close(window, cx));
                 }
             }
-            Layer::InfoOver => {
-                self.info.update(cx, |info, cx| info.toggle(window, cx))
-            }
+            Layer::InfoOver => self.close_info(window, cx),
             Layer::Selection => {}
         }
     }

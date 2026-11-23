@@ -86,6 +86,7 @@ pub struct DevicesSheet {
     clock: fn() -> u64,
     /// The password panel was open at the last sync.
     password_open: bool,
+    close_timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -142,6 +143,7 @@ impl DevicesSheet {
             ticker: None,
             clock,
             password_open: false,
+            close_timer: None,
             _subscriptions: subscriptions,
         }
     }
@@ -222,6 +224,30 @@ impl DevicesSheet {
             Action::LinkPassword(password),
             cx,
         );
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.close_timer.is_some() {
+            return;
+        }
+        if !crate::mobile::is_phone(cx) || cx.reduce_motion() {
+            self.close_panel(window, cx);
+            return;
+        }
+        self.close_timer =
+            Some(super::settings_exit(window, cx, |this, window, cx| {
+                this.close_timer = None;
+                let state = &this.bridge.read(cx).session.state;
+                if matches!(state.view_in(this.view).panel, Panel::Devices)
+                {
+                    this.close_panel(window, cx);
+                }
+            }));
         cx.notify();
     }
 
@@ -391,8 +417,16 @@ impl DevicesSheet {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (view, now) = (self.view, (self.clock)());
-        let mut card =
-            sheet("Devices", cx).debug_selector(|| "devices-sheet".into());
+        let phone = crate::mobile::is_phone(cx);
+        let close =
+            super::sheet_close("devices-close", cx).on_click(cx.listener(
+                |this, _, window, cx| this.dismiss_settings(window, cx),
+            ));
+        let mut card = div()
+            .debug_selector(|| "devices-sheet".into())
+            .flex()
+            .flex_col()
+            .gap_3();
         for (index, device) in snapshot.devices.iter().enumerate() {
             let mut tags = Vec::new();
             if device.this {
@@ -543,13 +577,9 @@ impl DevicesSheet {
         let busy = link.is_some() || snapshot.link_sas.is_some();
         let new_profile = is_new_profile(snapshot);
         let bridge = self.bridge.clone();
-        let mut row = buttons().child(
-            Button::new("devices-close").label("Close").on_click(
-                cx.listener(|this, _, window, cx| {
-                    this.close_panel(window, cx)
-                }),
-            ),
-        );
+        let (phone_close, footer_close) =
+            if phone { (Some(close), None) } else { (None, Some(close)) };
+        let mut row = buttons().children(footer_close);
         if new_profile && !busy {
             row = row.child(
                 Button::new("devices-join")
@@ -608,7 +638,20 @@ impl DevicesSheet {
                     }),
             );
         }
-        layer(card.child(row), cx).into_any_element()
+        let content = card.child(row);
+        if let Some(close) = phone_close {
+            super::settings_layer(
+                "Devices",
+                content,
+                close,
+                self.close_timer.is_some(),
+                cx,
+            )
+            .into_any_element()
+        } else {
+            layer(sheet("Devices", cx).child(content), cx)
+                .into_any_element()
+        }
     }
 }
 
@@ -724,6 +767,42 @@ mod tests {
         cx: &mut VisualTestContext,
     ) -> Vec<String> {
         bridge.read_with(cx, |b, _| b.performed.clone())
+    }
+
+    #[gpui::test]
+    fn phone_settings_close_stays_visible_in_a_short_window(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let devices = (0..20)
+            .map(|n| device(&format!("Device {n}"), n == 0, n == 0))
+            .collect();
+        let (sheet, bridge, cx) = setup(cx, snapshot(devices));
+        cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(240.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        show(&bridge, cx);
+        let panel = cx.debug_bounds("settings-bottom-sheet").unwrap();
+        let close = cx.debug_bounds("devices-close").unwrap();
+        assert!(panel.origin.y > gpui::px(0.));
+        assert!(close.origin.y >= panel.origin.y);
+        assert!(close.origin.y + close.size.height < gpui::px(240.));
+        cx.simulate_click(close.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-bottom-sheet").is_none());
+
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        show(&bridge, cx);
+        cx.update(|window, cx| {
+            sheet.update(cx, |sheet, cx| {
+                sheet.dismiss_settings(window, cx);
+                assert!(sheet.close_timer.is_some());
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-bottom-sheet").is_some());
+        cx.executor().advance_clock(crate::views::SETTINGS_MOTION);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-bottom-sheet").is_none());
     }
 
     #[gpui::test]

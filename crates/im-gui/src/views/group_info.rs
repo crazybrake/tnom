@@ -304,7 +304,18 @@ impl InfoPanel {
         let small =
             |text: String| div().text_sm().text_color(muted).child(text);
         let header = member_header(found);
-        let mut card = sheet(&header[0], cx)
+        let close = super::sheet_close("member-close", cx).on_click(
+            cx.listener(|this, _, window, cx| {
+                if crate::mobile::is_phone(cx) {
+                    window.dismiss_virtual_keyboard();
+                }
+                this.group.sheet_member = None;
+                this.refocus = true;
+                cx.notify();
+            }),
+        );
+        let (card, close) = super::sheet_with_close(&header[0], close, cx);
+        let mut card = card
             .debug_selector(|| "member-sheet".into())
             .children(header[1..].iter().cloned().map(small))
             .child(small("Alias, only on this device".into()))
@@ -360,15 +371,7 @@ impl InfoPanel {
         if let Some(remove) = remove {
             end = end.child(remove);
         }
-        card = card.child(end.child(
-            Button::new("member-close").label("Close").on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.group.sheet_member = None;
-                    this.refocus = true;
-                    cx.notify();
-                }),
-            ),
-        ));
+        card = card.child(end.children(close));
         Some(window_layer(card, window, cx))
     }
 

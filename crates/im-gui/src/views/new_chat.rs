@@ -565,31 +565,24 @@ impl NewChat {
         // of padding on each side.
         let width = f32::from(window.viewport_size().width).min(440.);
         let free = width - 2. * SHEET_PADDING;
-        let card = sheet("Invite a person", cx)
+        let close =
+            super::sheet_close("close", cx).on_click(move |_, _, cx| {
+                perform_in(&bridge, view, Action::ClosePanel, cx)
+            });
+        let (card, close) =
+            super::sheet_with_close("Invite a person", close, cx);
+        let card = card
             .child(div().text_sm().text_color(muted).child(text))
             .child(
-                buttons()
-                    .child(Button::new("close").label("Close").on_click(
-                        move |_, _, cx| {
-                            perform_in(
-                                &bridge,
-                                view,
-                                Action::ClosePanel,
-                                cx,
-                            )
-                        },
-                    ))
-                    .child(
-                        Button::new("copy")
-                            .primary()
-                            .label(copied)
-                            .debug_selector(|| "invite-copy".into())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.copy(cx)
-                                }),
-                            ),
-                    ),
+                buttons().children(close).child(
+                    Button::new("copy")
+                        .primary()
+                        .label(copied)
+                        .debug_selector(|| "invite-copy".into())
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.copy(cx)),
+                        ),
+                ),
             )
             // the buttons stay above the code, so that a narrow or low
             // window cannot push them out of sight.

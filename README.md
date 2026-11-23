@@ -48,6 +48,7 @@ on iOS, pull down on the chat list at its top or tap Chats to reveal
 the list search. use the magnifying glass inside a chat to search
 messages and move between matches with the outlined round arrow buttons.
 the keyboard stays open when you tap the arrows.
+on iOS, closable sheets use a cross in the title row.
 phone keyboard dismissal covers taps in empty chat space as well as
 messages. targeted view tests pass, and the owner confirmed dismissal.
 password and ordinary text use separate native input objects across a

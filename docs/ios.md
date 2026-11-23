@@ -49,6 +49,13 @@ the feed highlights the exact text and emphasizes the current match.
 Results shows snippets around the matching text; tap one to jump to its
 message. a back swipe or the cross exits search.
 
+sheets with a Close action show a cross in the upper-right corner.
+the settings panel rises from the bottom and leaves part of the
+previous screen visible. its content scrolls below a fixed title row.
+settings slide down to close. the Info back button completes the same
+rightward slide as a back swipe. with Reduce Motion, these transitions
+happen immediately.
+
 safe-area and keyboard bounds reduce the area available to the views.
 
 desktop-only window controls and Open in New Window are not offered on

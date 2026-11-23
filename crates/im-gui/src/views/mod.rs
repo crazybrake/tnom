@@ -31,6 +31,7 @@ use gpui::{
     Div, Entity, InteractiveElement, IntoElement, MouseButton,
     ParentElement, StatefulInteractiveElement, Styled, Window,
 };
+use gpui_component::button::Button;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
@@ -132,6 +133,18 @@ pub(crate) fn popup(
 
 /// The card of a sheet, with its title.
 pub(crate) fn sheet(title: &str, cx: &App) -> Div {
+    sheet_frame(cx).child(sheet_heading(title))
+}
+
+fn sheet_heading(title: &str) -> Div {
+    div()
+        .min_w_0()
+        .text_lg()
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(title.to_owned())
+}
+
+fn sheet_frame(cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .w(px(440.))
@@ -147,12 +160,111 @@ pub(crate) fn sheet(title: &str, cx: &App) -> Div {
         .text_color(theme.popover_foreground)
         .shadow_lg()
         .when(crate::mobile::is_phone(cx), |card| card.p_3())
+}
+
+pub(crate) fn sheet_close(id: &'static str, cx: &App) -> Button {
+    let button = Button::new(id)
+        .debug_selector(move || id.into())
+        .accessibility_label("Close");
+    if crate::mobile::is_phone(cx) {
+        button
+            .size(theme::PHONE_CONTROL_SIZE)
+            .p_0()
+            .rounded(theme::PHONE_CONTROL_SIZE / 2.)
+            .child(div().text_size(px(24.)).child("×"))
+    } else {
+        button.label("Close")
+    }
+}
+
+/// On iOS the close control is in the title row.
+pub(crate) fn sheet_with_close(
+    title: &str,
+    close: Button,
+    cx: &App,
+) -> (Div, Option<Button>) {
+    if crate::mobile::is_phone(cx) {
+        (sheet_frame(cx).child(sheet_title_row(title, close)), None)
+    } else {
+        (sheet(title, cx), Some(close))
+    }
+}
+
+fn sheet_title_row(title: &str, close: Button) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .child(sheet_heading(title).flex_1())
+        .child(close)
+}
+
+pub(super) const SETTINGS_MOTION: std::time::Duration =
+    std::time::Duration::from_millis(180);
+
+pub(super) fn settings_exit<T: 'static>(
+    window: &Window,
+    cx: &gpui::Context<T>,
+    finish: impl FnOnce(&mut T, &mut Window, &mut gpui::Context<T>) + 'static,
+) -> gpui::Task<()> {
+    cx.spawn_in(window, async move |view, cx| {
+        cx.background_executor().timer(SETTINGS_MOTION).await;
+        let _ = cx.update(|window, cx| {
+            let _ = view.update(cx, |view, cx| finish(view, window, cx));
+        });
+    })
+}
+
+/// A phone settings panel is capped below the top of the safe area.
+/// Its title and close control stay outside the scrolling body.
+pub(crate) fn settings_layer(
+    title: &str,
+    content: Div,
+    close: Button,
+    closing: bool,
+    cx: &App,
+) -> Div {
+    use gpui::{relative, Animation, AnimationExt};
+
+    let panel = sheet_frame(cx)
+        .relative()
+        .debug_selector(|| "settings-bottom-sheet".into())
+        .max_h_full()
+        .min_h_0()
+        .child(sheet_title_row(title, close))
         .child(
-            div()
-                .text_lg()
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(title.to_owned()),
-        )
+            content.id("settings-scroll").min_h_0().overflow_y_scroll(),
+        );
+    let panel = if cx.reduce_motion() {
+        panel.into_any_element()
+    } else {
+        panel
+            .with_animation(
+                if closing { "settings-fall" } else { "settings-rise" },
+                Animation::new(SETTINGS_MOTION),
+                move |panel, progress| {
+                    let eased = 1. - (1. - progress).powi(3);
+                    panel.top(relative(if closing {
+                        eased
+                    } else {
+                        1. - eased
+                    }))
+                },
+            )
+            .into_any_element()
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .pt_6()
+        .flex()
+        .items_end()
+        .justify_center()
+        .overflow_hidden()
+        .bg(cx.theme().overlay)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(panel)
 }
 
 /// Puts a sheet card on a dimmed layer over the whole window. A click

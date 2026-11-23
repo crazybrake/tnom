@@ -1,0 +1,94 @@
+# iOS agent guide
+
+use the inherited [repository instructions](../../AGENTS.md). run all
+commands from the active iOS worktree. keep generated files, caches, and
+signed builds in this worktree. keep device and signing details in ignored
+local files. update the installed app in place to keep its profile.
+
+## architecture and starting points
+
+iOS runs the shared Rust GPUI client in a UIKit scene. follow the path from
+UIKit through the Rust bridge to the shared GUI for platform behavior.
+follow the GUI through the app session and worker for chat operations. the
+host does not implement messaging or storage.
+
+| task | start here |
+| --- | --- |
+| app lifecycle, safe area, keyboard frame, native gestures | [UIKit scene][host], then [Rust bridge][ios-lib] and [phone geometry][mobile] |
+| password, Face ID, edit menu | [UIKit adapter][platform], [profile lifecycle][root], [input forms][onboarding] |
+| back, chat entry, Info transition | [navigation][shell], [layer order and gestures][shell-keys], [chat header][header] |
+| chat list, pull search, plus button | [sidebar][sidebar], [new chat actions][new-chat] |
+| create or join from a code | [new chat actions][new-chat], [session][session], [app state][state] and [worker][worker] |
+| chat actions, group title, member cards | [chat actions][chat-menu], [permissions][chat-model], [Info][info], [group Info][group-info] |
+| message input, history, and find | [composer][composer], [feed][feed], [search][search] |
+| styles and sheet behavior | [shared controls][views], [theme][theme] |
+| app and chat settings | [app settings][devices], [navigation][shell], [chat settings][info], [color controls][appearance] |
+
+the bridge calls `Session::tick` after work completes. when model selection
+updates already show the right chat ID, check the phone's `Narrow` state in
+[navigation][shell] before changing the worker. `Mobile` enables phone
+behavior in GPUI tests. the phone code paths should preserve existing
+desktop and terminal behavior.
+
+## verification
+
+1. start with a named Rust test in the owning module. read existing
+   `phone_` tests near the code before rebuilding the iOS app.
+2. verify layout and gestures in the simulator before using a phone. check
+   keyboard geometry in portrait and landscape when the change affects a
+   form. launch the existing simulator copy and keep its fixture profile.
+   for fixture login, focus the field, wait for the keyboard, type the
+   entire password with the host keyboard, and submit. the simulator
+   clipboard can differ from the Mac clipboard.
+3. use [build and run][build] for the target and sign only for a device
+   install. leave outputs in the iOS worktree. verify install and launch
+   separately. note the difference between a GUI fixture test, a simulator
+   check, and a live device check.
+
+```sh
+CARGO_TARGET_DIR="$PWD/.superpowers/search-stand-target" \
+  caffeinate -i cargo test --locked --offline -q -p im-gui --lib TEST_NAME
+bash apps/ios/build.sh
+bash apps/ios/run.sh SIMULATOR-UUID
+bash apps/ios/test-input.sh SIMULATOR-UUID
+```
+
+the native input suite uses a separate UIKit test host. it exercises input
+and biometrics without a real profile. the pinned backend and build layout
+are in [the platform notes][backend]. follow the current worktree source
+when a dated handoff differs from it.
+
+## links and references
+
+- [feature map](../../docs/features.md)
+- [iOS usage and build notes](../../docs/ios.md)
+- [live device defects](../../BUGS.md)
+- [iOS follow-ups](../../docs/backlog.md#ios-keyboard-and-modal-findings)
+
+[host]: native/main.m
+[platform]: native/Platform.m
+[ios-lib]: rust/src/lib.rs
+[mobile]: ../../crates/im-gui/src/mobile.rs
+[root]: ../../crates/im-gui/src/views/root.rs
+[onboarding]: ../../crates/im-gui/src/views/onboarding.rs
+[shell]: ../../crates/im-gui/src/views/shell.rs
+[shell-keys]: ../../crates/im-gui/src/views/shell_keys.rs
+[header]: ../../crates/im-gui/src/views/header.rs
+[sidebar]: ../../crates/im-gui/src/views/sidebar.rs
+[new-chat]: ../../crates/im-gui/src/views/new_chat.rs
+[session]: ../../crates/im-app/src/session.rs
+[state]: ../../crates/im-app/src/state.rs
+[worker]: ../../crates/im-app/src/worker.rs
+[chat-menu]: ../../crates/im-gui/src/views/chat_menu.rs
+[chat-model]: ../../crates/im-gui/src/model/chat_menu.rs
+[info]: ../../crates/im-gui/src/views/info.rs
+[group-info]: ../../crates/im-gui/src/views/group_info.rs
+[composer]: ../../crates/im-gui/src/views/composer.rs
+[feed]: ../../crates/im-gui/src/views/feed.rs
+[search]: ../../crates/im-gui/src/views/search.rs
+[views]: ../../crates/im-gui/src/views/mod.rs
+[theme]: ../../crates/im-gui/src/views/theme.rs
+[devices]: ../../crates/im-gui/src/views/devices.rs
+[appearance]: ../../crates/im-gui/src/views/appearance.rs
+[build]: ../../docs/ios.md#build-and-run
+[backend]: ../../docs/ios.md#native-boundary-and-backend

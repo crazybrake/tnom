@@ -26,6 +26,84 @@
 - (void)becomeActive;
 @end
 
+@interface ImWindow : UIWindow
+@end
+
+static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
+                                UIKeyModifierFlags modifiers, SEL action) {
+    UIKeyCommand *command = [UIKeyCommand commandWithTitle:@"" image:nil
+        action:action input:input modifierFlags:modifiers propertyList:@(key)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    command.allowsAutomaticMirroring = NO;
+    return command;
+}
+
+@implementation ImWindow
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    static NSArray<UIKeyCommand *> *commands;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SEL chat = @selector(chatShortcut:);
+        SEL edit = @selector(textShortcut:);
+        UIKeyModifierFlags shift = UIKeyModifierShift;
+        UIKeyModifierFlags cmd = UIKeyModifierCommand;
+        UIKeyModifierFlags alt = UIKeyModifierAlternate;
+        UIKeyModifierFlags ctrl = UIKeyModifierControl;
+        NSMutableArray<UIKeyCommand *> *keys = [NSMutableArray arrayWithArray:@[
+            keyCommand(UIKeyInputEscape, UIKeyboardHIDUsageKeyboardEscape,
+                       0, chat),
+            keyCommand(@"\r", UIKeyboardHIDUsageKeyboardReturnOrEnter,
+                       cmd, chat),
+            keyCommand(@"a", UIKeyboardHIDUsageKeyboardA, cmd, edit)
+        ]];
+        NSArray<NSString *> *arrows = @[UIKeyInputLeftArrow,
+            UIKeyInputRightArrow, UIKeyInputUpArrow, UIKeyInputDownArrow,
+            UIKeyInputHome, UIKeyInputEnd];
+        const UIKeyboardHIDUsage codes[] = {
+            UIKeyboardHIDUsageKeyboardLeftArrow,
+            UIKeyboardHIDUsageKeyboardRightArrow,
+            UIKeyboardHIDUsageKeyboardUpArrow,
+            UIKeyboardHIDUsageKeyboardDownArrow,
+            UIKeyboardHIDUsageKeyboardHome, UIKeyboardHIDUsageKeyboardEnd
+        };
+        for (NSUInteger i = 0; i < arrows.count; ++i) {
+            [keys addObject:keyCommand(arrows[i], codes[i], 0, edit)];
+            [keys addObject:keyCommand(arrows[i], codes[i], shift, edit)];
+            UIKeyModifierFlags modifier = i < 4 ? cmd : ctrl;
+            [keys addObject:keyCommand(arrows[i], codes[i], modifier, edit)];
+            [keys addObject:keyCommand(arrows[i], codes[i],
+                                       modifier | shift, edit)];
+            if (i < 2) {
+                [keys addObject:keyCommand(arrows[i], codes[i], alt, edit)];
+                [keys addObject:keyCommand(arrows[i], codes[i],
+                                           alt | shift, edit)];
+            }
+        }
+        commands = [keys copy];
+    });
+    return commands;
+}
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (action == @selector(textShortcut:)) {
+        ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+        UITextView *input = (__bridge UITextView *)
+            gpui_ios_text_input_view(app.gpuiWindow);
+        return app.active && input.isFirstResponder && !input.markedTextRange;
+    }
+    return [super canPerformAction:action withSender:sender];
+}
+- (void)textShortcut:(UIKeyCommand *)command {
+    [self chatShortcut:command];
+}
+- (void)chatShortcut:(UIKeyCommand *)command {
+    ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+    if (!app.active || !app.gpuiWindow) return;
+    NSNumber *key = command.propertyList;
+    gpui_ios_handle_key_event(app.gpuiWindow, key.unsignedIntValue,
+                              (uint32_t)command.modifierFlags, true);
+}
+@end
+
 @interface ImScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -33,6 +111,7 @@
 // Reserve a narrow strip at the right edge for other gestures.
 static const CGFloat backStartFraction = 0.90;
 static const CGFloat backDirectionRatio = 1.5;
+static const CGFloat selectionHandleMargin = 12;
 
 static void wakeFrame(void *context) {
     ImApp *app = (__bridge ImApp *)context;
@@ -67,7 +146,7 @@ static void wakeFrame(void *context) {
         [self.window makeKeyAndVisible];
         return;
     }
-    self.window = [[UIWindow alloc] initWithWindowScene:scene];
+    self.window = [[ImWindow alloc] initWithWindowScene:scene];
     gpui_ios_set_embedded();
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *support = [files URLForDirectory:NSApplicationSupportDirectory
@@ -139,9 +218,15 @@ static void wakeFrame(void *context) {
             || im_ios_pull_search(self.searchStartY, true, false);
     }
     UIView *view = gesture.view;
-    CGFloat start = [touch locationInView:view].x;
-    return start >= 0
-        && start < CGRectGetWidth(view.bounds) * backStartFraction;
+    CGPoint start = [touch locationInView:view];
+    CGRect field;
+    if (gpui_ios_focused_input_rect(self.gpuiWindow, &field)
+        && CGRectContainsPoint(CGRectInset(field, -selectionHandleMargin,
+                                           -selectionHandleMargin), start))
+        return NO;
+    return start.x >= 0
+        && start.x < CGRectGetWidth(view.bounds) * backStartFraction
+        && im_ios_back_touch_allowed((float)start.x, (float)start.y);
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     UIPanGestureRecognizer *back = (UIPanGestureRecognizer *)gesture;

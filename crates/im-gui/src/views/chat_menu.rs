@@ -65,7 +65,7 @@ impl Shell {
                 .is_empty()
             {
                 window.dismiss_virtual_keyboard();
-                self.header_focus.focus(window, cx);
+                window.blur(cx);
                 self.phone_chat_actions_close = None;
                 self.phone_chat_actions_chat = Some(chat);
                 cx.notify();
@@ -142,7 +142,9 @@ impl Shell {
         match action {
             ChatAction::OpenInNewWindow => {}
             ChatAction::Invite => {
-                self.show_info(window, cx);
+                if !crate::mobile::is_phone(cx) {
+                    self.show_info(window, cx);
+                }
                 self.info
                     .update(cx, |info, cx| info.open_group_invite(cx));
             }
@@ -335,6 +337,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_escape_closes_chat_actions_without_header_focus(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let team = group("g", "Team", Rights::ALL);
+        let (shell, _, cx) = phone(cx, &dir, team);
+        let at = cx.debug_bounds("chat-more").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-action-info").is_some());
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-action-info").is_none());
+        assert!(cx.debug_bounds("message-feed").is_some());
+        cx.update(|window, cx| {
+            assert!(!shell.read(cx).header_focus.is_focused(window));
+        });
+    }
+
+    #[gpui::test]
     fn phone_group_actions_start_with_chat_info(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let team = group("g", "Team", Rights::ALL);
@@ -358,17 +381,76 @@ mod tests {
         let (_, bridge, cx) = phone(cx, &dir, team);
         select_action("chat-action-invite", cx);
         assert!(cx.debug_bounds("group-invite-sheet").is_some());
+        assert!(cx.debug_bounds("group-invite-close").is_none());
+        assert!(cx.debug_bounds("info-over").is_none());
+        assert!(cx.debug_bounds("message-feed").is_some());
         assert!(performed(&bridge, cx).is_empty());
+        let outside =
+            cx.debug_bounds("chat-info-header").unwrap().center();
+        cx.simulate_click(outside, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("group-invite-sheet").is_none());
+        assert!(cx.debug_bounds("info-over").is_none());
+        select_action("chat-action-invite", cx);
         let link = cx.debug_bounds("invite-link").unwrap().center();
         cx.simulate_click(link, Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("link-rule").is_some());
+        assert!(cx.debug_bounds("info-over").is_none());
         assert!(performed(&bridge, cx).is_empty());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         let once = cx.debug_bounds("invite-once").unwrap().center();
         cx.simulate_click(once, Default::default());
         assert_eq!(performed(&bridge, cx), ["Invite"]);
+    }
+
+    #[gpui::test]
+    fn phone_group_settings_hold_admin_rights_and_name_controls(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut team = group("g", "Team", Rights::ALL);
+        team.role = Some(im_core::group::Role::Owner);
+        let (shell, bridge, cx) = phone(cx, &dir, team);
+        select_action("chat-action-info", cx);
+        assert!(cx.debug_bounds("name-field").is_none());
+        assert!(cx.debug_bounds("admin-rights").is_none());
+        let at = cx.debug_bounds("chat-settings").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("name-field").is_some());
+        assert!(cx.debug_bounds("admin-rights").is_some());
+
+        let at =
+            cx.debug_bounds("settings-rename-group").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("group-title-sheet").is_some());
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.phone_back(window, cx, true, 0.);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("group-title-sheet").is_none());
+        assert!(cx.debug_bounds("chat-appearance").is_some());
+
+        let at =
+            cx.debug_bounds("settings-rename-group").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let title = shell.read(cx).info.read(cx).title.clone();
+            title.update(cx, |title, cx| {
+                title.set_value("New title", window, cx)
+            });
+        });
+        let at = cx.debug_bounds("group-title-save").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert_eq!(performed(&bridge, cx), ["Title New title"]);
+        assert!(cx.debug_bounds("chat-appearance").is_some());
     }
 
     #[gpui::test]

@@ -13,7 +13,7 @@ use crate::model::members::{
 };
 use gpui::{
     div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context,
-    Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui_component::button::ButtonVariants;
@@ -111,11 +111,15 @@ impl InfoPanel {
                     this.set_own_name(cx)
                 }
             }),
-            cx.subscribe(&title, |this, _, event: &InputEvent, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.submit_title(cx)
-                }
-            }),
+            cx.subscribe_in(
+                &title,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.submit_title(window, cx)
+                    }
+                },
+            ),
             cx.observe_in(&bridge, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
@@ -239,6 +243,9 @@ impl InfoPanel {
             field.focus(window, cx);
         });
         self.rename_open = true;
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
         cx.notify();
     }
 
@@ -295,6 +302,67 @@ impl InfoPanel {
         perform_in(&self.bridge, self.view, Action::Rename(name), cx);
         cx.notify();
     }
+
+    fn chat_name_controls(&self, panel: Div, cx: &Context<Self>) -> Div {
+        panel
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Chat name, only on this device; empty resets"),
+            )
+            .child(field_row(
+                div()
+                    .debug_selector(|| "name-field".into())
+                    .child(form_input(&self.name, cx)),
+                form_button("rename", cx)
+                    .debug_selector(|| "rename".into())
+                    .label("Rename")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.rename(cx);
+                        if crate::mobile::is_phone(cx) {
+                            window.dismiss_virtual_keyboard();
+                        }
+                    })),
+            ))
+    }
+
+    pub(super) fn chat_settings_controls(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut controls =
+            self.chat_name_controls(div().flex().flex_col().gap_2(), cx);
+        let state = &self.bridge.read(cx).session.state;
+        if let Some(chat) = state.active_chat_of(self.view) {
+            if group_title_block(chat).is_none() {
+                controls = controls
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Group title, for all members"),
+                    )
+                    .child(field_row(
+                        div().child(clean_text(&chat.title)),
+                        form_button("settings-rename-group", cx)
+                            .debug_selector(|| {
+                                "settings-rename-group".into()
+                            })
+                            .label("Rename group")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.open_group_title(window, cx)
+                                },
+                            )),
+                    ));
+            }
+        }
+        if self.is_group(cx) {
+            controls = self.admin_part(controls, cx);
+        }
+        controls
+    }
 }
 
 fn verification(state: Verification) -> &'static str {
@@ -315,7 +383,16 @@ impl Render for InfoPanel {
         let state = &self.bridge.read(cx).session.state;
         let chat = state.active_chat_of(self.view);
         let (Some(chat), true) = (chat, self.open) else {
-            return div().into_any_element();
+            if crate::mobile::is_phone(cx)
+                && (self.invite_open || self.link_open)
+            {
+                return div()
+                    .absolute()
+                    .size_0()
+                    .children(self.group_sheets(window, cx))
+                    .into_any_element();
+            }
+            return div().absolute().size_0().into_any_element();
         };
         let direct = chat.kind == GroupKind::Direct;
         let phone = crate::mobile::is_phone(cx);
@@ -355,19 +432,10 @@ impl Render for InfoPanel {
                     .text_sm()
                     .text_color(cx.theme().danger)
                     .child(text)
-            }))
-            .child(label("Chat name, only on this device; empty resets"))
-            .child(field_row(
-                div()
-                    .debug_selector(|| "name-field".into())
-                    .child(form_input(&self.name, cx)),
-                form_button("rename", cx)
-                    .debug_selector(|| "rename".into())
-                    .label("Rename")
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.rename(cx)),
-                    ),
-            ));
+            }));
+        if !phone {
+            panel = self.chat_name_controls(panel, cx);
+        }
         if !direct {
             // the local name hides the group title; both show here, so
             // that a person sees what the rename changed.
@@ -386,18 +454,8 @@ impl Render for InfoPanel {
                     form_button("set-title", cx)
                         .debug_selector(|| "set-title".into())
                         .label("Set title")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.submit_title(cx)
-                        })),
-                ))
-            } else if phone && group_title_block(chat).is_none() {
-                panel.child(field_row(
-                    div().min_w_0().child(title),
-                    form_button("info-rename-group", cx)
-                        .debug_selector(|| "info-rename-group".into())
-                        .label("Rename group")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_group_title(window, cx)
+                            this.submit_title(window, cx)
                         })),
                 ))
             } else {

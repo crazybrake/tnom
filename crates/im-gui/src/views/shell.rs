@@ -142,8 +142,16 @@ impl Shell {
                     });
                 },
             ),
-            cx.observe_in(&bridge, window, |this, _, window, cx| {
+            cx.observe_in(&bridge, window, |this, bridge, window, cx| {
                 this.check_gone(window, cx);
+                if crate::mobile::is_phone(cx)
+                    && this.has_chat(cx)
+                    && bridge.update(cx, |bridge, _| {
+                        bridge.session.state.take_created_group(this.view)
+                    })
+                {
+                    this.opened(window, cx);
+                }
                 cx.notify()
             }),
             cx.subscribe_in(
@@ -676,6 +684,7 @@ impl Shell {
         if self.chat_settings_close.is_some() {
             return;
         }
+        window.dismiss_virtual_keyboard();
         if cx.reduce_motion() {
             self.chat_appearance = None;
         } else {
@@ -997,6 +1006,11 @@ impl Render for Shell {
                     .flex_none()
                     .child(self.info.clone()),
             );
+        } else if shown.info == Info::Closed
+            && shown.chat
+            && crate::mobile::is_phone(cx)
+        {
+            screen = screen.child(self.info.clone());
         }
         screen =
             screen.child(self.toast.clone()).child(self.verify.clone());
@@ -1016,13 +1030,22 @@ impl Render for Shell {
             let dismiss = cx.listener(|this, _, window, cx| {
                 this.dismiss_chat_settings(window, cx);
             });
-            let content = super::appearance::controls(
+            let settings = self
+                .info
+                .update(cx, |info, cx| info.chat_settings_controls(cx));
+            let appearance = super::appearance::controls(
                 &self.bridge,
                 self.view,
                 Some(chat),
                 cx,
-            )
-            .debug_selector(|| "chat-appearance".into());
+            );
+            let content = div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .debug_selector(|| "chat-appearance".into())
+                .child(settings)
+                .child(appearance);
             screen = screen.child(super::settings_layer(
                 "Chat settings",
                 content,
@@ -1291,13 +1314,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn phone_return_inserts_a_line_and_only_send_sends(
+    fn phone_return_inserts_a_line_and_command_return_sends(
         cx: &mut TestAppContext,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = open(cx, &dir);
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
-        let (_, cx) = main_shell(bridge.clone(), cx);
+        let (shell, cx) = main_shell(bridge.clone(), cx);
         cx.simulate_resize(gpui::size(px(393.), px(600.)));
         cx.run_until_parked();
         cx.simulate_input("hello");
@@ -1311,10 +1334,59 @@ mod tests {
             }),
             "hello\nשלום"
         );
-        let send = cx.debug_bounds("mobile-send").expect("Send button");
-        cx.simulate_click(send.center(), Default::default());
+        cx.update(|window, cx| {
+            let focus = shell.read(cx).feed.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("cmd-enter");
+        assert_eq!(notice(&bridge, cx), "");
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.focus_composer(window, cx))
+        });
+        cx.simulate_keystrokes("cmd-enter");
         cx.run_until_parked();
         assert_eq!(notice(&bridge, cx), "Setup pending; draft kept");
+    }
+
+    #[gpui::test]
+    fn phone_escape_steps_back_through_info_and_chat(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (shell, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(393.), px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.run_until_parked();
+        cx.simulate_input("keep this draft");
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.show_info(window, cx));
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("chat-settings").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-appearance").is_some());
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-appearance").is_none());
+        assert!(cx.debug_bounds("info-over").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("info-over").is_none());
+        assert!(cx.debug_bounds("message-feed").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_none());
+        assert!(cx.debug_bounds("new-chat").is_some());
+        assert_eq!(
+            bridge.read_with(cx, |b, _| {
+                b.session.state.draft("a").to_owned()
+            }),
+            "keep this draft"
+        );
     }
 
     #[gpui::test]
@@ -2132,6 +2204,51 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_opens_the_created_group_once_without_a_toast(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            screen.update(cx, |screen, cx| screen.open_list(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_none());
+
+        bridge.update(cx, |bridge, cx| {
+            let state = &mut bridge.session.state;
+            state.dispatch(Action::CreateGroup("Team".into()));
+            let mut snapshot = state.snapshot.clone();
+            snapshot.chats.push(crate::model::fixtures::group(
+                "g",
+                "Team",
+                im_core::group::Rights::ALL,
+            ));
+            state.apply(Event::Created("g".into(), snapshot));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_some());
+        assert!(bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.view().active.as_deref() == Some("g")
+        }));
+        assert!(screen.read_with(cx, |screen, cx| {
+            screen.toast.read(cx).text.is_none()
+        }));
+
+        cx.update(|window, cx| {
+            screen.update(cx, |screen, cx| screen.open_list(window, cx));
+            bridge.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_none());
+    }
+
+    #[gpui::test]
     fn phone_chat_back_button_slides_over_the_list(
         cx: &mut TestAppContext,
     ) {
@@ -2181,6 +2298,74 @@ mod tests {
         cx.executor().advance_clock(super::CHAT_OPEN);
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds("info-over").unwrap().origin.x, px(0.));
+    }
+
+    #[gpui::test]
+    fn phone_back_swipe_excludes_the_message_field(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        let field = cx.debug_bounds("message-input-frame").unwrap();
+        let feed = cx.debug_bounds("message-feed").unwrap();
+        let start = gpui::point(field.left() + px(4.), field.center().y);
+        cx.update(|window, cx| {
+            let shell = screen.read(cx);
+            assert!(!shell.phone_back_touch_allowed(start, window, cx));
+            assert!(shell.phone_back_touch_allowed(
+                feed.center(),
+                window,
+                cx,
+            ));
+        });
+    }
+
+    #[gpui::test]
+    fn phone_cursor_keys_stay_in_the_message_field(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (_, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        keys(cx, "left");
+        assert!(cx.debug_bounds("message-feed").is_some());
+        cx.simulate_input("abc");
+        keys(cx, "left shift-left");
+        cx.simulate_input("X");
+        assert_eq!(
+            bridge.read_with(cx, |b, _| {
+                b.session.state.draft("a").to_owned()
+            }),
+            "aXc"
+        );
+    }
+
+    #[gpui::test]
+    fn phone_escape_animates_the_chat_back_to_the_list(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+
+        keys(cx, "escape");
+        assert!(screen.read_with(cx, |s, _| s.phone_chat_close.is_some()));
+        assert!(cx.debug_bounds("message-feed").is_some());
+        assert!(cx.debug_bounds("new-chat").is_some());
+        cx.executor().advance_clock(super::PHONE_NAV_CLOSE);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_none());
+        assert!(cx.debug_bounds("new-chat").is_some());
     }
 
     #[gpui::test]

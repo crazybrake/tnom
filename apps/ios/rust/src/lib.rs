@@ -4,11 +4,16 @@
 mod platform;
 
 use gpui::{
-    div, px, AnyWindowHandle, App, AppContext, Application,
-    ApplicationHandle, Context, Entity, Global, IntoElement,
+    div, point, px, AnyWindowHandle, App, AppContext, Application,
+    ApplicationHandle, Context, Entity, Global, IntoElement, KeyBinding,
     ParentElement, Render, Styled, Window, WindowOptions,
 };
-use gpui_component::input::Paste;
+use gpui_component::input::{
+    MoveEnd, MoveHome, MoveToEnd, MoveToNextWord, MoveToPreviousWord,
+    MoveToStart, Paste, SelectAll, SelectToEnd, SelectToEndOfLine,
+    SelectToNextWordEnd, SelectToPreviousWordStart, SelectToStart,
+    SelectToStartOfLine,
+};
 use gpui_component::ActiveTheme;
 use im_gui::bridge::Bridge;
 use im_gui::mobile::Mobile;
@@ -81,6 +86,29 @@ fn update<T>(run: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with(|slot| slot.borrow().as_ref().map(|app| app.update(run)))
 }
 
+fn bind_text_keys(cx: &mut App) {
+    let input = Some("Input");
+    cx.bind_keys([
+        KeyBinding::new("cmd-a", SelectAll, input),
+        KeyBinding::new("alt-left", MoveToPreviousWord, input),
+        KeyBinding::new("alt-right", MoveToNextWord, input),
+        KeyBinding::new(
+            "alt-shift-left",
+            SelectToPreviousWordStart,
+            input,
+        ),
+        KeyBinding::new("alt-shift-right", SelectToNextWordEnd, input),
+        KeyBinding::new("cmd-left", MoveHome, input),
+        KeyBinding::new("cmd-right", MoveEnd, input),
+        KeyBinding::new("cmd-shift-left", SelectToStartOfLine, input),
+        KeyBinding::new("cmd-shift-right", SelectToEndOfLine, input),
+        KeyBinding::new("cmd-up", MoveToStart, input),
+        KeyBinding::new("cmd-down", MoveToEnd, input),
+        KeyBinding::new("cmd-shift-up", SelectToStart, input),
+        KeyBinding::new("cmd-shift-down", SelectToEnd, input),
+    ]);
+}
+
 /// UIKit passes a non-null UTF-8 path valid for this call.
 #[no_mangle]
 pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
@@ -104,6 +132,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
     .with_assets(im_gui::assets::assets())
     .run_embedded(move |cx| {
         gpui_component::init(cx);
+        bind_text_keys(cx);
         gpui_component::Theme::global_mut(cx).font_size = px(16.);
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
@@ -160,6 +189,13 @@ fn with_active_root(
 pub extern "C" fn im_ios_back(commit: bool, offset: f32) -> bool {
     with_active_root(|root, window, cx| {
         root.phone_back(window, cx, commit, offset)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_back_touch_allowed(x: f32, y: f32) -> bool {
+    with_active_root(|root, window, cx| {
+        root.phone_back_touch_allowed(point(px(x), px(y)), window, cx)
     })
 }
 

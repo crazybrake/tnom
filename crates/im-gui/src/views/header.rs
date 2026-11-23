@@ -134,17 +134,14 @@ impl Shell {
                     this.show_info(window, cx)
                 }
             }));
-        let more_focused = self.header_focus.is_focused(window);
+        let phone = crate::mobile::is_phone(cx);
+        let more_focused = !phone && self.header_focus.is_focused(window);
         let mut more = Button::new("more")
             .debug_selector(|| "chat-more".into())
             .ghost()
             .icon(theme::icon(Icon::Ellipsis))
-            .tooltip(if crate::mobile::is_phone(cx) {
-                "Chat actions"
-            } else {
-                "Chat menu"
-            })
-            .when(crate::mobile::is_phone(cx), |button| {
+            .tooltip(if phone { "Chat actions" } else { "Chat menu" })
+            .when(phone, |button| {
                 button
                     .size(PHONE_CONTROL_SIZE)
                     .accessibility_label("Chat actions")

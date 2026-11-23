@@ -8,9 +8,9 @@ use crate::model::banners::{banners, Banner};
 use crate::model::composer::{Composer, PasteResult};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, AppContext, ClipboardItem, Context, Entity, EventEmitter,
-    InteractiveElement, IntoElement, ParentElement, Render, Styled,
-    Subscription, Window,
+    canvas, div, App, AppContext, Bounds, ClipboardItem, Context, Entity,
+    EventEmitter, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Point, Render, Styled, Subscription, Window,
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::input::{
@@ -23,7 +23,7 @@ use im_app::history::InputHistory;
 use im_app::state::AppState;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 use zeroize::Zeroizing;
 
 /// A code for the "Enter a code" sheet waits in
@@ -34,6 +34,7 @@ pub struct ComposerView {
     bridge: Entity<Bridge>,
     view: ViewId,
     pub(crate) input: Entity<TextareaState>,
+    phone_input_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) model: Composer,
     histories: HashMap<ChatId, InputHistory>,
     chat: Option<ChatId>,
@@ -87,6 +88,7 @@ impl ComposerView {
             bridge,
             view,
             input,
+            phone_input_bounds: Rc::default(),
             model: Composer::default(),
             histories: HashMap::new(),
             chat: None,
@@ -98,6 +100,15 @@ impl ComposerView {
         };
         view.sync(window, cx);
         view
+    }
+
+    pub(super) fn contains_phone_input(
+        &self,
+        point: Point<Pixels>,
+    ) -> bool {
+        self.phone_input_bounds
+            .get()
+            .is_some_and(|bounds| bounds.contains(&point))
     }
 
     // A chat change gives the draft of the new chat, and a done send
@@ -356,6 +367,7 @@ impl Render for ComposerView {
             .border_t_1()
             .border_color(border);
         if self.read_only {
+            self.phone_input_bounds.set(None);
             return column.child(
                 div()
                     .p_2()
@@ -388,6 +400,17 @@ impl Render for ComposerView {
             .on_action(|_: &Enter, _, _| {})
             .when(!phone, |input| {
                 input.border_1().border_color(input_border).rounded(radius)
+            })
+            .when(phone, |input| {
+                let place = self.phone_input_bounds.clone();
+                input.relative().child(
+                    canvas(
+                        move |bounds, _, _| place.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
             })
             .child(field);
         column = if phone {

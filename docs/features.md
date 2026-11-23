@@ -628,6 +628,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   current unfinished work and checks: [iOS handover][ios-handover].
 - iOS back gesture: [UIKit host](../apps/ios/native/main.m) recognizes
   horizontal rightward swipes starting in the left 90 percent.
+  drags that start in the message input or within a focused field and
+  its selection handles stay with text editing.
   [shell navigation][ios-shell-keys] closes one layer or returns from the
   chat to the list and keeps the selection. the shell renders the real
   chat list behind the dragged chat and the real chat behind Info.
@@ -648,35 +650,36 @@ change. the state is of 2026-11-21. the file of each module is in the
   matched text after display filtering. iOS shows the current hit and
   the total. the cross closes the mode. on iOS, search match borders
   take priority over the focused message border.
-- iOS chat actions: `views/new_chat.rs` opens the Chats actions panel
-  below the plus button and closes on a tap outside. it offers
-  Create group and Invite someone
-  when the profile has access, then Paste the code and Settings.
-  the creation and invitation forms open as rounded bottom sheets
-  with the keyboard ready for their required title or name. the group
-  title and Create share a row in landscape. Paste the code reads the
-  clipboard in the action panel and imports a valid code. a group link
-  opens a confirmation with an optional note.
-  a tap outside dismisses the input sheet and its keyboard.
-  iOS rows in `views/sidebar.rs` highlight while pressed.
+- iOS chat actions: `views/new_chat.rs` opens the Chats actions panel below
+  the plus button and closes on a tap outside. it offers Create group and
+  Invite someone when the profile has access, then Paste the code and
+  Settings. the creation and invitation forms open as rounded bottom sheets
+  with the keyboard ready for their required title or name. the group title
+  and Create share a row in landscape. a successful creation opens the new
+  group directly without a toast. Paste the code reads the clipboard in the
+  action panel and imports a valid code. a group link opens a confirmation
+  with an optional note. a tap outside dismisses the input sheet and its
+  keyboard. iOS rows in `views/sidebar.rs` highlight while pressed.
   `model/chat_menu.rs` and `views/chat_menu.rs` route the phone chat
-  actions through a bottom sheet. `views/header.rs` shows the ellipsis
-  when actions are available. Info leads the action sheet and opens
-  the same animated screen as the chat header.
-  Info offers Rename group by the shared title to members with the edit
-  right. tap a member row for details or hold it for its context menu.
+  actions through a bottom sheet. `views/header.rs` shows the ellipsis when
+  actions are available. the ellipsis highlights while pressed. Info leads
+  the action sheet and opens the same animated screen as the chat header.
+  Invite opens its choices in a rounded bottom sheet over the chat. tap
+  outside or press Esc to close it. the rename forms open with the
+  keyboard. tap a member row for details or hold it for its context menu.
   the Info panel keeps leave and delete confirmations.
 - iOS Settings: `views/devices.rs` shows the version and device linking.
-  `views/appearance.rs` supplies both app colors and per-chat overrides.
-  settings sheets slide up, scroll inside, and close on a downward
-  swipe on the handle or a tap outside. a view test checks scrolling
-  and both ways to dismiss in a short viewport.
-  the phone uses shared pill buttons and fields from `views/mod.rs`.
-  the app state previews color changes immediately and retains the latest
-  choice while the worker saves earlier changes. tests cover a failed
-  save, reopening the profile, and resetting to the inherited color.
-  the composer and search share the phone field style with a focus ring.
-  a GUI test checks composer and Send height.
+  `views/appearance.rs` supplies app colors and per-chat overrides. chat
+  Settings also holds the local name, the shared group title for members
+  with the edit right, and admin rights for the group owner. settings
+  sheets slide up, scroll inside, and close on a downward swipe on the
+  handle or a tap outside. a view test checks scrolling and both ways to
+  dismiss in a short viewport. the phone uses shared pill buttons and
+  fields from `views/mod.rs`. the app state previews color changes
+  immediately and retains the latest choice while the worker saves earlier
+  changes. tests cover a failed save, reopening the profile, and resetting
+  to the inherited color. the composer and search share the phone field
+  style with a focus ring. a GUI test checks composer and Send height.
 - iOS sheet dismissal: `views/mod.rs` places the close cross in the
   title row. settings slide in and out at the bottom and keep the title
   row visible while the content scrolls. the Info back button and
@@ -689,6 +692,16 @@ change. the state is of 2026-11-21. the file of each module is in the
   [native adapter](../apps/ios/native/Platform.m) blocks resume from the
   lock notification until data becomes available. the native host test
   covers an active callback within this interval.
+- iOS external keyboard: the UIKit window forwards Esc and Cmd-Enter to
+  `views/shell_keys.rs`. Esc closes the top layer or animates back to the
+  previous screen. in the message field, Enter inserts a line break
+  and Cmd-Enter sends. shell tests:
+  `phone_escape_steps_back_through_info_and_chat`,
+  `phone_escape_animates_the_chat_back_to_the_list`, and
+  `phone_return_inserts_a_line_and_command_return_sends`. the host also
+  sends cursor and selection keys to the focused text field. the shell
+  leaves those keys to the input, covered by
+  `phone_cursor_keys_stay_in_the_message_field`.
 - iOS feed keyboard dismissal: `views/feed.rs` emits
   `FeedEvent::DismissKeyboard` for phone feed taps, including empty space;
   `views/shell.rs` requests native dismissal. menus and dialogs retain

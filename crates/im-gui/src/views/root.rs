@@ -6,7 +6,7 @@ use crate::model::unlock::{Screen, Step, UnlockFlow};
 use crate::platform::Platform;
 use gpui::{
     div, App, AppContext, Context, Entity, Hsla, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window,
+    ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
 };
 use gpui_component::input::InputEvent;
 use gpui_component::ActiveTheme;
@@ -151,6 +151,20 @@ impl Root {
                 shell.phone_back(window, cx, commit, offset)
             })
         })
+    }
+
+    /// A swipe that starts inside the composer belongs to the field.
+    pub fn phone_back_touch_allowed(
+        &self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        self.phase == Seen::Open
+            && !self.flow.shows()
+            && self.chats.as_ref().is_some_and(|shell| {
+                shell.read(cx).phone_back_touch_allowed(at, window, cx)
+            })
     }
 
     /// Query or reveal search from the header of an open phone screen.

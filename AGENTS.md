@@ -83,6 +83,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 # navigation
 
+for iOS client work, start with [the iOS agent guide](apps/ios/AGENTS.md).
+
 do not read whole directories. read only the lines that the task needs.
 
 1. find a symbol: `rg '^Name\t' tags`. if the result is missing or old, use

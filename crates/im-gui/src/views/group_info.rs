@@ -4,8 +4,8 @@
 use super::info::InfoPanel;
 use super::theme;
 use super::{
-    buttons, field_row, form_button, form_input, perform_in, popup, sheet,
-    window_layer, MenuEntry,
+    buttons, deferred_window_layer, field_row, form_button, form_input,
+    perform_in, phone_input_layer, popup, sheet, window_layer, MenuEntry,
 };
 use crate::model::chat_menu::{group_invite_block, group_title_block};
 use crate::model::members::{
@@ -736,23 +736,37 @@ impl InfoPanel {
             field.focus(window, cx);
         });
         self.title_open = true;
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
         cx.notify();
     }
 
-    fn close_group_title(&mut self, cx: &mut Context<Self>) {
+    fn close_group_title(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
         self.title_open = false;
         self.refocus = true;
         cx.notify();
     }
 
     /// Sets the group title for all members.
-    pub(crate) fn submit_title(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_title(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.title_open
             && self
                 .group_chat(cx)
                 .is_none_or(|chat| group_title_block(chat).is_some())
         {
-            self.close_group_title(cx);
+            self.close_group_title(window, cx);
             return;
         }
         let title = self.title.read(cx).value().trim().to_owned();
@@ -760,7 +774,7 @@ impl InfoPanel {
             return;
         }
         if self.title_open {
-            self.close_group_title(cx);
+            self.close_group_title(window, cx);
         }
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Title(title), cx);
@@ -876,7 +890,11 @@ impl InfoPanel {
         text
     }
 
-    fn admin_part(&self, panel: Div, cx: &mut Context<Self>) -> Div {
+    pub(super) fn admin_part(
+        &self,
+        panel: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let Some(chat) = self.group_chat(cx) else {
             return panel;
         };
@@ -889,6 +907,7 @@ impl InfoPanel {
                 div()
                     .text_sm()
                     .text_color(muted)
+                    .debug_selector(|| "admin-rights".into())
                     .child("Rights of the admin role"),
             );
             for (right, name) in ADMIN_RIGHTS {
@@ -904,11 +923,7 @@ impl InfoPanel {
                 );
             }
         }
-        if crate::mobile::is_phone(cx) {
-            panel
-        } else {
-            panel.child(self.leave_button(cx))
-        }
+        panel
     }
 
     // Up and Down move in the members; Enter and Shift-F10 open the
@@ -1109,7 +1124,11 @@ impl InfoPanel {
             )
             .child(list);
         let panel = self.invite_part(panel, cx);
-        let mut panel = self.admin_part(panel, cx);
+        let mut panel = if phone {
+            panel
+        } else {
+            self.admin_part(panel, cx).child(self.leave_button(cx))
+        };
         if let Some((_, menu, at)) = &self.group.menu {
             let menu = anchored()
                 .position(*at)
@@ -1130,14 +1149,8 @@ impl InfoPanel {
     ) -> Vec<AnyElement> {
         let mut sheets = Vec::new();
         if self.invite_open && !self.link_open {
-            let close = super::sheet_close("group-invite-close", cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_group_invite(cx)
-                }));
-            let (card, close) =
-                super::sheet_with_close("Invite to group", close, cx);
-            let mut card =
-                card.debug_selector(|| "group-invite-sheet".into());
+            let mut card = sheet("Invite to group", cx)
+                .debug_selector(|| "group-invite-sheet".into());
             if self.can_invite(cx) {
                 card = card.child(self.invite_options(cx));
             } else if let Some(reason) =
@@ -1145,10 +1158,23 @@ impl InfoPanel {
             {
                 card = card.child(reason);
             }
-            if let Some(close) = close {
+            if !crate::mobile::is_phone(cx) {
+                let close = super::sheet_close("group-invite-close", cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_group_invite(cx)
+                    }));
                 card = card.child(buttons(cx).child(close));
             }
-            sheets.push(window_layer(card, window, cx));
+            let dismiss = cx.listener(|this, _, _, cx| {
+                this.close_group_invite(cx);
+            });
+            let overlay = phone_input_layer(
+                card,
+                "group-invite-scroll",
+                move |window, cx| dismiss(&(), window, cx),
+                cx,
+            );
+            sheets.push(deferred_window_layer(overlay, window, cx));
         }
         if self.title_open {
             let card = sheet("Rename group", cx)
@@ -1161,8 +1187,10 @@ impl InfoPanel {
                                 form_button("group-title-cancel", cx)
                                     .label("Cancel")
                                     .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.close_group_title(cx)
+                                        |this, _, window, cx| {
+                                            this.close_group_title(
+                                                window, cx,
+                                            )
                                         },
                                     )),
                             )
@@ -1175,7 +1203,9 @@ impl InfoPanel {
                                 .primary()
                                 .label("Rename")
                                 .on_click(cx.listener(
-                                    |this, _, _, cx| this.submit_title(cx),
+                                    |this, _, window, cx| {
+                                        this.submit_title(window, cx)
+                                    },
                                 )),
                         ),
                 );
@@ -1184,8 +1214,7 @@ impl InfoPanel {
                 "rename-group-form",
                 cx,
                 cx.listener(|this, _, window, cx| {
-                    window.dismiss_virtual_keyboard();
-                    this.close_group_title(cx);
+                    this.close_group_title(window, cx);
                 }),
             );
             sheets.push(window_layer(card, window, cx));
@@ -1545,25 +1574,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn phone_group_info_renames_the_public_title(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
-        let (info, bridge, cx) = info(cx);
-        let at = cx.debug_bounds("info-rename-group").unwrap().center();
-        cx.simulate_click(at, Default::default());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("group-title-sheet").is_some());
-        cx.update(|window, cx| {
-            let title = info.read(cx).title.clone();
-            title.update(cx, |title, cx| {
-                title.set_value("New title", window, cx)
-            });
-        });
-        let at = cx.debug_bounds("group-title-save").unwrap().center();
-        cx.simulate_click(at, Default::default());
-        assert_eq!(performed(&bridge, cx), ["Title New title"]);
-    }
-
-    #[gpui::test]
     fn phone_hold_on_a_member_opens_their_actions(
         cx: &mut TestAppContext,
     ) {
@@ -1786,7 +1796,7 @@ mod tests {
             info.update(cx, |info, cx| {
                 info.title
                     .update(cx, |f, cx| f.set_value("Team B", window, cx));
-                info.submit_title(cx);
+                info.submit_title(window, cx);
             })
         });
         assert_eq!(performed(&bridge, cx), ["Title Team B"]);

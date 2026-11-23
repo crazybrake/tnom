@@ -453,13 +453,18 @@ pub(crate) fn window_layer(
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
+    deferred_window_layer(layer(card, cx), window, cx)
+}
+
+pub(super) fn deferred_window_layer(
+    overlay: Div,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let bounds = crate::mobile::content_bounds(window, cx);
     let size = bounds.size;
-    let cover = div()
-        .relative()
-        .w(size.width)
-        .h(size.height)
-        .child(layer(card, cx));
+    let cover =
+        div().relative().w(size.width).h(size.height).child(overlay);
     deferred(anchored().position(bounds.origin).child(cover))
         .with_priority(1)
         .into_any_element()

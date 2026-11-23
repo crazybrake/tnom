@@ -22,6 +22,7 @@ pub struct ViewState {
     pub auto_select: bool,
     pub(crate) composer_update: Option<Zeroizing<String>>,
     pub(crate) read_pending: bool,
+    pub(crate) created_group: bool,
     /// A send of a code that waits for a second send of the same text.
     pub code_confirm: Option<CodeConfirm>,
     /// A terminal `/join` that waits for a second Enter.
@@ -60,6 +61,7 @@ impl ViewState {
             auto_select,
             composer_update: None,
             read_pending: false,
+            created_group: false,
             code_confirm: None,
             join_confirm: None,
         }
@@ -71,6 +73,7 @@ impl ViewState {
         self.search = None;
         self.new_marker = None;
         self.read_pending = false;
+        self.created_group = false;
         self.at_bottom = true;
         self.code_confirm = None;
         self.join_confirm = None;

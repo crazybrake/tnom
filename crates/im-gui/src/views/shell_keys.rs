@@ -11,8 +11,10 @@ use crate::model::keys::{
 use crate::model::layout::Info;
 use gpui::{
     actions, point, px, Anchor, App, Context, Div, Focusable,
-    InteractiveElement, KeyBinding, Keystroke, Subscription, Window,
+    InteractiveElement, KeyBinding, Keystroke, Pixels, Point,
+    Subscription, Window,
 };
+use gpui_component::input::MoveLeft;
 use im_app::action::Action;
 use im_app::state::Panel;
 
@@ -181,9 +183,49 @@ impl Shell {
         if self.covered(cx) {
             return;
         }
+        if crate::mobile::is_phone(cx) {
+            if stroke.key == "escape" && mods == Mods::default() {
+                if self.phone_back(window, cx, true, 0.) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            if stroke.key == "enter"
+                && mods == (Mods { command: true, ..Mods::default() })
+                && self.layout(window, cx).chat
+                && self.layers(window, cx).is_empty()
+                && self
+                    .composer
+                    .read(cx)
+                    .input
+                    .focus_handle(cx)
+                    .is_focused(window)
+            {
+                cx.stop_propagation();
+                self.composer
+                    .update(cx, |composer, cx| composer.enter(window, cx));
+                return;
+            }
+        }
         let Some(key) = key_of(&stroke.key, mods) else {
             return;
         };
+        if crate::mobile::is_phone(cx)
+            && matches!(
+                key,
+                Key::Left
+                    | Key::Right
+                    | Key::Up
+                    | Key::Down
+                    | Key::Home
+                    | Key::End
+            )
+            && window.focused(cx).is_some_and(|focus| {
+                window.is_action_available_in(&MoveLeft, &focus)
+            })
+        {
+            return;
+        }
         // the Status sheet has one button, Close: Enter presses it, and
         // the field under the sheet gets no Enter.
         if key == Key::Enter && self.status_open(cx) {
@@ -395,6 +437,17 @@ impl Shell {
         true
     }
 
+    pub(super) fn phone_back_touch_allowed(
+        &self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        !self.layout(window, cx).chat
+            || !self.layers(window, cx).is_empty()
+            || !self.composer.read(cx).contains_phone_input(at)
+    }
+
     pub(super) fn phone_back(
         &mut self,
         window: &mut Window,
@@ -429,6 +482,10 @@ impl Shell {
             return preview;
         }
         if commit {
+            if layer.is_none() && self.phone_back_offset == px(0.) {
+                self.close_chat(window, cx);
+                return true;
+            }
             if layer != Some(Layer::InfoOver) {
                 self.phone_back_offset = px(0.);
             }
@@ -462,7 +519,9 @@ impl Shell {
                 }
             }
             Layer::Dialog => {
-                if self.chat_appearance.is_some() {
+                if self.chat_appearance.is_some()
+                    && !self.info.read(cx).has_dialog()
+                {
                     self.dismiss_chat_settings(window, cx);
                     return;
                 }

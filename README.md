@@ -31,53 +31,55 @@ arm64, iOS 17 minimum), then use `bash apps/ios/run.sh` (default device:
 `booted`). `bash apps/ios/build.sh device` compiles for a physical phone;
 signing and installation can use a free Apple Personal Team (seven-day
 profile). after setup, `bash apps/ios/install.sh YOUR-IPHONE-UDID` signs
-and installs the Debug build; the device argument is required. see the
-iOS document for defaults, device selection, and verification limits.
-a failed first device link resumes setup after unlock instead of opening
-an empty client. setup errors distinguish local storage, server
-connection, server refusal, and known device-link failures.
-the GUI lists chats by their newest message, with the newest at the top
-and empty chats at the end. on iOS, a chat slides in from the right when
-opened from the list and slides back out over the list when the back
-button is used, with Reduce Motion off.
-swipe right to close the top sheet or return from
-Info to a chat and from a chat to the list. with Reduce Motion off,
-Info and the chat follow the finger and reveal the previous screen.
-profile biometrics start only when the app is active and protected data
-is available. a protected-data
-lock blocks profile resume until iOS signals that the data is available.
-on iOS, pull down on the chat list at its top or tap Chats to reveal
-the list search. use the magnifying glass inside a chat to search
-messages and move between matches with the outlined round arrow buttons.
-the keyboard stays open when you tap a match arrow or jump to the newest
-message.
-the message field and search use the same rounded outline and focus ring.
-on iOS, the action panel unfolds below `+` in Chats for groups,
-invitations, entering a code, and **Settings**. tap outside the panel
-to close it. Settings slides up from the bottom and scrolls if it is
-too tall. it shows the app version, device linking, and appearance
-choices. swipe its handle down or tap outside to close it.
-the iOS Chats header displays the connection state.
-tap the chat header to slide into Info. the ellipsis opens a sheet
-from the bottom when there are more chat actions available.
-Create group opens the keyboard. in landscape, the title and Create
-share a row above it. Invite someone opens the keyboard for the chat
-name. choose **Paste the code** from the `+` panel to use a code from
-the clipboard. a group link offers an optional note before joining.
-tap outside an input sheet to dismiss it.
-the password screen has a switch for biometric unlock on future opens.
-open Info from the chat header or the **Info** action in the chat sheet.
-use **Settings** there to apply and save the chat's own colors.
-phone keyboard dismissal covers taps in empty chat space as well as
-messages. targeted view tests pass, and the owner confirmed dismissal.
-password and ordinary text use separate native input objects across a
-mode change, so message input does not retain the password suggestion.
-native transition and Rust ownership checks pass. the owner confirmed
-password fallback without a crash. after password unlock, neither the
-group composer nor the new-group form showed a key icon or flickered
-while typing.
-the [2026-11-14 handover](docs/ios-handoff-2026-11-14.md) records the
-installed build, unfinished changes, keyboard findings, and test limits.
+and installs the Debug build; the device argument is required. see the iOS
+document for defaults, device selection, and verification limits. a failed
+first device link resumes setup after unlock instead of opening an empty
+client. setup errors distinguish local storage, server connection, server
+refusal, and known device-link failures. the GUI lists chats by their
+newest message, with the newest at the top and empty chats at the end. on
+iOS, a chat slides in from the right when opened from the list and slides
+back out over the list when the back button is used, with Reduce Motion
+off. swipe right to close the top sheet or return from Info to a chat and
+from a chat to the list. with Reduce Motion off, Info and the chat follow
+the finger and reveal the previous screen. profile biometrics start only
+when the app is active and protected data is available. a protected-data
+lock blocks profile resume until iOS signals that the data is available. on
+iOS, pull down on the chat list at its top or tap Chats to reveal the list
+search. use the magnifying glass inside a chat to search messages and move
+between matches with the outlined round arrow buttons. the keyboard stays
+open when you tap a match arrow or jump to the newest message. the message
+field and search use the same rounded outline and focus ring. on iOS, the
+action panel unfolds below `+` in Chats for groups, invitations, entering a
+code, and **Settings**. tap outside the panel to close it. Settings slides
+up from the bottom and scrolls if it is too tall. it shows the app version,
+device linking, and appearance choices. swipe its handle down or tap
+outside to close it. the iOS Chats header displays the connection state.
+tap the chat header to slide into Info. the ellipsis highlights while
+pressed and opens a bottom sheet when chat actions are available. Create
+group opens the keyboard and opens the chat after creation. in landscape,
+the title and Create share a row above the keyboard. Invite someone and the
+rename forms open the keyboard for the name. choose **Paste the code** from
+the `+` panel to use a code from the clipboard. a group link offers an
+optional note before joining. tap outside an input sheet to dismiss it. the
+password screen has a switch for biometric unlock on future opens. open
+Info from the chat header or the **Info** action in the chat sheet. use
+**Settings** there to choose chat colors and edit the local name. group
+settings also offer title and admin rights controls to those with
+permission. **Invite** opens a bottom sheet over the chat. tap outside to
+close it. phone keyboard dismissal covers taps in empty chat space as
+well as messages. targeted view tests pass, and the owner confirmed
+dismissal. on an external keyboard, Esc goes back one step. in the
+message field, Enter inserts a line break and Cmd-Enter sends. in text
+fields, use arrow keys to move the cursor and Shift to select.
+drags that start in the message input or on a focused field's
+selection handles stay with text editing.
+password and ordinary text use separate native input objects across a mode
+change, so message input does not retain the password suggestion. native
+transition and Rust ownership checks pass. the owner confirmed password
+fallback without a crash. after password unlock, neither the group composer
+nor the new-group form showed a key icon or flickered while typing. the
+[2026-11-14 handover](docs/ios-handoff-2026-11-14.md) records the installed
+build, unfinished changes, keyboard findings, and test limits.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and

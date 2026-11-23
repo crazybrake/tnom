@@ -111,6 +111,27 @@ if "fn edit_caret_rect(" not in text:
     if text.count(doc) != 1:
         raise RuntimeError("pinned iOS caret documentation anchor changed")
     text = text.replace(doc, caret + doc)
+if "fn focused_input_rect(" not in text:
+    marker = "    pub fn edit_caret_rect("
+    if text.count(marker) != 1:
+        raise RuntimeError("pinned iOS input geometry anchor changed")
+    geometry = """    pub fn focused_input_rect(&self) -> Option<ObjcCGRect> {
+        let mut handler = self.input_handler.try_borrow_mut().ok()?;
+        let handler = handler.as_mut()?;
+        if !handler.query_accepts_focused_text_input() {
+            return None;
+        }
+        let field = handler.element_bounds()?;
+        Some(ObjcCGRect::new(
+            f64::from(field.left()),
+            f64::from(field.top()),
+            f64::from(field.size.width),
+            f64::from(field.size.height),
+        ))
+    }
+
+"""
+    text = text.replace(marker, geometry + marker)
 window.write_text(text)
 # The host test compiles this exact ownership implementation too.
 (source / "src/ios/input_handoff.rs").write_bytes(
@@ -174,6 +195,26 @@ pub unsafe extern "C" fn gpui_ios_caret_rect(
         return false;
     };
     unsafe { rect.write(caret) };
+    true
+}
+"""
+if "fn gpui_ios_focused_input_rect(" not in text:
+    text += """
+
+/// The host supplies writable storage for the focused field rectangle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpui_ios_focused_input_rect(
+    window: *mut c_void,
+    rect: *mut super::cg_types::ObjcCGRect,
+) -> bool {
+    if window.is_null() || rect.is_null() {
+        return false;
+    }
+    let window = unsafe { &*(window as *const super::window::IosWindow) };
+    let Some(field) = window.focused_input_rect() else {
+        return false;
+    };
+    unsafe { rect.write(field) };
     true
 }
 """

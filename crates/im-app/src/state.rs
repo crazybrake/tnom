@@ -287,6 +287,13 @@ impl AppState {
         }
     }
 
+    /// A successful local creation selected a group in this view.
+    pub fn take_created_group(&mut self, view: ViewId) -> bool {
+        self.views
+            .get_mut(&view)
+            .is_some_and(|view| std::mem::take(&mut view.created_group))
+    }
+
     pub fn set_auto_select(&mut self, id: ViewId, on: bool) {
         if let Some(view) = self.views.get_mut(&id) {
             view.auto_select = on;
@@ -1143,6 +1150,7 @@ impl AppState {
             Event::Created(chat, snapshot) => {
                 self.adopt(snapshot);
                 self.select(chat);
+                self.cur_mut().created_group = true;
                 self.action_pending = false;
                 let text = match crate::text::home_server(
                     &self.snapshot.gateways,

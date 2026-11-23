@@ -40,7 +40,14 @@ impl Toast {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let state = &self.bridge.read(cx).session.state;
         let notice = state.notice.as_ref();
-        let text = notice.filter(|n| !n.error).map(|n| n.text.clone());
+        let phone = crate::mobile::is_phone(cx);
+        let text = notice
+            .filter(|n| {
+                !n.error
+                    && !(phone
+                        && n.hint == Some(im_app::state::GROUP_HINT))
+            })
+            .map(|n| n.text.clone());
         if text == self.seen {
             return;
         }

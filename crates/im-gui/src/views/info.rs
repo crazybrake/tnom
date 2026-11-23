@@ -1,8 +1,12 @@
 //! The Info panel of the open chat: the local chat name and the
 //! verification state. Also the Status sheet of the profile.
 use super::group_info::GroupUi;
-use super::{buttons, field_row, layer, perform_in, sheet, window_layer};
+use super::{
+    buttons, field_row, form_button, form_input, layer, perform_in, sheet,
+    window_layer,
+};
 use crate::bridge::Bridge;
+use crate::model::chat_menu::group_title_block;
 use crate::model::members::sections;
 use crate::model::members::{
     chat_balance, chat_registered, direct_access, MemberAction,
@@ -12,8 +16,8 @@ use gpui::{
     Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::button::ButtonVariants;
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
@@ -37,8 +41,10 @@ pub struct InfoPanel {
     pub(crate) link_days: Entity<InputState>,
     pub(crate) link_open: bool,
     pub(crate) link_error: Option<&'static str>,
+    pub(crate) invite_open: bool,
     /// The group title field, for a member with the edit right.
     pub(crate) title: Entity<InputState>,
+    pub(crate) title_open: bool,
     pub(crate) leave_open: bool,
     /// The field of the rename sheet; the sheet shows while it is
     /// open.
@@ -60,6 +66,10 @@ pub struct InfoPanel {
     chat: Option<ChatId>,
     _subscriptions: Vec<Subscription>,
 }
+
+pub(super) struct OpenChatAppearance;
+
+impl gpui::EventEmitter<OpenChatAppearance> for InfoPanel {}
 
 impl InfoPanel {
     pub fn new(
@@ -127,7 +137,9 @@ impl InfoPanel {
             link_days,
             link_open: false,
             link_error: None,
+            invite_open: false,
             title,
+            title_open: false,
             leave_open: false,
             rename_field,
             rename_open: false,
@@ -177,6 +189,12 @@ impl InfoPanel {
         let id = active.map(|chat| chat.id.clone());
         if id != self.chat {
             self.notice = None;
+            if crate::mobile::is_phone(cx) {
+                self.invite_open = false;
+                self.title_open = false;
+                self.link_open = false;
+                self.leave_open = false;
+            }
             let label = active.map(|c| clean_text(&c.label));
             let label = label.unwrap_or_default();
             let own = active
@@ -255,16 +273,16 @@ impl InfoPanel {
                     .child("Only on this device; empty resets"),
             )
             .child(field_row(
-                Input::new(&self.rename_field),
-                Button::new("rename-yes")
+                form_input(&self.rename_field, cx),
+                form_button("rename-yes", cx)
                     .primary()
                     .label("Rename")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.submit_rename(cx)
                     })),
             ))
-            .child(buttons().child(
-                Button::new("rename-cancel").label("Cancel").on_click(
+            .child(buttons(cx).child(
+                form_button("rename-cancel", cx).label("Cancel").on_click(
                     cx.listener(|this, _, _, cx| this.cancel_rename(cx)),
                 ),
             ));
@@ -300,6 +318,7 @@ impl Render for InfoPanel {
             return div().into_any_element();
         };
         let direct = chat.kind == GroupKind::Direct;
+        let phone = crate::mobile::is_phone(cx);
         let direct_item = direct
             .then(|| {
                 let balance = chat_balance(&state.snapshot.gateways, chat);
@@ -341,8 +360,8 @@ impl Render for InfoPanel {
             .child(field_row(
                 div()
                     .debug_selector(|| "name-field".into())
-                    .child(Input::new(&self.name)),
-                Button::new("rename")
+                    .child(form_input(&self.name, cx)),
+                form_button("rename", cx)
                     .debug_selector(|| "rename".into())
                     .label("Rename")
                     .on_click(
@@ -359,16 +378,26 @@ impl Render for InfoPanel {
                 title
             };
             panel = panel.child(label("Group title, for all members"));
-            panel = if sections(chat).title {
+            panel = if !phone && sections(chat).title {
                 panel.child(field_row(
                     div()
                         .debug_selector(|| "title-field".into())
-                        .child(Input::new(&self.title)),
-                    Button::new("set-title")
+                        .child(form_input(&self.title, cx)),
+                    form_button("set-title", cx)
                         .debug_selector(|| "set-title".into())
                         .label("Set title")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.submit_title(cx)
+                        })),
+                ))
+            } else if phone && group_title_block(chat).is_none() {
+                panel.child(field_row(
+                    div().min_w_0().child(title),
+                    form_button("info-rename-group", cx)
+                        .debug_selector(|| "info-rename-group".into())
+                        .label("Rename group")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_group_title(window, cx)
                         })),
                 ))
             } else {
@@ -379,8 +408,8 @@ impl Render for InfoPanel {
                 .child(field_row(
                     div()
                         .debug_selector(|| "own-field".into())
-                        .child(Input::new(&self.own)),
-                    Button::new("own-name")
+                        .child(form_input(&self.own, cx)),
+                    form_button("own-name", cx)
                         .debug_selector(|| "own-name".into())
                         .label("Set name")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -399,7 +428,7 @@ impl Render for InfoPanel {
                     .child(div().flex_1().child(shown))
                     .when(ready, |row| {
                         row.child(
-                            Button::new("verify")
+                            form_button("verify", cx)
                                 .debug_selector(|| "verify".into())
                                 .label("Verify")
                                 .on_click(move |_, _, cx| {
@@ -422,7 +451,7 @@ impl Render for InfoPanel {
                             format!("{} ({reason})", action.label()),
                         )),
                         (None, Some(peer)) => panel.child(
-                            Button::new("direct-access")
+                            form_button("direct-access", cx)
                                 .debug_selector(|| "direct-access".into())
                                 .label(action.label())
                                 .on_click(move |_, _, cx| {
@@ -439,16 +468,18 @@ impl Render for InfoPanel {
                         (None, None) => panel,
                     };
             }
+            if !phone {
+                panel = panel.child(self.leave_button(cx));
+            }
+        }
+        if phone {
             panel = panel.child(
-                div().pt(super::theme::tokens().space[2]).child(
-                    Button::new("delete-chat")
-                        .danger()
-                        .label("Delete the chat")
-                        .debug_selector(|| "delete-chat".into())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.ask_leave(cx)
-                        })),
-                ),
+                form_button("chat-settings", cx)
+                    .debug_selector(|| "chat-settings".into())
+                    .label("Settings")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(OpenChatAppearance);
+                    })),
             );
         }
         // The server of this chat and its invitations left; the Status
@@ -469,6 +500,9 @@ impl Render for InfoPanel {
                     .child(div().flex_1().truncate().child(name))
                     .child(div().child(balance)),
             );
+        }
+        if phone {
+            panel = panel.child(self.leave_button(cx));
         }
         if std::mem::take(&mut self.refocus) {
             let focus = self.group.focus.clone();
@@ -525,9 +559,9 @@ pub fn delete_here_sheet(
         .debug_selector(|| "delete-here-sheet".into())
         .child(div().text_sm().text_color(muted).child(text))
         .child(
-            buttons()
+            buttons(cx)
                 .child(
-                    Button::new("delete-here-no")
+                    form_button("delete-here-no", cx)
                         .label("Cancel")
                         .on_click(move |_, _, cx| {
                             perform_in(
@@ -539,7 +573,7 @@ pub fn delete_here_sheet(
                         }),
                 )
                 .child(
-                    Button::new("delete-here-yes")
+                    form_button("delete-here-yes", cx)
                         .danger()
                         .label("Delete")
                         .debug_selector(|| "delete-here-yes".into())
@@ -559,7 +593,9 @@ pub fn status_sheet(
     cx: &App,
 ) -> Option<AnyElement> {
     let state = &bridge.read(cx).session.state;
-    if !matches!(state.view_in(view).panel, Panel::Status) {
+    if crate::mobile::is_phone(cx)
+        || !matches!(state.view_in(view).panel, Panel::Status)
+    {
         return None;
     }
     let muted = cx.theme().muted_foreground;
@@ -580,7 +616,7 @@ pub fn status_sheet(
         );
     }
     if let Some(close) = close {
-        card = card.child(buttons().child(close.primary()));
+        card = card.child(buttons(cx).child(close.primary()));
     }
     Some(layer(card, cx).into_any_element())
 }

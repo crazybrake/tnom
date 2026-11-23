@@ -2,6 +2,7 @@
 use super::shell::Shell;
 use super::theme::{self, Icon, PHONE_CONTROL_SIZE};
 use super::windows::TRAFFIC_LIGHTS;
+use crate::model::chat_menu::phone_chat_actions;
 use crate::model::header::{header_lines, Subtitle};
 use crate::model::layout::Layout;
 use gpui::{
@@ -43,9 +44,6 @@ impl Shell {
     ) -> Stateful<Div> {
         let t = theme::tokens();
         let state = &self.bridge().read(cx).session.state;
-        let lines = state.active_chat_of(self.view).map(|chat| {
-            (chat.id.clone(), header_lines(chat, state.chat_online(chat)))
-        });
         let theme = cx.theme();
         let ring = theme.ring;
         let mut bar = div()
@@ -78,8 +76,7 @@ impl Shell {
                 .tooltip("Chats")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
-                        window.dismiss_virtual_keyboard();
-                        this.open_list(window, cx)
+                        this.close_chat(window, cx);
                     }
                 }));
             if let Some(count) = self.back_count(cx) {
@@ -87,9 +84,14 @@ impl Shell {
             }
             bar = bar.child(back);
         }
-        let Some((id, (title, subtitle))) = lines else {
+        let Some(chat) = state.active_chat_of(self.view) else {
             return bar;
         };
+        let (title, subtitle) =
+            header_lines(chat, state.chat_online(chat));
+        let has_menu = !crate::mobile::is_phone(cx)
+            || !phone_chat_actions(chat, &state.snapshot.gateways)
+                .is_empty();
         let muted = theme::muted_text(cx);
         let warn = theme.warning;
         let mut text = div().flex_1().min_w_0().flex().flex_col().child(
@@ -111,13 +113,20 @@ impl Shell {
         }
         let who = div()
             .id("who")
+            .debug_selector(|| "chat-info-header".into())
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap(t.space[2])
             .cursor_pointer()
-            .child(theme::avatar(&title, id.as_bytes(), t.avatar_header))
+            .child(theme::chat_avatar(
+                &title,
+                &chat.id,
+                t.avatar_header,
+                &state.appearance,
+                cx,
+            ))
             .child(text)
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.take_drag() {
@@ -127,9 +136,19 @@ impl Shell {
             }));
         let more_focused = self.header_focus.is_focused(window);
         let mut more = Button::new("more")
+            .debug_selector(|| "chat-more".into())
             .ghost()
             .icon(theme::icon(Icon::Ellipsis))
-            .tooltip("Chat menu")
+            .tooltip(if crate::mobile::is_phone(cx) {
+                "Chat actions"
+            } else {
+                "Chat menu"
+            })
+            .when(crate::mobile::is_phone(cx), |button| {
+                button
+                    .size(PHONE_CONTROL_SIZE)
+                    .accessibility_label("Chat actions")
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.take_drag() {
                     this.more(window, cx)
@@ -155,6 +174,6 @@ impl Shell {
                         }
                     })),
             )
-            .child(more)
+            .when(has_menu, |bar| bar.child(more))
     }
 }

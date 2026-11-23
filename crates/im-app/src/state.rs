@@ -9,11 +9,14 @@ use im_core::client::{
     Delivery, InviteOptions, JoinProblem, MessageId, MessageView, Problem,
     Setup, Snapshot, Verification,
 };
+use im_core::client::{Appearance, AppearanceField};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
+
+type AppearanceChange = (Option<ChatId>, AppearanceField, Option<u32>);
 
 /// A member of the active group: by a typed name or by its ID.
 enum Who {
@@ -120,6 +123,9 @@ struct WaitingSend {
 pub struct AppState {
     pub phase: Phase,
     pub snapshot: Snapshot,
+    pub appearance: Appearance,
+    saved_appearance: Appearance,
+    pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
     pub path: PathBuf,
     pub notice: Option<Notice>,
@@ -201,6 +207,9 @@ impl AppState {
             notice: None,
             debug: debug.then(DebugStats::default),
             startup_failures: 0,
+            appearance: Appearance::default(),
+            saved_appearance: Appearance::default(),
+            pending_appearance: VecDeque::new(),
             action_failures: 0,
             unlock_failure: None,
             known_chats: None,
@@ -990,11 +999,30 @@ impl AppState {
         self.current = ViewId::MAIN;
     }
 
+    fn refresh_appearance(&mut self) {
+        self.appearance.clone_from(&self.saved_appearance);
+        for (chat, field, color) in &self.pending_appearance {
+            self.appearance.set(chat.as_deref(), *field, *color);
+        }
+    }
+
     fn apply_current(&mut self, event: Event) {
         match event {
             Event::NeedsSetup => {
                 self.phase = Phase::NeedsSetup;
                 self.say("Complete the service setup");
+            }
+            Event::Appearance(appearance) => {
+                self.saved_appearance = appearance;
+                self.refresh_appearance();
+            }
+            Event::AppearanceSaved(result) => {
+                self.pending_appearance.pop_front();
+                match result {
+                    Ok(appearance) => self.saved_appearance = appearance,
+                    Err(problem) => self.fail(problem),
+                }
+                self.refresh_appearance();
             }
             Event::Ready(snapshot) => {
                 self.phase = Phase::Open;
@@ -1889,6 +1917,21 @@ impl AppState {
             }
             Action::SetCodeWarning(on) => {
                 return vec![Command::SetCodeWarning(on)];
+            }
+            Action::LoadAppearance => {
+                return vec![Command::LoadAppearance]
+            }
+            Action::SetAppearance(chat, field, color) => {
+                if !matches!(self.phase, Phase::Open) {
+                    return Vec::new();
+                }
+                self.appearance.set(chat.as_deref(), field, color);
+                self.pending_appearance.push_back((
+                    chat.clone(),
+                    field,
+                    color,
+                ));
+                return vec![Command::SetAppearance(chat, field, color)];
             }
             Action::EditDraft(text) => self.edit_draft(text),
             Action::MarkRead => {

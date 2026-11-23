@@ -1,5 +1,5 @@
 use crate::worker::Start;
-use im_core::client::{ChatId, NewDirect};
+use im_core::client::{AppearanceField, ChatId, NewDirect};
 use im_core::group::{MemberId, Role};
 use im_core::server_code::ServerCode;
 use im_wire::Token;
@@ -44,6 +44,8 @@ pub enum Action {
     ShowSettings,
     /// Turns the warning before a code goes into a chat on or off.
     SetCodeWarning(bool),
+    LoadAppearance,
+    SetAppearance(Option<ChatId>, AppearanceField, Option<u32>),
     EditDraft(Zeroizing<String>),
     MarkRead,
     Unlock {

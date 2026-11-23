@@ -132,12 +132,16 @@ impl Shell {
             || self.new_chat.read(cx).is_open()
             || self.devices.read(cx).is_open()
             || self.about.read(cx).is_open()
+            || self.chat_appearance.is_some()
             || panel
             || info
         {
             layers.push(Layer::Dialog);
         }
-        if self.menu.is_some() || feed.has_menu() {
+        if self.menu.is_some()
+            || self.phone_chat_actions_chat.is_some()
+            || feed.has_menu()
+        {
             layers.push(Layer::Menu);
         }
         layers
@@ -398,7 +402,9 @@ impl Shell {
         commit: bool,
         offset: f32,
     ) -> bool {
-        if self.phone_info_close.is_some() {
+        if self.phone_info_close.is_some()
+            || self.phone_chat_close.is_some()
+        {
             return true;
         }
         if self.phone_back_offset != px(0.) && !commit && offset <= 0. {
@@ -416,6 +422,7 @@ impl Shell {
             let preview = matches!(layer, None | Some(Layer::InfoOver));
             if preview {
                 self.phone_open_timer = None;
+                self.phone_info_open = None;
                 self.phone_back_offset = px(offset);
                 cx.notify();
             }
@@ -446,6 +453,8 @@ impl Shell {
                 if self.menu.is_some() {
                     self.close_chat_menu(cx);
                     self.focus_default(window, cx);
+                } else if self.phone_chat_actions_chat.is_some() {
+                    self.dismiss_phone_chat_actions(window, cx);
                 } else {
                     self.feed.update(cx, |feed, cx| feed.close_menu(cx));
                     let focus = self.feed.read(cx).focus.clone();
@@ -453,6 +462,10 @@ impl Shell {
                 }
             }
             Layer::Dialog => {
+                if self.chat_appearance.is_some() {
+                    self.dismiss_chat_settings(window, cx);
+                    return;
+                }
                 let state = &self.bridge().read(cx).session.state;
                 if state.delete_here.is_some() {
                     let view = self.view;
@@ -590,7 +603,11 @@ impl Shell {
                 },
             ))
             .on_action(cx.listener(|this, _: &ShowInfo, window, cx| {
-                this.info.update(cx, |info, cx| info.toggle(window, cx))
+                if this.info.read(cx).open {
+                    this.close_info(window, cx);
+                } else {
+                    this.show_info(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
                 this.show_status(cx)

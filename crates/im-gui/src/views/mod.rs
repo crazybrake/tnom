@@ -1,6 +1,7 @@
 //! GPUI views. Only this module tree, `bridge.rs`, and `main.rs` use
 //! GPUI types.
 mod about;
+mod appearance;
 mod chat_menu;
 mod composer;
 mod devices;
@@ -28,10 +29,11 @@ pub use shell_keys::{ShowAbout, ShowDevices, ShowEmoji};
 use crate::bridge::Bridge;
 use gpui::{
     anchored, deferred, div, prelude::FluentBuilder, px, AnyElement, App,
-    Div, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, StatefulInteractiveElement, Styled, Window,
+    Div, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::Button;
+use gpui_component::input::{Input, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
@@ -202,6 +204,47 @@ fn sheet_title_row(title: &str, close: Button) -> Div {
 
 pub(super) const SETTINGS_MOTION: std::time::Duration =
     std::time::Duration::from_millis(180);
+pub(super) const PHONE_PANEL_RADIUS: Pixels = px(28.);
+
+fn phone_overlay_insets(cx: &App) -> (Pixels, Pixels) {
+    let Some(mobile) = cx.try_global::<crate::mobile::Mobile>() else {
+        return (px(0.), px(0.));
+    };
+    let insets = mobile.insets;
+    let bottom = if insets.keyboard > insets.bottom {
+        px(0.)
+    } else {
+        px(insets.bottom.max(0.))
+    };
+    (px(insets.top.max(0.)), bottom)
+}
+
+fn modal_backdrop(cx: &App) -> Div {
+    let (top, bottom) = phone_overlay_insets(cx);
+    div()
+        .absolute()
+        .inset_0()
+        .top(-top)
+        .bottom(-bottom)
+        .bg(cx.theme().overlay)
+}
+
+pub(super) fn dismiss_form_outside(
+    card: Div,
+    id: &'static str,
+    cx: &App,
+    dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    if !crate::mobile::is_phone(cx) {
+        return card;
+    }
+    div().child(
+        card.max_w(gpui::relative(0.94))
+            .mx_auto()
+            .id(id)
+            .on_mouse_down_out(dismiss),
+    )
+}
 
 pub(super) fn settings_exit<T: 'static>(
     window: &Window,
@@ -216,32 +259,34 @@ pub(super) fn settings_exit<T: 'static>(
     })
 }
 
-/// A phone settings panel is capped below the top of the safe area.
-/// Its title and close control stay outside the scrolling body.
-pub(crate) fn settings_layer(
-    title: &str,
-    content: Div,
-    close: Button,
+/// A capped, animated sheet over the current phone screen.
+fn phone_panel_layer(
+    panel: impl InteractiveElement + Styled + IntoElement + 'static,
     closing: bool,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
     use gpui::{relative, Animation, AnimationExt};
 
-    let panel = sheet_frame(cx)
+    let (top, bottom) = phone_overlay_insets(cx);
+    let panel = panel
         .relative()
-        .debug_selector(|| "settings-bottom-sheet".into())
+        .rounded(px(0.))
+        .rounded_t(PHONE_PANEL_RADIUS)
+        .max_w(relative(0.94))
         .max_h_full()
         .min_h_0()
-        .child(sheet_title_row(title, close))
-        .child(
-            content.id("settings-scroll").min_h_0().overflow_y_scroll(),
-        );
+        .occlude();
     let panel = if cx.reduce_motion() {
         panel.into_any_element()
     } else {
         panel
             .with_animation(
-                if closing { "settings-fall" } else { "settings-rise" },
+                if closing {
+                    "phone-sheet-fall"
+                } else {
+                    "phone-sheet-rise"
+                },
                 Animation::new(SETTINGS_MOTION),
                 move |panel, progress| {
                     let eased = 1. - (1. - progress).powi(3);
@@ -257,14 +302,124 @@ pub(crate) fn settings_layer(
     div()
         .absolute()
         .inset_0()
-        .pt_6()
+        .top(-top)
+        .bottom(-bottom)
+        .pt(px(24.) + top)
         .flex()
         .items_end()
         .justify_center()
         .overflow_hidden()
-        .bg(cx.theme().overlay)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(cx.theme().overlay)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    dismiss(window, cx);
+                }),
+        )
         .child(panel)
+}
+
+pub(super) fn phone_input_layer(
+    card: Div,
+    id: &'static str,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    if !crate::mobile::is_phone(cx) {
+        return layer(card, cx);
+    }
+    let (_, bottom) = phone_overlay_insets(cx);
+    phone_panel_layer(
+        card.id(id).overflow_y_scroll().pb(px(12.) + bottom),
+        false,
+        dismiss,
+        cx,
+    )
+}
+
+/// Keeps the drag handle and title above the scrolling settings.
+pub(super) fn settings_layer(
+    title: &str,
+    content: Div,
+    closing: bool,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let (_, bottom) = phone_overlay_insets(cx);
+    let dismiss = Rc::new(dismiss);
+    let swipe = dismiss.clone();
+    let grabber = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(24.))
+        .debug_selector(|| "settings-grabber".into())
+        .child(
+            div()
+                .w(px(36.))
+                .h(px(4.))
+                .rounded_full()
+                .bg(cx.theme().border),
+        )
+        .child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    window.on_mouse_event(
+                        move |event: &gpui::TouchDragEvent,
+                              phase,
+                              window,
+                              cx| {
+                            if phase != gpui::DispatchPhase::Bubble
+                                || !bounds.contains(&event.start_position)
+                            {
+                                return;
+                            }
+                            if event.phase == gpui::TouchPhase::Started {
+                                window.prevent_default();
+                            }
+                            if event.phase == gpui::TouchPhase::Ended {
+                                let shift =
+                                    event.position - event.start_position;
+                                if shift.y >= px(36.)
+                                    && shift.y > shift.x.abs()
+                                {
+                                    swipe(window, cx);
+                                }
+                            }
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+    let panel = sheet_frame(cx)
+        .pt_0()
+        .pb(px(12.) + bottom)
+        .debug_selector(|| "settings-bottom-sheet".into())
+        .child(grabber)
+        .child(sheet_heading(title).flex_none())
+        .child(
+            div()
+                .id("settings-scroll")
+                .debug_selector(|| "settings-scroll".into())
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content.flex_none()),
+        );
+    phone_panel_layer(
+        panel,
+        closing,
+        move |window, cx| dismiss(window, cx),
+        cx,
+    )
 }
 
 /// Puts a sheet card on a dimmed layer over the whole window. A click
@@ -276,8 +431,8 @@ pub(crate) fn layer(card: Div, cx: &App) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(cx.theme().overlay)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(modal_backdrop(cx))
         .child(if crate::mobile::is_phone(cx) {
             div()
                 .id("mobile-sheet-scroll")
@@ -325,8 +480,32 @@ pub(crate) fn field_row(
 }
 
 /// A row of buttons at the end of a sheet.
-pub(crate) fn buttons() -> Div {
-    div().flex().justify_end().gap_2().pt_2()
+pub(crate) fn buttons(cx: &App) -> Div {
+    div()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .pt_2()
+        .when(crate::mobile::is_phone(cx), |row| row.flex_wrap())
+}
+
+pub(crate) fn form_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    Button::new(id).when(crate::mobile::is_phone(cx), |button| {
+        button
+            .min_w(theme::PHONE_CONTROL_SIZE)
+            .min_h(theme::PHONE_CONTROL_SIZE)
+            .rounded(theme::PHONE_CONTROL_RADIUS)
+    })
+}
+
+pub(crate) fn form_input(input: &Entity<InputState>, cx: &App) -> Input {
+    Input::new(input).when(crate::mobile::is_phone(cx), phone_input_style)
+}
+
+fn phone_input_style<T: Styled>(input: T) -> T {
+    input
+        .min_h(theme::PHONE_CONTROL_SIZE)
+        .rounded(theme::PHONE_CONTROL_RADIUS)
 }
 
 /// An empty element that takes no place.
@@ -396,6 +575,8 @@ fn action_name(action: &Action) -> String {
             format!("SetName {}", name.as_deref().unwrap_or(""))
         }
         Action::SetCodeWarning(on) => format!("SetCodeWarning {on}"),
+        Action::LoadAppearance => "LoadAppearance".into(),
+        Action::SetAppearance(..) => "SetAppearance".into(),
         Action::Send(text) => format!("Send {}", text.as_str()),
         Action::CancelCodeSend => "CancelCodeSend".into(),
         _ => "other".into(),

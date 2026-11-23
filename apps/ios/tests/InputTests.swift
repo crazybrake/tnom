@@ -1,10 +1,14 @@
 import XCTest
 
 final class InputTests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(pasteProbe: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)",
                                "-AppleLocale", "en_US"]
+        if pasteProbe {
+            app.launchArguments += ["-imPasteProbe", "YES"]
+        }
+        XCUIDevice.shared.orientation = .portrait
         app.launch()
         return app
     }
@@ -43,6 +47,27 @@ final class InputTests: XCTestCase {
         app.typeText("hello")
         status(app, "secure=0 responder=1 edits=5 replacements=0")
         XCTAssertFalse(app.buttons["Passwords"].exists)
+    }
+
+    func testCaretTapOpensSystemPaste() {
+        let app = launch(pasteProbe: true)
+        let field = app.buttons["Paste field"]
+        let paste = app.descendants(matching: .any)["Paste"].firstMatch
+
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(paste.exists)
+
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+            .tap()
+        XCTAssertFalse(paste.exists)
+
+        field.tap()
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Status"].label
+            .contains("sample clipboard text"))
+        paste.tap()
+        status(app, "pasted=sample clipboard text")
     }
 
     func testPasswordThenMessageAndBack() {

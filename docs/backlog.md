@@ -356,6 +356,11 @@ backlog on `feat/gateways-b`, section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
+## iOS chat server details
+
+show server information in the expanded Info for its chat. the Chats
+header shows the profile's connection state.
+
 ## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a
@@ -1355,14 +1360,13 @@ to do:
   takes a color that no other chat in the list has, and the hash only
   breaks a tie. the color is kept, so it does not change when a chat is
   added or removed.
-- a person picks the color of a chat (the Info panel or the context menu of
-  the chat), and can go back to the default.
-- the picked color is a local setting of the profile. decide: devices stage
-  3b syncs it to the own devices, as it does the own chat names; it never
-  goes to the peers.
+- add color settings to desktop GUI. iOS Settings already supports app
+  and per-chat colors with a reset to the default.
+- decide whether devices stage 3b should sync the local color choices
+  to the own devices.
 - the same rule for the colors of members in a group, if they also repeat.
-- tests: two and more chats get different colors; a picked color stays
-  after a restart; the default comes back after a reset.
+- test that automatic colors differ across the first few chats.
+  the iOS color storage test already covers restart and reset.
 
 ## part 0 of stage E review residuals
 

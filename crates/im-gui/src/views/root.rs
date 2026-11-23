@@ -5,10 +5,11 @@ use crate::model::settings::GuiSettings;
 use crate::model::unlock::{Screen, Step, UnlockFlow};
 use crate::platform::Platform;
 use gpui::{
-    div, AppContext, Context, Entity, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window,
+    div, App, AppContext, Context, Entity, Hsla, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window,
 };
 use gpui_component::input::InputEvent;
+use gpui_component::ActiveTheme;
 use im_app::state::Phase;
 use im_app::view::ViewId;
 use im_app::worker::UnlockFailure;
@@ -54,6 +55,28 @@ pub struct Root {
 }
 
 impl Root {
+    /// The surface that continues under the system bars on iOS.
+    pub fn phone_background(&self, window: &Window, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        let Some(shell) = self.chats.as_ref() else {
+            return theme.background;
+        };
+        if self.phase != Seen::Open || self.flow.shows() {
+            return theme.background;
+        }
+        let shell = shell.read(cx);
+        let state = &self.bridge.read(cx).session.state;
+        let (chat, background) = if shell.layout(window, cx).chat {
+            (
+                state.view_in(ViewId::MAIN).active.as_deref(),
+                theme.background,
+            )
+        } else {
+            (None, theme.sidebar)
+        };
+        super::appearance::surface(&state.appearance, chat, background, cx)
+    }
+
     pub fn new(
         bridge: Entity<Bridge>,
         platform: Arc<dyn Platform>,

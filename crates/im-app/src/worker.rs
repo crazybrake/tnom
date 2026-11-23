@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use im_core::client::{Appearance, AppearanceField};
 use im_core::{
     client::{
         ChatId, ChatServerDown, Client, ConnectionInfo, Connector,
@@ -147,6 +148,8 @@ pub enum Command {
     LastChat(ChatId),
     /// The warning before a code goes into a chat, kept in the profile.
     SetCodeWarning(bool),
+    LoadAppearance,
+    SetAppearance(Option<ChatId>, AppearanceField, Option<u32>),
     Rename(ChatId, String),
     MarkRead(ChatId),
     /// Drop the open vault and connection but keep the worker alive.
@@ -194,6 +197,8 @@ pub enum Event {
     /// A chat to open in the active view, with no notice.
     Opened(ChatId, Snapshot),
     Ready(Snapshot),
+    Appearance(Appearance),
+    AppearanceSaved(Result<Appearance, &'static str>),
     Update(Snapshot, bool),
     Invitation(Zeroizing<String>, Snapshot),
     /// The code of a device link; it is also in the snapshot.
@@ -520,6 +525,14 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             // The person left the chat: its read marker goes now.
             send_reads(client);
             return Ok(None);
+        }
+        Command::LoadAppearance => Event::Appearance(client.appearance()?),
+        Command::SetAppearance(chat, field, color) => {
+            Event::AppearanceSaved(
+                client
+                    .set_appearance(chat, field, color)
+                    .map_err(|_| "Could not save colors"),
+            )
         }
         Command::SetCodeWarning(on) => {
             client.set_code_warning(on)?;
@@ -1081,6 +1094,40 @@ mod tests {
             bob.sync().unwrap();
         }
         (root, alice, bob, chat)
+    }
+
+    #[test]
+    fn appearance_reopens_and_chat_defaults_inherit_the_app() {
+        use AppearanceField::{Background, Circle};
+
+        let (root, alice, mut bob, chat) = pair();
+        let green = Some(0x0f766e);
+        let violet = Some(0x6d28d9);
+        let blue = Some(0x1d4ed8);
+        bob.set_appearance(None, Background, green).unwrap();
+        bob.set_appearance(None, Circle, violet).unwrap();
+        bob.set_appearance(Some(chat.clone()), Background, blue).unwrap();
+        assert_eq!(alice.appearance().unwrap(), Appearance::default());
+        drop(bob);
+
+        let connection = ConnectionInfo {
+            endpoint: "127.0.0.1:1".into(),
+            pin: Fixed([9; 32]),
+        };
+        let vault = Vault::open(&root.path().join("b"), PASSWORD).unwrap();
+        let mut bob = Client::open(
+            vault,
+            single(Box::new(LazyMailbox::new(connection))),
+        )
+        .unwrap();
+        let appearance = bob.appearance().unwrap();
+        assert_eq!(appearance.effective(Some(&chat), Background), blue);
+        assert_eq!(appearance.effective(Some(&chat), Circle), violet);
+        let reset = bob
+            .set_appearance(Some(chat.clone()), Background, None)
+            .unwrap();
+        assert_eq!(reset.effective(Some(&chat), Background), green);
+        assert_eq!(reset.chosen(Some(&chat)).get(Background), None);
     }
 
     /// A connection that fails each request after `good` of them.

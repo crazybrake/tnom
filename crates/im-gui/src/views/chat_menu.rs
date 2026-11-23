@@ -3,12 +3,14 @@
 use super::shell::Shell;
 use super::theme;
 use super::{perform_in, popup, MenuEntry, MenuRun};
-use crate::model::chat_menu::{chat_menu, ChatAction, MenuItem};
+use crate::model::chat_menu::{
+    chat_menu, phone_chat_actions, phone_offer_peer, ChatAction, MenuItem,
+};
 use crate::model::layout::{Info, INFO_WIDTH};
 use gpui::{
-    anchored, deferred, point, px, Anchor, AnyElement, App, Context,
-    DismissEvent, Focusable, Global, IntoElement, ParentElement, Pixels,
-    Point, Window,
+    anchored, deferred, div, point, px, Anchor, AnyElement, App, Context,
+    DismissEvent, Focusable, Global, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, Styled, Window,
 };
 use im_app::action::Action;
 use im_core::client::ChatId;
@@ -58,15 +60,27 @@ impl Shell {
         else {
             return;
         };
+        if crate::mobile::is_phone(cx) {
+            if !phone_chat_actions(found, &state.snapshot.gateways)
+                .is_empty()
+            {
+                window.dismiss_virtual_keyboard();
+                self.header_focus.focus(window, cx);
+                self.phone_chat_actions_close = None;
+                self.phone_chat_actions_chat = Some(chat);
+                cx.notify();
+            }
+            return;
+        }
         let shell = cx.weak_entity();
-        let entries = chat_menu(
-            found,
-            self.secondary || crate::mobile::is_phone(cx),
-        )
-        .into_iter()
-        .map(|item| {
+        let items = chat_menu(found, self.secondary);
+        let mut entries = Vec::new();
+        for item in items {
             let (action, danger) = match item {
-                MenuItem::Separator => return MenuEntry::Separator,
+                MenuItem::Separator => {
+                    entries.push(MenuEntry::Separator);
+                    continue;
+                }
                 MenuItem::Action(action) => (action, false),
                 MenuItem::Danger(action) => (action, true),
             };
@@ -78,13 +92,12 @@ impl Shell {
                 });
             });
             let label = action.label_for(found);
-            if danger {
+            entries.push(if danger {
                 MenuEntry::Danger(label, run)
             } else {
                 MenuEntry::Item(label, run)
-            }
-        })
-        .collect();
+            });
+        }
         let menu = popup(entries, window, cx);
         self.subscriptions.push(
             cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
@@ -128,6 +141,32 @@ impl Shell {
         }
         match action {
             ChatAction::OpenInNewWindow => {}
+            ChatAction::Invite => {
+                self.show_info(window, cx);
+                self.info
+                    .update(cx, |info, cx| info.open_group_invite(cx));
+            }
+            ChatAction::RenameGroup => {
+                self.show_info(window, cx);
+                self.info.update(cx, |info, cx| {
+                    info.open_group_title(window, cx);
+                });
+            }
+            ChatAction::InviteToServer => {
+                let Some(found) = state.active_chat_of(self.view) else {
+                    return;
+                };
+                let peer =
+                    phone_offer_peer(found, &state.snapshot.gateways);
+                if let Some(peer) = peer.cloned() {
+                    perform_in(
+                        self.bridge(),
+                        self.view,
+                        Action::OfferAccessOf(peer),
+                        cx,
+                    );
+                }
+            }
             ChatAction::Rename => {
                 self.show_info(window, cx);
                 self.info
@@ -149,6 +188,88 @@ impl Shell {
         }
     }
 
+    pub(super) fn dismiss_phone_chat_actions(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.phone_chat_actions_close.is_some() {
+            return;
+        }
+        if cx.reduce_motion() {
+            self.phone_chat_actions_chat = None;
+        } else {
+            self.phone_chat_actions_close =
+                Some(super::settings_exit(window, cx, |this, _, cx| {
+                    this.phone_chat_actions_close = None;
+                    this.phone_chat_actions_chat = None;
+                    cx.notify();
+                }));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn phone_chat_actions_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let chat = self.phone_chat_actions_chat.as_ref()?;
+        let snapshot = &self.bridge().read(cx).session.state.snapshot;
+        let found =
+            snapshot.chats.iter().find(|found| &found.id == chat)?;
+        let mut buttons = div().flex().flex_col().gap_2().child(
+            super::form_button("chat-action-info", cx)
+                .debug_selector(|| "chat-action-info".into())
+                .w_full()
+                .label("Info")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.phone_chat_actions_close.is_none() {
+                        this.phone_chat_actions_chat = None;
+                        this.show_info(window, cx);
+                    }
+                })),
+        );
+        for action in phone_chat_actions(found, &snapshot.gateways) {
+            let id = match action {
+                ChatAction::Invite => "chat-action-invite",
+                ChatAction::RenameGroup => "chat-action-rename-group",
+                ChatAction::InviteToServer => {
+                    "chat-action-invite-to-server"
+                }
+                _ => continue,
+            };
+            let label = action.label_for(found);
+            let chat = chat.clone();
+            buttons = buttons.child(
+                super::form_button(id, cx)
+                    .debug_selector(move || id.into())
+                    .w_full()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.phone_chat_actions_close.is_none() {
+                            this.phone_chat_actions_chat = None;
+                            this.run_chat_action(
+                                action,
+                                chat.clone(),
+                                window,
+                                cx,
+                            );
+                        }
+                    })),
+            );
+        }
+        let dismiss = cx.listener(|this, _, window, cx| {
+            this.dismiss_phone_chat_actions(window, cx);
+        });
+        Some(super::settings_layer(
+            "Chat actions",
+            buttons,
+            self.phone_chat_actions_close.is_some(),
+            move |window, cx| dismiss(&(), window, cx),
+            cx,
+        ))
+    }
+
     pub(super) fn chat_menu_element(&self) -> Option<AnyElement> {
         let (menu, position, anchor) = self.menu.as_ref()?;
         let menu = anchored()
@@ -157,5 +278,138 @@ impl Shell {
             .snap_to_window()
             .child(menu.clone());
         Some(deferred(menu).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::Bridge;
+    use crate::model::fixtures::{chat, group, state};
+    use gpui::{
+        size, AppContext, Entity, TestAppContext, VisualTestContext,
+    };
+    use im_app::view::ViewId;
+    use im_core::client::{ChatView, Setup};
+    use im_core::group::Rights;
+
+    fn phone<'a>(
+        cx: &'a mut TestAppContext,
+        dir: &tempfile::TempDir,
+        chat: ChatView,
+    ) -> (Entity<Shell>, Entity<Bridge>, &'a mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::super::shell::bind_keys(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let id = chat.id.clone();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state = state(vec![chat]);
+        bridge.session.perform(Action::SelectChat(id));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (shell, cx) = cx.add_window_view(move |window, cx| {
+            Shell::new(shared, ViewId::MAIN, false, window, cx)
+        });
+        cx.simulate_resize(size(px(390.), px(844.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.run_until_parked();
+        (shell, bridge, cx)
+    }
+
+    fn select_action(action: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds("chat-more").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        let at = cx.debug_bounds(action).unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+    }
+
+    fn performed(
+        bridge: &Entity<Bridge>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        bridge.read_with(cx, |bridge, _| bridge.performed.clone())
+    }
+
+    #[gpui::test]
+    fn phone_group_actions_start_with_chat_info(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let team = group("g", "Team", Rights::ALL);
+        let (shell, _, cx) = phone(cx, &dir, team);
+        let more = cx.debug_bounds("chat-more").unwrap().center();
+        cx.simulate_click(more, Default::default());
+        cx.run_until_parked();
+        let info = cx.debug_bounds("chat-action-info").unwrap();
+        let invite = cx.debug_bounds("chat-action-invite").unwrap();
+        assert!(info.top() < invite.top());
+        cx.simulate_click(info.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-action-info").is_none());
+        assert!(shell.read_with(cx, |shell, cx| shell.info.read(cx).open));
+    }
+
+    #[gpui::test]
+    fn phone_group_invite_waits_for_a_choice(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let team = group("g", "Team", Rights::ALL);
+        let (_, bridge, cx) = phone(cx, &dir, team);
+        select_action("chat-action-invite", cx);
+        assert!(cx.debug_bounds("group-invite-sheet").is_some());
+        assert!(performed(&bridge, cx).is_empty());
+        let link = cx.debug_bounds("invite-link").unwrap().center();
+        cx.simulate_click(link, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("link-rule").is_some());
+        assert!(performed(&bridge, cx).is_empty());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        let once = cx.debug_bounds("invite-once").unwrap().center();
+        cx.simulate_click(once, Default::default());
+        assert_eq!(performed(&bridge, cx), ["Invite"]);
+    }
+
+    #[gpui::test]
+    fn phone_group_rename_submits_the_public_title(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut team = group("g", "Local name", Rights::ALL);
+        team.title = "Public title".into();
+        let (shell, bridge, cx) = phone(cx, &dir, team);
+        select_action("chat-action-rename-group", cx);
+        assert!(cx.debug_bounds("group-title-sheet").is_some());
+        cx.update(|window, cx| {
+            let title = shell.read(cx).info.read(cx).title.clone();
+            title.update(cx, |title, cx| {
+                assert_eq!(title.value().as_str(), "Public title");
+                title.set_value("New title", window, cx);
+            });
+        });
+        let rename = cx.debug_bounds("group-title-save").unwrap().center();
+        cx.simulate_click(rename, Default::default());
+        assert_eq!(performed(&bridge, cx), ["Title New title"]);
+    }
+
+    #[gpui::test]
+    fn phone_info_confirms_deletion_of_an_expired_chat(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut expired = chat("d", "Deb");
+        expired.setup = Setup::Expired;
+        let (_, bridge, cx) = phone(cx, &dir, expired);
+        assert!(cx.debug_bounds("chat-more").is_none());
+        assert!(cx.debug_bounds("delete-chat").is_none());
+        let header = cx.debug_bounds("chat-info-header").unwrap().center();
+        cx.simulate_click(header, Default::default());
+        cx.run_until_parked();
+        let delete = cx.debug_bounds("delete-chat").unwrap().center();
+        cx.simulate_click(delete, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        assert!(performed(&bridge, cx).is_empty());
     }
 }

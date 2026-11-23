@@ -4,7 +4,7 @@ use gpui::{
     div, ClipboardItem, Context, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::ActiveTheme;
 use im_core::brand::{DISPLAY_NAME, FULL_NAME};
 
@@ -78,9 +78,9 @@ impl Render for AboutSheet {
                         .child(version_text()),
                 )
                 .child(
-                    buttons()
+                    buttons(cx)
                         .child(
-                            Button::new("about-copy")
+                            super::form_button("about-copy", cx)
                                 .debug_selector(|| "about-copy".into())
                                 .label("Copy")
                                 .on_click(cx.listener(

@@ -1,4 +1,5 @@
 mod adopt;
+mod appearance;
 mod asks;
 mod chain;
 mod delete;
@@ -18,6 +19,7 @@ mod sync;
 mod tokens;
 mod transfer;
 
+pub use appearance::{Appearance, AppearanceField, Colors};
 pub use asks::{AskEnd, AskView, ASK_LIFE};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};

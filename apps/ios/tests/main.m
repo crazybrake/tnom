@@ -3,6 +3,7 @@
 @class ProbeController;
 static __weak ProbeController *host;
 static void record_edit(void);
+static void record_paste(NSString *text);
 
 // Model the backend's scratch buffer, with no profile or network.
 @interface ProbeInput : UITextView
@@ -22,6 +23,9 @@ static void record_edit(void);
 @interface ProbeController : UIViewController
 @property(nonatomic, strong) UITextView *input;
 @property(nonatomic, strong) UILabel *status;
+@property(nonatomic, strong) UIButton *pasteField;
+@property(nonatomic, strong) ImEditMenu *editMenu;
+@property(nonatomic, copy) NSString *pasted;
 @property(nonatomic, assign) BOOL passwordMode;
 @property(nonatomic, assign) NSUInteger edits;
 @property(nonatomic, assign) NSUInteger replacements;
@@ -40,9 +44,27 @@ void gpui_ios_set_text_input_view(void *window, void *input) {
     host.input = (__bridge UITextView *)input;
     host.replacements++;
 }
+bool im_ios_can_paste(void) {
+    return YES;
+}
+void im_ios_paste(void) {
+    record_paste(UIPasteboard.generalPasteboard.string);
+}
+bool gpui_ios_caret_rect(void *window, CGRect *rect) {
+    if (!host.pasteField) return false;
+    CGRect field = [host.pasteField convertRect:host.pasteField.bounds
+                                         toView:host.view];
+    *rect = CGRectMake(CGRectGetMidX(field), CGRectGetMidY(field) - 8,
+                       2, 16);
+    return true;
+}
 static void record_edit(void) {
     host.edits++;
     im_native_password_input(host.passwordMode);
+    [host showStatus];
+}
+static void record_paste(NSString *text) {
+    host.pasted = text;
     [host showStatus];
 }
 
@@ -92,6 +114,16 @@ static void record_edit(void) {
     [lock addTarget:self action:@selector(lockTransition)
         forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:lock];
+    self.pasteField = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.pasteField setTitle:@"Paste field" forState:UIControlStateNormal];
+    [self.pasteField addTarget:self action:@selector(focusPasteField)
+              forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:self.pasteField];
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"imPasteProbe"]) {
+        UIPasteboard.generalPasteboard.string = @"sample clipboard text";
+        self.editMenu = [[ImEditMenu alloc] initWithView:self.view
+                                                window:(__bridge void *)self];
+    }
     self.status = [UILabel new];
     self.status.accessibilityIdentifier = @"Status";
     self.status.numberOfLines = 0;
@@ -124,6 +156,10 @@ static void record_edit(void) {
         });
     });
 }
+- (void)focusPasteField {
+    [self.input becomeFirstResponder];
+    [self showStatus];
+}
 - (void)lockTransition {
     BOOL initial = im_native_biometry_active(true);
     im_native_biometry_protected_data(false);
@@ -138,9 +174,10 @@ static void record_edit(void) {
 }
 - (void)showStatus {
     self.status.text = [NSString stringWithFormat:
-        @"secure=%d responder=%d edits=%lu replacements=%lu",
+        @"secure=%d responder=%d edits=%lu replacements=%lu pasted=%@",
         self.input.secureTextEntry, self.input.isFirstResponder,
-        (unsigned long)self.edits, (unsigned long)self.replacements];
+        (unsigned long)self.edits, (unsigned long)self.replacements,
+        self.pasted ?: @""];
 }
 @end
 

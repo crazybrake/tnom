@@ -45,6 +45,9 @@ that chat ID to `gui.json`; the next start removes it from the file. the
 setting `code_warning` (a warning before a code goes into a chat) is in the
 encrypted client state too, so the terminal and the GUI of one profile
 share it; a state of before the field loads with the default, `true`.
+the encrypted `gui-appearance-v1` record holds iOS app colors and each
+chat's optional overrides. an absent record uses the theme defaults.
+these choices stay on this device.
 
 the read marker of each chat is `read_seq` in the encrypted client state:
 the log `seq` of the last incoming text that the person read, and 0 when

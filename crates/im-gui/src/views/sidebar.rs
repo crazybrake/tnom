@@ -11,7 +11,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{
     v_virtual_list, ActiveTheme, VirtualListScrollHandle,
 };
@@ -280,9 +280,15 @@ impl Sidebar {
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[index];
         let theme = cx.theme();
-        let active = self.active.as_ref() == Some(&row.id);
+        let phone = crate::mobile::is_phone(cx);
+        let active = !phone && self.active.as_ref() == Some(&row.id);
         let (selected, on_selected) = theme::selected(cx);
-        let background = if active { selected } else { theme.sidebar };
+        let appearance = &self.bridge.read(cx).session.state.appearance;
+        let background = if active {
+            selected
+        } else {
+            super::appearance::surface(appearance, None, theme.sidebar, cx)
+        };
         let cursor = self.list_focused
             && self.keyboard
             && self.cursor == Some(index);
@@ -299,7 +305,7 @@ impl Sidebar {
         };
         let t = theme::tokens();
         let query = self.search.read(cx).value();
-        let title = if crate::mobile::is_phone(cx) && self.search_open {
+        let title = if phone && self.search_open {
             let highlights =
                 im_app::search::text_matches(&row.title, query.trim())
                     .into_iter()
@@ -369,10 +375,15 @@ impl Sidebar {
             .gap(t.space[2])
             .bg(background)
             .when(active, |row| row.text_color(on_selected))
-            .child(theme::avatar(
+            .when(phone, |row| {
+                row.active(move |style| style.bg(selected.opacity(0.18)))
+            })
+            .child(theme::chat_avatar(
                 &row.title,
-                row.id.as_bytes(),
+                &row.id,
                 t.avatar_list,
+                appearance,
+                cx,
             ))
             .child(text)
             .when(cursor, |row| row.border_2().border_color(theme.ring))
@@ -428,14 +439,16 @@ impl Render for Sidebar {
             .flex()
             .items_center()
             .gap_1()
-            .cursor_pointer()
+            .debug_selector(|| "connection-indicator".into())
             .text_size(t.text_small)
             .text_color(theme::muted_text(cx))
             .child(div().size(px(8.)).rounded_full().bg(dot))
             .child(online)
-            .on_click(
-                cx.listener(|_, _, _, cx| cx.emit(HeaderPressed::Status)),
-            );
+            .when(!phone, |status| {
+                status.cursor_pointer().on_click(cx.listener(
+                    |_, _, _, cx| cx.emit(HeaderPressed::Status),
+                ))
+            });
         let header = div()
             .h(t.header_height)
             .flex_none()
@@ -467,6 +480,13 @@ impl Render for Sidebar {
                             .ghost()
                             .icon(theme::icon(theme::Icon::Plus))
                             .tooltip("New chat")
+                            .when(phone, |button| {
+                                button
+                                    .size(theme::PHONE_CONTROL_SIZE)
+                                    .rounded_full()
+                                    .primary()
+                                    .accessibility_label("Chat actions")
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let at = this.plus.get().map_or(
                                     point(px(300.), px(48.)),
@@ -489,7 +509,12 @@ impl Render for Sidebar {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme.sidebar)
+            .bg(super::appearance::surface(
+                &self.bridge.read(cx).session.state.appearance,
+                None,
+                theme.sidebar,
+                cx,
+            ))
             .child(header)
             .when(!phone || self.search_open, |list| {
                 let row = div()
@@ -499,7 +524,11 @@ impl Render for Sidebar {
                     .flex()
                     .when(phone, |row| row.items_center())
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.search)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(super::form_input(&self.search, cx)),
+                    )
                     .when(phone, |row| {
                         row.child(
                             super::search::close_button(
@@ -538,35 +567,5 @@ impl Render for Sidebar {
                     .key_context("ChatList")
                     .child(list),
             )
-            .when(crate::mobile::is_phone(cx), |list| {
-                list.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .p_2()
-                        .child(
-                            Button::new("devices")
-                                .h(px(44.))
-                                .label("Devices")
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(super::ShowDevices),
-                                        cx,
-                                    );
-                                }),
-                        )
-                        .child(
-                            Button::new("about")
-                                .h(px(44.))
-                                .label("About")
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(super::ShowAbout),
-                                        cx,
-                                    );
-                                }),
-                        ),
-                )
-            })
     }
 }

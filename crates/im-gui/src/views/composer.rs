@@ -6,12 +6,13 @@ use super::{buttons, perform_in, perform_quiet_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::banners::{banners, Banner};
 use crate::model::composer::{Composer, PasteResult};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     div, App, AppContext, ClipboardItem, Context, Entity, EventEmitter,
     InteractiveElement, IntoElement, ParentElement, Render, Styled,
     Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::input::{
     Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
@@ -284,9 +285,9 @@ impl ComposerView {
             .debug_selector(|| "code-confirm-sheet".into())
             .child(div().text_sm().child(warning))
             .child(
-                buttons()
+                buttons(cx)
                     .child(
-                        Button::new("code-cancel")
+                        super::form_button("code-cancel", cx)
                             .debug_selector(|| "code-cancel".into())
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -294,7 +295,7 @@ impl ComposerView {
                             })),
                     )
                     .child(
-                        Button::new("code-join")
+                        super::form_button("code-join", cx)
                             .debug_selector(|| "code-join".into())
                             .label("Join this code")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -302,7 +303,7 @@ impl ComposerView {
                             })),
                     )
                     .child(
-                        Button::new("code-send")
+                        super::form_button("code-send", cx)
                             .debug_selector(|| "code-send".into())
                             .primary()
                             .label("Send")
@@ -346,6 +347,7 @@ impl Render for ComposerView {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let border = theme.border;
+        let phone = crate::mobile::is_phone(cx);
         let mut column = div()
             .flex()
             .flex_col()
@@ -361,16 +363,18 @@ impl Render for ComposerView {
                     .child(Banner::ReadOnly.text()),
             );
         }
-        // the same corners as the message bubbles. the field draws no
-        // focus ring: the wrapper draws one fixed border, and the caret
-        // shows the focus.
         let radius = super::theme::tokens().radius_bubble;
         let field = Textarea::new(&self.input)
-            .bordered(false)
-            .rounded(radius)
             .on_paste(paste_handler(cx.weak_entity()));
+        let field = if phone {
+            super::phone_input_style(field)
+        } else {
+            // the desktop wrapper draws a fixed border around the field.
+            field.bordered(false).rounded(radius)
+        };
         let input_border = cx.theme().input;
         let input = div()
+            .debug_selector(|| "message-input-frame".into())
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 this.walk(true, window, cx)
             }))
@@ -382,24 +386,23 @@ impl Render for ComposerView {
             // the field passes a plain Enter on; it ends here, so
             // that the key does not come back as a typed line break.
             .on_action(|_: &Enter, _, _| {})
-            .border_1()
-            .border_color(input_border)
-            .rounded(radius)
+            .when(!phone, |input| {
+                input.border_1().border_color(input_border).rounded(radius)
+            })
             .child(field);
-        column = if crate::mobile::is_phone(cx) {
+        column = if phone {
             column.child(
                 div()
                     .flex()
-                    .items_end()
+                    .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(input))
                     .child(
                         div()
                             .debug_selector(|| "mobile-send".into())
                             .child(
-                                Button::new("mobile-send")
+                                super::form_button("mobile-send", cx)
                                     .primary()
-                                    .h(gpui::px(44.))
                                     .label("Send")
                                     .disabled(
                                         self.model.text.trim().is_empty(),

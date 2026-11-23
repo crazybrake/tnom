@@ -4,8 +4,10 @@
 use super::info::InfoPanel;
 use super::theme;
 use super::{
-    buttons, field_row, perform_in, popup, sheet, window_layer, MenuEntry,
+    buttons, field_row, form_button, form_input, perform_in, popup, sheet,
+    window_layer, MenuEntry,
 };
+use crate::model::chat_menu::{group_invite_block, group_title_block};
 use crate::model::members::{
     access_block, chat_balance, chat_registered, member_header,
     member_menu, member_rows, request_rows, role_label, row, sections,
@@ -15,11 +17,11 @@ use gpui::{
     anchored, canvas, deferred, div, point, prelude::FluentBuilder, px,
     AnyElement, Bounds, Context, DismissEvent, Div, Entity, FocusHandle,
     Focusable, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, Styled, Window,
+    MouseDownEvent, ParentElement, Pixels, Point,
+    StatefulInteractiveElement, Styled, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::Input;
 use gpui_component::menu::PopupMenu;
 use gpui_component::ActiveTheme;
 use gpui_component::Sizable;
@@ -27,6 +29,7 @@ use im_app::action::Action;
 use im_app::commands::{
     LINK_DAYS, LINK_USES, MAX_LINK_DAYS, MAX_LINK_USES,
 };
+use im_app::text::clean_text;
 use im_app::time::day;
 use im_core::client::{AccessProblem, ChatView};
 use im_core::group::{GroupKind, InviteKind};
@@ -107,6 +110,8 @@ impl InfoPanel {
             || self.group.transfer.is_some()
             || self.group.sheet_member.is_some()
             || self.link_open
+            || self.invite_open
+            || self.title_open
             || self.leave_open
             || self.rename_open
     }
@@ -125,6 +130,8 @@ impl InfoPanel {
             && self.group.transfer.take().is_none()
             && self.group.sheet_member.take().is_none()
             && !std::mem::take(&mut self.link_open)
+            && !std::mem::take(&mut self.invite_open)
+            && !std::mem::take(&mut self.title_open)
             && !std::mem::take(&mut self.rename_open)
         {
             self.leave_open = false;
@@ -318,16 +325,18 @@ impl InfoPanel {
         let mut card = card
             .debug_selector(|| "member-sheet".into())
             .children(header[1..].iter().cloned().map(small))
-            .child(small("Alias, only on this device".into()))
-            .child(field_row(
-                Input::new(&self.alias),
-                Button::new("sheet-alias")
-                    .debug_selector(|| "sheet-alias".into())
-                    .label("Set")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.submit_sheet_alias(cx)
-                    })),
-            ));
+            .when(!found.own, |card| {
+                card.child(small("Alias, only on this device".into()))
+                    .child(field_row(
+                        form_input(&self.alias, cx),
+                        form_button("sheet-alias", cx)
+                            .debug_selector(|| "sheet-alias".into())
+                            .label("Set")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.submit_sheet_alias(cx)
+                            })),
+                    ))
+            });
         let mut role =
             div().flex().flex_wrap().items_center().gap_2().child(
                 div()
@@ -347,7 +356,8 @@ impl InfoPanel {
             let pick = cx.listener(move |this, _, window, cx| {
                 this.choose_member(id.clone(), action, window, cx)
             });
-            let button = Button::new(action.label()).label(action.label());
+            let button =
+                form_button(action.label(), cx).label(action.label());
             match action {
                 MemberAction::Role(_) => {
                     role = role.child(button.small().on_click(pick))
@@ -366,8 +376,9 @@ impl InfoPanel {
                 _ => {}
             }
         }
-        card = card.child(role).child(verify);
-        let mut end = buttons();
+        card =
+            card.child(role).when(!found.own, |card| card.child(verify));
+        let mut end = buttons(cx);
         if let Some(remove) = remove {
             end = end.child(remove);
         }
@@ -443,8 +454,32 @@ impl InfoPanel {
         cx.notify();
     }
 
+    fn can_invite(&self, cx: &gpui::App) -> bool {
+        self.group_chat(cx)
+            .is_some_and(|chat| group_invite_block(chat).is_none())
+    }
+
+    pub(crate) fn open_group_invite(&mut self, cx: &mut Context<Self>) {
+        if self.can_invite(cx) {
+            self.invite_open = true;
+            cx.notify();
+        }
+    }
+
+    fn close_group_invite(&mut self, cx: &mut Context<Self>) {
+        self.invite_open = false;
+        self.refocus = true;
+        cx.notify();
+    }
+
     /// A one-time code; the invitation sheet shows it with a QR code.
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
+        if self.invite_open {
+            self.close_group_invite(cx);
+            if !self.can_invite(cx) {
+                return;
+            }
+        }
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Invite, cx);
     }
@@ -454,6 +489,10 @@ impl InfoPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.invite_open && !self.can_invite(cx) {
+            self.close_group_invite(cx);
+            return;
+        }
         let (uses, days) = (LINK_USES.to_string(), LINK_DAYS.to_string());
         self.link_uses.update(cx, |field, cx| {
             field.set_value(uses, window, cx);
@@ -468,6 +507,11 @@ impl InfoPanel {
 
     /// The same limits as `/link`: 1 to 1000 uses, 1 to 30 days.
     pub(crate) fn submit_link(&mut self, cx: &mut Context<Self>) {
+        if self.invite_open && !self.can_invite(cx) {
+            self.link_open = false;
+            self.close_group_invite(cx);
+            return;
+        }
         let number =
             |field: &Entity<gpui_component::input::InputState>| {
                 field.read(cx).value().trim().parse::<u32>().ok()
@@ -482,6 +526,7 @@ impl InfoPanel {
             return;
         };
         self.link_open = false;
+        self.invite_open = false;
         self.refocus = true;
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Link { uses, days }, cx);
@@ -514,6 +559,28 @@ impl InfoPanel {
     ) {
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Reject(index + 1), cx);
+    }
+
+    fn invite_options(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .gap(theme::tokens().space[1])
+            .child(
+                form_button("invite-once", cx)
+                    .debug_selector(|| "invite-once".into())
+                    .label("One-time code")
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.invite(cx)),
+                    ),
+            )
+            .child(
+                form_button("invite-link", cx)
+                    .debug_selector(|| "invite-link".into())
+                    .label("Link...")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_link_form(window, cx)
+                    })),
+            )
     }
 
     fn invite_part(&self, panel: Div, cx: &mut Context<Self>) -> Div {
@@ -559,25 +626,12 @@ impl InfoPanel {
         let muted = cx.theme().muted_foreground;
         let label =
             |text: String| div().text_sm().text_color(muted).child(text);
-        let mut panel = panel.child(label("Invite".into())).child(
-            div()
-                .flex()
-                .gap(t.space[1])
-                .child(
-                    Button::new("invite-once")
-                        .label("One-time code")
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.invite(cx)),
-                        ),
-                )
-                .child(
-                    Button::new("invite-link").label("Link...").on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.open_link_form(window, cx)
-                        }),
-                    ),
-                ),
-        );
+        let mut panel = panel;
+        if !crate::mobile::is_phone(cx) {
+            panel = panel
+                .child(label("Invite".into()))
+                .child(self.invite_options(cx));
+        }
         if !invites.is_empty() {
             panel = panel
                 .child(label(format!("Invitations ({})", invites.len())));
@@ -598,7 +652,7 @@ impl InfoPanel {
                                     format!("revoke-{index}")
                                 })
                                 .child(
-                                    Button::new(("revoke", index))
+                                    form_button(("revoke", index), cx)
                                         .ghost()
                                         .label("Revoke")
                                         .on_click(cx.listener(
@@ -640,7 +694,7 @@ impl InfoPanel {
                                 ),
                         )
                         .child(
-                            Button::new(("approve", index))
+                            form_button(("approve", index), cx)
                                 .primary()
                                 .label("Approve")
                                 .on_click(cx.listener(
@@ -650,7 +704,7 @@ impl InfoPanel {
                                 )),
                         )
                         .child(
-                            Button::new(("reject", index))
+                            form_button(("reject", index), cx)
                                 .ghost()
                                 .label("Reject")
                                 .on_click(cx.listener(
@@ -665,11 +719,48 @@ impl InfoPanel {
         panel
     }
 
+    pub(crate) fn open_group_title(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.group_chat(cx) else {
+            return;
+        };
+        if group_title_block(chat).is_some() {
+            return;
+        }
+        let title = clean_text(&chat.title);
+        self.title.update(cx, |field, cx| {
+            field.set_value(title, window, cx);
+            field.focus(window, cx);
+        });
+        self.title_open = true;
+        cx.notify();
+    }
+
+    fn close_group_title(&mut self, cx: &mut Context<Self>) {
+        self.title_open = false;
+        self.refocus = true;
+        cx.notify();
+    }
+
     /// Sets the group title for all members.
     pub(crate) fn submit_title(&mut self, cx: &mut Context<Self>) {
+        if self.title_open
+            && self
+                .group_chat(cx)
+                .is_none_or(|chat| group_title_block(chat).is_some())
+        {
+            self.close_group_title(cx);
+            return;
+        }
         let title = self.title.read(cx).value().trim().to_owned();
         if title.is_empty() {
             return;
+        }
+        if self.title_open {
+            self.close_group_title(cx);
         }
         let (bridge, view) = (self.bridge().clone(), self.view());
         perform_in(&bridge, view, Action::Title(title), cx);
@@ -725,6 +816,25 @@ impl InfoPanel {
     fn direct(&self, cx: &gpui::App) -> bool {
         self.group_chat(cx)
             .is_some_and(|chat| chat.kind == GroupKind::Direct)
+    }
+
+    pub(crate) fn leave_button(&self, cx: &mut Context<Self>) -> Div {
+        let phone = crate::mobile::is_phone(cx);
+        let (id, label) = match (self.direct(cx), phone) {
+            (true, true) => ("delete-chat", "Delete chat"),
+            (true, false) => ("delete-chat", "Delete the chat"),
+            (false, true) => ("leave", "Leave group"),
+            (false, false) => ("leave", "Leave the group"),
+        };
+        div().pt(theme::tokens().space[2]).child(
+            form_button(id, cx)
+                .danger()
+                .label(label)
+                .debug_selector(move || id.into())
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.ask_leave(cx)),
+                ),
+        )
     }
 
     /// The title of the leave confirmation.
@@ -794,16 +904,11 @@ impl InfoPanel {
                 );
             }
         }
-        panel.child(
-            div().pt(theme::tokens().space[2]).child(
-                Button::new("leave")
-                    .danger()
-                    .label("Leave the group")
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.ask_leave(cx)),
-                    ),
-            ),
-        )
+        if crate::mobile::is_phone(cx) {
+            panel
+        } else {
+            panel.child(self.leave_button(cx))
+        }
     }
 
     // Up and Down move in the members; Enter and Shift-F10 open the
@@ -858,7 +963,8 @@ impl InfoPanel {
         let t = theme::tokens();
         let theme = cx.theme();
         let (muted, ring) = (theme.muted_foreground, theme.ring);
-        let focused = self.group.focus.is_focused(window);
+        let phone = crate::mobile::is_phone(cx);
+        let focused = !phone && self.group.focus.is_focused(window);
         let mut list = div()
             .id("members")
             .tab_stop(true)
@@ -872,6 +978,7 @@ impl InfoPanel {
         for (index, row) in rows.iter().enumerate() {
             let at_cursor = focused && self.group.cursor == Some(index);
             let id = row.id.clone();
+            let right_click = id.clone();
             let mut line = div()
                 .id(("member", index))
                 .debug_selector(|| format!("member-{index}"))
@@ -911,19 +1018,21 @@ impl InfoPanel {
                         .child(role_label(row.role)),
                 )
                 .when(row.verified, |line| line.child("✓"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.group.cursor = Some(index);
-                        cx.notify();
-                    }),
-                )
+                .when(!phone, |line| {
+                    line.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.group.cursor = Some(index);
+                            cx.notify();
+                        }),
+                    )
+                })
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(
                         move |this, event: &MouseDownEvent, window, cx| {
                             this.open_member_menu(
-                                id.clone(),
+                                right_click.clone(),
                                 event.position,
                                 window,
                                 cx,
@@ -931,6 +1040,51 @@ impl InfoPanel {
                         },
                     ),
                 );
+            if phone {
+                let member = id.clone();
+                line = line.on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.choose_member(
+                            member.clone(),
+                            MemberAction::More,
+                            window,
+                            cx,
+                        );
+                    },
+                ));
+                if !row.own && !self.has_dialog() {
+                    let info = cx.weak_entity();
+                    line = line.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let mask = window.content_mask().bounds;
+                                window.on_mouse_event(
+                                    move |event: &gpui::LongPressEvent, phase, window, cx| {
+                                        if phase.bubble()
+                                            && event.phase == gpui::TouchPhase::Started
+                                            && bounds.contains(&event.position)
+                                            && mask.contains(&event.position)
+                                            && !window.default_prevented()
+                                        {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            window.dismiss_virtual_keyboard();
+                                            let _ = info.update(cx, |info, cx| {
+                                                info.open_member_menu(
+                                                    id.clone(), event.position, window, cx,
+                                                );
+                                            });
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                }
+            }
             if at_cursor {
                 let place = self.group.cursor_bounds.clone();
                 line = line.border_2().border_color(ring).child(
@@ -975,6 +1129,67 @@ impl InfoPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut sheets = Vec::new();
+        if self.invite_open && !self.link_open {
+            let close = super::sheet_close("group-invite-close", cx)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_group_invite(cx)
+                }));
+            let (card, close) =
+                super::sheet_with_close("Invite to group", close, cx);
+            let mut card =
+                card.debug_selector(|| "group-invite-sheet".into());
+            if self.can_invite(cx) {
+                card = card.child(self.invite_options(cx));
+            } else if let Some(reason) =
+                self.group_chat(cx).and_then(group_invite_block)
+            {
+                card = card.child(reason);
+            }
+            if let Some(close) = close {
+                card = card.child(buttons(cx).child(close));
+            }
+            sheets.push(window_layer(card, window, cx));
+        }
+        if self.title_open {
+            let card = sheet("Rename group", cx)
+                .debug_selector(|| "group-title-sheet".into())
+                .child(form_input(&self.title, cx))
+                .child(
+                    buttons(cx)
+                        .when(!crate::mobile::is_phone(cx), |row| {
+                            row.child(
+                                form_button("group-title-cancel", cx)
+                                    .label("Cancel")
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.close_group_title(cx)
+                                        },
+                                    )),
+                            )
+                        })
+                        .child(
+                            form_button("group-title-save", cx)
+                                .debug_selector(|| {
+                                    "group-title-save".into()
+                                })
+                                .primary()
+                                .label("Rename")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| this.submit_title(cx),
+                                )),
+                        ),
+                );
+            let card = super::dismiss_form_outside(
+                card,
+                "rename-group-form",
+                cx,
+                cx.listener(|this, _, window, cx| {
+                    window.dismiss_virtual_keyboard();
+                    this.close_group_title(cx);
+                }),
+            );
+            sheets.push(window_layer(card, window, cx));
+        }
         // the member sheet first: its remove and owner sheets show over
         // it.
         // a member that is gone takes its sheet with it, so that no
@@ -994,9 +1209,9 @@ impl InfoPanel {
                         .child(self.transfer_text(cx)),
                 )
                 .child(
-                    buttons()
+                    buttons(cx)
                         .child(
-                            Button::new("transfer-cancel")
+                            form_button("transfer-cancel", cx)
                                 .label("Cancel")
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -1005,7 +1220,7 @@ impl InfoPanel {
                                 )),
                         )
                         .child(
-                            Button::new("transfer-yes")
+                            form_button("transfer-yes", cx)
                                 .danger()
                                 .label("Make Owner")
                                 .on_click(cx.listener(
@@ -1027,9 +1242,9 @@ impl InfoPanel {
                         .child(self.leave_text(cx)),
                 )
                 .child(
-                    buttons()
+                    buttons(cx)
                         .child(
-                            Button::new("leave-cancel")
+                            form_button("leave-cancel", cx)
                                 .label("Cancel")
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -1038,7 +1253,7 @@ impl InfoPanel {
                                 )),
                         )
                         .child(
-                            Button::new("leave-yes")
+                            form_button("leave-yes", cx)
                                 .danger()
                                 .label(if self.direct(cx) {
                                     "Delete"
@@ -1057,9 +1272,9 @@ impl InfoPanel {
         if self.link_open {
             let mut card = sheet("Invitation link", cx)
                 .child(div().text_sm().child("Uses (1 to 1000)"))
-                .child(Input::new(&self.link_uses))
+                .child(form_input(&self.link_uses, cx))
                 .child(div().text_sm().child("Days (1 to 30)"))
-                .child(Input::new(&self.link_days))
+                .child(form_input(&self.link_days, cx))
                 .child(
                     div()
                         .debug_selector(|| "link-rule".into())
@@ -1076,23 +1291,37 @@ impl InfoPanel {
                 );
             }
             card = card.child(
-                buttons()
+                buttons(cx)
+                    .when(!crate::mobile::is_phone(cx), |row| {
+                        row.child(
+                            form_button("link-cancel", cx)
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.link_open = false;
+                                        cx.notify();
+                                    },
+                                )),
+                        )
+                    })
                     .child(
-                        Button::new("link-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.link_open = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("link-create")
+                        form_button("link-create", cx)
                             .primary()
                             .label("Create")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.submit_link(cx)
                             })),
                     ),
+            );
+            let card = super::dismiss_form_outside(
+                card,
+                "group-link-form",
+                cx,
+                cx.listener(|this, _, window, cx| {
+                    window.dismiss_virtual_keyboard();
+                    this.link_open = false;
+                    cx.notify();
+                }),
             );
             sheets.push(window_layer(card, window, cx));
         }
@@ -1106,22 +1335,38 @@ impl InfoPanel {
                         .child("Only on this device. Empty removes it."),
                 )
                 .child(field_row(
-                    Input::new(&self.alias),
-                    Button::new("alias-set")
+                    form_input(&self.alias, cx),
+                    form_button("alias-set", cx)
                         .primary()
                         .label("Set")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.submit_alias(cx)
                         })),
                 ))
-                .child(buttons().child(
-                    Button::new("alias-cancel").label("Cancel").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.group.alias_for = None;
-                            cx.notify();
-                        }),
-                    ),
-                ));
+                .when(!crate::mobile::is_phone(cx), |card| {
+                    card.child(
+                        buttons(cx).child(
+                            form_button("alias-cancel", cx)
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.group.alias_for = None;
+                                        cx.notify();
+                                    },
+                                )),
+                        ),
+                    )
+                });
+            let card = super::dismiss_form_outside(
+                card,
+                "member-alias-form",
+                cx,
+                cx.listener(|this, _, window, cx| {
+                    window.dismiss_virtual_keyboard();
+                    this.group.alias_for = None;
+                    cx.notify();
+                }),
+            );
             sheets.push(window_layer(card, window, cx));
         }
         if let Some(member) = self.group.remove.clone() {
@@ -1141,9 +1386,9 @@ impl InfoPanel {
                         )),
                 )
                 .child(
-                    buttons()
+                    buttons(cx)
                         .child(
-                            Button::new("remove-cancel")
+                            form_button("remove-cancel", cx)
                                 .label("Cancel")
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -1152,7 +1397,7 @@ impl InfoPanel {
                                 )),
                         )
                         .child(
-                            Button::new("remove-yes")
+                            form_button("remove-yes", cx)
                                 .danger()
                                 .label("Remove")
                                 .on_click(cx.listener(
@@ -1286,6 +1531,56 @@ mod tests {
                 Box::leak(format!("member-{n}").into_boxed_str());
             assert!(cx.debug_bounds(selector).is_some(), "row {n}");
         }
+    }
+
+    #[gpui::test]
+    fn phone_tap_on_a_member_opens_their_sheet(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (info, _, cx) = info(cx);
+        let at = cx.debug_bounds("member-1").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("member-sheet").is_some());
+        assert!(info.read_with(cx, |info, _| info.group.cursor.is_none()));
+    }
+
+    #[gpui::test]
+    fn phone_group_info_renames_the_public_title(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (info, bridge, cx) = info(cx);
+        let at = cx.debug_bounds("info-rename-group").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("group-title-sheet").is_some());
+        cx.update(|window, cx| {
+            let title = info.read(cx).title.clone();
+            title.update(cx, |title, cx| {
+                title.set_value("New title", window, cx)
+            });
+        });
+        let at = cx.debug_bounds("group-title-save").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        assert_eq!(performed(&bridge, cx), ["Title New title"]);
+    }
+
+    #[gpui::test]
+    fn phone_hold_on_a_member_opens_their_actions(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (info, _, cx) = info(cx);
+        let at = cx.debug_bounds("member-1").unwrap().center();
+        cx.simulate_event(gpui::LongPressEvent {
+            position: at,
+            start_position: at,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            info.read_with(cx, |info, _| info.member_menu_of()),
+            Some(id(2))
+        );
+        assert!(cx.debug_bounds("member-sheet").is_none());
     }
 
     #[gpui::test]

@@ -9,9 +9,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputState};
-use gpui_component::ActiveTheme;
+use gpui_component::input::InputState;
+use gpui_component::switch::Switch;
+use gpui_component::{ActiveTheme, Sizable, Size};
 use im_app::onboard;
 use im_core::client::Snapshot;
 use zeroize::Zeroizing;
@@ -195,19 +195,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         }
         Screen::LinkCode => {
             column = column
-                .child(Input::new(&root.fields.main))
+                .child(super::form_input(&root.fields.main, cx))
                 .child(
-                    Button::new("paste").w_full().label("Paste").on_click(
-                        cx.listener(|root, _, window, cx| {
+                    super::form_button("paste", cx)
+                        .w_full()
+                        .label("Paste")
+                        .on_click(cx.listener(|root, _, window, cx| {
                             root.paste(window, cx)
-                        }),
-                    ),
+                        })),
                 )
                 .child(submit_button(cx));
         }
         Screen::LinkName => {
             column = column
-                .child(Input::new(&root.fields.name))
+                .child(super::form_input(&root.fields.name, cx))
                 .child(submit_button(cx));
         }
         Screen::LinkSas => {
@@ -230,7 +231,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             column = column.child(code_form(root, cx));
         }
         Screen::NewPassword | Screen::Confirm | Screen::Password => {
-            column = column.child(Input::new(&root.fields.main));
+            column =
+                column.child(super::form_input(&root.fields.main, cx));
             if flow.screen == Screen::NewPassword {
                 let bytes = root.fields.main.read(cx).text().len();
                 column = column.child(bar(strength(bytes), muted, cx));
@@ -240,8 +242,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 && !flow.settings().touch_id
             {
                 column = column.child(
-                    Checkbox::new("enable-biometrics")
-                        .label("Enable Face ID / Touch ID")
+                    Switch::new("enable-biometrics")
+                        .with_size(Size::Large)
+                        .label("Use Face ID or Touch ID next time")
                         .checked(flow.biometrics_requested())
                         .on_click(cx.listener(|root, checked, _, cx| {
                             root.flow.request_biometrics(*checked);
@@ -268,7 +271,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         |root, cx| root.accept(true, cx),
                     ))
                     .child(
-                        Button::new("no")
+                        super::form_button("no", cx)
                             .w_full()
                             .label("Not now")
                             .on_click(cx.listener(|root, _, _, cx| {
@@ -319,22 +322,25 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let mut form = div().flex().flex_col().gap_2();
     if fields.advanced {
         form = form
-            .child(Input::new(&fields.endpoint))
-            .child(Input::new(&fields.pin))
+            .child(super::form_input(&fields.endpoint, cx))
+            .child(super::form_input(&fields.pin, cx))
             .child(div().child("Enrollment:"))
-            .child(Input::new(&fields.enrollment));
+            .child(super::form_input(&fields.enrollment, cx));
     } else {
-        form = form.child(Input::new(&fields.main)).child(
-            Button::new("paste").w_full().label("Paste").on_click(
-                cx.listener(|root, _, window, cx| root.paste(window, cx)),
-            ),
+        form = form.child(super::form_input(&fields.main, cx)).child(
+            super::form_button("paste", cx)
+                .w_full()
+                .label("Paste")
+                .on_click(cx.listener(|root, _, window, cx| {
+                    root.paste(window, cx)
+                })),
         );
     }
     let label = if fields.advanced { "Server code" } else { "Advanced" };
     form.child(submit_button(cx))
         .child(link_button(cx).ghost())
         .child(
-            Button::new("advanced")
+            super::form_button("advanced", cx)
                 .ghost()
                 .w_full()
                 .label(label)
@@ -346,16 +352,20 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
 }
 
 fn link_button(cx: &mut Context<Root>) -> Button {
-    Button::new("link")
+    super::form_button("link", cx)
         .w_full()
         .label(onboard::LINK_START)
         .on_click(cx.listener(|root, _, _, cx| root.begin_link(cx)))
 }
 
 fn submit_button(cx: &mut Context<Root>) -> Button {
-    Button::new("submit").primary().w_full().label("Continue").on_click(
-        cx.listener(|root, _, window, cx| root.submit(window, cx)),
-    )
+    super::form_button("submit", cx)
+        .primary()
+        .w_full()
+        .label("Continue")
+        .on_click(
+            cx.listener(|root, _, window, cx| root.submit(window, cx)),
+        )
 }
 
 fn button(
@@ -364,7 +374,7 @@ fn button(
     cx: &mut Context<Root>,
     f: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> Button {
-    Button::new(id)
+    super::form_button(id, cx)
         .primary()
         .w_full()
         .label(label)

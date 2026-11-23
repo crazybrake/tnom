@@ -5,6 +5,7 @@ use gpui::{div, hsla, px, App, Div, Hsla, ParentElement, Pixels, Styled};
 use gpui_component::{ActiveTheme, Icon as Glyph};
 
 pub(super) const PHONE_CONTROL_SIZE: Pixels = px(44.);
+pub(super) const PHONE_CONTROL_RADIUS: Pixels = px(22.);
 
 pub struct Tokens {
     /// Spacing steps: 4, 8, 12, 16, 24 pt.
@@ -72,6 +73,32 @@ pub fn avatar_color(key: &[u8]) -> Hsla {
 
 /// A circle with the initials of `title`, in the color of `key`.
 pub fn avatar(title: &str, key: &[u8], size: Pixels) -> Div {
+    avatar_with_color(title, size, avatar_color(key))
+}
+
+pub(super) fn chat_avatar(
+    title: &str,
+    id: &str,
+    size: Pixels,
+    appearance: &im_core::client::Appearance,
+    cx: &App,
+) -> Div {
+    let chosen = crate::mobile::is_phone(cx)
+        .then(|| {
+            appearance.effective(
+                Some(id),
+                im_core::client::AppearanceField::Circle,
+            )
+        })
+        .flatten();
+    let fill = chosen.map_or_else(
+        || avatar_color(id.as_bytes()),
+        |rgb| gpui::rgb(rgb).into(),
+    );
+    avatar_with_color(title, size, fill)
+}
+
+fn avatar_with_color(title: &str, size: Pixels, color: Hsla) -> Div {
     div()
         .size(size)
         .flex_none()
@@ -79,7 +106,7 @@ pub fn avatar(title: &str, key: &[u8], size: Pixels) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(avatar_color(key))
+        .bg(color)
         .text_color(gpui::white())
         .text_size(size * 0.4)
         .font_weight(gpui::FontWeight::SEMIBOLD)

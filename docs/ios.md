@@ -15,18 +15,21 @@ storage are the same Rust code used on macOS.
 
 the phone uses one window. chats with newer messages appear first; empty
 chats come last. tap a chat to slide it in from the right, or to open it
-immediately with Reduce Motion enabled. use the back button
-to return to the list. a horizontal swipe to the right from the left 90
-percent of the screen also goes back one step. it closes the top sheet,
-menu, or search before leaving Info or a chat. the chat list is visible
-under the moving chat, and the chat is visible under Info. cancelling
-restores the current screen. sheets, menus, and search close on release.
-with Reduce Motion on, all back
-steps take place immediately on release. tap the chat title for Info or
-the ellipsis for chat actions. hold a message for its copy/delete menu.
-Devices and About are at the bottom of the list. Return inserts a line;
-the adjacent Send button submits the message. tap the chat feed,
-including empty space, or
+immediately with Reduce Motion enabled. the back button slides the chat
+out to the right over the list. a horizontal swipe to the right from
+the left 90 percent of the screen also goes back one step. it closes
+the top sheet, menu, or search before leaving Info or a chat. the chat
+list is visible under the moving chat, and the chat is visible under
+Info. cancelling restores the current screen. sheets, menus, and search
+close on release.
+with Reduce Motion on, all back steps take place immediately on
+release. tap the chat header to slide
+into Info from the right. the ellipsis opens a bottom sheet for other
+available chat actions. hold a message for its copy/delete menu.
+background colors extend under the status and home indicator areas.
+Settings in the `+` sheet shows device and app information.
+Return inserts a line; the adjacent Send button submits the message.
+tap the chat feed, including empty space, or
 go back to dismiss the keyboard. the draft stays available when you tap
 the input again. sheets scroll in the usable area.
 
@@ -42,12 +45,15 @@ the query runs as you type. the feed jumps to the message containing
 the first match, and the header shows its index and the total. the
 outlined round arrow buttons at the bottom right move to the previous or
 next match and keep the keyboard open. tap the chat to hide the keyboard.
-the separate down arrow at the bottom center jumps to the newest message.
+the separate down arrow at the bottom center jumps to the newest
+message and keeps the keyboard open.
 the arrows, search cross, and back buttons in the chat and Info have
 44-point touch targets.
 the feed highlights the exact text and emphasizes the current match.
+a search match keeps its highlight border when its message has focus.
 Results shows snippets around the matching text; tap one to jump to its
 message. a back swipe or the cross exits search.
+the message field uses the same rounded border and focus ring as search.
 
 sheets with a Close action show a cross in the upper-right corner.
 the settings panel rises from the bottom and leaves part of the
@@ -55,6 +61,55 @@ previous screen visible. its content scrolls below a fixed title row.
 settings slide down to close. the Info back button completes the same
 rightward slide as a back swipe. with Reduce Motion, these transitions
 happen immediately.
+
+## chats, invitations, and settings
+
+tap `+` in Chats to unfold the action panel below the button.
+tap outside the panel to close it.
+**Create group** and **Invite someone** appear when the profile has
+access on its home server. **Paste the code** and **Settings** are
+always available.
+**Create group** and **Invite someone** slide up from the bottom and
+open the keyboard for the required title or name. in landscape, the
+group title and **Create** share a row above the keyboard.
+**Paste the code** reads the clipboard from the action panel. if the
+clipboard is empty or the code is invalid, the panel shows the reason.
+a group link opens a confirmation with an optional note for the
+approver.
+tap outside an input sheet to close it and dismiss the keyboard.
+chat rows highlight while pressed.
+
+the Chats header displays the connection state. the server of a chat
+is shown in its Info when the profile is registered on that server.
+for an invitation choose **Private chat** or **Server access**
+before making the code. the server code also starts a private chat and
+uses one invitation. the app shows when server access is unavailable.
+
+in a group, `⋯` opens the action sheet with **Info**, then **Invite**
+and **Rename group** when permitted. **Info** opens the same screen
+as tapping the chat header. Invite opens choices for a one-time code or a
+group link.
+Rename group changes the title for everyone. people with the edit
+right can also rename the group next to its title in Info.
+tap a member in Info to open their details, or hold the row for the
+member's context actions. use Info to leave a group or delete a
+private chat.
+
+**Settings** in the action sheet shows the app version, linked devices,
+and the option to add a device. Settings slides up from the bottom.
+if the screen is short, scroll inside the panel. swipe down on the
+handle or tap outside the panel to close it. set the app background
+tint and default chat circle there. each chat's **Settings** in Info can
+override either color. **Default** restores inheritance, or the theme
+in app settings.
+colors apply as soon as they are selected and save in the encrypted
+local profile.
+
+text buttons and single-line fields use the same rounded shape. the
+single-line composer and Send have the same height. the composer grows
+for longer text and Send stays vertically centered.
+tap the caret in a focused field to open the system Paste menu when
+the clipboard has text.
 
 safe-area and keyboard bounds reduce the area available to the views.
 
@@ -170,7 +225,9 @@ excluded from automatic backup. the app entitlement requests complete
 protection for new files. SQLCipher and the portable password wrapper
 remain the storage format; `gui.json` contains only presentation settings.
 
-Face ID or Touch ID is optional. the Keychain account uses the stable
+Face ID or Touch ID is optional. on the password screen, turn on
+**Use Face ID or Touch ID next time**, then enter the profile password.
+the Keychain account uses the stable
 profile name, so an app container move does not change it. the entry is
 device-only,
 requires a device passcode, and is bound to the current biometric set.

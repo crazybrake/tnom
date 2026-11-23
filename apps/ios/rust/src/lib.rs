@@ -8,6 +8,7 @@ use gpui::{
     ApplicationHandle, Context, Entity, Global, IntoElement,
     ParentElement, Render, Styled, Window, WindowOptions,
 };
+use gpui_component::input::Paste;
 use gpui_component::ActiveTheme;
 use im_gui::bridge::Bridge;
 use im_gui::mobile::Mobile;
@@ -64,7 +65,7 @@ impl Render for PhoneRoot {
             .global::<Mobile>()
             .insets
             .content(f32::from(size.width), f32::from(size.height));
-        base.child(
+        base.bg(content.read(cx).phone_background(window, cx)).child(
             div()
                 .absolute()
                 .left(px(x))
@@ -172,6 +173,47 @@ pub extern "C" fn im_ios_pull_search(
     with_active_root(|root, window, cx| {
         root.phone_pull_search(window, cx, y, upward, finish)
     })
+}
+
+fn with_paste_target(
+    action: impl FnOnce(gpui::FocusHandle, &mut Window, &mut App),
+) -> bool {
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else {
+            return false;
+        };
+        if !shared.screen.read(cx).active
+            || shared.bridge.read(cx).session.is_locking()
+        {
+            return false;
+        }
+        shared
+            .window
+            .update(cx, |_, window, cx| {
+                let Some(focus) = window.focused(cx) else {
+                    return false;
+                };
+                if !window.is_action_available_in(&Paste, &focus) {
+                    return false;
+                }
+                action(focus, window, cx);
+                true
+            })
+            .unwrap_or(false)
+    })
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_can_paste() -> bool {
+    with_paste_target(|_, _, _| {})
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_paste() {
+    with_paste_target(|focus, window, cx| {
+        focus.dispatch_action(&Paste, window, cx);
+    });
 }
 
 /// Returns true while the worker still owns a closing profile.

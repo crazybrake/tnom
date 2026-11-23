@@ -7,7 +7,7 @@ use gpui::{
     div, Context, Entity, IntoElement, ParentElement, Render, Styled,
     Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::{ActiveTheme, Selectable};
 use im_app::action::Action;
 use im_app::state::Panel;
@@ -75,7 +75,7 @@ impl Render for VerifySheet {
         let mut switch = div().flex().gap_1();
         for (form, name) in FORMS {
             switch = switch.child(
-                Button::new(name)
+                super::form_button(name, cx)
                     .label(name)
                     .selected(self.form == form)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -107,21 +107,21 @@ impl Render for VerifySheet {
             .child(switch)
             .child(grid)
             .child(
-                buttons()
+                buttons(cx)
                     .child(
-                        Button::new("not-now").label("Cancel").on_click(
-                            move |_, _, cx| {
+                        super::form_button("not-now", cx)
+                            .label("Cancel")
+                            .on_click(move |_, _, cx| {
                                 perform_in(
                                     &bridge,
                                     view,
                                     Action::ClosePanel,
                                     cx,
                                 )
-                            },
-                        ),
+                            }),
                     )
                     .child(
-                        Button::new("match")
+                        super::form_button("match", cx)
                             .primary()
                             .label("They match")
                             .on_click(move |_, _, cx| {

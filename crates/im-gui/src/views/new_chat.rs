@@ -1,9 +1,9 @@
-//! The "+ New" menu: "Contact code (the chat only)" shows a one-time
-//! code with a QR code and Copy; "Enter a code" takes a code and accepts
-//! it; "New group" asks for a title. Codes stay in zeroized memory here.
+//! The chat list's plus menu, its forms, and the generated invitation.
+//! Codes stay in zeroized memory here.
 use super::onboarding::Fields;
 use super::{
-    buttons, layer, nothing, perform_in, popup, sheet, MenuEntry,
+    buttons, form_button, form_input, layer, nothing, perform_in,
+    phone_input_layer, popup, sheet, MenuEntry,
 };
 use crate::bridge::Bridge;
 use crate::model::members::{
@@ -11,22 +11,24 @@ use crate::model::members::{
 };
 use crate::model::qr::QrModules;
 use gpui::{
-    anchored, canvas, deferred, div, fill, point, px, size, Anchor,
-    AnyElement, App, AppContext, Bounds, ClipboardItem, Context,
-    DismissEvent, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Render, StatefulInteractiveElement,
-    Styled, Subscription, Window,
+    anchored, canvas, deferred, div, fill, point, prelude::FluentBuilder,
+    px, size, Anchor, AnyElement, App, AppContext, Bounds, ClipboardItem,
+    Context, DismissEvent, Entity, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point, Render,
+    StatefulInteractiveElement, Styled, Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::button::ButtonVariants;
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::menu::PopupMenu;
-use gpui_component::{ActiveTheme, Disableable};
+use gpui_component::{ActiveTheme, Disableable, Selectable};
 use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
 use im_app::text::preview_line;
 use im_app::view::ViewId;
-use im_core::client::{AccessProblem, NewDirect};
+use im_core::client::{
+    preview_code, AccessProblem, CodePreview, NewDirect,
+};
 use im_core::group::extension::valid_own_name;
 use im_core::group::valid_title;
 use std::rc::Rc;
@@ -37,14 +39,24 @@ const MODULE: f32 = 4.;
 const SHEET_PADDING: f32 = 20.;
 const BAD_TITLE: &str = "Use a title of 1 to 64 bytes without line breaks";
 
+struct ShownCode {
+    code: Zeroizing<String>,
+    qr: Rc<QrModules>,
+    gives_access: bool,
+}
+
 pub struct NewChat {
     bridge: Entity<Bridge>,
     view: ViewId,
     /// The place of the open New menu, under the plus of the list.
     pub(crate) menu_at: Option<Point<Pixels>>,
     popup: Option<Entity<PopupMenu>>,
+    phone_actions_top: Option<Pixels>,
+    phone_actions_close: Option<gpui::Task<()>>,
+    phone_paste_problem: Option<&'static str>,
     /// True while the "Enter a code" sheet is open.
     pub(crate) joining: bool,
+    phone_join_code: Option<Zeroizing<String>>,
     pub(crate) field: Entity<InputState>,
     /// The note for the approver of a group; empty each time.
     pub(crate) note: Entity<InputState>,
@@ -58,10 +70,9 @@ pub struct NewChat {
     pub(crate) chat_name: Entity<InputState>,
     /// The note for the receiver of the code; empty each time.
     pub(crate) chat_note: Entity<InputState>,
-    /// The shown invitation and its QR code.
-    qr: Option<(Zeroizing<String>, Rc<QrModules>)>,
+    shown_code: Option<ShownCode>,
     copied: bool,
-    /// The open invitation holds a right to register.
+    /// Server access is selected in the invitation form.
     with_access: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -152,7 +163,11 @@ impl NewChat {
             view,
             menu_at: None,
             popup: None,
+            phone_actions_top: None,
+            phone_actions_close: None,
+            phone_paste_problem: None,
             joining: false,
+            phone_join_code: None,
             field,
             note,
             naming: false,
@@ -161,7 +176,7 @@ impl NewChat {
             chat_note,
             title,
             title_error: None,
-            qr: None,
+            shown_code: None,
             copied: false,
             with_access: false,
             _subscriptions: subscriptions,
@@ -171,6 +186,7 @@ impl NewChat {
     /// True while the menu or a sheet of this view is open.
     pub(crate) fn is_open(&self) -> bool {
         self.menu_at.is_some()
+            || self.phone_actions_top.is_some()
             || self.joining
             || self.naming
             || self.chatting
@@ -182,6 +198,10 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.phone_actions_top.is_some() {
+            self.close_phone_actions(window, cx);
+            return;
+        }
         self.menu_at = None;
         self.popup = None;
         if self.joining {
@@ -203,11 +223,21 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+            self.phone_actions_close = None;
+            self.phone_paste_problem = None;
+            let bounds = crate::mobile::content_bounds(window, cx);
+            self.phone_actions_top = Some(
+                (at.y - bounds.origin.y).clamp(px(0.), bounds.size.height),
+            );
+            cx.notify();
+            return;
+        }
         let this = cx.weak_entity();
         let (invite, enter, group) = (this.clone(), this.clone(), this);
         let access = invite.clone();
-        // No access: a new contact and a new group make a log, so they
-        // are off and the no-access text shows in their place.
+        // A new contact or group needs access to make a log.
         let snapshot = &self.bridge.read(cx).session.state.snapshot;
         let has_access = snapshot.has_access;
         let choice = access_invitation(&snapshot.gateways);
@@ -237,16 +267,20 @@ impl NewChat {
                     }
                     continue;
                 }
-                NewItem::Invite => MenuEntry::Named(
-                    contact_label(&snapshot.gateways),
-                    Rc::new({
-                        let invite = invite.clone();
-                        move |window, cx| {
-                            let _ = invite
-                                .update(cx, |n, cx| n.invite(window, cx));
-                        }
-                    }),
-                ),
+                NewItem::Invite => {
+                    let label = contact_label(&snapshot.gateways);
+                    MenuEntry::Named(
+                        label,
+                        Rc::new({
+                            let invite = invite.clone();
+                            move |window, cx| {
+                                let _ = invite.update(cx, |n, cx| {
+                                    n.invite(window, cx)
+                                });
+                            }
+                        }),
+                    )
+                }
                 NewItem::NoAccess => MenuEntry::Label(
                     AccessProblem::NoAccess.description().to_owned(),
                 ),
@@ -304,6 +338,146 @@ impl NewChat {
         cx.notify();
     }
 
+    fn close_phone_actions(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.phone_actions_close.is_some() {
+            return;
+        }
+        if cx.reduce_motion() {
+            self.phone_actions_top = None;
+        } else {
+            self.phone_actions_close =
+                Some(super::settings_exit(window, cx, |this, _, cx| {
+                    this.phone_actions_close = None;
+                    this.phone_actions_top = None;
+                    cx.notify();
+                }));
+        }
+        cx.notify();
+    }
+
+    fn phone_actions(
+        &self,
+        top: Pixels,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use gpui::{relative, Animation, AnimationExt};
+        let has_access =
+            self.bridge.read(cx).session.state.snapshot.has_access;
+        let mut actions = div().flex().flex_col().gap_2();
+        for (id, label, enabled) in [
+            ("actions-group", "Create group", has_access),
+            ("actions-invite", "Invite someone", has_access),
+            ("actions-code", "Paste the code", true),
+            ("actions-settings", "Settings", true),
+        ] {
+            if !enabled {
+                continue;
+            }
+            actions = actions.child(
+                form_button(id, cx)
+                    .debug_selector(move || id.into())
+                    .w_full()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.phone_actions_close.is_some() {
+                            return;
+                        }
+                        if id == "actions-code" {
+                            this.paste_join_code(window, cx);
+                            return;
+                        }
+                        this.phone_actions_top = None;
+                        match id {
+                            "actions-group" => this.new_group(window, cx),
+                            "actions-invite" => this.invite(window, cx),
+                            _ => perform_in(
+                                &this.bridge,
+                                this.view,
+                                Action::ShowDevices,
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        let actions =
+            actions.children(self.phone_paste_problem.map(|problem| {
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .debug_selector(|| "paste-code-problem".into())
+                    .child(problem)
+            }));
+        let card = sheet("Chat actions", cx)
+            .id("list-actions-card")
+            .relative()
+            .rounded(super::PHONE_PANEL_RADIUS)
+            .max_h_full()
+            .min_h_0()
+            .on_mouse_down_out(cx.listener(
+                |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if event.button == gpui::MouseButton::Left {
+                        this.close_phone_actions(window, cx);
+                    }
+                },
+            ))
+            .child(
+                actions
+                    .id("list-actions-scroll")
+                    .min_h_0()
+                    .overflow_y_scroll(),
+            );
+        let closing = self.phone_actions_close.is_some();
+        let card = if cx.reduce_motion() {
+            card.into_any_element()
+        } else {
+            card.with_animation(
+                if closing {
+                    "list-actions-hide"
+                } else {
+                    "list-actions-show"
+                },
+                Animation::new(super::SETTINGS_MOTION),
+                move |card, progress| {
+                    let remaining = (1. - progress).powi(3);
+                    card.top(relative(if closing {
+                        remaining - 1.
+                    } else {
+                        -remaining
+                    }))
+                },
+            )
+            .into_any_element()
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(super::modal_backdrop(cx))
+            .child(
+                div()
+                    .debug_selector(|| "list-actions-sheet".into())
+                    .absolute()
+                    .top(top)
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .px(super::theme::tokens().space[2])
+                    .flex()
+                    .items_start()
+                    .justify_end()
+                    .overflow_hidden()
+                    .child(card),
+            )
+    }
+
     /// Opens the "New chat" sheet for a code of the chat only.
     pub(crate) fn invite(
         &mut self,
@@ -329,6 +503,8 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.phone_actions_top = None;
+        self.phone_actions_close = None;
         self.menu_at = None;
         self.popup = None;
         self.with_access = with_access;
@@ -339,11 +515,23 @@ impl NewChat {
             name.set_value("", window, cx);
             name.focus(window, cx);
         });
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
         cx.notify();
     }
 
     /// The name and the note of the sheet, or None while Create is off.
     fn new_chat_input(&self, cx: &App) -> Option<NewDirect> {
+        if crate::mobile::is_phone(cx) {
+            let snapshot = &self.bridge.read(cx).session.state.snapshot;
+            if !snapshot.has_access
+                || (self.with_access
+                    && access_problem(&snapshot.gateways).is_some())
+            {
+                return None;
+            }
+        }
         let name = self.chat_name.read(cx).value().trim().to_owned();
         let note = self.chat_note.read(cx).value().trim().to_owned();
         let ok = valid_title(&name)
@@ -366,8 +554,7 @@ impl NewChat {
         let Some(new) = self.new_chat_input(cx) else {
             return;
         };
-        self.clear_chat_fields(window, cx);
-        self.chatting = false;
+        self.cancel_chat(window, cx);
         self.copied = false;
         let action = if self.with_access {
             Action::ContactAccess(new)
@@ -385,6 +572,9 @@ impl NewChat {
     ) {
         self.clear_chat_fields(window, cx);
         self.chatting = false;
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
         cx.notify();
     }
 
@@ -399,7 +589,7 @@ impl NewChat {
             .update(cx, |field, cx| field.set_value("", window, cx));
     }
 
-    /// Opens the "Enter a code" sheet, with a pasted code in the field.
+    /// Opens the code sheet, with a code if one was supplied.
     pub(crate) fn enter_code(
         &mut self,
         code: Option<Zeroizing<String>>,
@@ -409,12 +599,53 @@ impl NewChat {
         self.menu_at = None;
         self.popup = None;
         self.joining = true;
-        let code = code.unwrap_or_default();
-        self.field.update(cx, |field, cx| {
-            field.set_value(code.as_str(), window, cx);
-            field.focus(window, cx);
-        });
+        if crate::mobile::is_phone(cx) {
+            self.phone_join_code = code.map(|code| invitation_code(&code));
+            window.dismiss_virtual_keyboard();
+        } else {
+            let code = code.unwrap_or_default();
+            self.field.update(cx, |field, cx| {
+                field.set_value(code.as_str(), window, cx);
+                field.focus(window, cx);
+            });
+        }
         self.note.update(cx, |note, cx| note.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn paste_join_code(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .map(Zeroizing::new)
+            .unwrap_or_default();
+        let code = invitation_code(&text);
+        self.phone_paste_problem = if code.is_empty() {
+            Some("No code on the clipboard.")
+        } else {
+            match preview_code(&code) {
+                Ok(CodePreview::Group { at_once: false, .. }) => {
+                    self.phone_actions_top = None;
+                    self.enter_code(Some(code), window, cx);
+                    None
+                }
+                Ok(_) => {
+                    self.phone_actions_top = None;
+                    perform_in(
+                        &self.bridge,
+                        self.view,
+                        Action::Join(code, None),
+                        cx,
+                    );
+                    None
+                }
+                Err(problem) => Some(problem.description()),
+            }
+        };
         cx.notify();
     }
 
@@ -426,8 +657,18 @@ impl NewChat {
         if !self.joining {
             return;
         }
-        let text = Fields::take(&self.field, window, cx);
-        let code = invitation_code(&text);
+        let code = if crate::mobile::is_phone(cx) {
+            let Some(code) = &self.phone_join_code else {
+                return;
+            };
+            if preview_code(code).is_err() {
+                return;
+            }
+            self.phone_join_code.take().unwrap_or_default()
+        } else {
+            let text = Fields::take(&self.field, window, cx);
+            invitation_code(&text)
+        };
         let note = Fields::take(&self.note, window, cx);
         let note = note.trim();
         // the note field shows only for a link code: a note typed there
@@ -435,6 +676,9 @@ impl NewChat {
         let shown = note_shown(code.as_str());
         let note = (shown && !note.is_empty()).then(|| note.to_owned());
         self.joining = false;
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
         if !code.is_empty() {
             perform_in(
                 &self.bridge,
@@ -460,6 +704,9 @@ impl NewChat {
             field.set_value("", window, cx);
             field.focus(window, cx);
         });
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
         cx.notify();
     }
 
@@ -478,9 +725,7 @@ impl NewChat {
             cx.notify();
             return;
         }
-        self.title.update(cx, |field, cx| field.set_value("", window, cx));
-        self.naming = false;
-        self.title_error = None;
+        self.cancel_group(window, cx);
         perform_in(&self.bridge, self.view, Action::CreateGroup(text), cx);
         cx.notify();
     }
@@ -493,6 +738,9 @@ impl NewChat {
         self.title.update(cx, |field, cx| field.set_value("", window, cx));
         self.naming = false;
         self.title_error = None;
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
         cx.notify();
     }
 
@@ -501,17 +749,21 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.phone_join_code = None;
         Fields::take(&self.field, window, cx);
         self.note.update(cx, |note, cx| note.set_value("", window, cx));
         self.joining = false;
+        if crate::mobile::is_phone(cx) {
+            window.dismiss_virtual_keyboard();
+        }
         cx.notify();
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         // the toolkit keeps the clipboard text as a plain string.
-        if let Some((code, _)) = &self.qr {
+        if let Some(shown) = &self.shown_code {
             cx.write_to_clipboard(ClipboardItem::new_string(
-                code.as_str().to_owned(),
+                shown.code.as_str().to_owned(),
             ));
             self.copied = true;
         }
@@ -523,14 +775,24 @@ impl NewChat {
         let state = &self.bridge.read(cx).session.state;
         let Panel::Invitation(code) = &state.view_in(self.view).panel
         else {
-            self.qr = None;
+            self.shown_code = None;
             return;
         };
-        if self.qr.as_ref().is_some_and(|(old, _)| old == code) {
+        if self
+            .shown_code
+            .as_ref()
+            .is_some_and(|shown| &shown.code == code)
+        {
             return;
         }
-        self.qr = QrModules::new(code)
-            .map(|modules| (code.clone(), Rc::new(modules)));
+        self.shown_code = QrModules::new(code).map(|modules| ShownCode {
+            code: code.clone(),
+            qr: Rc::new(modules),
+            gives_access: matches!(
+                preview_code(code),
+                Ok(CodePreview::Direct { access: true, .. })
+            ),
+        });
         self.copied = false;
     }
 
@@ -539,7 +801,7 @@ impl NewChat {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some((code, qr)) = &self.qr else {
+        let Some(shown) = &self.shown_code else {
             return nothing().into_any_element();
         };
         let muted = cx.theme().muted_foreground;
@@ -549,7 +811,8 @@ impl NewChat {
         let server = on_server(
             &self.bridge.read(cx).session.state.snapshot.gateways,
         );
-        let text = if self.with_access {
+        let with_access = shown.gives_access;
+        let text = if with_access {
             format!(
                 "Send this code to one person. It gives the chat and \
                  access to this server{server}. It works once and ends \
@@ -572,10 +835,22 @@ impl NewChat {
         let (card, close) =
             super::sheet_with_close("Invite a person", close, cx);
         let card = card
-            .child(div().text_sm().text_color(muted).child(text))
             .child(
-                buttons().children(close).child(
-                    Button::new("copy")
+                div()
+                    .debug_selector(move || {
+                        if with_access {
+                            "invite-access-description".into()
+                        } else {
+                            "invite-chat-description".into()
+                        }
+                    })
+                    .text_sm()
+                    .text_color(muted)
+                    .child(text),
+            )
+            .child(
+                buttons(cx).children(close).child(
+                    form_button("copy", cx)
                         .primary()
                         .label(copied)
                         .debug_selector(|| "invite-copy".into())
@@ -586,7 +861,12 @@ impl NewChat {
             )
             // the buttons stay above the code, so that a narrow or low
             // window cannot push them out of sight.
-            .child(div().flex().justify_center().child(qr_code(qr, free)))
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(qr_code(&shown.qr, free)),
+            )
             .child(
                 div()
                     .text_xs()
@@ -594,7 +874,7 @@ impl NewChat {
                     .text_color(muted)
                     .max_h(px(48.))
                     .overflow_hidden()
-                    .child(code.as_str().to_owned()),
+                    .child(shown.code.as_str().to_owned()),
             );
         let card = div()
             .id("invite-sheet")
@@ -608,39 +888,60 @@ impl NewChat {
 
     fn join(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let text = Fields::peek(&self.field, cx);
-        let code = invitation_code(&text);
-        let line = preview_line(code.as_str());
-        let group = note_shown(code.as_str());
-        let card = sheet("Enter a code", cx)
-            .child(
+        let phone = crate::mobile::is_phone(cx);
+        let typed_code;
+        let code = if phone {
+            self.phone_join_code.as_deref().map_or("", String::as_str)
+        } else {
+            typed_code = invitation_code(&Fields::peek(&self.field, cx));
+            typed_code.as_str()
+        };
+        let valid = !phone || preview_code(code).is_ok();
+        let group = note_shown(code);
+        let line = preview_line(code);
+        let title =
+            if phone { "Accept invitation" } else { "Enter a code" };
+        let card = sheet(title, cx).when(!phone, |card| {
+            card.child(
                 div()
                     .text_sm()
                     .text_color(muted)
                     .child("Paste the invitation code that you got."),
             )
-            .child(Input::new(&self.field))
-            .children(
-                line.map(|line| {
-                    div().text_sm().text_color(muted).child(line)
-                }),
-            )
+            .child(form_input(&self.field, cx))
+        });
+        let card = card
+            .children(line.map(|line| {
+                div()
+                    .debug_selector(|| "join-code-preview".into())
+                    .text_sm()
+                    .text_color(muted)
+                    .child(line)
+            }))
             .children(group.then(|| {
                 div()
                     .debug_selector(|| "join-note".into())
-                    .child(Input::new(&self.note))
+                    .child(form_input(&self.note, cx))
             }))
             .child(
-                buttons()
-                    .child(Button::new("cancel").label("Cancel").on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.cancel(window, cx)
-                        }),
-                    ))
+                buttons(cx)
+                    .when(!phone, |row| {
+                        row.child(
+                            form_button("cancel", cx)
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.cancel(window, cx)
+                                    },
+                                )),
+                        )
+                    })
                     .child(
-                        Button::new("accept")
+                        form_button("accept", cx)
                             .primary()
+                            .debug_selector(|| "accept-join-code".into())
                             .label("Accept")
+                            .disabled(!valid)
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     this.accept(window, cx)
@@ -648,39 +949,62 @@ impl NewChat {
                             )),
                     ),
             );
-        layer(card, cx).into_any_element()
+        let dismiss = cx.listener(|this, _, window, cx| {
+            this.cancel(window, cx);
+        });
+        phone_input_layer(
+            card,
+            "enter-code-form",
+            move |window, cx| dismiss(&(), window, cx),
+            cx,
+        )
+        .into_any_element()
     }
 }
 
 impl NewChat {
     fn chat_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let server = on_server(
-            &self.bridge.read(cx).session.state.snapshot.gateways,
-        );
+        let phone = crate::mobile::is_phone(cx);
+        let gateways =
+            &self.bridge.read(cx).session.state.snapshot.gateways;
+        let server = on_server(gateways);
         let ready = self.new_chat_input(cx).is_some();
-        let card = sheet("New chat", cx)
-            .child(div().text_sm().text_color(muted).child(format!(
+        let title = if phone { "Invite someone" } else { "New chat" };
+        let card = sheet(title, cx).when(phone, |card| {
+            card.child(form_input(&self.chat_name, cx))
+                .child(form_input(&self.chat_note, cx))
+                .child(self.invitation_choice(cx))
+        });
+        let card = card
+            .when(!phone, |card| {
+                card.child(div().text_sm().text_color(muted).child(
+                    format!(
                 "The name stays on this device. The receiver sees the \
                  note before the chat starts. The code is made{server}."
-            )))
-            .child(Input::new(&self.chat_name))
-            .child(Input::new(&self.chat_note))
+            ),
+                ))
+                .child(form_input(&self.chat_name, cx))
+                .child(form_input(&self.chat_note, cx))
+            })
             .child(
-                buttons()
+                buttons(cx)
+                    .when(!crate::mobile::is_phone(cx), |row| {
+                        row.child(
+                            form_button("chat-cancel", cx)
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.cancel_chat(window, cx)
+                                    },
+                                )),
+                        )
+                    })
                     .child(
-                        Button::new("chat-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.cancel_chat(window, cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        Button::new("chat-create")
+                        form_button("chat-create", cx)
                             .primary()
                             .label("Create")
+                            .debug_selector(|| "invite-create".into())
                             .disabled(!ready)
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
@@ -689,21 +1013,112 @@ impl NewChat {
                             )),
                     ),
             );
-        layer(card, cx).into_any_element()
+        let dismiss = cx.listener(|this, _, window, cx| {
+            this.cancel_chat(window, cx);
+        });
+        phone_input_layer(
+            card,
+            "invite-someone-form",
+            move |window, cx| dismiss(&(), window, cx),
+            cx,
+        )
+        .into_any_element()
     }
 
-    fn group_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn invitation_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let snapshot = &self.bridge.read(cx).session.state.snapshot;
+        let gateways = &snapshot.gateways;
+        let problem = if snapshot.has_access {
+            access_problem(gateways)
+        } else {
+            Some(AccessProblem::NoAccess.description().to_owned())
+        };
+        let muted = cx.theme().muted_foreground;
+        let left = gateways
+            .iter()
+            .find(|gateway| gateway.home)
+            .and_then(|gateway| gateway.invite_balance)
+            .map(|(left, _)| left)
+            .filter(|left| *left > 0);
+        let server = on_server(gateways);
+        let cost = match left {
+            Some(left) => format!("1 of {left} invitations{server}"),
+            None => format!("1 invitation{server}"),
+        };
+        let mut choices = div().flex().gap_2();
+        for (access, label) in
+            [(false, "Private chat"), (true, "Server access")]
+        {
+            choices = choices.child(
+                form_button(label, cx)
+                    .label(label)
+                    .debug_selector(move || label.into())
+                    .selected(self.with_access == access)
+                    .disabled(access && problem.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.with_access = access;
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(choices)
+            .child(div().text_sm().text_color(muted).child(format!(
+                "Server access includes a private chat and uses {cost}."
+            )))
+            .children(problem.map(|reason| {
+                div()
+                    .debug_selector(|| "invite-access-reason".into())
+                    .text_sm()
+                    .text_color(muted)
+                    .child(reason)
+            }))
+            .into_any_element()
+    }
+
+    fn group_sheet(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
-        let server = on_server(
-            &self.bridge.read(cx).session.state.snapshot.gateways,
-        );
-        let mut card = sheet("New group", cx)
-            .child(div().text_sm().text_color(muted).child(format!(
-                "The title is for all members. You can invite people \
-                 after the group is made. The group is made{server}."
-            )))
-            .child(Input::new(&self.title));
+        let phone = crate::mobile::is_phone(cx);
+        let viewport = window.viewport_size();
+        let compact = phone
+            && (viewport.width > viewport.height
+                || crate::mobile::content_bounds(window, cx).size.height
+                    < px(240.));
+        let title = if phone { "Create group" } else { "New group" };
+        let field = div()
+            .debug_selector(|| "group-title-input".into())
+            .child(form_input(&self.title, cx));
+        let create = |cx: &Context<Self>| {
+            form_button("group-create", cx)
+                .debug_selector(|| "group-create".into())
+                .primary()
+                .label("Create")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.create_group(window, cx)
+                }))
+        };
+        let mut card = sheet(title, cx);
+        if compact {
+            card = card.gap_2().child(super::field_row(field, create(cx)));
+        } else {
+            let server = on_server(
+                &self.bridge.read(cx).session.state.snapshot.gateways,
+            );
+            card = card
+                .child(div().text_sm().text_color(muted).child(format!(
+                    "The title is for all members. You can invite people \
+                     after the group is made. The group is made{server}."
+                )))
+                .child(field);
+        }
         if let Some(error) = self.title_error {
             card = card.child(
                 div()
@@ -713,33 +1128,33 @@ impl NewChat {
                     .child(error),
             );
         }
-        let card = card.child(
-            buttons()
-                .child(
-                    Button::new("group-cancel").label("Cancel").on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.cancel_group(window, cx)
-                        }),
-                    ),
-                )
-                .child(
-                    Button::new("group-create")
-                        .primary()
-                        .label("Create")
+        if !compact {
+            let row = buttons(cx).when(!phone, |row| {
+                row.child(
+                    form_button("group-cancel", cx)
+                        .label("Cancel")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.create_group(window, cx)
+                            this.cancel_group(window, cx)
                         })),
-                ),
-        );
-        layer(card, cx).into_any_element()
+                )
+            });
+            card = card.child(row.child(create(cx)));
+        }
+        let dismiss = cx.listener(|this, _, window, cx| {
+            this.cancel_group(window, cx);
+        });
+        phone_input_layer(
+            card,
+            "create-group-form",
+            move |window, cx| dismiss(&(), window, cx),
+            cx,
+        )
+        .into_any_element()
     }
 }
 
-// The modules are drawn as rectangles, black on white, so that a camera
-// reads them in a dark theme too.
-/// The items of the New menu. With no self group a new contact and a
-/// new group make a log, so they are off and the no-access text takes
-/// the place of the first. A code is only joined, so it stays.
+/// The items of the New menu. A new contact and a new group need
+/// access. A person can always enter a code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NewItem {
     Invite,
@@ -765,12 +1180,21 @@ fn new_items(has_access: bool) -> Vec<NewItem> {
     }
 }
 
+fn access_problem(
+    gateways: &[im_core::client::GatewayView],
+) -> Option<String> {
+    match access_invitation(gateways) {
+        AccessInvitation::On(_) => None,
+        AccessInvitation::Off(_, reason) => Some(reason),
+    }
+}
+
 /// A note goes only with a group link code: a one-time code admits at
 /// once, and nobody reads it.
 fn note_shown(code: &str) -> bool {
     matches!(
-        im_core::client::preview_code(code),
-        Ok(im_core::client::CodePreview::Group { at_once: false, .. })
+        preview_code(code),
+        Ok(CodePreview::Group { at_once: false, .. })
     )
 }
 
@@ -822,6 +1246,10 @@ impl Render for NewChat {
         self.sync_qr(cx);
         let mut layers = div().absolute().inset_0();
         let mut shown = false;
+        if let Some(top) = self.phone_actions_top {
+            layers = layers.child(self.phone_actions(top, cx));
+            shown = true;
+        }
         if let (Some(at), Some(menu)) = (self.menu_at, self.popup.clone())
         {
             let menu = anchored()
@@ -832,7 +1260,7 @@ impl Render for NewChat {
             layers = layers.child(deferred(menu));
             shown = true;
         }
-        if self.qr.is_some() {
+        if self.shown_code.is_some() {
             layers = layers.child(self.invitation(window, cx));
             shown = true;
         }
@@ -845,7 +1273,7 @@ impl Render for NewChat {
             shown = true;
         }
         if self.naming {
-            layers = layers.child(self.group_sheet(cx));
+            layers = layers.child(self.group_sheet(window, cx));
             shown = true;
         }
         if !shown {
@@ -859,7 +1287,9 @@ impl Render for NewChat {
 mod tests {
     use super::{new_items, NewChat, NewItem};
     use crate::bridge::Bridge;
-    use gpui::{AppContext, TestAppContext};
+    use gpui::{
+        px, AppContext, Entity, TestAppContext, VisualTestContext,
+    };
     use im_app::view::ViewId;
     use zeroize::Zeroizing;
 
@@ -878,6 +1308,218 @@ mod tests {
         assert_eq!(
             new_items(false),
             [NewItem::NoAccess, NewItem::EnterCode]
+        );
+    }
+
+    fn phone_view(
+        cx: &mut TestAppContext,
+        has_access: bool,
+    ) -> (Entity<NewChat>, Entity<Bridge>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let snapshot = &mut bridge.session.state.snapshot;
+        snapshot.has_access = has_access;
+        snapshot.gateways =
+            vec![crate::model::fixtures::gateway(1, "home")];
+        let bridge = cx.new(|_| bridge);
+        let (view, cx) = cx.add_window_view({
+            let bridge = bridge.clone();
+            move |window, cx| {
+                NewChat::new(bridge, ViewId::MAIN, window, cx)
+            }
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        (view, bridge, cx)
+    }
+
+    fn choose_new_item(
+        view: &Entity<NewChat>,
+        id: &'static str,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_menu(
+                    gpui::point(gpui::px(300.), gpui::px(40.)),
+                    window,
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("list-actions-sheet").unwrap();
+        assert_eq!(panel.origin.y, gpui::px(40.));
+        let item = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(item, Default::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn phone_new_menu_opens_forms_in_order(cx: &mut TestAppContext) {
+        let (view, _, cx) = phone_view(cx, true);
+        let outside = gpui::point(gpui::px(10.), gpui::px(650.));
+        choose_new_item(&view, "actions-group", cx);
+        assert!(view.read_with(cx, |view, _| view.naming));
+        cx.simulate_click(outside, Default::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.naming));
+
+        choose_new_item(&view, "actions-invite", cx);
+        assert!(view.read_with(cx, |view, _| view.chatting));
+        cx.simulate_click(outside, Default::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.chatting));
+
+        choose_new_item(&view, "actions-code", cx);
+        assert!(!view.read_with(cx, |view, _| view.joining));
+        assert!(cx.debug_bounds("paste-code-problem").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_list_actions_close_on_a_tap_outside(cx: &mut TestAppContext) {
+        let (view, _, cx) = phone_view(cx, true);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_menu(
+                    gpui::point(gpui::px(300.), gpui::px(40.)),
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_click(
+            gpui::point(gpui::px(40.), gpui::px(60.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("list-actions-sheet").is_some());
+        cx.simulate_click(
+            gpui::point(gpui::px(10.), gpui::px(650.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("list-actions-sheet").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_new_menu_can_join_without_access(cx: &mut TestAppContext) {
+        let (view, _, cx) = phone_view(cx, false);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_menu(
+                    gpui::point(gpui::px(300.), gpui::px(40.)),
+                    window,
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("actions-group").is_none());
+        assert!(cx.debug_bounds("actions-invite").is_none());
+        assert!(cx.debug_bounds("actions-settings").is_some());
+        let code = cx.debug_bounds("actions-code").unwrap().center();
+        cx.simulate_click(code, Default::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.joining));
+        assert!(cx.debug_bounds("paste-code-problem").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_invitation_keeps_fields_and_uses_the_selected_type(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        choose_new_item(&view, "actions-invite", cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.chat_name.update(cx, |f, cx| {
+                    f.set_value(" Ann ", window, cx);
+                });
+                view.chat_note.update(cx, |f, cx| {
+                    f.set_value(" from work ", window, cx);
+                });
+            });
+        });
+        cx.run_until_parked();
+        for (label, with_access) in [
+            ("Server access", true),
+            ("Private chat", false),
+            ("Server access", true),
+        ] {
+            let choice = cx.debug_bounds(label).unwrap().center();
+            cx.simulate_click(choice, Default::default());
+            cx.run_until_parked();
+            assert_eq!(
+                view.read_with(cx, |view, _| view.with_access),
+                with_access
+            );
+            assert!(bridge.read_with(cx, |bridge, _| {
+                bridge.performed.is_empty()
+            }));
+        }
+        let create = cx.debug_bounds("invite-create").unwrap().center();
+        cx.simulate_click(create, Default::default());
+        assert_eq!(
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
+            ["ContactAccess Ann note from work"]
+        );
+
+        choose_new_item(&view, "actions-invite", cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.chat_name.update(cx, |f, cx| {
+                    f.set_value("Bob", window, cx);
+                });
+                view.create_chat(window, cx);
+            });
+        });
+        assert_eq!(
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
+            ["ContactAccess Ann note from work", "Contact Bob"]
+        );
+    }
+
+    #[gpui::test]
+    fn phone_invitation_rechecks_the_balance_before_create(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        choose_new_item(&view, "actions-invite", cx);
+        let access = cx.debug_bounds("Server access").unwrap().center();
+        cx.simulate_click(access, Default::default());
+        cx.update(|window, cx| {
+            bridge.update(cx, |bridge, cx| {
+                bridge.session.state.snapshot.gateways[0].invite_balance =
+                    Some((0, 0));
+                cx.notify();
+            });
+            view.update(cx, |view, cx| {
+                view.chat_name.update(cx, |f, cx| {
+                    f.set_value("Ann", window, cx);
+                });
+                view.create_chat(window, cx);
+                assert!(view.chatting);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("invite-access-reason").is_some());
+        assert!(
+            bridge.read_with(cx, |bridge, _| bridge.performed.is_empty())
+        );
+        let private = cx.debug_bounds("Private chat").unwrap().center();
+        cx.simulate_click(private, Default::default());
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.create_chat(window, cx));
+        });
+        assert_eq!(
+            bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
+            ["Contact Ann"]
         );
     }
 
@@ -1010,6 +1652,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn group_code_does_not_claim_to_give_server_access(
+        cx: &mut TestAppContext,
+    ) {
+        use im_app::worker::Event;
+        use im_core::group::InviteKind;
+        let (view, bridge, cx) = phone_view(cx, true);
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| view.with_access = true);
+            bridge.update(cx, |bridge, cx| {
+                let state = &mut bridge.session.state;
+                state.apply(Event::Invitation(
+                    group_code(InviteKind::Once),
+                    state.snapshot.clone(),
+                ));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("invite-copy").is_some());
+        assert!(cx.debug_bounds("invite-chat-description").is_some());
+    }
+
+    #[gpui::test]
     fn a_hidden_note_is_not_sent(cx: &mut TestAppContext) {
         use im_core::group::InviteKind;
         cx.update(gpui_component::init);
@@ -1042,6 +1707,69 @@ mod tests {
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed.len(), 1);
         assert!(!performed[0].contains("note"), "{}", performed[0]);
+    }
+
+    #[gpui::test]
+    fn phone_group_can_submit_above_the_landscape_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        cx.simulate_resize(gpui::size(px(750.), px(145.)));
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.new_group(window, cx));
+        });
+        cx.run_until_parked();
+        let title = cx.debug_bounds("group-title-input").unwrap();
+        let create = cx.debug_bounds("group-create").unwrap();
+        assert_eq!(title.center().y, create.center().y);
+        assert!(create.bottom() <= px(145.));
+
+        cx.simulate_input("Landscape group");
+        cx.simulate_click(create.center(), Default::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.naming));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            ["CreateGroup Landscape group"],
+        );
+    }
+
+    #[gpui::test]
+    fn phone_menu_pastes_once_or_offers_a_note_for_a_group_link(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::ClipboardItem;
+        use im_core::group::InviteKind;
+        let (view, bridge, cx) = phone_view(cx, false);
+
+        let once = group_code(InviteKind::Once);
+        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+            "/join {}",
+            once.as_str()
+        )));
+        choose_new_item(&view, "actions-code", cx);
+        assert!(!view.read_with(cx, |view, _| view.joining));
+        assert!(cx.debug_bounds("list-actions-sheet").is_none());
+        let performed = format!("Join {}", once.as_str());
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            [performed.clone()],
+        );
+
+        let link = group_code(InviteKind::Link);
+        cx.write_to_clipboard(ClipboardItem::new_string(link.to_string()));
+        choose_new_item(&view, "actions-code", cx);
+        assert!(cx.debug_bounds("join-note").is_some());
+        assert_eq!(bridge.read_with(cx, |b, _| b.performed.len()), 1);
+
+        let accept = cx.debug_bounds("accept-join-code").unwrap().center();
+        cx.simulate_click(accept, Default::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.joining));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            [performed, format!("Join {}", link.as_str())],
+        );
     }
 
     #[gpui::test]

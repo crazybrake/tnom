@@ -361,7 +361,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   answer). the header of a GUI chat and the bottom line of the terminal say
   "offline" only when the gateway of that chat is down
   (`AppState::chat_online`), and a gateway line of `/status` and of the
-  Status sheet ends with ", offline". tests: `worker.rs`
+  desktop Status sheet ends with ", offline". on iOS, the Chats
+  header shows the connection state as an indicator. tests: `worker.rs`
   `one_gateway_down_is_still_online`, `the_only_gateway_down_is_offline`;
   `im-app/tests/state.rs`
   `a_chat_is_offline_only_when_its_gateway_is_down`; `views.rs`
@@ -630,6 +631,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   [shell navigation][ios-shell-keys] closes one layer or returns from the
   chat to the list and keeps the selection. the shell renders the real
   chat list behind the dragged chat and the real chat behind Info.
+  the back button also slides the chat out to the right over the list.
   the shell view tests check the layer positions and back order.
 - iOS list search: pull down at the top of the rows or tap Chats.
   the field expands and filters by name when the user types. matching
@@ -641,17 +643,48 @@ change. the state is of 2026-11-21. the file of each module is in the
   shows snippets and jumps to a message. iOS search arrows, search
   close buttons, and back buttons in a chat and Info have 44-point
   touch targets. the feed uses an embedded down arrow on iOS to jump to
-  the newest messages.
+  the newest messages while keeping the keyboard open.
   message search keeps UTF-8 match bounds, and the GUI highlights the
   matched text after display filtering. iOS shows the current hit and
-  the total. the cross closes the mode.
+  the total. the cross closes the mode. on iOS, search match borders
+  take priority over the focused message border.
+- iOS chat actions: `views/new_chat.rs` opens the Chats actions panel
+  below the plus button and closes on a tap outside. it offers
+  Create group and Invite someone
+  when the profile has access, then Paste the code and Settings.
+  the creation and invitation forms open as rounded bottom sheets
+  with the keyboard ready for their required title or name. the group
+  title and Create share a row in landscape. Paste the code reads the
+  clipboard in the action panel and imports a valid code. a group link
+  opens a confirmation with an optional note.
+  a tap outside dismisses the input sheet and its keyboard.
+  iOS rows in `views/sidebar.rs` highlight while pressed.
+  `model/chat_menu.rs` and `views/chat_menu.rs` route the phone chat
+  actions through a bottom sheet. `views/header.rs` shows the ellipsis
+  when actions are available. Info leads the action sheet and opens
+  the same animated screen as the chat header.
+  Info offers Rename group by the shared title to members with the edit
+  right. tap a member row for details or hold it for its context menu.
+  the Info panel keeps leave and delete confirmations.
+- iOS Settings: `views/devices.rs` shows the version and device linking.
+  `views/appearance.rs` supplies both app colors and per-chat overrides.
+  settings sheets slide up, scroll inside, and close on a downward
+  swipe on the handle or a tap outside. a view test checks scrolling
+  and both ways to dismiss in a short viewport.
+  the phone uses shared pill buttons and fields from `views/mod.rs`.
+  the app state previews color changes immediately and retains the latest
+  choice while the worker saves earlier changes. tests cover a failed
+  save, reopening the profile, and resetting to the inherited color.
+  the composer and search share the phone field style with a focus ring.
+  a GUI test checks composer and Send height.
 - iOS sheet dismissal: `views/mod.rs` places the close cross in the
   title row. settings slide in and out at the bottom and keep the title
   row visible while the content scrolls. the Info back button and
   swipe share the rightward exit animation.
 - successful profile unlock opens the chat view without a notice.
   unlock failures still show their error.
-- iOS biometric lifecycle: the scene gates Keychain reads and cancels
+- iOS biometric lifecycle: the password screen has a switch for future
+  biometric unlock. the scene gates Keychain reads and cancels
   them on background or protected-data loss. the
   [native adapter](../apps/ios/native/Platform.m) blocks resume from the
   lock notification until data becomes available. the native host test
@@ -662,7 +695,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   their own interaction. shell tests:
   `phone_feed_tap_leaves_input_and_keeps_draft`,
   `phone_message_tap_dismisses_once_and_keeps_draft`,
-  `desktop_feed_tap_does_not_request_keyboard_dismissal`.
+  `desktop_feed_tap_does_not_request_keyboard_dismissal`. the feed test
+  `phone_newest_jumps_without_dismissing_the_keyboard` covers the arrow.
 - iOS password input: [native adapter](../apps/ios/native/Platform.m)
   replaces the hidden UIKit input on secure/ordinary mode changes.
   [backend preparation](../apps/ios/prepare.py) provides the pointer

@@ -8,14 +8,14 @@ use super::{buttons, layer, nothing, perform_in, sheet};
 use crate::bridge::Bridge;
 use crate::model::qr::QrModules;
 use gpui::{
-    div, AnyElement, AppContext, ClipboardItem, Context, Entity,
-    InteractiveElement, IntoElement, ParentElement, Render, Styled,
-    Subscription, Task, Window,
+    div, prelude::FluentBuilder, AnyElement, AppContext, ClipboardItem,
+    Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, Styled, Subscription, Task, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::ActiveTheme;
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{ActiveTheme, Disableable};
 use im_app::action::Action;
 use im_app::commands::code_from;
 use im_app::onboard;
@@ -336,20 +336,22 @@ impl DevicesSheet {
                 "Type the password of this profile. The new device \
                  gets a code after that.",
             ))
-            .child(Input::new(&self.password))
+            .child(super::form_input(&self.password, cx))
             .child(
-                buttons()
+                buttons(cx)
+                    .when(!crate::mobile::is_phone(cx), |row| {
+                        row.child(
+                            super::form_button("link-cancel", cx)
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.close_panel(window, cx)
+                                    },
+                                )),
+                        )
+                    })
                     .child(
-                        Button::new("link-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.close_panel(window, cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        Button::new("link-continue")
+                        super::form_button("link-continue", cx)
                             .primary()
                             .label("Continue")
                             .on_click(cx.listener(
@@ -359,6 +361,15 @@ impl DevicesSheet {
                             )),
                     ),
             );
+        let card = super::dismiss_form_outside(
+            card,
+            "device-password-form",
+            cx,
+            cx.listener(|this, _, window, cx| {
+                window.dismiss_virtual_keyboard();
+                this.close_panel(window, cx);
+            }),
+        );
         layer(card, cx).into_any_element()
     }
 
@@ -370,21 +381,23 @@ impl DevicesSheet {
                 "Paste the link code from your other device. Then name \
                  this device.",
             ))
-            .child(Input::new(&self.code))
-            .child(Input::new(&self.name))
+            .child(super::form_input(&self.code, cx))
+            .child(super::form_input(&self.name, cx))
             .child(
-                buttons()
+                buttons(cx)
+                    .when(!crate::mobile::is_phone(cx), |row| {
+                        row.child(
+                            super::form_button("join-cancel", cx)
+                                .label("Cancel")
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.close(window, cx)
+                                    },
+                                )),
+                        )
+                    })
                     .child(
-                        Button::new("join-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.close(window, cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        Button::new("join-send")
+                        super::form_button("join-send", cx)
                             .primary()
                             .label("Link")
                             .on_click(cx.listener(
@@ -394,6 +407,15 @@ impl DevicesSheet {
                             )),
                     ),
             );
+        let card = super::dismiss_form_outside(
+            card,
+            "link-device-form",
+            cx,
+            cx.listener(|this, _, window, cx| {
+                window.dismiss_virtual_keyboard();
+                this.close(window, cx);
+            }),
+        );
         layer(card, cx).into_any_element()
     }
 
@@ -427,6 +449,25 @@ impl DevicesSheet {
             .flex()
             .flex_col()
             .gap_3();
+        if phone {
+            card = card.child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(super::about::version_text()),
+            );
+            card = card.child(super::appearance::controls(
+                &self.bridge,
+                view,
+                None,
+                cx,
+            ));
+            card = card.child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Devices"),
+            );
+        }
         for (index, device) in snapshot.devices.iter().enumerate() {
             let mut tags = Vec::new();
             if device.this {
@@ -482,9 +523,9 @@ impl DevicesSheet {
                         .child(sas.clone()),
                 )
                 .child(
-                    buttons()
+                    buttons(cx)
                         .child(
-                            Button::new("link-no")
+                            super::form_button("link-no", cx)
                                 .debug_selector(|| "link-no".into())
                                 .label("Cancel")
                                 .on_click(move |_, _, cx| {
@@ -497,7 +538,7 @@ impl DevicesSheet {
                                 }),
                         )
                         .child(
-                            Button::new("link-yes")
+                            super::form_button("link-yes", cx)
                                 .debug_selector(|| "link-yes".into())
                                 .primary()
                                 .label("They match")
@@ -544,7 +585,7 @@ impl DevicesSheet {
                         .gap_2()
                         .child(div().flex_1().text_sm().child(left))
                         .child(
-                            Button::new("link-copy")
+                            super::form_button("link-copy", cx)
                                 .label(copied)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| this.copy(cx),
@@ -577,12 +618,10 @@ impl DevicesSheet {
         let busy = link.is_some() || snapshot.link_sas.is_some();
         let new_profile = is_new_profile(snapshot);
         let bridge = self.bridge.clone();
-        let (phone_close, footer_close) =
-            if phone { (Some(close), None) } else { (None, Some(close)) };
-        let mut row = buttons().children(footer_close);
+        let mut row = buttons(cx).children((!phone).then_some(close));
         if new_profile && !busy {
             row = row.child(
-                Button::new("devices-join")
+                super::form_button("devices-join", cx)
                     .debug_selector(|| "devices-join".into())
                     .label("Link to my other device")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -627,24 +666,33 @@ impl DevicesSheet {
                     }),
             );
         }
-        if !busy && elsewhere.is_none() && !no_self {
+        let can_link = !busy && elsewhere.is_none() && !no_self;
+        if phone || can_link {
             row = row.child(
-                Button::new("devices-link")
+                super::form_button("devices-link", cx)
                     .debug_selector(|| "devices-link".into())
                     .primary()
-                    .label("Link a device")
+                    .disabled(!can_link)
+                    .label(if phone {
+                        "Add a device"
+                    } else {
+                        "Link a device"
+                    })
                     .on_click(move |_, _, cx| {
                         perform_in(&bridge, view, Action::StartLink, cx)
                     }),
             );
         }
         let content = card.child(row);
-        if let Some(close) = phone_close {
+        if phone {
+            let dismiss = cx.listener(|this, _, window, cx| {
+                this.dismiss_settings(window, cx);
+            });
             super::settings_layer(
-                "Devices",
+                "Settings",
                 content,
-                close,
                 self.close_timer.is_some(),
+                move |window, cx| dismiss(&(), window, cx),
                 cx,
             )
             .into_any_element()
@@ -770,34 +818,56 @@ mod tests {
     }
 
     #[gpui::test]
-    fn phone_settings_close_stays_visible_in_a_short_window(
+    fn phone_settings_scroll_and_dismiss_in_a_short_window(
         cx: &mut TestAppContext,
     ) {
+        use gpui::{point, px, size, TouchEvent, TouchId, TouchPhase};
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
         let devices = (0..20)
             .map(|n| device(&format!("Device {n}"), n == 0, n == 0))
             .collect();
-        let (sheet, bridge, cx) = setup(cx, snapshot(devices));
-        cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(240.)));
+        let (_, bridge, cx) = setup(cx, snapshot(devices));
+        cx.simulate_resize(size(px(700.), px(240.)));
         cx.update(|_, cx| cx.set_reduce_motion(true));
         show(&bridge, cx);
         let panel = cx.debug_bounds("settings-bottom-sheet").unwrap();
-        let close = cx.debug_bounds("devices-close").unwrap();
-        assert!(panel.origin.y > gpui::px(0.));
-        assert!(close.origin.y >= panel.origin.y);
-        assert!(close.origin.y + close.size.height < gpui::px(240.));
-        cx.simulate_click(close.center(), Default::default());
+        let body = cx.debug_bounds("settings-scroll").unwrap();
+        let first = cx.debug_bounds("device-0").unwrap();
+        assert!(panel.origin.y > px(0.));
+        assert!(body.bottom() <= panel.bottom());
+        assert!(cx.debug_bounds("devices-close").is_none());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: body.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-100.))),
+            modifiers: Default::default(),
+            touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("device-0").unwrap().top() < first.top());
+        assert!(cx.debug_bounds("settings-bottom-sheet").is_some());
+
+        let start = cx.debug_bounds("settings-grabber").unwrap().center();
+        for (phase, distance) in [
+            (TouchPhase::Started, 0.),
+            (TouchPhase::Moved, 45.),
+            (TouchPhase::Ended, 60.),
+        ] {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: start + point(px(0.), px(distance)),
+                ..Default::default()
+            });
+        }
         cx.run_until_parked();
         assert!(cx.debug_bounds("settings-bottom-sheet").is_none());
 
         cx.update(|_, cx| cx.set_reduce_motion(false));
         show(&bridge, cx);
-        cx.update(|window, cx| {
-            sheet.update(cx, |sheet, cx| {
-                sheet.dismiss_settings(window, cx);
-                assert!(sheet.close_timer.is_some());
-            });
-        });
+        cx.executor().advance_clock(crate::views::SETTINGS_MOTION);
+        cx.run_until_parked();
+        cx.simulate_click(point(px(10.), px(10.)), Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("settings-bottom-sheet").is_some());
         cx.executor().advance_clock(crate::views::SETTINGS_MOTION);

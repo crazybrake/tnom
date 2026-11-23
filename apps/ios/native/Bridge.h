@@ -4,6 +4,8 @@ int im_ios_start(const char *profile);
 bool im_ios_poll(void);
 bool im_ios_back(bool commit, float offset);
 bool im_ios_pull_search(float y, bool upward, bool finish);
+bool im_ios_can_paste(void);
+void im_ios_paste(void);
 void im_ios_active(bool active);
 void im_ios_background(void);
 void im_ios_metrics(float top, float bottom, float left, float right,
@@ -21,6 +23,7 @@ void gpui_ios_will_enter_foreground(void *app);
 void gpui_ios_hide_keyboard(void *window);
 void *gpui_ios_text_input_view(void *window);
 void gpui_ios_set_text_input_view(void *window, void *input);
+bool gpui_ios_caret_rect(void *window, CGRect *rect);
 
 bool im_native_biometry_active(bool active);
 void im_native_biometry_protected_data(bool available);
@@ -31,4 +34,9 @@ int im_native_save_password(const char *account, const uint8_t *data,
                             size_t length);
 void im_native_delete_password(const char *account);
 void im_native_password_input(bool secure);
+
+@interface ImEditMenu : UIView
+- (instancetype)initWithView:(UIView *)view window:(void *)window;
+- (void)dismiss;
+@end
 

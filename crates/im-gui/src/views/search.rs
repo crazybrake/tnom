@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{
-    Escape, Input, InputEvent, InputState, MoveDown, MoveUp,
+    Escape, InputEvent, InputState, MoveDown, MoveUp,
 };
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
@@ -446,7 +446,9 @@ impl Render for SearchBar {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.close(window, cx)
             }))
-            .child(div().flex_1().child(Input::new(&self.input)))
+            .child(
+                div().flex_1().child(super::form_input(&self.input, cx)),
+            )
             .when(!phone, |bar| {
                 bar.child(
                     div().text_sm().text_color(muted).child(count.clone()),
@@ -469,7 +471,7 @@ impl Render for SearchBar {
             .px_2()
             .child(div().flex_1())
             .child(
-                Button::new("search-results")
+                super::form_button("search-results", cx)
                     .debug_selector(|| "search-results".into())
                     .ghost()
                     .label(if self.results { "Chat" } else { "Results" })

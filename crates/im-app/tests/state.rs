@@ -99,6 +99,31 @@ fn errored(state: &AppState) -> bool {
 }
 
 #[test]
+fn chosen_chat_colors_preview_immediately_and_keep_later_taps() {
+    use im_core::client::{Appearance, AppearanceField::Background};
+
+    let mut state = open(vec![chat("a", "ann")]);
+    let edit =
+        |color| Action::SetAppearance(Some("a".into()), Background, color);
+    let red = Some(0xff0000);
+    let blue = Some(0x0000ff);
+
+    state.dispatch(edit(red));
+    assert_eq!(state.appearance.effective(Some("a"), Background), red);
+    state.dispatch(edit(blue));
+    assert_eq!(state.appearance.effective(Some("a"), Background), blue);
+
+    let mut saved = Appearance::default();
+    saved.set(Some("a"), Background, red);
+    state.apply(Event::AppearanceSaved(Ok(saved)));
+    assert_eq!(state.appearance.effective(Some("a"), Background), blue);
+
+    state.apply(Event::AppearanceSaved(Err("Could not save colors")));
+    assert_eq!(state.appearance.effective(Some("a"), Background), red);
+    assert!(errored(&state));
+}
+
+#[test]
 fn the_first_chat_opens_after_unlock() {
     let state = open(vec![chat("a", "ann"), chat("b", "bob")]);
     assert!(matches!(state.phase, Phase::Open));

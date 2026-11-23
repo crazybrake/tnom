@@ -176,3 +176,96 @@ void im_native_password_input(bool secure) {
         replace_input(requested);
     });
 }
+
+@interface ImEditMenu () <UIEditMenuInteractionDelegate,
+                          UIGestureRecognizerDelegate>
+@property(nonatomic, assign) void *gpuiWindow;
+@property(nonatomic, strong) UIEditMenuInteraction *menu;
+@property(nonatomic, assign) CGRect target;
+@end
+
+static UICommand *paste_command(NSArray<UIMenuElement *> *actions) {
+    for (UIMenuElement *action in actions) {
+        if ([action isKindOfClass:UICommand.class]) {
+            UICommand *command = (UICommand *)action;
+            if (command.action == @selector(paste:)) return command;
+        } else if ([action isKindOfClass:UIMenu.class]) {
+            UICommand *command = paste_command(((UIMenu *)action).children);
+            if (command) return command;
+        }
+    }
+    return nil;
+}
+
+@implementation ImEditMenu
+- (instancetype)initWithView:(UIView *)view window:(void *)window {
+    self = [super initWithFrame:view.bounds];
+    if (self) {
+        self.gpuiWindow = window;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                                UIViewAutoresizingFlexibleHeight;
+        [view addSubview:self];
+        self.menu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
+        [self addInteraction:self.menu];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+            initWithTarget:self action:@selector(caretTapped:)];
+        tap.delegate = self;
+        tap.cancelsTouchesInView = NO;
+        tap.allowedTouchTypes = @[@(UITouchTypeDirect)];
+        [view addGestureRecognizer:tap];
+    }
+    return self;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return NO;
+}
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (action == @selector(paste:))
+        return UIPasteboard.generalPasteboard.hasStrings;
+    return [super canPerformAction:action withSender:sender];
+}
+- (void)paste:(id)sender {
+    im_ios_paste();
+}
+- (BOOL)caretAt:(CGPoint)point rect:(CGRect *)rect {
+    UITextView *input = (__bridge UITextView *)
+        gpui_ios_text_input_view(self.gpuiWindow);
+    return input.isFirstResponder && !input.markedTextRange
+        && gpui_ios_caret_rect(self.gpuiWindow, rect)
+        && CGRectContainsPoint(CGRectInset(*rect, -8, -2), point)
+        && im_ios_can_paste();
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+       shouldReceiveTouch:(UITouch *)touch {
+    CGRect rect;
+    return touch.tapCount == 1
+        && [self caretAt:[touch locationInView:gesture.view] rect:&rect];
+}
+- (void)caretTapped:(UITapGestureRecognizer *)tap {
+    CGPoint point = [tap locationInView:tap.view];
+    // Let GPUI finish its ordinary touch handling and confirm focus.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CGRect rect;
+        if (![self caretAt:point rect:&rect]) return;
+        self.target = [self convertRect:rect fromView:tap.view];
+        [self.menu presentEditMenuWithConfiguration:
+            [UIEditMenuConfiguration configurationWithIdentifier:nil
+                sourcePoint:[self convertPoint:point fromView:tap.view]]];
+    });
+}
+- (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction
+           menuForConfiguration:(UIEditMenuConfiguration *)configuration
+               suggestedActions:(NSArray<UIMenuElement *> *)actions {
+    // The visible document belongs to GPUI. Keep the system Paste
+    // command, but omit commands about the native scratch document.
+    UICommand *paste = paste_command(actions);
+    return [UIMenu menuWithChildren:paste ? @[paste] : @[]];
+}
+- (CGRect)editMenuInteraction:(UIEditMenuInteraction *)interaction
+    targetRectForConfiguration:(UIEditMenuConfiguration *)configuration {
+    return self.target;
+}
+- (void)dismiss {
+    [self.menu dismissMenu];
+}
+@end

@@ -76,6 +76,41 @@ if "pub fn text_input_view_ptr(" in text:
     text = text[:start] + input_hooks.lstrip("\n") + "\n" + text[end:]
 else:
     text = text.replace(marker, input_hooks + "\n" + marker)
+# A tap uses the rendered caret in GPUI, apart from the UIKit scratch view.
+if "fn edit_caret_rect(" not in text:
+    marker = "    fn selection_at_document_start(&self) -> Option<bool> {"
+    if text.count(marker) != 1:
+        raise RuntimeError("pinned iOS caret query anchor changed")
+    caret = """    pub fn edit_caret_rect(&self) -> Option<ObjcCGRect> {
+        let mut handler = self.input_handler.try_borrow_mut().ok()?;
+        let handler = handler.as_mut()?;
+        if !handler.query_accepts_focused_text_input() {
+            return None;
+        }
+        let selection = handler.selected_text_range(false)?.range;
+        if !selection.is_empty() || handler.marked_text_range().is_some() {
+            return None;
+        }
+        let caret = handler.bounds_for_range(selection)?;
+        let field = handler.element_bounds()?;
+        if caret.left() < field.left() || caret.left() > field.right()
+            || caret.top() >= field.bottom() || caret.bottom() <= field.top()
+        {
+            return None;
+        }
+        Some(ObjcCGRect::new(
+            f64::from(caret.left()),
+            f64::from(caret.top()),
+            2.0,
+            f64::from(caret.size.height),
+        ))
+    }
+
+"""
+    doc = "    /// Whether the focused GPUI document has nothing"
+    if text.count(doc) != 1:
+        raise RuntimeError("pinned iOS caret documentation anchor changed")
+    text = text.replace(doc, caret + doc)
 window.write_text(text)
 # The host test compiles this exact ownership implementation too.
 (source / "src/ios/input_handoff.rs").write_bytes(
@@ -121,7 +156,28 @@ pub unsafe extern "C" fn gpui_ios_set_text_input_view(
 }
 """
 if "fn gpui_ios_text_input_view(" not in text:
-    ffi.write_text(text + input_ffi)
+    text += input_ffi
+if "fn gpui_ios_caret_rect(" not in text:
+    text += """
+
+/// The host supplies writable storage for the caret rectangle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpui_ios_caret_rect(
+    window: *mut c_void,
+    rect: *mut super::cg_types::ObjcCGRect,
+) -> bool {
+    if window.is_null() || rect.is_null() {
+        return false;
+    }
+    let window = unsafe { &*(window as *const super::window::IosWindow) };
+    let Some(caret) = window.edit_caret_rect() else {
+        return false;
+    };
+    unsafe { rect.write(caret) };
+    true
+}
+"""
+ffi.write_text(text)
 platform = source / "src/ios/platform.rs"
 text = platform.read_text()
 old = ("                let ns_string: *mut AnyObject =\n"

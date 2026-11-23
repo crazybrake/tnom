@@ -1,7 +1,9 @@
 //! The items of the chat menu: in the list, at `⋯`, and at Shift-F10.
-//! A click on the chat header opens Info, so the menu has no Info.
-use im_core::client::{ChatView, Setup};
-use im_core::group::GroupKind;
+use crate::model::members::{
+    chat_balance, chat_registered, direct_access, sections, MemberAction,
+};
+use im_core::client::{AccessProblem, ChatView, GatewayView, Setup};
+use im_core::group::{GroupKind, MemberId};
 
 /// Phase B adds pin, mute, read marks, and clear here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +12,9 @@ pub enum ChatAction {
     Rename,
     ResetName,
     Leave,
+    Invite,
+    RenameGroup,
+    InviteToServer,
 }
 
 impl ChatAction {
@@ -23,6 +28,9 @@ impl ChatAction {
                 "Leave the Group"
             }
             Self::Leave => "Delete the Chat",
+            Self::Invite => "Invite",
+            Self::RenameGroup => "Rename group",
+            Self::InviteToServer => MemberAction::OfferAccess.label(),
         }
     }
 }
@@ -56,10 +64,137 @@ pub fn chat_menu(chat: &ChatView, secondary: bool) -> Vec<MenuItem> {
     items
 }
 
+pub fn group_invite_block(chat: &ChatView) -> Option<&'static str> {
+    let shown = sections(chat);
+    if chat.kind != GroupKind::Group || chat.setup != Setup::Ready {
+        Some("The group is not ready")
+    } else if shown.no_access {
+        Some(AccessProblem::NoAccess.description())
+    } else if !shown.invite {
+        Some("You do not have permission to invite")
+    } else {
+        None
+    }
+}
+
+pub fn group_title_block(chat: &ChatView) -> Option<&'static str> {
+    if chat.kind != GroupKind::Group || chat.setup != Setup::Ready {
+        Some("The group is not ready")
+    } else if !sections(chat).title {
+        Some("You do not have permission to rename the group")
+    } else {
+        None
+    }
+}
+
+pub fn phone_offer_peer<'a>(
+    chat: &'a ChatView,
+    gateways: &[GatewayView],
+) -> Option<&'a MemberId> {
+    if chat.kind != GroupKind::Direct || chat.setup != Setup::Ready {
+        return None;
+    }
+    let balance = chat_balance(gateways, chat);
+    let registered = chat_registered(gateways, chat);
+    match direct_access(chat, balance, registered) {
+        Some((MemberAction::OfferAccess, None)) => {
+            chat.peer_access.as_ref().map(|peer| &peer.id)
+        }
+        _ => None,
+    }
+}
+
+pub fn phone_chat_actions(
+    chat: &ChatView,
+    gateways: &[GatewayView],
+) -> Vec<ChatAction> {
+    let mut actions = Vec::new();
+    if chat.kind == GroupKind::Group {
+        if group_invite_block(chat).is_none() {
+            actions.push(ChatAction::Invite);
+        }
+        if group_title_block(chat).is_none() {
+            actions.push(ChatAction::RenameGroup);
+        }
+    } else if phone_offer_peer(chat, gateways).is_some() {
+        actions.push(ChatAction::InviteToServer);
+    }
+    actions
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::fixtures::{chat, group};
+    use crate::model::fixtures::{chat, gateway, group};
+    use im_core::client::PeerAccess;
+    use im_core::group::Rights;
+    use im_wire::Fixed;
+
+    fn phone_action_labels(
+        chat: &ChatView,
+        gateways: &[GatewayView],
+    ) -> Vec<&'static str> {
+        phone_chat_actions(chat, gateways)
+            .into_iter()
+            .map(|action| action.label_for(chat))
+            .collect()
+    }
+
+    #[test]
+    fn phone_group_actions_follow_invite_and_title_rights() {
+        let mut team = group("g", "Team", Rights::INVITE | Rights::EDIT);
+        let labels = |team: &ChatView| phone_action_labels(team, &[]);
+        assert_eq!(labels(&team), ["Invite", "Rename group"]);
+        team.can_create = false;
+        assert_eq!(labels(&team), ["Rename group"]);
+        team.rights = Rights(0);
+        assert!(phone_chat_actions(&team, &[]).is_empty());
+        team.rights = Rights(Rights::ALL);
+        team.can_create = true;
+        team.setup = Setup::Pending;
+        assert!(phone_chat_actions(&team, &[]).is_empty());
+    }
+
+    #[test]
+    fn phone_direct_invite_needs_a_peer_who_can_accept() {
+        let mut direct = chat("d", "Deb");
+        let labels = |direct: &ChatView| phone_action_labels(direct, &[]);
+        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        direct.peer_access = Some(PeerAccess {
+            id: MemberId(Fixed([1; 32])),
+            access: true,
+        });
+        assert_eq!(labels(&direct), ["Invite to my server"]);
+        direct.peer_access.as_mut().unwrap().access = false;
+        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        direct.peer_access.as_mut().unwrap().access = true;
+        direct.can_create = false;
+        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        direct.can_create = true;
+        direct.setup = Setup::Expired;
+        assert!(phone_chat_actions(&direct, &[]).is_empty());
+    }
+
+    #[test]
+    fn phone_direct_invite_needs_an_invitation_from_the_chat_server() {
+        let mut direct = chat("d", "Deb");
+        direct.gateway = "Chat server".into();
+        direct.peer_access = Some(PeerAccess {
+            id: MemberId(Fixed([1; 32])),
+            access: true,
+        });
+        let mut gateways = [gateway(1, "Home"), gateway(2, "Chat server")];
+        gateways[0].invite_balance = Some((2, 0));
+        gateways[1].invite_balance = Some((0, 0));
+        assert!(phone_chat_actions(&direct, &gateways).is_empty());
+        gateways[1].invite_balance = Some((1, 0));
+        assert_eq!(
+            phone_action_labels(&direct, &gateways),
+            ["Invite to my server"]
+        );
+        gateways[1].registered = false;
+        assert!(phone_chat_actions(&direct, &gateways).is_empty());
+    }
 
     #[test]
     fn a_ready_direct_chat_menu() {

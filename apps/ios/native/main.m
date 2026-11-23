@@ -10,6 +10,7 @@
 @property(nonatomic, assign) CFTimeInterval backSettling;
 @property(nonatomic, assign) CGFloat backFrom;
 @property(nonatomic, strong) UIPanGestureRecognizer *searchPull;
+@property(nonatomic, strong) ImEditMenu *editMenu;
 @property(nonatomic, assign) CGFloat searchStartY;
 @property(nonatomic, assign) BOOL backCommits;
 @property(nonatomic, strong) UIWindow *window;
@@ -99,6 +100,8 @@ static void wakeFrame(void *context) {
     }
     self.window.rootViewController = controller;
     self.window.backgroundColor = UIColor.systemBackgroundColor;
+    self.editMenu = [[ImEditMenu alloc] initWithView:controller.view
+                                             window:self.gpuiWindow];
     UIPanGestureRecognizer *back = [[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(edgeBack:)];
     back.maximumNumberOfTouches = 1;
@@ -258,6 +261,7 @@ static void wakeFrame(void *context) {
 - (void)resignActive {
     if (!self.gpuiWindow) return;
     self.active = NO;
+    [self.editMenu dismiss];
     im_native_biometry_active(false);
     [self hideContents];
     self.backSettling = 0;
@@ -302,6 +306,7 @@ static void wakeFrame(void *context) {
     im_native_biometry_protected_data(false);
     if (!self.gpuiWindow) return;
     self.active = NO;
+    [self.editMenu dismiss];
     self.backSettling = 0;
     [self hideContents];
     self.closingProfile = YES;

@@ -118,6 +118,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 - [`client/own_data.rs`](../crates/im-core/src/client/own_data.rs): the own
   data of a chat for the other own devices (names, marks, the read marker)
   in the self event `data`; the later record of the self log wins.
+- [`client/appearance.rs`](../crates/im-core/src/client/appearance.rs):
+  device-local GUI colors in the encrypted profile.
 - [`client/delete.rs`](../crates/im-core/src/client/delete.rs): message
   deletion.
 - [`client/chain.rs`](../crates/im-core/src/client/chain.rs): the hash
@@ -266,6 +268,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   content, the main window, its keys, the secondary windows.
 - [`views/onboarding.rs`](../crates/im-gui/src/views/onboarding.rs): draws
   the first start and unlock.
+- [`views/appearance.rs`](../crates/im-gui/src/views/appearance.rs):
+  the iOS app and chat color choices.
 - [`views/sidebar.rs`](../crates/im-gui/src/views/sidebar.rs),
   [`feed.rs`](../crates/im-gui/src/views/feed.rs),
   [`header.rs`](../crates/im-gui/src/views/header.rs),

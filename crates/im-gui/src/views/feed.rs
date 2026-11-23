@@ -26,7 +26,7 @@ use gpui::{
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     Point, Render, Styled, Subscription, WeakEntity, Window,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::ButtonVariants;
 use gpui_component::menu::PopupMenu;
 use gpui_component::message_scroller::{
     MessageScroller, MessageScrollerState,
@@ -585,14 +585,16 @@ impl Feed {
                  This cannot be undone.",
             ))
             .child(
-                buttons()
-                    .child(Button::new("keep").label("Cancel").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.confirm_delete(false, cx)
-                        }),
-                    ))
+                buttons(cx)
                     .child(
-                        Button::new("delete")
+                        super::form_button("keep", cx)
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_delete(false, cx)
+                            })),
+                    )
+                    .child(
+                        super::form_button("delete", cx)
                             .danger()
                             .label("Delete for all")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -792,7 +794,8 @@ fn bubble(
     }
     // min_w_0 lets the text wrap when the chat is narrower than the
     // bubble: a flex item is never smaller than its text by default.
-    let displayed = match marks.hits.get(&bubble.id) {
+    let match_ranges = marks.hits.get(&bubble.id);
+    let displayed = match match_ranges {
         Some(highlights) if !bubble.deleted => {
             gpui::StyledText::new(bubble.text.clone())
                 .with_highlights(highlights.clone())
@@ -823,11 +826,13 @@ fn bubble(
         );
     }
     body = body.child(line);
-    if at_cursor {
+    if at_cursor
+        && !(crate::mobile::is_phone(cx) && match_ranges.is_some())
+    {
         body = body.border_2().border_color(theme.ring);
     } else if marks.current.as_ref() == Some(&bubble.id) {
         body = body.border_2().border_color(theme.warning);
-    } else if marks.hits.contains_key(&bubble.id) {
+    } else if match_ranges.is_some() {
         body = body.border_1().border_color(theme.warning.opacity(0.6));
     }
     if at_cursor {
@@ -1036,9 +1041,9 @@ fn ask_row(
                   label: &'static str,
                   make: Box<dyn Fn() -> Action>| {
         let bridge = bridge.clone();
-        Button::new(name).small().label(label).on_click(move |_, _, cx| {
-            perform_in(&bridge, view, make(), cx)
-        })
+        super::form_button(name, cx).small().label(label).on_click(
+            move |_, _, cx| perform_in(&bridge, view, make(), cx),
+        )
     };
     let answer = |id: im_wire::Token, accept: bool| {
         Box::new(move || Action::AnswerAskOf(id.clone(), accept))
@@ -1133,7 +1138,7 @@ impl Render for Feed {
                     .child("No chat yet")
                     .when(new_profile, |column| {
                         column.child(
-                            Button::new("link-other-device")
+                            super::form_button("link-other-device", cx)
                                 .label("Link to my other device")
                                 .on_click(move |_, _, cx| {
                                     perform_in(
@@ -1180,6 +1185,11 @@ impl Render for Feed {
             let foreground = cx.theme().foreground;
             list.with_jump_button_renderer(move |button| {
                 button
+                    .debug_selector(|| "phone-jump-to-latest".into())
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
                     .icon(
                         theme::icon(Icon::ArrowDown)
                             .text_color(foreground),
@@ -1517,6 +1527,39 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(pill(&feed, cx), None);
+    }
+
+    #[gpui::test]
+    fn phone_newest_jumps_without_dismissing_the_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (_, feed, cx) = long_feed(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let dismissals = Rc::new(Cell::new(0));
+        let seen = dismissals.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&feed, move |_, event, _| {
+                if matches!(event, super::FeedEvent::DismissKeyboard) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+        wheel(cx);
+        let scroller = feed.read_with(cx, |feed, _| {
+            feed.places[feed.chat.as_ref().unwrap()].scroller.clone()
+        });
+        assert!(!scroller
+            .read_with(cx, |scroller, _| scroller.is_following_tail()));
+        let arrow = cx.debug_bounds("phone-jump-to-latest").unwrap();
+        cx.simulate_click(arrow.center(), Default::default());
+        cx.run_until_parked();
+        assert!(scroller
+            .read_with(cx, |scroller, _| scroller.is_following_tail()));
+        assert_eq!(dismissals.get(), 0);
     }
 
     #[gpui::test]

@@ -303,6 +303,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   live data.
 - [iOS input handoff](../apps/ios/input_handoff.rs): Objective-C reference
   ownership and window backpointers, shared by the backend and host tests.
+- [iOS floating cursor](../apps/ios/floating_cursor.rs): routes the
+  software keyboard trackpad gesture to the focused GPUI input.
 - [iOS native input tests](../apps/ios/tests/): a UIKit host for the
   production adapter and UI tests of password-to-text transitions.
   [runner](../apps/ios/test-input.sh) builds this host on a simulator.

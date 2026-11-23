@@ -71,6 +71,7 @@ well as messages. targeted view tests pass, and the owner confirmed
 dismissal. on an external keyboard, Esc goes back one step. in the
 message field, Enter inserts a line break and Cmd-Enter sends. in text
 fields, use arrow keys to move the cursor and Shift to select.
+hold the software keyboard space bar and slide to move the cursor.
 drags that start in the message input or on a focused field's
 selection handles stay with text editing.
 password and ordinary text use separate native input objects across a mode

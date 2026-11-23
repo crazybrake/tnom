@@ -58,6 +58,7 @@ input_hooks = """
     /// The host supplies a fresh instance of our text-input subclass.
     /// It clears composition and resigns the old input before this call.
     pub unsafe fn set_text_input_view(&self, input: *mut AnyObject) {
+        self.floating_cursor.set(None);
         unsafe {
             super::input_handoff::replace(
                 &self.text_input_view,
@@ -132,7 +133,49 @@ if "fn focused_input_rect(" not in text:
 
 """
     text = text.replace(marker, geometry + marker)
+# UIKit floats its cursor over our scratch view. Route the gesture to GPUI.
+if 'include!("floating_cursor.rs");' not in text:
+    for anchor, extra in [
+        ("    input_handler: RefCell<Option<PlatformInputHandler>>,",
+         "\n    floating_cursor: Cell<Option<FloatingCursor>>,"),
+        ("                input_handler: RefCell::new(None),",
+         "\n                floating_cursor: Cell::new(None),"),
+        ("    pub fn hide_keyboard(&self) {",
+         "\n        self.floating_cursor.set(None);"),
+    ]:
+        if text.count(anchor) != 1:
+            raise RuntimeError("pinned iOS floating cursor anchor changed")
+        text = text.replace(anchor, anchor + extra)
+    marker = "        unsafe {\n            decl.add_method(\n                sel!(hasText),"
+    if text.count(marker) != 1:
+        raise RuntimeError("pinned UITextView registration anchor changed")
+    callbacks = """        unsafe {
+            decl.add_method(
+                sel!(beginFloatingCursorAtPoint:),
+                IosWindow::begin_floating_cursor as unsafe extern "C" fn(
+                    *mut AnyObject, Sel, super::cg_types::ObjcCGPoint,
+                ),
+            );
+            decl.add_method(
+                sel!(updateFloatingCursorAtPoint:),
+                IosWindow::update_floating_cursor as unsafe extern "C" fn(
+                    *mut AnyObject, Sel, super::cg_types::ObjcCGPoint,
+                ),
+            );
+            decl.add_method(
+                sel!(endFloatingCursor),
+                IosWindow::end_floating_cursor as unsafe extern "C" fn(
+                    *mut AnyObject, Sel,
+                ),
+            );
+        }
+
+"""
+    text = text.replace(marker, callbacks + marker)
+    text += '\ninclude!("floating_cursor.rs");\n'
 window.write_text(text)
+(source / "src/ios/floating_cursor.rs").write_bytes(
+    (ROOT / "floating_cursor.rs").read_bytes())
 # The host test compiles this exact ownership implementation too.
 (source / "src/ios/input_handoff.rs").write_bytes(
     (ROOT / "input_handoff.rs").read_bytes())

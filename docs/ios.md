@@ -35,6 +35,8 @@ field, Enter inserts a line break and Cmd-Enter sends. in text fields,
 use the arrow keys to move, Option-Left or Option-Right to move by
 word, and Command with an arrow to reach a line or text boundary.
 hold Shift with a movement key to select text. Cmd-A selects all.
+hold the software keyboard space bar and slide to move the cursor,
+including between lines in the message field.
 tap the chat feed,
 including empty space, or go back to dismiss the keyboard. the draft stays
 available when you tap the input again. sheets scroll in the usable area.

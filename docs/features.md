@@ -702,6 +702,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   sends cursor and selection keys to the focused text field. the shell
   leaves those keys to the input, covered by
   `phone_cursor_keys_stay_in_the_message_field`.
+- iOS keyboard trackpad: [floating cursor][ios-floating-cursor] forwards
+  the software keyboard gesture to the focused GPUI field. horizontal
+  movement crosses characters and vertical movement crosses lines.
 - iOS feed keyboard dismissal: `views/feed.rs` emits
   `FeedEvent::DismissKeyboard` for phone feed taps, including empty space;
   `views/shell.rs` requests native dismissal. menus and dialogs retain
@@ -721,6 +724,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   with the real Objective-C runtime and checks ABI and object lifetimes.
 
 [ios-shell-keys]: ../crates/im-gui/src/views/shell_keys.rs
+[ios-floating-cursor]: ../apps/ios/floating_cursor.rs
 [ios-input-tests]: ../apps/ios/tests/InputTests.swift
 [ios-handoff-test]: ../apps/ios/tests/handoff/Cargo.toml
 

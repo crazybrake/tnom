@@ -9,6 +9,9 @@ pub const SERVER_NAME: &str = "tnomd";
 pub const GUI_NAME: &str = "tnom-gui";
 pub const DISPLAY_NAME: &str = "tnom";
 pub const FULL_NAME: &str = "Trust No One Messenger";
+/// The name of the macOS app in the Dock, in Cmd-Tab, and in the title
+/// of its window.
+pub const APP_NAME: &str = "Trust No One";
 pub const PROFILE_ENV: &str = "TNOM_PROFILE";
 pub const LOG_ENV: &str = "TNOM_LOG";
 /// Setup values that the client takes only with `--debug`.

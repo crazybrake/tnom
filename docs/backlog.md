@@ -401,10 +401,12 @@ poster that does not link posters.
 
 ## the name in the macOS menu bar
 
-all names come from [brand.rs](../crates/im-core/src/brand.rs). the GUI
-process name in the menu bar can still be the name of the executable,
-"tnom-gui", and must come from `DISPLAY_NAME` ("tnom"). a live check of the
-owner tells which name shows after the rename to tnom; a name of the
+all names come from [brand.rs](../crates/im-core/src/brand.rs). the macOS
+app sets its process name to `APP_NAME` and the profile ("Trust No One:
+PROFILE", `app_name` in
+[platform/mod.rs](../crates/im-gui/src/platform/mod.rs)); Cmd-Tab and the
+Dock show it. the menu bar can still show the name of the executable,
+"tnom-gui". a live check of the owner tells which name shows; a name of the
 executable needs an app bundle or another way to set the menu title.
 
 ## documents for users

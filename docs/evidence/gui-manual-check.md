@@ -307,7 +307,7 @@ the composer shows no focus ring.
 
 ## 35. the Devices window
 
-open the app menu "tnom: NAME" and choose "Devices…". the window lists this
+open the app menu "Trust No One: NAME" and choose "Devices…". the window lists this
 device with "this device" and "primary". click "Link a device", the
 password field has the focus (a typed key does not go to the chat); type
 the password: the QR code, the text code, Copy, and "expires in N min"

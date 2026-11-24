@@ -537,6 +537,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`FeedEvent`), `views/group_info.rs`.
 - GUI date pill while the feed scrolls: `model/feed.rs` (`top_date`),
   `views/feed.rs` (`DATE_PILL`, `jumping`).
+- the macOS app name: "Trust No One" (`brand::APP_NAME`), with the profile
+  after a colon ("Trust No One: work", `app_name` in `platform/mod.rs`),
+  for the Dock, Cmd-Tab, and the window title; test
+  `the_app_name_has_the_profile_name`.
 - GUI About window (app menu "About NAME"): `views/about.rs`
   (`version_text`, `AboutSheet`); the build hash `IM_BUILD` comes from
   `im-gui/build.rs`. `tnom --version` shows `IM_COMMIT` (`im-cli`).

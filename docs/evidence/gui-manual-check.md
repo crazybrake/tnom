@@ -51,9 +51,8 @@ password; the profile opens and the Keychain entry is saved again.
 ## 6. busy profile with `tnom` open
 
 open the profile in `tnom`, then start `tnom-gui`. after the finger the
-screen says "The profile is open in another client; close it first".
-close `tnom`, press "Try again": the profile opens, and the Keychain entry
-stays.
+screen says "The profile is open in another client; close it first". close
+`tnom`, press "Try again": the profile opens, and the Keychain entry stays.
 
 - result:
 - screenshot:
@@ -307,8 +306,8 @@ the composer shows no focus ring.
 
 ## 35. the Devices window
 
-open the app menu "Trust No One: NAME" and choose "Devices…". the window lists this
-device with "this device" and "primary". click "Link a device", the
+open the app menu "Trust No One" and choose "Devices…". the window lists
+this device with "this device" and "primary". click "Link a device", the
 password field has the focus (a typed key does not go to the chat); type
 the password: the QR code, the text code, Copy, and "expires in N min"
 show. Copy puts the code on the clipboard only when you click it. close the

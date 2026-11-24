@@ -541,8 +541,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   Dock, and the menu bar take it from the app bundle (`CFBundleName` in
   `crates/im-gui/Info.plist`, bundle id `org.tnom.gui`);
   `scripts/sign-gui.sh` makes the bundle `target/debug/Trust No One.app`
-  for `cargo run`. the window title has the profile after a colon ("Trust
-  No One: work", `app_name` in `platform/mod.rs`). tests:
+  for `cargo run`. the window title has the profile after a comma ("Trust
+  No One, work", `app_name` in `platform/mod.rs`). tests:
   `the_app_name_has_the_profile_name`, `the_bundle_keys_match_the_brand`,
   `scripts/tests/sign-gui-cleans.sh`.
 - GUI About window (app menu "About NAME"): `views/about.rs`

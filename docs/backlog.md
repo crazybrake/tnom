@@ -1286,6 +1286,28 @@ fix: wrap the notice over two or three lines in the form, or end a cut text
 with "…". test: a notice of 80 characters shows its last word in an
 80-column terminal.
 
+## a sync pass takes one round trip for each chat
+
+found on 2026-11-24 on a live profile (log of `tnom-gui -vv`): each pass of
+`sync()` takes 2.1 to 2.3 s. it sends one `fetch` for each chat and one for
+the self group, one after the other (19 requests), and each waits about 120
+ms for the server. the worker runs a pass each second on one thread, so it
+is busy two thirds of the time, and a delivery mark or a new message comes
+one to two seconds late. the time grows with the number of chats. a sent
+text shows at once since `35522e5`, so the composer does not wait.
+
+ways, from small to large:
+
+- the worker takes commands between chats, so a send goes out before the
+  end of a pass.
+- pipeline the requests of a gateway on one connection: send each `fetch`
+  first, then read the replies; one round trip for a pass, if the server
+  answers in order. no protocol change.
+- one `fetch` for many logs: a new operation with a feature name in
+  `hello`.
+- the server tells of new records (long poll or a subscription), so no pass
+  each second is needed.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

@@ -33,10 +33,14 @@ class Failed(Exception):
     pass
 
 
+CODE_PREFIX = "tnom:"
+
+
 def complete_invitation(text):
-    if len(text) > 4096 or not re.fullmatch(r"tnom:[A-Za-z0-9_-]+", text):
+    if len(text) > 4096 or not re.fullmatch(
+            re.escape(CODE_PREFIX) + r"[A-Za-z0-9_-]+", text):
         return False
-    value = text[3:]
+    value = text[len(CODE_PREFIX):]
     try:
         data = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
     except ValueError:

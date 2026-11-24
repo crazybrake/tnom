@@ -197,6 +197,9 @@ pub enum Event {
     LinkDone(bool, String, Snapshot),
     Imported(ChatId, Snapshot),
     Sent(ChatId, Zeroizing<String>, Snapshot),
+    /// A send of this text to this chat failed; the text goes back to the
+    /// composer.
+    SendFailed(ChatId, Zeroizing<String>, &'static str),
     Verified(Snapshot),
     Renamed(Snapshot),
     Read(Snapshot),
@@ -744,6 +747,12 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                     );
                     let invite =
                         matches!(command, Command::CreateInvite(..));
+                    let send = match &command {
+                        Command::Send(chat, text) => {
+                            Some((chat.clone(), text.clone()))
+                        }
+                        _ => None,
+                    };
                     match apply(client, command) {
                         Ok(Some(event)) => {
                             if events.send(event).is_err() {
@@ -765,7 +774,9 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                                 action_failure_message(&error)
                             };
                             tracing::info!(problem, "action failed");
-                            let event = if background {
+                            let event = if let Some((chat, text)) = send {
+                                Event::SendFailed(chat, text, problem)
+                            } else if background {
                                 Event::Problem(problem)
                             } else {
                                 Event::Failed(false, problem)

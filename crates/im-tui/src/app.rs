@@ -928,7 +928,8 @@ mod tests {
         assert!(state.notice.as_ref().is_some_and(|n| n.error));
         let probe = Action::Send(Zeroizing::new("x".to_owned()));
         assert!(!state.dispatch(probe).is_empty());
-        assert_eq!(state.draft("a"), "x");
+        // the sent text leaves the composer at once.
+        assert_eq!(state.draft("a"), "");
         assert!(app.saved_draft.is_some());
     }
 
@@ -1129,7 +1130,8 @@ mod tests {
         app.edit_composer(ComposerEdit::Up);
         assert!(app.ui.selection.is_none());
         app.edit_composer(ComposerEdit::Up);
-        assert_eq!(app.ui.selection.as_deref(), Some("one"));
+        // the newest row is the sent text that waits for the worker.
+        assert_eq!(app.ui.selection.as_deref(), Some("waiting-0"));
     }
 
     #[test]

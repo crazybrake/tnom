@@ -6,7 +6,8 @@ use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
 use im_core::client::{
     preview_code, AccessProblem, AskView, ChatId, ChatView, CodePreview,
-    InviteOptions, JoinProblem, Problem, Setup, Snapshot, Verification,
+    Delivery, InviteOptions, JoinProblem, MessageId, MessageView, Problem,
+    Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
@@ -100,6 +101,22 @@ pub enum Unread {
     Many { count: usize },
 }
 
+// The start of the ID of a text that waits for the worker.
+const WAITING: &str = "waiting-";
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+struct WaitingSend {
+    chat: ChatId,
+    text: Zeroizing<String>,
+    id: MessageId,
+    timestamp: u64,
+}
+
 pub struct AppState {
     pub phase: Phase,
     pub snapshot: Snapshot,
@@ -125,6 +142,11 @@ pub struct AppState {
     /// delete on this device only waits for an answer.
     pub delete_here: Option<ChatId>,
     action_pending: bool,
+    /// The texts that wait for the worker to send them. Each shows at
+    /// once at the end of its chat, also after a new snapshot, until its
+    /// `Sent` or `SendFailed` comes.
+    waiting_sends: Vec<WaitingSend>,
+    waiting_next: u64,
     /// The server of a contact code that was asked for, until its
     /// answer comes.
     contact_on: Option<String>,
@@ -189,6 +211,8 @@ impl AppState {
             leave_asked: None,
             delete_here: None,
             action_pending: false,
+            waiting_sends: Vec::new(),
+            waiting_next: 0,
             contact_on: None,
             generation: 0,
             views: BTreeMap::from([(ViewId::MAIN, ViewState::new(true))]),
@@ -936,6 +960,7 @@ impl AppState {
                 .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
         }
         self.snapshot = snapshot;
+        self.show_waiting_sends();
         let ids: Vec<ViewId> = self.views.keys().copied().collect();
         for id in ids {
             if self.active_chat_of(id).is_none() {
@@ -1023,20 +1048,30 @@ impl AppState {
                     _ => "Invitation accepted; setup pending",
                 });
             }
-            Event::Sent(chat, text, snapshot) => {
-                let matches = self.draft(&chat) == text.as_str();
-                if matches {
-                    let empty = Zeroizing::new(String::new());
-                    self.drafts.insert(chat.clone(), empty.clone());
-                    self.stored.insert(chat.clone(), empty.clone());
+            Event::SendFailed(chat, text, problem) => {
+                self.take_waiting_send(&chat, &text);
+                self.snapshot.chats.iter_mut().for_each(|chat| {
+                    chat.messages.retain(|m| !m.id.starts_with(WAITING))
+                });
+                self.show_waiting_sends();
+                if self.draft(&chat).is_empty() {
+                    self.drafts.insert(chat.clone(), text.clone());
                     if let Some(view) = self.view_showing(&chat) {
                         let state = self.views.get_mut(&view);
                         let state = state.expect("a shown view");
-                        state.composer_update = Some(empty);
+                        state.composer_update = Some(text);
                     }
                 }
+                self.fail(problem);
+            }
+            Event::Sent(chat, text, snapshot) => {
+                self.take_waiting_send(&chat, &text);
+                // The worker cleared the stored draft with the send.
+                if self.stored.get(&chat).is_some_and(|s| *s == text) {
+                    let empty = Zeroizing::new(String::new());
+                    self.stored.insert(chat.clone(), empty);
+                }
                 self.adopt(snapshot);
-                self.action_pending = false;
                 if let Some(view) = self.view_showing(&chat) {
                     let state = self.views.get_mut(&view);
                     let state = state.expect("a shown view");
@@ -1208,6 +1243,49 @@ impl AppState {
         }
     }
 
+    /// Adds each waiting text to the end of its chat in the snapshot, as
+    /// a queued own message, when the snapshot does not show it yet.
+    fn show_waiting_sends(&mut self) {
+        for waiting in &self.waiting_sends {
+            let chat = self
+                .snapshot
+                .chats
+                .iter_mut()
+                .find(|c| c.id == waiting.chat);
+            let Some(chat) = chat else {
+                continue;
+            };
+            if chat.messages.iter().any(|m| m.id == waiting.id) {
+                continue;
+            }
+            chat.messages.push(MessageView {
+                id: waiting.id.clone(),
+                outgoing: true,
+                text: waiting.text.to_string(),
+                timestamp: waiting.timestamp,
+                delivery: Delivery::Queued,
+                sender: None,
+                sender_id: None,
+                sender_own_name: None,
+                sender_clash: false,
+                deleted: false,
+                can_delete: false,
+                event: None,
+            });
+        }
+    }
+
+    /// Drops the oldest waiting send of this text in this chat.
+    fn take_waiting_send(&mut self, chat: &ChatId, text: &str) {
+        let found = self
+            .waiting_sends
+            .iter()
+            .position(|w| w.chat == *chat && w.text.as_str() == text);
+        if let Some(index) = found {
+            self.waiting_sends.remove(index);
+        }
+    }
+
     fn send(&mut self, text: Zeroizing<String>) -> Vec<Command> {
         let Some(chat) = self.active_chat() else {
             self.fail(SELECT_FIRST);
@@ -1235,10 +1313,9 @@ impl AppState {
             self.fail(format!("Message is above {MAX_TEXT} bytes"));
             return Vec::new();
         }
-        if self.action_pending || self.waits_for_confirm(&text) {
+        if self.waits_for_confirm(&text) {
             return Vec::new();
         }
-        self.action_pending = true;
         self.pending_drafts.remove(&id);
         // A text with a code is never stored as a draft.
         let draft = if is_command_text(&text) {
@@ -1247,6 +1324,22 @@ impl AppState {
             text.clone()
         };
         self.stored.insert(id.clone(), draft.clone());
+        // The text shows at once and the composer is free for the next
+        // one; the worker can be in a sync for a while.
+        let empty = Zeroizing::new(String::new());
+        self.drafts.insert(id.clone(), empty.clone());
+        let view = self.cur_mut();
+        view.composer_update = Some(empty);
+        view.at_bottom = true;
+        view.new_marker = None;
+        self.waiting_sends.push(WaitingSend {
+            chat: id.clone(),
+            text: text.clone(),
+            id: format!("{WAITING}{}", self.waiting_next),
+            timestamp: unix_now(),
+        });
+        self.waiting_next += 1;
+        self.show_waiting_sends();
         vec![Command::Draft(id.clone(), draft), Command::Send(id, text)]
     }
 

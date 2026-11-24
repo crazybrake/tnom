@@ -145,10 +145,70 @@ fn send_stores_the_draft_before_the_send_command() {
 }
 
 #[test]
-fn a_second_send_waits_for_the_first_one() {
+fn a_second_send_goes_at_once() {
     let mut state = open(vec![chat("a", "ann")]);
     assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
-    assert!(state.dispatch(Action::Send(secret("two"))).is_empty());
+    assert!(!state.dispatch(Action::Send(secret("two"))).is_empty());
+}
+
+fn shown(state: &AppState) -> Vec<(String, bool, Delivery)> {
+    state
+        .active_chat()
+        .unwrap()
+        .messages
+        .iter()
+        .map(|m| (m.text.clone(), m.outgoing, m.delivery))
+        .collect()
+}
+
+#[test]
+fn a_sent_text_shows_at_once_and_clears_the_composer() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.take_composer_update();
+    state.dispatch(Action::Send(secret("hello")));
+    assert_eq!(shown(&state), [("hello".into(), true, Delivery::Queued)]);
+    assert_eq!(state.take_composer_update().unwrap().as_str(), "");
+    assert_eq!(state.draft("a"), "");
+}
+
+#[test]
+fn a_sync_update_keeps_the_waiting_text() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Send(secret("hello")));
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
+    assert_eq!(shown(&state), [("hello".into(), true, Delivery::Queued)]);
+}
+
+#[test]
+fn the_confirmed_text_takes_the_place_of_the_waiting_one() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Send(secret("hello")));
+    let mut sent = chat("a", "ann");
+    let mut row = message("hello", true);
+    row.delivery = Delivery::Queued;
+    sent.messages.push(row);
+    state.apply(Event::Sent(
+        "a".into(),
+        secret("hello"),
+        snapshot(vec![sent]),
+    ));
+    assert_eq!(shown(&state), [("hello".into(), true, Delivery::Queued)]);
+}
+
+#[test]
+fn a_failed_send_takes_the_text_back_to_the_composer() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Send(secret("hello")));
+    state.take_composer_update();
+    state.apply(Event::SendFailed(
+        "a".into(),
+        secret("hello"),
+        "Send failed",
+    ));
+    assert!(shown(&state).is_empty());
+    assert_eq!(state.draft("a"), "hello");
+    assert_eq!(state.take_composer_update().unwrap().as_str(), "hello");
+    assert!(errored(&state));
 }
 
 #[test]
@@ -167,8 +227,9 @@ fn a_sent_message_clears_the_matching_composer() {
 #[test]
 fn a_sent_message_keeps_newer_composer_text() {
     let mut state = open(vec![chat("a", "ann")]);
-    state.take_composer_update();
     state.dispatch(Action::Send(secret("hello")));
+    // the view takes the empty composer of the send.
+    state.take_composer_update();
     state.dispatch(Action::EditDraft(secret("hello more")));
     state.apply(Event::Sent(
         "a".into(),
@@ -689,14 +750,12 @@ fn text_with_an_invitation_code_is_not_stored() {
 }
 
 #[test]
-fn a_sync_problem_does_not_unlock_a_pending_send() {
+fn a_sync_problem_keeps_the_waiting_text() {
     let mut state = open(vec![chat("a", "ann")]);
     assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
     state.apply(Event::Problem("Service quota reached"));
     assert!(errored(&state));
-    assert!(state.dispatch(Action::Send(secret("one"))).is_empty());
-    state.apply(Event::Failed(false, "Action failed"));
-    assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
+    assert_eq!(shown(&state), [("one".into(), true, Delivery::Queued)]);
 }
 
 #[test]

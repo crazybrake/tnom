@@ -430,6 +430,17 @@ change. the state is of 2026-11-21. the file of each module is in the
 - shared application state: `im-app/src/state.rs` (actions to commands,
   events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
   suggestions), `worker.rs` (calls `Client`).
+- a sent text shows at once: `AppState::send` clears the composer and adds
+  the text to its chat as a queued own message (`WaitingSend`, ID
+  `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and
+  `Event::SendFailed` (the worker maps a failed `Command::Send` to it)
+  takes the text back to the composer. a send does not wait for another
+  action or a sync of the worker. tests: `im-app/tests/state.rs`
+  (`a_sent_text_shows_at_once_and_clears_the_composer`,
+  `a_sync_update_keeps_the_waiting_text`,
+  `the_confirmed_text_takes_the_place_of_the_waiting_one`,
+  `a_failed_send_takes_the_text_back_to_the_composer`,
+  `a_second_send_goes_at_once`).
 - code warning of the composer: `commands.rs` (`secret_kind`,
   `code_warning`, `find_code`) reads each word that starts with `tnom:`,
   `imv1:`, or `ims1:`, also inside a sentence, by its magic (`code_magic`,

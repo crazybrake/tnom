@@ -51,4 +51,19 @@ mod tests {
         assert_eq!(app_name(profile), "Trust No One: work");
         assert_eq!(app_name(Path::new("/")), "Trust No One");
     }
+
+    #[test]
+    fn the_bundle_keys_match_the_brand() {
+        let plist = include_str!("../../Info.plist");
+        let value = |key: &str| {
+            let start = plist.find(&format!("<key>{key}</key>")).unwrap();
+            let rest = &plist[start..];
+            let open = rest.find("<string>").unwrap() + "<string>".len();
+            let close = rest.find("</string>").unwrap();
+            rest[open..close].to_owned()
+        };
+        assert_eq!(value("CFBundleName"), im_core::brand::APP_NAME);
+        assert_eq!(value("CFBundleDisplayName"), im_core::brand::APP_NAME);
+        assert_eq!(value("CFBundleExecutable"), im_core::brand::GUI_NAME);
+    }
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs scripts/sign-gui.sh with stub tools and checks that the work
 # directory with the private key is gone after the run, and that
-# tnom-gui is signed.
+# tnom-gui is signed and runs from its app bundle.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 box=$(mktemp -d)
@@ -27,7 +27,7 @@ case "$1" in rand) echo 00 ;; esac
 exit 0
 STUB
 printf '#!/bin/sh\ntouch "$STATE/signed"\n' >"$box/bin/codesign"
-printf '#!/bin/sh\nexit 0\n' >"$box/tnom-gui"
+printf '#!/bin/sh\necho "$0" >"$STATE/ran"\n' >"$box/tnom-gui"
 chmod +x "$box/bin/"* "$box/tnom-gui"
 mkdir -p "$box/state"
 PATH="$box/bin:$PATH" TMPDIR="$box/tmp" HOME="$box/home" \
@@ -41,4 +41,13 @@ if [ ! -f "$box/state/signed" ]; then
     echo "FAIL: tnom-gui was not signed"
     exit 1
 fi
-echo "PASS: sign-gui signs tnom-gui and leaves no key on disk"
+app="$box/Trust No One.app"
+if [ ! -f "$app/Contents/Info.plist" ]; then
+    echo "FAIL: no app bundle next to tnom-gui"
+    exit 1
+fi
+if [ "$(cat "$box/state/ran")" != "$app/Contents/MacOS/tnom-gui" ]; then
+    echo "FAIL: tnom-gui did not run from its bundle: $(cat "$box/state/ran")"
+    exit 1
+fi
+echo "PASS: sign-gui signs and runs tnom-gui from its bundle, no key left"

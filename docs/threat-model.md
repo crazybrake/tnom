@@ -501,14 +501,15 @@ there is no trusted monotonic storage or complete backup-restore guarantee
 in the current version. do not describe ordinary crash recovery as
 protection against hostile rollback of a valid whole-profile snapshot.
 
-a development build of `tnom-gui` that `cargo run` starts is signed with a
-local self-signed certificate (`scripts/sign-gui.sh`), so that the Keychain
-keeps "Always Allow" across builds. the private key of that certificate is
-in the login keychain, and `codesign` may use it with no prompt. a program
-of the same user can thus sign another binary as `tnom-gui` and pass the
-Keychain access rule of the saved password with no prompt. this is a
-trade-off of a developer machine; a release build needs a real signing
-identity, and `TNOM_NO_SIGN=1` turns the local signature off.
+a development build of `tnom-gui` that `cargo run` starts runs from an app
+bundle (`target/debug/Trust No One.app`, bundle id `org.tnom.gui`) that is
+signed with a local self-signed certificate (`scripts/sign-gui.sh`), so
+that the Keychain keeps "Always Allow" across builds. the private key of
+that certificate is in the login keychain, and `codesign` may use it with
+no prompt. a program of the same user can thus sign another binary as
+`tnom-gui` and pass the Keychain access rule of the saved password with no
+prompt. this is a trade-off of a developer machine; a release build needs a
+real signing identity, and `TNOM_NO_SIGN=1` turns the local signature off.
 
 the profile directory holds one plain text file, `gui.json`, with the
 window place and two switches of `tnom-gui`. it holds no chat ID or name,

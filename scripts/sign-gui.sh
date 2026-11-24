@@ -1,7 +1,10 @@
 #!/bin/sh
-# Cargo runner on macOS (see .cargo/config.toml). It signs tnom-gui with a
-# stable local identity, so that the Keychain keeps "Always Allow" across
-# builds, and then runs the program. Other programs and tests run as is.
+# Cargo runner on macOS (see .cargo/config.toml). It puts tnom-gui into an
+# app bundle next to it ("Trust No One.app"), so that Cmd-Tab, the Dock, and
+# the menu bar show the name of the app, signs the bundle with a stable
+# local identity, so that the Keychain keeps "Always Allow" across builds,
+# and then runs the program from the bundle. Other programs and tests run
+# as is.
 #
 # The first run makes a self-signed code signing certificate in the login
 # keychain. macOS then asks to trust it for code signing (one dialog, the
@@ -10,15 +13,33 @@ set -eu
 
 name="tnom local signing"
 program="$1"
+root=$(cd "$(dirname "$0")/.." && pwd)
 
 case "$(basename "$program")" in
 tnom-gui) ;;
 *) exec "$@" ;;
 esac
 
-if [ "${TNOM_NO_SIGN:-}" = 1 ]; then
-    exec "$@"
-fi
+shift
+app="$(dirname "$program")/Trust No One.app"
+inner="$app/Contents/MacOS/tnom-gui"
+icon_png="$root/crates/im-gui/assets/app-icon.png"
+icns="$app/Contents/Resources/AppIcon.icns"
+
+# The icon file of the bundle, from the PNG that the app also loads.
+make_icon() {
+    work="$1"
+    set="$work/AppIcon.iconset"
+    mkdir -p "$set"
+    for size in 16 32 128 256 512; do
+        sips -z "$size" "$size" "$icon_png" \
+            --out "$set/icon_${size}x${size}.png" >/dev/null
+        double=$((size * 2))
+        sips -z "$double" "$double" "$icon_png" \
+            --out "$set/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$set" -o "$icns"
+}
 
 keychain="$HOME/Library/Keychains/login.keychain-db"
 
@@ -37,6 +58,20 @@ in_work() {
     rm -rf "$work"
     return "$status"
 }
+
+# The keys of the bundle come from crates/im-gui/Info.plist. A clone (cp -c)
+# costs no disk space on APFS.
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$root/crates/im-gui/Info.plist" "$app/Contents/Info.plist"
+rm -f "$inner"
+/bin/cp -c "$program" "$inner" 2>/dev/null || /bin/cp "$program" "$inner"
+if [ ! -f "$icns" ] || [ "$icon_png" -nt "$icns" ]; then
+    in_work make_icon 2>/dev/null || echo "sign-gui: no app icon file" >&2
+fi
+
+if [ "${TNOM_NO_SIGN:-}" = 1 ]; then
+    exec "$inner" "$@"
+fi
 
 make_identity() {
     work="$1"
@@ -87,9 +122,9 @@ if ! valid; then
 fi
 
 if valid; then
-    codesign --force --sign "$name" --identifier tnom-gui "$program" \
+    codesign --force --sign "$name" "$app" \
         2>/dev/null || echo "sign-gui: the signature failed" >&2
 else
     echo "sign-gui: no trusted identity; tnom-gui runs unsigned" >&2
 fi
-exec "$@"
+exec "$inner" "$@"

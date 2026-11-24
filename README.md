@@ -399,14 +399,20 @@ the password. the limit of this plan is in the threat model.
 
 on macOS `cargo run` starts programs through
 [`scripts/sign-gui.sh`](scripts/sign-gui.sh) (see `.cargo/config.toml`).
-the script signs `tnom-gui` with a local certificate "tnom local signing",
-so that the Keychain sees each new build as the same app and "Always Allow"
-stays. the first run makes the certificate in the login keychain, and macOS
-asks once to trust it for code signing. `TNOM_NO_SIGN=1` skips the
-signature. other programs and tests run as is. the threat model says what
-this signature permits.
+the script puts `tnom-gui` into an app bundle next to it,
+`target/debug/Trust No One.app` (keys from
+[`crates/im-gui/Info.plist`](crates/im-gui/Info.plist), the icon from the
+app icon), so that Cmd-Tab, the Dock, and the menu bar show "Trust No One",
+and runs it from there. it signs the bundle with a local certificate "tnom
+local signing", so that the Keychain sees each new build as the same app
+and "Always Allow" stays. a plain start of `target/debug/tnom-gui` has no
+bundle and shows "tnom-gui". the first run makes the certificate in the
+login keychain, and macOS asks once to trust it for code signing.
+`TNOM_NO_SIGN=1` skips the signature. other programs and tests run as is.
+the threat model says what this signature permits.
 [`scripts/tests/sign-gui-cleans.sh`](scripts/tests/sign-gui-cleans.sh)
-checks that the script leaves no key file on disk.
+checks that the script runs the program from the bundle, signs it, and
+leaves no key file on disk.
 
 `tnom` and `tnom-gui` can use the same profile, but only one at a time. the
 second client shows "The profile is open in another client; close it

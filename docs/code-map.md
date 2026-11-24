@@ -21,11 +21,11 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 | `im-token` | VOPRF access tokens (RFC 9497) | none |
 | `im-core` | profile vault, MLS, groups, client library | none |
 | `im-net` | TCP, pinned TLS, the remote mailbox | none |
-| `im-server` | the log service, access, vouchers, statistics | `imd` |
+| `im-server` | the log service, access, vouchers, statistics | `tnomd` |
 | `im-app` | state, commands, and worker that both clients share | none |
 | `im-cli` | options, logs, exit codes, password input | none |
-| `im-tui` | terminal client | `im` |
-| `im-gui` | macOS GUI client (GPUI) | `im-gui` |
+| `im-tui` | terminal client | `tnom` |
+| `im-gui` | macOS GUI client (GPUI) | `tnom-gui` |
 | `im-evidence` | tests across crates, with a real server | none |
 
 ## im-wire
@@ -33,7 +33,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 - [`lib.rs`](../crates/im-wire/src/lib.rs): `Request`, `Operation`,
   answers, frames, `MAX_ANSWER`.
 - [`envelope.rs`](../crates/im-wire/src/envelope.rs): one envelope for each
-  `im:` code (contact, link, voucher).
+  `tnom:` code (contact, link, voucher).
 - [`voucher.rs`](../crates/im-wire/src/voucher.rs): the voucher code:
   endpoint, TLS pin, and a right.
 - [`keylist.rs`](../crates/im-wire/src/keylist.rs): the signed list of the
@@ -140,7 +140,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 
 ## im-server
 
-- [`main.rs`](../crates/im-server/src/main.rs): the `imd` executable and
+- [`main.rs`](../crates/im-server/src/main.rs): the `tnomd` executable and
   its options ([README](../README.md#usage) gives each option).
 - [`lib.rs`](../crates/im-server/src/lib.rs): `QueueService`, logs,
   requests, and the server features.
@@ -187,7 +187,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 
 ## im-tui
 
-- [`main.rs`](../crates/im-tui/src/main.rs): the `im` executable.
+- [`main.rs`](../crates/im-tui/src/main.rs): the `tnom` executable.
 - [`app.rs`](../crates/im-tui/src/app.rs): the event loop: input, session,
   and view.
 - [`setup.rs`](../crates/im-tui/src/setup.rs): the first-start wizard.
@@ -214,7 +214,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 the crate body exists only on macOS. `model/` is pure and has no GPUI
 types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 
-- [`main.rs`](../crates/im-gui/src/main.rs): the `im-gui` executable.
+- [`main.rs`](../crates/im-gui/src/main.rs): the `tnom-gui` executable.
 - [`bridge.rs`](../crates/im-gui/src/bridge.rs): `Bridge`, the app session
   for the views.
 - [`assets.rs`](../crates/im-gui/src/assets.rs): the icons.

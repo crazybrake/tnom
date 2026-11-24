@@ -61,7 +61,7 @@ state is in the table below.
 | gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | part 0 merged; main part done on `feat/gateways-e2`, not merged |
 | devices 3b: synced data | [design][devices-d] | no plan yet | later |
 | devices 3c: history | [design][devices-d] | no plan yet | later |
-| rename to tnom | [design][rename-d] | [plan][rename-p] | plan written on `feat/rename-tnom` |
+| rename to tnom | [design][rename-d] | [plan][rename-p] | done on `feat/rename-tnom`, not merged |
 | iOS client | no design yet | no plan yet | later |
 
 ## the next stages
@@ -77,7 +77,7 @@ decisions, the [stage D design][gw-d-d] ("non-goals"), and the
 - the old access by enrollment goes away: the enrollment secret and the
   server code `ims1:`. a new profile starts only by a voucher or by an
   invitation.
-- the start of `imd` under a supervisor (systemd, launchd, Docker): the
+- the start of `tnomd` under a supervisor (systemd, launchd, Docker): the
   password from a file, from systemd credentials, or from the environment
   ([backlog](../backlog.md), "start of the server under a supervisor").
 - a grey line at the start of a chat that came to a new device: its older

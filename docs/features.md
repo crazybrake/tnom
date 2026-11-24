@@ -178,13 +178,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_newer_link_code_says_newer_version` (`DeviceProblem::Newer`).
 - a contact code (`group/contact.rs`, magic `IMINV008`) holds the endpoint,
   pin, join box, write token, and secret; it lives 24 hours.
-- the code envelope (`im-wire/src/envelope.rs`): each `im:` code is `im:` +
-  base64url(salt 16 || XChaCha20-Poly1305 of (u16 length || body || zero
-  padding)). the key is SHA-256("im-code-envelope-v1\0" || salt) and the
-  nonce is fixed (the salt is random for each code). the inner size is 384,
-  768, 1536, or 2944 bytes. it gives no secrecy; the text shows no kind and
-  the size shows no kind. `open` needs the exact prefix `im:` and removes
-  spaces and line breaks after it
+- the code envelope (`im-wire/src/envelope.rs`): each `tnom:` code is
+  `tnom:` + base64url(salt 16 || XChaCha20-Poly1305 of (u16 length ||
+  body || zero padding)). the key is SHA-256("im-code-envelope-v1\0" ||
+  salt) and the nonce is fixed (the salt is random for each code). the
+  inner size is 384, 768, 1536, or 2944 bytes. it gives no secrecy; the
+  text shows no kind and the size shows no kind. `open` needs the exact
+  prefix `tnom:` and removes spaces and line breaks after it
   (`spaces_inside_the_prefix_are_not_removed`), refuses a text over 4096
   characters, and accepts the canonical form only. new magics: `IMINV008`
   (direct), `IMINV009` (group), `IMINV010` (direct with a right),
@@ -431,10 +431,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
   suggestions), `worker.rs` (calls `Client`).
 - code warning of the composer: `commands.rs` (`secret_kind`,
-  `code_warning`, `find_code`) reads each word that starts with `im:`,
+  `code_warning`, `find_code`) reads each word that starts with `tnom:`,
   `imv1:`, or `ims1:`, also inside a sentence, by its magic (`code_magic`,
   `family_of` in `im-core/src/codes.rs`). `SecretKind::ChatCode` (a contact
-  or group code with no right, or a damaged `im:` word of 64 or more
+  or group code with no right, or a damaged `tnom:` word of 64 or more
   characters) and `SecretKind::RightCode` (a personal invitation, a
   voucher, a server code) go into a chat after a confirm;
   `SecretKind::LinkCode` is refused (`LINK_CODE_REFUSED`). the confirm is
@@ -539,7 +539,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   `views/feed.rs` (`DATE_PILL`, `jumping`).
 - GUI About window (app menu "About NAME"): `views/about.rs`
   (`version_text`, `AboutSheet`); the build hash `IM_BUILD` comes from
-  `im-gui/build.rs`. `im --version` shows `IM_COMMIT` (`im-cli`).
+  `im-gui/build.rs`. `tnom --version` shows `IM_COMMIT` (`im-cli`).
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
 
@@ -713,7 +713,7 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## redeem a voucher (client)
 
-- `Client::redeem(code)` (`client.rs`) uses an `im:` code (`IMVCH002`; the
+- `Client::redeem(code)` (`client.rs`) uses a `tnom:` code (`IMVCH002`; the
   old `imv1:` is read) (`im_wire::voucher::VoucherCode`) on the gateway
   with the pin of the code, or adds the gateway. it refuses a gateway with
   a registration (`RedeemProblem::Registered`) before any request. the work
@@ -750,7 +750,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   tried again).
 - `im-app`: `Start::Voucher(VoucherInput)`, `Command::Redeem { code }`;
   `onboard::{is_voucher_code, check_voucher_code}`. the first-start form of
-  `im` (`im-tui/src/setup.rs`) takes a voucher as it takes `ims1:`. the
+  `tnom` (`im-tui/src/setup.rs`) takes a voucher as it takes `ims1:`. the
   screens of access are stage E.
 - tests: `im-evidence/tests/access.rs`
   (`a_voucher_makes_a_profile_that_can_chat`,
@@ -770,7 +770,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   `ims1:`. a join box takes 64 open requests (rows with no answer); tests:
   `tests/logs.rs` (`join_box_limits`,
   `answered_requests_do_not_fill_the_box`).
-- access settings and flags of `imd` (`--chat-budget`, `--invite-*`,
+- access settings and flags of `tnomd` (`--chat-budget`, `--invite-*`,
   `--daily-registrations`, `--token-*`): `im-server/src/access.rs`
   (`AccessSettings::validate`), `main.rs` (`AccessArgs`). test:
   `tests/server_process.rs` (`access_flags_are_checked_at_start`).
@@ -887,14 +887,14 @@ change. the state is of 2026-11-21. the file of each module is in the
 - the access operations `token_keys`, `redeem`, `issue`, `exchange`, and
   `delete_log`: `im-server/src/access.rs`. tests: `tests/access.rs`. the
   keys turn over each period; the emergency turnover is
-  `imd --rotate-token-keys` (`QueueService::rotate_token_keys`; test
+  `tnomd --rotate-token-keys` (`QueueService::rotate_token_keys`; test
   `a_rotation_ends_the_keys_and_the_old_tokens`).
 - the signed key list: `token_keys` replies with a list of the token keys
   that the TLS key of the gateway signs, with a counter. the list, the
   signed bytes, and the check (`SignedKeyList::verify`):
   `im-wire/src/keylist.rs`; the signature (`sign_key_list`), the table
   `key_list`, and the counter: `im-server/src/access.rs`;
-  `QueueService::set_identity`, which `imd` calls at start:
+  `QueueService::set_identity`, which `tnomd` calls at start:
   `im-server/src/{lib,main}.rs`. tests: unit tests in `keylist.rs`;
   `tests/access.rs` (`token_keys_come_in_a_signed_list`,
   `the_counter_stays_while_the_keys_stay`,
@@ -903,7 +903,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   has its own identity, and its pin is SHA-256 of its certificate
   (`Shared::sign_key_list`).
 - the server accepts TLS 1.3 only: `im-net/src/tls.rs`.
-- vouchers, `imd --voucher N`, code `im:` + `IMVCH002` in the envelope:
+- vouchers, `tnomd --voucher N`, code `tnom:` + `IMVCH002` in the envelope:
   `im-wire/src/voucher.rs`, `QueueService::add_vouchers`, `main.rs`
   (`vouchers`, `code_text`; `--qr` draws a QR code for each code). tests:
   `tests/server_process.rs` (`voucher_prints_codes_that_redeem_once`,
@@ -911,23 +911,23 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`voucher_qr_prints_a_qr_for_each_code`), `voucher.rs`
   (`a_code_reads_back`, `an_old_voucher_still_decodes`), `onboard.rs`
   (`an_im_voucher_is_no_chat_code_and_no_link_code`).
-- statistics, `stats.json` each minute, `imd --stats`, warnings of the
+- statistics, `stats.json` each minute, `tnomd --stats`, warnings of the
   ceiling and the storage: `im-server/src/stats.rs`,
   `QueueService::{stats, publish_stats}`. tests: `tests/access.rs`
   (`a_full_ceiling_logs_a_warning`), `tests/server_process.rs`
   (`stats_file_has_mode_0600_and_no_person_data`,
   `stats_command_needs_no_password`).
-- password sources of `imd`: `--password-fd`, `--password-file` or
-  `IMD_PASSWORD_FILE`, `$CREDENTIALS_DIRECTORY/imd-password`, the terminal
-  (`password`, `read_password_file` in `im-server/src/main.rs`); no
-  environment value. tests: `server_process.rs`
+- password sources of `tnomd`: `--password-fd`, `--password-file` or
+  `TNOMD_PASSWORD_FILE`, `$CREDENTIALS_DIRECTORY/tnomd-password`, the
+  terminal (`password`, `read_password_file` in `im-server/src/main.rs`);
+  no environment value. tests: `server_process.rs`
   `imd_starts_from_a_password_file`, `imd_starts_from_imd_password_file`,
   `imd_starts_from_a_systemd_credential`,
   `a_password_file_that_others_can_write_is_refused`,
   `a_password_file_that_others_can_read_starts_with_a_warning`,
   `a_fifo_as_the_password_file_is_refused`,
   `no_terminal_and_no_source_names_the_sources`. guide:
-  [imd as a service](server-service.md).
+  [tnomd as a service](server-service.md).
 
 ## proofs
 

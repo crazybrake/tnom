@@ -1,15 +1,15 @@
-# about im
+# about tnom
 
-im is a private messenger for personal conversations and groups. you start
-a conversation by sharing an invitation. you do not need a phone number, a
-public username, or an account with a central service.
+tnom is a private messenger for personal conversations and groups. you
+start a conversation by sharing an invitation. you do not need a phone
+number, a public username, or an account with a central service.
 
 the idea is simple: your friends, your work group, and a community you
-belong to do not need a shared view of your life. im gives each chat a
+belong to do not need a shared view of your life. tnom gives each chat a
 separate identity, so joining one conversation does not give its members a
 common account identifier to find you in another.
 
-im is still in development. it is not published or ready for everyday use
+tnom is still in development. it is not published or ready for everyday use
 that you depend on. there is a Mac app and a terminal app for macOS and
 Linux. an iPhone app is planned.
 
@@ -40,9 +40,9 @@ server do not each need to run one.
 in the current version, first get a code from the person who runs your
 server. there are two kinds. a server code (it starts with `ims1:`) is the
 same for everyone on that server. it contains a secret, so share it only
-through a trusted channel. a voucher (it starts with `im:`) is made for one
-person and works once. both the terminal app and the Mac app accept a
-voucher at setup. enter the code when you set up im and choose a profile
+through a trusted channel. a voucher (it starts with `tnom:`) is made for
+one person and works once. both the terminal app and the Mac app accept a
+voucher at setup. enter the code when you set up tnom and choose a profile
 password. if setup with a voucher stops because the server did not answer,
 enter the same voucher again: it is not lost.
 
@@ -79,7 +79,7 @@ changing. people with the right permissions can remove members or delete
 messages. a local name helps you recognize someone without changing what
 the rest of the group sees.
 
-## using im on your devices
+## using tnom on your devices
 
 the Mac app has a chat list, a message view, search, and controls for
 invitations and groups. you can open a chat in its own window and use the
@@ -94,22 +94,22 @@ applies to all your linked devices.
 
 ## what to keep in mind
 
-privacy also depends on how you use im:
+privacy also depends on how you use tnom:
 
 - keep invitation and device-link codes private. compare verification codes
   before relying on the identity of a contact.
 - protect your password and devices. a complete recovery process for a lost
   password or device is not available yet.
 - remember that the server can see network addresses, traffic times, and
-  which chats a connection accesses. im does not currently promise network
-  anonymity. Tor support is planned.
+  which chats a connection accesses. tnom does not currently promise
+  network anonymity. Tor support is planned.
 - a server can delay or stop delivery. its storage is limited, so it is not
   a permanent backup of your conversations.
 - deleting a message cannot erase a screenshot or a copy someone has
   already saved. encryption cannot stop a recipient from sharing text or
   protect it on a compromised, unlocked device.
 
-im may interest you if you want private conversations without a public
+tnom may interest you if you want private conversations without a public
 account, separate identities for different circles, and a choice of server
 operator. today it is a project to try with people who understand its
 limits. setup still requires building the software or help from someone who

@@ -17,8 +17,8 @@ failed) and on Linux x86_64 (all tests passed).
 - tests across crates: [`crates/im-evidence/tests/`][evidence]. they start
   a real server on a loopback port and real client libraries, and check a
   full flow: a direct chat, a group, devices, gateways, access.
-- terminal proof: [`scripts/prove_first_chat.py`][proof] starts `imd` and
-  two `im` clients in pseudo-terminals and checks what a person sees. a
+- terminal proof: [`scripts/prove_first_chat.py`][proof] starts `tnomd` and
+  two `tnom` clients in pseudo-terminals and checks what a person sees. a
   full run ends with `PASS first_chat_complete`.
 - GUI: the model of `im-gui` has unit tests, and
   [`crates/im-gui/tests/`][gui-tests] checks the bridge and the fonts. the
@@ -89,7 +89,7 @@ the line count includes the unit test modules in the source files, so the
 number for the product code alone is a little lower. the least covered
 files are the Keychain code of the GUI
 ([`platform/macos.rs`](crates/im-gui/src/platform/macos.rs), 0%), the start
-code of `im-gui` (17%) and of `imd` (35%), the worker thread
+code of `tnom-gui` (17%) and of `tnomd` (35%), the worker thread
 ([`worker.rs`](crates/im-app/src/worker.rs), 62%), and the event loop of
 the terminal ([`app.rs`](crates/im-tui/src/app.rs), 63%). the terminal
 proof and the manual checks cover a part of them.

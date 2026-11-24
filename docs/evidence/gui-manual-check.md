@@ -1,4 +1,4 @@
-# manual check of im-gui
+# manual check of tnom-gui
 
 the owner runs this list on a Mac with Touch ID. the tests cannot see a
 window, a finger, or an input method. fill the result field with pass or
@@ -8,10 +8,10 @@ result values: pass, fail, or not run.
 
 ## 1. first start with a server code
 
-run `imd --setup` and copy the `Server code:`. start `im-gui -p NEW`.
+run `tnomd --setup` and copy the `Server code:`. start `tnom-gui -p NEW`.
 Welcome, Start, Paste, Continue. make a password. the window shows "Use
-Touch ID to open im?". answer "Use Touch ID". `gui.json` has
-`"touch_id":true`; Keychain Access has the item `im`.
+Touch ID to open tnom?". answer "Use Touch ID". `gui.json` has
+`"touch_id":true`; Keychain Access has the item `tnom`.
 
 - result:
 - screenshot:
@@ -26,7 +26,7 @@ error; copy it again".
 
 ## 3. the Advanced form
 
-endpoint, pin, and enrollment from `imd --setup` give the same result as
+endpoint, pin, and enrollment from `tnomd --setup` give the same result as
 the code.
 
 - result:
@@ -34,8 +34,8 @@ the code.
 
 ## 4. Touch ID restart
 
-restart: the prompt "unlock your im profile" shows. a good finger opens the
-chat list with no password.
+restart: the prompt "unlock your tnom profile" shows. a good finger opens
+the chat list with no password.
 
 - result:
 - screenshot:
@@ -48,11 +48,12 @@ password; the profile opens and the Keychain entry is saved again.
 - result:
 - screenshot:
 
-## 6. busy profile with `im` open
+## 6. busy profile with `tnom` open
 
-open the profile in `im`, then start `im-gui`. after the finger the screen
-says "The profile is open in another im client; close it first". close
-`im`, press "Try again": the profile opens, and the Keychain entry stays.
+open the profile in `tnom`, then start `tnom-gui`. after the finger the
+screen says "The profile is open in another tnom client; close it first".
+close `tnom`, press "Try again": the profile opens, and the Keychain entry
+stays.
 
 - result:
 - screenshot:
@@ -73,13 +74,13 @@ with `touch_id` on and Touch ID off in System Settings: the field shows
 - result:
 - screenshot:
 
-## 9. direct chat with `im`
+## 9. direct chat with `tnom`
 
 `+ New` > "Contact code (the chat only)": the code, the QR code (a phone
 reads it), "Copy". `+ New` > "Invitation with access (uses 1 of N)" makes a
 personal code (24 hours) that a clean profile takes in the first-start
 form; the choice is off, with the reason, at 0 invitations. `/join CODE` in
-`im`: the chat opens on both sides. paste an `im1:` code in the composer:
+`tnom`: the chat opens on both sides. paste an `im1:` code in the composer:
 the "Enter a code" sheet opens, and "Accept" joins.
 
 - result:
@@ -87,9 +88,9 @@ the "Enter a code" sheet opens, and "Accept" joins.
 
 ## 10. send and receive
 
-send to `im` on another profile: the field clears after the send. receive:
-the feed sticks to the bottom, and the unread count and the preview update.
-receipts go from a clock to one check to two checks.
+send to `tnom` on another profile: the field clears after the send.
+receive: the feed sticks to the bottom, and the unread count and the
+preview update. receipts go from a clock to one check to two checks.
 
 - result:
 - screenshot:
@@ -97,14 +98,14 @@ receipts go from a clock to one check to two checks.
 ## 11. verification
 
 Info > Verify on both sides: Emoji, Words, and Code match `/verify` in
-`im`. "They match" removes the banner.
+`tnom`. "They match" removes the banner.
 
 - result:
 - screenshot:
 
 ## 12. deletion
 
-right click an own message > "Delete for all" > confirm. `im` shows
+right click an own message > "Delete for all" > confirm. `tnom` shows
 "Message deleted".
 
 - result:
@@ -198,14 +199,14 @@ the flow again. on the password screen too.
 
 ## 24. Cmd-Q
 
-Cmd-Q quits the app and releases the profile: `im` opens it.
+Cmd-Q quits the app and releases the profile: `tnom` opens it.
 
 - result:
 - screenshot:
 
 ## 25. closing the window keeps sync
 
-close the window with a chat open. send a message from `im` on another
+close the window with a chat open. send a message from `tnom` on another
 profile: it arrives after the Dock click, and the chat shows no gap.
 
 - result:
@@ -213,8 +214,8 @@ profile: it arrives after the Dock click, and the chat shows no gap.
 
 ## 26. no mouse from start to a sent message
 
-put the mouse away. start `im-gui`, unlock, and with the keys only: Esc to
-the list, Down to a chat, Enter, type, Enter to send, Shift-Tab to the
+put the mouse away. start `tnom-gui`, unlock, and with the keys only: Esc
+to the list, Down to a chat, Enter, type, Enter to send, Shift-Tab to the
 feed, Up to a message, Enter for its menu, Esc, Tab to the header, Space
 for the chat menu, Down to Info, Enter, Esc. a focus ring shows each step.
 
@@ -306,7 +307,7 @@ the composer shows no focus ring.
 
 ## 35. the Devices window
 
-open the app menu "im: NAME" and choose "Devices…". the window lists this
+open the app menu "tnom: NAME" and choose "Devices…". the window lists this
 device with "this device" and "primary". click "Link a device", the
 password field has the focus (a typed key does not go to the chat); type
 the password: the QR code, the text code, Copy, and "expires in N min"

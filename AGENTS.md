@@ -7,8 +7,9 @@
    updates the documentation in the same change: README.md (current status,
    usage), docs/features.md, and each matching document under docs/
    (protocol, storage, threat model, standards). each program parameter (a
-   flag of `im`, `im-gui`, `imd`, or a server setting) has its default and
-   an example in README.md and in the matching document under docs/.
+   flag of `tnom`, `tnom-gui`, `tnomd`, or a server setting) has its
+   default and an example in README.md and in the matching document under
+   docs/.
 1. plans: [`docs/superpowers/README.md`](docs/superpowers/README.md) is the
    start point: the order of the stages, the state of each, and the next
    step. update its table when a stage starts, ends, or merges.
@@ -71,8 +72,8 @@ costs the owner time.
 # workspace
 
 ten crates under `crates/`; [`docs/code-map.md`](docs/code-map.md) gives
-each module in one line. the executables: `im` (crate `im-tui`), `im-gui`
-(macOS only), and `imd` (crate `im-server`).
+each module in one line. the executables: `tnom` (crate `im-tui`),
+`tnom-gui` (macOS only), and `tnomd` (crate `im-server`).
 
 ```sh
 cargo build --locked --workspace

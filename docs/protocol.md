@@ -150,9 +150,9 @@ wire forms:
   `{"key": KEY_ID, "token": {"input": 32 bytes, "output": 64 bytes}}`.
 - a listed key is `{"kind", "id", "starts_at", "ends_at", "suite"}`.
   `suite` is `ristretto255-SHA512` and is part of the signed key list
-  message (the tag is `im token key list v2`): the length of the suite (one
-  byte) and the suite follow `ends_at` of each key. a suite of 1 to 255
-  bytes is valid; a client refuses a list with another suite length.
+  message (the tag is `tnom token key list v2`): the length of the suite
+  (one byte) and the suite follow `ends_at` of each key. a suite of 1 to
+  255 bytes is valid; a client refuses a list with another suite length.
 - a signed key list is `{"counter", "keys", "certificate", "signature"}`:
   `keys` has at most 8 listed keys, `certificate` is the TLS certificate of
   the gateway (DER, base64url), and `signature` is the signature of the TLS
@@ -259,7 +259,7 @@ counter never goes down. the signed bytes are, in this order:
 
 | bytes | value |
 | --- | --- |
-| 21 | the tag `im token key list v1` and a zero byte |
+| 21 | the tag `tnom token key list v1` and a zero byte |
 | 32 | the pin: SHA-256 of `certificate` |
 | 8 | `counter`, big-endian |
 | 1 | the count of keys |
@@ -316,27 +316,27 @@ no payment.
   `issue` or `exchange` reply with another key than the current one is
   refused.
 
-budgets. each setting is a flag of `imd`; the README, section "access
+budgets. each setting is a flag of `tnomd`; the README, section "access
 settings of the server", has the table and more examples:
 
 - chat: a registration may hold at most `--chat-budget` (default 1000)
   issued chat tokens. `issue` and the chat tokens of the first `redeem`
   batch count; the extra self group token, `exchange`, and a refund of
   `delete_log` do not. a deleted log gives a token back, but not budget.
-  example: `imd --chat-budget 500`.
+  example: `tnomd --chat-budget 500`.
 - invite: the balance starts at `--invite-start` (default 3), refills by 1
   each `--invite-refill-days` (7), and stops at `--invite-max` (20).
   `issue` refills the balance from the server clock, then spends one for
   each token. a registration from an invite right gets no invitation token
   for `--invite-delay-days` (7); a voucher registration has no delay.
   example:
-  `imd --invite-start 2 --invite-refill-days 14 --invite-max 10 --invite-delay-days 3`.
+  `tnomd --invite-start 2 --invite-refill-days 14 --invite-max 10 --invite-delay-days 3`.
 - batch: `--token-batch` (default 50) tokens in one batch, for example
-  `imd --token-batch 25`. a key lives `--token-period-days` (30), for
-  example `imd --token-period-days 14`.
+  `tnomd --token-batch 25`. a key lives `--token-period-days` (30), for
+  example `tnomd --token-period-days 14`.
 - daily ceiling: `redeem` over `--daily-registrations` (default 200) new
   registrations in a UTC day gets `quota`, and the right is not spent.
-  example: `imd --daily-registrations 50`.
+  example: `tnomd --daily-registrations 50`.
 - the delay refusal shares `quota` with the budget refusals: an `issue` of
   invite tokens during the delay gets `quota` too.
 - each refusal by a budget counts in `quota_refusals` of the day. an
@@ -362,29 +362,29 @@ split. the gateway decides on the right. then the client does the redeem
 below; a right ended by its `expires_at` gets `expired` (`unauthorized`
 after the gateway deleted it), and the client says that the code has ended.
 
-voucher code: `imd --voucher N` (for example `imd --voucher 5`) prints N
-codes, one on each line. a code is `im:` and the base64url form, with no
-padding, of: the magic `IMVCH002` (8 bytes), the endpoint length (2 bytes,
-big endian) and the UTF-8 endpoint (1 to 1024 bytes), the server pin (32
-bytes), the right (32 bytes), and the first 4 bytes of the SHA-256 of all
-before. these bytes go into the [code envelope](#code-envelope): the text
-is `im:` and the envelope, not the plain base64url form. the client sends
-the right in `redeem`. a plain code with the magic `IMVCH001` (the form
-before stage D) is read as "This code is from an older version; ask for a
-new code" and is never decoded: print new vouchers with
-`imd --voucher N --qr`. an `im:` code with the stem `IMVCH` and a number
+voucher code: `tnomd --voucher N` (for example `tnomd --voucher 5`) prints
+N codes, one on each line. a code is `tnom:` and the base64url form, with
+no padding, of: the magic `IMVCH002` (8 bytes), the endpoint length (2
+bytes, big endian) and the UTF-8 endpoint (1 to 1024 bytes), the server pin
+(32 bytes), the right (32 bytes), and the first 4 bytes of the SHA-256 of
+all before. these bytes go into the [code envelope](#code-envelope): the
+text is `tnom:` and the envelope, not the plain base64url form. the client
+sends the right in `redeem`. a plain code with the magic `IMVCH001` (the
+form before stage D) is read as "This code is from an older version; ask
+for a new code" and is never decoded: print new vouchers with
+`tnomd --voucher N --qr`. a `tnom:` code with the stem `IMVCH` and a number
 above 2 gives "This code is from a newer version; update the app". the old
 form `imv1:` (the version byte 1 in place of the magic, then the same
 fields) keeps its form: it is still read until stage E and is not written.
 a voucher is no chat code and no link code: the readers of those codes
 check their own magics.
 
-`imd --voucher N --qr` (default off; an error without `--voucher`) prints
+`tnomd --voucher N --qr` (default off; an error without `--voucher`) prints
 each code with a QR code below it, drawn as the QR code of the server code.
 an empty line follows each QR code.
 
 ```sh
-$ imd --voucher 2 --qr --public-endpoint gw.example.org:7443
+$ tnomd --voucher 2 --qr --public-endpoint gw.example.org:7443
 ```
 
 the client redeems a code as follows. it reads and checks `token_keys`. if
@@ -436,10 +436,10 @@ the limits of the flags: `--token-batch` at most 500, so that an exchange
 of a full batch (about 130 KiB) fits into one frame, and each flag of days
 from 1 (the delay from 0) to 3650.
 
-emergency turnover: `imd --rotate-token-keys` (stop the server first) ends
-the current keys of both kinds and makes each old token `expired` at once;
-the next `token_keys` or `issue` makes new keys. example:
-`imd --rotate-token-keys`.
+emergency turnover: `tnomd --rotate-token-keys` (stop the server first)
+ends the current keys of both kinds and makes each old token `expired` at
+once; the next `token_keys` or `issue` makes new keys. example:
+`tnomd --rotate-token-keys`.
 
 a key issues for one period (default 30 days) and verifies for one more
 period. two periods after its end, it leaves with its spent set. an error
@@ -452,14 +452,14 @@ code gets a row in the same change.
 
 | text | magic | made by | holds | life | used in |
 | --- | --- | --- | --- | --- | --- |
-| `ims1:` server code | version byte 1 | `imd --setup` | endpoint, pin, enrollment secret, 4-byte check | no end; the secret serves many people; goes away in stage E | first start of `im` and `im-gui`, `/enroll` |
-| `im:` voucher | `IMVCH002` (`imv1:` is read until stage E) | `imd --voucher N`, with `--qr` also a QR code | endpoint, pin, right, 4-byte check | no end; one use, one person | first start, `redeem` ([access tokens](#access-tokens)) |
-| `im:` direct contact code | `IMINV008` | a client | endpoint, pin, join box, join secret, expiry | 24 hours | `/join`, the code sheet of the GUI, first start ([contact code](#contact-code)) |
-| `im:` group code | `IMINV009` | a member with the right to invite | the same, and the sealed group ID and the invitation kind | one-time code: 24 hours, one use; link: 1 to 30 days, many uses, each with approval | join of a group ([invitations and joining](#invitations-and-joining)) |
-| `im:` personal invitation | `IMINV010` | a client with an invitation left; costs 1 invitation | a direct code and a right to register | 24 hours (the life of the right) | first start of a clean profile ([contact code](#contact-code)) |
-| `im:` device link code | `IMLNK005` | a device that the account has (D1) | endpoint, pin, join box, write token, link secret, first leaf, expiry | 10 minutes | link of a device ([link code](#link-code)) |
+| `ims1:` server code | version byte 1 | `tnomd --setup` | endpoint, pin, enrollment secret, 4-byte check | no end; the secret serves many people; goes away in stage E | first start of `tnom` and `tnom-gui`, `/enroll` |
+| `tnom:` voucher | `IMVCH002` (`imv1:` is read until stage E) | `tnomd --voucher N`, with `--qr` also a QR code | endpoint, pin, right, 4-byte check | no end; one use, one person | first start, `redeem` ([access tokens](#access-tokens)) |
+| `tnom:` direct contact code | `IMINV008` | a client | endpoint, pin, join box, join secret, expiry | 24 hours | `/join`, the code sheet of the GUI, first start ([contact code](#contact-code)) |
+| `tnom:` group code | `IMINV009` | a member with the right to invite | the same, and the sealed group ID and the invitation kind | one-time code: 24 hours, one use; link: 1 to 30 days, many uses, each with approval | join of a group ([invitations and joining](#invitations-and-joining)) |
+| `tnom:` personal invitation | `IMINV010` | a client with an invitation left; costs 1 invitation | a direct code and a right to register | 24 hours (the life of the right) | first start of a clean profile ([contact code](#contact-code)) |
+| `tnom:` device link code | `IMLNK005` | a device that the account has (D1) | endpoint, pin, join box, write token, link secret, first leaf, expiry | 10 minutes | link of a device ([link code](#link-code)) |
 
-the five `im:` codes share the prefix and differ by the magic, which sits
+the five `tnom:` codes share the prefix and differ by the magic, which sits
 inside the [code envelope](#code-envelope). a reader takes only its own
 magics: a voucher is no chat code and no link code. a magic has a stem of
 five letters (`IMINV`, `IMLNK`, `IMVCH`) and a number of three digits. a
@@ -474,22 +474,23 @@ in all readers (`check_magic` in `crates/im-core/src/codes.rs`).
 
 ## code envelope
 
-since stage D each `im:` code (direct, group, personal, device link,
-voucher) is a text of this form: `im:` and the base64url form (no padding,
-canonical) of a 16-byte random salt and the XChaCha20-Poly1305 ciphertext
-of the inner bytes. the inner bytes are: the length of the body (2 bytes,
-big endian), the body (the bytes of the code with its magic, as in the
-sections below), and zero bytes up to a fixed size. the size of the inner
-bytes is 384, 768, 1536, or 2944 (`im_wire::envelope`; the cipher adds a
-16-byte tag); the writer takes the smallest that fits. the key is SHA-256
-over `im-code-envelope-v1`, one zero byte, and the salt. the nonce is 24
-zero bytes: the salt is random for each code, so a key is never used twice.
+since stage D each `tnom:` code (direct, group, personal, device link,
+voucher) is a text of this form: `tnom:` and the base64url form (no
+padding, canonical) of a 16-byte random salt and the XChaCha20-Poly1305
+ciphertext of the inner bytes. the inner bytes are: the length of the body
+(2 bytes, big endian), the body (the bytes of the code with its magic, as
+in the sections below), and zero bytes up to a fixed size. the size of the
+inner bytes is 384, 768, 1536, or 2944 (`im_wire::envelope`; the cipher
+adds a 16-byte tag); the writer takes the smallest that fits. the key is
+SHA-256 over `im-code-envelope-v1`, one zero byte, and the salt. the nonce
+is 24 zero bytes: the salt is random for each code, so a key is never used
+twice.
 
 the envelope gives no secrecy: anybody who has the text can compute the
 key. its aim is that the text shows no kind (no readable `IMINV` prefix in
 the base64url) and that the size shows no kind (the padding puts a direct
 code, a group code, and a link code into the same few sizes). a reader
-trims the text, needs the exact prefix `im:` at its start, removes spaces
+trims the text, needs the exact prefix `tnom:` at its start, removes spaces
 and line breaks after the prefix (a code that a mail or a chat wrapped),
 refuses a text over 4096 characters, and accepts only the canonical form. a
 text that does not open is no code. the open offer of a device link keeps
@@ -954,9 +955,9 @@ stays.
 
 ### link code
 
-the text code of a link is `im:` and the [code envelope](#code-envelope) of
-these bytes, in this order. the code is at most 4096 characters and has no
-other form.
+the text code of a link is `tnom:` and the [code envelope](#code-envelope)
+of these bytes, in this order. the code is at most 4096 characters and has
+no other form.
 
 | bytes | field |
 | --- | --- |

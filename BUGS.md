@@ -5,7 +5,7 @@ person sees, the cause if it is known, and the fix that is proposed.
 
 ## the bar of an ask breaks in a narrow window
 
-found on 2026-11-19 in `im-gui`, branch `feat/gateways-c` (`bf05f42`).
+found on 2026-11-19 in `tnom-gui`, branch `feat/gateways-c` (`bf05f42`).
 
 what a person sees: in a narrow chat window, the bar "bob asks for access
 to the server" shows its text one letter on each line, down the full height
@@ -23,7 +23,7 @@ a narrow width.
 
 ## an action that is off looks like a label in the chat Info
 
-found on 2026-11-19 in `im-gui`, branch `feat/gateways-c` (`bf05f42`).
+found on 2026-11-19 in `tnom-gui`, branch `feat/gateways-c` (`bf05f42`).
 
 what a person sees: in the Info of a direct chat, under "Access to the
 server", the action "Invite to my server" shows as plain text with its
@@ -43,7 +43,7 @@ under it in small muted text, as the other off actions do.
 
 ## a frame on the chat title after the return from Info
 
-found on 2026-11-19 in `im-gui`, branch `feat/gateways-c`.
+found on 2026-11-19 in `tnom-gui`, branch `feat/gateways-c`.
 
 what a person sees: the person opens the Info of a chat and goes back. if
 the mouse pointer is over the header with the chat name, a frame shows
@@ -58,7 +58,7 @@ from Info; keep a frame only for a move by the keyboard.
 
 ## the owner of a group can do nothing with its invitations in the terminal
 
-found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
+found on 2026-11-21 in `tnom` (terminal), branch `feat/gateways-d`.
 
 what a person sees: `/invites` opens the panel "Invitations" with rows such
 as `1  code  1 uses  1 days`. the panel shows only "Esc close". the person
@@ -105,7 +105,7 @@ proposed fix:
 
 ## the hint of a command goes away at the space after its name
 
-found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
+found on 2026-11-21 in `tnom` (terminal), branch `feat/gateways-d`.
 
 what a person sees: the person types `/access`; the hint line shows the
 command with its arguments and its summary. at the space after the name
@@ -127,7 +127,7 @@ test in `im-tui`.
 
 ## Create goes off with no reason for a long note of a new chat
 
-found on 2026-11-21 in `im-gui`, branch `feat/gateways-d`.
+found on 2026-11-21 in `tnom-gui`, branch `feat/gateways-d`.
 
 what a person sees: in the sheet "New chat", the person types a long text
 in the optional field "Note for the receiver". at some length the button
@@ -158,7 +158,7 @@ proposed fix:
 
 ## bob cannot accept the access ask of dave in the terminal
 
-found on 2026-11-21 in `im` (terminal), branch `feat/gateways-d`.
+found on 2026-11-21 in `tnom` (terminal), branch `feat/gateways-d`.
 
 what a person sees: dave asks bob for access to the server. bob's terminal
 shows "dave asks for access to the server. /access accept or /access
@@ -220,7 +220,7 @@ proposed fix:
 
 ## Devices and About in the main menu go grey while the "+" menu is open
 
-found on 2026-11-21 in `im-gui`, `master` (`9770389`).
+found on 2026-11-21 in `tnom-gui`, `master` (`9770389`).
 
 what a person sees: a click on "+" opens the menu to send or enter an
 invitation. while that menu is open, the items Devices and About in the
@@ -246,49 +246,44 @@ other popups (the chat menu, the message menu).
 
 ## the GUI dies when its terminal closes
 
-found on 2026-11-21 in `im-gui`, started from a terminal.
+found on 2026-11-21 in `tnom-gui`, started from a terminal.
 
-what a person sees: the person starts `im-gui` from a terminal in the
-background (`im-gui &`, or several copies for several profiles). when the
+what a person sees: the person starts `tnom-gui` from a terminal in the
+background (`tnom-gui &`, or several copies for several profiles). when the
 terminal window closes, each GUI copy that it started quits at once. a GUI
 cannot stay open after its terminal closes, except with `nohup`.
 
 cause (not checked yet): a program that a shell starts stays in the session
 of that terminal. when the terminal closes, the shell gets SIGHUP and sends
-it to its jobs, and the default action of SIGHUP ends the process. `im-gui`
-sets no handler for SIGHUP and does not leave the session of the terminal
-(no `rg` hit for `SIGHUP` or `setsid` in `crates/im-gui`).
+it to its jobs, and the default action of SIGHUP ends the process.
+`tnom-gui` sets no handler for SIGHUP and does not leave the session of the
+terminal (no `rg` hit for `SIGHUP` or `setsid` in `crates/im-gui`).
 
-proposed fix: at the start of `im-gui`, before the window opens, leave the
-terminal: ignore SIGHUP (`signal(SIGHUP, SIG_IGN)`), or start a new session
-(`setsid`), so that a window app does not end with its terminal, as a Mac
-app from the Dock does not. keep the log of a GUI in a file when the
+proposed fix: at the start of `tnom-gui`, before the window opens, leave
+the terminal: ignore SIGHUP (`signal(SIGHUP, SIG_IGN)`), or start a new
+session (`setsid`), so that a window app does not end with its terminal, as
+a Mac app from the Dock does not. keep the log of a GUI in a file when the
 terminal is gone (`--log-file`), because standard output then goes nowhere.
 a check: start two GUI copies from a terminal, close the terminal, and see
 both windows stay.
 
 ## the iPhone camera opens an invitation QR code in Messages
 
-found on 2026-11-21: the QR code of an invitation in `im-gui`, read with
+found on 2026-11-21: the QR code of an invitation in `tnom-gui`, read with
 the camera of an iPhone.
 
 what a person sees: the camera reads the QR code and offers "Open in
 Messages". the code does not go to our app, and a tap opens Messages, which
 has nothing to do with it.
 
-cause: each code starts with `im:`, and iOS registers `im:` as the URL
+cause: each code started with `im:`, and iOS registers `im:` as the URL
 scheme of iMessage. the camera treats the text of the QR code as a link of
 that scheme.
 
-proposed fix: the owner decided on 2026-11-21 that `im:` changes to a more
-unique prefix (way 2 below); the choice goes with the product name. way 1
-stays only as a stopgap.
-
-- the QR code holds the code with no `im:` prefix (the envelope inside has
-  its own magic, `IMINV010` and the others), and each code field takes a
-  code with or without the prefix. the camera then offers to copy the text.
-- or a prefix of our own that no other app holds, chosen with the product
-  name ([backlog](docs/backlog.md), "product name"); the iOS client can
-  then register it, so that a tap opens our app.
-- a test: the QR text of each code kind has no `im:`, and the code fields
-  read it.
+state: on `master` each code starts with `tnom:`, a prefix of our own (the
+rename to tnom,
+[design](docs/superpowers/specs/2026-11-24-rename-tnom-design.md)). the
+camera no longer offers Messages. the fix ends when the iOS client
+registers the URL scheme `tnom:`, so that a tap opens our app; what the
+camera offers for a `tnom:` text with no app is not checked yet. the iOS
+client is on its own branch (`feat/ios-client`).

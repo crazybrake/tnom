@@ -316,7 +316,7 @@ registered people.
 - limit: a leak before the first redeem gives the registration to the wrong
   person. the inviter cannot take it back after the redeem.
 - control: a code in a message asks first. the composer reads each word
-  that starts with `im:`, `imv1:`, or `ims1:`, also inside a sentence or
+  that starts with `tnom:`, `imv1:`, or `ims1:`, also inside a sentence or
   after a quote, a bracket, or a colon, by its magic. a personal
   invitation, a voucher, or a server code shows "This code gives access to
   your server. Anyone in CHAT can use it first. Send it?" (a server code
@@ -328,8 +328,8 @@ registered people.
 - limit: the warning is a setting of the profile (`/set code-warning off`,
   default on). with it off, and after a confirm, each member of the chat
   can redeem the right first.
-- control: the code envelope. since stage D each `im:` code is sealed in an
-  envelope with a random salt and a fixed size from four (see the
+- control: the code envelope. since stage D each `tnom:` code is sealed in
+  an envelope with a random salt and a fixed size from four (see the
   [protocol](protocol.md#code-envelope)). it hides the kind: the text has
   no readable magic, and the size does not tell a direct code from a group
   code, a link code, or a voucher. a filter or a person who sees a pasted
@@ -340,8 +340,8 @@ registered people.
   the body only. a plain code of the older form keeps its visible magic; it
   is read as "older version" and never decoded. the composer warning above
   reads the magic after the envelope is opened, and it also stops a word of
-  64 or more base64url characters after `im:` that does not open, because a
-  damaged or cut code can be a secret.
+  64 or more base64url characters after `tnom:` that does not open, because
+  a damaged or cut code can be a secret.
 - the life of an invitation right: `make_right` stores the hash of the
   right with an end (at most 30 days; 24 hours for a personal code, 7 days
   for a grant in a chat). a `redeem` after the end gets `expired` until the
@@ -369,7 +369,7 @@ registered people.
   person.
 - limit: a determined person with a few registrations can still use their
   budgets. the operator can turn the token key at once with
-  `imd --rotate-token-keys`.
+  `tnomd --rotate-token-keys`.
 
 ### a3: a hostile operator splits the token key
 
@@ -438,7 +438,7 @@ registered people.
   one more period, then the gateway refuses them with `Code::Expired`. a
   spent token is kept in a spent set for each key.
 - limit: the turnover time can link a token to a period of its issue. an
-  emergency turn (`imd --rotate-token-keys`) makes unspent tokens invalid
+  emergency turn (`tnomd --rotate-token-keys`) makes unspent tokens invalid
   at once, and the people have to ask for new ones.
 - limit: a seized database shows three small facts. an invited registration
   shows by `invite_refill_at` equal to `created_at` plus the delay. an
@@ -501,28 +501,28 @@ there is no trusted monotonic storage or complete backup-restore guarantee
 in the current version. do not describe ordinary crash recovery as
 protection against hostile rollback of a valid whole-profile snapshot.
 
-a development build of `im-gui` that `cargo run` starts is signed with a
+a development build of `tnom-gui` that `cargo run` starts is signed with a
 local self-signed certificate (`scripts/sign-gui.sh`), so that the Keychain
 keeps "Always Allow" across builds. the private key of that certificate is
 in the login keychain, and `codesign` may use it with no prompt. a program
-of the same user can thus sign another binary as `im-gui` and pass the
+of the same user can thus sign another binary as `tnom-gui` and pass the
 Keychain access rule of the saved password with no prompt. this is a
 trade-off of a developer machine; a release build needs a real signing
-identity, and `IM_NO_SIGN=1` turns the local signature off.
+identity, and `TNOM_NO_SIGN=1` turns the local signature off.
 
 the profile directory holds one plain text file, `gui.json`, with the
-window place and two switches of `im-gui`. it holds no chat ID or name, so
-a person who reads the files sees how the window was, not with whom. the
+window place and two switches of `tnom-gui`. it holds no chat ID or name,
+so a person who reads the files sees how the window was, not with whom. the
 file names, sizes, and times of the profile files are not hidden.
 
-`imd` under a supervisor reads its password from a file descriptor, a file
-(`--password-file`, `IMD_PASSWORD_FILE`), or a systemd credential
-([imd as a service](server-service.md)). a password file is a secret on
-disk: whoever reads it opens the server profile. `imd` refuses a file that
-the group or the others can write, and warns about a file that the others
-can read. there is no password source in the environment, because the
-environment of a process shows in `/proc/PID/environ`, `systemctl show`,
-and `docker inspect`.
+`tnomd` under a supervisor reads its password from a file descriptor, a
+file (`--password-file`, `TNOMD_PASSWORD_FILE`), or a systemd credential
+([tnomd as a service](server-service.md)). a password file is a secret on
+disk: whoever reads it opens the server profile. `tnomd` refuses a file
+that the group or the others can write, and warns about a file that the
+others can read. there is no password source in the environment, because
+the environment of a process shows in `/proc/PID/environ`,
+`systemctl show`, and `docker inspect`.
 
 the macOS GUI keeps an optional copy of the profile password in the
 Keychain (plan B). the item is a plain generic password that belongs to the

@@ -1,11 +1,13 @@
-# im
+# tnom
 
-new here? read [about im](ABOUT.md) for a user introduction.
+tnom, Trust No One Messenger.
+
+new here? read [about tnom](ABOUT.md) for a user introduction.
 
 a private messenger in Rust, with end-to-end encryption on MLS. it has a
-native macOS client (`im-gui`), a slash-command terminal client (`im`) for
-macOS and Linux, and a separate log server (`imd`). an iPhone client and
-Tor transport are later steps.
+native macOS client (`tnom-gui`), a slash-command terminal client (`tnom`)
+for macOS and Linux, and a separate log server (`tnomd`). an iPhone client
+and Tor transport are later steps.
 
 the first version uses one permanent identity per client profile. contacts
 exchange one-time codes through another channel. direct chats use
@@ -19,18 +21,18 @@ independent gateways, access by invitation, per-user server limits, and
 trust. stages A, B, C, and D of five are in `master`. stage E (part 0
 merged; the main part on `feat/gateways-e2`) adds the moved-chat line, the
 access line, the delay of a new member (`invite_state`), no note for a
-one-time group code, and `imd` under a supervisor
-([imd as a service](docs/server-service.md)).
+one-time group code, and `tnomd` under a supervisor
+([tnomd as a service](docs/server-service.md)).
 
 stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
 [`crates/im-token`](crates/im-token/src/lib.rs)), registration by an
-operator voucher (`imd --voucher`) or an invitation right, chat and
+operator voucher (`tnomd --voucher`) or an invitation right, chat and
 invitation tokens with budgets and a daily ceiling of new registrations, an
-emergency key turnover (`imd --rotate-token-keys`), and statistics
-(`imd --stats`).
+emergency key turnover (`tnomd --rotate-token-keys`), and statistics
+(`tnomd --stats`).
 
 stage B, the client side of access: a new profile starts from a voucher
-code (`im:`, or the old `imv1:`) in the first-start form of `im`, as it
+code (`tnom:`, or the old `imv1:`) in the first-start form of `tnom`, as it
 starts from a server code (`ims1:`) or a link code. the client library
 keeps a stock of chat tokens for each gateway, refills it, and pays each
 new log with a token. a profile can hold several gateways: a chat lives on
@@ -56,10 +58,10 @@ inside any chat, group or direct; a member with access grants it, or offers
 it first. the asker redeems the grant at the next sync and gets the
 registration and the self group. an ask ends with a grant, a refuse, a
 cancel, after 7 days, or when the asked person leaves. a voucher is an
-`im:` code, and `imd --voucher N --qr` prints it as a QR code. the protocol
-is version 4: a client sends `hello` and the server answers with named
-features. the server database of version 3 is not kept: start a new one.
-clients of version 3 cannot use a server of version 4. what waits: no
+`tnom:` code, and `tnomd --voucher N --qr` prints it as a QR code. the
+protocol is version 4: a client sends `hello` and the server answers with
+named features. the server database of version 3 is not kept: start a new
+one. clients of version 3 cannot use a server of version 4. what waits: no
 screen adds a second gateway by a voucher, shows a halted gateway or lifts
 its halt (stage E). client and server accept TLS 1.3 only.
 [docs/standards.md](docs/standards.md) names the standard behind each
@@ -79,17 +81,17 @@ the add merges, its welcome finds the slot answered, and the manager
 removes the person again ("NAME was removed"). a chat record of a newer
 version shows "NAME sent a message from a newer version; update the app".
 
-the codes of stage D: each `im:` code (direct, group, personal invitation,
-device link, voucher) is sealed in an envelope of a random salt and a fixed
-size (384, 768, 1536, or 2944 bytes of inner data), so that the text shows
-no kind and the size shows no kind. the envelope is no secret; it only
-hides the kind. a code of the older plain form (before stage D) reads as
-"This code is from an older version; ask for a new code". the voucher form
-changed too: vouchers printed by an older `imd` do not read; make new ones
-with `imd --voucher N --qr`. a direct code carries an optional note of its
-creator, and the receiver's chat takes the note as its label (see
-`/contact` below). the key list of a gateway takes a suite of 1 to 255
-bytes, and an answer in a join box can hold 92160 bytes, so that the
+the codes of stage D: each `tnom:` code (direct, group, personal
+invitation, device link, voucher) is sealed in an envelope of a random salt
+and a fixed size (384, 768, 1536, or 2944 bytes of inner data), so that the
+text shows no kind and the size shows no kind. the envelope is no secret;
+it only hides the kind. a code of the older plain form (before stage D)
+reads as "This code is from an older version; ask for a new code". the
+voucher form changed too: vouchers printed by an older `tnomd` do not read;
+make new ones with `tnomd --voucher N --qr`. a direct code carries an
+optional note of its creator, and the receiver's chat takes the note as its
+label (see `/contact` below). the key list of a gateway takes a suite of 1
+to 255 bytes, and an answer in a join box can hold 92160 bytes, so that the
 welcome of a larger group fits. a welcome over that bound shows "This group
 is too large to add a person by a link" in the chat of the manager.
 
@@ -123,18 +125,18 @@ this project is under development. the design has owner approval. encrypted
 storage, real MLS persistence, the log service, and pinned TLS have
 executable tests and recorded evidence.
 
-the macOS client `im-gui` (GPUI) shows the same chats, with a chat list, a
-feed, a composer, invitations, verification, search, deletion, and optional
-Touch ID unlock. a chat menu renames, resets, and leaves a chat; a click on
-a sender name opens a member menu; a date shows at the top while the feed
-scrolls. its window shows the list and the chat side by side when it is
-wide, and one of them when it is narrow. a chat can open in its own window,
-and each function works with the keyboard alone. `im-gui` and `im` use the
-same profiles, one client at a time: a lock file `profile.lock` makes the
-second client say "The profile is open in another im client; close it
-first". the log server prints a server code (`ims1:`) that holds the
-endpoint, the pin, and the enrollment secret, and both clients accept it at
-first start.
+the macOS client `tnom-gui` (GPUI) shows the same chats, with a chat list,
+a feed, a composer, invitations, verification, search, deletion, and
+optional Touch ID unlock. a chat menu renames, resets, and leaves a chat; a
+click on a sender name opens a member menu; a date shows at the top while
+the feed scrolls. its window shows the list and the chat side by side when
+it is wide, and one of them when it is narrow. a chat can open in its own
+window, and each function works with the keyboard alone. `tnom-gui` and
+`tnom` use the same profiles, one client at a time: a lock file
+`profile.lock` makes the second client say "The profile is open in another
+tnom client; close it first". the log server prints a server code (`ims1:`)
+that holds the endpoint, the pin, and the enrollment secret, and both
+clients accept it at first start.
 [`docs/evidence/gui-manual-check.md`](docs/evidence/gui-manual-check.md)
 lists the checks that need a person, a window, and a finger.
 
@@ -170,8 +172,8 @@ the open defects found on live devices are in [BUGS.md](BUGS.md).
 | `im-wire` | bounded frames, requests, replies, and capability types |
 | `im-token` | one-use access tokens: VOPRF of RFC 9497, ristretto255 |
 | `im-net` | TCP and pinned TLS mailbox adapter |
-| `im-server` | encrypted log service and the `imd` executable |
-| `im-tui` | terminal view and the `im` executable |
+| `im-server` | encrypted log service and the `tnomd` executable |
+| `im-tui` | terminal view and the `tnom` executable |
 | `im-evidence` | integration tests across components |
 
 the main libraries are:
@@ -180,7 +182,7 @@ the main libraries are:
 - [rusqlite] 0.37.0 with bundled [SQLCipher] and vendored OpenSSL.
 - [rustls] 0.23 for TLS; the client pins the server certificate hash.
 - [ratatui] and [crossterm] for the terminal UI.
-- GPUI and gpui-component (exact versions) for `im-gui`.
+- GPUI and gpui-component (exact versions) for `tnom-gui`.
 - Argon2id for password key derivation and XChaCha20-Poly1305 for wrapping
   the random database key.
 
@@ -215,16 +217,16 @@ cargo --version
 
 the observed build platform is Apple Silicon.
 
-for `im-gui` install Xcode (not only the command line tools) and the Metal
-Toolchain, because GPUI builds Metal shaders:
+for `tnom-gui` install Xcode (not only the command line tools) and the
+Metal Toolchain, because GPUI builds Metal shaders:
 
 ```sh
 xcodebuild -downloadComponent MetalToolchain
 ```
 
-without the Metal Toolchain, no GPUI crate builds. `im` and `imd` do not
-need it. on Linux, `im-gui` builds as a stub that prints "im-gui needs
-macOS".
+without the Metal Toolchain, no GPUI crate builds. `tnom` and `tnomd` do
+not need it. on Linux, `tnom-gui` builds as a stub that prints "tnom-gui
+needs macOS".
 
 ### Linux
 
@@ -250,8 +252,9 @@ run these commands from the repository root:
 cargo build --locked --workspace
 ```
 
-the executables are `target/debug/imd`, `target/debug/im`, and, on macOS,
-`target/debug/im-gui`. to build optimized executables in `target/release`:
+the executables are `target/debug/tnomd`, `target/debug/tnom`, and, on
+macOS, `target/debug/tnom-gui`. to build optimized executables in
+`target/release`:
 
 ```sh
 cargo build --locked --release --workspace
@@ -298,28 +301,28 @@ option also compares the complete raw-paste message at the recipient.
 ### start a local server
 
 ```sh
-./target/debug/imd --setup
+./target/debug/tnomd --setup
 ```
 
-with no options, `imd` listens on `127.0.0.1:7443` and uses the profile
-`~/.local/share/imd/default`. enter a profile password of 12 to 1024 bytes
-at the masked prompt. initial setup prints `Enrollment:` and then
+with no options, `tnomd` listens on `127.0.0.1:7443` and uses the profile
+`~/.local/share/tnomd/default`. enter a profile password of 12 to 1024
+bytes at the masked prompt. initial setup prints `Enrollment:` and then
 `Server code:` to the controlling terminal. the server code is one `ims1:`
 text with the endpoint, the pin, and the enrollment secret, and a QR code
 of the same text follows it. give the code to each client operator through
 a trusted channel; the client pastes it at first start. the code holds the
-secret, so `imd` never writes it to standard output or a log. public output
-contains `Pin:` and `Listening:`.
+secret, so `tnomd` never writes it to standard output or a log. public
+output contains `Pin:` and `Listening:`.
 
 the code uses the listen address as the endpoint. for a listen address for
 all interfaces (`0.0.0.0` or `::`), or when clients reach the server by
 another name, set `--public-endpoint HOST:PORT` (env
-`IMD_PUBLIC_ENDPOINT`).
+`TNOMD_PUBLIC_ENDPOINT`).
 
 restart with no options. the server keeps the enrollment secret in its
-encrypted profile: `imd --show-enrollment` shows it again on the terminal
+encrypted profile: `tnomd --show-enrollment` shows it again on the terminal
 (it works while the server runs), and `--setup` on an existing profile
-shows it and keeps it. only `imd --rotate-enrollment` makes a new secret,
+shows it and keeps it. only `tnomd --rotate-enrollment` makes a new secret,
 for example after a leak. existing chats go on, but each client must then
 run `/enroll` with the new secret before it can create a chat. the pin is
 the SHA-256 hash of the server certificate in DER form, and it stays the
@@ -328,43 +331,44 @@ same across restart.
 ### start a client
 
 ```sh
-./target/debug/im
+./target/debug/tnom
 ```
 
-with no options, `im` uses the profile `~/.local/share/im/default`, or
-`$XDG_DATA_HOME/im/default` when that variable is set. missing parent
+with no options, `tnom` uses the profile `~/.local/share/tnom/default`, or
+`$XDG_DATA_HOME/tnom/default` when that variable is set. missing parent
 directories get mode 0700. the first start opens a form that asks for a
-password, and then the server code from `imd`. paste the `ims1:` code at
+password, and then the server code from `tnomd`. paste the `ims1:` code at
 the prompt `Server, voucher, link or chat code, or host:port`; the field is
 hidden while it holds a code. to type the values by hand, enter the
 endpoint, the TLS pin, and the enrollment value instead.
 
-to start with a voucher, paste an `im:` voucher code (from
-`imd --voucher N`; the old `imv1:` form works too) at the same prompt. the
-code holds the endpoint and the pin, so the form asks for nothing more. the
-client uses the code once, and the server gives the profile a registration
-and a first batch of chat tokens. the profile has no enrollment secret.
+to start with a voucher, paste a `tnom:` voucher code (from
+`tnomd --voucher N`; the old `imv1:` form works too) at the same prompt.
+the code holds the endpoint and the pin, so the form asks for nothing more.
+the client uses the code once, and the server gives the profile a
+registration and a first batch of chat tokens. the profile has no
+enrollment secret.
 
 ```text
 Server, voucher, link or chat code, or host:port
-im:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
+tnom:SU1WQ0gwMDEAFGd3LmV4YW1wbGUub3JnOjc0NDM...
 ```
 
 to start with one chat and no server of your own, paste a contact code or a
-group code (the `im:` code that a member sends) at the same prompt. the
+group code (the `tnom:` code that a member sends) at the same prompt. the
 code names the gateway, so the form asks for nothing more. the new profile
 joins that chat. it has no self group and no access: it cannot make a new
 contact, a group, an invitation, or a device link, and each such action
 shows "You have no access to this server. Ask a member for access." the
 Devices view says "Other devices need access to a server. Ask a member for
-access." a voucher later gives access. the first-start form of `im-gui`
+access." a voucher later gives access. the first-start form of `tnom-gui`
 takes the same code in its field "Paste the server code, a voucher, or a
-chat code". a voucher (`im:` or the old `imv1:`) starts the profile with a
-registration, as in `im`.
+chat code". a voucher (`tnom:` or the old `imv1:`) starts the profile with
+a registration, as in `tnom`.
 
 ```text
 Server, voucher, link or chat code, or host:port
-im:SU1JTlYwMDYB...
+tnom:SU1JTlYwMDYB...
 ```
 
 a voucher code works once, for one person. a server at its daily number of
@@ -387,27 +391,27 @@ cargo run -p im-gui
 ```
 
 the Metal Toolchain must be installed (see build requirements). use
-`-p NAME` for another profile, as in `im`. at the first start paste the
-`Server code:` from `imd` in the Welcome form and choose a password. the
+`-p NAME` for another profile, as in `tnom`. at the first start paste the
+`Server code:` from `tnomd` in the Welcome form and choose a password. the
 app then offers Touch ID: with "Use Touch ID" the app keeps the password in
 the Keychain and asks for a finger at each start, and with "No" it asks for
 the password. the limit of this plan is in the threat model.
 
 on macOS `cargo run` starts programs through
 [`scripts/sign-gui.sh`](scripts/sign-gui.sh) (see `.cargo/config.toml`).
-the script signs `im-gui` with a local certificate "im local signing", so
-that the Keychain sees each new build as the same app and "Always Allow"
+the script signs `tnom-gui` with a local certificate "tnom local signing",
+so that the Keychain sees each new build as the same app and "Always Allow"
 stays. the first run makes the certificate in the login keychain, and macOS
-asks once to trust it for code signing. `IM_NO_SIGN=1` skips the signature.
-other programs and tests run as is. the threat model says what this
-signature permits.
+asks once to trust it for code signing. `TNOM_NO_SIGN=1` skips the
+signature. other programs and tests run as is. the threat model says what
+this signature permits.
 [`scripts/tests/sign-gui-cleans.sh`](scripts/tests/sign-gui-cleans.sh)
 checks that the script leaves no key file on disk.
 
-`im` and `im-gui` can use the same profile, but only one at a time. the
-second client shows "The profile is open in another im client; close it
+`tnom` and `tnom-gui` can use the same profile, but only one at a time. the
+second client shows "The profile is open in another tnom client; close it
 first". close the first client and try again. closing the window of
-`im-gui` keeps the session and the sync running; click the Dock icon to
+`tnom-gui` keeps the session and the sync running; click the Dock icon to
 open the window again, and press Cmd-Q to quit. `gui.json` in the profile
 directory keeps the switches `touch_id` and `show_text`, the list width,
 the window place, and the last open chat.
@@ -473,12 +477,12 @@ ends in 24 hours. One invitation of your budget pays for it, and a profile
 with no registration or no invitation left gets a text and no code ("You
 have no invitations left on this server now" or "Invitations need a
 registration on this server; redeem a voucher"). The new person pastes the
-code into the first-start form of `im` or `im-gui`; the app registers the
-profile, makes its self group, and joins the chat. If the right was used
-already, the person gets the chat only and the text "This invitation was
-already used; you have the chat only". In the GUI, both choices first open
-the "New chat" sheet with "Chat name, only on this device" and "Note for
-the receiver (optional)", both empty each time; Create is off while the
+code into the first-start form of `tnom` or `tnom-gui`; the app registers
+the profile, makes its self group, and joins the chat. If the right was
+used already, the person gets the chat only and the text "This invitation
+was already used; you have the chat only". In the GUI, both choices first
+open the "New chat" sheet with "Chat name, only on this device" and "Note
+for the receiver (optional)", both empty each time; Create is off while the
 name is empty. `+ New` has two choices: "Contact code (the chat only)" and
 "Invitation with access (uses 1 of N)"; the second is off, with the reason,
 at 0 invitations, in the delay of an invited person, and with no
@@ -494,13 +498,13 @@ server.
    days by default, and each request waits for approval.
 3. each person runs `/join CODE [NOTE]`; the rest of the line after the
    code is an optional note for the approver of a group (default: none;
-   example: `/join im:... from the choir`). a one-time code admits at once.
-   for a link, the top line shows `N requests`; `/requests` lists them as
-   `N. NAME  note: TEXT  code: SYMBOLS` (the waiting person sees the same
-   symbols as "Your request code"), and an owner or an admin with `invite`
-   decides with `/approve N` or `/reject N`. a second `/join` of any code
-   of the same group opens the chat or the waiting attempt and sends
-   nothing.
+   example: `/join tnom:... from the choir`). a one-time code admits at
+   once. for a link, the top line shows `N requests`; `/requests` lists
+   them as `N. NAME  note: TEXT  code: SYMBOLS` (the waiting person sees
+   the same symbols as "Your request code"), and an owner or an admin with
+   `invite` decides with `/approve N` or `/reject N`. a second `/join` of
+   any code of the same group opens the chat or the waiting attempt and
+   sends nothing.
 4. `/members` lists members with their roles. each member has a random
    local name that only your client knows; other people see other names.
 5. `/role MEMBER admin` gives a role, and `/remove MEMBER` removes a
@@ -519,8 +523,8 @@ owner role to another member before it leaves.
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
 | `/contact [access] NAME [\| NOTE]` | create a code for a new direct chat named NAME; the receiver sees NOTE; `access` adds a one-time right to register on your server |
-| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group link (a one-time code takes no note); the first Enter shows what the code names, a second Enter joins. a voucher (`im:` code of an operator) gives access to its server, also a new one: "A voucher for SERVER", then Enter |
-| `/join im:... met at the club` | example: join with the note "met at the club" |
+| `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group link (a one-time code takes no note); the first Enter shows what the code names, a second Enter joins. a voucher (`tnom:` code of an operator) gives access to its server, also a new one: "A voucher for SERVER", then Enter |
+| `/join tnom:... met at the club` | example: join with the note "met at the club" |
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |
@@ -581,10 +585,10 @@ that starts with `/` is a message, so that a paste cannot run a command.
 characters, because a copied code can have them and must never become a
 message.
 
-a code in a message asks first. each word that starts with `im:` (read by
+a code in a message asks first. each word that starts with `tnom:` (read by
 its magic, or a damaged code of 64 or more base64url characters), `imv1:`,
 or `ims1:` is a code, at the start of a line, inside a sentence, or after a
-quote, a bracket, a backtick, or a colon (`code:im:...`). Enter on such a
+quote, a bracket, a backtick, or a colon (`code:tnom:...`). Enter on such a
 text shows a warning above the composer and keeps the text; a second Enter
 on the same text sends it, and an edit, Esc, or a chat change cancels it. a
 contact code or a group code gives "This is an invitation code. Send it to
@@ -631,7 +635,7 @@ command still runs. press Esc to close the search before you send text.
 | Ctrl-Q | quit and keep the draft |
 
 many terminals cannot send Shift-Enter as a separate key.
-`im --check-terminal` shows what your terminal supports. Ctrl-J always
+`tnom --check-terminal` shows what your terminal supports. Ctrl-J always
 works. the Linux text console and some macOS terminals do not send Alt-Up;
 there, Up past the oldest sent input starts the selection. sent input stays
 in memory only, for each chat, and never holds an invitation code.
@@ -654,44 +658,44 @@ removes the box characters and line breaks from such a selection.
 | `--log-format text\|json` | both | select the log format |
 | `--color auto\|always\|never` | both | select color use |
 | `--password-fd N` | both | read the password from a descriptor |
-| `--password-file PATH`, env `IMD_PASSWORD_FILE` | `imd` | read the password from a file (no default); for systemd, launchd, Docker, see [imd as a service](docs/server-service.md); example: `imd --password-file /etc/imd/password` |
+| `--password-file PATH`, env `TNOMD_PASSWORD_FILE` | `tnomd` | read the password from a file (no default); for systemd, launchd, Docker, see [tnomd as a service](docs/server-service.md); example: `tnomd --password-file /etc/tnomd/password` |
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |
-| `-l`, `--listen HOST:PORT` | `imd` | select the listen address |
-| `--public-endpoint HOST:PORT` | `imd` | endpoint in the server code |
-| `--setup` | `imd` | create the profile, or show the enrollment secret |
-| `--show-enrollment` | `imd` | show the enrollment secret and exit |
-| `--rotate-enrollment` | `imd` | make a new enrollment secret |
-| `--check` | `imd` | validate the setup and exit |
-| `--print-pin` | `imd` | print the TLS pin and exit |
-| `--voucher N` | `imd` | make N voucher codes and print them |
-| `--rotate-token-keys` | `imd` | end the token keys and old tokens |
-| `--stats` | `imd` | print the statistics of the server and exit |
-| `--chat-budget` and 7 more | `imd` | access settings, see below |
-| `--debug` | `im` | enable `/debug`; take setup values from the env |
-| `--check-terminal` | `im` | report terminal capabilities and exit |
+| `-l`, `--listen HOST:PORT` | `tnomd` | select the listen address |
+| `--public-endpoint HOST:PORT` | `tnomd` | endpoint in the server code |
+| `--setup` | `tnomd` | create the profile, or show the enrollment secret |
+| `--show-enrollment` | `tnomd` | show the enrollment secret and exit |
+| `--rotate-enrollment` | `tnomd` | make a new enrollment secret |
+| `--check` | `tnomd` | validate the setup and exit |
+| `--print-pin` | `tnomd` | print the TLS pin and exit |
+| `--voucher N` | `tnomd` | make N voucher codes and print them |
+| `--rotate-token-keys` | `tnomd` | end the token keys and old tokens |
+| `--stats` | `tnomd` | print the statistics of the server and exit |
+| `--chat-budget` and 7 more | `tnomd` | access settings, see below |
+| `--debug` | `tnom` | enable `/debug`; take setup values from the env |
+| `--check-terminal` | `tnom` | report terminal capabilities and exit |
 
-the environment values are `IM_PROFILE`, `IM_LOG`, `IMD_PROFILE`,
-`IMD_LOG`, `IMD_LISTEN`, and `NO_COLOR`. under systemd, `imd` uses
+the environment values are `TNOM_PROFILE`, `TNOM_LOG`, `TNOMD_PROFILE`,
+`TNOMD_LOG`, `TNOMD_LISTEN`, and `NO_COLOR`. under systemd, `tnomd` uses
 `$STATE_DIRECTORY/profile` by default. passwords are not accepted as
 arguments.
 
 with `--debug`, a new profile takes the endpoint, the TLS pin, and the
-enrollment secret from `IM_DEBUG_ENDPOINT`, `IM_DEBUG_PIN`, and
-`IM_DEBUG_ENROLLMENT`, so a test setup needs only the password. each value
-is used once; a refused value must be typed. the environment of a process
-is visible to the same user, so use this only for tests:
+enrollment secret from `TNOM_DEBUG_ENDPOINT`, `TNOM_DEBUG_PIN`, and
+`TNOM_DEBUG_ENROLLMENT`, so a test setup needs only the password. each
+value is used once; a refused value must be typed. the environment of a
+process is visible to the same user, so use this only for tests:
 
 ```sh
-export IM_DEBUG_ENDPOINT=127.0.0.1:7443
-export IM_DEBUG_PIN="$(imd --print-pin)"
-export IM_DEBUG_ENROLLMENT=...   # from imd --show-enrollment
-im --debug -p test
+export TNOM_DEBUG_ENDPOINT=127.0.0.1:7443
+export TNOM_DEBUG_PIN="$(tnomd --print-pin)"
+export TNOM_DEBUG_ENROLLMENT=...   # from tnomd --show-enrollment
+tnom --debug -p test
 ```
 
-`imd` stays in the foreground and logs to stderr. SIGTERM and SIGINT stop
+`tnomd` stays in the foreground and logs to stderr. SIGTERM and SIGINT stop
 it, SIGHUP opens the log file again, and SIGUSR1 writes counters to the
-log. `im -v` needs `--log-file` on a terminal, because log lines would
+log. `tnom -v` needs `--log-file` on a terminal, because log lines would
 damage the screen. exit codes are 64 for usage, 69 for an unavailable
 service or no terminal, 70 for an internal failure, 77 for no permission,
 and 78 for configuration.
@@ -699,15 +703,15 @@ and 78 for configuration.
 logs contain operation types, sizes, durations, error codes, and hashes
 with a new key for each process. they never contain message text, typed
 characters, names, client server addresses, passwords, codes, tokens, or
-keys. `IM_LOG` and `IMD_LOG` can enable only modules of this project,
+keys. `TNOM_LOG` and `TNOMD_LOG` can enable only modules of this project,
 because dependency logs at trace level can contain key material.
 
 ### access settings of the server
 
 the server keeps the settings of access in `AccessSettings`
 ([`crates/im-server/src/access.rs`](crates/im-server/src/access.rs)). each
-setting has a flag of `imd`. the settings are the same for each person. the
-server reads them at start, so a change needs a restart.
+setting has a flag of `tnomd`. the settings are the same for each person.
+the server reads them at start, so a change needs a restart.
 
 | flag | default | meaning |
 | --- | --- | --- |
@@ -720,7 +724,7 @@ server reads them at start, so a change needs a restart.
 | `--token-batch COUNT` | 50 | tokens in one batch |
 | `--token-period-days DAYS` | 30 | token key period; old key: one more |
 
-`imd` checks the values at start and exits with code 64 and a message if
+`tnomd` checks the values at start and exits with code 64 and a message if
 one is wrong: each count and each period (but not the delay) must be
 greater than 0, `--chat-budget` must be at least `--token-batch`, and
 `--invite-start` must not be above `--invite-max`. a delay of 0 means no
@@ -728,14 +732,14 @@ delay. each flag of days takes at most 3650, and `--token-batch` takes at
 most 500, so that an exchange fits into one frame.
 
 ```sh
-imd --daily-registrations 50 --chat-budget 500 --token-batch 25 \
+tnomd --daily-registrations 50 --chat-budget 500 --token-batch 25 \
     --invite-start 2 --invite-refill-days 14
 ```
 
 all eight flags together, each with its default value:
 
 ```sh
-imd --chat-budget 1000 --invite-start 3 --invite-refill-days 7 \
+tnomd --chat-budget 1000 --invite-start 3 --invite-refill-days 7 \
     --invite-max 20 --invite-delay-days 7 --daily-registrations 200 \
     --token-batch 50 --token-period-days 30
 ```
@@ -743,7 +747,7 @@ imd --chat-budget 1000 --invite-start 3 --invite-refill-days 7 \
 a small gateway with a short delay and a lower maximum:
 
 ```sh
-imd --invite-max 10 --invite-delay-days 3 --token-period-days 14
+tnomd --invite-max 10 --invite-delay-days 3 --token-period-days 14
 ```
 
 in a test,
@@ -752,47 +756,47 @@ does the same.
 
 ### vouchers and statistics of the server
 
-`imd --voucher N` (1 to 10000) asks for the profile password, makes N
-voucher rights, and prints N codes, one on each line. a code is `im:` and a
-short text that holds the endpoint, the TLS pin, and the right. one code
+`tnomd --voucher N` (1 to 10000) asks for the profile password, makes N
+voucher rights, and prints N codes, one on each line. a code is `tnom:` and
+a short text that holds the endpoint, the TLS pin, and the right. one code
 registers one person, once. use `--public-endpoint` if the server listens
 on all interfaces. the command opens the profile for writing, so stop the
 server first.
 
 ```sh
-$ imd --voucher 2 --public-endpoint gw.example.org:7443
+$ tnomd --voucher 2 --public-endpoint gw.example.org:7443
 Password:
-im:gXq2k0b1...
-im:Zr7Wc3Hn...
+tnom:gXq2k0b1...
+tnom:Zr7Wc3Hn...
 ```
 
 `--qr` (default off; it needs `--voucher`) prints a QR code below each
 code, so that a phone can scan it:
 
 ```sh
-imd --voucher 2 --qr --public-endpoint gw.example.org:7443
+tnomd --voucher 2 --qr --public-endpoint gw.example.org:7443
 ```
 
-`imd --rotate-token-keys` (no default; needs the profile password) is the
+`tnomd --rotate-token-keys` (no default; needs the profile password) is the
 emergency turnover: it ends the current keys of both kinds now and makes
 each old token invalid at once, with `expired`. a person asks for new
 tokens with `issue`, and the next request makes new keys. the command opens
 the profile for writing, so stop the server first.
 
 ```sh
-$ imd --rotate-token-keys
+$ tnomd --rotate-token-keys
 Password:
 The token keys are ended; old tokens are invalid
 ```
 
 the running server writes `stats.json` in the profile folder (mode 0600) at
 start and each minute: counts for the last 30 days and the totals of live
-logs and storage, with no data of a person. `imd --stats` prints it and
+logs and storage, with no data of a person. `tnomd --stats` prints it and
 needs no password. exchanged tokens have their own column and are not in
 the spent columns.
 
 ```sh
-$ imd --stats
+$ tnomd --stats
 date        registrations  issued chat  ...  exchanged  refunds  refusals
 2026-11-13             12          640  ...          3        1         0
 
@@ -858,7 +862,7 @@ contributor: tests, documentation, navigation, and git.
 
 ## links and references
 
-- [about im](ABOUT.md)
+- [about tnom](ABOUT.md)
 - [testing](TESTING.md)
 - [feature map](docs/features.md)
 - [code map](docs/code-map.md)

@@ -16,9 +16,12 @@ to them. it is not a second list of tasks.
 the owner decided on 2026-11-21:
 
 - users: the owner and a few friends, on the server of the owner.
-- clients: the terminal client `im` and the macOS client `im-gui`. the iOS
-  client waits for a later release.
+- clients: the terminal client `tnom` and the macOS client `tnom-gui`. the
+  iOS client waits for a later release.
 - stages: gateways E, devices 3b, and devices 3c are in 0.1.
+- name: the product is `tnom`, "Trust No One Messenger" (2026-11-24). the
+  executables are `tnom`, `tnom-gui`, and `tnomd`, and each code starts
+  with `tnom:`.
 - data: from the release of 0.1, each new version of the client and of the
   server keeps the data of the version before it: the profiles, the chats,
   and the server database. a new database or a new profile is not a way to
@@ -36,7 +39,7 @@ the owner decided on 2026-11-21:
 
 out of 0.1: a backup of a profile, "remove this device and sign out"
 ([backlog](backlog.md)), iOS, servers of other operators as a main path,
-public users, the product name.
+public users.
 
 ## how a scenario is ready
 
@@ -60,7 +63,7 @@ values: yes, part (a part of the scenario is covered), no.
 
 | # | scenario | stage | auto | live | blocks |
 | --- | --- | --- | --- | --- | --- |
-| 1 | the owner runs `imd` on the own host, it starts again after a reboot, and it keeps its data | E | yes (password sources: `server_process.rs` at `09e66b0`) | none recorded | — |
+| 1 | the owner runs `tnomd` on the own host, it starts again after a reboot, and it keeps its data | E | yes (password sources: `server_process.rs` at `09e66b0`) | none recorded | — |
 | 2 | a friend starts a profile from a voucher of the owner (terminal, macOS) | B | yes (core) | none recorded | prove script uses enrollment |
 | 3 | a friend starts a profile from a personal invitation, with no voucher | C | yes (core) | none recorded | — |
 | 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`) | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
@@ -88,8 +91,8 @@ found on 2026-11-21:
    whole sync.
 1. no live check is recorded with its commit. "live" in the table above
    comes only from [BUGS.md](../BUGS.md).
-1. the [manual check of im-gui](evidence/gui-manual-check.md) starts from a
-   server code and an enrollment. stage E removes the enrollment, so the
+1. the [manual check of tnom-gui](evidence/gui-manual-check.md) starts from
+   a server code and an enrollment. stage E removes the enrollment, so the
    list needs the voucher and the invitation start.
 1. `scripts/prove_first_chat.py` starts its profiles by enrollment
    (`explicit_setup_enrollment`). stage E must move it to vouchers, or the

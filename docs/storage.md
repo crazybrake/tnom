@@ -14,20 +14,20 @@ private profile outputs instead of following them to another file.
 
 `profile.lock` is an empty file in the profile directory. `Vault::open`
 takes an exclusive advisory `flock` on it before the password check and
-keeps it while the vault is open, so that only one client (`im` or
-`im-gui`) uses a profile at a time. the lock needs a local file system.
+keeps it while the vault is open, so that only one client (`tnom` or
+`tnom-gui`) uses a profile at a time. the lock needs a local file system.
 `flock` on NFS and some network file systems does not exclude another host,
 so keep a profile on a local disk. a process that dies releases the lock. a
 second client gets the typed error `ProfileBusy`.
 
-`gui.json` is an optional file of `im-gui` in the profile directory. it is
-plain text, so it holds only values that say nothing about the chats: the
-switches `touch_id` and `show_text`, the list width, and the place and size
-of the main window. it holds no password, code, chat ID, or message text.
-the chat of the main window at the last close is in the encrypted client
-state (`last_chat`), as the drafts are. an older `im-gui` wrote that chat
-ID to `gui.json`; the next start removes it from the file. the setting
-`code_warning` (a warning before a code goes into a chat) is in the
+`gui.json` is an optional file of `tnom-gui` in the profile directory. it
+is plain text, so it holds only values that say nothing about the chats:
+the switches `touch_id` and `show_text`, the list width, and the place and
+size of the main window. it holds no password, code, chat ID, or message
+text. the chat of the main window at the last close is in the encrypted
+client state (`last_chat`), as the drafts are. an older `tnom-gui` wrote
+that chat ID to `gui.json`; the next start removes it from the file. the
+setting `code_warning` (a warning before a code goes into a chat) is in the
 encrypted client state too, so the terminal and the GUI of one profile
 share it; a state of before the field loads with the default, `true`.
 
@@ -310,20 +310,20 @@ transaction of the request, so the counter never goes down, also after a
 failed request or a restart. a stored list that does not verify with the
 TLS certificate of today is signed again with the next counter.
 
-the settings are flags of `imd`, each with a default: `--chat-budget`
+the settings are flags of `tnomd`, each with a default: `--chat-budget`
 (1000), `--invite-start` (3), `--invite-refill-days` (7), `--invite-max`
 (20), `--invite-delay-days` (7), `--daily-registrations` (200),
 `--token-batch` (50), and `--token-period-days` (30). example:
-`imd --chat-budget 500 --token-period-days 14`. the README, section "access
-settings of the server", has the table.
+`tnomd --chat-budget 500 --token-period-days 14`. the README, section
+"access settings of the server", has the table.
 
-`imd --rotate-token-keys` (no default, no argument; needs the password;
+`tnomd --rotate-token-keys` (no default, no argument; needs the password;
 stop the server first) is the emergency turnover. it sets the start and the
 end of each row of `token_keys` to 0. so each old key is `expired` at once
 under any `--token-period-days`, also after a restart with a longer period.
 the usual cleanup deletes the rows with their spent sets, and the next
 request makes a new key of each kind. the command prints one line when it
-is done. example: `imd --rotate-token-keys`.
+is done. example: `tnomd --rotate-token-keys`.
 
 the day flags take 1 to 3650 (`--invite-delay-days` 0 to 3650), and
 `--token-batch` takes 1 to 500.
@@ -335,8 +335,8 @@ per-person data. the fields are `written_at` (UTC seconds), `live_logs`,
 `stored_bytes` (record bytes), `total_limit`, and `daily`, a list of the
 last 30 days. a row has `day` (days from 1970-01-01), `registrations`,
 `issued_chat`, `issued_invite`, `spent_chat`, `spent_invite`, `exchanged`,
-`refunds`, and `quota_refusals`. `imd --stats` prints it with no password,
-for example `imd --stats -p ~/.local/share/imd/default`.
+`refunds`, and `quota_refusals`. `tnomd --stats` prints it with no
+password, for example `tnomd --stats -p ~/.local/share/tnomd/default`.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest

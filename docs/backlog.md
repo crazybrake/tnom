@@ -70,7 +70,7 @@ Privacy Pass:
   stores used tokens.
 - how an operator invites a person, and how an open server limits
   registrations.
-- how the change replaces `/enroll` and `imd --rotate-enrollment`.
+- how the change replaces `/enroll` and `tnomd --rotate-enrollment`.
 
 ## reply to a message
 
@@ -272,7 +272,7 @@ the stage of device removal.
   device is not linked" after the wait ends, only on an action.
 - a transfer that starts has an empty `late` list, so a group shows its
   title until the first step; the "and N more" text is untested.
-- `imd`: a read-only open of a profile that needs WAL recovery after a
+- `tnomd`: a read-only open of a profile that needs WAL recovery after a
   crash fails with the general text; start the server once to recover.
 - the first device is named "device 1"; there is no rename of a device.
 - the GUI `build.rs` repeats the commit logic of `im-cli`.
@@ -399,18 +399,14 @@ limit, so the gateway is safe; the group is not. the refusal answer is done
 (stage D1): a reject frees the slot at once. still open: a limit for each
 poster that does not link posters.
 
-## product name
+## the name in the macOS menu bar
 
-the owner picks the product name later. all names come from
-`crates/im-core/src/brand.rs`; the GUI process name in the menu bar is
-still "im-gui" and must come from `DISPLAY_NAME`.
+all names come from [brand.rs](../crates/im-core/src/brand.rs). the GUI
+process name in the menu bar can still be the name of the executable,
+"tnom-gui", and must come from `DISPLAY_NAME` ("tnom"). a live check of the
+owner tells which name shows after the rename to tnom; a name of the
+executable needs an app bundle or another way to set the menu title.
 
-
-the code prefix `im:` changes with the name (owner, 2026-11-21): iOS holds
-`im:` for iMessage, so the iPhone camera opens our QR codes in Messages
-([BUGS.md](../BUGS.md), "the iPhone camera opens an invitation QR code in
-Messages"). the new prefix must be one that no known app holds; the iOS
-client registers it. old codes with `im:` stay readable.
 ## documents for users
 
 the owner asked on 2026-11-10 for documents for users, for the site and for
@@ -425,14 +421,14 @@ words. the answer that the owner got in the session is the base of it. the
 page must say:
 
 - how people get onto a server: the operator sets up and starts the server,
-  makes voucher codes (`imd --voucher N`), and gives one code to each
+  makes voucher codes (`tnomd --voucher N`), and gives one code to each
   person; the person puts the code into the client and gets a registration
   and tokens. what "redeem a voucher" means, step by step, and that a used
   code works for nobody else.
 - the difference between the codes that a person sees: `ims1:` (one shared
   secret, as many uses as you like, goes away in stage E), `imv1:` (one
-  use, one person), and `im:` (a contact, a group, a device link). see the
-  table of the codes in `docs/protocol.md`.
+  use, one person), and `tnom:` (a contact, a group, a device link). see
+  the table of the codes in `docs/protocol.md`.
 - who can invite: a personal invitation holds the right (`IMINV010`), and a
   person has a budget of invitations. a group link or a contact code gives
   the chat only; a person with no access asks for it in a chat.
@@ -480,8 +476,8 @@ button "Create" of the GUI is not active for such a name.
 
 proposals, not decided:
 
-- the rule is in the core (`client/names.rs`), so that `im-gui` and `im`
-  show the same names; the real title of a group stays in its Info.
+- the rule is in the core (`client/names.rs`), so that `tnom-gui` and
+  `tnom` show the same names; the real title of a group stays in its Info.
 - two names are equal after a fold of the case, a trim and a merge of white
   space, and Unicode normalization. letters of different scripts that look
   the same (Latin "a", Cyrillic "а") are a later step.
@@ -490,8 +486,8 @@ proposals, not decided:
 - a sign of the kind of a chat in the list. today each row has a circle
   with the initials of the name, and its color comes from the chat ID (8
   colors); a direct chat and a group look the same. proposal: a circle for
-  a direct chat and a square with round corners for a group in `im-gui`; a
-  first character in `im`.
+  a direct chat and a square with round corners for a group in `tnom-gui`;
+  a first character in `tnom`.
 
 this work needs a spec before a plan.
 
@@ -522,7 +518,7 @@ this work needs a spec before a plan.
   a `take_grant` that sets a registration does not clear a `pending` secret
   of the same gateway; the stale secret is never sent, because a registered
   gateway refuses a second redeem, but if the server used that try, its
-  voucher is lost. at the first start of `im`, `Lost` shows as "Unlock or
+  voucher is lost. at the first start of `tnom`, `Lost` shows as "Unlock or
   setup failed" or "Setup failed; unlock to retry", so the person is not
   told to try the same code again, and may choose a link or a server code,
   which drops `pending`. to do: show the `Lost` text on the first-start
@@ -680,7 +676,7 @@ this work needs a spec before a plan.
   lasting record of invitation times); sweep spent, ended rows. a redeem
   after the end gets `expired` until the sweep, then `unauthorized`.
 - server: a database of version 3 opens and then fails per request (no
-  column). imd should refuse it at start with a clear text.
+  column). tnomd should refuse it at start with a clear text.
 - tests: no case that the daily ceiling refuses a made right and leaves the
   right usable; no `im-wire` round trip of `MakeRight`, `Balance`, and
   `Reply::Answer`; no test that `ContactCode::read` maps a newer `IMINV` to
@@ -691,7 +687,7 @@ this work needs a spec before a plan.
   chat from a profile with no access; no test of two `create_invitation_on`
   calls, and the `Used` test does not show that there is no second
   `make_right`; no test of the `Start::Code` used-right branch.
-- `imd` real process: the apart connection of `make_right` sends no
+- `tnomd` real process: the apart connection of `make_right` sends no
   `hello`; `prove_first_chat.py` passes, but check this path with an old
   and a new server pair.
 - the split check by a code depends on key period starts that the gateway
@@ -742,7 +738,7 @@ this work needs a spec before a plan.
   half-life rule of `reusable()` now holds for every life (document it in
   `make_right`); code integrity rests on the channel (say so once in
   `protocol.md`).
-- `imd` vouchers: the voucher `String` is not `Zeroizing` and a comment
+- `tnomd` vouchers: the voucher `String` is not `Zeroizing` and a comment
   overstates the wipe; `magic_of` relies on 12 base64 characters being 9
   bytes.
 - `im-evidence` has a `base64` dev-dependency only for one test. the pair
@@ -794,10 +790,10 @@ would push the messages out.
 owner request 2026-11-20: the operator needs anonymous numbers about the
 server, and copies of the database for a restore.
 
-today `imd` writes `stats.json` (mode 0600) every `STATS_EVERY`: the live
+today `tnomd` writes `stats.json` (mode 0600) every `STATS_EVERY`: the live
 logs, the stored bytes, the total limit, and a row for each day
 (registrations, tokens issued and spent for chats and invitations,
-exchanges, refunds, quota refusals); `imd --stats` reads it
+exchanges, refunds, quota refusals); `tnomd --stats` reads it
 (`crates/im-server/src/stats.rs`).
 
 statistics, to add:
@@ -823,7 +819,7 @@ chat. small counts (below 10) can show as "<10".
 
 backups, to add:
 
-- `imd --backup PATH`: a consistent copy while the server runs (SQLite
+- `tnomd --backup PATH`: a consistent copy while the server runs (SQLite
   `VACUUM INTO` or the online backup API), with the key files and the
   config; a schedule and a count of kept copies in the server config.
 - the copy holds only what the server holds (ciphertext, hashes, token
@@ -835,8 +831,8 @@ backups, to add:
   lose answers. to do: a restore records a "restored at" mark, refuses
   tokens of key periods that were in use after the copy, and clients get a
   clear problem text.
-- `imd --restore PATH` with checks: the schema version, the server pin, and
-  a refusal to start over a newer database.
+- `tnomd --restore PATH` with checks: the schema version, the server pin,
+  and a refusal to start over a newer database.
 - no export to JSON or base64 for backups (owner, 2026-11-20): the SQLite
   copy is portable, `sqlite3 db .dump` gives a text form, a text export of
   ciphertext grows by a third, and it puts the token keys and the TLS key
@@ -847,17 +843,17 @@ backups, to add:
 
 ## operator commands while the server runs
 
-owner request 2026-11-21: make vouchers with no stop of `imd`.
+owner request 2026-11-21: make vouchers with no stop of `tnomd`.
 
-today `imd --voucher N` (and `--rotate-token-keys`, `--rotate-enrollment`)
-opens the server profile itself. the profile has one lock (`ProfileBusy`,
-"The profile is in use by another program"), so the operator must stop the
-server, run the command, and start the server again. each stop drops the
-connections of all clients.
+today `tnomd --voucher N` (and `--rotate-token-keys`,
+`--rotate-enrollment`) opens the server profile itself. the profile has one
+lock (`ProfileBusy`, "The profile is in use by another program"), so the
+operator must stop the server, run the command, and start the server again.
+each stop drops the connections of all clients.
 
 to do: the running server takes operator commands on a local control socket
 (a Unix socket in the profile directory, mode 0600, owner only; no TCP).
-`imd --voucher N` then sends the command to the running server when one
+`tnomd --voucher N` then sends the command to the running server when one
 runs, and opens the profile itself only when none runs. the same path
 serves `--stats` (live numbers in place of the file), the key rotation, and
 later `--backup` (see "server statistics and backups").
@@ -904,7 +900,7 @@ facts today (`crates/im-server/src/main.rs`, `lib.rs`, `im-wire`):
   `TOTAL_BYTES` 8 GiB in all; SQLite in WAL mode.
 
 to measure (a load tool in `tools/` or an ignored test in `im-evidence`,
-against a real `imd` process, with the resident memory read from the
+against a real `tnomd` process, with the resident memory read from the
 process each second):
 
 - the memory at rest, with 64 idle connections, and with 64 connections
@@ -957,7 +953,7 @@ about the screen that makes a contact code or an invitation with access:
 
 ## the chat list in a narrow window
 
-wishes of the owner, 2026-11-19, for `im-gui`:
+wishes of the owner, 2026-11-19, for `tnom-gui`:
 
 1. one mark of the chosen chat: in a narrow window that shows only the list
    of chats, the arrow keys move a second frame next to the chat that is
@@ -971,7 +967,7 @@ wishes of the owner, 2026-11-19, for `im-gui`:
 
 ## messages and keys in the GUI
 
-wishes of the owner, 2026-11-19, for `im-gui`:
+wishes of the owner, 2026-11-19, for `tnom-gui`:
 
 1. keys for actions: each action of the person has a key, and the main menu
    of macOS lists each action with its key in the matching menu.
@@ -1006,7 +1002,7 @@ the reply with a quote is in the section "reply to a message" (stage E).
 
 ## the look of the GUI as a theme
 
-wish of the owner, 2026-11-19: the look of `im-gui` (the forms of the
+wish of the owner, 2026-11-19: the look of `tnom-gui` (the forms of the
 elements, the colors, the shadows, the fonts, and the like) lives apart
 from the code, as a theme, and is not written into each view.
 
@@ -1025,7 +1021,7 @@ build.
 
 ## the terminal client with no chats
 
-wish of the owner, 2026-11-19, for `im` (the terminal client): a profile
+wish of the owner, 2026-11-19, for `tnom` (the terminal client): a profile
 with no chats still opens the panel with the list of chats, and the panel
 is empty. to do: with no chats, show no list panel; show a short hint in
 its place (how to make a chat or enter a code), and show the list when the
@@ -1033,7 +1029,7 @@ first chat comes.
 
 ## completion of commands in the terminal client
 
-wish of the owner, 2026-11-19, for `im`: Tab completes a command, so the
+wish of the owner, 2026-11-19, for `tnom`: Tab completes a command, so the
 person does not type it in full.
 
 today: Tab puts in the first command that matches the typed start, and a
@@ -1048,7 +1044,7 @@ names (a member, a chat, a gateway), from the state the client has.
 
 ## panels and the input field in the terminal client
 
-wishes of the owner, 2026-11-19, for `im`:
+wishes of the owner, 2026-11-19, for `tnom`:
 
 - `/members` opens a panel, and the panel goes away before the person types
   the next command, so the person cannot see the names while they type, for
@@ -1068,11 +1064,11 @@ chat):
 
 ## the first name of a renamed chat in the GUI Info
 
-wish of the owner, 2026-11-19, for `im-gui`: after a local rename, the Info
-of the chat does not make the first name clear (the title of the group, or
-the name of the person). to do: under the field "Chat name, only on this
-device", show "Original name: NAME" when the local name is another one, so
-the person sees both. see also "chats with the same name".
+wish of the owner, 2026-11-19, for `tnom-gui`: after a local rename, the
+Info of the chat does not make the first name clear (the title of the
+group, or the name of the person). to do: under the field "Chat name, only
+on this device", show "Original name: NAME" when the local name is another
+one, so the person sees both. see also "chats with the same name".
 
 ## the code envelope follow-ups
 
@@ -1081,7 +1077,7 @@ found in stage D, task 7 (2026-11-20).
 - a link offer of a build before the envelope has no stored envelope salt
   (`LinkOffer.salt`); each view seals its code again with a new salt, so
   the shown text changes until the offer ends (at most 10 minutes).
-- a damaged link code (an `im:` word of 64 or more base64url characters
+- a damaged link code (a `tnom:` word of 64 or more base64url characters
   that does not open) is classified as a chat code (an invitation), not as
   a link code. with the setting `code-warning` off it goes into a chat with
   no warning, while a link code that opens is always refused.
@@ -1160,7 +1156,7 @@ devices; the defects are in [BUGS.md](../BUGS.md).
 - GUI fields with no Enter subscription (checked in part 0 of stage E,
   2026-11-21): the link uses and link days of the group Info (`info.rs`,
   `link_uses`, `link_days`), the code field of the Devices window
-  (`devices.rs`, `im:...`), and the endpoint and pin of the advanced
+  (`devices.rs`, `tnom:...`), and the endpoint and pin of the advanced
   first-start form (`onboarding.rs`, root `submit` only for `main`, `name`,
   `enrollment`). decide for each: Enter runs the main button of its sheet.
   test with a key event, as `enter_saves_the_group_title` does.
@@ -1236,7 +1232,7 @@ found in the final review of the main part of stage E (2026-11-21).
   `AskEnd::Unusable`, and shows no access line although the access works.
   read the name with no `?`, and treat `Registered` on a grant redeem as
   success.
-- the password file of `imd` is checked with `metadata` and read with a
+- the password file of `tnomd` is checked with `metadata` and read with a
   second open: a swap to a FIFO between them blocks the start. open once
   with `O_NONBLOCK`, `fstat` the handle, check, and read from it.
 - the `InviteState` read right after a grant redeem goes on the shared
@@ -1275,8 +1271,8 @@ checks run only on the machine of the owner (AGENTS.md, "tests";
   `cargo fmt --all --check`,
   `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
   `cargo test --locked --workspace`.
-- a macOS runner: `im-gui` builds only on macOS. a Linux runner for the
-  other crates and `imd`, if the time of the macOS runner is too long.
+- a macOS runner: `tnom-gui` builds only on macOS. a Linux runner for the
+  other crates and `tnomd`, if the time of the macOS runner is too long.
 - a cache of `target/` and of the cargo registry, so that a run takes
   minutes.
 - the packages outside the workspace (`tools/gui-stand`, `apps/ios/rust`

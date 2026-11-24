@@ -1,4 +1,5 @@
 //! The part of the OS that the GUI needs: the Keychain with Touch ID.
+use im_core::brand::DISPLAY_NAME;
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -29,12 +30,14 @@ pub trait Platform: Send + Sync + 'static {
     fn delete_password(&self, profile: &Path);
 }
 
-/// The name of the app in the Dock and the menu bar: `im: <profile>`,
+/// The name of the app in the Dock and the menu bar: `tnom: <profile>`,
 /// so that two clients of two profiles differ.
 pub fn app_name(profile: &Path) -> String {
     match profile.file_name() {
-        Some(name) => format!("im: {}", name.to_string_lossy()),
-        None => "im".to_owned(),
+        Some(name) => {
+            format!("{DISPLAY_NAME}: {}", name.to_string_lossy())
+        }
+        None => DISPLAY_NAME.to_owned(),
     }
 }
 
@@ -44,8 +47,8 @@ mod tests {
 
     #[test]
     fn the_app_name_has_the_profile_name() {
-        let profile = Path::new("/Users/a/.local/share/im/work");
-        assert_eq!(app_name(profile), "im: work");
-        assert_eq!(app_name(Path::new("/")), "im");
+        let profile = Path::new("/Users/a/.local/share/tnom/work");
+        assert_eq!(app_name(profile), "tnom: work");
+        assert_eq!(app_name(Path::new("/")), "tnom");
     }
 }

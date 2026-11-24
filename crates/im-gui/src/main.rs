@@ -38,9 +38,9 @@ mod mac {
 
     actions!(im_gui, [Quit]);
 
-    /// Private messenger graphical client
+    /// Trust No One Messenger: the graphical client
     #[derive(Parser, Debug)]
-    #[command(name = "im-gui", version = VERSION)]
+    #[command(name = brand::GUI_NAME, version = VERSION)]
     struct Cli {
         /// Profile name or path
         #[arg(

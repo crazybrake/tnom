@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use zeroize::Zeroizing;
 
-/// Private messenger terminal client
+/// Trust No One Messenger: the terminal client
 #[derive(Parser, Debug)]
 #[command(name = brand::NAME, version = VERSION)]
 struct Cli {
@@ -26,8 +26,8 @@ struct Cli {
     )]
     profile: Option<OsString>,
     /// Enable the /debug panel, and take the endpoint, TLS pin, and
-    /// enrollment secret of a new profile from IM_DEBUG_ENDPOINT,
-    /// IM_DEBUG_PIN, and IM_DEBUG_ENROLLMENT
+    /// enrollment secret of a new profile from TNOM_DEBUG_ENDPOINT,
+    /// TNOM_DEBUG_PIN, and TNOM_DEBUG_ENROLLMENT
     #[arg(long)]
     debug: bool,
     /// Report terminal capabilities and exit

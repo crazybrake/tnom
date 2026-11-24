@@ -441,7 +441,7 @@ class Proof:
                      *self.log_arguments("server")]
         if setup:
             arguments.append("--setup")
-        actor = self.spawn("server", self.args.bin_dir / "imd", arguments)
+        actor = self.spawn("server", self.args.bin_dir / "tnomd", arguments)
         self.server = actor
         self.masked(actor, "Password:", self.passwords["server"])
         self.wait("server_listening", lambda: "Listening:" in actor.text())
@@ -469,7 +469,7 @@ class Proof:
         return actor
 
     def start_client(self, name, setup):
-        actor = self.spawn(name, self.args.bin_dir / "im",
+        actor = self.spawn(name, self.args.bin_dir / "tnom",
                            ["--profile", self.directory / name,
                             *self.log_arguments(name)])
         self.masked(actor, "Password:", self.passwords[name])
@@ -498,11 +498,11 @@ class Proof:
         home = self.directory / "home"
         home.mkdir()
         actor = self.spawn(
-            "default", self.args.bin_dir / "im", [],
-            {"HOME": str(home), "XDG_DATA_HOME": "", "IM_PROFILE": ""})
+            "default", self.args.bin_dir / "tnom", [],
+            {"HOME": str(home), "XDG_DATA_HOME": "", "TNOM_PROFILE": ""})
         self.wait("default_profile_form", lambda:
                   "Create encrypted profile" in actor.text())
-        parent = home / ".local" / "share" / "im"
+        parent = home / ".local" / "share" / "tnom"
         mode = parent.stat().st_mode & 0o777
         self.require("default_profile_start", mode == 0o700)
         self.send(actor, CTRL_Q)
@@ -512,8 +512,8 @@ class Proof:
         self.actors.remove(actor)
 
     def server_secret(self, flag, name):
-        # Runs imd once with a flag that shows the enrollment secret.
-        actor = self.spawn(name, self.args.bin_dir / "imd",
+        # Runs tnomd once with a flag that shows the enrollment secret.
+        actor = self.spawn(name, self.args.bin_dir / "tnomd",
                            ["--profile", self.directory / "server",
                             "--listen", self.endpoint, flag])
         self.masked(actor, "Password:", self.passwords["server"])
@@ -567,7 +567,7 @@ class Proof:
     def imd_ctrl_c_restores_terminal(self):
         # Ctrl-C at the password prompt must not leave the terminal with
         # no signals, or the next program there cannot be stopped.
-        actor = self.spawn("interrupted", self.args.bin_dir / "imd",
+        actor = self.spawn("interrupted", self.args.bin_dir / "tnomd",
                            ["--profile", self.directory / "interrupted",
                             "--setup", "--listen", "127.0.0.1:0"])
         self.wait("imd_password_prompt", lambda: "Password:"
@@ -586,7 +586,7 @@ class Proof:
         import subprocess
 
         output = subprocess.run(
-            [self.args.bin_dir / "imd", "--help"], capture_output=True,
+            [self.args.bin_dir / "tnomd", "--help"], capture_output=True,
             text=True, check=False).stdout
         self.require("imd_default_listen", "127.0.0.1:7443" in output)
 
@@ -1452,7 +1452,7 @@ def main():
             try:
                 proof.require("native_binaries_available", all(
                     (args.bin_dir / name).is_file()
-                    for name in ("imd", "im")))
+                    for name in ("tnomd", "tnom")))
                 proof.run()
                 print("PASS first_chat_complete checks="
                       + str(proof.checks), flush=True)

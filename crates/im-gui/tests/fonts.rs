@@ -6,7 +6,7 @@ use std::process::Command;
 
 #[test]
 fn real_text_system_has_fonts() {
-    let output = Command::new(env!("CARGO_BIN_EXE_im-gui"))
+    let output = Command::new(env!("CARGO_BIN_EXE_tnom-gui"))
         .arg("--check-fonts")
         .output()
         .expect("the binary starts");

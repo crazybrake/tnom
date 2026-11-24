@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use zeroize::Zeroizing;
 
-const SERVICE: &str = "im";
+const SERVICE: &str = im_core::brand::KEYCHAIN_SERVICE;
 const NOT_FOUND: i32 = -25300;
 const USER_CANCEL: isize = -2;
 const APP_CANCEL: isize = -9;

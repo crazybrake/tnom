@@ -2,7 +2,7 @@ use im_core::brand;
 use std::process::Command;
 
 fn im() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_im"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tnom"));
     command
         .env_remove("TERM")
         .env_remove("XDG_DATA_HOME")
@@ -19,9 +19,18 @@ fn help_shows_the_resolved_default_profile() {
     let output = im().arg("--help").env("HOME", "/h").output().unwrap();
     assert!(output.status.success());
     let help = text(output.stdout);
-    assert!(help.contains("/h/.local/share/im/default"), "{help}");
+    assert!(help.contains("/h/.local/share/tnom/default"), "{help}");
     assert!(help.contains("--profile"), "{help}");
     assert!(help.contains("personal"), "{help}");
+}
+
+#[test]
+fn help_names_the_product_and_its_variables() {
+    let output = im().arg("--help").env("HOME", "/h").output().unwrap();
+    let help = text(output.stdout);
+    assert!(help.contains("Trust No One Messenger"), "{help}");
+    assert!(help.contains("TNOM_PROFILE"), "{help}");
+    assert!(!help.contains("IM_PROFILE"), "{help}");
 }
 
 #[test]

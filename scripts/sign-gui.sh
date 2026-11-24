@@ -1,22 +1,22 @@
 #!/bin/sh
-# Cargo runner on macOS (see .cargo/config.toml). It signs im-gui with a
+# Cargo runner on macOS (see .cargo/config.toml). It signs tnom-gui with a
 # stable local identity, so that the Keychain keeps "Always Allow" across
 # builds, and then runs the program. Other programs and tests run as is.
 #
 # The first run makes a self-signed code signing certificate in the login
 # keychain. macOS then asks to trust it for code signing (one dialog, the
-# user password). IM_NO_SIGN=1 skips the signature.
+# user password). TNOM_NO_SIGN=1 skips the signature.
 set -eu
 
-name="im local signing"
+name="tnom local signing"
 program="$1"
 
 case "$(basename "$program")" in
-im-gui) ;;
+tnom-gui) ;;
 *) exec "$@" ;;
 esac
 
-if [ "${IM_NO_SIGN:-}" = 1 ]; then
+if [ "${TNOM_NO_SIGN:-}" = 1 ]; then
     exec "$@"
 fi
 
@@ -31,7 +31,7 @@ valid() {
 # after each step, also after an error: an EXIT trap does not run at
 # the exec at the end of this script.
 in_work() {
-    work=$(mktemp -d "${TMPDIR:-/tmp}/im-sign.XXXXXX")
+    work=$(mktemp -d "${TMPDIR:-/tmp}/tnom-sign.XXXXXX")
     status=0
     "$@" "$work" || status=$?
     rm -rf "$work"
@@ -87,9 +87,9 @@ if ! valid; then
 fi
 
 if valid; then
-    codesign --force --sign "$name" --identifier im-gui "$program" \
+    codesign --force --sign "$name" --identifier tnom-gui "$program" \
         2>/dev/null || echo "sign-gui: the signature failed" >&2
 else
-    echo "sign-gui: no trusted identity; im-gui runs unsigned" >&2
+    echo "sign-gui: no trusted identity; tnom-gui runs unsigned" >&2
 fi
 exec "$@"

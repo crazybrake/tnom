@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::ActiveTheme;
-use im_core::brand::DISPLAY_NAME;
+use im_core::brand::{DISPLAY_NAME, FULL_NAME};
 
 /// "Version X.Y.Z (build HASH)".
 pub fn version_text() -> String {
@@ -63,6 +63,11 @@ impl Render for AboutSheet {
         let card =
             sheet(&title(), cx)
                 .debug_selector(|| "about-sheet".into())
+                .child(
+                    div()
+                        .debug_selector(|| "about-full-name".into())
+                        .child(FULL_NAME),
+                )
                 .child(
                     div()
                         .text_sm()
@@ -126,6 +131,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("about-sheet").is_some());
         assert!(cx.debug_bounds("about-version").is_some());
+        assert!(cx.debug_bounds("about-full-name").is_some());
         let at = cx.debug_bounds("about-copy").expect("copy").center();
         cx.simulate_click(at, Default::default());
         let copied = cx.read_from_clipboard().and_then(|c| c.text());

@@ -147,7 +147,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .text_color(on_accent)
         .text_size(px(22.))
         .font_weight(gpui::FontWeight::BOLD)
-        .child("im");
+        .child(im_core::brand::DISPLAY_NAME);
     let mut column = div()
         .w_full()
         .max_w(px(400.))

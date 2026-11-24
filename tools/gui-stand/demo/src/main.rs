@@ -165,7 +165,7 @@ fn main() -> Result<()> {
     let ba = chat_of(&all[1], GroupKind::Direct, 0);
     let ca = chat_of(&all[2], GroupKind::Direct, 0);
     let talk: [(usize, &str, &str); 6] = [
-        (0, &ab, "Hi Bob! Did you see the new im-gui window?"),
+        (0, &ab, "Hi Bob! Did you see the new tnom window?"),
         (1, &ba, "Yes, the list and the chat side by side now."),
         (1, &ba, "And the window can be narrow: then only one panel."),
         (0, &ab, "Right click a chat: the chat menu opens."),

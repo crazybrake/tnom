@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::{fmt::MakeWriter, EnvFilter};
 
-const OWN_MODULES: [&str; 10] = [
+const OWN_MODULES: [&str; 11] = [
     "gpui_macos",
-    "im",
-    "imd",
+    "tnom",
+    "tnomd",
+    "tnom_gui",
     "im_app",
     "im_core",
     "im_gui",
@@ -157,4 +158,17 @@ pub fn init_logs(
         return Err(Exit::Usage);
     }
     Ok(LogGuard::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_own;
+
+    #[test]
+    fn the_logs_of_each_executable_are_own() {
+        assert!(is_own("tnom"));
+        assert!(is_own("tnomd::service"));
+        assert!(is_own("tnom_gui"));
+        assert!(!is_own("im"));
+    }
 }

@@ -2,7 +2,7 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn help_explains_required_operator_options() {
-    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+    let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
         .arg("--help")
         .output()
         .unwrap();
@@ -17,7 +17,7 @@ fn help_explains_required_operator_options() {
 fn first_creation_requires_explicit_setup_without_secret_prompt() {
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("private-profile-marker");
-    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+    let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
         .arg("--profile")
         .arg(&profile)
         .args(["--listen", "127.0.0.1:0"])
@@ -34,7 +34,7 @@ fn first_creation_requires_explicit_setup_without_secret_prompt() {
 
 #[test]
 fn invalid_arguments_never_echo_supplied_secret_text() {
-    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+    let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
         .arg("private-argument-marker")
         .output()
         .unwrap();
@@ -55,7 +55,7 @@ fn access_flags_are_checked_at_start() {
         (&["--daily-registrations", "0"], "greater than 0"),
     ];
     for (flags, text) in cases {
-        let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+        let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
             .args(flags)
             .arg("--check")
             .env("HOME", "/nonexistent")
@@ -70,7 +70,7 @@ fn access_flags_are_checked_at_start() {
 
 #[test]
 fn help_shows_the_access_flags_with_their_defaults() {
-    let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+    let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
         .arg("--help")
         .output()
         .unwrap();
@@ -97,7 +97,7 @@ fn stats_command_needs_no_password() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("server");
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_imd"))
+        Command::new(env!("CARGO_BIN_EXE_tnomd"))
             .env_clear()
             .env("HOME", root.path())
             .arg("-p")
@@ -154,7 +154,7 @@ mod operator {
     // Runs setup in a PTY, because the enrollment value goes only to the
     // controlling terminal. Returns the pin that the server printed.
     fn setup(home: &Path, profile: Option<&Path>) -> String {
-        let binary = cstring(env!("CARGO_BIN_EXE_imd").as_bytes());
+        let binary = cstring(env!("CARGO_BIN_EXE_tnomd").as_bytes());
         let mut owned = vec![binary.clone(), cstring(b"--setup")];
         owned.push(cstring(b"-l"));
         owned.push(cstring(b"127.0.0.1:0"));
@@ -241,7 +241,7 @@ mod operator {
     }
 
     fn imd(home: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_imd"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tnomd"));
         command
             .env_clear()
             .env("HOME", home)
@@ -291,7 +291,7 @@ mod operator {
 
     #[test]
     fn help_shows_defaults() {
-        let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+        let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
             .arg("--help")
             .env("HOME", "/h")
             .env_remove("XDG_DATA_HOME")
@@ -299,15 +299,18 @@ mod operator {
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.contains("/h/.local/share/imd/default"), "{text}");
+        assert!(text.contains("/h/.local/share/tnomd/default"), "{text}");
         assert!(text.contains("127.0.0.1:7443"), "{text}");
+        assert!(text.contains("Trust No One Messenger"), "{text}");
+        assert!(text.contains("TNOMD_PASSWORD_FILE"), "{text}");
+        assert!(text.contains("TNOMD_PROFILE"), "{text}");
     }
 
     #[test]
     fn default_profile_is_created_in_the_home_directory() {
         let root = tempfile::tempdir().unwrap();
         setup(root.path(), None);
-        let profile = root.path().join(".local/share/imd/default");
+        let profile = root.path().join(".local/share/tnomd/default");
         assert!(profile.join("vault.db").exists());
     }
 
@@ -340,7 +343,7 @@ mod operator {
 
     /// `imd` with no password fd and no terminal: stdin is empty.
     fn service(home: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_imd"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tnomd"));
         command
             .env_clear()
             .env("HOME", home)
@@ -352,7 +355,7 @@ mod operator {
 
     fn password_file(dir: &Path, mode: u32) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("imd-password");
+        let path = dir.join("tnomd-password");
         std::fs::write(&path, format!("{PASSWORD}\n")).unwrap();
         std::fs::set_permissions(
             &path,
@@ -379,7 +382,7 @@ mod operator {
         let file = password_file(root.path(), 0o600);
         let mut command = service(root.path());
         command.arg("-p").arg(&profile).arg("--check");
-        command.env("IMD_PASSWORD_FILE", &file);
+        command.env("TNOMD_PASSWORD_FILE", &file);
         let output = command.output().unwrap();
         assert_eq!(output.status.code(), Some(0), "{output:?}");
     }
@@ -451,7 +454,7 @@ mod operator {
         for name in [
             "--password-fd",
             "--password-file",
-            "IMD_PASSWORD_FILE",
+            "TNOMD_PASSWORD_FILE",
             "CREDENTIALS_DIRECTORY",
         ] {
             assert!(text.contains(name), "{name}: {text}");
@@ -651,7 +654,7 @@ mod operator {
 
     #[test]
     fn password_arguments_are_rejected() {
-        let output = Command::new(env!("CARGO_BIN_EXE_imd"))
+        let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
             .args(["--password", "secret-marker"])
             .output()
             .unwrap();

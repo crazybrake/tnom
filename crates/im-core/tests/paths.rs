@@ -25,25 +25,25 @@ fn server(arg: Option<&str>, env: &Env) -> Result<PathBuf, ProfileError> {
 #[test]
 fn client_default_uses_absolute_xdg_data_home() {
     let found = client(None, &env(Some("/x"), Some("/h"), None));
-    assert_eq!(found, Ok("/x/im/default".into()));
+    assert_eq!(found, Ok("/x/tnom/default".into()));
 }
 
 #[test]
 fn client_default_ignores_relative_xdg_data_home() {
     let found = client(None, &env(Some("rel"), Some("/h"), None));
-    assert_eq!(found, Ok("/h/.local/share/im/default".into()));
+    assert_eq!(found, Ok("/h/.local/share/tnom/default".into()));
 }
 
 #[test]
 fn client_default_uses_home_without_xdg() {
     let found = client(None, &env(None, Some("/h"), None));
-    assert_eq!(found, Ok("/h/.local/share/im/default".into()));
+    assert_eq!(found, Ok("/h/.local/share/tnom/default".into()));
 }
 
 #[test]
 fn a_value_without_slash_is_a_profile_name() {
     let found = client(Some("work"), &env(None, Some("/h"), None));
-    assert_eq!(found, Ok("/h/.local/share/im/work".into()));
+    assert_eq!(found, Ok("/h/.local/share/tnom/work".into()));
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn a_value_with_slash_is_a_path() {
 #[test]
 fn an_empty_value_is_the_same_as_no_value() {
     let found = client(Some(""), &env(None, Some("/h"), None));
-    assert_eq!(found, Ok("/h/.local/share/im/default".into()));
+    assert_eq!(found, Ok("/h/.local/share/tnom/default".into()));
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn server_default_uses_state_directory() {
 #[test]
 fn server_default_uses_its_own_data_directory() {
     let found = server(None, &env(None, Some("/h"), None));
-    assert_eq!(found, Ok("/h/.local/share/imd/default".into()));
+    assert_eq!(found, Ok("/h/.local/share/tnomd/default".into()));
 }
 
 #[test]

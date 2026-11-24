@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "im-gui"
+name = "tnom-gui"
 path = "src/main.rs"
 
 # the crate body exists only on macOS (src/lib.rs), so each dependency is

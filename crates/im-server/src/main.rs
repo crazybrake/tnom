@@ -44,7 +44,7 @@ const STATS_EVERY: Duration = Duration::from_secs(60);
 
 const MAX_VOUCHERS: u32 = 10_000;
 
-/// Private messenger queue server
+/// Trust No One Messenger: the queue server
 #[derive(Parser, Debug)]
 #[command(name = brand::SERVER_NAME, version = VERSION)]
 struct Cli {
@@ -61,7 +61,7 @@ struct Cli {
     /// and the others cannot write. For systemd or Docker secrets
     #[arg(
         long,
-        env = "IMD_PASSWORD_FILE",
+        env = brand::PASSWORD_FILE_ENV,
         value_name = "PATH",
         hide_env_values = true
     )]
@@ -531,15 +531,12 @@ fn command(env: &Env) -> Command {
     Cli::command().after_help(format!("Default profile: {default}"))
 }
 
-/// The name of the systemd credential that holds the password.
-const CREDENTIAL: &str = "imd-password";
-
 const NO_SOURCE: &str = "No password source and no terminal: use \
-    --password-fd N, --password-file PATH, IMD_PASSWORD_FILE, or a \
-    systemd credential imd-password in $CREDENTIALS_DIRECTORY";
+    --password-fd N, --password-file PATH, TNOMD_PASSWORD_FILE, or a \
+    systemd credential tnomd-password in $CREDENTIALS_DIRECTORY";
 
 /// Reads the password, in this order: `--password-fd`, `--password-file`
-/// or `IMD_PASSWORD_FILE`, the systemd credential, the terminal. The
+/// or `TNOMD_PASSWORD_FILE`, the systemd credential, the terminal. The
 /// error text never holds the password.
 fn password(cli: &Cli) -> Result<Zeroizing<String>, (Exit, &'static str)> {
     let unread = |exit| (exit, "The password could not be read");
@@ -551,7 +548,7 @@ fn password(cli: &Cli) -> Result<Zeroizing<String>, (Exit, &'static str)> {
         return read_password_file(path);
     }
     if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
-        let path = PathBuf::from(dir).join(CREDENTIAL);
+        let path = PathBuf::from(dir).join(brand::CREDENTIAL);
         if path.exists() {
             tracing::info!("password from a systemd credential");
             return read_password_file(&path);

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "im"
+name = "tnom"
 path = "src/main.rs"
 
 [dependencies]

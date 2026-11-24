@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs scripts/sign-gui.sh with stub tools and checks that the work
-# directory with the private key is gone after the run.
+# directory with the private key is gone after the run, and that
+# tnom-gui is signed.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 box=$(mktemp -d)
@@ -10,7 +11,7 @@ mkdir -p "$box/bin" "$box/tmp" "$box/home/Library/Keychains"
 cat >"$box/bin/security" <<'STUB'
 #!/bin/sh
 case "$1" in
-find-identity) [ -f "$STATE/trusted" ] && echo '1) X "im local signing"' ;;
+find-identity) [ -f "$STATE/trusted" ] && echo '1) X "tnom local signing"' ;;
 find-certificate) exit 1 ;;
 add-trusted-cert) touch "$STATE/trusted" ;;
 esac
@@ -25,15 +26,19 @@ done
 case "$1" in rand) echo 00 ;; esac
 exit 0
 STUB
-printf '#!/bin/sh\nexit 0\n' >"$box/bin/codesign"
-printf '#!/bin/sh\nexit 0\n' >"$box/im-gui"
-chmod +x "$box/bin/"* "$box/im-gui"
+printf '#!/bin/sh\ntouch "$STATE/signed"\n' >"$box/bin/codesign"
+printf '#!/bin/sh\nexit 0\n' >"$box/tnom-gui"
+chmod +x "$box/bin/"* "$box/tnom-gui"
 mkdir -p "$box/state"
 PATH="$box/bin:$PATH" TMPDIR="$box/tmp" HOME="$box/home" \
-    STATE="$box/state" sh "$root/scripts/sign-gui.sh" "$box/im-gui"
+    STATE="$box/state" sh "$root/scripts/sign-gui.sh" "$box/tnom-gui"
 left=$(ls -A "$box/tmp")
 if [ -n "$left" ]; then
     echo "FAIL: left in TMPDIR: $left"
     exit 1
 fi
-echo "PASS: sign-gui leaves no key on disk"
+if [ ! -f "$box/state/signed" ]; then
+    echo "FAIL: tnom-gui was not signed"
+    exit 1
+fi
+echo "PASS: sign-gui signs tnom-gui and leaves no key on disk"

@@ -37,7 +37,7 @@ fn spawn_in(
     args: &[&str],
     extra_env: Option<(&str, &str)>,
 ) -> Child {
-    let binary = cstring(env!("CARGO_BIN_EXE_im").as_bytes());
+    let binary = cstring(env!("CARGO_BIN_EXE_tnom").as_bytes());
     let mut owned_args = vec![binary.clone()];
     let profile = root.join("p");
     owned_args.push(cstring(b"--profile"));

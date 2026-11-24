@@ -107,7 +107,7 @@ impl Composer {
 mod tests {
     use super::*;
 
-    /// A real voucher code: the same `im:` form as the other codes.
+    /// A real voucher code: the same `tnom:` form as the other codes.
     fn voucher() -> String {
         im_wire::voucher::VoucherCode {
             endpoint: "gw.test:7443".into(),
@@ -220,7 +220,7 @@ mod tests {
         .encode()
         .unwrap()
         .to_string();
-        [current, "im:SU1MTkswMDQAAAAA".to_owned()]
+        [current, "tnom:SU1MTkswMDQAAAAA".to_owned()]
     }
 
     #[test]

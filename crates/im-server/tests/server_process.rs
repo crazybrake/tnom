@@ -341,7 +341,7 @@ mod operator {
         assert!(!text.contains("Listening"), "{text}");
     }
 
-    /// `imd` with no password fd and no terminal: stdin is empty.
+    /// `tnomd` with no password fd and no terminal: stdin is empty.
     fn service(home: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tnomd"));
         command
@@ -508,7 +508,7 @@ mod operator {
         let text = String::from_utf8(output.stdout).unwrap();
         let codes = text
             .lines()
-            .filter(|line| line.starts_with("im:"))
+            .filter(|line| line.starts_with("tnom:"))
             .inspect(|line| {
                 VoucherCode::decode(line).unwrap();
             })
@@ -535,7 +535,7 @@ mod operator {
         let codes: Vec<VoucherCode> = text
             .lines()
             .map(|line| {
-                assert!(line.starts_with("im:"), "{line}");
+                assert!(line.starts_with("tnom:"), "{line}");
                 VoucherCode::decode(line).unwrap()
             })
             .collect();

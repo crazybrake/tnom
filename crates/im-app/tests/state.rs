@@ -246,24 +246,24 @@ fn edit_draft_with_slash_text_is_not_stored() {
     let mut stored = chat("a", "ann");
     stored.draft = "a".into();
     let mut state = open(vec![stored]);
-    state.dispatch(Action::EditDraft(secret("/join im:x")));
+    state.dispatch(Action::EditDraft(secret("/join tnom:x")));
     let command = state.take_draft_command().expect("clears stored draft");
     let Command::Draft(_, text) = command else {
         panic!("expected a draft command");
     };
     assert_eq!(text.as_str(), "");
     assert!(state.take_draft_command().is_none());
-    state.dispatch(Action::EditDraft(secret("/join im:xy")));
+    state.dispatch(Action::EditDraft(secret("/join tnom:xy")));
     assert!(state.take_draft_command().is_none());
-    assert_eq!(state.draft("a"), "/join im:xy");
+    assert_eq!(state.draft("a"), "/join tnom:xy");
 }
 
 #[test]
 fn a_multi_line_join_draft_is_not_stored() {
     let mut state = open(vec![chat("a", "ann")]);
-    state.dispatch(Action::EditDraft(secret("/join im:x\ny")));
+    state.dispatch(Action::EditDraft(secret("/join tnom:x\ny")));
     assert!(state.take_draft_command().is_none());
-    state.dispatch(Action::EditDraft(secret("/join\nim:x")));
+    state.dispatch(Action::EditDraft(secret("/join\ntnom:x")));
     assert!(state.take_draft_command().is_none());
 }
 
@@ -409,12 +409,12 @@ fn the_new_marker_stays_after_the_chat_is_read() {
 fn invitation_panel_keeps_the_code_until_closed() {
     let mut state = open(vec![chat("a", "ann")]);
     state.apply(Event::Invitation(
-        secret("im:code"),
+        secret("tnom:code"),
         snapshot(vec![chat("a", "ann")]),
     ));
     state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), true));
     assert!(matches!(&state.view().panel, Panel::Invitation(code)
-        if code.as_str() == "im:code"));
+        if code.as_str() == "tnom:code"));
     state.dispatch(Action::ClosePanel);
     assert!(matches!(state.view().panel, Panel::None));
 }
@@ -483,7 +483,7 @@ fn a_busy_profile_shows_the_busy_text() {
     state.apply(Event::UnlockFailed(UnlockFailure::Busy));
     assert_eq!(
         notice(&state),
-        "The profile is open in another im client; close it first"
+        "The profile is open in another tnom client; close it first"
     );
     assert_eq!(state.unlock_failure, Some(UnlockFailure::Busy));
     assert_eq!(state.startup_failures, 1);
@@ -676,8 +676,8 @@ fn text_with_an_invitation_code_is_not_stored() {
     .encode();
     let bare = voucher.as_str();
     for text in [
-        " /join im:x".to_owned(),
-        "/JOIN im:x".to_owned(),
+        " /join tnom:x".to_owned(),
+        "/JOIN tnom:x".to_owned(),
         bare.to_owned(),
         format!("\n {bare}"),
     ] {
@@ -706,7 +706,7 @@ fn a_pending_chat_is_marked_when_it_becomes_ready() {
     waiting.setup = Setup::Pending;
     state.notice = None;
     state.apply(Event::Invitation(
-        secret("im:code"),
+        secret("tnom:code"),
         snapshot(vec![chat("a", "ann"), waiting]),
     ));
     assert!(!state.is_new("b"));
@@ -1609,7 +1609,7 @@ fn a_preview_line_names_the_code_or_its_problem() {
     use im_app::text::preview_line;
     assert_eq!(preview_line(""), None);
     assert_eq!(
-        preview_line("im:abc").as_deref(),
+        preview_line("tnom:abc").as_deref(),
         Some(im_core::client::JoinProblem::Invalid.description())
     );
     // A device link code in "Enter a code" or `/join` says what it is.
@@ -1848,7 +1848,7 @@ fn a_join_shows_the_code_first_and_joins_at_a_second_enter() {
     // A code that does not read joins at once, and the join tells why.
     let mut state = open(vec![chat("a", "ann")]);
     assert!(imports(
-        &state.dispatch(Action::JoinAsk(secret("im:abc"), None))
+        &state.dispatch(Action::JoinAsk(secret("tnom:abc"), None))
     ));
 }
 

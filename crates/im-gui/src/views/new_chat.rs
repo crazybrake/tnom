@@ -74,7 +74,9 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| {
-            InputState::new(window, cx).masked(true).placeholder("im:...")
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(format!("{}...", im_wire::envelope::PREFIX))
         });
         let title = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Group title")
@@ -897,7 +899,7 @@ mod tests {
             transfers: Vec::new(),
         };
         bridge.session.state.apply(Event::Ready(shot()));
-        let code = format!("im:{}", "A".repeat(557));
+        let code = format!("tnom:{}", "A".repeat(557));
         bridge
             .session
             .state
@@ -1069,7 +1071,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                let code = "│ im:abc\n│ def │".to_owned();
+                let code = "│ tnom:abc\n│ def │".to_owned();
                 let code = Zeroizing::new(code);
                 view.enter_code(Some(code), window, cx);
                 assert!(view.joining);
@@ -1087,7 +1089,7 @@ mod tests {
                 });
                 view.accept(window, cx);
                 view.enter_code(
-                    Some(Zeroizing::new("im:abc".into())),
+                    Some(Zeroizing::new("tnom:abc".into())),
                     window,
                     cx,
                 );
@@ -1098,13 +1100,13 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed.len(), 3);
-        assert_eq!(performed[0], "Join im:abcdef");
+        assert_eq!(performed[0], "Join tnom:abcdef");
         assert!(
             performed[1].ends_with(" note from work"),
             "{}",
             performed[1]
         );
-        assert_eq!(performed[2], "Join im:abc");
+        assert_eq!(performed[2], "Join tnom:abc");
     }
 
     #[gpui::test]
@@ -1194,7 +1196,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                let code = Zeroizing::new("im:abc".to_owned());
+                let code = Zeroizing::new("tnom:abc".to_owned());
                 view.enter_code(Some(code), window, cx);
                 view.cancel(window, cx);
             });

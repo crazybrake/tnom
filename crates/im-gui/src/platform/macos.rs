@@ -18,7 +18,7 @@ const USER_CANCEL: isize = -2;
 const APP_CANCEL: isize = -9;
 const SYSTEM_CANCEL: isize = -4;
 
-/// Keychain item `im` / canonical profile path, guarded by a Touch ID
+/// Keychain item `tnom` / canonical profile path, guarded by a Touch ID
 /// check of the app (plan B): the check runs before each read.
 pub struct MacPlatform;
 
@@ -63,7 +63,7 @@ fn check_biometry() -> Result<(), KeychainError> {
         };
         let _ = sender.send(result);
     });
-    let reason = NSString::from_str("unlock your im profile");
+    let reason = NSString::from_str("unlock your tnom profile");
     unsafe {
         context
             .evaluatePolicy_localizedReason_reply(policy, &reason, &reply)

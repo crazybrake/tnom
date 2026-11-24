@@ -175,20 +175,20 @@ fn without_frame(input: &str) -> &str {
 
 /// The first code in a text: the byte offset of its first word and the
 /// strictest kind of all codes in the text. A code starts at each word
-/// that starts with the `im:`, the `imv1:`, or the `ims1:` prefix, at
+/// that starts with the `tnom:`, the `imv1:`, or the `ims1:` prefix, at
 /// the start of a line or inside a sentence. It can go on over the next
 /// words (a code wrapped over lines, or a panel copy with a border), and
 /// the words lose their frame. The magic of each code decides its kind,
-/// so that a code of each `im:` form is seen, an old plain code too.
+/// so that a code of each `tnom:` form is seen, an old plain code too.
 fn find_code(input: &str) -> Option<(usize, SecretKind)> {
     let mut found: Option<(usize, SecretKind)> = None;
     let mut before = None;
     for (start, c) in input.char_indices() {
         // A code can follow a quote, a bracket, a backtick, or a word
-        // and a colon (`code:im:`), not a base64url character.
+        // and a colon (`code:tnom:`), not a base64url character.
         let at_word = before.is_none_or(|b: char| !is_code_char(b));
         before = Some(c);
-        if !at_word || c != 'i' {
+        if !at_word || !starts_a_prefix(c) {
             continue;
         }
         let Some(kind) = code_at(&input[start..]) else {
@@ -203,6 +203,17 @@ fn find_code(input: &str) -> Option<(usize, SecretKind)> {
         }
     }
     found
+}
+
+// True when `c` is the first character of a code prefix.
+fn starts_a_prefix(c: char) -> bool {
+    [
+        im_wire::envelope::PREFIX,
+        im_wire::voucher::VOUCHER_PREFIX,
+        SERVER_CODE_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| prefix.starts_with(c))
 }
 
 // The kind of a code that starts at the first word of `rest`, if any.
@@ -271,15 +282,15 @@ fn kind_of(text: &str) -> Option<SecretKind> {
     })
 }
 
-// The fewest base64url characters after `im:` that make a word a code
-// that does not open. A short `im:` word is text.
+// The fewest base64url characters after `tnom:` that make a word a code
+// that does not open. A short `tnom:` word is text.
 const MIN_CODE_CHARS: usize = 64;
 
 fn is_code_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_'
 }
 
-// True when `rest` starts with `im:` and at least `MIN_CODE_CHARS`
+// True when `rest` starts with `tnom:` and at least `MIN_CODE_CHARS`
 // base64url characters. The code is the first word; it goes on over
 // the next lines (without their frame) while it fills each line, as a
 // wrapped code or a panel copy does.
@@ -323,7 +334,7 @@ pub fn code_from(rest: &str) -> Zeroizing<String> {
 }
 
 /// The code of a join text and the note after it. The code starts at
-/// the first word with the `im:` prefix and takes the next words until
+/// the first word with the `tnom:` prefix and takes the next words until
 /// they read as a code; the rest of the words is the note. With no such
 /// code the whole text is the code and there is no note. An empty note
 /// is no note.
@@ -331,7 +342,9 @@ pub fn code_and_note(rest: &str) -> (Zeroizing<String>, Option<String>) {
     use im_core::client::{preview_code, JoinProblem};
     let words: Vec<&str> =
         rest.split(is_frame).filter(|word| !word.is_empty()).collect();
-    if let Some(first) = words.iter().position(|w| w.starts_with("im:")) {
+    if let Some(first) =
+        words.iter().position(|w| w.starts_with(im_wire::envelope::PREFIX))
+    {
         // The capacity never grows, so no partial copy stays in freed
         // memory.
         let mut code = Zeroizing::new(String::with_capacity(
@@ -380,7 +393,7 @@ fn join_rest(input: &str) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SecretKind {
     /// A contact or a group code with no right, or a damaged or cut
-    /// `im:` code. It can go into a chat after a warning.
+    /// `tnom:` code. It can go into a chat after a warning.
     ChatCode,
     /// A code with a right to a server: a personal invitation, a
     /// voucher, or a server code. It can go into a chat after a

@@ -51,7 +51,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// A body in the plain form before the envelope.
 fn plain(bytes: &[u8]) -> String {
-    format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
+    format!("tnom:{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
 fn request(size: usize) -> JoinRequest {
@@ -65,7 +65,7 @@ fn request(size: usize) -> JoinRequest {
 #[test]
 fn a_code_round_trips_and_is_canonical() {
     let text = code().encode().unwrap();
-    assert!(text.starts_with("im:"));
+    assert!(text.starts_with("tnom:"));
     let decoded = ContactCode::decode(&text, NOW).unwrap();
     assert_eq!(decoded.endpoint, "127.0.0.1:7443");
     assert!(decoded.join_box == Fixed([2; 32]));
@@ -80,7 +80,7 @@ fn changed_truncated_or_padded_codes_fail() {
     let cut = &text[..text.len() - 3];
     let padded = format!("{}=", text.as_str());
     let longer = format!("{}A", text.as_str());
-    let other = text.replacen("im:", "im1:", 1);
+    let other = text.replacen("tnom:", "im1:", 1);
     for bad in [cut, padded.as_str(), longer.as_str(), other.as_str()] {
         assert!(ContactCode::decode(bad, NOW).is_err(), "{bad}");
     }

@@ -63,7 +63,7 @@ fn bare(settings: AccessSettings) -> (TempDir, QueueService) {
     (dir, service)
 }
 
-// A TLS identity as `imd` makes it: the certificate and its key.
+// A TLS identity as `tnomd` makes it: the certificate and its key.
 fn identity() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
     let made =
         rcgen::generate_simple_self_signed(vec!["localhost".into()])

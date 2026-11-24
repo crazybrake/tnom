@@ -496,7 +496,7 @@ fn invitation_panel_shows_the_complete_code_when_scrolled() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     let body: String =
         (0..2000).map(|i| ((i % 26) as u8 + b'a') as char).collect();
-    let code = format!("im:{body}");
+    let code = format!("tnom:{body}");
     state.apply(im_app::worker::Event::Invitation(
         zeroize::Zeroizing::new(code.clone()),
         snapshot(vec![chat("a", "bob")]),
@@ -607,11 +607,11 @@ fn debug_panel_shows_stats() {
 
 #[test]
 fn osc52_encodes_base64_and_has_no_raw_code() {
-    let text = im_tui::view::osc52("im:secret");
+    let text = im_tui::view::osc52("tnom:secret");
     assert!(text.starts_with("\u{1b}]52;c;"));
     assert!(text.ends_with('\u{7}'));
     assert!(!text.contains("secret"));
-    assert!(text.contains("aW06c2VjcmV0"));
+    assert!(text.contains("dG5vbTpzZWNyZXQ="));
 }
 
 #[test]
@@ -654,8 +654,8 @@ fn a_clipboard_tool_gets_the_text_on_standard_input() {
     let target = root.path().join("out");
     let script = format!("cat > {}", target.display());
     let command = ["sh", "-c", script.as_str()];
-    assert!(im_tui::clipboard::run_tool(&command, "im:code"));
-    assert_eq!(std::fs::read_to_string(&target).unwrap(), "im:code");
+    assert!(im_tui::clipboard::run_tool(&command, "tnom:code"));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "tnom:code");
     assert!(!im_tui::clipboard::run_tool(&["false"], "x"));
     assert!(!im_tui::clipboard::run_tool(&["no-such-tool-here"], "x"));
 }
@@ -1101,20 +1101,20 @@ fn the_devices_panel_shows_the_sas_and_the_commands() {
 fn the_devices_panel_shows_the_code_and_the_new_device_sas() {
     let (mut state, mut ui) = devices_state();
     state.snapshot.link = Some(LinkView {
-        code: Some(zeroize::Zeroizing::new("im:linkcode".into())),
+        code: Some(zeroize::Zeroizing::new("tnom:linkcode".into())),
         request: None,
         expires_at: u64::MAX,
     });
     let text = screen(80, 24, &state, &mut ui).join("\n");
-    assert!(text.contains("im:linkcode"), "{text}");
+    assert!(text.contains("tnom:linkcode"), "{text}");
     assert!(text.contains("/device join"), "{text}");
     // a code in a framed panel cannot be selected with the mouse.
     assert!(text.contains("y copy"), "{text}");
-    assert_eq!(copyable_code(&state), Some("im:linkcode"));
+    assert_eq!(copyable_code(&state), Some("tnom:linkcode"));
     state.snapshot.link = None;
     state.snapshot.link_sas = Some("654 321".into());
     let text = screen(80, 24, &state, &mut ui).join("\n");
-    assert!(!text.contains("im:linkcode"), "{text}");
+    assert!(!text.contains("tnom:linkcode"), "{text}");
     assert!(text.contains("Compare this code with your other device."));
     assert!(text.contains("654 321"), "{text}");
 }
@@ -1225,7 +1225,7 @@ fn the_requests_panel_shows_note_and_code() {
 fn a_code_line_shows_the_warning() {
     use im_app::action::Action;
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
-    let code = format!("im:{}", "a".repeat(80));
+    let code = format!("tnom:{}", "a".repeat(80));
     ui.composer.set(&code);
     let text = zeroize::Zeroizing::new(code.clone());
     assert!(state.dispatch(Action::Send(text)).is_empty());
@@ -1235,7 +1235,7 @@ fn a_code_line_shows_the_warning() {
     assert!(lines.contains("Enter sends"), "{lines}");
     assert!(lines.contains("Esc cancels."), "{lines}");
     // The line stays in the composer.
-    assert!(lines.contains("im:aaaa"), "{lines}");
+    assert!(lines.contains("tnom:aaaa"), "{lines}");
     state.dispatch(Action::ClosePanel);
     let lines = screen(60, 16, &state, &mut ui).join("\n");
     assert!(!lines.contains("invitation code"), "{lines}");

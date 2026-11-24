@@ -158,7 +158,7 @@ fn an_old_contact_code_says_older_version() -> Result<()> {
         let mut bytes = im_wire::envelope::open(&text).unwrap().to_vec();
         let old = if bytes[7] == b'8' { b"IMINV005" } else { b"IMINV006" };
         bytes[..8].copy_from_slice(old);
-        let plain = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+        let plain = format!("tnom:{}", URL_SAFE_NO_PAD.encode(&bytes));
         let sealed = im_wire::envelope::seal(&bytes)?.to_string();
         for code in [plain, sealed] {
             let error = bob.join(&code).unwrap_err();

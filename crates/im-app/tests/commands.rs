@@ -88,11 +88,11 @@ fn multi_line_slash_text_is_text() {
 
 #[test]
 fn join_keeps_the_code_in_a_secret_buffer() {
-    let Parsed::Run(Action::Join(code, note)) = parse("/join im:abc ")
+    let Parsed::Run(Action::Join(code, note)) = parse("/join tnom:abc ")
     else {
         panic!("expected join");
     };
-    assert_eq!(code.as_str(), "im:abc");
+    assert_eq!(code.as_str(), "tnom:abc");
     assert_eq!(note, None);
 }
 
@@ -240,15 +240,15 @@ fn rename_keeps_inner_spaces() {
 #[test]
 fn join_accepts_a_code_with_line_breaks_and_box_characters() {
     for input in [
-        "/join im:abc\ndef\n",
-        "/join im:abc def",
-        "/join │ im:abc │\n│ def │",
-        "/join\nim:abcdef",
+        "/join tnom:abc\ndef\n",
+        "/join tnom:abc def",
+        "/join │ tnom:abc │\n│ def │",
+        "/join\ntnom:abcdef",
     ] {
         let Parsed::Run(Action::Join(code, _)) = parse(input) else {
             panic!("expected join for {input:?}");
         };
-        assert_eq!(code.as_str(), "im:abcdef");
+        assert_eq!(code.as_str(), "tnom:abcdef");
     }
 }
 
@@ -266,16 +266,16 @@ fn other_words_that_start_with_join_are_not_join() {
 #[test]
 fn join_is_found_after_space_and_in_any_case() {
     for input in [
-        " /join im:abc",
-        "\n/join im:abc",
-        "│ /join im:abc │",
-        "/JOIN im:abc",
-        "/Join\nim:abc",
+        " /join tnom:abc",
+        "\n/join tnom:abc",
+        "│ /join tnom:abc │",
+        "/JOIN tnom:abc",
+        "/Join\ntnom:abc",
     ] {
         let Parsed::Run(Action::Join(code, _)) = parse(input) else {
             panic!("expected join for {input:?}");
         };
-        assert_eq!(code.as_str(), "im:abc");
+        assert_eq!(code.as_str(), "tnom:abc");
     }
 }
 
@@ -308,7 +308,7 @@ fn a_bare_code_of_any_form_is_a_secret_text() {
             assert!(is_secret_text(&input));
         }
     }
-    assert!(matches!(parse("see im:abc"), Parsed::Text(_)));
+    assert!(matches!(parse("see tnom:abc"), Parsed::Text(_)));
 }
 
 #[test]
@@ -600,7 +600,7 @@ fn a_server_code_is_a_right_code() {
         assert!(is_secret_text(input));
         assert_eq!(secret_kind(input), Some(SecretKind::RightCode));
     }
-    assert_eq!(secret_kind("see im:abc"), None);
+    assert_eq!(secret_kind("see tnom:abc"), None);
     assert_eq!(secret_kind("/join x"), None);
     assert!(is_secret_text("/join x"));
 }
@@ -660,18 +660,18 @@ fn device_join_line_is_secret() {
 }
 
 // An old plain link code (IMLNK004, the form before the envelope).
-const OLD_LINK: &str = "im:SU1MTkswMDQAAAAA";
+const OLD_LINK: &str = "tnom:SU1MTkswMDQAAAAA";
 
 #[test]
 fn multi_line_device_join_is_never_text() {
-    let parsed = parse("/device join im:x phone\n");
+    let parsed = parse("/device join tnom:x phone\n");
     assert!(!matches!(parsed, Parsed::Text(_)));
     let Parsed::Run(Action::JoinDevice { code, name }) =
-        parse("/device join im:abcd  phone\n")
+        parse("/device join tnom:abcd  phone\n")
     else {
         panic!("expected a join");
     };
-    assert_eq!(code.as_str(), "im:abcd");
+    assert_eq!(code.as_str(), "tnom:abcd");
     assert_eq!(name, "phone");
 }
 
@@ -682,7 +682,7 @@ fn a_bare_link_code_is_a_secret_and_never_text() {
         link.clone(),
         format!("│ {link} │"),
         OLD_LINK.to_owned(),
-        "│ im:SU1MTkswMDQAAA │".to_owned(),
+        "│ tnom:SU1MTkswMDQAAA │".to_owned(),
     ] {
         assert!(is_secret_text(&input), "{input}");
         assert_eq!(secret_kind(&input), Some(SecretKind::LinkCode));
@@ -694,8 +694,8 @@ fn a_bare_link_code_is_a_secret_and_never_text() {
             Parsed::Refused(_)
         ));
     }
-    assert_eq!(secret_kind("im:abc"), None);
-    assert!(matches!(parse("im:abc"), Parsed::Text(_)));
+    assert_eq!(secret_kind("tnom:abc"), None);
+    assert!(matches!(parse("tnom:abc"), Parsed::Text(_)));
 }
 
 #[test]
@@ -788,7 +788,7 @@ fn all_codes() -> Vec<String> {
         .map(|c| c.encode().unwrap().to_string())
         .collect();
     codes.push(voucher.encode().to_string());
-    assert!(codes[3].starts_with("im:"));
+    assert!(codes[3].starts_with("tnom:"));
     // The old voucher form.
     codes.push("imv1:AQAMZ3cudGVzdDo3NDQzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into());
     codes
@@ -832,11 +832,11 @@ fn join_takes_a_note_after_the_code() {
         };
         assert_eq!((got.as_str(), note), (code.as_str(), None));
     }
-    let Parsed::Run(Action::Join(got, note)) = parse("/join im:abc def")
+    let Parsed::Run(Action::Join(got, note)) = parse("/join tnom:abc def")
     else {
         panic!("expected join");
     };
-    assert_eq!((got.as_str(), note), ("im:abcdef", None));
+    assert_eq!((got.as_str(), note), ("tnom:abcdef", None));
 }
 
 #[test]
@@ -872,7 +872,7 @@ fn plain_with_magic(code: &str, magic: &[u8; 8]) -> String {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     let mut body = im_wire::envelope::open(code).unwrap().to_vec();
     body[..8].copy_from_slice(magic);
-    format!("im:{}", URL_SAFE_NO_PAD.encode(body))
+    format!("tnom:{}", URL_SAFE_NO_PAD.encode(body))
 }
 
 fn link_code() -> String {
@@ -957,7 +957,7 @@ fn an_enveloped_code_has_the_kind_of_its_magic() {
 fn a_code_with_one_changed_character_is_a_chat_code() {
     let mut each = all_codes();
     each.push(link_code());
-    for code in each.into_iter().filter(|c| c.starts_with("im:")) {
+    for code in each.into_iter().filter(|c| c.starts_with("tnom:")) {
         // Change one character in the middle: the tag fails, but a
         // receiver can repair it.
         let mut chars: Vec<char> = code.chars().collect();
@@ -986,7 +986,7 @@ fn a_code_with_one_changed_character_is_a_chat_code() {
 fn a_cut_code_is_a_secret() {
     let mut each = all_codes();
     each.push(link_code());
-    for code in each.into_iter().filter(|c| c.starts_with("im:")) {
+    for code in each.into_iter().filter(|c| c.starts_with("tnom:")) {
         let cut = &code[..200];
         let (head, tail) = cut.split_at(70);
         for input in [cut.to_owned(), format!("│ {head} │\n│ {tail} │")]
@@ -999,15 +999,16 @@ fn a_cut_code_is_a_secret() {
 
 #[test]
 fn a_short_im_word_goes_as_a_message() {
-    let short = format!("im:{}", "a".repeat(63));
-    for input in ["see im:abc", "im:abc", "im:abc and more words", &short]
+    let short = format!("tnom:{}", "a".repeat(63));
+    for input in
+        ["see tnom:abc", "tnom:abc", "tnom:abc and more words", &short]
     {
         assert_eq!(secret_kind(input), None, "{input}");
         assert!(!is_secret_text(input));
         assert!(matches!(parse(input), Parsed::Text(_)));
     }
-    // A long `im:` word is a secret.
-    let long = format!("im:{}", "a".repeat(64));
+    // A long `tnom:` word is a secret.
+    let long = format!("tnom:{}", "a".repeat(64));
     assert_eq!(secret_kind(&long), Some(SecretKind::ChatCode));
     assert_eq!(
         secret_kind(&format!("see {long}")),
@@ -1018,4 +1019,10 @@ fn a_short_im_word_goes_as_a_message() {
 #[test]
 fn leave_here_is_the_delete_here_action() {
     assert!(matches!(run("/leave here"), Action::DeleteHere));
+}
+
+#[test]
+fn an_im_word_is_no_code() {
+    let input = format!("see im:{}", "a".repeat(70));
+    assert_eq!(secret_kind(&input), None);
 }

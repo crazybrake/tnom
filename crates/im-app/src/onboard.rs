@@ -31,7 +31,7 @@ pub fn check_link_code(text: &str) -> Result<(), &'static str> {
     }
 }
 
-/// The text is a voucher code: the old `imv1:` prefix, or an `im:`
+/// The text is a voucher code: the old `imv1:` prefix, or an `tnom:`
 /// code with the magic stem `IMVCH`, in the envelope with any number (a
 /// newer one gets its own text from `check_voucher_code`) or in the old
 /// plain form.
@@ -141,7 +141,11 @@ mod tests {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let mut bytes = magic.to_vec();
         bytes.extend_from_slice(&[0; 24]);
-        format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
+        format!(
+            "{}{}",
+            im_wire::envelope::PREFIX,
+            URL_SAFE_NO_PAD.encode(bytes)
+        )
     }
 
     fn voucher() -> String {

@@ -80,7 +80,7 @@ fn a_new_enrollment_secret_is_checked_and_saved() -> Result<()> {
         Some(Problem::EnrollmentRejected)
     );
     alice.set_enrollment(fresh)?;
-    assert!(alice.create_contact(&named("Chat"))?.starts_with("im:"));
+    assert!(alice.create_contact(&named("Chat"))?.starts_with("tnom:"));
     drop(alice);
     let mut alice = fixture.reopen("a")?;
     assert!(alice.create_group("Team").is_ok());

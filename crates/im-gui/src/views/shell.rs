@@ -617,7 +617,7 @@ impl Render for Shell {
                 .justify_center()
                 .bg(theme.background)
                 .text_color(theme.muted_foreground)
-                .child("im is locked; unlock it in the main window");
+                .child("tnom is locked; unlock it in the main window");
         }
         let shown = self.layout(window, cx);
         self.last_layout = Some(shown);
@@ -941,7 +941,7 @@ mod tests {
         });
         let (screen, cx) = main_shell(bridge.clone(), cx);
         cx.run_until_parked();
-        let code = format!("see im:{}", "a".repeat(70));
+        let code = format!("see tnom:{}", "a".repeat(70));
         cx.simulate_input(&code);
         cx.simulate_keystrokes("enter enter enter");
         cx.run_until_parked();
@@ -979,7 +979,7 @@ mod tests {
         });
         let (_screen, cx) = main_shell(bridge.clone(), cx);
         cx.run_until_parked();
-        let code = format!("see im:{}", "a".repeat(70));
+        let code = format!("see tnom:{}", "a".repeat(70));
         cx.simulate_input(&code);
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

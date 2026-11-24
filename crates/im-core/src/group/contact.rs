@@ -543,7 +543,7 @@ mod chat_code_tests {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let mut bytes = magic.to_vec();
         bytes.extend_from_slice(&[0; 20]);
-        format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
+        format!("tnom:{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
     #[test]
@@ -564,8 +564,8 @@ mod chat_code_tests {
             assert!(!is_chat_code(&sealed(magic)));
             assert!(!is_chat_code(&plain(magic)));
         }
-        assert!(!is_chat_code("im:"));
-        assert!(!is_chat_code("im:SU1JTlY"));
+        assert!(!is_chat_code("tnom:"));
+        assert!(!is_chat_code("tnom:SU1JTlY"));
         assert!(!is_chat_code("hello"));
         let newer = ContactCode::read(&sealed(b"IMINV099")).err().unwrap();
         assert!(newer.is::<NewerCode>(), "{newer}");
@@ -644,7 +644,7 @@ mod chat_code_tests {
             preview_code(&format!(" {} ", text.as_str())),
             Ok(CodePreview::Group { title: "Team".into(), at_once: true })
         );
-        assert_eq!(preview_code("im:abc"), Err(JoinProblem::Invalid));
+        assert_eq!(preview_code("tnom:abc"), Err(JoinProblem::Invalid));
     }
 
     #[test]

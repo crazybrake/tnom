@@ -35,7 +35,7 @@ impl ServerCodeError {
             Self::Checksum => {
                 "The server code has a typing error; copy it again"
             }
-            Self::Version(_) => "This server code needs a newer im",
+            Self::Version(_) => "This server code needs a newer tnom",
         }
     }
 }

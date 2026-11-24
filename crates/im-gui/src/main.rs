@@ -1,6 +1,6 @@
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("im-gui needs macOS");
+    eprintln!("tnom-gui needs macOS");
     std::process::exit(1);
 }
 
@@ -62,7 +62,7 @@ mod mac {
     }
 
     const NO_FONTS: &str =
-        "im-gui cannot find any font; it was built without font support";
+        "tnom-gui cannot find any font; it was built without font support";
 
     /// Returns the font count, or an error text when there is no font.
     /// Without the `font-kit` feature GPUI draws no text at all.

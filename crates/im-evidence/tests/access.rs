@@ -1314,7 +1314,7 @@ fn a_code_of_another_type_starts_nothing() -> Result<()> {
     let mut alice = fixture.client("a")?;
     alice.set_link_pause(std::time::Duration::ZERO);
     let link = alice.link_device(common::PASSWORD)?;
-    for code in [fixture.voucher(), link, "im:junk".to_owned()] {
+    for code in [fixture.voucher(), link, "tnom:junk".to_owned()] {
         let error = from_code(&fixture, "b", &code).err().unwrap();
         assert_eq!(
             error.downcast_ref::<JoinProblem>().copied(),

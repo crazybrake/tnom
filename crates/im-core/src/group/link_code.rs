@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(*back.secret, [4; 32]);
         assert_eq!(back.expires_at, 1_000 + LINK_LIFETIME);
         assert_eq!(back.primary, MemberId(Fixed([5; 32])));
-        assert!(!is_link_code("im:abc"));
+        assert!(!is_link_code("tnom:abc"));
         assert!(!is_link_code("hello"));
     }
 
@@ -761,7 +761,7 @@ mod tests {
     /// The plain form before the envelope.
     fn plain_code(bytes: &[u8]) -> String {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-        format!("im:{}", URL_SAFE_NO_PAD.encode(bytes))
+        format!("tnom:{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
     fn sealed(bytes: &[u8]) -> String {
@@ -847,7 +847,7 @@ mod tests {
         assert!(!is_link_code(&text));
         assert!(LinkCode::decode(&text, 1_000).is_err());
         assert!(!is_link_code(&plain_code(&bytes)));
-        assert!(!is_link_code("im:abc"));
+        assert!(!is_link_code("tnom:abc"));
     }
 
     #[test]

@@ -659,7 +659,7 @@ pub(crate) fn new_read() -> Result<Token> {
 }
 
 /// Only the enrollment secret can be wrong when a new log is refused.
-/// `imd --setup` makes a new one, so the person needs a clear way out.
+/// `tnomd --setup` makes a new one, so the person needs a clear way out.
 fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
     match error.downcast_ref::<ServiceError>() {
         Some(ServiceError(Code::Unauthorized)) => {

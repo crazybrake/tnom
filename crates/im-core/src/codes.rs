@@ -158,12 +158,12 @@ mod tests {
             let sealed = envelope::seal(&body(magic)).unwrap();
             assert_eq!(code_family(&sealed), family);
             let plain =
-                format!("im:{}", URL_SAFE_NO_PAD.encode(body(magic)));
+                format!("tnom:{}", URL_SAFE_NO_PAD.encode(body(magic)));
             assert_eq!(code_family(&plain), family);
             assert_eq!(plain_family(&plain), family);
             assert_eq!(plain_family(&sealed), None);
         }
         assert_eq!(code_family("hello"), None);
-        assert_eq!(code_family("im:"), None);
+        assert_eq!(code_family("tnom:"), None);
     }
 }

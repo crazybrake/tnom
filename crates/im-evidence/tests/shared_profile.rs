@@ -1,4 +1,4 @@
-//! Two `Session` values on one profile, as `im` and `im-gui` use it.
+//! Two `Session` values on one profile, as `tnom` and `tnom-gui` use it.
 //! The sessions use the real worker, real TLS, and a real queue service.
 
 use anyhow::{anyhow, Result};
@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 const PASSWORD: &str = "synthetic shared profile password";
 const BUSY: &str =
-    "The profile is open in another im client; close it first";
+    "The profile is open in another tnom client; close it first";
 
 struct Server {
     root: TempDir,

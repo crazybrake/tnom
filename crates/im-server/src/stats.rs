@@ -88,7 +88,7 @@ fn date(day: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// The table that `imd --stats` prints.
+/// The table that `tnomd --stats` prints.
 pub fn render(stats: &Stats) -> String {
     let heads = [
         "registrations",

@@ -573,7 +573,7 @@ mod tests {
             panic!("expected a link start");
         };
         assert_eq!(link.name, "Phone");
-        assert!(link.code.starts_with("im:"));
+        assert!(link.code.starts_with("tnom:"));
     }
 
     #[test]
@@ -666,7 +666,7 @@ mod tests {
             use base64::{
                 engine::general_purpose::URL_SAFE_NO_PAD, Engine,
             };
-            format!("im:{}", URL_SAFE_NO_PAD.encode(body(magic)))
+            format!("tnom:{}", URL_SAFE_NO_PAD.encode(body(magic)))
         };
         for text in [
             sealed(b"IMINV004").to_string(),
@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(wizard.submit().err(), Some(onboard::NOT_LINK_CODE));
         assert!(wizard.input.is_empty());
         // An old plain link code is from an older version.
-        wizard.input.push_str("im:SU1MTkswMDQAAAAA");
+        wizard.input.push_str("tnom:SU1MTkswMDQAAAAA");
         assert!(wizard.masked());
         assert_eq!(
             wizard.submit().err(),

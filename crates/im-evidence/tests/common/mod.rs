@@ -101,7 +101,7 @@ pub struct Shared {
     pub seen: Arc<Mutex<Vec<String>>>,
     /// The ID of each log that this service made, as base64url.
     pub logs: Arc<Mutex<Vec<String>>>,
-    /// The TLS identity of the service, as `imd` has it.
+    /// The TLS identity of the service, as `tnomd` has it.
     identity: Arc<Identity>,
 }
 
@@ -565,7 +565,7 @@ impl Fixture {
         )
     }
 
-    /// Gives the service a new enrollment secret, as `imd --setup` does.
+    /// Gives the service a new enrollment secret, as `tnomd --setup` does.
     #[allow(dead_code)]
     pub fn rotate_enrollment(&self) -> Result<Token> {
         let token: Token = Fixed(random_bytes()?);

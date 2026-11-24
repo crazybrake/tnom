@@ -867,7 +867,7 @@ mod tests {
     fn enter_on_a_code_asks_and_a_second_enter_sends() {
         let root = tempfile::tempdir().unwrap();
         let mut app = app(&root);
-        let code = format!("see im:{}", "a".repeat(70));
+        let code = format!("see tnom:{}", "a".repeat(70));
         app.ui.composer.set(&code);
         app.composer_changed();
         app.submit_composer();
@@ -1006,7 +1006,7 @@ mod tests {
     fn a_join_code_is_not_recorded() {
         let root = tempfile::tempdir().unwrap();
         let mut app = app(&root);
-        app.ui.composer.set("/join im:secretcode");
+        app.ui.composer.set("/join tnom:secretcode");
         app.submit_composer();
         app.ui.composer.clear();
         app.edit_composer(ComposerEdit::Up);

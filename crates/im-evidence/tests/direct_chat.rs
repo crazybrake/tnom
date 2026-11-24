@@ -15,7 +15,7 @@ fn contact_join_sync_gives_two_ready_chats() -> Result<()> {
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
     let code = alice.create_contact(&named("Chat"))?;
-    assert!(code.starts_with("im:"));
+    assert!(code.starts_with("tnom:"));
     bob.join(&code)?;
     assert_eq!(bob.snapshot()?.chats[0].setup, Setup::Pending);
     pump(&mut alice, &mut bob)?;

@@ -863,7 +863,7 @@ fn an_old_link_code_says_older_version() -> Result<()> {
     // older magic in the envelope.
     let mut bytes = im_wire::envelope::open(&code).unwrap().to_vec();
     bytes[..8].copy_from_slice(b"IMLNK004");
-    let plain = format!("im:{}", URL_SAFE_NO_PAD.encode(&bytes));
+    let plain = format!("tnom:{}", URL_SAFE_NO_PAD.encode(&bytes));
     let sealed = im_wire::envelope::seal(&bytes)?.to_string();
     for old in [plain, sealed] {
         let error = second.join_device(&old, "Phone").unwrap_err();

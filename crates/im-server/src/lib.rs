@@ -233,12 +233,12 @@ impl QueueService {
         self.total_limit = bytes;
     }
 
-    /// Replaces the settings of access. `imd` sets them at start.
+    /// Replaces the settings of access. `tnomd` sets them at start.
     pub fn set_access_settings(&mut self, settings: AccessSettings) {
         self.access = settings;
     }
 
-    /// Gives the TLS identity that signs the list of token keys. `imd`
+    /// Gives the TLS identity that signs the list of token keys. `tnomd`
     /// sets it at start. A key that is not the ECDSA P-256 key of the
     /// certificate is an error.
     pub fn set_identity(
@@ -390,7 +390,7 @@ impl QueueService {
         Ok(right)
     }
 
-    /// Replaces the enrollment secret, as `imd --setup` does on a new
+    /// Replaces the enrollment secret, as `tnomd --setup` does on a new
     /// start. Only tests call this.
     pub fn set_enrollment(&mut self, token: &Token) -> Result<()> {
         self.vault.transaction(|conn| {

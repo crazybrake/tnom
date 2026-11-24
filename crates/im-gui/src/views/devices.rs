@@ -102,7 +102,9 @@ impl DevicesSheet {
                 .placeholder("Password")
         });
         let code = cx.new(|cx| {
-            InputState::new(window, cx).masked(true).placeholder("im:...")
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(format!("{}...", im_wire::envelope::PREFIX))
         });
         let name = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Name of this device")
@@ -843,7 +845,7 @@ mod tests {
     #[gpui::test]
     fn a_request_shows_the_sas_and_two_buttons(cx: &mut TestAppContext) {
         let mut shot = snapshot(vec![device("Laptop", true, true)]);
-        shot.link = Some(link(Some("im:code"), None));
+        shot.link = Some(link(Some("tnom:code"), None));
         let (sheet, bridge, cx) = setup(cx, shot.clone());
         show(&bridge, cx);
         assert!(cx.debug_bounds("link-qr").is_some());
@@ -868,7 +870,7 @@ mod tests {
     #[gpui::test]
     fn the_code_goes_away_when_the_window_closes(cx: &mut TestAppContext) {
         let mut shot = snapshot(vec![device("Laptop", true, true)]);
-        shot.link = Some(link(Some("im:code"), None));
+        shot.link = Some(link(Some("tnom:code"), None));
         let (sheet, bridge, cx) = setup(cx, shot);
         show(&bridge, cx);
         assert!(sheet.read_with(cx, |s, _| s.has_code()));
@@ -884,7 +886,7 @@ mod tests {
     #[gpui::test]
     fn an_expired_code_goes_away(cx: &mut TestAppContext) {
         let mut shot = snapshot(vec![device("Laptop", true, true)]);
-        let mut old = link(Some("im:code"), None);
+        let mut old = link(Some("tnom:code"), None);
         old.expires_at = clock() - 1;
         shot.link = Some(old);
         let (sheet, bridge, cx) = setup(cx, shot);
@@ -929,7 +931,7 @@ mod tests {
         assert!(cx.debug_bounds("join-sheet").is_some());
         sheet.update_in(cx, |sheet, window, cx| {
             sheet.code.update(cx, |f, cx| {
-                f.set_value("│ im:abc\n│ def │", window, cx)
+                f.set_value("│ tnom:abc\n│ def │", window, cx)
             });
             sheet
                 .name
@@ -938,7 +940,7 @@ mod tests {
         });
         assert_eq!(
             performed(&bridge, cx),
-            ["ClosePanel", "JoinDevice im:abcdef Phone"]
+            ["ClosePanel", "JoinDevice tnom:abcdef Phone"]
         );
         let (code, name) = sheet.read_with(cx, |s, cx| {
             (

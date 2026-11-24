@@ -1,6 +1,6 @@
 //! One envelope for each code text (contact, link, voucher).
 //!
-//! The text is `im:` + base64url-no-pad(salt ‖ ciphertext). The key is
+//! The text is `tnom:` + base64url-no-pad(salt ‖ ciphertext). The key is
 //! derived from the salt, which is in the text, so the envelope gives no
 //! secrecy. Its job is a random look (no fixed start) and a size that
 //! does not tell the kind of the code. The tag catches typos.
@@ -15,7 +15,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-pub const PREFIX: &str = "im:";
+pub const PREFIX: &str = "tnom:";
 /// The padded plaintext sizes. The largest keeps the text under 4096
 /// characters.
 pub const SIZES: [usize; 4] = [384, 768, 1536, 2944];
@@ -124,7 +124,7 @@ pub fn open(text: &str) -> Option<Zeroizing<Vec<u8>>> {
 }
 
 /// The magic of an old plain code (the first 12 base64 characters after
-/// `im:`), only if it looks like a magic: 5 ASCII uppercase letters and 3
+/// `tnom:`), only if it looks like a magic: 5 ASCII uppercase letters and 3
 /// digits. For the "older version" text and the guard only.
 pub fn plain_magic(text: &str) -> Option<[u8; 8]> {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
@@ -195,7 +195,10 @@ mod tests {
     fn the_text_has_no_fixed_start() {
         let b = body(100);
         let starts: std::collections::HashSet<String> = (0..100)
-            .map(|_| seal(&b).unwrap()[3..7].to_string())
+            .map(|_| {
+                seal(&b).unwrap()[PREFIX.len()..PREFIX.len() + 4]
+                    .to_string()
+            })
             .collect();
         assert!(starts.len() > 90);
     }
@@ -203,16 +206,16 @@ mod tests {
     #[test]
     fn a_changed_character_is_refused() {
         let t = seal(&body(100)).unwrap();
-        for i in 3..t.len() {
+        for i in PREFIX.len()..t.len() {
             let mut c: Vec<char> = t.chars().collect();
             c[i] = if c[i] == 'A' { 'B' } else { 'A' };
             let s: String = c.into_iter().collect();
             assert!(open(&s).is_none(), "position {i}");
         }
-        for s in ["", "im:", "im:!!", "é", &"x".repeat(100_000)] {
+        for s in ["", "tnom:", "tnom:!!", "é", &"x".repeat(100_000)] {
             assert!(open(s).is_none());
         }
-        assert!(open(&format!("im:{}", "A".repeat(5000))).is_none());
+        assert!(open(&format!("tnom:{}", "A".repeat(5000))).is_none());
     }
 
     #[test]
@@ -236,17 +239,31 @@ mod tests {
         assert!(open(&format!("im :{rest}")).is_none());
         assert!(open(&format!("i\nm:{rest}")).is_none());
         // A break right after the prefix is part of a wrapped code.
-        let after = format!("im:\n{rest}");
+        let after = format!("tnom:\n{rest}");
         assert_eq!(open(&after).unwrap().as_slice(), b.as_slice());
+    }
+
+    #[test]
+    fn a_code_starts_with_tnom() {
+        assert!(seal(&body(100)).unwrap().starts_with("tnom:"));
+    }
+
+    #[test]
+    fn an_im_text_is_no_code() {
+        let b = body(100);
+        let t = seal(&b).unwrap();
+        assert!(open(&t).is_some());
+        let old = format!("im:{}", &t[PREFIX.len()..]);
+        assert!(open(&old).is_none());
     }
 
     #[test]
     fn a_plain_old_code_gives_its_magic() {
         let raw = b"IMINV007\x01\x02\x03\x04";
-        let t = format!("im:{}", URL_SAFE_NO_PAD.encode(raw));
+        let t = format!("tnom:{}", URL_SAFE_NO_PAD.encode(raw));
         assert_eq!(plain_magic(&t), Some(*b"IMINV007"));
         assert_eq!(plain_magic(&seal(&body(50)).unwrap()), None);
-        assert_eq!(plain_magic("im:"), None);
+        assert_eq!(plain_magic("tnom:"), None);
         assert_eq!(plain_magic("é"), None);
     }
 }

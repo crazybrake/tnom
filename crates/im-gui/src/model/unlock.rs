@@ -13,7 +13,7 @@ use im_wire::Token;
 use zeroize::Zeroizing;
 
 pub const BUSY: &str =
-    "The profile is open in another im client; close it first";
+    "The profile is open in another tnom client; close it first";
 const SHORT: &str = "Use at least 12 password bytes";
 const LONG: &str = "Use at most 1024 password bytes";
 const MISMATCH: &str = "Passwords do not match";
@@ -417,7 +417,7 @@ impl UnlockFlow {
         Step::None
     }
 
-    /// The answer to "use Touch ID to open im?".
+    /// The answer to "use Touch ID to open tnom?".
     pub fn accept_touch_id(&mut self, yes: bool) -> Vec<Step> {
         self.settings.touch_id = yes;
         self.finished = true;
@@ -884,7 +884,7 @@ mod tests {
             panic!("expected a link start");
         };
         assert_eq!(link.name, "Phone");
-        assert!(link.code.starts_with("im:"));
+        assert!(link.code.starts_with("tnom:"));
         assert!(matches!(flow.opened(), Step::None));
         assert_eq!(flow.screen, Screen::LinkSas);
         flow.link_seen();

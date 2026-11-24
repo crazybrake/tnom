@@ -1,5 +1,5 @@
 //! The voucher code holds the endpoint, the TLS pin, and a right in one
-//! string. The current form is an `im:` code in the envelope of
+//! string. The current form is an `tnom:` code in the envelope of
 //! `crate::envelope`, with the magic `IMVCH002` first in the body. The
 //! old form `imv1:` is still read until stage E.
 
@@ -31,7 +31,7 @@ pub struct VoucherCode {
 pub enum VoucherError {
     /// The text is damaged or it is no voucher.
     Invalid,
-    /// A voucher of an older form: the plain `im:` code before the
+    /// A voucher of an older form: the plain `tnom:` code before the
     /// envelope, or a number below the current one in the envelope.
     Older,
     /// A voucher in the envelope with a number above the highest one
@@ -56,7 +56,7 @@ fn voucher_number(magic: &[u8]) -> Option<u32> {
 }
 
 /// The text is a voucher by its magic: in the envelope with any number,
-/// or an old plain `im:` code with the stem. The rest of the code is
+/// or an old plain `tnom:` code with the stem. The rest of the code is
 /// not checked. The stem check is local because `im-wire` cannot use
 /// `im_core::codes::code_family`; the rule is the same.
 pub fn has_voucher_magic(text: &str) -> bool {
@@ -92,7 +92,7 @@ impl VoucherCode {
     }
 
     /// Reads both forms and tells a code of a newer or an older
-    /// version. An old plain `im:` voucher (the form before the
+    /// version. An old plain `tnom:` voucher (the form before the
     /// envelope) is older.
     pub fn decode_checked(text: &str) -> Result<Self, VoucherError> {
         let text = text.trim();
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn a_code_reads_back() {
         let text = code().encode();
-        assert!(text.starts_with("im:"));
+        assert!(text.starts_with("tnom:"));
         assert_eq!(VoucherCode::decode(&text), Some(code()));
     }
 
@@ -276,7 +276,7 @@ mod tests {
         let cut = old.len() - CHECK;
         let sum = checksum(&old[..cut]);
         old[cut..].copy_from_slice(&sum);
-        let old = format!("im:{}", URL_SAFE_NO_PAD.encode(&old));
+        let old = format!("tnom:{}", URL_SAFE_NO_PAD.encode(&old));
         assert!(has_voucher_magic(&old));
         assert_eq!(
             VoucherCode::decode_checked(&old),
@@ -319,7 +319,7 @@ mod tests {
             Err(VoucherError::Older)
         );
         assert_eq!(
-            VoucherCode::decode_checked("im:abc"),
+            VoucherCode::decode_checked("tnom:abc"),
             Err(VoucherError::Invalid)
         );
     }
@@ -329,7 +329,7 @@ mod tests {
         let text = code().encode();
         assert_eq!(VoucherCode::decode("ims1:abc"), None);
         assert_eq!(VoucherCode::decode("imv1:"), None);
-        assert_eq!(VoucherCode::decode("im:"), None);
+        assert_eq!(VoucherCode::decode("tnom:"), None);
         let mut broken = text.as_bytes().to_vec();
         broken[10] = if broken[10] == b'A' { b'B' } else { b'A' };
         let broken = String::from_utf8(broken).unwrap();

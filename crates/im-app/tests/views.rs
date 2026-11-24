@@ -173,7 +173,7 @@ fn an_event_panel_goes_to_the_sender_view() {
     let second = state.add_view(false);
     state.dispatch_in(second, Action::Contact(direct()));
     state.apply(Event::Invitation(
-        Zeroizing::new("im:code".to_owned()),
+        Zeroizing::new("tnom:code".to_owned()),
         snapshot(vec![chat("a", "ann")]),
     ));
     let panel = &state.view_of(second).unwrap().panel;

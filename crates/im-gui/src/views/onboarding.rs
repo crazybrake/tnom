@@ -83,7 +83,7 @@ pub(super) fn is_new_profile(snapshot: &Snapshot) -> bool {
 
 fn title(screen: Screen) -> &'static str {
     match screen {
-        Screen::Welcome => "Welcome to im",
+        Screen::Welcome => "Welcome to tnom",
         Screen::ServerCode => {
             "Paste the server code, a voucher, or a chat code"
         }
@@ -92,7 +92,7 @@ fn title(screen: Screen) -> &'static str {
         Screen::LinkSas => "Compare the code",
         Screen::NewPassword => "Make a password",
         Screen::Confirm => "Type the password again",
-        Screen::TouchIdOffer => "Use Touch ID to open im?",
+        Screen::TouchIdOffer => "Use Touch ID to open tnom?",
         Screen::Password => "Enter the password",
         Screen::Busy => "The profile is busy",
         Screen::Working => "Opening the profile...",
@@ -107,8 +107,8 @@ fn hint(flow: &UnlockFlow) -> &'static str {
              person who runs your server."
         }
         Screen::ServerCode if flow.is_first() => {
-            "The server code starts with ims1:. Get it from imd --setup. \
-             A voucher (imd --voucher) starts with im: and gives a \
+            "The server code starts with ims1:. Get it from tnomd --setup. \
+             A voucher (tnomd --voucher) starts with tnom: and gives a \
              registration. A contact code or a group code starts a profile with that \
              one chat and no access to make new ones."
         }
@@ -123,7 +123,7 @@ fn hint(flow: &UnlockFlow) -> &'static str {
         Screen::TouchIdOffer => {
             "The Keychain keeps the password; Touch ID opens it."
         }
-        Screen::Stopped => "Quit im and start it again.",
+        Screen::Stopped => "Quit tnom and start it again.",
         _ => "",
     }
 }

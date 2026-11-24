@@ -452,14 +452,18 @@ impl UnlockFlow {
     }
 
     /// The answer to "use Touch ID to open tnom?".
-    pub fn accept_touch_id(&mut self, yes: bool) -> Vec<Step> {
-        self.settings.touch_id = yes;
+    pub fn accept_touch_id(&mut self, yes: bool) -> Step {
         self.finished = true;
         if yes && self.saved.is_some() {
-            return vec![Step::SaveKeychain, Step::SaveSettings];
+            return Step::SaveKeychain;
         }
+        self.settings.touch_id = false;
         self.saved = None;
-        vec![Step::SaveSettings]
+        Step::SaveSettings
+    }
+
+    pub(crate) fn keychain_saved(&mut self) {
+        self.settings.touch_id = true;
     }
 
     /// The password for `SaveKeychain`, one time.
@@ -571,7 +575,8 @@ mod tests {
 
     #[test]
     fn a_first_start_goes_code_password_confirm_then_unlock() {
-        let (mut flow, step) = UnlockFlow::new(true, &touch_id());
+        let (mut flow, step) =
+            UnlockFlow::new(true, &GuiSettings::default());
         assert!(matches!(step, Step::None));
         assert_eq!(flow.screen, Screen::Welcome);
         flow.begin();
@@ -594,12 +599,9 @@ mod tests {
         assert!(matches!(flow.opened(), Step::None));
         assert_eq!(flow.screen, Screen::TouchIdOffer);
         assert!(flow.shows());
-        let steps = flow.accept_touch_id(true);
-        assert!(matches!(
-            steps[..],
-            [Step::SaveKeychain, Step::SaveSettings]
-        ));
-        assert!(flow.settings().touch_id);
+        let step = flow.accept_touch_id(true);
+        assert!(matches!(step, Step::SaveKeychain));
+        assert!(!flow.settings().touch_id);
         assert_eq!(
             flow.take_password().as_deref().map(|s| s.as_str()),
             Some(PW)
@@ -615,8 +617,8 @@ mod tests {
             let _ = flow.submit(value);
         }
         let _ = flow.opened();
-        let steps = flow.accept_touch_id(false);
-        assert!(matches!(steps[..], [Step::SaveSettings]));
+        let step = flow.accept_touch_id(false);
+        assert!(matches!(step, Step::SaveSettings));
         assert!(!flow.settings().touch_id);
         assert!(flow.take_password().is_none());
     }
@@ -967,19 +969,26 @@ mod tests {
         assert!(matches!(flow.opened(), Step::None));
         assert_eq!(flow.screen, Screen::TouchIdOffer);
         assert!(!flow.settings().touch_id);
-        let steps = flow.accept_touch_id(true);
-        assert!(matches!(
-            steps[..],
-            [Step::SaveKeychain, Step::SaveSettings]
-        ));
+        let step = flow.accept_touch_id(true);
+        assert!(matches!(step, Step::SaveKeychain));
+        assert!(!flow.settings().touch_id);
         assert_eq!(
             flow.take_password()
                 .as_deref()
                 .map(|password| password.as_str()),
             Some(PW)
         );
+        flow.keychain_saved();
         let (_, next) = UnlockFlow::new(false, &flow.settings());
         assert!(matches!(next, Step::ReadKeychain));
+    }
+
+    #[test]
+    fn accepting_biometrics_without_a_password_leaves_it_off() {
+        let (mut flow, _) =
+            UnlockFlow::new(false, &GuiSettings::default());
+        flow.accept_touch_id(true);
+        assert!(!flow.settings().touch_id);
     }
 
     #[test]

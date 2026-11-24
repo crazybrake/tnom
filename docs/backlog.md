@@ -1627,6 +1627,20 @@ to 5.2% CPU when idle.
 measurements: `the_time_of_a_request_over_loopback` (ignored,
 `im-net/tests/tls.rs`) gives about 60 us for a request on loopback, so the
 TLS path itself adds nothing.
+## iOS chat list recency scan
+
+[ordered_chats][ios-recency] scans the loaded message history to sort by
+the newest message in each chat. [sidebar.rs][ios-sidebar] rebuilds the
+rows on a snapshot, a selection change, or a filter edit. scrolling and
+ordinary renders reuse the rows. keyboard chat navigation also sorts.
+
+a synthetic macOS Debug profile measured the median sort over 25 runs at
+0.29 ms for 10,000 messages, 1.61 ms for 100,000, and 6.65 ms for 500,000.
+measure on iOS if a large profile lags while filtering. cache the newest
+timestamp on snapshot changes if the scan is significant.
+
+[ios-recency]: ../crates/im-gui/src/model/chats.rs
+[ios-sidebar]: ../crates/im-gui/src/views/sidebar.rs
 
 ## links and references
 

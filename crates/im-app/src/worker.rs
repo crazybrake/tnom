@@ -11,7 +11,7 @@ use im_core::{
     profile_lock::ProfileBusy,
     vault::{Vault, WrongPassword},
 };
-use im_net::RemoteMailbox;
+use im_net::{Cancellation, RemoteMailbox};
 use im_wire::{Operation, Reply, Token};
 use std::{
     path::PathBuf,
@@ -89,33 +89,34 @@ impl Start {
     fn begin(
         self,
         vault: Vault,
+        cancellation: &Cancellation,
     ) -> Result<(Client, Option<&'static str>)> {
         let opened = |client| Ok((client, None));
         match self {
             Self::Server(setup) => Client::initialize(
                 vault,
-                connector(),
+                connector(cancellation),
                 setup.connection,
                 setup.enrollment,
             )
             .and_then(opened),
             Self::Link(link) => Client::initialize_from_link(
                 vault,
-                connector(),
+                connector(cancellation),
                 &link.code,
                 &link.name,
             )
             .map(|(client, _)| (client, None)),
             Self::Voucher(voucher) => Client::initialize_with_voucher(
                 vault,
-                connector(),
+                connector(cancellation),
                 &voucher.code,
             )
             .and_then(opened),
             Self::Code(chat) => {
                 let (client, joined) = Client::start_from_code(
                     vault,
-                    connector(),
+                    connector(cancellation),
                     &chat.code,
                 )?;
                 let notice = match joined {
@@ -292,6 +293,8 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Device(*problem)
     } else if error.is::<ServiceError>() {
         UnlockFailure::Service
+    } else if error.is::<TransportFailure>() {
+        UnlockFailure::Connection
     } else {
         error
             .downcast_ref::<UnlockFailure>()
@@ -300,15 +303,33 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
     }
 }
 
+#[derive(Debug)]
+struct TransportFailure(anyhow::Error);
+
+impl std::fmt::Display for TransportFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for TransportFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
 type Dial = Box<
     dyn FnMut(&ConnectionInfo, Instant) -> Result<Box<dyn Mailbox>> + Send,
 >;
 
 /// The connector of the client: one `LazyMailbox` for each gateway.
-fn connector() -> Box<dyn Connector> {
-    Box::new(|connection: &ConnectionInfo| {
-        Ok(Box::new(LazyMailbox::new(connection.clone()))
-            as Box<dyn Mailbox>)
+fn connector(cancellation: &Cancellation) -> Box<dyn Connector> {
+    let cancellation = cancellation.clone();
+    Box::new(move |connection: &ConnectionInfo| {
+        Ok(Box::new(LazyMailbox::new(
+            connection.clone(),
+            cancellation.clone(),
+        )) as Box<dyn Mailbox>)
     })
 }
 
@@ -317,6 +338,7 @@ struct LazyMailbox {
     connect: Dial,
     remote: Option<Box<dyn Mailbox>>,
     deadline: Option<Instant>,
+    cancellation: Cancellation,
 }
 
 enum Unlocked {
@@ -325,22 +347,37 @@ enum Unlocked {
 }
 
 impl LazyMailbox {
-    fn new(connection: ConnectionInfo) -> Self {
-        Self::with_connector(
+    fn new(
+        connection: ConnectionInfo,
+        cancellation: Cancellation,
+    ) -> Self {
+        let signal = cancellation.clone();
+        Self {
             connection,
-            Box::new(|connection, deadline| {
-                let remote = RemoteMailbox::connect_with_deadline(
+            connect: Box::new(move |connection, deadline| {
+                let remote = RemoteMailbox::connect_cancellable(
                     &connection.endpoint,
                     connection.pin.clone(),
-                    Some(deadline),
+                    deadline,
+                    signal.clone(),
                 )?;
                 Ok(Box::new(remote) as Box<dyn Mailbox>)
             }),
-        )
+            remote: None,
+            deadline: None,
+            cancellation,
+        }
     }
 
+    #[cfg(test)]
     fn with_connector(connection: ConnectionInfo, connect: Dial) -> Self {
-        Self { connection, connect, remote: None, deadline: None }
+        Self {
+            connection,
+            connect,
+            remote: None,
+            deadline: None,
+            cancellation: Cancellation::default(),
+        }
     }
 
     fn send(
@@ -348,11 +385,12 @@ impl LazyMailbox {
         operation: Operation,
         deadline: Instant,
     ) -> Result<Reply> {
+        if self.cancellation.is_cancelled() {
+            return Err(anyhow!("network operation cancelled"));
+        }
         if self.remote.is_none() {
-            self.remote = Some(
-                (self.connect)(&self.connection, deadline)
-                    .map_err(|e| e.context(UnlockFailure::Connection))?,
-            );
+            self.remote =
+                Some((self.connect)(&self.connection, deadline)?);
         }
         let remote = self
             .remote
@@ -438,9 +476,13 @@ impl Mailbox for LazyMailbox {
         // The server closes an idle connection, so a request on an old
         // connection can fail before it arrives. One new connection then
         // tries again; the client handles a record that came twice.
+        let kind = operation.kind();
         let reused = self.remote.is_some();
         let result = self.send(operation.clone(), deadline);
-        let result = if reused && self.remote.is_none() {
+        let result = if reused
+            && self.remote.is_none()
+            && !self.cancellation.is_cancelled()
+        {
             self.send(operation, deadline)
         } else {
             result
@@ -449,18 +491,31 @@ impl Mailbox for LazyMailbox {
             if error.is::<ServiceError>() {
                 error
             } else {
-                error.context(UnlockFailure::Connection)
+                if !self.cancellation.is_cancelled() {
+                    tracing::debug!(
+                        operation = kind,
+                        error = %format_args!("{error:#}"),
+                        "mailbox request failed"
+                    );
+                }
+                TransportFailure(error).into()
             }
         })
     }
 }
 
 pub fn spawn() -> Result<(SyncSender<Command>, Receiver<Event>)> {
+    spawn_cancellable(Cancellation::default())
+}
+
+pub(crate) fn spawn_cancellable(
+    cancellation: Cancellation,
+) -> Result<(SyncSender<Command>, Receiver<Event>)> {
     let (commands, incoming) = mpsc::sync_channel(4);
     let (events, output) = mpsc::sync_channel(8);
     thread::Builder::new()
         .name("profile-worker".into())
-        .spawn(move || run(incoming, events))?;
+        .spawn(move || run(incoming, events, cancellation))?;
     Ok((commands, output))
 }
 
@@ -468,6 +523,7 @@ fn unlock(
     path: PathBuf,
     password: Zeroizing<String>,
     setup: Option<Start>,
+    cancellation: &Cancellation,
 ) -> Result<Unlocked> {
     let vault = if path.try_exists()? {
         Vault::open(&path, password.as_bytes())
@@ -477,14 +533,16 @@ fn unlock(
     .map_err(|error| error.context(UnlockFailure::Storage))?;
     drop(password);
     match setup {
-        Some(start) => start.begin(vault).map(|(client, notice)| {
-            Unlocked::Client(Box::new(client), notice)
-        }),
+        Some(start) => {
+            start.begin(vault, cancellation).map(|(client, notice)| {
+                Unlocked::Client(Box::new(client), notice)
+            })
+        }
         None => {
             if Client::connection(&vault)?.is_none() {
                 return Ok(Unlocked::NeedsSetup(vault));
             }
-            Client::open(vault, connector())
+            Client::open(vault, connector(cancellation))
                 .map(|client| Unlocked::Client(Box::new(client), None))
         }
     }
@@ -790,7 +848,11 @@ fn sync_online(result: &Result<()>, answered: bool) -> bool {
         || answered
 }
 
-fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
+fn run(
+    commands: Receiver<Command>,
+    events: SyncSender<Event>,
+    cancellation: Cancellation,
+) {
     let mut client = None;
     let mut pending_vault = None;
     let mut last_sync = Instant::now();
@@ -801,7 +863,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             Ok(Command::Unlock { path, password, setup })
                 if client.is_none() =>
             {
-                let result = unlock(path, password, setup);
+                let result = unlock(path, password, setup, &cancellation);
                 tracing::info!(opened = result.is_ok(), "unlock");
                 match result {
                     Ok(Unlocked::Client(opened, notice)) => {
@@ -841,7 +903,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             }
             Ok(Command::Setup(setup)) if client.is_none() => {
                 if let Some(vault) = pending_vault.take() {
-                    let initialized = setup.begin(vault);
+                    let initialized = setup.begin(vault, &cancellation);
                     match initialized {
                         Ok((opened, notice)) => match opened.snapshot() {
                             Ok(snapshot) => {
@@ -879,6 +941,7 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             Ok(Command::Lock) => {
                 client = None;
                 pending_vault = None;
+                cancellation.reset();
                 if events.send(Event::Locked).is_err() {
                     return;
                 }
@@ -945,10 +1008,15 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if last_sync.elapsed() >= Duration::from_secs(1) {
+        if !cancellation.is_cancelled()
+            && last_sync.elapsed() >= Duration::from_secs(1)
+        {
             if let Some(client) = client.as_mut() {
                 let started = Instant::now();
                 let result = client.sync();
+                if cancellation.is_cancelled() {
+                    continue;
+                }
                 let online =
                     sync_online(&result, client.last_pass_answered());
                 let mut snapshot = client.snapshot();
@@ -1047,6 +1115,54 @@ mod tests {
         commands.send(Command::Quit).unwrap();
     }
 
+    #[test]
+    fn locking_closes_the_vault_during_a_stalled_tls_handshake() {
+        use crate::{action::Action, session::Session, state::Phase};
+        use std::{io::Read, net::TcpListener};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let (root, alice, _bob, _) = pair_at(&endpoint);
+        drop(alice);
+
+        let (started, waiting) = mpsc::sync_channel(1);
+        let (release, blocked) = mpsc::sync_channel(1);
+        let peer = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.read_exact(&mut [0]).unwrap();
+            started.send(()).unwrap();
+            let _ = blocked.recv_timeout(Duration::from_secs(8));
+        });
+
+        let path = root.path().join("a");
+        let mut session = Session::new(path.clone(), false).unwrap();
+        session.perform(Action::Unlock {
+            password: String::from_utf8(PASSWORD.to_vec()).unwrap().into(),
+            setup: None,
+        });
+        let limit = Instant::now() + Duration::from_secs(8);
+        while !matches!(session.state.phase, Phase::Open) {
+            assert!(Instant::now() < limit, "profile did not open");
+            session.tick();
+            thread::sleep(Duration::from_millis(10));
+        }
+        waiting.recv_timeout(Duration::from_secs(4)).unwrap();
+
+        session.lock();
+        let limit = Instant::now() + Duration::from_secs(2);
+        while session.is_locking() && Instant::now() < limit {
+            session.tick();
+            thread::sleep(Duration::from_millis(10));
+        }
+        let locked = !session.is_locking();
+        let reopened = Vault::open(&path, PASSWORD);
+        let _ = release.send(());
+        peer.join().unwrap();
+
+        assert!(locked, "lock waited for the stalled TLS handshake");
+        reopened.unwrap();
+    }
+
     struct Direct(Arc<Mutex<QueueService>>);
 
     impl Mailbox for Direct {
@@ -1064,6 +1180,12 @@ mod tests {
     }
 
     fn pair() -> (tempfile::TempDir, Client, Client, ChatId) {
+        pair_at("127.0.0.1:1")
+    }
+
+    fn pair_at(
+        endpoint: &str,
+    ) -> (tempfile::TempDir, Client, Client, ChatId) {
         let root = tempfile::tempdir().unwrap();
         let enrollment: Token = Fixed([7; 32]);
         let vault =
@@ -1076,7 +1198,7 @@ mod tests {
                 Vault::create(&root.path().join(name), PASSWORD).unwrap(),
                 single(Box::new(Direct(service.clone()))),
                 ConnectionInfo {
-                    endpoint: "127.0.0.1:1".into(),
+                    endpoint: endpoint.into(),
                     pin: Fixed([9; 32]),
                 },
                 enrollment.clone(),
@@ -1117,7 +1239,10 @@ mod tests {
         let vault = Vault::open(&root.path().join("b"), PASSWORD).unwrap();
         let mut bob = Client::open(
             vault,
-            single(Box::new(LazyMailbox::new(connection))),
+            single(Box::new(LazyMailbox::new(
+                connection,
+                Cancellation::default(),
+            ))),
         )
         .unwrap();
         let appearance = bob.appearance().unwrap();
@@ -1466,6 +1591,19 @@ mod tests {
                 "This code is from a newer version; update the app"
             ))
         ));
+    }
+
+    #[test]
+    fn runtime_mailbox_errors_keep_the_underlying_context() {
+        let mut mailbox = LazyMailbox::with_connector(
+            ConnectionInfo {
+                endpoint: "example.invalid:7443".into(),
+                pin: Fixed([1; 32]),
+            },
+            Box::new(|_, _| Err(anyhow!("synthetic dial failure"))),
+        );
+        let error = mailbox.request(Operation::Hello {}).unwrap_err();
+        assert_eq!(error.to_string(), "synthetic dial failure");
     }
 
     #[test]

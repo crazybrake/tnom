@@ -17,13 +17,14 @@ required behaviors for the implementation plan, not existing tests.
 ## assets and trust boundaries
 
 the iOS host adds a UIKit and Keychain boundary. it uses a protected,
-backup-excluded sandbox path, a device-only biometric password entry,
-and a native inactive-window cover. background lock queues closure after
-draft writes and hides old worker results. finite OS background time can
-delay closure until resume; this does not imply zeroization of all GUI
-buffers or protection against active screenshots and input extensions.
-there is no APNs service or background-delivery claim in this version.
-see [iOS client](ios.md) for implementation and verification limits.
+backup-excluded sandbox path, a device-only biometric password entry, and a
+native inactive-window cover. background lock interrupts network waits,
+queues closure after draft writes, and hides old worker results. finite OS
+background time can still delay closure until resume. this covers vault
+closure and the inactive window. copies in GUI buffers, active screenshots,
+and input extensions are outside that protection. there is no APNs service
+or background-delivery claim in this version. see [iOS client](ios.md) for
+implementation and verification limits.
 
 - private client identity keys, MLS secrets, and history belong only to the
   endpoint vault and unlocked client memory.

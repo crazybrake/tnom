@@ -255,12 +255,27 @@ impl Root {
                 };
                 let platform = self.platform.clone();
                 let profile = self.profile.clone();
-                cx.background_spawn(async move {
-                    let saved =
-                        platform.save_password(&profile, &password);
-                    if let Err(error) = saved {
+                let keychain_profile = profile.clone();
+                let save = cx.background_spawn(async move {
+                    platform.save_password(&keychain_profile, &password)
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Err(error) = save.await {
                         tracing::warn!(?error, "Keychain entry not saved");
+                        return;
                     }
+                    let saved =
+                        GuiSettings::update(&profile, |settings| {
+                            settings.touch_id = true;
+                        });
+                    if saved.is_err() {
+                        tracing::warn!("gui.json not saved");
+                        return;
+                    }
+                    let _ = this.update(cx, |root, cx| {
+                        root.flow.keychain_saved();
+                        cx.notify();
+                    });
                 })
                 .detach();
             }
@@ -347,9 +362,8 @@ impl Root {
     }
 
     pub(crate) fn accept(&mut self, yes: bool, cx: &mut Context<Self>) {
-        for step in self.flow.accept_touch_id(yes) {
-            self.run(step, cx);
-        }
+        let step = self.flow.accept_touch_id(yes);
+        self.run(step, cx);
         cx.notify();
     }
 
@@ -420,6 +434,48 @@ mod tests {
     use crate::platform::fake::FakePlatform;
     use gpui::{AppContext, TestAppContext};
     use std::sync::Arc;
+
+    #[gpui::test]
+    fn biometric_opt_in_is_saved_only_after_keychain_succeeds(
+        cx: &mut TestAppContext,
+    ) {
+        use super::{GuiSettings, Step};
+        use crate::platform::{KeychainError, Platform};
+
+        cx.update(gpui_component::init);
+        for keychain_works in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().to_owned();
+            let bridge = Bridge::new(path.clone(), false).unwrap();
+            let bridge = cx.new(|_| bridge);
+            let platform = Arc::new(FakePlatform::new());
+            if !keychain_works {
+                platform.fail_next_save(KeychainError::Failed);
+            }
+            let keychain = platform.clone();
+            let window = cx.add_window(|window, cx| {
+                Root::new(bridge, platform, window, cx)
+            });
+            window
+                .update(cx, |root, _, cx| {
+                    root.flow.request_biometrics(true);
+                    assert!(matches!(
+                        root.flow
+                            .submit("test password".to_owned().into()),
+                        Step::Perform(_)
+                    ));
+                    assert!(matches!(root.flow.opened(), Step::None));
+                    root.accept(true, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                keychain.read_password(&path).is_ok(),
+                keychain_works
+            );
+            assert_eq!(GuiSettings::load(&path).touch_id, keychain_works);
+        }
+    }
 
     #[gpui::test]
     fn a_new_profile_shows_the_welcome_screen(cx: &mut TestAppContext) {

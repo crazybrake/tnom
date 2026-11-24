@@ -483,9 +483,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_confirmed_text_takes_the_place_of_the_waiting_one`,
   `a_failed_send_takes_the_text_back_to_the_composer`,
   `a_second_send_goes_at_once`).
-- ordered profile lock: `im-app/src/session.rs` flushes pending writes,
-  hides state, and drops late events until the worker closes the vault.
-  tests cover stale events, command order, and encrypted draft recovery.
+- ordered profile lock: [session.rs](../crates/im-app/src/session.rs) hides
+  state and cancels network waits. the worker saves pending writes before
+  closing the vault. the session discards late events until
+  acknowledgement. tests cover stale events, encrypted draft recovery, and
+  vault closure during a stalled TLS handshake.
+- mailbox errors: [worker.rs](../crates/im-app/src/worker.rs) maps
+  transport failures to a fixed connection message during setup. debug
+  diagnostics for a request use its kind and the underlying transport
+  error.
 - code warning of the composer: `commands.rs` (`secret_kind`,
   `code_warning`, `find_code`) reads each word that starts with `tnom:`,
   `imv1:`, or `ims1:`, also inside a sentence, by its magic (`code_magic`,
@@ -613,19 +619,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   `im-gui/build.rs`. `tnom --version` shows `IM_COMMIT` (`im-cli`).
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
-- iOS input experiment: `tools/ios-input-spike/`. uses the same
+- iOS input experiment: [input probe][ios-input-probe]. uses the same
   `Textarea` component as the macOS composer. no profile, network,
   persistence, or APNs. its README records build and manual checks.
   this is a throwaway probe, not an implemented iOS client.
-- iOS client: `apps/ios/` hosts the shared `im-gui` library.
-  `native/main.m` embeds GPUI in a single UIKit scene;
-  `native/Info.plist` declares its lifecycle. `build.sh` compiles and
-  `install.sh DEVICE-ID` signs and installs.
-  local Apple team settings stay in ignored `Local.xcconfig`. phone policy
-  and geometry: `im-gui/src/mobile.rs`, `model/mobile.rs`; views adapt
-  narrow navigation, Return, Send, touch actions, and scrolling sheets.
-  packaging, lifecycle, and known limits are in [iOS client](ios.md).
-  current unfinished work and checks: [iOS handover][ios-handover].
+- iOS client: [iOS host][ios-host] hosts the shared `im-gui` library.
+  [main.m][ios-main-m] embeds GPUI in a single UIKit scene;
+  [Info.plist][ios-info-plist] declares its lifecycle.
+  [build.sh][ios-build-sh] compiles and [install.sh][ios-install-sh] signs
+  and installs. local Apple team settings stay in ignored `Local.xcconfig`.
+  phone policy and geometry: [mobile.rs][ios-src-mobile-rs],
+  [mobile geometry][ios-model-mobile-geometry]; views adapt narrow
+  navigation, Return, Send, touch actions, and scrolling sheets. packaging,
+  lifecycle, and known limits are in [iOS client](ios.md). current
+  unfinished work and checks: [iOS handover][ios-handover].
 - iOS back gesture: [UIKit host](../apps/ios/native/main.m) recognizes
   horizontal rightward swipes starting in the left 90 percent.
   drags that start in the message input or within a focused field and
@@ -650,52 +657,56 @@ change. the state is of 2026-11-21. the file of each module is in the
   matched text after display filtering. iOS shows the current hit and
   the total. the cross closes the mode. on iOS, search match borders
   take priority over the focused message border.
-- iOS chat actions: `views/new_chat.rs` opens the Chats actions panel below
-  the plus button and closes on a tap outside. it offers Create group and
-  Invite someone when the profile has access, then Paste the code and
-  Settings. the creation and invitation forms open as rounded bottom sheets
-  with the keyboard ready for their required title or name. the group title
-  and Create share a row in landscape. a successful creation opens the new
-  group directly without a toast. Paste the code reads the clipboard in the
-  action panel and imports a valid code. a group link opens a confirmation
-  with an optional note. a tap outside dismisses the input sheet and its
-  keyboard. iOS rows in `views/sidebar.rs` highlight while pressed.
-  `model/chat_menu.rs` and `views/chat_menu.rs` route the phone chat
-  actions through a bottom sheet. `views/header.rs` shows the ellipsis when
-  actions are available. the ellipsis highlights while pressed. Info leads
-  the action sheet and opens the same animated screen as the chat header.
-  Invite opens its choices in a rounded bottom sheet over the chat. tap
-  outside or press Esc to close it. the rename forms open with the
-  keyboard. tap a member row for details or hold it for its context menu.
-  the Info panel keeps leave and delete confirmations.
-- iOS Settings: `views/devices.rs` shows the version and device linking.
-  `views/appearance.rs` supplies app colors and per-chat overrides. chat
-  Settings also holds the local name, the shared group title for members
-  with the edit right, and admin rights for the group owner. settings
-  sheets slide up, scroll inside, and close on a downward swipe on the
-  handle or a tap outside. a view test checks scrolling and both ways to
-  dismiss in a short viewport. the phone uses shared pill buttons and
-  fields from `views/mod.rs`. the app state previews color changes
-  immediately and retains the latest choice while the worker saves earlier
-  changes. tests cover a failed save, reopening the profile, and resetting
-  to the inherited color. the composer and search share the phone field
-  style with a focus ring. a GUI test checks composer and Send height.
-- iOS sheet dismissal: `views/mod.rs` places the close cross in the
-  title row. settings slide in and out at the bottom and keep the title
-  row visible while the content scrolls. the Info back button and
-  swipe share the rightward exit animation.
+- iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
+  actions panel below the plus button and closes on a tap outside. it
+  offers Create group and Invite someone when the profile has access, then
+  Paste the code and Settings. the creation and invitation forms open as
+  rounded bottom sheets with the keyboard ready for their required title or
+  name. the group title and Create share a row in landscape. a successful
+  creation opens the new group directly without a toast. Paste the code
+  reads the clipboard in the action panel and imports a valid code. a group
+  link opens a confirmation with an optional note. a tap outside dismisses
+  the input sheet and its keyboard. iOS rows in
+  [sidebar.rs][ios-views-sidebar-rs] highlight while pressed.
+  [chat menu model][ios-model-chat-menu-model] and
+  [chat_menu.rs][ios-views-chat_menu-rs] route the phone chat actions
+  through a bottom sheet. [header.rs][ios-views-header-rs] shows the
+  ellipsis when actions are available. the ellipsis highlights while
+  pressed. Info leads the action sheet and opens the same animated screen
+  as the chat header. Invite opens its choices in a rounded bottom sheet
+  over the chat. tap outside or press Esc to close it. the rename forms
+  open with the keyboard. tap a member row for details or hold it for its
+  context menu. the Info panel keeps leave and delete confirmations.
+- iOS Settings: [devices.rs][ios-views-devices-rs] shows the version and
+  device linking. [appearance.rs][ios-views-appearance-rs] supplies app
+  colors and per-chat overrides. chat Settings also holds the local name,
+  the shared group title for members with the edit right, and admin rights
+  for the group owner. settings sheets slide up, scroll inside, and close
+  on a downward swipe on the handle or a tap outside. a view test checks
+  scrolling and both ways to dismiss in a short viewport. the phone uses
+  shared pill buttons and fields from [mod.rs][ios-views-mod-rs]. the app
+  state previews color changes immediately and retains the latest choice
+  while the worker saves earlier changes. tests cover a failed save,
+  reopening the profile, and resetting to the inherited color. the composer
+  and search share the phone field style with a focus ring. a GUI test
+  checks composer and Send height.
+- iOS sheet dismissal: [mod.rs][ios-views-mod-rs] places the close cross in
+  the title row. settings slide in and out at the bottom and keep the title
+  row visible while the content scrolls. the Info back button and swipe
+  share the rightward exit animation.
 - successful profile unlock opens the chat view without a notice.
   unlock failures still show their error.
 - iOS biometric lifecycle: the password screen has a switch for future
-  biometric unlock. the scene gates Keychain reads and cancels
-  them on background or protected-data loss. the
-  [native adapter](../apps/ios/native/Platform.m) blocks resume from the
-  lock notification until data becomes available. the native host test
-  covers an active callback within this interval.
+  biometric unlock. [root.rs][ios-root] records the opt-in after the
+  Keychain accepts the password. a GUI test covers success and failure. the
+  scene gates Keychain reads and cancels them on background or
+  protected-data loss. the [native adapter](../apps/ios/native/Platform.m)
+  blocks resume from the lock notification until data becomes available.
+  the native host test covers an active callback within this interval.
 - iOS external keyboard: the UIKit window forwards Esc and Cmd-Enter to
-  `views/shell_keys.rs`. Esc closes the top layer or animates back to the
-  previous screen. in the message field, Enter inserts a line break
-  and Cmd-Enter sends. shell tests:
+  [shell_keys.rs][ios-shell-keys]. Esc closes the top layer or animates
+  back to the previous screen. in the message field, Enter inserts a line
+  break and Cmd-Enter sends. shell tests:
   `phone_escape_steps_back_through_info_and_chat`,
   `phone_escape_animates_the_chat_back_to_the_list`, and
   `phone_return_inserts_a_line_and_command_return_sends`. the host also
@@ -705,10 +716,10 @@ change. the state is of 2026-11-21. the file of each module is in the
 - iOS keyboard trackpad: [floating cursor][ios-floating-cursor] forwards
   the software keyboard gesture to the focused GPUI field. horizontal
   movement crosses characters and vertical movement crosses lines.
-- iOS feed keyboard dismissal: `views/feed.rs` emits
+- iOS feed keyboard dismissal: [feed.rs][ios-views-feed-rs] emits
   `FeedEvent::DismissKeyboard` for phone feed taps, including empty space;
-  `views/shell.rs` requests native dismissal. menus and dialogs retain
-  their own interaction. shell tests:
+  [shell.rs][ios-views-shell-rs] requests native dismissal. menus and
+  dialogs retain their own interaction. shell tests:
   `phone_feed_tap_leaves_input_and_keeps_draft`,
   `phone_message_tap_dismisses_once_and_keeps_draft`,
   `desktop_feed_tap_does_not_request_keyboard_dismissal`. the feed test
@@ -716,17 +727,37 @@ change. the state is of 2026-11-21. the file of each module is in the
 - iOS password input: [native adapter](../apps/ios/native/Platform.m)
   replaces the hidden UIKit input on secure/ordinary mode changes.
   [backend preparation](../apps/ios/prepare.py) provides the pointer
-  handoff; repeated typing keeps the same input. [UIKit tests][ios-input-tests]
-  cover ordinary input, password-to-message input, and return to password
-  entry, and showing a password field without typing. the UIKit host
-  substitutes GPUI pointer ownership. the separate [handoff test][ios-handoff-test]
-  compiles the exact [production helper](../apps/ios/input_handoff.rs)
-  with the real Objective-C runtime and checks ABI and object lifetimes.
+  handoff; repeated typing keeps the same input.
+  [UIKit tests][ios-input-tests] cover ordinary input, password-to-message
+  input, and return to password entry, and showing a password field without
+  typing. the UIKit host substitutes GPUI pointer ownership. the separate
+  [handoff test][ios-handoff-test] compiles the exact
+  [production helper](../apps/ios/input_handoff.rs) with the real
+  Objective-C runtime and checks ABI and object lifetimes.
 
 [ios-shell-keys]: ../crates/im-gui/src/views/shell_keys.rs
 [ios-floating-cursor]: ../apps/ios/floating_cursor.rs
 [ios-input-tests]: ../apps/ios/tests/InputTests.swift
 [ios-handoff-test]: ../apps/ios/tests/handoff/Cargo.toml
+[ios-input-probe]: ../tools/ios-input-spike/README.md
+[ios-host]: ../apps/ios/AGENTS.md
+[ios-main-m]: ../apps/ios/native/main.m
+[ios-info-plist]: ../apps/ios/native/Info.plist
+[ios-build-sh]: ../apps/ios/build.sh
+[ios-install-sh]: ../apps/ios/install.sh
+[ios-src-mobile-rs]: ../crates/im-gui/src/mobile.rs
+[ios-model-mobile-geometry]: ../crates/im-gui/src/model/mobile.rs
+[ios-views-new_chat-rs]: ../crates/im-gui/src/views/new_chat.rs
+[ios-views-sidebar-rs]: ../crates/im-gui/src/views/sidebar.rs
+[ios-views-chat_menu-rs]: ../crates/im-gui/src/views/chat_menu.rs
+[ios-views-header-rs]: ../crates/im-gui/src/views/header.rs
+[ios-views-devices-rs]: ../crates/im-gui/src/views/devices.rs
+[ios-views-appearance-rs]: ../crates/im-gui/src/views/appearance.rs
+[ios-views-mod-rs]: ../crates/im-gui/src/views/mod.rs
+[ios-views-feed-rs]: ../crates/im-gui/src/views/feed.rs
+[ios-views-shell-rs]: ../crates/im-gui/src/views/shell.rs
+[ios-model-chat-menu-model]: ../crates/im-gui/src/model/chat_menu.rs
+[ios-root]: ../crates/im-gui/src/views/root.rs
 
 ## tokens and paid logs (client)
 

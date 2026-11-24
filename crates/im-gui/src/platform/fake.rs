@@ -10,11 +10,16 @@ use zeroize::Zeroizing;
 pub struct FakePlatform {
     items: Mutex<HashMap<PathBuf, Zeroizing<String>>>,
     reads: Mutex<VecDeque<Result<Zeroizing<String>, KeychainError>>>,
+    save_error: Mutex<Option<KeychainError>>,
 }
 
 impl FakePlatform {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn fail_next_save(&self, error: KeychainError) {
+        *self.save_error.lock().unwrap() = Some(error);
     }
 
     /// Queues the result of a later `read_password` call.
@@ -46,6 +51,9 @@ impl Platform for FakePlatform {
         profile: &Path,
         password: &str,
     ) -> Result<(), KeychainError> {
+        if let Some(error) = self.save_error.lock().unwrap().take() {
+            return Err(error);
+        }
         let value = Zeroizing::new(password.to_owned());
         self.items.lock().unwrap().insert(profile.to_owned(), value);
         Ok(())

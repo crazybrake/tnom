@@ -18,9 +18,9 @@ independent trusted channel before marking a peer verified.
 
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
-messenger. GPUI is selected for the iOS client, now in development;
-APNs is deferred. the shared session supports ordered profile locking
-after pending draft writes, with old worker events discarded.
+messenger. GPUI is selected for the iOS client, now in development; APNs is
+deferred. profile lock cancels network waits, saves pending drafts, and
+discards old worker events while the vault closes.
 
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,

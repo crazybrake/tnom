@@ -2,9 +2,9 @@ use crate::{
     connector::endpoint_parts,
     deadline::{operation_deadline, remaining, DeadlineSocket, TIMEOUT},
     resolver::resolve,
-    Channel,
+    Cancellation, Channel,
 };
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use im_wire::Token;
 use rustls::{
     client::danger::{
@@ -19,7 +19,8 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read, Write},
     net::TcpStream,
-    sync::Arc,
+    sync::{mpsc, Arc},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -149,21 +150,23 @@ pub(crate) fn connect_deadline(
     pin: Token,
     deadline: Instant,
 ) -> Result<Box<dyn Channel>> {
+    connect_cancellable(endpoint, pin, deadline, None)
+}
+
+pub(crate) fn connect_cancellable(
+    endpoint: &str,
+    pin: Token,
+    deadline: Instant,
+    cancellation: Option<Cancellation>,
+) -> Result<Box<dyn Channel>> {
     remaining(deadline)?;
     let (host, port) = endpoint_parts(endpoint)?;
     let name = ServerName::try_from(host.to_owned())
         .map_err(|_| anyhow!("invalid endpoint"))?;
-    let addresses = resolve(host, port, deadline)?;
-    let mut socket = None;
-    for address in addresses {
-        if let Ok(stream) =
-            TcpStream::connect_timeout(&address, remaining(deadline)?)
-        {
-            socket = Some(stream);
-            break;
-        }
-    }
-    let socket = socket.ok_or_else(|| anyhow!("connection failed"))?;
+    let socket = match &cancellation {
+        Some(signal) => dial_cancellable(host, port, deadline, signal)?,
+        None => dial(host, port, deadline)?,
+    };
     socket.set_nodelay(true)?;
     let config = ClientConfig::builder_with_provider(Arc::new(
         ring::default_provider(),
@@ -177,14 +180,56 @@ pub(crate) fn connect_deadline(
         connection,
         DeadlineSocket::new(socket, deadline),
     );
+    stream.sock.set_cancellation(cancellation);
     while stream.conn.is_handshaking() {
         stream
             .conn
             .complete_io(&mut stream.sock)
-            .map_err(|_| anyhow!("TLS handshake failed"))?;
+            .context("TLS handshake failed")?;
     }
-    remaining(deadline)?;
+    stream.sock.check()?;
     Ok(Box::new(TlsChannel { stream, frame_budget: TIMEOUT }))
+}
+
+fn dial(host: &str, port: u16, deadline: Instant) -> Result<TcpStream> {
+    let mut last_error = None;
+    for address in resolve(host, port, deadline)? {
+        match TcpStream::connect_timeout(&address, remaining(deadline)?) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error
+        .map(anyhow::Error::from)
+        .unwrap_or_else(|| anyhow!("no addresses"))
+        .context("connection failed"))
+}
+
+// System DNS and TCP connect may block. This task owns no profile state
+// and expires at the same deadline even if the caller stops waiting.
+fn dial_cancellable(
+    host: &str,
+    port: u16,
+    deadline: Instant,
+    cancellation: &Cancellation,
+) -> Result<TcpStream> {
+    cancellation.check()?;
+    let host = host.to_owned();
+    let (send, receive) = mpsc::sync_channel(1);
+    thread::Builder::new().name("endpoint-dial".into()).spawn(
+        move || {
+            let _ = send.send(dial(&host, port, deadline));
+        },
+    )?;
+    loop {
+        match receive.recv_timeout(cancellation.wait_interval(deadline)?) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(anyhow!("connection failed"));
+            }
+        }
+    }
 }
 
 pub fn server_config(
@@ -285,6 +330,46 @@ mod tests {
         drop(socket);
         let elapsed = worker.join().unwrap();
         assert!(elapsed < LIMIT, "fragmented handshake exceeded budget");
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_request_waiting_for_a_reply() -> Result<()>
+    {
+        let (listener, config, pin) = fixture();
+        let endpoint = listener.local_addr()?.to_string();
+        let (received, waiting) = mpsc::sync_channel(1);
+        let (release, blocked) = mpsc::sync_channel::<()>(1);
+        let peer = thread::spawn(move || -> Result<()> {
+            let (socket, _) = listener.accept()?;
+            let mut stream = accept(socket, config)?;
+            let _: Request = im_wire::read_frame(&mut stream)?;
+            received.send(())?;
+            let _ = blocked.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        });
+
+        let cancellation = Cancellation::default();
+        let signal = cancellation.clone();
+        let (finished, result) = mpsc::sync_channel(1);
+        let caller = thread::spawn(move || -> Result<()> {
+            let mut mailbox = crate::RemoteMailbox::connect_cancellable(
+                &endpoint,
+                pin,
+                Instant::now() + Duration::from_secs(8),
+                signal,
+            )?;
+            finished.send(mailbox.request(ack()))?;
+            Ok(())
+        });
+
+        waiting.recv_timeout(Duration::from_secs(3))?;
+        cancellation.cancel();
+        let outcome = result.recv_timeout(Duration::from_secs(2));
+        let _ = release.send(());
+        peer.join().unwrap()?;
+        caller.join().unwrap()?;
+        assert!(outcome?.is_err());
+        Ok(())
     }
 
     #[test]

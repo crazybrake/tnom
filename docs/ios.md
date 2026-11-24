@@ -137,12 +137,12 @@ bash apps/ios/build.sh
 bash apps/ios/run.sh
 ```
 
-`build.sh` accepts `simulator` (default) or `device`. both use Debug and
-iOS 17.0 minimum. the device target is `aarch64-apple-ios`; the simulator
-target is `aarch64-apple-ios-sim`. the default Cargo output directory is
-`apps/ios/rust/target`; `CARGO_TARGET_DIR` can select an absolute shared
-cache. the script uses a command-local `RUSTC_BOOTSTRAP=1` only when it
-must build the standard library with Homebrew Rust.
+[build.sh][build-script] accepts `simulator` (default) or `device`. both
+use Debug and iOS 17.0 minimum. the device target is `aarch64-apple-ios`;
+the simulator target is `aarch64-apple-ios-sim`. the default Cargo output
+directory is `apps/ios/rust/target`; `CARGO_TARGET_DIR` can select an
+absolute shared cache. the script uses a command-local `RUSTC_BOOTSTRAP=1`
+only when it must build the standard library with Homebrew Rust.
 
 ```sh
 # Compile for a physical iPhone without installing or signing it.
@@ -152,8 +152,9 @@ bash apps/ios/run.sh SIMULATOR-UUID
 ```
 
 Xcode output is in `apps/ios/build/simulator` or `apps/ios/build/device`.
-`run.sh` accepts one optional simulator ID, default `booted`, and launches
-bundle `local.im.client`. it does not install on a physical device.
+[run.sh][run-script] accepts one optional simulator ID, default `booted`,
+and launches bundle `local.im.client`. it does not install on a physical
+device.
 
 for a physical phone:
 
@@ -178,17 +179,16 @@ Team installation. the provisioning profile expires after seven days;
 rebuild and reinstall with the same team and bundle ID. do not delete
 an existing app to renew its signature. see [Apple account help][team].
 
-`build.sh` validates unsigned builds with `CODE_SIGNING_ALLOWED=NO` on
-the command line. the generated IDE project uses automatic signing.
-it chooses the correct Rust library for the selected SDK from
-`Local.xcconfig`; do not use a simulator library for a physical phone.
-regenerating the project resets signing selections made in the IDE;
-put your `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` in the ignored
-`Local.xcconfig` to keep them local across regeneration.
-after this setup, `install.sh DEVICE-ID` signs, installs, and launches
-an already compiled device build. the device argument is required;
-there is no default device. it uses Debug and writes to `build/signed`.
-example:
+[build.sh][build-script] validates unsigned builds with
+`CODE_SIGNING_ALLOWED=NO` on the command line. the generated IDE project
+uses automatic signing. it chooses the correct Rust library for the
+selected SDK from `Local.xcconfig`; do not use a simulator library for a
+physical phone. regenerating the project resets signing selections made in
+the IDE; put your `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` in the
+ignored `Local.xcconfig` to keep them local across regeneration. after this
+setup, [install.sh][install-script] signs, installs, and launches an
+already compiled device build. the device argument is required; there is no
+default device. it uses Debug and writes to `build/signed`. example:
 
 ```sh
 # Build the Rust device library, then renew the local installation.
@@ -206,19 +206,20 @@ the UIKit host provides app lifecycle, geometry, the protected sandbox
 path, and optional biometric Keychain access. it contains no messaging
 or cryptography implementation.
 
-`prepare.py` pins GPUI Mobile revision
+[prepare.py][prepare-script] pins GPUI Mobile revision
 `7548ebc4b24f00494af9976af8852c7163ded9ce`. it aligns GPUI with 0.3.11,
 removes the unused vendor-only offscreen feature forwarding, and supplies
 the renderer constructor's configuration argument. it connects GPUI's
-virtual keyboard hooks to UIKit and uses length-aware NSString creation
-for clipboard writes. camera/video modules
-are enabled to satisfy backend references, but the app does not use them
-or request camera/microphone permissions. the native adapter replaces
-GPUI's hidden UITextView when its secure-input mode changes. the backend
-hands over its retained pointer and window callback link; text forwarding
-and composition remain upstream. clearing the secure flag on the old
-object alone left the password suggestion above ordinary text input in
-the UIKit reproducer. repeated typing does not replace the input.
+virtual keyboard hooks to UIKit and uses length-aware NSString creation for
+clipboard writes. camera/video modules are enabled to satisfy backend
+references, but the app does not use them or request camera/microphone
+permissions. the native adapter replaces GPUI's hidden UITextView when its
+secure-input mode changes. the backend hands over its retained pointer and
+window callback link. preparation checks the pinned input-slot declaration,
+initialization, and uses. text forwarding and composition remain upstream.
+clearing the secure flag on the old object alone left the password
+suggestion above ordinary text input in the UIKit reproducer. repeated
+typing does not replace the input.
 
 the backend checkout, Cargo outputs, generated Xcode project, and app
 bundles are ignored by git. no upstream input logger is installed.
@@ -232,20 +233,19 @@ protection for new files. SQLCipher and the portable password wrapper
 remain the storage format; `gui.json` contains only presentation settings.
 
 Face ID or Touch ID is optional. on the password screen, turn on
-**Use Face ID or Touch ID next time**, then enter the profile password.
-the Keychain account uses the stable
-profile name, so an app container move does not change it. the entry is
-device-only,
-requires a device passcode, and is bound to the current biometric set.
-cancelled or unavailable biometrics lead to password entry. the Keychain
-read starts only for the active scene with protected data available.
-entering the background or losing access to protected data invalidates
-any outstanding authentication context and discards its result. the
-protected-data lock notification blocks profile resume and new biometric
-reads until the matching availability notification. this also blocks an
-active-scene callback during lock. normal foreground return still starts
-automatic unlock when enabled. no Apple push credentials are needed for
-local builds or password unlock.
+**Use Face ID or Touch ID next time**, then enter the profile password. the
+Keychain account uses the stable profile name, so an app container move
+does not change it. the entry is device-only, requires a device passcode,
+and is bound to the current biometric set. the app saves the opt-in after
+the Keychain accepts the password. cancelled or unavailable biometrics lead
+to password entry. the Keychain read starts only for the active scene with
+protected data available. entering the background or losing access to
+protected data invalidates any outstanding authentication context and
+discards its result. the protected-data lock notification blocks profile
+resume and new biometric reads until the matching availability
+notification. this also blocks an active-scene callback during lock. normal
+foreground return still starts automatic unlock when enabled. no Apple push
+credentials are needed for local builds or password unlock.
 
 the native host creates one UIWindow from a UIWindowScene and embeds the
 GPUI view controller. the scene delegate forwards active and background
@@ -254,12 +254,13 @@ the [scene lifecycle required by iOS 27][scene]. reconnecting the scene
 reuses the same GPUI session.
 
 the app covers its window immediately when it becomes inactive. entering
-background clears the visible session, queues draft writes before the
-vault close, and requires unlock on return. a finite UIKit background
-task lets closure finish; the OS may suspend it before acknowledgement.
-in that case the UI stays empty until closure completes on resume.
-the cover is not a guarantee against screenshots taken while active,
-third-party keyboards, debugging, or residual toolkit allocations.
+background clears the visible session, cancels network waits, and queues
+draft writes before the vault close. the app requires unlock on return. a
+finite UIKit background task lets closure finish. the OS may suspend it
+before acknowledgement. in that case the UI stays empty until closure
+completes on resume. the cover is not a guarantee against screenshots taken
+while active, third-party keyboards, debugging, or residual toolkit
+allocations.
 
 there are no background delivery modes or APNs entitlements. sync works
 while open and resumes after unlock. suspended or terminated apps do not
@@ -267,17 +268,20 @@ give timely new-message notifications; APNs remains a later integration.
 
 ## checks and known limits
 
-if a first link fails and the app is reopened, unlock resumes setup
-instead of showing an empty Online client. select Link to my other
-device to retry with a valid code; keep the existing profile password.
-setup errors now distinguish protected-storage failures, secure-server
-connection failures, server refusals, and known link-code problems.
-raw errors, endpoints, and credentials are not shown in these messages.
+if a first link fails and the app is reopened, unlock resumes setup instead
+of showing an empty Online client. select Link to my other device to retry
+with a valid code; keep the existing profile password. setup errors now
+distinguish protected-storage failures, secure-server connection failures,
+server refusals, and known link-code problems. the setup form shows fixed
+messages. runtime mailbox diagnostics use the request kind and the
+transport error in debug tracing.
 
-the shared session suite covers stale events, ordered lock, vault lock
-release, and encrypted draft recovery. GPUI tests exercise mobile Return
-and Send behavior in addition to the existing macOS suite. geometry
-tests cover keyboard/safe-area overlap and landscape bounds.
+the shared session suite covers stale events, ordered lock, vault closure
+during a stalled TLS handshake, and encrypted draft recovery. the GUI test
+covers Keychain success and failure when enabling biometrics. GPUI tests
+exercise mobile Return and Send behavior in addition to the existing macOS
+suite. geometry tests cover keyboard/safe-area overlap and landscape
+bounds.
 
 the feed now requests keyboard dismissal from its container, including
 empty chat space. shell tests cover the request, unchanged drafts, resumed
@@ -311,10 +315,10 @@ that the UIKit host's pointer substitute could not catch.
 caffeinate -i cargo test --manifest-path apps/ios/tests/handoff/Cargo.toml
 ```
 
-`test-input.sh` requires one simulator ID; it has no default. it generates
-a separate Xcode project under `apps/ios/tests` and stores build and test
-results in its ignored `build` directory. it does not build Rust or install
-on a physical phone.
+[test-input.sh][input-script] requires one simulator ID with no default. it
+generates a separate Xcode project under `apps/ios/tests` and stores build
+and test results in its ignored `build` directory. it does not build Rust
+or install on a physical phone.
 
 if Device Hub hides the keyboard, use Device > Keyboard > Toggle Software
 Keyboard. a hardware-keyboard simulation can suppress UIKit display even
@@ -349,6 +353,11 @@ these are known toolkit issues, not guarantees of native iOS editing.
 - [Apple background tasks][bg]
 - [Apple device-only Keychain protection][kc]
 
+[build-script]: ../apps/ios/build.sh
+[run-script]: ../apps/ios/run.sh
+[install-script]: ../apps/ios/install.sh
+[prepare-script]: ../apps/ios/prepare.py
+[input-script]: ../apps/ios/test-input.sh
 [bg]: https://developer.apple.com/documentation/uikit/uiapplication
 [kc]: https://developer.apple.com/documentation/security/keychain-services
 

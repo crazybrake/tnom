@@ -3,6 +3,7 @@ use crate::state::{AppState, Phase};
 use crate::view::ViewId;
 use crate::worker::{self, Command, Event};
 use anyhow::Result;
+use im_net::Cancellation;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
@@ -12,6 +13,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
 pub struct Session {
     pub state: AppState,
     commands: SyncSender<Command>,
+    cancellation: Cancellation,
     events: Receiver<Event>,
     outbox: VecDeque<Command>,
     worker_lost: bool,
@@ -21,10 +23,13 @@ pub struct Session {
 impl Session {
     pub fn new(path: PathBuf, debug: bool) -> Result<Self> {
         let first = !path.try_exists()?;
-        let (commands, events) = worker::spawn()?;
+        let cancellation = Cancellation::default();
+        let (commands, events) =
+            worker::spawn_cancellable(cancellation.clone())?;
         Ok(Self {
             state: AppState::new(first, path, debug),
             commands,
+            cancellation,
             events,
             outbox: VecDeque::new(),
             worker_lost: false,
@@ -87,7 +92,7 @@ impl Session {
         }
     }
 
-    /// Hides data now; the worker closes after queued writes finish.
+    /// Hides data and cancels network work before queued writes finish.
     /// Poll until `is_locking` is false before accepting another unlock.
     pub fn lock(&mut self) {
         if self.locking || self.worker_lost {
@@ -96,6 +101,7 @@ impl Session {
         self.collect_writes();
         self.outbox.push_back(Command::Lock);
         self.locking = true;
+        self.cancellation.cancel();
         self.state.apply(Event::Locked);
         self.flush();
     }
@@ -148,6 +154,7 @@ mod tests {
         let session = Session {
             state: AppState::new(false, PathBuf::from("/p"), false),
             commands,
+            cancellation: Cancellation::default(),
             events,
             outbox: VecDeque::new(),
             worker_lost: false,

@@ -301,6 +301,16 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   check.
 - [`tools/gui-stand/`](../tools/gui-stand/README.md): the GUI check with
   live data.
+- [iOS Rust bridge][ios-bridge]: presents the shared GUI and turns
+  UIKit lifecycle and gesture callbacks into session and view actions.
+- [iOS platform adapter][ios-platform]: implements shared clipboard
+  and Keychain calls through the native host.
+- [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.
+- [iOS layout model][ios-layout]: calculates safe-area, keyboard, and
+  landscape geometry for the phone views.
+- [iOS UIKit host][ios-native]: embeds GPUI and handles window,
+  lifecycle, and native text input.
+- [iOS input probe][ios-probe]: the initial keyboard experiment.
 - [iOS input handoff](../apps/ios/input_handoff.rs): Objective-C reference
   ownership and window backpointers, shared by the backend and host tests.
 - [iOS floating cursor](../apps/ios/floating_cursor.rs): routes the
@@ -308,6 +318,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [iOS native input tests](../apps/ios/tests/): a UIKit host for the
   production adapter and UI tests of password-to-text transitions.
   [runner](../apps/ios/test-input.sh) builds this host on a simulator.
+
+[ios-bridge]: ../apps/ios/rust/src/lib.rs
+[ios-platform]: ../apps/ios/rust/src/platform.rs
+[ios-mobile]: ../crates/im-gui/src/mobile.rs
+[ios-layout]: ../crates/im-gui/src/model/mobile.rs
+[ios-native]: ../apps/ios/native/
+[ios-probe]: ../tools/ios-input-spike/README.md
 
 ## documents
 

@@ -42,13 +42,14 @@ if "fn show_soft_keyboard(" not in text:
 if "text_input_view: Cell<*mut AnyObject>" not in text:
     old = "    text_input_view: *mut AnyObject,"
     init = "                text_input_view,"
-    if text.count(old) != 1 or text.count(init) != 1:
+    field = "self.text_input_view"
+    if (text.count(old) != 1 or text.count(init) != 1
+            or text.count(field) != 9):
         raise RuntimeError("pinned text input ownership changed")
     text = text.replace(old, "    text_input_view: Cell<*mut AnyObject>,")
     text = text.replace(init,
         "                text_input_view: Cell::new(text_input_view),")
-    text = text.replace("self.text_input_view",
-                        "self.text_input_view.get()")
+    text = text.replace(field, field + ".get()")
 input_hooks = """
     /// Borrow the UIKit input. The host uses this on the main thread.
     pub fn text_input_view_ptr(&self) -> *mut AnyObject {

@@ -32,8 +32,10 @@ takes an exclusive advisory `flock` on it before the password check and
 keeps it while the vault is open, so that only one client (`tnom` or
 `tnom-gui`) uses a profile at a time. the lock needs a local file system.
 `flock` on NFS and some network file systems does not exclude another host,
-so keep a profile on a local disk. a process that dies releases the lock. a
-second client gets the typed error `ProfileBusy`.
+so keep a profile on a local disk. a process that dies releases the lock.
+the app session cancels network waits when it locks, saves queued draft
+writes, and acknowledges the lock after dropping the vault. a second client
+gets the typed error `ProfileBusy`.
 
 `gui.json` is an optional file of `tnom-gui` in the profile directory. it
 is plain text, so it holds only values that say nothing about the chats:

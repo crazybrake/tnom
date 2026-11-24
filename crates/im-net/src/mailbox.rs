@@ -1,8 +1,8 @@
 use crate::{
     deadline::{operation_deadline, remaining},
-    Channel, Connector, TlsConnector,
+    Cancellation, Channel, Connector, TlsConnector,
 };
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use im_core::mailbox::{Mailbox, ServiceError};
 use im_wire::{
     read_frame, write_frame, Operation, Outcome, Reply, Request, Response,
@@ -32,6 +32,25 @@ impl RemoteMailbox {
             operation_deadline(deadline),
         )?;
         Ok(Self { channel: Some(channel), next_id: 1, deadline })
+    }
+
+    pub fn connect_cancellable(
+        endpoint: &str,
+        pin: Token,
+        deadline: Instant,
+        cancellation: Cancellation,
+    ) -> Result<Self> {
+        let channel = crate::tls::connect_cancellable(
+            endpoint,
+            pin,
+            operation_deadline(Some(deadline)),
+            Some(cancellation),
+        )?;
+        Ok(Self {
+            channel: Some(channel),
+            next_id: 1,
+            deadline: Some(deadline),
+        })
     }
 
     pub fn with_connector(
@@ -68,7 +87,7 @@ impl Mailbox for RemoteMailbox {
         write_frame(&mut channel, &request)
             .map_err(|_| anyhow!("request write failed"))?;
         let response: Response = read_frame(&mut channel)
-            .map_err(|_| anyhow!("invalid service response"))?;
+            .context("could not read service response")?;
         remaining(deadline)?;
         let outcome = check(&request, limit, response)?;
         self.channel = Some(channel);
@@ -112,7 +131,7 @@ impl Mailbox for RemoteMailbox {
                 }
             };
             let response = read_frame::<_, Response>(&mut channel)
-                .map_err(|_| anyhow!("invalid service response"))
+                .context("could not read service response")
                 .and_then(|response| {
                     remaining(deadline)?;
                     check(&request, limit, response)

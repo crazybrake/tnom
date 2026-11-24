@@ -61,7 +61,7 @@ state is in the table below.
 | gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | part 0 merged; main part done on `feat/gateways-e2`, not merged |
 | devices 3b: synced data | [design][devices-d] | no plan yet | later |
 | devices 3c: history | [design][devices-d] | no plan yet | later |
-| rename to tnom | [design][rename-d] | no plan yet | design written on `feat/rename-tnom` |
+| rename to tnom | [design][rename-d] | [plan][rename-p] | plan written on `feat/rename-tnom` |
 | iOS client | no design yet | no plan yet | later |
 
 ## the next stages
@@ -173,6 +173,7 @@ folder yet.
 [gw-pe1]: plans/2026-11-21-gateways-e-main.md
 [gw-e-d]: specs/2026-11-21-gateways-e-design.md
 [rename-d]: specs/2026-11-24-rename-tnom-design.md
+[rename-p]: plans/2026-11-24-rename-tnom.md
 [gw-pb]: plans/2026-11-14-gateways-b-client-access.md
 [gw-c-d]: specs/2026-11-15-gateways-c-invitations-design.md
 [gw-pc]: plans/2026-11-15-gateways-c-invitations.md

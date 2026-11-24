@@ -134,9 +134,9 @@ it is wide, and one of them when it is narrow. a chat can open in its own
 window, and each function works with the keyboard alone. `tnom-gui` and
 `tnom` use the same profiles, one client at a time: a lock file
 `profile.lock` makes the second client say "The profile is open in another
-tnom client; close it first". the log server prints a server code (`ims1:`)
-that holds the endpoint, the pin, and the enrollment secret, and both
-clients accept it at first start.
+client; close it first". the log server prints a server code (`ims1:`) that
+holds the endpoint, the pin, and the enrollment secret, and both clients
+accept it at first start.
 [`docs/evidence/gui-manual-check.md`](docs/evidence/gui-manual-check.md)
 lists the checks that need a person, a window, and a finger.
 
@@ -409,7 +409,7 @@ this signature permits.
 checks that the script leaves no key file on disk.
 
 `tnom` and `tnom-gui` can use the same profile, but only one at a time. the
-second client shows "The profile is open in another tnom client; close it
+second client shows "The profile is open in another client; close it
 first". close the first client and try again. closing the window of
 `tnom-gui` keeps the session and the sync running; click the Dock icon to
 open the window again, and press Cmd-Q to quit. `gui.json` in the profile

@@ -26,7 +26,7 @@ pub const VERIFY_WAITS: &str = "Verify needs the other person in the chat";
 const NO_LINK_REQUEST: &str = "No device waits to link";
 const MAX_DEBUG_ERRORS: usize = 8;
 const BUSY_TEXT: &str =
-    "The profile is open in another tnom client; close it first";
+    "The profile is open in another client; close it first";
 
 pub enum Phase {
     Locked { first: bool },

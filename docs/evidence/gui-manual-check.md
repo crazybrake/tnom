@@ -51,7 +51,7 @@ password; the profile opens and the Keychain entry is saved again.
 ## 6. busy profile with `tnom` open
 
 open the profile in `tnom`, then start `tnom-gui`. after the finger the
-screen says "The profile is open in another tnom client; close it first".
+screen says "The profile is open in another client; close it first".
 close `tnom`, press "Try again": the profile opens, and the Keychain entry
 stays.
 

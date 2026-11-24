@@ -13,7 +13,7 @@ use im_wire::Token;
 use zeroize::Zeroizing;
 
 pub const BUSY: &str =
-    "The profile is open in another tnom client; close it first";
+    "The profile is open in another client; close it first";
 const SHORT: &str = "Use at least 12 password bytes";
 const LONG: &str = "Use at most 1024 password bytes";
 const MISMATCH: &str = "Passwords do not match";

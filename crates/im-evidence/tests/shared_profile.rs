@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 const PASSWORD: &str = "synthetic shared profile password";
 const BUSY: &str =
-    "The profile is open in another tnom client; close it first";
+    "The profile is open in another client; close it first";
 
 struct Server {
     root: TempDir,

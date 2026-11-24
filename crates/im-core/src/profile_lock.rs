@@ -14,7 +14,7 @@ pub struct ProfileBusy;
 impl fmt::Display for ProfileBusy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "The profile is open in another tnom client; close it first",
+            "The profile is open in another client; close it first",
         )
     }
 }

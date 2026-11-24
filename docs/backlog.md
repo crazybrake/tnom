@@ -1282,6 +1282,18 @@ checks run only on the machine of the owner (AGENTS.md, "tests";
 - later: the coverage run of TESTING.md, and a check of the stored samples
   of released versions ([release 0.1](release.md), scenarios 12 and 14).
 
+## a long notice in a terminal form is cut
+
+found on 2026-11-24 in the rename to tnom. the forms of `tnom` (setup,
+unlock, link) show a notice on one line, cut to the room of the form (56
+cells, `fit` in [forms.rs](../crates/im-tui/src/view/forms.rs)). a longer
+text loses its end with no mark: the busy text with the product name read
+"close it fir". the rename made the busy text shorter ("another client"),
+but each other long notice (a server error, a redeem problem) is still cut.
+fix: wrap the notice over two or three lines in the form, or end a cut text
+with "…". test: a notice of 80 characters shows its last word in an
+80-column terminal.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

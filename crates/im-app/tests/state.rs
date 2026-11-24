@@ -483,7 +483,7 @@ fn a_busy_profile_shows_the_busy_text() {
     state.apply(Event::UnlockFailed(UnlockFailure::Busy));
     assert_eq!(
         notice(&state),
-        "The profile is open in another tnom client; close it first"
+        "The profile is open in another client; close it first"
     );
     assert_eq!(state.unlock_failure, Some(UnlockFailure::Busy));
     assert_eq!(state.startup_failures, 1);

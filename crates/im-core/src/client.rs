@@ -1024,9 +1024,16 @@ impl Client {
         })
     }
 
+    /// The decodes and the SQL writes of the client state since the
+    /// vault opened.
+    #[cfg(feature = "test-hooks")]
+    pub fn state_io(&self) -> crate::vault::RecordIo {
+        self.vault.record_io(STATE)
+    }
+
     fn state(&self) -> Result<State> {
         self.vault
-            .get(STATE)?
+            .get_cached(STATE)?
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 

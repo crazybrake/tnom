@@ -272,9 +272,28 @@ impl Vault {
         let tx = self.connection.transaction_with_behavior(
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let result = operation(&tx)?;
-        tx.commit()?;
+        let result = match operation(&tx) {
+            Ok(result) => result,
+            Err(error) => {
+                cache::discard(&tx);
+                return Err(error);
+            }
+        };
+        if let Err(error) = tx.commit() {
+            cache::discard(&self.connection);
+            return Err(error.into());
+        }
+        cache::commit(&self.connection);
         Ok(result)
+    }
+
+    /// A record through the cache of decoded records; see
+    /// [`cached_get`].
+    pub fn get_cached<T>(&self, key: &str) -> Result<Option<T>>
+    where
+        T: DeserializeOwned + Clone + Send + Sync + 'static,
+    {
+        cached_get(&self.connection, key)
     }
 
     pub fn get<T: DeserializeOwned>(
@@ -287,6 +306,19 @@ impl Vault {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn record_io(&self, key: &str) -> RecordIo {
+        cache::io(&self.connection, key)
+    }
+}
+
+/// The decodes and the SQL writes of one record.
+#[cfg(feature = "test-hooks")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RecordIo {
+    pub decodes: usize,
+    pub writes: usize,
 }
 
 pub fn record_get<T: DeserializeOwned>(
@@ -298,6 +330,8 @@ pub fn record_get<T: DeserializeOwned>(
             r.get(0)
         })
         .optional()?;
+    #[cfg(feature = "test-hooks")]
+    cache::count(conn, key, data.is_some(), false);
     data.map(|bytes| {
         serde_json::from_slice(&Zeroizing::new(bytes))
             .map_err(|_| anyhow!("invalid stored record"))
@@ -316,7 +350,212 @@ pub fn record_put<T: Serialize>(
          ON CONFLICT(k) DO UPDATE SET v=excluded.v",
         params![key, bytes.as_slice()],
     )?;
+    #[cfg(feature = "test-hooks")]
+    cache::count(conn, key, false, true);
     Ok(())
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        // No decoded record stays in memory after the vault closes.
+        cache::forget(&self.connection);
+    }
+}
+
+/// Reads a record that is decoded often (the client state) through a
+/// cache of its decoded value. One process holds a profile
+/// (`profile.lock`) and each write goes through [`cached_put`], so the
+/// cache holds what the database holds: a write in a transaction shows
+/// to the reads of that transaction, and it becomes the cached value
+/// only after the commit.
+pub fn cached_get<T>(conn: &Connection, key: &str) -> Result<Option<T>>
+where
+    T: DeserializeOwned + Clone + Send + Sync + 'static,
+{
+    if let Some(value) = cache::get::<T>(conn, key) {
+        return Ok(Some(value));
+    }
+    let value: Option<T> = record_get(conn, key)?;
+    if let Some(value) = &value {
+        cache::keep(conn, key, value.clone(), None);
+    }
+    Ok(value)
+}
+
+/// Writes a record of [`cached_get`]. `bytes` is its JSON form; a value
+/// with the same bytes as the current one is not written again.
+pub fn cached_put<T>(
+    conn: &Connection,
+    key: &str,
+    value: &T,
+    bytes: &[u8],
+) -> Result<()>
+where
+    T: Serialize + Clone + Send + Sync + 'static,
+{
+    let digest: [u8; 32] = {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes).into()
+    };
+    if cache::digest(conn, key) == Some(digest) {
+        return Ok(());
+    }
+    record_put(conn, key, value)?;
+    cache::stage(conn, key, value.clone(), digest);
+    Ok(())
+}
+
+mod cache {
+    use rusqlite::Connection;
+    use std::any::Any;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    type Value = (Arc<dyn Any + Send + Sync>, Option<[u8; 32]>);
+
+    /// The records of each open vault, by the path of its database.
+    #[derive(Default)]
+    struct Entry {
+        committed: Option<Value>,
+        /// A write of the running transaction.
+        pending: Option<Value>,
+        #[cfg(feature = "test-hooks")]
+        io: super::RecordIo,
+    }
+
+    static ENTRIES: Mutex<Option<HashMap<(String, String), Entry>>> =
+        Mutex::new(None);
+
+    fn with<T>(
+        conn: &Connection,
+        key: &str,
+        f: impl FnOnce(&mut Entry) -> T,
+    ) -> Option<T> {
+        let path = path(conn)?;
+        let mut entries =
+            ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = entries.get_or_insert_with(HashMap::new);
+        let entry = entries.entry((path, key.to_owned())).or_default();
+        Some(f(entry))
+    }
+
+    fn path(conn: &Connection) -> Option<String> {
+        conn.path().filter(|path| !path.is_empty()).map(str::to_owned)
+    }
+
+    pub(super) fn get<T: Clone + 'static>(
+        conn: &Connection,
+        key: &str,
+    ) -> Option<T> {
+        with(conn, key, |entry| {
+            let (value, _) =
+                entry.pending.as_ref().or(entry.committed.as_ref())?;
+            value.downcast_ref::<T>().cloned()
+        })
+        .flatten()
+    }
+
+    pub(super) fn keep<T: Send + Sync + 'static>(
+        conn: &Connection,
+        key: &str,
+        value: T,
+        digest: Option<[u8; 32]>,
+    ) {
+        with(conn, key, |entry| {
+            if entry.pending.is_none() {
+                entry.committed = Some((Arc::new(value), digest));
+            }
+        });
+    }
+
+    pub(super) fn digest(
+        conn: &Connection,
+        key: &str,
+    ) -> Option<[u8; 32]> {
+        with(conn, key, |entry| {
+            entry.pending.as_ref().or(entry.committed.as_ref())?.1
+        })
+        .flatten()
+    }
+
+    pub(super) fn stage<T: Send + Sync + 'static>(
+        conn: &Connection,
+        key: &str,
+        value: T,
+        digest: [u8; 32],
+    ) {
+        with(conn, key, |entry| {
+            entry.pending = Some((Arc::new(value), Some(digest)));
+        });
+    }
+
+    fn each(conn: &Connection, f: impl Fn(&mut Entry)) {
+        let Some(path) = path(conn) else {
+            return;
+        };
+        let mut entries =
+            ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entries) = entries.as_mut() else {
+            return;
+        };
+        entries
+            .iter_mut()
+            .filter(|((p, _), _)| *p == path)
+            .for_each(|(_, entry)| f(entry));
+    }
+
+    pub(super) fn commit(conn: &Connection) {
+        each(conn, |entry| {
+            if let Some(pending) = entry.pending.take() {
+                entry.committed = Some(pending);
+            }
+        });
+    }
+
+    pub(super) fn discard(conn: &Connection) {
+        each(conn, |entry| {
+            entry.pending = None;
+        });
+    }
+
+    pub(super) fn forget(conn: &Connection) {
+        let Some(path) = path(conn) else {
+            return;
+        };
+        let mut entries =
+            ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entries) = entries.as_mut() {
+            entries.retain(|(p, _), _| *p != path);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn held(path: &str, key: &str) -> bool {
+        let entries = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        entries.as_ref().is_some_and(|entries| {
+            entries
+                .get(&(path.to_owned(), key.to_owned()))
+                .is_some_and(|entry| entry.committed.is_some())
+        })
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn count(
+        conn: &Connection,
+        key: &str,
+        decode: bool,
+        write: bool,
+    ) {
+        with(conn, key, |entry| {
+            entry.io.decodes += usize::from(decode);
+            entry.io.writes += usize::from(write);
+        });
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn io(conn: &Connection, key: &str) -> super::RecordIo {
+        with(conn, key, |entry| entry.io).unwrap_or_default()
+    }
 }
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
@@ -356,6 +595,61 @@ mod tests {
     }
 
     const PASSWORD: &[u8] = b"synthetic test password";
+
+    fn put(conn: &Connection, value: &str) -> Result<()> {
+        let bytes = serde_json::to_vec(value)?;
+        cached_put(conn, "c", &value.to_owned(), &bytes)
+    }
+
+    #[test]
+    fn a_cached_write_shows_in_its_transaction_and_after_the_commit(
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut vault = Vault::create(&dir.path().join("p"), PASSWORD)?;
+        vault.transaction(|c| put(c, "one"))?;
+        let seen = vault.transaction(|c| {
+            put(c, "two")?;
+            cached_get::<String>(c, "c")
+        })?;
+        assert_eq!(seen.as_deref(), Some("two"));
+        assert_eq!(
+            vault.get_cached::<String>("c")?.as_deref(),
+            Some("two")
+        );
+        assert_eq!(vault.get::<String>("c")?.as_deref(), Some("two"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rolled_back_write_leaves_the_cache_as_it_was() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut vault = Vault::create(&dir.path().join("p"), PASSWORD)?;
+        vault.transaction(|c| put(c, "one"))?;
+        let failed = vault.transaction(|c| {
+            put(c, "two")?;
+            Err::<(), _>(anyhow!("stop"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(
+            vault.get_cached::<String>("c")?.as_deref(),
+            Some("one")
+        );
+        assert_eq!(vault.get::<String>("c")?.as_deref(), Some("one"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_vault_keeps_no_decoded_record() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        let mut vault = Vault::create(&path, PASSWORD)?;
+        vault.transaction(|c| put(c, "one"))?;
+        let db = vault.connection.path().unwrap_or_default().to_owned();
+        assert!(cache::held(&db, "c"));
+        drop(vault);
+        assert!(!cache::held(&db, "c"));
+        Ok(())
+    }
 
     #[test]
     fn read_only_open_works_while_the_profile_is_locked() -> Result<()> {

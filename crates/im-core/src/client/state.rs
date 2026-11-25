@@ -11,7 +11,7 @@ use crate::{
         GroupState, InviteKind, LogRef, MemberId, Role,
     },
     identity::{verification_code, SYMBOLS},
-    vault::{random_bytes, record_get, record_put},
+    vault::{cached_get, cached_put, random_bytes, record_get},
 };
 use anyhow::{anyhow, Result};
 use im_wire::{Blob, Fixed, LogId, SignedKeyList, Token};
@@ -27,7 +27,7 @@ pub(super) const MAX_OUTBOX: usize = 1000;
 const MAX_OWN_RECORDS: usize = 1024;
 const MAX_STATE: usize = 16 * 1024 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "StoredState")]
 pub(super) struct State {
     /// The servers of this profile. A device that waits for a link
@@ -990,7 +990,7 @@ impl State {
     }
 
     pub fn load(conn: &Connection) -> Result<Self> {
-        record_get(conn, STATE)?
+        cached_get(conn, STATE)?
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 
@@ -1018,7 +1018,7 @@ impl State {
         if bytes.len() > MAX_STATE {
             return Err(ClientProblem(Problem::ProfileFull).into());
         }
-        record_put(conn, STATE, self)
+        cached_put(conn, STATE, self, &bytes)
     }
 
     pub fn chat_index(&self, id: &str) -> Result<usize> {

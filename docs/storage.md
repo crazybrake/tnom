@@ -355,6 +355,16 @@ serialize state-changing operations per profile. each operation uses one
 database connection and one transaction. the OpenMLS provider borrows that
 connection while application repositories use the same transaction.
 
+the client state record (`client-state-v2`) goes through a cache of its
+decoded value in memory (`cached_get` and `cached_put` in `vault.rs`). one
+process holds a profile (`profile.lock`), and each write of the record goes
+through `cached_put`, so the cache holds what the database holds: a write
+shows to the later reads of its transaction and becomes the cached value
+only at the commit; a rolled-back transaction leaves the cache as it was. a
+write with the same bytes as the current value is not written again. the
+cache of a profile goes when its vault closes, so no decoded state stays in
+memory after a lock.
+
 for outgoing text:
 
 1. load the group and check setup, identity policy, and input bounds.

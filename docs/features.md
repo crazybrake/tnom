@@ -161,6 +161,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_deadline_reaches_open_and_later_mailboxes`,
   `a_mailbox_of_another_pin_is_not_used_for_the_same_id` (unit),
   `a_refused_save_leaves_no_mailbox_for_the_next_gateway`).
+- the client state record goes through a cache of its decoded value
+  (`cached_get`, `cached_put` in `vault.rs`): a read takes a copy, a write
+  of the same bytes is skipped, the cache changes only at a commit and goes
+  when the vault closes. a sync pass with no new records decodes and writes
+  no state. tests: `vault.rs`
+  (`a_cached_write_shows_in_its_transaction_and_after_the_commit`,
+  `a_rolled_back_write_leaves_the_cache_as_it_was`,
+  `a_closed_vault_keeps_no_decoded_record`),
+  `im-evidence/tests/sync_cost.rs`
+  (`a_quiet_pass_decodes_and_writes_no_state`; `the_time_of_a_quiet_pass`
+  is an ignored measurement).
 - MLS state lives in the openmls SQLite tables of the same vault. a deleted
   chat deletes its MLS group (`chat_crypto::forget`), unless a rejoined
   chat uses the same group ID.

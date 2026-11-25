@@ -1,0 +1,53 @@
+//! The cost of a sync pass with no new records. A pass runs each second,
+//! so it must not decode or write the whole client state for each chat.
+mod common;
+use anyhow::Result;
+use common::{named, pump, Fixture};
+use std::time::Instant;
+
+fn chats(count: usize) -> Result<(Fixture, im_core::client::Client)> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    for i in 0..count {
+        let code = alice.create_contact(&named(&format!("c{i}")))?;
+        bob.join(&code)?;
+        pump(&mut alice, &mut bob)?;
+    }
+    for chat in alice.snapshot()?.chats.clone() {
+        for n in 0..20 {
+            alice.send(chat.id.clone(), &format!("m{n}"))?;
+        }
+    }
+    pump(&mut alice, &mut bob)?;
+    alice.sync()?;
+    alice.sync()?;
+    Ok((fixture, alice))
+}
+
+#[test]
+fn a_quiet_pass_decodes_and_writes_no_state() -> Result<()> {
+    let (_fixture, mut alice) = chats(3)?;
+    let before = alice.state_io();
+    alice.sync()?;
+    let after = alice.state_io();
+    assert_eq!(after.decodes - before.decodes, 0, "decodes");
+    assert_eq!(after.writes - before.writes, 0, "writes");
+    Ok(())
+}
+
+/// A measurement, not a check: `cargo test --release -p im-evidence
+/// --test sync_cost -- --ignored --nocapture` prints the time of a pass
+/// with 17 chats of 20 messages and a server in the process (no network).
+#[test]
+#[ignore]
+fn the_time_of_a_quiet_pass() -> Result<()> {
+    let (_fixture, mut alice) = chats(17)?;
+    let started = Instant::now();
+    for _ in 0..20 {
+        alice.sync()?;
+    }
+    let pass = started.elapsed().as_millis() / 20;
+    eprintln!("a quiet pass with 17 chats: {pass} ms");
+    Ok(())
+}

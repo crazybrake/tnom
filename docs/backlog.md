@@ -916,6 +916,59 @@ process each second):
 the results go into `docs/` (a short table of the numbers and the machine),
 and each limit that the numbers move gets a backlog item.
 
+## end-to-end load and crash tests with 1000 and 10 000 people
+
+owner request 2026-11-25: end-to-end tests where 1000 people, and then 10
+000, each send 5 messages a second at the same time, with crashes on the
+way and an analysis of the bottlenecks. it goes with "load and memory
+measurements" above, which measures the server alone.
+
+the runs:
+
+- people: 1000 and 10 000 profiles, each with its own vault, started by
+  vouchers on one `tnomd` process (`--daily-registrations` and
+  `--chat-budget` raised for the run); a mix of direct chats and groups of
+  10, 100, and 1000 members.
+- load: each person sends 5 texts a second for 10 minutes (5000 and 50 000
+  texts a second in all), and each client runs its normal sync.
+- crashes during the load: kill `tnomd` and start it again; kill a part of
+  the clients (`SIGKILL`, also in a vault write) and open their profiles
+  again; cut the network of a part of the clients for a minute.
+- checks after each run: each sent text comes once to each member, in log
+  order, with no loss and no copy; each outbox is empty at the end; no
+  profile and no server database is damaged (`PRAGMA integrity_check`); the
+  hash chains of the groups agree; no key or text shows in a log.
+- numbers for each run: the time from a send to the receipt (median, p99,
+  max), the texts a second that the server takes, the CPU and the resident
+  memory of the server and of one client, the database and WAL size, the
+  refusals by limit (`quota`, the 64 connections), and the time to recover
+  after each crash.
+
+limits that block these runs today and that the analysis must name with
+numbers (`crates/im-server/src/lib.rs`, `main.rs`, `protocol.md`):
+
+- `MAX_CONNECTIONS` = 64 and one thread for each connection: 1000 clients
+  cannot connect at the same time.
+- one `Mutex` over the whole `QueueService`: the throughput of the server
+  is that of one thread.
+- the append rate of a log is 300 records a minute; a person with 5 texts a
+  second (300 a minute) fills it alone, and a group log of many senders
+  goes over it at once.
+- each client polls each of its chats each second (one `fetch` for each
+  chat), so the load of the server grows with people times chats even with
+  no new texts.
+- SQLite with one writer; the retention sweep and the statistics query hold
+  the lock.
+- the client: the state of a profile is one JSON record (see "a sync pass
+  decodes the whole profile again and again"), and a group of 1000 members
+  gives a large welcome (see "large groups and welcomes").
+
+the tool: a load driver in `tools/` that runs clients of `im-core` in
+threads or processes against a real `tnomd`, with a fixed seed, and writes
+a report. 10 000 clients need more than one machine or a client with no
+vault on disk. the results go into `docs/` with the machine, and each
+bottleneck gets a backlog item with its fix.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning
@@ -1308,14 +1361,15 @@ chats times the size of the whole history.
 a sent text shows at once since `35522e5`, so the composer does not wait; a
 delivery mark and a new message still wait for the pass.
 
-plan:
+done on `feat/sync-state-cache`: a cache of the decoded state in the vault,
+no write of an unchanged state, and the test
+`a_quiet_pass_decodes_and_writes_no_state`
+(`im-evidence/tests/sync_cost.rs`). a quiet pass of the probe now takes 158
+ms in a debug build and 15 ms in a release build;
+`the_time_of_a_quiet_pass` (ignored) measures it.
 
-1. now: a cache of the decoded state in the vault. one process holds a
-   profile (`profile.lock`), so the cache is right when it changes only
-   after a commit (a rolled-back transaction keeps the old cache).
-1. now: no save of the state when it did not change.
-1. a test counts the decodes and the saves of a pass with no new records:
-   at most one decode, no save.
+open:
+
 1. before 0.1: the history of each chat in a table of its own, out of the
    state record, so that the size of the history does not count in a pass.
    after 0.1 this needs a migration of the profiles.

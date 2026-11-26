@@ -547,6 +547,15 @@ impl Client {
     /// Sends waiting records and reads each chat log. The first network
     /// error is the result; the other chats still get their turn. A
     /// gateway that is down gets no more requests in this pass.
+    /// Sends the waiting records now, with no read of the logs, so that
+    /// a sent text does not wait for the next sync.
+    pub fn push(&mut self) -> Result<()> {
+        self.mailboxes.start_pass();
+        let result = self.flush();
+        self.status = self.mailboxes.end_pass();
+        result
+    }
+
     pub fn sync(&mut self) -> Result<()> {
         self.mailboxes.start_pass();
         let result = self.pass();

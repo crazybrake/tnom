@@ -1386,6 +1386,19 @@ of new records still fetches the rest one round trip at a time.
 
 open, by effect on a far server:
 
+1. send the appends of a flush together. today a sent text goes at once
+   (`Client::push`), but each record of the outbox waits its own round
+   trip, so ten texts in a row take about a second on a far server. the
+   flush decides on each record by the reply of the one before it: a
+   `quota` blocks the other records of its chat, a network error marks the
+   gateway down, an `unauthorized` in a group waits for new tokens. a batch
+   must keep these rules: send only the records that the loop would send,
+   take the replies in order, and never send a record again whose reply
+   came; an append is no read, so the worker must not send a batch of
+   appends again after a lost reply. the test: ten texts of one chat make
+   one batch, a `quota` on the third keeps the rest for the next sync, and
+   no record goes twice.
+
 1. the server tells of new records (long poll or a subscription), so no
    pass each second is needed; this needs async I/O in the client and the
    server, a stage of its own.

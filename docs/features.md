@@ -112,6 +112,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`a_repeated_post_to_a_closed_box_gets_its_first_number`); a stored join
   of before the answer slots is closed at load
   (`an_old_join_loads_and_ends_closed`).
+- a sent text goes at once: the worker calls `Client::push`
+  (`client/sync.rs`, the flush of the outbox with no read of the logs)
+  after `Client::send`, so the text reaches the server one round trip
+  later, not at the next sync; a failure leaves it in the outbox. test:
+  `im-app` worker `a_sent_text_goes_to_the_server_before_the_next_sync`.
 - the fetches of a pass go together: at the start of the chat loop,
   `fetch_ready_logs` (`client/sync.rs`) sends the first `fetch` of each
   ready chat of a gateway with `Mailboxes::fetch_together`

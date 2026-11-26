@@ -446,6 +446,9 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         }
         Command::Send(chat, text) => {
             client.send(chat.clone(), text.as_str())?;
+            // The text goes now, not at the next sync; a failure leaves
+            // it in the outbox for the sync.
+            let _ = client.push();
             Event::Sent(chat, text, client.snapshot()?)
         }
         Command::Verify(chat, code) => {
@@ -1006,6 +1009,25 @@ mod tests {
             }),
         );
         (mailbox, calls, batches)
+    }
+
+    #[test]
+    fn a_sent_text_goes_to_the_server_before_the_next_sync() {
+        let (_root, mut alice, mut bob, chat) = pair();
+        let event = apply(
+            &mut bob,
+            Command::Send(chat, Zeroizing::new("now".to_owned())),
+        );
+        assert!(matches!(event, Ok(Some(Event::Sent(..)))));
+        // Bob runs no sync; the text is on the server already.
+        alice.sync().unwrap();
+        let texts: Vec<String> = alice.snapshot().unwrap().chats[0]
+            .messages
+            .iter()
+            .filter(|m| !m.outgoing && m.event.is_none())
+            .map(|m| m.text.clone())
+            .collect();
+        assert_eq!(texts, ["now"]);
     }
 
     #[test]

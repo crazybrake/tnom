@@ -814,7 +814,7 @@ impl Client {
         right: Token,
         named: Option<tokens::Named>,
     ) -> Result<GatewayId> {
-        let mut state = self.state()?;
+        let mut state = (*self.state()?).clone();
         let known = state.gateway_by_pin(&connection.pin);
         if let Some(id) = known {
             ensure!(
@@ -1031,9 +1031,12 @@ impl Client {
         self.vault.record_io(STATE)
     }
 
-    fn state(&self) -> Result<State> {
+    /// The client state to read, shared with the cache of the vault: a
+    /// read copies nothing. A change goes through `State::load` in a
+    /// transaction.
+    fn state(&self) -> Result<std::sync::Arc<State>> {
         self.vault
-            .get_cached(STATE)?
+            .get_shared(STATE)?
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 
@@ -1405,7 +1408,7 @@ impl Client {
         &mut self,
         code: &ContactCode,
     ) -> Result<(State, GatewayId)> {
-        let state = self.state()?;
+        let state = (*self.state()?).clone();
         if let Some(id) = state.gateway_by_pin(&code.pin) {
             return Ok((state, id));
         }

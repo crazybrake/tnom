@@ -226,7 +226,7 @@ impl Client {
     /// the read token of this device.
     #[cfg(feature = "test-hooks")]
     pub fn link_answer(&self) -> Option<(u64, im_wire::Token)> {
-        let own = self.state().ok()?.own?;
+        let own = self.state().ok()?.own.clone()?;
         let answer = own.joining?.answer;
         Some((answer.number, answer.read))
     }
@@ -242,7 +242,7 @@ impl Client {
                 error
             });
         }
-        if let Some(own) = self.state()?.own {
+        if let Some(own) = self.state()?.own.clone() {
             ensure!(
                 own.gid.is_some() && own.pending.is_none(),
                 DeviceProblem::Busy
@@ -363,7 +363,7 @@ impl Client {
     /// Closes the join box of the open code and forgets its secret. A
     /// failed close only leaves a box that no device reads.
     fn close_offer(&mut self) -> Result<()> {
-        let Some(own) = self.state()?.own else {
+        let Some(own) = self.state()?.own.clone() else {
             return Ok(());
         };
         if let (Some(offer), Some(log), Some(manage)) =
@@ -529,7 +529,12 @@ impl Client {
             // the same bytes and the same hash, and gets the first
             // number.
             let refused = error.is::<ServiceError>()
-                || self.state()?.own.and_then(|own| own.joining).is_none();
+                || self
+                    .state()?
+                    .own
+                    .clone()
+                    .and_then(|own| own.joining)
+                    .is_none();
             if refused {
                 self.vault.transaction(|conn| {
                     let mut state = State::load(conn)?;
@@ -683,7 +688,7 @@ impl Client {
     /// welcome; the primary reads its link box, appends its commit,
     /// reads the self log, and sends the welcome.
     pub(super) fn sync_self(&mut self) -> Result<()> {
-        if self.state()?.own.is_none() {
+        if self.state()?.own.clone().is_none() {
             return Ok(());
         }
         self.await_link_welcome()?;
@@ -697,7 +702,8 @@ impl Client {
     }
 
     fn await_link_welcome(&mut self) -> Result<()> {
-        let Some(joining) = self.state()?.own.and_then(|own| own.joining)
+        let Some(joining) =
+            self.state()?.own.clone().and_then(|own| own.joining)
         else {
             return Ok(());
         };
@@ -793,7 +799,7 @@ impl Client {
     /// The primary takes the first request that opens with the secret
     /// of the code, and closes the box. An expired code closes too.
     fn read_offer(&mut self) -> Result<()> {
-        let Some(own) = self.state()?.own else {
+        let Some(own) = self.state()?.own.clone() else {
             return Ok(());
         };
         let (Some(offer), Some(log), Some(manage)) =
@@ -811,6 +817,7 @@ impl Client {
             let after = self
                 .state()?
                 .own
+                .clone()
                 .and_then(|own| own.offer)
                 .map_or(offer.after, |offer| offer.after);
             let Reply::Joins { requests } =
@@ -896,7 +903,7 @@ impl Client {
     }
 
     fn append_self_commit(&mut self) -> Result<()> {
-        let Some(own) = self.state()?.own else {
+        let Some(own) = self.state()?.own.clone() else {
             return Ok(());
         };
         let Some(pending) = own.pending.clone() else {
@@ -952,7 +959,7 @@ impl Client {
     /// echo never goes to MLS, because it is already the own epoch.
     fn read_self_log(&mut self) -> Result<()> {
         loop {
-            let Some(own) = self.state()?.own else {
+            let Some(own) = self.state()?.own.clone() else {
                 return Ok(());
             };
             let (Some(gid), Some(log)) =
@@ -1027,7 +1034,7 @@ impl Client {
     /// After the own commit merged, gives the welcome to the new
     /// device. A stop repeats only this step.
     fn send_link_welcome(&mut self) -> Result<()> {
-        let Some(own) = self.state()?.own else {
+        let Some(own) = self.state()?.own.clone() else {
             return Ok(());
         };
         let (Some(pending), Some(gid)) = (own.pending, own.gid) else {

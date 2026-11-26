@@ -289,7 +289,10 @@ impl Vault {
 
     /// A record through the cache of decoded records, shared and not
     /// copied; see [`cached_get`].
-    pub fn get_shared<T>(&self, key: &str) -> Result<Option<std::sync::Arc<T>>>
+    pub fn get_shared<T>(
+        &self,
+        key: &str,
+    ) -> Result<Option<std::sync::Arc<T>>>
     where
         T: DeserializeOwned + Clone + Send + Sync + 'static,
     {

@@ -1393,17 +1393,17 @@ impl Client {
 
     /// The number of transfers of chats to other devices.
     pub fn transfer_count(&self) -> Result<usize> {
-        Ok(self.state()?.own.map_or(0, |own| own.transfer.len()))
+        Ok(self.state()?.own.clone().map_or(0, |own| own.transfer.len()))
     }
 
     /// The number of chats that this device brings to the primary.
     pub fn adopts(&self) -> Result<usize> {
-        Ok(self.state()?.own.map_or(0, |own| own.adopts.len()))
+        Ok(self.state()?.own.clone().map_or(0, |own| own.adopts.len()))
     }
 
     /// The number of offered chats that this device did not join yet.
     pub fn arrivals(&self) -> Result<usize> {
-        Ok(self.state()?.own.map_or(0, |own| own.arrivals.len()))
+        Ok(self.state()?.own.clone().map_or(0, |own| own.arrivals.len()))
     }
 }
 

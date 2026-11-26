@@ -597,6 +597,10 @@ pub(super) struct Chat {
     /// Join boxes to close after their invitation ended.
     #[serde(default)]
     pub closing: Vec<LogId>,
+    /// Join boxes of ended invitations that the server closed, so that a
+    /// sync does not close them again.
+    #[serde(default)]
+    pub closed_boxes: Vec<LogId>,
     /// Added people whose welcome found the answer slot answered: an
     /// own commit removes each, as long as it stays a member.
     #[serde(default)]
@@ -1171,6 +1175,7 @@ impl Chat {
             box_cursors: Vec::new(),
             pending_commit: None,
             closing: Vec::new(),
+            closed_boxes: Vec::new(),
             refused_joiners: Vec::new(),
             leaving: false,
             departing: false,

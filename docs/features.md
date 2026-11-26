@@ -112,6 +112,21 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`a_repeated_post_to_a_closed_box_gets_its_first_number`); a stored join
   of before the answer slots is closed at load
   (`an_old_join_loads_and_ends_closed`).
+- the fetches of a pass go together: at the start of the chat loop,
+  `fetch_ready_logs` (`client/sync.rs`) sends the first `fetch` of each
+  ready chat of a gateway with `Mailboxes::fetch_together`
+  (`client/gateways.rs`, at most 64 in a batch), and `read_log` takes a
+  kept reply by log and cursor once, or asks again. `Mailbox::request_many`
+  gives the replies in order; `RemoteMailbox` (`im-net/src/mailbox.rs`)
+  writes each request before it reads a reply, so a pass waits one round
+  trip for each gateway, not one for each chat; the worker `LazyMailbox`
+  forwards a batch and sends it again once on a new connection. tests:
+  `im-evidence/tests/sync_cost.rs`
+  (`a_pass_sends_the_fetches_of_its_chats_together`), `im-net/tests/tls.rs`
+  (`a_batch_writes_each_request_before_it_reads_a_reply`,
+  `a_reply_out_of_step_fails_the_rest_of_the_batch`), `im-app` worker
+  (`a_batch_goes_to_the_connection_as_one_batch`,
+  `a_batch_on_a_closed_idle_connection_is_sent_again_once`).
 - one dead gateway does not stop the others: in a `sync()` pass, a gateway
   whose connect or request fails with a network error or `Unavailable` gets
   no more requests (`Mailboxes::start_pass`, `end_pass`), and `flush` sends

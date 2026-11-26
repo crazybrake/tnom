@@ -831,29 +831,51 @@ impl Client {
             return Ok(());
         };
         let now = now()?;
-        let mut boxes: Vec<LogId> = group
+        let ended: Vec<LogId> = group
             .invites
             .iter()
             .filter(|record| record.expires_at <= now)
             .map(|record| record.join_box.clone())
             .collect();
+        let mut boxes: Vec<LogId> = ended
+            .iter()
+            .filter(|join_box| !chat.closed_boxes.contains(join_box))
+            .cloned()
+            .collect();
         boxes.extend(chat.closing.iter().cloned());
-        // A failure only leaves a box that no manager reads.
+        // A failure only leaves a box that no manager reads. A box that
+        // the server answered for is closed, or gone.
         let gateway = chat.gateway;
+        let mut closed = Vec::new();
         for join_box in boxes {
             let Ok(mailbox) = self.mailboxes.get(&state, gateway) else {
                 break;
             };
-            let _ = mailbox.request(Operation::CloseJoinBox {
+            let reply = mailbox.request(Operation::CloseJoinBox {
                 log: log.log.clone(),
                 manage: manage.clone(),
-                join_box,
+                join_box: join_box.clone(),
             });
+            if reply.as_ref().is_ok()
+                || reply.is_err_and(|error| error.is::<ServiceError>())
+            {
+                closed.push(join_box);
+            }
         }
-        if !chat.closing.is_empty() {
+        // Only the boxes of listed invitations stay in the list.
+        let mut kept: Vec<LogId> = chat
+            .closed_boxes
+            .iter()
+            .chain(&closed)
+            .filter(|join_box| ended.contains(join_box))
+            .cloned()
+            .collect();
+        kept.dedup();
+        if !chat.closing.is_empty() || kept != chat.closed_boxes {
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 state.chats[index].closing.clear();
+                state.chats[index].closed_boxes = kept;
                 state.save(conn)
             })?;
         }

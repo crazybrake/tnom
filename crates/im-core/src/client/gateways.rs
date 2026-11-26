@@ -3,11 +3,16 @@
 use super::{gateway::GatewayId, state::State, ConnectionInfo, Problem};
 use crate::mailbox::{Mailbox, ServiceError};
 use anyhow::{anyhow, Result};
-use im_wire::{Code, Operation, Reply};
+use im_wire::{Code, LogId, Operation, Reply};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
 };
+
+/// The most fetches in one batch: the requests are small and the
+/// server reads them while it writes its replies, so a batch of this
+/// size never fills the buffers of a connection.
+const MAX_BATCH: usize = 64;
 
 /// Opens a mailbox for the server of a gateway.
 pub trait Connector: Send {
@@ -57,10 +62,26 @@ struct Watched {
     /// The features that the server named in its `hello`, asked at
     /// the first need and kept until the connection drops.
     features: Option<BTreeSet<String>>,
+    /// The replies of the fetches that a pass sent together, by log and
+    /// cursor. A write to a log drops its replies: they no longer show
+    /// the whole log.
+    fetched: BTreeMap<([u8; 32], u64), Reply>,
+}
+
+impl Watched {
+    fn forget_log(&mut self, operation: &Operation) {
+        let log = match operation {
+            Operation::Append { log, .. }
+            | Operation::DeleteRecord { log, .. } => log.0,
+            _ => return,
+        };
+        self.fetched.retain(|(kept, _), _| *kept != log);
+    }
 }
 
 impl Mailbox for Watched {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
+        self.forget_log(&operation);
         let reply = self.mailbox.request(operation);
         match &reply {
             Err(error) if is_down(error) => self.down = true,
@@ -68,6 +89,22 @@ impl Mailbox for Watched {
             Ok(_) => self.answered = true,
         }
         reply
+    }
+
+    fn request_many(
+        &mut self,
+        operations: Vec<Operation>,
+    ) -> Vec<Result<Reply>> {
+        operations.iter().for_each(|op| self.forget_log(op));
+        let replies = self.mailbox.request_many(operations);
+        for reply in &replies {
+            match reply {
+                Err(error) if is_down(error) => self.down = true,
+                Err(_) => {}
+                Ok(_) => self.answered = true,
+            }
+        }
+        replies
     }
 
     fn set_deadline(&mut self, deadline: Option<Instant>) {
@@ -98,6 +135,53 @@ impl Mailboxes {
             pass: false,
             last_answered: false,
         }
+    }
+
+    /// Sends the fetches of `logs` (log, read token, cursor) to the
+    /// gateway together and keeps each reply for [`Self::take_fetched`].
+    /// A failed fetch keeps nothing: the chat asks again on its own.
+    pub fn fetch_together(
+        &mut self,
+        state: &State,
+        gateway: GatewayId,
+        logs: &[(LogId, im_wire::Token, u64)],
+    ) {
+        for part in logs.chunks(MAX_BATCH) {
+            let operations = part
+                .iter()
+                .map(|(log, read, after)| Operation::Fetch {
+                    log: log.clone(),
+                    read: read.clone(),
+                    after: *after,
+                    limit: im_wire::MAX_FETCH,
+                })
+                .collect();
+            if self.get(state, gateway).is_err() {
+                return;
+            }
+            let Some(mailbox) = self.open.get_mut(&gateway) else {
+                return;
+            };
+            // A failed batch marks no gateway down: the requests of the
+            // chats ask again, and their failure marks it.
+            let replies = mailbox.mailbox.request_many(operations);
+            for ((log, _, after), reply) in part.iter().zip(replies) {
+                if let Ok(reply) = reply {
+                    mailbox.answered = true;
+                    mailbox.fetched.insert((log.0, *after), reply);
+                }
+            }
+        }
+    }
+
+    /// The kept reply of a fetch of this log from this cursor, once.
+    pub fn take_fetched(
+        &mut self,
+        gateway: GatewayId,
+        log: &LogId,
+        after: u64,
+    ) -> Option<Reply> {
+        self.open.get_mut(&gateway)?.fetched.remove(&(log.0, after))
     }
 
     /// The mailbox of a gateway. The first use connects to it. In a
@@ -138,6 +222,7 @@ impl Mailboxes {
                     down: false,
                     answered: false,
                     features: None,
+                    fetched: BTreeMap::new(),
                 },
             );
         }
@@ -233,6 +318,7 @@ impl Mailboxes {
     fn clear(&mut self) {
         self.refused.clear();
         for mailbox in self.open.values_mut() {
+            mailbox.fetched.clear();
             mailbox.down = false;
             mailbox.answered = false;
         }

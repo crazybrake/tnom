@@ -36,6 +36,18 @@ fn a_quiet_pass_decodes_and_writes_no_state() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_pass_sends_the_fetches_of_its_chats_together() -> Result<()> {
+    let (fixture, mut alice) = chats(3)?;
+    let batches = *fixture.shared.batches.lock().unwrap();
+    let fetches = fixture.shared.count("fetch");
+    alice.sync()?;
+    assert_eq!(*fixture.shared.batches.lock().unwrap() - batches, 1);
+    // each chat fetches its log once: the batch adds no fetch
+    assert_eq!(fixture.shared.count("fetch") - fetches, 3);
+    Ok(())
+}
+
 /// A measurement, not a check: `cargo test --release -p im-evidence
 /// --test sync_cost -- --ignored --nocapture` prints the time of a pass
 /// with 17 chats of 20 messages and a server in the process (no network).

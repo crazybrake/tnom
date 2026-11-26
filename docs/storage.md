@@ -89,6 +89,11 @@ transaction.
 
 application tables, all inside the encrypted database, represent:
 
+- closed join boxes: a group chat keeps `closed_boxes`, the join boxes of
+  ended invitations that the server closed (a reply or a service error), so
+  that a sync does not close them again; only the boxes of listed ended
+  invitations stay in it. a state of before the field loads with an empty
+  list.
 - gateways: the servers of the profile, in the key `gateways` of the client
   state. each has an ID (the first is 0), the endpoint, the pinned
   certificate, a shown name (the host of the endpoint), the registration

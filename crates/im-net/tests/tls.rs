@@ -12,6 +12,18 @@ fn serve(
     id_offset: u64,
     requests: usize,
 ) -> (String, im_wire::Token, thread::JoinHandle<()>) {
+    serve_with(outcome, version, id_offset, requests, false)
+}
+
+/// With `read_all`, the server reads each request before it answers
+/// the first one, as only a pipelined client can be served.
+fn serve_with(
+    outcome: Outcome,
+    version: u16,
+    id_offset: u64,
+    requests: usize,
+    read_all: bool,
+) -> (String, im_wire::Token, thread::JoinHandle<()>) {
     let key =
         rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
             .unwrap();
@@ -39,6 +51,26 @@ fn serve(
         let connection =
             rustls::ServerConnection::new(Arc::new(config)).unwrap();
         let mut stream = rustls::StreamOwned::new(connection, socket);
+        if read_all {
+            let mut ids = Vec::new();
+            for _ in 0..requests {
+                let Ok(request) =
+                    im_wire::read_frame::<_, Request>(&mut stream)
+                else {
+                    return;
+                };
+                ids.push(request.request_id);
+            }
+            for id in ids {
+                let response = Response {
+                    version,
+                    request_id: id + id_offset,
+                    outcome: outcome.clone(),
+                };
+                im_wire::write_frame(&mut stream, &response).unwrap();
+            }
+            return;
+        }
         for index in 0..requests {
             let request: Request = match im_wire::read_frame(&mut stream) {
                 Ok(request) => request,
@@ -83,6 +115,43 @@ fn pinned_tls_roundtrip_and_incremented_ids() -> Result<()> {
             Reply::Records { .. }
         ));
     }
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn a_batch_writes_each_request_before_it_reads_a_reply() -> Result<()> {
+    let (endpoint, pin, worker) = serve_with(
+        Outcome::Ok(Reply::Records { records: vec![], oldest: 1 }),
+        im_wire::PROTOCOL_VERSION,
+        0,
+        3,
+        true,
+    );
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    let replies = mailbox.request_many(vec![fetch(), fetch(), fetch()]);
+    assert_eq!(replies.len(), 3);
+    for reply in replies {
+        assert!(matches!(reply?, Reply::Records { .. }));
+    }
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn a_reply_out_of_step_fails_the_rest_of_the_batch() -> Result<()> {
+    let (endpoint, pin, worker) = serve_with(
+        Outcome::Ok(Reply::Records { records: vec![], oldest: 1 }),
+        im_wire::PROTOCOL_VERSION,
+        1,
+        2,
+        true,
+    );
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    let replies = mailbox.request_many(vec![fetch(), fetch()]);
+    assert!(replies.iter().all(Result::is_err));
+    // the connection went with the error
+    assert!(mailbox.request(fetch()).is_err());
     worker.join().unwrap();
     Ok(())
 }

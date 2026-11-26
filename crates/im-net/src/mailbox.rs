@@ -59,6 +59,87 @@ impl Mailbox for RemoteMailbox {
     fn request(&mut self, operation: Operation) -> Result<Reply> {
         let deadline = operation_deadline(self.deadline);
         remaining(deadline)?;
+        let (request, limit) = self.prepare(operation)?;
+        let mut channel = self
+            .channel
+            .take()
+            .ok_or_else(|| anyhow!("connection unavailable"))?;
+        channel.set_deadline(Some(deadline))?;
+        write_frame(&mut channel, &request)
+            .map_err(|_| anyhow!("request write failed"))?;
+        let response: Response = read_frame(&mut channel)
+            .map_err(|_| anyhow!("invalid service response"))?;
+        remaining(deadline)?;
+        let outcome = check(&request, limit, response)?;
+        self.channel = Some(channel);
+        outcome
+    }
+
+    fn request_many(
+        &mut self,
+        operations: Vec<Operation>,
+    ) -> Vec<Result<Reply>> {
+        let count = operations.len();
+        let failed = |count: usize, why: &'static str| {
+            (0..count).map(|_| Err(anyhow!(why))).collect::<Vec<_>>()
+        };
+        let deadline = operation_deadline(self.deadline);
+        if remaining(deadline).is_err() {
+            return failed(count, "network deadline exceeded");
+        }
+        let prepared: Vec<Result<(Request, usize)>> =
+            operations.into_iter().map(|op| self.prepare(op)).collect();
+        let Some(mut channel) = self.channel.take() else {
+            return failed(count, "connection unavailable");
+        };
+        if channel.set_deadline(Some(deadline)).is_err() {
+            return failed(count, "connection unavailable");
+        }
+        // Each request goes out before the first reply is read, so the
+        // batch waits one round trip.
+        for (request, _) in prepared.iter().flatten() {
+            if write_frame(&mut channel, request).is_err() {
+                return failed(count, "request write failed");
+            }
+        }
+        let mut replies = Vec::with_capacity(count);
+        for prepared in prepared {
+            let (request, limit) = match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    replies.push(Err(error));
+                    continue;
+                }
+            };
+            let response = read_frame::<_, Response>(&mut channel)
+                .map_err(|_| anyhow!("invalid service response"))
+                .and_then(|response| {
+                    remaining(deadline)?;
+                    check(&request, limit, response)
+                });
+            match response {
+                Ok(outcome) => replies.push(outcome),
+                // The connection is no longer in step: it goes, and the
+                // rest of the batch fails.
+                Err(error) => {
+                    replies.push(Err(error));
+                    let rest = count - replies.len();
+                    replies.extend(failed(rest, "connection unavailable"));
+                    return replies;
+                }
+            }
+        }
+        self.channel = Some(channel);
+        replies
+    }
+}
+
+impl RemoteMailbox {
+    /// Checks the bounds of a request and gives it its ID.
+    fn prepare(
+        &mut self,
+        operation: Operation,
+    ) -> Result<(Request, usize)> {
         let limit = match &operation {
             Operation::Fetch { limit, .. } => {
                 ensure!((1..=32).contains(limit), "invalid fetch limit");
@@ -70,97 +151,82 @@ impl Mailbox for RemoteMailbox {
         self.next_id = id
             .checked_add(1)
             .ok_or_else(|| anyhow!("request ID exhausted"))?;
-        let mut channel = self
-            .channel
-            .take()
-            .ok_or_else(|| anyhow!("connection unavailable"))?;
-        channel.set_deadline(Some(deadline))?;
         let request = Request {
             version: PROTOCOL_VERSION,
             request_id: id,
             operation,
         };
-        write_frame(&mut channel, &request)
-            .map_err(|_| anyhow!("request write failed"))?;
-        let response: Response = read_frame(&mut channel)
-            .map_err(|_| anyhow!("invalid service response"))?;
-        remaining(deadline)?;
-        ensure!(
-            response.version == PROTOCOL_VERSION,
-            "unsupported response version"
-        );
-        ensure!(response.request_id == id, "response ID mismatch");
-        if let Outcome::Ok(reply) = &response.outcome {
-            ensure!(
-                matches!(
-                    (&request.operation, reply),
-                    (Operation::Hello {}, Reply::Hello { .. })
-                        | (Operation::CheckEnrollment { .. }, Reply::Done)
-                        | (Operation::CreateLog { .. }, Reply::Log { .. })
-                        | (
-                            Operation::Append { .. },
-                            Reply::Appended { .. }
-                        )
-                        | (Operation::Fetch { .. }, Reply::Records { .. })
-                        | (
-                            Operation::CreateJoinBox { .. },
-                            Reply::JoinBox { .. }
-                        )
-                        | (
-                            Operation::PostJoin { .. },
-                            Reply::Posted { .. }
-                        )
-                        | (Operation::Answer { .. }, Reply::Done)
-                        | (
-                            Operation::FetchAnswer { .. },
-                            Reply::Answer { .. }
-                        )
-                        | (
-                            Operation::FetchJoins { .. },
-                            Reply::Joins { .. }
-                        )
-                        | (Operation::CloseJoinBox { .. }, Reply::Done)
-                        | (Operation::RotateTokens { .. }, Reply::Done)
-                        | (Operation::DeleteRecord { .. }, Reply::Done)
-                        | (
-                            Operation::TokenKeys { .. },
-                            Reply::TokenKeys { .. }
-                        )
-                        | (
-                            Operation::Redeem { .. },
-                            Reply::Registered { .. }
-                        )
-                        | (Operation::Issue { .. }, Reply::Issued { .. })
-                        | (
-                            Operation::Exchange { .. },
-                            Reply::Issued { .. }
-                        )
-                        | (Operation::MakeRight { .. }, Reply::Done)
-                        | (
-                            Operation::Balance { .. },
-                            Reply::Balance { .. }
-                        )
-                        | (
-                            Operation::DeleteLog { .. },
-                            Reply::Refunded { .. }
-                        )
-                ),
-                "response kind mismatch"
-            );
-        }
-        match &response.outcome {
-            Outcome::Ok(Reply::Records { records, .. }) => {
-                ensure!(records.len() <= limit, "invalid fetch batch");
-            }
-            Outcome::Ok(Reply::Joins { requests }) => {
-                ensure!(requests.len() <= 32, "invalid join batch");
-            }
-            _ => {}
-        }
-        self.channel = Some(channel);
-        match response.outcome {
-            Outcome::Ok(reply) => Ok(reply),
-            Outcome::Error(code) => Err(ServiceError(code).into()),
-        }
+        Ok((request, limit))
     }
+}
+
+/// Checks a response against its request. The outer error means that
+/// the connection is out of step; the inner one is the error of the
+/// service.
+fn check(
+    request: &Request,
+    limit: usize,
+    response: Response,
+) -> Result<Result<Reply>> {
+    ensure!(
+        response.version == PROTOCOL_VERSION,
+        "unsupported response version"
+    );
+    ensure!(
+        response.request_id == request.request_id,
+        "response ID mismatch"
+    );
+    if let Outcome::Ok(reply) = &response.outcome {
+        ensure!(
+            matches!(
+                (&request.operation, reply),
+                (Operation::Hello {}, Reply::Hello { .. })
+                    | (Operation::CheckEnrollment { .. }, Reply::Done)
+                    | (Operation::CreateLog { .. }, Reply::Log { .. })
+                    | (Operation::Append { .. }, Reply::Appended { .. })
+                    | (Operation::Fetch { .. }, Reply::Records { .. })
+                    | (
+                        Operation::CreateJoinBox { .. },
+                        Reply::JoinBox { .. }
+                    )
+                    | (Operation::PostJoin { .. }, Reply::Posted { .. })
+                    | (Operation::Answer { .. }, Reply::Done)
+                    | (
+                        Operation::FetchAnswer { .. },
+                        Reply::Answer { .. }
+                    )
+                    | (Operation::FetchJoins { .. }, Reply::Joins { .. })
+                    | (Operation::CloseJoinBox { .. }, Reply::Done)
+                    | (Operation::RotateTokens { .. }, Reply::Done)
+                    | (Operation::DeleteRecord { .. }, Reply::Done)
+                    | (
+                        Operation::TokenKeys { .. },
+                        Reply::TokenKeys { .. }
+                    )
+                    | (Operation::Redeem { .. }, Reply::Registered { .. })
+                    | (Operation::Issue { .. }, Reply::Issued { .. })
+                    | (Operation::Exchange { .. }, Reply::Issued { .. })
+                    | (Operation::MakeRight { .. }, Reply::Done)
+                    | (Operation::Balance { .. }, Reply::Balance { .. })
+                    | (
+                        Operation::DeleteLog { .. },
+                        Reply::Refunded { .. }
+                    )
+            ),
+            "response kind mismatch"
+        );
+    }
+    match &response.outcome {
+        Outcome::Ok(Reply::Records { records, .. }) => {
+            ensure!(records.len() <= limit, "invalid fetch batch");
+        }
+        Outcome::Ok(Reply::Joins { requests }) => {
+            ensure!(requests.len() <= 32, "invalid join batch");
+        }
+        _ => {}
+    }
+    Ok(match response.outcome {
+        Outcome::Ok(reply) => Ok(reply),
+        Outcome::Error(code) => Err(ServiceError(code).into()),
+    })
 }

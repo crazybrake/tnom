@@ -969,6 +969,22 @@ a report. 10 000 clients need more than one machine or a client with no
 vault on disk. the results go into `docs/` with the machine, and each
 bottleneck gets a backlog item with its fix.
 
+## old flags of the programs and the server
+
+owner request 2026-11-26: list the flags and environment values of `tnom`,
+`tnom-gui`, and `tnomd`, find the ones that no current path needs, and
+remove them, with their code, tests, and documents.
+
+candidates to check first: the enrollment flags and values (`tnomd --setup`
+output of the enrollment secret, `--show-enrollment`,
+`--rotate-enrollment`, `TNOM_DEBUG_ENROLLMENT`), since a profile starts by
+a voucher or an invitation now (stage E); the old code forms that only give
+"older version" (`imv1:`); and each flag that only a test or a debug path
+uses. for each flag: who uses it (a person, a script, a test, the service
+guide), and whether a removal changes the data or the protocol. the result
+goes into README.md and the matching documents, as each flag has its
+default and an example there.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning
@@ -1363,12 +1379,13 @@ same bytes; `a_quiet_pass_decodes_and_writes_no_state`
 17 chats. the server also no longer writes on each read (`touch` once a
 day).
 
+done on `feat/sync-state-cache`: the first fetch of each chat of a gateway
+goes in one batch (`fetch_ready_logs`, `Mailbox::request_many`), so a pass
+waits one round trip for each gateway. a chat that has more than one page
+of new records still fetches the rest one round trip at a time.
+
 open, by effect on a far server:
 
-1. send the requests of a pass to a gateway together: write each `fetch`
-   first, then read the replies in order (one connection; the server
-   answers in order). a pass then waits about one round trip, not one for
-   each chat. no protocol change.
 1. the server tells of new records (long poll or a subscription), so no
    pass each second is needed; this needs async I/O in the client and the
    server, a stage of its own.

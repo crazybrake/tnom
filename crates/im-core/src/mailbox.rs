@@ -25,5 +25,16 @@ impl std::error::Error for ServiceError {}
 pub trait Mailbox: Send {
     fn request(&mut self, operation: Operation) -> Result<Reply>;
 
+    /// Sends each request and gives the replies in the same order. A
+    /// network mailbox writes all requests before it reads the first
+    /// reply, so the batch waits one round trip, not one for each
+    /// request.
+    fn request_many(
+        &mut self,
+        operations: Vec<Operation>,
+    ) -> Vec<Result<Reply>> {
+        operations.into_iter().map(|op| self.request(op)).collect()
+    }
+
     fn set_deadline(&mut self, _deadline: Option<Instant>) {}
 }

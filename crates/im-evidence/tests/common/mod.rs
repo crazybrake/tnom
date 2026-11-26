@@ -97,6 +97,8 @@ pub struct Shared {
     pub rotations: Arc<Mutex<usize>>,
     /// The requests that reached this service, faults included.
     pub requests: Arc<Mutex<usize>>,
+    /// The `request_many` calls with more than one request.
+    pub batches: Arc<Mutex<usize>>,
     /// Each request that the service handled, as JSON.
     pub seen: Arc<Mutex<Vec<String>>>,
     /// The ID of each log that this service made, as base64url.
@@ -130,6 +132,7 @@ impl Shared {
             refused: Arc::new(Mutex::new(0)),
             rotations: Arc::new(Mutex::new(0)),
             requests: Arc::new(Mutex::new(0)),
+            batches: Arc::new(Mutex::new(0)),
             seen: Arc::default(),
             logs: Arc::default(),
             identity: Arc::new(identity),
@@ -283,6 +286,16 @@ impl Direct {
 }
 
 impl Mailbox for Direct {
+    fn request_many(
+        &mut self,
+        operations: Vec<Operation>,
+    ) -> Vec<Result<Reply>> {
+        if operations.len() > 1 {
+            *self.0.batches.lock().unwrap() += 1;
+        }
+        operations.into_iter().map(|op| self.request(op)).collect()
+    }
+
     fn request(&mut self, operation: Operation) -> Result<Reply> {
         *self.0.requests.lock().unwrap() += 1;
         let fault = *self.0.fault.lock().unwrap();

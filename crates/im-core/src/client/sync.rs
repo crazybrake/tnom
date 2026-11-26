@@ -566,6 +566,7 @@ impl Client {
         if let Err(error) = self.flush() {
             first.get_or_insert(error);
         }
+        self.fetch_ready_logs()?;
         let ids: Vec<String> =
             self.state()?.chats.iter().map(|c| c.id.clone()).collect();
         for id in ids {
@@ -935,6 +936,32 @@ impl Client {
         })
     }
 
+    /// Sends the first fetch of each ready chat of a gateway together,
+    /// so that a pass waits one round trip for each gateway, not one for
+    /// each chat. `read_log` takes these replies.
+    fn fetch_ready_logs(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let mut logs: std::collections::BTreeMap<
+            super::gateway::GatewayId,
+            Vec<(im_wire::LogId, Token, u64)>,
+        > = std::collections::BTreeMap::new();
+        for chat in &state.chats {
+            let (Stage::Ready, Some(log)) = (&chat.stage, &chat.log)
+            else {
+                continue;
+            };
+            logs.entry(chat.gateway).or_default().push((
+                log.log.clone(),
+                log.read.clone(),
+                chat.cursor,
+            ));
+        }
+        for (gateway, logs) in logs {
+            self.mailboxes.fetch_together(&state, gateway, &logs);
+        }
+        Ok(())
+    }
+
     pub(super) fn read_log(&mut self, id: &str) -> Result<()> {
         loop {
             let state = self.state()?;
@@ -942,16 +969,24 @@ impl Client {
             let chat = &state.chats[index];
             let log = chat.log.clone().ok_or_else(invalid)?;
             let cursor = chat.cursor;
-            let Reply::Records { records, oldest } = self
-                .mailboxes
-                .get(&state, chat.gateway)?
-                .request(Operation::Fetch {
-                    log: log.log,
-                    read: log.read,
-                    after: cursor,
-                    limit: MAX_FETCH,
-                })?
-            else {
+            let kept = self.mailboxes.take_fetched(
+                chat.gateway,
+                &log.log,
+                cursor,
+            );
+            let reply = match kept {
+                Some(reply) => reply,
+                None => self
+                    .mailboxes
+                    .get(&state, chat.gateway)?
+                    .request(Operation::Fetch {
+                        log: log.log,
+                        read: log.read,
+                        after: cursor,
+                        limit: MAX_FETCH,
+                    })?,
+            };
+            let Reply::Records { records, oldest } = reply else {
                 return Err(anyhow!("unexpected service response"));
             };
             let missed = cursor > 0 && oldest > cursor + 1;

@@ -17,14 +17,19 @@ timestamps are Unix seconds. obtain random identifiers and secrets from the
 operating system random source.
 
 each service frame is a four-byte length followed by one UTF-8 JSON object.
-the length excludes its own four bytes. reject zero-length frames and
-lengths above 262144 bytes before reading or allocating the body. requests
-and responses have `version: 4`. the server takes the versions
-`MIN_VERSION` to `PROTOCOL_VERSION` (both 4). it reads `version` before the
-strict parse of the operation: a version under `MIN_VERSION` gets the error
-code `upgrade` (the client shows "Update the app to use this server"), and
-a version over `PROTOCOL_VERSION` gets `invalid`. there is no compatibility
-with version 3.
+the server reads the requests of one connection in order and answers each
+before it reads the next, so a client may write several requests before it
+reads the first reply (a pipeline) and gets the replies in the same order,
+each with the `request_id` of its request. a client that pipelines sends
+reads only and checks each `request_id`; a reply out of step ends the
+connection. the length excludes its own four bytes. reject zero-length
+frames and lengths above 262144 bytes before reading or allocating the
+body. requests and responses have `version: 4`. the server takes the
+versions `MIN_VERSION` to `PROTOCOL_VERSION` (both 4). it reads `version`
+before the strict parse of the operation: a version under `MIN_VERSION`
+gets the error code `upgrade` (the client shows "Update the app to use this
+server"), and a version over `PROTOCOL_VERSION` gets `invalid`. there is no
+compatibility with version 3.
 
 `hello {}` asks for the range and the features of the server. the reply is
 `hello {min, max, features}`: `min` and `max` are the versions that the

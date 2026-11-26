@@ -2199,3 +2199,20 @@ fn join_with_note_refuses_an_at_once_code() -> Result<()> {
     bob.join(&code)?;
     Ok(())
 }
+
+#[test]
+fn an_ended_invitation_closes_its_box_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, _bob, _, _code) = link_group(&fixture)?;
+    // The link lives 7 days.
+    Client::advance_clock(9 * 24 * 60 * 60);
+    advance_server_clock(9 * 24 * 60 * 60);
+    alice.sync()?;
+    let closes = fixture.shared.count("close_join_box");
+    assert!(closes >= 1);
+    alice.sync()?;
+    alice.sync()?;
+    // A closed box gets no second close: each would cost a round trip.
+    assert_eq!(fixture.shared.count("close_join_box"), closes);
+    Ok(())
+}

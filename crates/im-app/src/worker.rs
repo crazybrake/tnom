@@ -314,9 +314,63 @@ impl LazyMailbox {
         }
         result
     }
+
+    fn send_many(
+        &mut self,
+        operations: Vec<Operation>,
+        deadline: Instant,
+    ) -> Vec<Result<Reply>> {
+        if self.remote.is_none() {
+            match (self.connect)(&self.connection, deadline) {
+                Ok(remote) => self.remote = Some(remote),
+                Err(error) => {
+                    let text = format!("{error:#}");
+                    return operations
+                        .iter()
+                        .map(|_| Err(anyhow!(text.clone())))
+                        .collect();
+                }
+            }
+        }
+        let Some(remote) = self.remote.as_mut() else {
+            return operations
+                .iter()
+                .map(|_| Err(anyhow!("connection unavailable")))
+                .collect();
+        };
+        remote.set_deadline(Some(deadline));
+        let replies = remote.request_many(operations);
+        if replies.iter().any(|reply| {
+            reply.as_ref().is_err_and(|error| !error.is::<ServiceError>())
+        }) {
+            self.remote = None;
+        }
+        replies
+    }
 }
 
 impl Mailbox for LazyMailbox {
+    fn request_many(
+        &mut self,
+        operations: Vec<Operation>,
+    ) -> Vec<Result<Reply>> {
+        for operation in &operations {
+            tracing::debug!(operation = operation.kind(), "request");
+        }
+        let local = Instant::now() + Duration::from_secs(10);
+        let deadline =
+            self.deadline.map_or(local, |outer| outer.min(local));
+        // As for one request: an old connection that the server closed
+        // fails before the batch arrives, and one new connection tries
+        // again. A batch holds reads only.
+        let reused = self.remote.is_some();
+        let replies = self.send_many(operations.clone(), deadline);
+        if reused && self.remote.is_none() {
+            return self.send_many(operations, deadline);
+        }
+        replies
+    }
+
     fn set_deadline(&mut self, deadline: Option<Instant>) {
         self.deadline = deadline;
         if let Some(remote) = self.remote.as_mut() {
@@ -900,9 +954,18 @@ mod tests {
     struct Flaky {
         good: usize,
         calls: Arc<Mutex<usize>>,
+        batches: Arc<Mutex<usize>>,
     }
 
     impl Mailbox for Flaky {
+        fn request_many(
+            &mut self,
+            operations: Vec<Operation>,
+        ) -> Vec<Result<Reply>> {
+            *self.batches.lock().unwrap() += 1;
+            operations.into_iter().map(|op| self.request(op)).collect()
+        }
+
         fn request(&mut self, _operation: Operation) -> Result<Reply> {
             *self.calls.lock().unwrap() += 1;
             if self.good == 0 {
@@ -914,8 +977,17 @@ mod tests {
     }
 
     fn lazy(goods: Vec<usize>) -> (LazyMailbox, Arc<Mutex<usize>>) {
+        let (mailbox, calls, _) = lazy_batches(goods);
+        (mailbox, calls)
+    }
+
+    fn lazy_batches(
+        goods: Vec<usize>,
+    ) -> (LazyMailbox, Arc<Mutex<usize>>, Arc<Mutex<usize>>) {
         let calls = Arc::new(Mutex::new(0));
+        let batches = Arc::new(Mutex::new(0));
         let connects = calls.clone();
+        let counted = batches.clone();
         let mut goods = goods.into_iter();
         let connection = ConnectionInfo {
             endpoint: "127.0.0.1:1".into(),
@@ -926,11 +998,34 @@ mod tests {
             Box::new(move |_, _| {
                 let good =
                     goods.next().ok_or_else(|| anyhow!("refused"))?;
-                Ok(Box::new(Flaky { good, calls: connects.clone() })
-                    as Box<dyn Mailbox>)
+                Ok(Box::new(Flaky {
+                    good,
+                    calls: connects.clone(),
+                    batches: counted.clone(),
+                }) as Box<dyn Mailbox>)
             }),
         );
-        (mailbox, calls)
+        (mailbox, calls, batches)
+    }
+
+    #[test]
+    fn a_batch_goes_to_the_connection_as_one_batch() {
+        let (mut mailbox, calls, batches) = lazy_batches(vec![5]);
+        let replies =
+            mailbox.request_many(vec![check(), check(), check()]);
+        assert!(replies.iter().all(Result::is_ok));
+        assert_eq!(*batches.lock().unwrap(), 1);
+        assert_eq!(*calls.lock().unwrap(), 3);
+    }
+
+    #[test]
+    fn a_batch_on_a_closed_idle_connection_is_sent_again_once() {
+        // The first connection was closed by the server at once.
+        let (mut mailbox, _, batches) = lazy_batches(vec![1, 5]);
+        assert!(mailbox.request(check()).is_ok());
+        let replies = mailbox.request_many(vec![check(), check()]);
+        assert!(replies.iter().all(Result::is_ok));
+        assert_eq!(*batches.lock().unwrap(), 2);
     }
 
     fn check() -> Operation {

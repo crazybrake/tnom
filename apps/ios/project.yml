@@ -17,6 +17,8 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Im
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: native/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: im

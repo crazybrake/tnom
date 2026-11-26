@@ -145,6 +145,16 @@ impl Shell {
             cx.observe_in(&bridge, window, |this, bridge, window, cx| {
                 this.check_gone(window, cx);
                 if crate::mobile::is_phone(cx)
+                    && bridge.update(cx, |bridge, _| {
+                        bridge.session.state.take_chat_left(this.view)
+                    })
+                {
+                    window.dismiss_virtual_keyboard();
+                    this.phone_info_open = None;
+                    this.finish_info_close(window, cx);
+                    this.open_list(window, cx);
+                }
+                if crate::mobile::is_phone(cx)
                     && this.has_chat(cx)
                     && bridge.update(cx, |bridge, _| {
                         bridge.session.state.take_created_group(this.view)
@@ -1387,6 +1397,62 @@ mod tests {
             }),
             "keep this draft"
         );
+    }
+
+    #[gpui::test]
+    fn phone_leaving_a_group_closes_info_and_returns_to_the_list(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = group_shell(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (shell, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(393.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.show_info(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(shell.read_with(cx, |shell, cx| shell.info.read(cx).open));
+        cx.update(|_, cx| {
+            shell.read(cx).info.clone().update(cx, |info, cx| {
+                info.ask_leave(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        cx.update(|_, cx| {
+            shell.read(cx).info.clone().update(cx, |info, cx| {
+                info.confirm_leave(true, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.leave_pending("g")
+        }));
+        bridge.update(cx, |bridge, cx| {
+            let mut snapshot = bridge.session.state.snapshot.clone();
+            snapshot.chats = vec![crate::model::fixtures::group(
+                "other",
+                "Other",
+                im_core::group::Rights::ALL,
+            )];
+            bridge.session.state.apply(Event::ChatLeft(
+                "g".into(),
+                "You left the group",
+                snapshot,
+            ));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!shell.read_with(cx, |shell, cx| shell.info.read(cx).open));
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.narrow),
+            Narrow::List
+        );
+        assert!(cx.debug_bounds("info-over").is_none());
+        assert!(cx.debug_bounds("message-feed").is_none());
+        assert!(cx.debug_bounds("new-chat").is_some());
     }
 
     #[gpui::test]

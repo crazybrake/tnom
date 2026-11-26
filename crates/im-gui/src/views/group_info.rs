@@ -23,8 +23,7 @@ use gpui::{
 use gpui_component::button::ButtonVariants;
 use gpui_component::checkbox::Checkbox;
 use gpui_component::menu::PopupMenu;
-use gpui_component::ActiveTheme;
-use gpui_component::Sizable;
+use gpui_component::{ActiveTheme, Disableable, Sizable};
 use im_app::action::Action;
 use im_app::commands::{
     LINK_DAYS, LINK_USES, MAX_LINK_DAYS, MAX_LINK_USES,
@@ -834,6 +833,9 @@ impl InfoPanel {
 
     pub(crate) fn leave_button(&self, cx: &mut Context<Self>) -> Div {
         let phone = crate::mobile::is_phone(cx);
+        let leaving = self.group_chat(cx).is_some_and(|chat| {
+            self.bridge().read(cx).session.state.leave_pending(&chat.id)
+        });
         let (id, label) = match (self.direct(cx), phone) {
             (true, true) => ("delete-chat", "Delete chat"),
             (true, false) => ("delete-chat", "Delete the chat"),
@@ -843,7 +845,8 @@ impl InfoPanel {
         div().pt(theme::tokens().space[2]).child(
             form_button(id, cx)
                 .danger()
-                .label(label)
+                .label(if leaving { "Leaving…" } else { label })
+                .disabled(leaving)
                 .debug_selector(move || id.into())
                 .on_click(
                     cx.listener(|this, _, _, cx| this.ask_leave(cx)),

@@ -1996,6 +1996,21 @@ fn a_chat_is_offline_only_when_its_gateway_is_down() {
 }
 
 #[test]
+fn a_group_leave_blocks_sends_until_the_worker_answers() {
+    let mut state = open(vec![group(Role::Member, Rights::SEND)]);
+    let commands = state.dispatch(Action::Leave { confirmed: true });
+    assert!(matches!(commands.as_slice(), [Command::Leave(id)] if id == "g"));
+    assert!(state.dispatch(Action::Send(secret("draft"))).is_empty());
+
+    state.apply(Event::LeaveFailed("g".into(), "Could not leave"));
+    let commands = state.dispatch(Action::Send(secret("draft")));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, _), Command::Send(id, _)] if id == "g"
+    ));
+}
+
+#[test]
 fn a_failed_leave_on_a_down_server_offers_the_delete_here() {
     let mut state = open(vec![chat("a", "ann")]);
     state.apply(Event::ServerDown("a".into()));

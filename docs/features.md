@@ -344,6 +344,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `chat_crypto/group.rs` `commit`, `open`. the first valid commit of an
   epoch in the log wins.
 - token rotation on removal or demotion: `Client::change`, `rotate`.
+- leave: the app blocks new sends to the group until the worker answers.
+  a successful deletion sends `Event::ChatLeft`; iOS closes Info and
+  returns to Chats if the deleted chat was open. tests:
+  `im-app/tests/state.rs` `a_group_leave_blocks_sends_until_the_worker_answers`
+  and `im-gui` `phone_leaving_a_group_closes_info_and_returns_to_the_list`.
 - tests: `im-core/tests/group_rules.rs`, `group_state.rs`,
   `im-evidence/tests/groups.rs`.
 

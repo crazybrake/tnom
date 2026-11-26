@@ -219,6 +219,8 @@ pub enum Event {
     /// A group change is saved; it reaches the others with the next
     /// sync.
     Changed(&'static str, Snapshot),
+    ChatLeft(ChatId, &'static str, Snapshot),
+    LeaveFailed(ChatId, &'static str),
     /// An own name change is sent. It names other own groups with the
     /// same own name.
     Named(Vec<String>, Snapshot),
@@ -697,11 +699,12 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             }
             let text =
                 if direct { "Chat deleted" } else { "You left the group" };
-            Event::Changed(text, client.snapshot()?)
+            Event::ChatLeft(chat, text, client.snapshot()?)
         }
         Command::DeleteHere(chat) => {
-            client.delete_here(chat)?;
-            Event::Changed(
+            client.delete_here(chat.clone())?;
+            Event::ChatLeft(
+                chat,
                 "Chat deleted on this device",
                 client.snapshot()?,
             )
@@ -970,6 +973,10 @@ fn run(
                         }
                         _ => None,
                     };
+                    let leaving = match &command {
+                        Command::Leave(chat) => Some(chat.clone()),
+                        _ => None,
+                    };
                     match apply(client, command) {
                         Ok(Some(event)) => {
                             if events.send(event).is_err() {
@@ -995,6 +1002,8 @@ fn run(
                                 Event::SendFailed(chat, text, problem)
                             } else if background {
                                 Event::Problem(problem)
+                            } else if let Some(chat) = leaving {
+                                Event::LeaveFailed(chat, problem)
                             } else {
                                 Event::Failed(false, problem)
                             };

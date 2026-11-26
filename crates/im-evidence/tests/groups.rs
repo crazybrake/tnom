@@ -490,6 +490,7 @@ fn a_leaving_member_is_committed_out() -> Result<()> {
     let carol_id = own_id(&carol, &ids[2]);
     carol.leave(ids[2].clone())?;
     assert!(carol.snapshot()?.chats.is_empty());
+    assert!(carol.send(ids[2].clone(), "after leaving").is_err());
     sync_all(&mut [&mut alice, &mut bob])?;
     for (client, id) in [(&alice, &ids[0]), (&bob, &ids[1])] {
         assert_eq!(view(client, id).members.len(), 2);

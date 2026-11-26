@@ -98,7 +98,10 @@ in a rounded bottom sheet over the chat. tap outside or press Esc to
 close it. Rename group changes the title for everyone. the rename
 forms focus their name fields and open the keyboard. tap a member in Info
 to open their details, or hold the row for the member's context actions.
-use Info to leave a group or delete a private chat.
+use Info to leave a group or delete a private chat. after you confirm
+**Leave**, sending to the group pauses until the result. on success, Info
+closes and Chats opens. on failure, the group stays available and Info
+shows the reason.
 
 **Settings** in the action sheet shows the app version, linked devices, and
 the option to add a device. Settings slides up from the bottom. if the
@@ -173,6 +176,11 @@ for a physical phone:
 1. if iOS refuses the first launch, open Settings > General > VPN &
    Device Management, select your developer account, and trust it.
    launch im again.
+
+on a Mac with Apple silicon, build the device Rust library first, then
+select **My Mac (Designed for iPad)** in Xcode and press Run. the
+project supplies the bundle build number (default `1`) and version
+(default `0.1.0`). local signing settings are in `Local.xcconfig`.
 
 an Apple Developer Program subscription is not required for Personal
 Team installation. the provisioning profile expires after seven days;

@@ -144,6 +144,8 @@ pub struct AppState {
     kept_chat: Option<ChatId>,
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
+    leaving: BTreeSet<ChatId>,
+    left_chat_views: BTreeSet<ViewId>,
     /// A chat whose leave could not reach its server: the question of a
     /// delete on this device only waits for an answer.
     pub delete_here: Option<ChatId>,
@@ -219,6 +221,8 @@ impl AppState {
             pending_drafts: BTreeMap::new(),
             kept_chat: None,
             leave_asked: None,
+            leaving: BTreeSet::new(),
+            left_chat_views: BTreeSet::new(),
             delete_here: None,
             action_pending: false,
             waiting_sends: Vec::new(),
@@ -282,6 +286,7 @@ impl AppState {
             return;
         }
         self.views.remove(&id);
+        self.left_chat_views.remove(&id);
         if self.sender == id {
             self.sender = ViewId::MAIN;
         }
@@ -292,6 +297,15 @@ impl AppState {
         self.views
             .get_mut(&view)
             .is_some_and(|view| std::mem::take(&mut view.created_group))
+    }
+
+    pub fn leave_pending(&self, chat: &str) -> bool {
+        self.leaving.contains(chat)
+    }
+
+    /// A local leave removed the chat shown in this view.
+    pub fn take_chat_left(&mut self, view: ViewId) -> bool {
+        self.left_chat_views.remove(&view)
     }
 
     pub fn set_auto_select(&mut self, id: ViewId, on: bool) {
@@ -1126,6 +1140,19 @@ impl AppState {
                 self.action_pending = false;
                 self.say(text);
             }
+            Event::ChatLeft(chat, text, snapshot) => {
+                self.leaving.remove(&chat);
+                if let Some(view) = self.view_showing(&chat) {
+                    self.left_chat_views.insert(view);
+                }
+                self.adopt(snapshot);
+                self.action_pending = false;
+                self.say(text);
+            }
+            Event::LeaveFailed(chat, message) => {
+                self.leaving.remove(&chat);
+                self.apply_current(Event::Failed(false, message));
+            }
             Event::Named(links, snapshot) => {
                 self.adopt(snapshot);
                 self.action_pending = false;
@@ -1230,6 +1257,7 @@ impl AppState {
                 self.apply(Event::Failed(true, message));
             }
             Event::ServerDown(chat) => {
+                self.leaving.remove(&chat);
                 self.action_pending = false;
                 self.delete_here = Some(chat);
                 let text = self.delete_here_text().unwrap_or_default();
@@ -1342,6 +1370,9 @@ impl AppState {
             return Vec::new();
         };
         let id = chat.id.clone();
+        if self.leave_pending(&id) {
+            return Vec::new();
+        }
         let verification = chat.verification;
         let setup = chat.setup;
         let refused = chat.kind == GroupKind::Group
@@ -1841,12 +1872,18 @@ impl AppState {
                             ));
                             return Vec::new();
                         }
-                        self.action_pending = true;
-                        return vec![Command::Leave(chat.id)];
+                        if self.leaving.insert(chat.id.clone()) {
+                            self.action_pending = true;
+                            return vec![Command::Leave(chat.id)];
+                        }
+                        return Vec::new();
                     }
                     _ => {
-                        return self.group_command(0, |_, chat| {
-                            Some(Command::Leave(chat.id))
+                        return self.group_command(0, |state, chat| {
+                            state
+                                .leaving
+                                .insert(chat.id.clone())
+                                .then_some(Command::Leave(chat.id))
                         });
                     }
                 }

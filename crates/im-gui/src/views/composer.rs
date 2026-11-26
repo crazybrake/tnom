@@ -200,7 +200,7 @@ impl ComposerView {
     }
 
     fn send(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
+        if self.read_only || self.leave_pending(cx) {
             return;
         }
         // an old notice must not look like the result of this send.
@@ -213,6 +213,12 @@ impl ComposerView {
             self.notice = error_notice(state);
         }
         cx.notify();
+    }
+
+    fn leave_pending(&self, cx: &App) -> bool {
+        self.chat.as_deref().is_some_and(|id| {
+            self.bridge.read(cx).session.state.leave_pending(id)
+        })
     }
 
     // Up and Down walk the history only when the model allows it;
@@ -428,7 +434,8 @@ impl Render for ComposerView {
                                     .primary()
                                     .label("Send")
                                     .disabled(
-                                        self.model.text.trim().is_empty(),
+                                        self.model.text.trim().is_empty()
+                                            || self.leave_pending(cx),
                                     )
                                     .on_click(cx.listener(
                                         |this, _, window, cx| {

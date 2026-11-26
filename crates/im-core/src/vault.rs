@@ -338,6 +338,9 @@ impl Vault {
 pub struct RecordIo {
     pub decodes: usize,
     pub writes: usize,
+    /// The saves of the record, each one a full serialization, also
+    /// when the bytes did not change.
+    pub saves: usize,
 }
 
 pub fn record_get<T: DeserializeOwned>(
@@ -412,6 +415,8 @@ pub fn cached_put<T>(
 where
     T: Serialize + Clone + Send + Sync + 'static,
 {
+    #[cfg(feature = "test-hooks")]
+    cache::count_save(conn, key);
     if cache::same_bytes(conn, key, bytes) {
         return Ok(());
     }
@@ -595,6 +600,11 @@ mod cache {
             entry.io.decodes += usize::from(decode);
             entry.io.writes += usize::from(write);
         });
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn count_save(conn: &Connection, key: &str) {
+        with(conn, key, |entry| entry.io.saves += 1);
     }
 
     #[cfg(feature = "test-hooks")]

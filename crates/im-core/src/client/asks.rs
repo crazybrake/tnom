@@ -737,6 +737,21 @@ impl Client {
     /// open.
     pub(super) fn sync_asks(&mut self) -> Result<()> {
         let at = now()?;
+        // With no ask and no right kept for one there is nothing to
+        // tidy, and no save of the whole state.
+        let state = self.state()?;
+        let busy = state.chats.iter().any(|chat| !chat.asks.is_empty())
+            || state.gateways.iter().any(|entry| {
+                entry.rights.iter().any(|made| made.ask.is_some())
+            });
+        drop(state);
+        if busy {
+            self.tidy_asks(at)?;
+        }
+        self.redeem_grants(at)
+    }
+
+    fn tidy_asks(&mut self, at: u64) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             for chat in &mut state.chats {
@@ -764,7 +779,11 @@ impl Client {
                 }
             }
             state.save(conn)
-        })?;
+        })
+    }
+
+    /// Redeems each grant that came to this device.
+    fn redeem_grants(&mut self, at: u64) -> Result<()> {
         let state = self.state()?;
         let mut first = None;
         for chat in &state.chats {

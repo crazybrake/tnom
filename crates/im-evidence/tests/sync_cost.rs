@@ -33,6 +33,8 @@ fn a_quiet_pass_decodes_and_writes_no_state() -> Result<()> {
     let after = alice.state_io();
     assert_eq!(after.decodes - before.decodes, 0, "decodes");
     assert_eq!(after.writes - before.writes, 0, "writes");
+    // each save serializes the whole state: a quiet pass makes none
+    assert_eq!(after.saves - before.saves, 0, "saves");
     Ok(())
 }
 

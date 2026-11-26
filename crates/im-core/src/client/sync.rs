@@ -1000,6 +1000,11 @@ impl Client {
             };
             let missed = cursor > 0 && oldest > cursor + 1;
             let count = records.len();
+            // A reply with nothing new changes nothing: no save, so a
+            // quiet pass does not serialize the whole state.
+            if count == 0 && !missed && chat.unexplained.is_empty() {
+                return Ok(());
+            }
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let chat = &mut state.chats[index];

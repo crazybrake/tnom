@@ -1339,45 +1339,46 @@ fix: wrap the notice over two or three lines in the form, or end a cut text
 with "…". test: a notice of 80 characters shows its last word in an
 80-column terminal.
 
-## a sync pass decodes the whole profile again and again
+## a sync pass waits one round trip for each chat
 
-found on 2026-11-24 on a live profile (log of `tnom-gui -vv`, one server,
-two clients): each pass of `sync()` takes 2.1 to 2.3 s, and the worker runs
-a pass each second on one thread. the network is not the cause. a probe
-with 17 direct chats of 20 messages and an in-process server (no network)
-takes 700 ms for a pass in a debug build and 111 ms in a release build;
-`sample` puts about 72% of it in the JSON decode of the client state.
+found on 2026-11-24 and 2026-11-26 on a live profile (logs of
+`tnom-gui -vv` and `tnomd -vv`): each pass of `sync()` takes 1.4 to 2.3 s,
+and the worker runs a pass each second on one thread. a delivery mark and a
+new message wait for the pass; a sent text shows at once since `35522e5`.
 
-cause: the whole client state (each chat with its full history) is one JSON
-record in the vault (107 KB in the probe). a pass decodes it about nine
-times for each chat: `Client::state()` in `pass`, `caps_record`,
-`queue_caps`, `queue_keys`, `depart`, `read_log`, and `append_commit` (96
-calls of `self.state()` in the client), and `State::load` in the
-transactions (35 loads in a pass of the probe). it also writes the full
-state once for each chat when nothing changed (18 saves). `zeroize` of each
-decoded buffer is slow in a debug build. the cost grows with the number of
-chats times the size of the whole history.
+the cause is the network. the server is far away: a TCP connect takes 79 to
+85 ms, and each `fetch` takes the same, while the server handles it in 0.3
+to 1 ms (`spent_us`). a pass sends one `fetch` for each chat, one after the
+other (15 to the far server), so it waits 15 round trips. a `sample` of the
+client shows 88% of a pass in `recv`. the profile also has a second gateway
+on `127.0.0.1:7443` (3 more chats).
 
-a sent text shows at once since `35522e5`, so the composer does not wait; a
-delivery mark and a new message still wait for the pass.
+a second cost was local and is fixed on `feat/sync-state-cache`: a pass
+decoded the whole client state JSON about nine times for each chat and
+wrote it once for each chat (700 ms for 17 chats in a debug probe with no
+network). now the vault caches the decoded state and skips a write with the
+same bytes; `a_quiet_pass_decodes_and_writes_no_state`
+(`im-evidence/tests/sync_cost.rs`) checks it, and the ignored
+`the_time_of_a_quiet_pass` measures 158 ms (debug) and 15 ms (release) for
+17 chats. the server also no longer writes on each read (`touch` once a
+day).
 
-done on `feat/sync-state-cache`: a cache of the decoded state in the vault,
-no write of an unchanged state, and the test
-`a_quiet_pass_decodes_and_writes_no_state`
-(`im-evidence/tests/sync_cost.rs`). a quiet pass of the probe now takes 158
-ms in a debug build and 15 ms in a release build;
-`the_time_of_a_quiet_pass` (ignored) measures it.
+open, by effect on a far server:
 
-open:
-
+1. send the requests of a pass to a gateway together: write each `fetch`
+   first, then read the replies in order (one connection; the server
+   answers in order). a pass then waits about one round trip, not one for
+   each chat. no protocol change.
+1. the server tells of new records (long poll or a subscription), so no
+   pass each second is needed; this needs async I/O in the client and the
+   server, a stage of its own.
 1. before 0.1: the history of each chat in a table of its own, out of the
    state record, so that the size of the history does not count in a pass.
    after 0.1 this needs a migration of the profiles.
-1. later, if a pass is still long: one load of the state for a whole pass;
-   the worker takes commands between chats.
 
-for daily use, run a release build (`cargo run --release -p im-gui`); a
-debug build is about six times slower here.
+measurements: `the_time_of_a_request_over_loopback` (ignored,
+`im-net/tests/tls.rs`) gives about 60 us for a request on loopback, so the
+TLS path itself adds nothing.
 
 ## links and references
 

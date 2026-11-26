@@ -461,3 +461,60 @@ fn a_tls_1_2_server_is_refused() -> Result<()> {
     assert!(worker.join().unwrap());
     Ok(())
 }
+
+/// A measurement, not a check: the time of one request on a real TLS
+/// connection over loopback, with the server loop of `tnomd`
+/// (`im_net::accept`, `begin_frame`, one frame in, one frame out).
+/// `cargo test --release -p im-net --test tls -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn the_time_of_a_request_over_loopback() -> Result<()> {
+    let key =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let cert = key.cert.der().clone();
+    let pin = Fixed(Sha256::digest(cert.as_ref()).into());
+    let provider = rustls::crypto::ring::default_provider();
+    let config =
+        rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                PrivatePkcs8KeyDer::from(key.signing_key.serialize_der())
+                    .into(),
+            )?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = listener.local_addr()?.to_string();
+    let config = Arc::new(config);
+    let worker = thread::spawn(move || -> Result<()> {
+        let (socket, _) = listener.accept()?;
+        let mut channel = im_net::accept(socket, config)?;
+        loop {
+            channel.begin_frame()?;
+            let Ok(request) = im_wire::read_frame::<_, Request>(&mut channel)
+            else {
+                return Ok(());
+            };
+            let response = Response {
+                version: im_wire::PROTOCOL_VERSION,
+                request_id: request.request_id,
+                outcome: Outcome::Ok(Reply::Records {
+                    records: vec![],
+                    oldest: 1,
+                }),
+            };
+            im_wire::write_frame(&mut channel, &response)?;
+        }
+    });
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    mailbox.request(fetch())?;
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        mailbox.request(fetch())?;
+    }
+    let each = started.elapsed().as_micros() / 20;
+    eprintln!("a request over loopback: {each} us");
+    drop(mailbox);
+    let _ = worker.join();
+    Ok(())
+}

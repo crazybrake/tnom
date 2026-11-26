@@ -48,6 +48,32 @@ fn a_pass_sends_the_fetches_of_its_chats_together() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_quiet_pass_fetches_a_group_once() -> Result<()> {
+    use im_core::client::InviteOptions;
+    use im_core::group::InviteKind;
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let group = alice.create_group("Team")?;
+    let once = InviteOptions {
+        kind: InviteKind::Once,
+        uses: 1,
+        days: 1,
+        approval: false,
+    };
+    let code = alice.create_invite(group, once)?;
+    bob.join(&code)?;
+    for _ in 0..3 {
+        alice.sync()?;
+        bob.sync()?;
+    }
+    let fetches = fixture.shared.count("fetch");
+    alice.sync()?;
+    assert_eq!(fixture.shared.count("fetch") - fetches, 1);
+    Ok(())
+}
+
 /// A measurement, not a check: `cargo test --release -p im-evidence
 /// --test sync_cost -- --ignored --nocapture` prints the time of a pass
 /// with 17 chats of 20 messages and a server in the process (no network).

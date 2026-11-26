@@ -97,8 +97,10 @@ fn a_stored_leave_proposal_does_not_stop_a_sync() -> Result<()> {
         }
     })?;
     let mut carol = fixture.reopen_lying("c", Lie::HideOnce(proposal))?;
+    // A pass reads a group log a second time only after a write of its
+    // own, so the hidden proposal may come in the first or the second
+    // pass; either way the sync goes on and the caps go.
     carol.sync()?;
-    assert!(!carol.caps_state(&carol_group)?.0);
     carol.sync()?;
     assert!(carol.caps_state(&carol_group)?.0);
     Ok(())

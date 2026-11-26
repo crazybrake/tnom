@@ -66,6 +66,8 @@ struct Watched {
     /// cursor. A write to a log drops its replies: they no longer show
     /// the whole log.
     fetched: BTreeMap<([u8; 32], u64), Reply>,
+    /// The writes to each log in this pass.
+    writes: BTreeMap<[u8; 32], u32>,
 }
 
 impl Watched {
@@ -76,6 +78,7 @@ impl Watched {
             _ => return,
         };
         self.fetched.retain(|(kept, _), _| *kept != log);
+        *self.writes.entry(log).or_default() += 1;
     }
 }
 
@@ -174,6 +177,16 @@ impl Mailboxes {
         }
     }
 
+    /// The writes to a log in this pass, so that a chat can tell whether
+    /// it changed its own log.
+    pub fn writes(&self, gateway: GatewayId, log: &LogId) -> u32 {
+        self.open
+            .get(&gateway)
+            .and_then(|mailbox| mailbox.writes.get(&log.0))
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// The kept reply of a fetch of this log from this cursor, once.
     pub fn take_fetched(
         &mut self,
@@ -223,6 +236,7 @@ impl Mailboxes {
                     answered: false,
                     features: None,
                     fetched: BTreeMap::new(),
+                    writes: BTreeMap::new(),
                 },
             );
         }
@@ -319,6 +333,7 @@ impl Mailboxes {
         self.refused.clear();
         for mailbox in self.open.values_mut() {
             mailbox.fetched.clear();
+            mailbox.writes.clear();
             mailbox.down = false;
             mailbox.answered = false;
         }

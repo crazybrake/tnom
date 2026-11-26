@@ -523,11 +523,22 @@ impl Client {
         if !chat.ready() || chat.departing {
             return Ok(());
         }
+        let gateway = chat.gateway;
+        let log = chat.log.as_ref().map(|log| log.log.clone());
+        let writes = |client: &Self| {
+            log.as_ref()
+                .map_or(0, |log| client.mailboxes.writes(gateway, log))
+        };
+        let before = writes(self);
         self.commit_leaving(id)?;
         self.remove_refused(id)?;
         self.read_boxes(id)?;
         self.append_commit(id)?;
-        self.read_log(id)?;
+        // The log gives the echo of a commit of this pass; with no write
+        // since the read above, it has nothing new for this pass.
+        if writes(self) != before {
+            self.read_log(id)?;
+        }
         self.close_boxes(id)
     }
 

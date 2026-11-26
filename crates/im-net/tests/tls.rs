@@ -491,7 +491,8 @@ fn the_time_of_a_request_over_loopback() -> Result<()> {
         let mut channel = im_net::accept(socket, config)?;
         loop {
             channel.begin_frame()?;
-            let Ok(request) = im_wire::read_frame::<_, Request>(&mut channel)
+            let Ok(request) =
+                im_wire::read_frame::<_, Request>(&mut channel)
             else {
                 return Ok(());
             };

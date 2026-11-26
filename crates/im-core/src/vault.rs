@@ -287,6 +287,22 @@ impl Vault {
         Ok(result)
     }
 
+    /// A record through the cache of decoded records, shared and not
+    /// copied; see [`cached_get`].
+    pub fn get_shared<T>(&self, key: &str) -> Result<Option<std::sync::Arc<T>>>
+    where
+        T: DeserializeOwned + Clone + Send + Sync + 'static,
+    {
+        if let Some(value) = cache::shared::<T>(&self.connection, key) {
+            return Ok(Some(value));
+        }
+        let Some(value) = cached_get::<T>(&self.connection, key)? else {
+            return Ok(None);
+        };
+        Ok(cache::shared::<T>(&self.connection, key)
+            .or_else(|| Some(std::sync::Arc::new(value))))
+    }
+
     /// A record through the cache of decoded records; see
     /// [`cached_get`].
     pub fn get_cached<T>(&self, key: &str) -> Result<Option<T>>
@@ -393,15 +409,18 @@ pub fn cached_put<T>(
 where
     T: Serialize + Clone + Send + Sync + 'static,
 {
-    let digest: [u8; 32] = {
-        use sha2::Digest;
-        sha2::Sha256::digest(bytes).into()
-    };
-    if cache::digest(conn, key) == Some(digest) {
+    if cache::same_bytes(conn, key, bytes) {
         return Ok(());
     }
-    record_put(conn, key, value)?;
-    cache::stage(conn, key, value.clone(), digest);
+    conn.execute(
+        "INSERT INTO im_records(k,v) VALUES (?1,?2)
+         ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+        params![key, bytes],
+    )?;
+    #[cfg(feature = "test-hooks")]
+    cache::count(conn, key, false, true);
+    let bytes = std::sync::Arc::new(Zeroizing::new(bytes.to_vec()));
+    cache::stage(conn, key, value.clone(), bytes);
     Ok(())
 }
 
@@ -411,7 +430,12 @@ mod cache {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    type Value = (Arc<dyn Any + Send + Sync>, Option<[u8; 32]>);
+    use zeroize::Zeroizing;
+
+    /// A decoded value and, after a write, the bytes that went to the
+    /// database, to tell an unchanged write with a plain compare.
+    type Value =
+        (Arc<dyn Any + Send + Sync>, Option<Arc<Zeroizing<Vec<u8>>>>);
 
     /// The records of each open vault, by the path of its database.
     #[derive(Default)]
@@ -455,37 +479,55 @@ mod cache {
         .flatten()
     }
 
+    pub(super) fn shared<T: Send + Sync + 'static>(
+        conn: &Connection,
+        key: &str,
+    ) -> Option<Arc<T>> {
+        with(conn, key, |entry| {
+            let (value, _) =
+                entry.pending.as_ref().or(entry.committed.as_ref())?;
+            value.clone().downcast::<T>().ok()
+        })
+        .flatten()
+    }
+
     pub(super) fn keep<T: Send + Sync + 'static>(
         conn: &Connection,
         key: &str,
         value: T,
-        digest: Option<[u8; 32]>,
+        bytes: Option<Arc<Zeroizing<Vec<u8>>>>,
     ) {
         with(conn, key, |entry| {
             if entry.pending.is_none() {
-                entry.committed = Some((Arc::new(value), digest));
+                entry.committed = Some((Arc::new(value), bytes));
             }
         });
     }
 
-    pub(super) fn digest(
+    pub(super) fn same_bytes(
         conn: &Connection,
         key: &str,
-    ) -> Option<[u8; 32]> {
+        bytes: &[u8],
+    ) -> bool {
         with(conn, key, |entry| {
-            entry.pending.as_ref().or(entry.committed.as_ref())?.1
+            entry
+                .pending
+                .as_ref()
+                .or(entry.committed.as_ref())
+                .and_then(|(_, kept)| kept.as_ref())
+                .is_some_and(|kept| kept.as_slice() == bytes)
         })
-        .flatten()
+        .unwrap_or(false)
     }
 
     pub(super) fn stage<T: Send + Sync + 'static>(
         conn: &Connection,
         key: &str,
         value: T,
-        digest: [u8; 32],
+        bytes: Arc<Zeroizing<Vec<u8>>>,
     ) {
         with(conn, key, |entry| {
-            entry.pending = Some((Arc::new(value), Some(digest)));
+            entry.pending = Some((Arc::new(value), Some(bytes)));
         });
     }
 

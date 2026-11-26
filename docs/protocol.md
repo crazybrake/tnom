@@ -49,7 +49,9 @@ limits are:
 - record retention: 14 days. each log keeps at most 64 MiB of payload, and
   the oldest records go first. all logs together keep at most 8 GiB.
 - append rate: each log takes at most 300 appends and 16 MiB in each 60
-  seconds. a log with no record for 8 weeks goes away.
+  seconds. a log that nobody used for 8 weeks goes away; a read or an
+  append marks a log as used at most once a day, so that a read writes
+  nothing to the server database (no fsync for each `fetch`).
 - each log: at most 16 join boxes. each join box: at most 64 open requests
   (rows with no answer; an answered row does not count, and the log limit
   bounds it).

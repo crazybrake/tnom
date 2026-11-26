@@ -34,6 +34,8 @@ const RATE_BYTES: i64 = 16 * 1024 * 1024;
 const MAX_JOIN_BOXES: i64 = 16;
 const TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const IDLE_LOG: u64 = 4 * RETENTION;
+/// How often a read moves the mark of a used log.
+const TOUCH_EVERY: u64 = 86_400;
 // Room for the JSON around the entries of one reply.
 const REPLY_OVERHEAD: usize = 1024;
 // The JSON fields of one record, with its digest.
@@ -516,10 +518,17 @@ fn authorize(
     }
 }
 
+// Marks a log as used. The mark only keeps a log from the removal of
+// idle logs (eight weeks), so a day is fine enough: a read of a log that
+// was used today writes nothing, and its transaction needs no fsync.
 fn touch(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
     conn.execute(
-        "UPDATE logs SET touched=?2 WHERE id=?1",
-        params![log.0.as_slice(), limits.now as i64],
+        "UPDATE logs SET touched=?2 WHERE id=?1 AND touched<=?3",
+        params![
+            log.0.as_slice(),
+            limits.now as i64,
+            limits.now.saturating_sub(TOUCH_EVERY) as i64
+        ],
     )?;
     Ok(())
 }
@@ -1291,5 +1300,44 @@ fn dispatch(
             // log, and 14 days after the answer.
             Ok(Reply::Done)
         }
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+
+    fn logs(touched: i64) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE logs (id BLOB PRIMARY KEY, touched INTEGER);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO logs VALUES (?1, ?2)",
+            params![[1u8; 32].as_slice(), touched],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn touched(conn: &Connection) -> i64 {
+        conn.query_row("SELECT touched FROM logs", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn limits(now: u64) -> Limits {
+        Limits { now, log_bytes: 0, total_bytes: 0 }
+    }
+
+    #[test]
+    fn a_read_of_a_log_touched_today_writes_nothing() {
+        let conn = logs(1000);
+        let id: LogId = Fixed([1; 32]);
+        touch(&conn, &id, &limits(1000 + 3600)).unwrap();
+        assert_eq!(conn.changes(), 0);
+        assert_eq!(touched(&conn), 1000);
+        touch(&conn, &id, &limits(1000 + 2 * 86_400)).unwrap();
+        assert_eq!(touched(&conn), 1000 + 2 * 86_400);
     }
 }

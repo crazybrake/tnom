@@ -101,7 +101,9 @@ to open their details, or hold the row for the member's context actions.
 use Info to leave a group or delete a private chat. after you confirm
 **Leave**, sending to the group pauses until the result. on success, Info
 closes and Chats opens. on failure, the group stays available and Info
-shows the reason.
+shows the reason. if other members remain, the owner must give the owner
+role to another member first. Info explains this next to **Leave group**.
+an admin can leave while the owner remains.
 
 **Settings** in the action sheet shows the app version, linked devices, and
 the option to add a device. Settings slides up from the bottom. if the

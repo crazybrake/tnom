@@ -456,6 +456,27 @@ fn owner_transfer_keeps_one_owner() -> Result<()> {
 }
 
 #[test]
+fn an_admin_can_leave_while_the_owner_stays() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let alice_id = own_id(&alice, &ids[0]);
+    let bob_id = own_id(&bob, &ids[1]);
+    alice.set_role(ids[0].clone(), &bob_id, Role::Owner)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(role_of(&alice, &ids[0], &alice_id), Some(Role::Admin));
+
+    alice.leave(ids[0].clone())?;
+    assert!(alice.snapshot()?.chats.is_empty());
+    assert!(alice.send(ids[0].clone(), "after leaving").is_err());
+    sync_all(&mut [&mut bob])?;
+    assert_eq!(role_of(&bob, &ids[1], &alice_id), None);
+    assert_eq!(role_of(&bob, &ids[1], &bob_id), Some(Role::Owner));
+    Ok(())
+}
+
+#[test]
 fn owner_cannot_leave_while_others_stay() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob) =

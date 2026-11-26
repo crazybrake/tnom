@@ -30,7 +30,7 @@ use im_app::commands::{
 };
 use im_app::text::clean_text;
 use im_app::time::day;
-use im_core::client::{AccessProblem, ChatView};
+use im_core::client::{AccessProblem, ChatView, GroupProblem};
 use im_core::group::{GroupKind, InviteKind};
 use im_core::group::{MemberId, Rights, Role};
 
@@ -831,8 +831,17 @@ impl InfoPanel {
             .is_some_and(|chat| chat.kind == GroupKind::Direct)
     }
 
+    fn owner_must_transfer(&self, cx: &gpui::App) -> bool {
+        self.group_chat(cx).is_some_and(|chat| {
+            chat.kind == GroupKind::Group
+                && chat.role == Some(Role::Owner)
+                && chat.members.iter().any(|member| !member.own)
+        })
+    }
+
     pub(crate) fn leave_button(&self, cx: &mut Context<Self>) -> Div {
         let phone = crate::mobile::is_phone(cx);
+        let blocked = phone && self.owner_must_transfer(cx);
         let leaving = self.group_chat(cx).is_some_and(|chat| {
             self.bridge().read(cx).session.state.leave_pending(&chat.id)
         });
@@ -842,16 +851,31 @@ impl InfoPanel {
             (false, true) => ("leave", "Leave group"),
             (false, false) => ("leave", "Leave the group"),
         };
-        div().pt(theme::tokens().space[2]).child(
-            form_button(id, cx)
-                .danger()
-                .label(if leaving { "Leaving…" } else { label })
-                .disabled(leaving)
-                .debug_selector(move || id.into())
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.ask_leave(cx)),
-                ),
-        )
+        div()
+            .pt(theme::tokens().space[2])
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .when(blocked, |row| {
+                row.child(
+                    div()
+                        .debug_selector(|| "leave-owner-reason".into())
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(GroupProblem::OwnerMustStay.description()),
+                )
+            })
+            .child(
+                form_button(id, cx)
+                    .danger()
+                    .label(if leaving { "Leaving…" } else { label })
+                    .disabled(leaving || blocked)
+                    .debug_selector(move || id.into())
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.ask_leave(cx)),
+                    ),
+            )
     }
 
     /// The title of the leave confirmation.
@@ -876,15 +900,12 @@ impl InfoPanel {
                  you in this chat again.{note}"
             );
         }
-        let owner = self
-            .group_chat(cx)
-            .is_some_and(|chat| chat.role == Some(Role::Owner));
         let mut text = String::from(
             "You stop getting the messages of this group. To come back, \
              you need a new invitation.",
         );
         text.push_str(note);
-        if owner {
+        if self.owner_must_transfer(cx) {
             text.push_str(
                 " Give the owner role to another member first, so that \
                  the group keeps an owner.",
@@ -1286,6 +1307,7 @@ impl InfoPanel {
                         )
                         .child(
                             form_button("leave-yes", cx)
+                                .debug_selector(|| "leave-yes".into())
                                 .danger()
                                 .label(if self.direct(cx) {
                                     "Delete"
@@ -1868,6 +1890,35 @@ mod tests {
             text.contains("Give the owner role to another member first"),
             "{text}"
         );
+    }
+
+    #[gpui::test]
+    fn phone_explains_when_the_owner_cannot_leave(
+        cx: &mut TestAppContext,
+    ) {
+        let (info, bridge, cx) = info(cx);
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            info.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-owner-reason").is_some());
+        let leave = cx.debug_bounds("leave").expect("leave button");
+        cx.simulate_click(leave.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_none());
+
+        bridge.update(cx, |bridge, cx| {
+            let last = team(vec![member(1, "me", Role::Owner, true)]);
+            bridge.session.state.apply(Event::Update(snapshot(last), true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-owner-reason").is_none());
+        let leave = cx.debug_bounds("leave").expect("leave button");
+        cx.simulate_click(leave.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
     }
 
     #[gpui::test]

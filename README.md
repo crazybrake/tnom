@@ -56,8 +56,9 @@ device linking, and appearance choices. swipe its handle down or tap
 outside to close it. the iOS Chats header displays the connection state.
 tap the chat header to slide into Info. after a successful group leave,
 iOS returns to Chats. sending to the group pauses while the leave is
-pending. the ellipsis highlights while pressed and opens a bottom sheet
-when chat actions are available. Create
+pending. when other members remain, Info tells the owner to transfer
+ownership before leaving. the ellipsis highlights while pressed and
+opens a bottom sheet when chat actions are available. Create
 group opens the keyboard and opens the chat after creation. in landscape,
 the title and Create share a row above the keyboard. Invite someone and the
 rename forms open the keyboard for the name. choose **Paste the code** from

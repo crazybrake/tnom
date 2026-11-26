@@ -1408,24 +1408,19 @@ mod tests {
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
         let (shell, cx) = main_shell(bridge.clone(), cx);
         cx.simulate_resize(gpui::size(px(393.), px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
         cx.run_until_parked();
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| shell.show_info(window, cx));
         });
         cx.run_until_parked();
         assert!(shell.read_with(cx, |shell, cx| shell.info.read(cx).open));
-        cx.update(|_, cx| {
-            shell.read(cx).info.clone().update(cx, |info, cx| {
-                info.ask_leave(cx);
-            });
-        });
+        let leave = cx.debug_bounds("leave").expect("leave button");
+        cx.simulate_click(leave.center(), Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("leave-sheet").is_some());
-        cx.update(|_, cx| {
-            shell.read(cx).info.clone().update(cx, |info, cx| {
-                info.confirm_leave(true, cx);
-            });
-        });
+        let confirm = cx.debug_bounds("leave-yes").expect("leave confirmation");
+        cx.simulate_click(confirm.center(), Default::default());
         cx.run_until_parked();
         assert!(bridge.read_with(cx, |bridge, _| {
             bridge.session.state.leave_pending("g")

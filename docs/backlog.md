@@ -1406,6 +1406,9 @@ open, by effect on a far server:
    state record, so that the size of the history does not count in a pass.
    after 0.1 this needs a migration of the profiles.
 
+live check of the owner on 2026-11-27, after `520e925`: `tnom-gui` takes 1
+to 5.2% CPU when idle.
+
 measurements: `the_time_of_a_request_over_loopback` (ignored,
 `im-net/tests/tls.rs`) gives about 60 us for a request on loopback, so the
 TLS path itself adds nothing.

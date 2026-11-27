@@ -5,19 +5,19 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-11-21.
+of 2026-11-27.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
 voucher of the operator or with an invitation of a person who is already
 in. it has five stages, A to E.
 
-last stage: gateways stage D (a group join that the approver can judge: a
-note, a request code, a refusal answer; one envelope for all `im:` codes)
-is merged to `master` on 2026-11-21.
+last stages: gateways stage E, the rename to `tnom`, and the cost of a sync
+pass (a cache of the decoded state, one batch of fetches for each gateway)
+are merged to `master`. gateways A to E are done.
 
-next: gateways stage E, the last stage of gateways. see
-[the next stages](#the-next-stages).
+next: devices stage 3b, then devices 3c, then async I/O, then load tests.
+see [the next stages](#the-next-stages).
 
 ## how a stage goes
 
@@ -58,80 +58,40 @@ state is in the table below.
 | gateways B: client tokens, gateways | [design][gw-d], [access][gw-a] | [plan][gw-pb] | merged |
 | gateways C: invitations | [design][gw-c-d] | [plan][gw-pc] | merged |
 | gateways D: join, codes | [design][gw-d-d] | [plan][gw-pd] | merged |
-| gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | part 0 merged; main part done on `feat/gateways-e2`, not merged |
-| devices 3b: synced data | [design][devices-d] | no plan yet | later |
-| devices 3c: history | [design][devices-d] | no plan yet | later |
-| rename to tnom | [design][rename-d] | [plan][rename-p] | done on `feat/rename-tnom`, not merged |
+| gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | merged |
+| rename to tnom | [design][rename-d] | [plan][rename-p] | merged |
+| cost of a sync pass | no design | no plan | merged |
+| devices 3b: synced data | [design][devices-d] | no plan yet | next, on `feat/devices-3b` |
+| devices 3c: history | [design][devices-d] | no plan yet | after 3b |
+| async I/O | no design yet | no plan yet | after 3c |
+| load tests | no design yet | no plan yet | after async I/O |
 | iOS client | no design yet | no plan yet | later |
 
 ## the next stages
 
-gateways stage E closes the access work. its scope, from the owner
-decisions, the [stage D design][gw-d-d] ("non-goals"), and the
-[backlog](../backlog.md):
-
-- a person with an open profile and no registration on a gateway redeems a
-  voucher there: done early, with part 0 (2026-11-21): "Enter a code" and
-  `/join` take a voucher. left for the main part: a screen that names the
-  voucher path for a profile with no access.
-- the old access by enrollment goes away: the enrollment secret and the
-  server code `ims1:`. a new profile starts only by a voucher or by an
-  invitation.
-- the start of `tnomd` under a supervisor (systemd, launchd, Docker): the
-  password from a file, from systemd credentials, or from the environment
-  ([backlog](../backlog.md), "start of the server under a supervisor").
-- a grey line at the start of a chat that came to a new device: its older
-  messages are on the other own devices ([backlog](../backlog.md), "a moved
-  chat says where its older messages are").
-- the access ask and the join note, as the owner found them on live devices
-  ([defects](../../BUGS.md)): an invited person learns that the access
-  works and when the first invitation comes; a one-time group code asks for
-  no note.
-- the screens that these changes need, in the terminal and in the GUI.
-
-part 0 of stage E fixes defects before the main work (owner, 2026-11-21).
-it is merged to `master` (2026-11-21); the login Enter and step 1 of
-`/access accept` stay open in [defects](../../BUGS.md). each one is in
-[defects](../../BUGS.md) or in the [backlog](../backlog.md):
-
-- `cargo clippy --workspace --all-targets -- -D warnings` passes again with
-  rustc 1.99.1: fix the new lints or pin the toolchain (backlog, "access
-  and note follow-ups").
-- the QR code of an invitation fits a narrow window, and Copy and Close
-  stay visible ("the QR code of an invitation goes past the edge of a
-  narrow window").
-- `/access accept` in the terminal accepts the ask that the chat shows; a
-  test repeats the steps of the owner first ("bob cannot accept the access
-  ask of dave in the terminal").
-- the texts of the invitation balance and of the delay of a new member: "0
-  left, next on DATE", and a reason that names the delay ("bob cannot
-  accept…", "an invited person gets access but cannot invite, and does not
-  learn why").
-- Enter runs the main action in the GUI fields: the login window, the
-  Status sheet, the group title; a test with a key event ("Enter does not
-  unlock in the GUI login window", "Enter does not close the status sheet
-  in the GUI", "Enter does not save a new group title in the GUI").
-- a chat says "offline" only when its own server is down ("each chat shows
-  "offline" when one server of the profile is down").
-- a chat on a server that is down can be deleted; the owner picks one of
-  the two proposed ways at the start of the design ("a chat on a server
-  that is down cannot be deleted").
-- the Info of a chat shows only the server of that chat, not each server of
-  the profile ("the Info of a chat lists each server of the profile").
-
-the reply with a quote is not in stage E (owner, 2026-11-21): it waits for
-a later stage ([backlog](../backlog.md), "reply to a message"). the other
-candidates are in the [backlog](../backlog.md). the owner picks the final
-scope at the start of the design.
-
-the devices stages stopped after 3a on purpose: the owner put the gateways
-first, because access by invitation was needed sooner. the order after
-gateways E is devices 3b, then devices 3c, then the iOS client.
+the order: devices 3b, devices 3c, async I/O, load tests. the iOS client
+comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last
 open chat. stage 3c brings saved messages and the history of a chat to a
-new device. see the [multi-device design][devices-d].
+new device. see the [multi-device design][devices-d]. both stages are in
+[release 0.1](../release.md).
+
+the async I/O stage moves the network and the disk work of the clients and
+of the server to async I/O. after it, no operation blocks: the rules are in
+[coding style](../rules/code.md), "waits and locks". it also opens the way
+for the server to tell of new records, so that a client does not ask each
+second ([backlog](../backlog.md), "a sync pass waits one round trip for
+each chat").
+
+the load tests measure the server and the clients with 1000 and 10 000
+people and with crashes ([backlog](../backlog.md), "end-to-end load and
+crash tests with 1000 and 10 000 people", "load and memory measurements").
+
+the reply with a quote waits for a later stage ([backlog](../backlog.md),
+"reply to a message"). the other candidates are in the
+[backlog](../backlog.md).
 
 the iOS client has a work branch `feat/ios-client` with no design in this
 folder yet.

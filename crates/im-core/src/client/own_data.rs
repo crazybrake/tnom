@@ -4,7 +4,9 @@
 
 use super::state::*;
 use super::transfer::{chat_of, SelfApp, EVENT_VERSION};
+use super::Client;
 use crate::group::MemberId;
+use anyhow::Result;
 use im_wire::Blob;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -13,6 +15,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const PENDING: u64 = u64::MAX;
 /// The most records that wait for a chat that is not on this device.
 pub(super) const MAX_WAITING_DATA: usize = 512;
+/// A read marker goes when the person read nothing in the chat for
+/// this many seconds.
+pub(super) const READ_QUIET: u64 = 3;
 
 /// The changes of one chat. A missing field is no change; a null in
 /// `label` or `verified`, or in a list entry, removes the value.
@@ -178,10 +183,10 @@ pub(super) fn queue(
     index: usize,
     fill: impl FnOnce(&mut ChatData),
 ) {
-    let Some(own) = state.own.as_mut() else { return };
-    if own.devices.as_ref().is_none_or(|list| list.leaves().len() < 2) {
+    if !linked(state) {
         return;
     }
+    let Some(own) = state.own.as_mut() else { return };
     let chat = &mut state.chats[index];
     let Some(gid) = chat.group.clone().and_then(|g| Blob::new(g).ok())
     else {
@@ -191,6 +196,60 @@ pub(super) fn queue(
     fill(&mut data);
     set_slots(&mut chat.synced, &data, |slot| *slot = PENDING);
     own.outbox.push(SelfApp::Data { version: EVENT_VERSION, data });
+}
+
+fn linked(state: &State) -> bool {
+    state.own.as_ref().is_some_and(|own| {
+        own.devices.as_ref().is_some_and(|list| list.leaves().len() >= 2)
+    })
+}
+
+// The chats whose read marker should go now.
+fn reads_due(state: &State, now: u64, all: bool) -> Vec<usize> {
+    if !linked(state) {
+        return Vec::new();
+    }
+    let due = |chat: &Chat| {
+        chat.read_seq > chat.read_told
+            && (all || now >= chat.read_at.saturating_add(READ_QUIET))
+    };
+    state
+        .chats
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| due(c))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Queues a read record for each chat whose marker grew, after the
+/// quiet time or at once (`all`). True when it queued one.
+pub(super) fn queue_reads(state: &mut State, now: u64, all: bool) -> bool {
+    let due = reads_due(state, now, all);
+    for &index in &due {
+        let read = state.chats[index].read_seq;
+        queue(state, index, |data| data.read = Some(read));
+        state.chats[index].read_told = read;
+    }
+    !due.is_empty()
+}
+
+impl Client {
+    /// Queues the read markers that are due. A pass with none writes
+    /// no state.
+    pub(super) fn queue_reads(&mut self, all: bool) -> Result<()> {
+        let now = now()?;
+        if reads_due(&*self.state()?, now, all).is_empty() {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if queue_reads(&mut state, now, all) {
+                state.save(conn)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 // Runs `change` on the slot of each value that `data` holds.

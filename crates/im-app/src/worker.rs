@@ -461,6 +461,8 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         }
         Command::LastChat(chat) => {
             client.set_last_chat(Some(chat))?;
+            // The person left the chat: its read marker goes now.
+            send_reads(client);
             return Ok(None);
         }
         Command::SetCodeWarning(on) => {
@@ -674,6 +676,13 @@ const BALANCE_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// Reads the balance of each registered gateway for the screens. A
 /// gateway that cannot answer shows no balance.
+// A read marker that does not go now goes at the next sync.
+fn send_reads(client: &mut Client) {
+    if let Err(error) = client.flush_reads() {
+        tracing::debug!(%error, "read markers wait");
+    }
+}
+
 fn refresh_balances(client: &mut Client) {
     let Ok(snapshot) = client.snapshot() else { return };
     for gateway in snapshot.gateways.iter().filter(|g| g.registered) {
@@ -790,6 +799,9 @@ fn run(commands: Receiver<Command>, events: SyncSender<Event>) {
                 }
             }
             Ok(Command::Quit) => {
+                if let Some(client) = client.as_mut() {
+                    send_reads(client);
+                }
                 tracing::info!("stop");
                 let _ = events.send(Event::Stopped);
                 return;

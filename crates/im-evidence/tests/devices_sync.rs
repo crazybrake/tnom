@@ -763,3 +763,89 @@ fn a_profile_with_one_device_queues_no_data() -> Result<()> {
     assert_eq!(alice.self_outbox_len()?, 0);
     Ok(())
 }
+
+/// Alice with a phone and a direct chat with bob; bob sent `count`
+/// texts, and all have settled.
+fn read_setup(
+    fixture: &Fixture,
+    count: usize,
+) -> Result<(Client, Client, Client, String, String, String)> {
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b_chat) = contact(&fixture, &mut alice, "b")?;
+    let a_chat = only_chat(&alice)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_chat = only_chat(&phone)?;
+    for number in 0..count {
+        bob.send(b_chat.clone(), &format!("text {number}"))?;
+    }
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    Ok((alice, phone, bob, a_chat, p_chat, b_chat))
+}
+
+#[test]
+fn a_read_reaches_the_other_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, a_chat, p_chat, _) =
+        read_setup(&fixture, 3)?;
+    assert_eq!(view(&phone, &p_chat)?.unread, 3);
+    alice.mark_read(a_chat.clone())?;
+    Client::advance_clock(3);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(view(&phone, &p_chat)?.unread, 0);
+    Ok(())
+}
+
+#[test]
+fn reads_in_a_row_wait_for_a_quiet_time() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, a_chat, p_chat, b_chat) =
+        read_setup(&fixture, 1)?;
+    for number in 0..4 {
+        alice.mark_read(a_chat.clone())?;
+        bob.send(b_chat.clone(), &format!("more {number}"))?;
+        bob.sync()?;
+        alice.sync()?;
+    }
+    alice.mark_read(a_chat.clone())?;
+    alice.sync()?;
+    phone.sync()?;
+    assert_eq!(alice.self_outbox_len()?, 0);
+    assert_eq!(view(&phone, &p_chat)?.unread, 5);
+    Client::advance_clock(3);
+    alice.sync()?;
+    phone.sync()?;
+    assert_eq!(view(&phone, &p_chat)?.unread, 0);
+    Ok(())
+}
+
+#[test]
+fn an_older_read_does_not_move_the_marker_back() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, a_chat, p_chat, b_chat) =
+        read_setup(&fixture, 1)?;
+    alice.mark_read(a_chat.clone())?;
+    bob.send(b_chat.clone(), "second")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    phone.mark_read(p_chat.clone())?;
+    phone.flush_reads()?;
+    alice.flush_reads()?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(view(&phone, &p_chat)?.unread, 0);
+    assert_eq!(view(&alice, &a_chat)?.unread, 0);
+    Ok(())
+}
+
+#[test]
+fn a_read_before_quit_reaches_the_other_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, _bob, a_chat, p_chat, _) =
+        read_setup(&fixture, 2)?;
+    alice.mark_read(a_chat.clone())?;
+    alice.flush_reads()?;
+    phone.sync()?;
+    assert_eq!(view(&phone, &p_chat)?.unread, 0);
+    Ok(())
+}

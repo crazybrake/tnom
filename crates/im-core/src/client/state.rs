@@ -589,6 +589,12 @@ pub(super) struct Chat {
     /// The self log seq of the record that set each synced value.
     #[serde(default)]
     pub synced: super::own_data::Synced,
+    /// The read marker that this device last queued for its other
+    /// devices, and the time of the last read.
+    #[serde(default)]
+    pub read_told: u64,
+    #[serde(default)]
+    pub read_at: u64,
     pub problem: Option<Problem>,
     #[serde(default = "direct_kind")]
     pub kind: GroupKind,
@@ -1183,6 +1189,8 @@ impl Chat {
             read_count: None,
             read_seq: 0,
             synced: super::own_data::Synced::default(),
+            read_told: 0,
+            read_at: 0,
             problem: None,
             kind: GroupKind::Direct,
             gateway,

@@ -1799,12 +1799,21 @@ impl Client {
         })
     }
 
+    /// Sends the read markers that wait, with no quiet time: the main
+    /// chat changed, or the client closes.
+    pub fn flush_reads(&mut self) -> Result<()> {
+        self.queue_reads(true)?;
+        self.flush_self()
+    }
+
     pub fn mark_read(&mut self, id: ChatId) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             let chat = &mut state.chats[index];
-            chat.mark_read_up_to(chat.last_incoming_seq());
+            if chat.mark_read_up_to(chat.last_incoming_seq()) {
+                chat.read_at = now()?;
+            }
             state.save(conn)
         })
     }

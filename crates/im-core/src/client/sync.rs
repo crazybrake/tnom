@@ -617,6 +617,10 @@ impl Client {
         if let Err(error) = self.refresh_told() {
             first.get_or_insert(error);
         }
+        // A read marker goes after a quiet time, with the welcomes.
+        if let Err(error) = self.queue_reads(false) {
+            first.get_or_insert(error);
+        }
         // The welcomes of the adds in this sync.
         if let Err(error) = self.flush_self() {
             first.get_or_insert(error);

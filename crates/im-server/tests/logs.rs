@@ -78,6 +78,7 @@ fn log(service: &mut QueueService) -> Log {
             read_hash: hash(&read),
             write_hash: hash(&write),
             manage_hash: hash(&manage),
+            kind: None,
         },
     );
     let Reply::Log { log } = reply else { panic!("expected a log") };
@@ -139,6 +140,7 @@ fn create_log_needs_enrollment() {
             read_hash: Fixed([0; 32]),
             write_hash: Fixed([0; 32]),
             manage_hash: Fixed([0; 32]),
+            kind: None,
         },
         Code::Unauthorized,
     );
@@ -1124,6 +1126,7 @@ fn other_log(service: &mut QueueService) {
             read_hash: hash(&Fixed([12; 32])),
             write_hash: hash(&Fixed([13; 32])),
             manage_hash: hash(&Fixed([14; 32])),
+            kind: None,
         },
     );
 }

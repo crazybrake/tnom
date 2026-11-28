@@ -100,6 +100,7 @@ fn operations() -> Vec<Operation> {
             read_hash: token(2),
             write_hash: token(3),
             manage_hash: token(4),
+            kind: None,
         },
         Operation::Append {
             log: token(5),
@@ -162,6 +163,7 @@ fn operations() -> Vec<Operation> {
             read_hash: token(2),
             write_hash: token(3),
             manage_hash: token(4),
+            kind: None,
         },
         Operation::TokenKeys {},
         Operation::Redeem {

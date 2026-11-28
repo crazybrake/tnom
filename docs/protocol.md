@@ -34,9 +34,10 @@ compatibility with version 3.
 `hello {}` asks for the range and the features of the server. the reply is
 `hello {min, max, features}`: `min` and `max` are the versions that the
 server takes, and `features` is a sorted list of names (`answers`,
-`balance`, `invite_state`, `make_right`). a side uses a feature only when
-the peer named it. the client sends one `hello` for each new connection
-when it needs the features, and keeps the set until the connection drops.
+`balance`, `invite_state`, `make_right`, `transfer-v1`). a side uses a
+feature only when the peer named it. the client sends one `hello` for each
+new connection when it needs the features, and keeps the set until the
+connection drops.
 
 use strict schemas: reject unknown fields, duplicate fields, wrong types,
 and trailing data. binary JSON fields use base64url without padding, in the
@@ -86,8 +87,19 @@ box IDs and all tokens are random 32-byte values.
 | `issue` | registration secret | `issued` |
 | `exchange` | tokens of a valid key | `issued` |
 | `delete_log` | manage token of a paid log | `refunded` |
+| `objects` | none; needs `transfer-v1` | `objects`, the endpoint or none |
 
-- `create_log` takes the three token hashes.
+- `create_log` takes the three token hashes, and `log_kind`: `chat` (also
+  when it is missing) or `transfer`. a transfer log is a one-time log for a
+  large object, such as the history of a person for a new own device. it
+  needs the feature `transfer-v1`; a server of before refuses `log_kind` as
+  invalid, so a client sends it only to a server that names the feature. a
+  client of before never sends it.
+- `objects {}` asks where the module of large objects is. the reply
+  `objects {endpoint}` names its `host:port`; none means the endpoint of
+  the request. a client asks it only when `hello` names `transfer-v1`. the
+  reply of `hello` has no field for this, because a client of before
+  refuses an unknown field there.
 - `append` can carry `record_hash`, the hash of a random record token. with
   that token, the author can later delete the record.
 - each fetched record has `seq`, `stored_at`, `payload`, and `digest`, the

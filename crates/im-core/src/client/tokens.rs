@@ -281,6 +281,7 @@ impl Client {
                     read_hash: hash(&read),
                     write_hash: hash(&write),
                     manage_hash: hash(&manage),
+                    kind: None,
                 },
             );
             let again = self.settle(gateway, &pay, &result)?;

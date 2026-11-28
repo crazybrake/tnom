@@ -918,6 +918,7 @@ fn dispatch(
                 .map(|name| name.to_string())
                 .collect(),
         }),
+        Operation::Objects {} => reject(Code::Invalid),
         Operation::CheckEnrollment { enrollment } => {
             enrolled(conn, &enrollment)?;
             Ok(Reply::Done)
@@ -928,7 +929,12 @@ fn dispatch(
             read_hash,
             write_hash,
             manage_hash,
+            kind,
         } => {
+            // The transfer log comes with the module of large objects.
+            if kind == Some(im_wire::LogKind::Transfer) {
+                return reject(Code::Invalid);
+            }
             let paid = match (enrollment, token) {
                 (Some(enrollment), None) => {
                     enrolled(conn, &enrollment)?;

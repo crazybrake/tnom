@@ -186,6 +186,7 @@ fn create_log(
         read_hash: hash(&Fixed([2; 32])),
         write_hash: hash(&Fixed([3; 32])),
         manage_hash: hash(&Fixed([4; 32])),
+        kind: None,
     }
 }
 

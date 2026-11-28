@@ -137,6 +137,15 @@ pub struct AccessToken {
 /// one kind cannot pay for the other.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum LogKind {
+    /// A log of a chat or of the self group.
+    Chat,
+    /// A one-time log for a large object: it drops no record.
+    Transfer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TokenKind {
     Chat,
     Invite,
@@ -190,7 +199,16 @@ pub enum Operation {
         read_hash: Hash,
         write_hash: Hash,
         manage_hash: Hash,
+        /// None is a chat log. A transfer log needs `transfer-v1`.
+        #[serde(
+            default,
+            rename = "log_kind",
+            skip_serializing_if = "Option::is_none"
+        )]
+        kind: Option<LogKind>,
     },
+    /// Asks where the module of large objects is.
+    Objects {},
     Append {
         log: LogId,
         write: Token,
@@ -332,6 +350,12 @@ pub struct JoinEntry {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Done,
+    /// The endpoint of the module of large objects; none is the endpoint
+    /// of the request.
+    Objects {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<String>,
+    },
     /// The versions that the server takes and its features (sorted).
     Hello {
         min: u16,
@@ -493,6 +517,7 @@ impl Operation {
             Self::Hello { .. } => "hello",
             Self::CheckEnrollment { .. } => "check_enrollment",
             Self::CreateLog { .. } => "create_log",
+            Self::Objects { .. } => "objects",
             Self::Append { .. } => "append",
             Self::Fetch { .. } => "fetch",
             Self::CreateJoinBox { .. } => "create_join_box",
@@ -518,6 +543,58 @@ impl Operation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn create(kind: Option<LogKind>) -> Operation {
+        Operation::CreateLog {
+            enrollment: None,
+            token: None,
+            read_hash: Fixed([1; 32]),
+            write_hash: Fixed([2; 32]),
+            manage_hash: Fixed([3; 32]),
+            kind,
+        }
+    }
+
+    #[test]
+    fn a_create_log_with_no_kind_has_the_old_form() {
+        let value = serde_json::to_value(create(None)).unwrap();
+        assert!(value
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| k != "log_kind"));
+        let mut old = value.clone();
+        old.as_object_mut().unwrap().remove("log_kind");
+        let back: Operation = serde_json::from_value(old).unwrap();
+        let Operation::CreateLog { kind, .. } = back else { panic!() };
+        assert!(kind.is_none());
+    }
+
+    #[test]
+    fn a_transfer_create_log_round_trips() {
+        let value =
+            serde_json::to_value(create(Some(LogKind::Transfer))).unwrap();
+        assert_eq!(value["log_kind"], "transfer");
+        let back: Operation = serde_json::from_value(value).unwrap();
+        let Operation::CreateLog { kind, .. } = back else { panic!() };
+        assert_eq!(kind, Some(LogKind::Transfer));
+    }
+
+    #[test]
+    fn the_objects_reply_round_trips() {
+        let none = serde_json::to_value(Reply::Objects { endpoint: None })
+            .unwrap();
+        assert!(none.get("endpoint").is_none());
+        let reply = Reply::Objects {
+            endpoint: Some("gw.example.org:7444".into()),
+        };
+        let back: Reply =
+            serde_json::from_value(serde_json::to_value(&reply).unwrap())
+                .unwrap();
+        let Reply::Objects { endpoint } = back else { panic!() };
+        assert_eq!(endpoint.as_deref(), Some("gw.example.org:7444"));
+        assert_eq!(Operation::Objects {}.kind(), "objects");
+    }
 
     #[test]
     fn an_answer_of_the_largest_size_fits_an_envelope() {

@@ -20,10 +20,10 @@
       `phone_server_address_has_its_own_wrapping_line`, then separate
       endpoint and status. cover known limit, missing limit and no access
       in `phone_server_details_distinguish_missing_limit_from_no_access`.
-- [ ] run GUI tests, Clippy, simulator/device builds and review; update the
+- [x] run GUI tests, Clippy, simulator/device builds and review; update the
   existing iPhone app in place. keep desktop presentation and Reduce
   Motion behavior.
-- [ ] record delivery and push.
+- [x] record delivery and push.
 
 ## verification
 
@@ -32,7 +32,10 @@
 - GUI library: 379 passed, one ignored; GUI Clippy passed.
 - review found no material issue. local links and the diff check passed;
   formatting warnings are unchanged from the baseline.
-- simulator build passed. physical-device delivery is next.
+- simulator and device builds passed. code `9990ae1` was pushed, signed,
+  installed over the existing iPhone app, and launched. its signature and
+  embedded build ID were checked. the profile was preserved. live UI
+  confirmation remains with the owner.
 
 ## scope and limits
 

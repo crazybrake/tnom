@@ -361,6 +361,13 @@ the GUI. terminal confirmations remain available. linked-worktree git
 metadata is watched when building the GUI, so About refreshes its build ID
 after a commit.
 
+on 2026-11-28, first-entry and server-details build `9990ae1` passed 379
+GUI tests with one ignored, GUI Clippy, and simulator/device builds. the
+same iPhone app was updated in place and launched; signature and current
+build ID checks passed. the full workspace and native input suite were not
+repeated. the first-entry motion and server block need owner live
+confirmation.
+
 on 2026-11-28, list-swipe and panel build `fba7dc0` passed 376 GUI tests
 with one ignored, GUI Clippy, and simulator/device builds. signing,
 in-place installation and launch passed. the installed package contains the

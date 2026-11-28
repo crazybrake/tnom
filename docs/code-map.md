@@ -107,6 +107,9 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   inside a chat.
 - [`client/names.rs`](../crates/im-core/src/client/names.rs): own names,
   aliases, group titles.
+- [`client/history.rs`](../crates/im-core/src/client/history.rs): the
+  history of a chat, a shared list that a change copies once, and its
+  chunks in the vault.
 - [`client/own_data.rs`](../crates/im-core/src/client/own_data.rs): the own
   data of a chat for the other own devices (names, marks, the read marker)
   in the self event `data`; the later record of the self log wins.

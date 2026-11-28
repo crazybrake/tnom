@@ -472,7 +472,7 @@ pub(super) struct Compared {
     pub at: u64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct History {
     pub id: String,
@@ -584,7 +584,7 @@ pub(super) struct Chat {
     pub stage: Stage,
     pub verified: Option<Compared>,
     pub candidate: Option<Token>,
-    pub messages: Vec<History>,
+    pub messages: super::history::Messages,
     pub draft: String,
     pub label: Option<String>,
     /// The stored form of before `read_seq`, read only at load.
@@ -1191,7 +1191,7 @@ impl Chat {
             stage,
             verified: None,
             candidate: None,
-            messages: Vec::new(),
+            messages: super::history::Messages::default(),
             draft: String::new(),
             label: None,
             read_count: None,
@@ -1715,7 +1715,7 @@ mod tests {
     // in 3, out 4, in 7, in 9
     fn read_chat() -> Chat {
         let mut chat = bare_chat();
-        chat.messages = vec![
+        *chat.messages = vec![
             line(Some(3), false),
             line(Some(4), true),
             line(Some(7), false),

@@ -6,6 +6,7 @@ mod devices;
 mod gateway;
 mod gateways;
 mod group;
+mod history;
 mod join;
 mod keycheck;
 mod names;

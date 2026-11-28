@@ -414,8 +414,8 @@ impl Shell {
         let layers = self.layers(window, cx);
         if upward {
             let top = crate::mobile::content_bounds(window, cx).origin.y;
-            let height = super::theme::tokens().header_height
-                + px(super::search::PHONE_SEARCH_HEIGHT);
+            let height = super::theme::text_tokens(cx).header_height
+                + super::theme::phone_control_height(cx);
             if layers != [Layer::Search]
                 || !(top..top + height).contains(&px(y))
             {

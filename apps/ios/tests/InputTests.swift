@@ -33,6 +33,13 @@ final class InputTests: XCTestCase {
             .waitForExistence(timeout: 5))
     }
 
+    func testRejectedBiometricsMakeOneAttemptAndReturnNoPassword() {
+        let app = launch()
+        app.buttons["Reject biometrics"].tap()
+        XCTAssertTrue(app.staticTexts["biometry=2 bytes=0 attempts=1"]
+            .waitForExistence(timeout: 5))
+    }
+
     func testActiveCallbackCannotReopenTheLockTransition() {
         let app = launch()
         app.buttons["Lock transition"].tap()

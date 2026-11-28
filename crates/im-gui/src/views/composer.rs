@@ -205,6 +205,12 @@ impl ComposerView {
         }
         // an old notice must not look like the result of this send.
         if let Some(action) = self.model.enter() {
+            let action = match action {
+                Action::Send(text) if crate::mobile::is_phone(cx) => {
+                    Action::PreviewSend(text)
+                }
+                action => action,
+            };
             self.bridge.update(cx, |bridge, _| {
                 bridge.session.state.notice = None;
             });
@@ -385,7 +391,7 @@ impl Render for ComposerView {
         let field = Textarea::new(&self.input)
             .on_paste(paste_handler(cx.weak_entity()));
         let field = if phone {
-            super::phone_input_style(field)
+            super::phone_input_style(field, cx)
         } else {
             // the desktop wrapper draws a fixed border around the field.
             field.bordered(false).rounded(radius)

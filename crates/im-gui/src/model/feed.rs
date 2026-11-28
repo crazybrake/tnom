@@ -1,6 +1,7 @@
 //! The rows of the message feed.
 use super::chats::DELETED;
 use super::members::sender_member;
+use im_app::state::LocalSend;
 use im_app::text::member_hint;
 use im_app::time::{clock, day};
 use im_core::client::{
@@ -12,9 +13,11 @@ use std::ops::Range;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     None,
+    Pending,
     Clock,
     One,
     Two,
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +53,7 @@ pub const GROUP_SECONDS: u64 = 300;
 
 /// The rows with the "new messages" line before `first_unread`.
 pub fn feed_rows(chat: &ChatView) -> Vec<FeedRow> {
-    feed_rows_at(chat, chat.first_unread)
+    feed_rows_at(chat, chat.first_unread, &[], &[])
 }
 
 /// The same as `feed_rows`, with the line at `marker`. The view keeps
@@ -58,19 +61,36 @@ pub fn feed_rows(chat: &ChatView) -> Vec<FeedRow> {
 pub fn feed_rows_at(
     chat: &ChatView,
     marker: Option<usize>,
+    previews: &[LocalSend],
+    failed: &[LocalSend],
 ) -> Vec<FeedRow> {
-    let mut rows = Vec::with_capacity(chat.messages.len() + 2);
+    let mut messages: Vec<_> = chat
+        .messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| (Some(index), message))
+        .collect();
+    for send in failed.iter().rev() {
+        let at = send.after.as_ref().and_then(|id| {
+            messages.iter().position(|(_, message)| &message.id == id)
+        });
+        messages.insert(at.map_or(0, |at| at + 1), (None, &send.message));
+    }
+    let mut rows = Vec::with_capacity(messages.len() + previews.len() + 2);
     let mut last_day: Option<String> = None;
     // the message before, for a group of bubbles.
     let mut last: Option<&MessageView> = None;
-    for (index, message) in chat.messages.iter().enumerate() {
+    for (index, message) in messages
+        .into_iter()
+        .chain(previews.iter().map(|send| (None, &send.message)))
+    {
         let date = day(message.timestamp);
         let new_day = last_day.as_ref() != Some(&date);
         if new_day {
             rows.push(FeedRow::Day(date.clone()));
         }
         last_day = Some(date);
-        let marked = marker == Some(index);
+        let marked = index.is_some() && marker == index;
         if marked {
             rows.push(FeedRow::NewMessages);
         }
@@ -85,6 +105,9 @@ pub fn feed_rows_at(
             && !marked
             && last.is_some_and(|before| same_group(before, message));
         let mut shown = bubble(chat, message);
+        if index.is_none() && message.delivery == Delivery::Queued {
+            shown.status = Status::Pending;
+        }
         shown.first_of_group = !joined;
         rows.push(FeedRow::Message(shown));
         last = Some(message);
@@ -105,6 +128,7 @@ fn bubble(chat: &ChatView, message: &MessageView) -> Bubble {
         (true, Delivery::Queued) => Status::Clock,
         (true, Delivery::ServerAccepted) => Status::One,
         (true, Delivery::PeerReceived) => Status::Two,
+        (true, Delivery::Failed) => Status::Failed,
     };
     let sender = message.sender.as_deref().map(show_text);
     let hint = sender.as_ref().and_then(|_| {
@@ -182,6 +206,54 @@ mod tests {
     use super::*;
     use crate::model::fixtures::{chat, group, message};
     use im_core::client::{Delivery, MessageView};
+
+    #[test]
+    #[ignore = "manual synthetic UI model timing"]
+    fn profile_large_history_projection() {
+        use crate::model::{chats::chat_rows, fixtures::state};
+        use std::{hint::black_box, time::Instant};
+
+        fn median_ms<T>(mut run: impl FnMut() -> T) -> f64 {
+            let mut samples = Vec::new();
+            for _ in 0..5 {
+                let started = Instant::now();
+                let value = black_box(run());
+                samples.push(started.elapsed());
+                drop(value);
+            }
+            samples.sort_unstable();
+            samples[2].as_secs_f64() * 1_000.
+        }
+
+        for count in [10_000, 50_000] {
+            let mut selected = chat("selected", "Selected chat");
+            selected.messages = (0..count)
+                .map(|index| {
+                    let text = if index % 250 == 0 {
+                        "Synthetic match in the history"
+                    } else {
+                        "A synthetic row with unrelated text"
+                    };
+                    let mut entry =
+                        message(&index.to_string(), text, true);
+                    entry.timestamp = 1_750_000_000 + index;
+                    entry
+                })
+                .collect();
+            let mut chats: Vec<_> = (0..99)
+                .map(|index| chat(&format!("peer-{index}"), "Other chat"))
+                .collect();
+            chats.push(selected);
+            let state = state(chats);
+            let selected = state.snapshot.chats.last().unwrap();
+            eprintln!(
+                "{count} rows, median ms over five runs: feed={:.2}, search={:.2}, sidebar={:.2}",
+                median_ms(|| feed_rows(selected)),
+                median_ms(|| im_app::search::find(&selected.messages, "match")),
+                median_ms(|| chat_rows(&state, "")),
+            );
+        }
+    }
 
     fn bubbles(rows: &[FeedRow]) -> Vec<&Bubble> {
         rows.iter()

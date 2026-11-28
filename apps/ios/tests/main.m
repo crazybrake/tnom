@@ -1,4 +1,26 @@
 #import "../native/Bridge.h"
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <objc/runtime.h>
+
+static NSUInteger rejectedEvaluations;
+
+// Replace only the system prompt in this isolated test host. The native
+// bridge still owns the context and handles the authentication result.
+@interface LAContext (ImBiometryProbe)
+- (void)im_rejectPolicy:(LAPolicy)policy
+        localizedReason:(NSString *)reason
+                   reply:(void (^)(BOOL, NSError *))reply;
+@end
+@implementation LAContext (ImBiometryProbe)
+- (void)im_rejectPolicy:(LAPolicy)policy
+        localizedReason:(NSString *)reason
+                   reply:(void (^)(BOOL, NSError *))reply {
+    rejectedEvaluations++;
+    reply(NO, [NSError errorWithDomain:LAErrorDomain
+                                  code:LAErrorAuthenticationFailed
+                              userInfo:nil]);
+}
+@end
 
 @class ProbeController;
 static __weak ProbeController *host;
@@ -109,6 +131,11 @@ static void record_paste(NSString *text) {
     [read addTarget:self action:@selector(readWhileInactive)
         forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:read];
+    UIButton *reject = [UIButton buttonWithType:UIButtonTypeSystem];
+    [reject setTitle:@"Reject biometrics" forState:UIControlStateNormal];
+    [reject addTarget:self action:@selector(readWithRejectedBiometrics)
+        forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:reject];
     UIButton *lock = [UIButton buttonWithType:UIButtonTypeSystem];
     [lock setTitle:@"Lock transition" forState:UIControlStateNormal];
     [lock addTarget:self action:@selector(lockTransition)
@@ -159,6 +186,28 @@ static void record_paste(NSString *text) {
 - (void)focusPasteField {
     [self.input becomeFirstResponder];
     [self showStatus];
+}
+- (void)readWithRejectedBiometrics {
+    Method original = class_getInstanceMethod(LAContext.class,
+        @selector(evaluatePolicy:localizedReason:reply:));
+    Method rejection = class_getInstanceMethod(LAContext.class,
+        @selector(im_rejectPolicy:localizedReason:reply:));
+    rejectedEvaluations = 0;
+    method_exchangeImplementations(original, rejection);
+    im_native_biometry_active(true);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                   ^{
+        uint8_t bytes[1];
+        size_t length = 0;
+        int result = im_native_read_password("im-rejected-test", bytes,
+                                             sizeof(bytes), &length);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            method_exchangeImplementations(original, rejection);
+            self.status.text = [NSString stringWithFormat:
+                @"biometry=%d bytes=%zu attempts=%lu",
+                result, length, (unsigned long)rejectedEvaluations];
+        });
+    });
 }
 - (void)lockTransition {
     BOOL initial = im_native_biometry_active(true);

@@ -496,21 +496,23 @@ pub(crate) fn buttons(cx: &App) -> Div {
 
 pub(crate) fn form_button(id: impl Into<ElementId>, cx: &App) -> Button {
     Button::new(id).when(crate::mobile::is_phone(cx), |button| {
+        let height = theme::phone_control_height(cx);
         button
             .min_w(theme::PHONE_CONTROL_SIZE)
-            .min_h(theme::PHONE_CONTROL_SIZE)
-            .rounded(theme::PHONE_CONTROL_RADIUS)
+            .min_h(height)
+            .rounded(height * 0.5)
     })
 }
 
 pub(crate) fn form_input(input: &Entity<InputState>, cx: &App) -> Input {
-    Input::new(input).when(crate::mobile::is_phone(cx), phone_input_style)
+    Input::new(input).when(crate::mobile::is_phone(cx), |input| {
+        phone_input_style(input, cx)
+    })
 }
 
-fn phone_input_style<T: Styled>(input: T) -> T {
-    input
-        .min_h(theme::PHONE_CONTROL_SIZE)
-        .rounded(theme::PHONE_CONTROL_RADIUS)
+fn phone_input_style<T: Styled>(input: T, cx: &App) -> T {
+    let height = theme::phone_control_height(cx);
+    input.min_h(height).rounded(height * 0.5)
 }
 
 /// An empty element that takes no place.
@@ -582,7 +584,9 @@ fn action_name(action: &Action) -> String {
         Action::SetCodeWarning(on) => format!("SetCodeWarning {on}"),
         Action::LoadAppearance => "LoadAppearance".into(),
         Action::SetAppearance(..) => "SetAppearance".into(),
-        Action::Send(text) => format!("Send {}", text.as_str()),
+        Action::Send(text) | Action::PreviewSend(text) => {
+            format!("Send {}", text.as_str())
+        }
         Action::CancelCodeSend => "CancelCodeSend".into(),
         _ => "other".into(),
     }

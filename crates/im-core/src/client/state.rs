@@ -396,6 +396,9 @@ pub(super) struct PendingCommit {
     /// this device signs with it.
     #[serde(default)]
     pub rekey: Option<MemberId>,
+    /// The local title preview while the commit waits for the log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// New write and manage tokens, saved before the service changes them,

@@ -224,6 +224,10 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) {
         if crate::mobile::is_phone(cx) {
+            if self.bridge.read(cx).session.state.group_creation_pending()
+            {
+                return;
+            }
             window.dismiss_virtual_keyboard();
             self.phone_actions_close = None;
             self.phone_paste_problem = None;
@@ -870,7 +874,9 @@ impl NewChat {
             .child(
                 div()
                     .text_xs()
-                    .font_family("Menlo")
+                    .when(!crate::mobile::is_phone(cx), |label| {
+                        label.font_family("Menlo")
+                    })
                     .text_color(muted)
                     .max_h(px(48.))
                     .overflow_hidden()
@@ -1710,6 +1716,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_group_submits_once_on_return(cx: &mut TestAppContext) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.new_group(window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("group-title-error").is_some());
+
+        cx.simulate_input("Keyboard group");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.naming));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            ["CreateGroup Keyboard group"],
+        );
+    }
+
+    #[gpui::test]
     fn phone_group_can_submit_above_the_landscape_keyboard(
         cx: &mut TestAppContext,
     ) {
@@ -1753,7 +1781,7 @@ mod tests {
         let performed = format!("Join {}", once.as_str());
         assert_eq!(
             bridge.read_with(cx, |b, _| b.performed.clone()),
-            [performed.clone()],
+            std::slice::from_ref(&performed),
         );
 
         let link = group_code(InviteKind::Link);

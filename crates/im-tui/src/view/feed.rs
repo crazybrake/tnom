@@ -49,6 +49,7 @@ fn mark(delivery: Delivery, style: Style) -> Span<'static> {
         Delivery::Queued => Span::styled("·", style.dim()),
         Delivery::ServerAccepted => Span::styled("✓", style.dim()),
         Delivery::PeerReceived => Span::styled("✓✓", style.good()),
+        Delivery::Failed => Span::styled("!", style.dim()),
     }
 }
 

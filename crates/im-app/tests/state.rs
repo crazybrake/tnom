@@ -172,6 +172,47 @@ fn send_stores_the_draft_before_the_send_command() {
 }
 
 #[test]
+fn a_second_phone_message_is_accepted_before_the_first_write_finishes() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("first")));
+    assert!(!state
+        .dispatch(Action::PreviewSend(secret("first")))
+        .is_empty());
+    state.dispatch(Action::EditDraft(secret("second")));
+    assert!(!state
+        .dispatch(Action::PreviewSend(secret("second")))
+        .is_empty());
+}
+
+#[test]
+fn an_immediate_send_keeps_the_failed_message_in_the_feed() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("hello")));
+    let commands = state.dispatch(Action::PreviewSend(secret("hello")));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, _), Command::PreviewSend(_, _, _)]
+    ));
+    let preview = &state.send_previews("a")[0].message;
+    let preview_id = preview.id.clone();
+    assert_eq!(preview.text, "hello");
+    assert!(state.snapshot.chats[0].messages.is_empty());
+    assert!(state
+        .dispatch(Action::PreviewSend(secret("hello")))
+        .is_empty());
+    assert!(state.draft("a").is_empty());
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), false));
+    assert_eq!(state.send_previews("a").len(), 1);
+    state.apply(Event::PreviewSendFailed("a".into(), preview_id));
+    assert!(state.send_previews("a").is_empty());
+    assert!(state.draft("a").is_empty());
+    assert!(state.notice.is_none());
+    let message = &state.failed_sends("a")[0].message;
+    assert_eq!(message.text, "hello");
+    assert_eq!(message.delivery, im_core::client::Delivery::Failed);
+}
+
+#[test]
 fn a_second_send_goes_at_once() {
     let mut state = open(vec![chat("a", "ann")]);
     assert!(!state.dispatch(Action::Send(secret("one"))).is_empty());
@@ -1999,7 +2040,9 @@ fn a_chat_is_offline_only_when_its_gateway_is_down() {
 fn a_group_leave_blocks_sends_until_the_worker_answers() {
     let mut state = open(vec![group(Role::Member, Rights::SEND)]);
     let commands = state.dispatch(Action::Leave { confirmed: true });
-    assert!(matches!(commands.as_slice(), [Command::Leave(id)] if id == "g"));
+    assert!(
+        matches!(commands.as_slice(), [Command::Leave(id)] if id == "g")
+    );
     assert!(state.dispatch(Action::Send(secret("draft"))).is_empty());
 
     state.apply(Event::LeaveFailed("g".into(), "Could not leave"));
@@ -2007,6 +2050,29 @@ fn a_group_leave_blocks_sends_until_the_worker_answers() {
     assert!(matches!(
         commands.as_slice(),
         [Command::Draft(_, _), Command::Send(id, _)] if id == "g"
+    ));
+}
+
+#[test]
+fn a_group_leave_blocks_previews_until_the_worker_answers() {
+    let mut state = open(vec![group(Role::Member, Rights::SEND)]);
+    state.dispatch(Action::EditDraft(Zeroizing::new("draft".into())));
+    let commands = state.dispatch(Action::Leave { confirmed: true });
+    assert!(
+        matches!(commands.as_slice(), [Command::Leave(id)] if id == "g")
+    );
+    assert!(state
+        .dispatch(Action::PreviewSend(Zeroizing::new("draft".into())))
+        .is_empty());
+    assert!(state.send_previews("g").is_empty());
+    assert_eq!(state.draft("g"), "draft");
+
+    state.apply(Event::LeaveFailed("g".into(), "Could not leave"));
+    let commands = state
+        .dispatch(Action::PreviewSend(Zeroizing::new("draft".into())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, _), Command::PreviewSend(id, _, _)] if id == "g"
     ));
 }
 

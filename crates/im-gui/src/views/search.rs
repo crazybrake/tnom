@@ -108,13 +108,11 @@ pub(super) fn count_label(id: &'static str, text: String) -> Div {
         .child(text)
 }
 
-pub(super) const PHONE_SEARCH_HEIGHT: f32 = 44.;
-
 pub(super) fn reveal_row(row: Div, cx: &App) -> AnyElement {
     if !crate::mobile::is_phone(cx) {
         return row.into_any_element();
     }
-    let height = px(PHONE_SEARCH_HEIGHT);
+    let height = super::theme::phone_control_height(cx);
     div()
         .flex_none()
         .overflow_hidden()
@@ -347,6 +345,7 @@ impl SearchBar {
             rows.reverse();
         }
         let search = cx.weak_entity();
+        let height = super::theme::phone_control_height(cx);
         uniform_list(
             "chat-search-results",
             rows.len(),
@@ -359,7 +358,7 @@ impl SearchBar {
                             .debug_selector(|| "chat-search-hit".into())
                             .ghost()
                             .w_full()
-                            .h(px(44.))
+                            .h(height)
                             .child(
                                 div().w_full().truncate().child(
                                     StyledText::new(text.clone())

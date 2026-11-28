@@ -3977,6 +3977,7 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "clap",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

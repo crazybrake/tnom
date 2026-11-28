@@ -84,6 +84,7 @@ pub struct UnlockFlow {
     linked: bool,
     // the Touch ID question follows the check of the link code.
     touch_offer: bool,
+    repair_saved_password: bool,
     // the new or typed password while it can be needed again.
     pending: Option<Zeroizing<String>>,
     // the password of a successful typed unlock, for the Keychain.
@@ -106,6 +107,7 @@ impl UnlockFlow {
             link_code: None,
             linked: false,
             touch_offer: false,
+            repair_saved_password: false,
             pending: None,
             saved: None,
         };
@@ -255,7 +257,7 @@ impl UnlockFlow {
                     return Step::None;
                 }
                 self.source = Source::Typed;
-                if self.settings.touch_id || self.touch_offer {
+                if self.repair_saved_password || self.touch_offer {
                     self.pending = Some(input.clone());
                 }
                 self.show(Screen::Working, None);
@@ -297,6 +299,10 @@ impl UnlockFlow {
         &mut self,
         result: Result<Zeroizing<String>, KeychainError>,
     ) -> Step {
+        self.repair_saved_password = matches!(
+            result,
+            Err(KeychainError::NotFound | KeychainError::Invalidated)
+        );
         match result {
             Ok(password) => {
                 self.source = Source::Keychain;
@@ -363,6 +369,7 @@ impl UnlockFlow {
             // the saved password is wrong, or the key file is damaged.
             // the entry goes; a typed unlock saves it again.
             (UnlockFailure::Password, Source::Keychain) => {
+                self.repair_saved_password = true;
                 self.show(Screen::Password, None);
                 Step::DeleteKeychain
             }
@@ -442,7 +449,8 @@ impl UnlockFlow {
         }
         self.finished = true;
         // the entry was missing, invalid, or deleted.
-        if source == Source::Typed && self.settings.touch_id {
+        if source == Source::Typed && self.repair_saved_password {
+            self.repair_saved_password = false;
             self.saved = password;
             if self.saved.is_some() {
                 return Step::SaveKeychain;
@@ -835,6 +843,20 @@ mod tests {
         let _ = flow.keychain(Err(KeychainError::Failed));
         assert_eq!(flow.screen, Screen::Password);
         assert_eq!(flow.error, Some(NO_TOUCH_ID));
+    }
+
+    #[test]
+    fn a_password_after_cancelled_biometrics_does_not_write_keychain() {
+        let (mut flow, step) = UnlockFlow::new(false, &touch_id());
+        assert!(matches!(step, Step::ReadKeychain));
+        assert!(matches!(
+            flow.keychain(Err(KeychainError::Cancelled)),
+            Step::None
+        ));
+        assert!(flow.shows());
+        assert!(matches!(flow.submit(text(PW)), Step::Perform(_)));
+        assert!(matches!(flow.opened(), Step::None));
+        assert!(flow.take_password().is_none());
     }
 
     #[test]

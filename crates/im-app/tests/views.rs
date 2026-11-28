@@ -234,11 +234,11 @@ fn the_chat_of_the_main_view_is_kept_in_the_profile() {
     let mut state = open(vec![chat("a", "ann"), chat("b", "bob")]);
     // the first snapshot opens "a" in the main view.
     assert!(matches!(state.take_last_chat_command(),
-        Some(Command::LastChat(id)) if id == "a"));
+        Some(Command::LastChat(Some(id))) if id == "a"));
     assert!(state.take_last_chat_command().is_none());
     state.dispatch(Action::SelectChat("b".into()));
     assert!(matches!(state.take_last_chat_command(),
-        Some(Command::LastChat(id)) if id == "b"));
+        Some(Command::LastChat(Some(id))) if id == "b"));
     let second = state.add_view(false);
     state.dispatch_in(second, Action::SelectChat("a".into()));
     assert!(state.take_last_chat_command().is_none());

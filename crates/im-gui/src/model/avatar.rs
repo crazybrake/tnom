@@ -3,7 +3,7 @@ use im_core::client::unsafe_display_char;
 use sha2::{Digest, Sha256};
 
 /// The number of avatar colors in the theme.
-pub const COLORS: usize = 8;
+pub const COLORS: usize = im_core::client::CHAT_CIRCLE_COUNT;
 
 /// One or two capital letters: the first letters of the first two
 /// words. A title with no safe letter gives "?".

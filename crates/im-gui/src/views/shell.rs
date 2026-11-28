@@ -74,6 +74,7 @@ pub struct Shell {
     pub(super) phone_info_open: Option<Task<()>>,
     pub(super) phone_info_close: Option<Task<()>>,
     phone_open_sequence: u64,
+    phone_circle_chats: Option<Vec<ChatId>>,
     /// A chat window moves when a person drags its header; the press
     /// place, and true after a drag so that its click does nothing.
     bar_press: Option<Point<Pixels>>,
@@ -103,14 +104,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        if crate::mobile::is_phone(cx) {
-            super::perform_quiet_in(
-                &bridge,
-                view,
-                Action::LoadAppearance,
-                cx,
-            );
-        }
+        let phone_circle_chats = crate::mobile::is_phone(cx).then(|| {
+            bridge
+                .read(cx)
+                .session
+                .state
+                .snapshot
+                .chats
+                .iter()
+                .map(|chat| chat.id.clone())
+                .collect()
+        });
         let b = || bridge.clone();
         let sidebar = cx.new(|cx| Sidebar::new(b(), view, window, cx));
         let feed = cx.new(|cx| Feed::new(b(), view, window, cx));
@@ -154,13 +158,32 @@ impl Shell {
                     this.finish_info_close(window, cx);
                     this.open_list(window, cx);
                 }
-                if crate::mobile::is_phone(cx)
-                    && this.has_chat(cx)
-                    && bridge.update(cx, |bridge, _| {
-                        bridge.session.state.take_created_group(this.view)
-                    })
-                {
-                    this.opened(window, cx);
+                if let Some(known) = &mut this.phone_circle_chats {
+                    let chats =
+                        &bridge.read(cx).session.state.snapshot.chats;
+                    if !known.iter().eq(chats.iter().map(|chat| &chat.id))
+                    {
+                        *known = chats
+                            .iter()
+                            .map(|chat| chat.id.clone())
+                            .collect();
+                        super::perform_quiet_in(
+                            &bridge,
+                            this.view,
+                            Action::LoadAppearance,
+                            cx,
+                        );
+                    }
+                    if this.has_chat(cx)
+                        && bridge.update(cx, |bridge, _| {
+                            bridge
+                                .session
+                                .state
+                                .take_created_group(this.view)
+                        })
+                    {
+                        this.opened(window, cx);
+                    }
                 }
                 cx.notify()
             }),
@@ -197,6 +220,13 @@ impl Shell {
                 window,
                 |this, _, event: &HeaderPressed, window, cx| match event {
                     HeaderPressed::New(at) => {
+                        if crate::mobile::is_phone(cx)
+                            && (!this.layout(window, cx).list
+                                || this.phone_open_timer.is_some()
+                                || this.phone_chat_close.is_some())
+                        {
+                            return;
+                        }
                         let at = *at;
                         this.new_chat.update(cx, |n, cx| {
                             n.open_menu(at, window, cx)
@@ -271,6 +301,7 @@ impl Shell {
             phone_info_open: None,
             phone_info_close: None,
             phone_open_sequence: 0,
+            phone_circle_chats,
             bar_press: None,
             bar_moved: false,
             start_move: Window::start_window_move,
@@ -490,6 +521,7 @@ impl Shell {
             }));
         }
         self.narrow = Narrow::Chat;
+        self.save_phone_screen(true, cx);
         if crate::mobile::is_phone(cx) && self.sidebar.read(cx).search_open
         {
             self.sidebar
@@ -529,7 +561,16 @@ impl Shell {
         self.phone_chat_close = None;
         self.phone_back_offset = px(0.);
         self.narrow = Narrow::List;
+        self.save_phone_screen(false, cx);
         cx.notify();
+    }
+
+    fn save_phone_screen(&self, chat_visible: bool, cx: &mut App) {
+        if crate::mobile::is_phone(cx) && self.view == ViewId::MAIN {
+            self.bridge.update(cx, |bridge, _| {
+                bridge.session.set_main_chat_visible(chat_visible);
+            });
+        }
     }
 
     pub(super) fn close_chat(
@@ -595,6 +636,7 @@ impl Shell {
             return;
         }
         self.narrow = Narrow::List;
+        self.save_phone_screen(false, cx);
         self.sidebar.update(cx, |list, cx| list.show_search(window, cx));
         cx.notify();
     }
@@ -769,7 +811,7 @@ impl Shell {
                         this.close_info(window, cx);
                     }
                 }));
-            let t = theme::tokens();
+            let t = theme::text_tokens(cx);
             // the bar has the height and the inset of the chat header,
             // so that the window buttons of a chat window stay clear.
             let bar = div()
@@ -1419,7 +1461,8 @@ mod tests {
         cx.simulate_click(leave.center(), Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("leave-sheet").is_some());
-        let confirm = cx.debug_bounds("leave-yes").expect("leave confirmation");
+        let confirm =
+            cx.debug_bounds("leave-yes").expect("leave confirmation");
         cx.simulate_click(confirm.center(), Default::default());
         cx.run_until_parked();
         assert!(bridge.read_with(cx, |bridge, _| {
@@ -1720,6 +1763,121 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed, ["Search hi", "ClosePanel"]);
+    }
+
+    #[gpui::test]
+    fn phone_send_shows_a_bubble_before_the_worker_replies(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |bridge, _| {
+            bridge.session.perform(Action::SelectChat("b".into()));
+        });
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_input("Send without waiting");
+        let send = cx.debug_bounds("mobile-send").unwrap().center();
+        cx.simulate_click(send, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("send-preview-bubble").is_some());
+        assert!(cx.debug_bounds("message-send-failed").is_none());
+        // Repeat the tap while the first write is still pending, then
+        // continue typing before the worker returns.
+        cx.simulate_click(send, Default::default());
+        cx.simulate_input("Send failure");
+        cx.run_until_parked();
+        let first = bridge.read_with(cx, |bridge, _| {
+            let sends = bridge
+                .performed
+                .iter()
+                .filter(|action| action.starts_with("Send "))
+                .count();
+            assert_eq!(sends, 1);
+            let previews = bridge.session.state.send_previews("b");
+            assert_eq!(previews.len(), 1);
+            assert_eq!(previews[0].message.text, "Send without waiting");
+            previews[0].message.id.clone()
+        });
+        cx.simulate_click(send, Default::default());
+        cx.run_until_parked();
+        let second = bridge.read_with(cx, |bridge, _| {
+            let previews = bridge.session.state.send_previews("b");
+            assert_eq!(previews.len(), 2);
+            assert_eq!(previews[1].message.text, "Send failure");
+            previews[1].message.id.clone()
+        });
+        cx.simulate_input("A new draft");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            screen.update(cx, |shell, cx| {
+                shell.open_list(window, cx);
+                shell.open_chat("a".into(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| {
+                shell.open_list(window, cx);
+                shell.open_chat("b".into(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+        assert_eq!(
+            bridge.read_with(cx, |bridge, _| {
+                bridge.session.state.send_previews("b").len()
+            }),
+            2
+        );
+
+        bridge.update(cx, |bridge, cx| {
+            let state = &mut bridge.session.state;
+            let mut snapshot = state.snapshot.clone();
+            snapshot.chats[1].messages.push(
+                crate::model::fixtures::message(
+                    "m",
+                    "Send without waiting",
+                    true,
+                ),
+            );
+            state.apply(Event::PreviewSent("b".into(), first, snapshot));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("bubble-m").is_some());
+        assert!(cx.debug_bounds("send-preview-bubble").is_some());
+        assert!(bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.draft("b") == "A new draft"
+                && bridge.session.state.send_previews("b").len() == 1
+                && bridge.session.state.snapshot.chats[1].messages.len()
+                    == 1
+        }));
+        cx.update(|_, cx| {
+            let composer = screen.read(cx).composer.read(cx);
+            assert_eq!(
+                composer.input.read(cx).value().as_str(),
+                "A new draft"
+            );
+        });
+
+        bridge.update(cx, |bridge, cx| {
+            bridge
+                .session
+                .state
+                .apply(Event::PreviewSendFailed("b".into(), second));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-send-failed").is_some());
+        assert!(bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.draft("b") == "A new draft"
+                && bridge.session.state.send_previews("b").is_empty()
+        }));
     }
 
     #[gpui::test]
@@ -2181,6 +2339,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn tapping_a_phone_chat_leaves_time_for_row_feedback(
+        cx: &mut TestAppContext,
+    ) {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("chat-row-1").expect("second row");
+        cx.simulate_click(row.center(), Default::default());
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_none());
+        assert_eq!(active(&bridge, cx).as_deref(), Some("a"));
+
+        cx.executor().advance_clock(Duration::from_millis(80));
+        cx.run_until_parked();
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
+        assert!(cx.debug_bounds("back-preview-list").is_some());
+        assert!(cx.debug_bounds("message-feed").is_some());
+    }
+
+    #[gpui::test]
     fn opening_a_phone_chat_slides_over_the_list_unless_motion_is_reduced(
         cx: &mut TestAppContext,
     ) {
@@ -2265,6 +2451,163 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_phone_touch_pan_scrolls_the_chat_list(cx: &mut TestAppContext) {
+        use gpui::{
+            ScrollDelta, ScrollEvent, TouchEvent, TouchId, TouchPhase,
+        };
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |bridge, _| {
+            let state = &mut bridge.session.state;
+            let mut snapshot = state.snapshot.clone();
+            snapshot.chats.extend(
+                (0..30).map(|n| chat(&format!("extra-{n}"), Setup::Ready)),
+            );
+            state.apply(Event::Update(snapshot, true));
+        });
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(410.)));
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| shell.open_list(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-row-8").is_none());
+        for (phase, y) in [
+            (TouchPhase::Started, 354.),
+            (TouchPhase::Moved, 285.),
+            (TouchPhase::Moved, 143.),
+            (TouchPhase::Moved, 74.),
+        ] {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: gpui::point(px(190.), px(y)),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-row-8").is_some());
+        cx.update(|window, cx| {
+            assert!(!screen.update(cx, |shell, cx| {
+                shell.phone_pull_search(window, cx, 150., false, false)
+            }));
+        });
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase: TouchPhase::Cancelled,
+            position: gpui::point(px(190.), px(74.)),
+            ..Default::default()
+        });
+
+        let scroll = |cx: &mut gpui::VisualTestContext,
+                      dy,
+                      touch_phase| {
+            cx.simulate_event(ScrollEvent {
+                position: gpui::point(px(190.), px(150.)),
+                delta: ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
+                touch_phase,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        cx.simulate_event(ScrollEvent {
+            position: gpui::point(px(190.), px(150.)),
+            delta: ScrollDelta::Lines(gpui::point(0., 500.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let first = cx.debug_bounds("chat-row-0").unwrap().top();
+        let start = first + px(1.);
+        scroll(cx, 0., TouchPhase::Started);
+        scroll(cx, 100., TouchPhase::Moved);
+        assert!(cx.debug_bounds("chat-row-0").unwrap().top() > first);
+        cx.update(|window, cx| {
+            assert!(screen.update(cx, |shell, cx| {
+                shell.phone_pull_search(
+                    window,
+                    cx,
+                    start.into(),
+                    false,
+                    false,
+                )
+            }));
+        });
+        let release = |cx: &mut gpui::VisualTestContext| {
+            scroll(cx, 0., TouchPhase::Ended);
+            for _ in 0..50 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+        };
+        release(cx);
+        assert_eq!(cx.debug_bounds("chat-row-0").unwrap().top(), first);
+
+        cx.simulate_event(ScrollEvent {
+            position: gpui::point(px(190.), px(150.)),
+            delta: ScrollDelta::Lines(gpui::point(0., -500.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let last = cx.debug_bounds("chat-row-31").unwrap().bottom();
+        scroll(cx, 0., TouchPhase::Started);
+        scroll(cx, -100., TouchPhase::Moved);
+        assert!(cx.debug_bounds("chat-row-31").unwrap().bottom() < last);
+        release(cx);
+        assert_eq!(cx.debug_bounds("chat-row-31").unwrap().bottom(), last);
+    }
+
+    #[gpui::test]
+    fn phone_plus_ignores_a_second_tap_during_group_creation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            screen.update(cx, |shell, cx| shell.open_list(window, cx));
+        });
+        cx.run_until_parked();
+
+        let plus = cx.debug_bounds("new-chat").unwrap().center();
+        cx.simulate_click(plus, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("list-actions-sheet").is_some());
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| {
+                shell.new_chat.update(cx, |new, cx| {
+                    new.new_group(window, cx);
+                });
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_input("Team");
+        let create = cx.debug_bounds("group-create").unwrap().center();
+        cx.simulate_click(create, Default::default());
+        cx.run_until_parked();
+        cx.simulate_click(plus, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("list-actions-sheet").is_none());
+
+        bridge.update(cx, |bridge, cx| {
+            bridge
+                .session
+                .state
+                .apply(Event::GroupCreationFailed("Offline"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(plus, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("list-actions-sheet").is_some());
+    }
+
+    #[gpui::test]
     fn phone_opens_the_created_group_once_without_a_toast(
         cx: &mut TestAppContext,
     ) {
@@ -2307,6 +2650,61 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("message-feed").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_group_creation_respects_a_chat_tap_in_progress(
+        cx: &mut TestAppContext,
+    ) {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            screen.update(cx, |screen, cx| screen.open_list(window, cx));
+        });
+        cx.run_until_parked();
+
+        let previous = bridge.read_with(cx, |bridge, _| {
+            bridge.session.state.view().active.clone()
+        });
+        bridge.update(cx, |bridge, _| {
+            bridge
+                .session
+                .state
+                .dispatch(Action::CreateGroup("Team".into()));
+        });
+        let row = cx.debug_bounds("chat-row-1").unwrap().center();
+        cx.simulate_click(row, Default::default());
+        cx.run_until_parked();
+
+        bridge.update(cx, |bridge, cx| {
+            let state = &mut bridge.session.state;
+            assert!(state.group_creation_pending());
+            let mut snapshot = state.snapshot.clone();
+            snapshot.chats.push(crate::model::fixtures::group(
+                "g",
+                "Team",
+                im_core::group::Rights::ALL,
+            ));
+            state.apply(Event::Created("g".into(), snapshot));
+            assert_eq!(state.view().active, previous);
+            assert!(state
+                .snapshot
+                .chats
+                .iter()
+                .any(|chat| chat.id == "g"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_some());
+        assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
     }
 
     #[gpui::test]

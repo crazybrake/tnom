@@ -999,7 +999,7 @@ impl InfoPanel {
         cx: &mut Context<Self>,
     ) -> Div {
         let rows = self.rows(cx);
-        let t = theme::tokens();
+        let t = theme::text_tokens(cx);
         let theme = cx.theme();
         let (muted, ring) = (theme.muted_foreground, theme.ring);
         let phone = crate::mobile::is_phone(cx);
@@ -1910,7 +1910,10 @@ mod tests {
 
         bridge.update(cx, |bridge, cx| {
             let last = team(vec![member(1, "me", Role::Owner, true)]);
-            bridge.session.state.apply(Event::Update(snapshot(last), true));
+            bridge
+                .session
+                .state
+                .apply(Event::Update(snapshot(last), true));
             cx.notify();
         });
         cx.run_until_parked();

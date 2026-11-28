@@ -1174,6 +1174,7 @@ pub(super) fn commit_add(
         leaving: Some(Vec::new()),
         device: Some(device.clone()),
         rekey: None,
+        title: None,
     });
     Ok(true)
 }

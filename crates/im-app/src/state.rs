@@ -14,9 +14,20 @@ use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type AppearanceChange = (Option<ChatId>, AppearanceField, Option<u32>);
+
+enum GroupCreation {
+    OpenIn(ViewId),
+    Background,
+}
+
+pub struct LocalSend {
+    pub message: MessageView,
+    pub after: Option<MessageId>,
+}
 
 /// A member of the active group: by a typed name or by its ID.
 enum Who {
@@ -142,6 +153,8 @@ pub struct AppState {
     /// The chat of the main view that the profile keeps, to write it
     /// only when it changes.
     kept_chat: Option<ChatId>,
+    /// The phone can show its list while a chat is still selected.
+    main_chat_visible: bool,
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
     leaving: BTreeSet<ChatId>,
@@ -155,6 +168,9 @@ pub struct AppState {
     /// `Sent` or `SendFailed` comes.
     waiting_sends: Vec<WaitingSend>,
     waiting_next: u64,
+    send_previews: BTreeMap<ChatId, Vec<LocalSend>>,
+    failed_sends: BTreeMap<ChatId, Vec<LocalSend>>,
+    group_creation: Option<GroupCreation>,
     /// The server of a contact code that was asked for, until its
     /// answer comes.
     contact_on: Option<String>,
@@ -220,6 +236,7 @@ impl AppState {
             stored: BTreeMap::new(),
             pending_drafts: BTreeMap::new(),
             kept_chat: None,
+            main_chat_visible: true,
             leave_asked: None,
             leaving: BTreeSet::new(),
             left_chat_views: BTreeSet::new(),
@@ -227,6 +244,9 @@ impl AppState {
             action_pending: false,
             waiting_sends: Vec::new(),
             waiting_next: 0,
+            send_previews: BTreeMap::new(),
+            failed_sends: BTreeMap::new(),
+            group_creation: None,
             contact_on: None,
             generation: 0,
             views: BTreeMap::from([(ViewId::MAIN, ViewState::new(true))]),
@@ -289,6 +309,19 @@ impl AppState {
         self.left_chat_views.remove(&id);
         if self.sender == id {
             self.sender = ViewId::MAIN;
+        }
+    }
+
+    /// Whether the worker owes a result for group creation.
+    pub fn group_creation_pending(&self) -> bool {
+        self.group_creation.is_some()
+    }
+
+    /// Keep the user's navigation when the pending group arrives.
+    pub fn cancel_group_auto_open(&mut self, view: ViewId) {
+        if matches!(self.group_creation, Some(GroupCreation::OpenIn(id)) if id == view)
+        {
+            self.group_creation = Some(GroupCreation::Background);
         }
     }
 
@@ -379,6 +412,29 @@ impl AppState {
     pub fn active_chat(&self) -> Option<&ChatView> {
         let id = self.cur().active.as_ref()?;
         self.snapshot.chats.iter().find(|chat| &chat.id == id)
+    }
+
+    /// The messages waiting for their encrypted outbox writes.
+    pub fn send_previews(&self, chat: &str) -> &[LocalSend] {
+        self.send_previews.get(chat).map_or(&[], Vec::as_slice)
+    }
+
+    fn take_send_preview(
+        &mut self,
+        chat: &str,
+        id: &str,
+    ) -> Option<LocalSend> {
+        let sends = self.send_previews.get_mut(chat)?;
+        let at = sends.iter().position(|send| send.message.id == id)?;
+        let send = sends.remove(at);
+        if sends.is_empty() {
+            self.send_previews.remove(chat);
+        }
+        Some(send)
+    }
+
+    pub fn failed_sends(&self, chat: &str) -> &[LocalSend] {
+        self.failed_sends.get(chat).map_or(&[], Vec::as_slice)
     }
 
     /// Where the user types now, for command suggestions.
@@ -692,14 +748,21 @@ impl AppState {
         Some(Command::Draft(id, text))
     }
 
-    /// A write of the main view chat to the profile, when it changed.
-    /// A view that shows no chat keeps the last one.
+    pub(crate) fn set_main_chat_visible(&mut self, visible: bool) {
+        self.main_chat_visible = visible;
+    }
+
+    /// A write of the main view's screen to the profile, when it changed.
     pub fn take_last_chat_command(&mut self) -> Option<Command> {
-        let active = self.view().active.clone()?;
-        if self.kept_chat.as_ref() == Some(&active) {
+        let active = if self.main_chat_visible {
+            Some(self.view().active.clone()?)
+        } else {
+            None
+        };
+        if self.kept_chat == active {
             return None;
         }
-        self.kept_chat = Some(active.clone());
+        self.kept_chat.clone_from(&active);
         Some(Command::LastChat(active))
     }
 
@@ -992,6 +1055,9 @@ impl AppState {
         }
         self.snapshot = snapshot;
         self.show_waiting_sends();
+        self.failed_sends.retain(|id, _| {
+            self.snapshot.chats.iter().any(|chat| &chat.id == id)
+        });
         let ids: Vec<ViewId> = self.views.keys().copied().collect();
         for id in ids {
             if self.active_chat_of(id).is_none() {
@@ -1129,6 +1195,10 @@ impl AppState {
                     state.new_marker = None;
                 }
             }
+            Event::PreviewSent(chat, id, snapshot) => {
+                self.take_send_preview(&chat, &id);
+                self.adopt(snapshot);
+            }
             Event::Verified(snapshot) => {
                 self.adopt(snapshot);
                 self.cur_mut().panel = Panel::None;
@@ -1175,9 +1245,15 @@ impl AppState {
                 self.action_pending = false;
             }
             Event::Created(chat, snapshot) => {
+                let creation = self.group_creation.take();
                 self.adopt(snapshot);
-                self.select(chat);
-                self.cur_mut().created_group = true;
+                if let Some(GroupCreation::OpenIn(view)) = creation {
+                    if self.views.contains_key(&view) {
+                        self.select_in(view, chat);
+                        self.views.get_mut(&view).unwrap().created_group =
+                            true;
+                    }
+                }
                 self.action_pending = false;
                 let text = match crate::text::home_server(
                     &self.snapshot.gateways,
@@ -1223,6 +1299,34 @@ impl AppState {
                     .for_each(|v| v.read_pending = false);
                 self.fail(message);
                 self.hint_for(message);
+            }
+            Event::GroupCreationFailed(message) => {
+                self.group_creation = None;
+                self.apply_current(Event::Failed(false, message));
+            }
+            Event::PreviewSendFailed(chat, id) => {
+                if let Some(mut send) = self.take_send_preview(&chat, &id)
+                {
+                    send.message.delivery = Delivery::Failed;
+                    send.after = self
+                        .snapshot
+                        .chats
+                        .iter()
+                        .find(|item| item.id == chat)
+                        .and_then(|item| item.messages.last())
+                        .map(|message| message.id.clone());
+                    self.failed_sends
+                        .entry(chat.clone())
+                        .or_default()
+                        .push(send);
+                    if self.draft(&chat).is_empty()
+                        && self.send_previews(&chat).is_empty()
+                    {
+                        self.pending_drafts
+                            .insert(chat, Zeroizing::new(String::new()));
+                    }
+                    self.generation = self.generation.wrapping_add(1);
+                }
             }
             Event::Failed(startup, message) => {
                 if let Some(debug) = self.debug.as_mut() {
@@ -1364,7 +1468,11 @@ impl AppState {
         }
     }
 
-    fn send(&mut self, text: Zeroizing<String>) -> Vec<Command> {
+    fn send(
+        &mut self,
+        text: Zeroizing<String>,
+        preview: bool,
+    ) -> Vec<Command> {
         let Some(chat) = self.active_chat() else {
             self.fail(SELECT_FIRST);
             return Vec::new();
@@ -1377,6 +1485,11 @@ impl AppState {
         let setup = chat.setup;
         let refused = chat.kind == GroupKind::Group
             && !chat.rights.has(Rights::SEND);
+        if preview
+            && (text.trim().is_empty() || self.draft(&id) != text.as_str())
+        {
+            return Vec::new();
+        }
         self.drafts.insert(id.clone(), text.clone());
         if verification == Verification::KeyChanged {
             self.fail("Identity changed; sending is blocked");
@@ -1397,6 +1510,40 @@ impl AppState {
         if self.waits_for_confirm(&text) {
             return Vec::new();
         }
+        let command = if preview {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let preview_id = format!(":send-preview-{}", self.generation);
+            self.send_previews.entry(id.clone()).or_default().push(
+                LocalSend {
+                    after: None,
+                    message: MessageView {
+                        id: preview_id.clone(),
+                        outgoing: true,
+                        text: text.to_string(),
+                        timestamp,
+                        delivery: Delivery::Queued,
+                        sender: None,
+                        sender_id: None,
+                        sender_own_name: None,
+                        sender_clash: false,
+                        deleted: false,
+                        can_delete: false,
+                        event: None,
+                    },
+                },
+            );
+            self.generation = self.generation.wrapping_add(1);
+            let empty = Zeroizing::new(String::new());
+            self.drafts.insert(id.clone(), empty.clone());
+            self.stored.insert(id.clone(), empty.clone());
+            self.cur_mut().composer_update = Some(empty);
+            Command::PreviewSend(id.clone(), preview_id, text.clone())
+        } else {
+            Command::Send(id.clone(), text.clone())
+        };
         self.pending_drafts.remove(&id);
         // A text with a code is never stored as a draft.
         let draft = if is_command_text(&text) {
@@ -1404,6 +1551,9 @@ impl AppState {
         } else {
             text.clone()
         };
+        if preview {
+            return vec![Command::Draft(id, draft), command];
+        }
         self.stored.insert(id.clone(), draft.clone());
         // The text shows at once and the composer is free for the next
         // one; the worker can be in a sync for a while.
@@ -1421,7 +1571,7 @@ impl AppState {
         });
         self.waiting_next += 1;
         self.show_waiting_sends();
-        vec![Command::Draft(id.clone(), draft), Command::Send(id, text)]
+        vec![Command::Draft(id, draft), command]
     }
 
     /// True when a text with a code must not go yet: a device link code
@@ -1662,10 +1812,12 @@ impl AppState {
                 }
             }
             Action::CreateGroup(name) => {
-                if self.no_access() {
+                if self.group_creation_pending() || self.no_access() {
                     return Vec::new();
                 }
                 self.action_pending = true;
+                self.group_creation =
+                    Some(GroupCreation::OpenIn(self.current));
                 return vec![Command::CreateGroup(name)];
             }
             Action::Invite => {
@@ -1950,7 +2102,8 @@ impl AppState {
                 commands.push(Command::Quit);
                 return commands;
             }
-            Action::Send(text) => return self.send(text),
+            Action::Send(text) => return self.send(text, false),
+            Action::PreviewSend(text) => return self.send(text, true),
             Action::CancelCodeSend => {
                 self.cur_mut().code_confirm = None;
                 self.cur_mut().join_confirm = None;

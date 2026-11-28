@@ -19,7 +19,9 @@ mod sync;
 mod tokens;
 mod transfer;
 
-pub use appearance::{Appearance, AppearanceField, Colors};
+pub use appearance::{
+    Appearance, AppearanceField, Colors, CHAT_CIRCLE_COUNT,
+};
 pub use asks::{AskEnd, AskView, ASK_LIFE};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
@@ -84,6 +86,7 @@ pub enum Delivery {
     Queued,
     ServerAccepted,
     PeerReceived,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1949,7 +1952,13 @@ impl Client {
                 .unwrap_or_default();
             let title = group
                 .filter(|group| group.kind == GroupKind::Group)
-                .map(|group| group.title.clone());
+                .map(|group| {
+                    chat.pending_commit
+                        .as_ref()
+                        .and_then(|pending| pending.title.as_ref())
+                        .unwrap_or(&group.title)
+                        .clone()
+                });
             chats.push(ChatView {
                 saved: chat.saved,
                 id: chat.id.clone(),

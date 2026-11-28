@@ -572,7 +572,9 @@ impl DevicesSheet {
                     div()
                         .debug_selector(|| "link-code".into())
                         .text_xs()
-                        .font_family("Menlo")
+                        .when(!crate::mobile::is_phone(cx), |label| {
+                            label.font_family("Menlo")
+                        })
                         .text_color(muted)
                         .overflow_hidden()
                         // plain copy of the code: docs/threat-model.md

@@ -3,6 +3,58 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS user information covers the verification window
+
+reported by the owner on 2026-11-28.
+
+what a person sees: from chat Settings, opening verification for a user
+shows the verification window behind another window with information about
+that user. the information window covers verification.
+
+cause: not investigated.
+
+proposed fix: reproduce this navigation path and inspect the presentation
+order and dismissal of the user information window before choosing a fix.
+
+## Reachability hides the iOS chat action sheet
+
+what a person sees: with the iPhone screen lowered by Reachability, tapping
+the ellipsis in a chat opens its action sheet below the visible area. the
+user cannot see the actions.
+
+cause: the sheet is anchored to the bottom of the app window. iOS moves the
+window for Reachability. the public UIKit headers have no Reachability
+state or dismissal API.
+
+proposed fix: check native presentation on a phone, or place the chat
+actions near the ellipsis where they are reachable. Apple's documented way
+to restore the full screen is a tap on the upper half of the screen.
+
+[Apple's Reachability guide](https://support.apple.com/en-gb/guide/iphone/iph145eba8e9/ios)
+
+## iOS can ask for Face ID twice during profile unlock
+
+what a person sees: iOS shows a second Face ID request. after declining the
+second request, the app can still open.
+
+cause: a password unlock after a cancelled biometric request rewrote the
+existing protected Keychain item and could trigger another prompt. the
+simulated rejection test now checks that one request returns no password.
+the original sequence still needs a check on a physical phone.
+
+## the iOS group title can differ from the last rename event
+
+what a person sees: after several renames of a group with one member and no
+chat messages, the chat header and list still show a different name from
+the last title change in the history. the owner reports that the chat has
+no local name.
+
+cause: open. the test of a local name explains a similar display, but the
+reported group has no local name.
+
+proposed fix: reproduce the sequence without a local name and compare the
+shared title in Info, the chat snapshot, and the last title event.
+
 ## the iOS participant sheet has a confusing layout
 
 reported by the owner on 2026-11-21 in the iOS client, source `5b41762`.
@@ -13,12 +65,12 @@ screenshot shows a wide sheet at the top of the content area. Make Owner
 and Make Admin share a row; Make Reader wraps to the next row. much of the
 group Info page remains visible below the sheet.
 
-cause: not investigated. the screenshot shows the arrangement, but does
-not establish a focus, scrolling, or touch-routing defect.
+cause: not investigated. the screenshot shows the arrangement, but does not
+establish a focus, scrolling, or touch-routing defect.
 
 proposed fix: not selected. agree on the phone layout after the current
-live checks. the old crash did not reproduce in this owner check; this
-does not establish that every path through the sheet is crash-free.
+live checks. the old crash did not reproduce in this owner check; this does
+not establish that every path through the sheet is crash-free.
 
 ## the bar of an ask breaks in a narrow window
 

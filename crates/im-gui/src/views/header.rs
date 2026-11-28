@@ -42,7 +42,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let t = theme::tokens();
+        let t = theme::text_tokens(cx);
         let state = &self.bridge().read(cx).session.state;
         let theme = cx.theme();
         let ring = theme.ring;

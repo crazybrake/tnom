@@ -19,9 +19,10 @@ targets:
         PRODUCT_NAME: Im
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: native/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: im
+        INFOPLIST_KEY_CFBundleDisplayName: Trust No One
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIRequiresFullScreen: YES
         CODE_SIGN_ENTITLEMENTS: native/Im.entitlements

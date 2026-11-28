@@ -30,6 +30,31 @@ updates already show the right chat ID, check the phone's `Narrow` state in
 behavior in GPUI tests. the phone code paths should preserve existing
 desktop and terminal behavior.
 
+## panel transitions
+
+when a panel takes most of the screen, such as chat Settings, open it with
+a swipe-style transition that keeps the previous screen visibly connected
+to it. avoid an abrupt modal swap. keep the opening and closing motion
+consistent with swipe-back navigation.
+
+## keyboard operation
+
+every screen, menu, and sheet must work with an external keyboard. provide
+a visible focus indicator and a predictable Tab and Shift-Tab order for
+interactive controls. support keyboard activation for all actions that a
+touch can perform. Esc dismisses the top menu or sheet or returns to the
+previous screen.
+
+Return in a single-line form field runs the primary action with the same
+validation as the button. for example, Return in the New group name field
+runs Create. in the multiline message composer, Return inserts a line break
+and Cmd-Return sends. keep standard cursor movement, selection, and editing
+shortcuts in text fields.
+
+when changing a form, check its main action with the software Return key
+and an external keyboard. check focus navigation and Esc with the external
+keyboard.
+
 ## verification
 
 1. start with a named Rust test in the owning module. read existing

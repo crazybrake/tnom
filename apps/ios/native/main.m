@@ -24,6 +24,7 @@
 - (void)enterBackground;
 - (void)enterForeground;
 - (void)becomeActive;
+- (void)textSizeChanged:(NSNotification *)notification;
 @end
 
 @interface ImWindow : UIWindow
@@ -54,6 +55,8 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
                        0, chat),
             keyCommand(@"\r", UIKeyboardHIDUsageKeyboardReturnOrEnter,
                        cmd, chat),
+            keyCommand(@"\r", UIKeyboardHIDUsageKeyboardReturnOrEnter,
+                       0, edit),
             keyCommand(@"a", UIKeyboardHIDUsageKeyboardA, cmd, edit)
         ]];
         NSArray<NSString *> *arrows = @[UIKeyInputLeftArrow,
@@ -189,6 +192,8 @@ static void wakeFrame(void *context) {
     self.searchPull = [[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(pullSearch:)];
     self.searchPull.maximumNumberOfTouches = 1;
+    // Keep vertical touch events available to GPUI's list scroller.
+    self.searchPull.cancelsTouchesInView = NO;
     self.searchPull.delegate = self;
     [controller.view addGestureRecognizer:self.searchPull];
     [self.window makeKeyAndVisible];
@@ -208,6 +213,10 @@ static void wakeFrame(void *context) {
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(keyboardHidden:)
         name:UIKeyboardWillHideNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(textSizeChanged:)
+        name:UIContentSizeCategoryDidChangeNotification object:nil];
+    [self textSizeChanged:nil];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
        shouldReceiveTouch:(UITouch *)touch {
@@ -310,6 +319,23 @@ static void wakeFrame(void *context) {
     self.keyboard = CGRectZero;
     [self geometry];
 }
+- (void)textSizeChanged:(NSNotification *)notification {
+    UIContentSizeCategory category =
+        notification.userInfo[UIContentSizeCategoryNewValueKey]
+        ?: self.window.traitCollection.preferredContentSizeCategory;
+    UITraitCollection *traits =
+        [UITraitCollection traitCollectionWithPreferredContentSizeCategory:category];
+    im_ios_text_sizes(
+        [UIFont preferredFontForTextStyle:UIFontTextStyleBody
+            compatibleWithTraitCollection:traits].pointSize,
+        [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote
+            compatibleWithTraitCollection:traits].pointSize,
+        [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline
+            compatibleWithTraitCollection:traits].pointSize,
+        [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline
+            compatibleWithTraitCollection:traits].pointSize,
+        UIContentSizeCategoryIsAccessibilityCategory(category));
+}
 - (void)frame {
     if (self.gpuiWindow && self.active) {
         [self settleBack];
@@ -378,6 +404,7 @@ static void wakeFrame(void *context) {
     if (!self.gpuiWindow || self.active) return;
     if (!im_native_biometry_active(true)) return;
     self.active = YES;
+    [self textSizeChanged:nil];
     im_ios_active(true);
     gpui_ios_did_become_active(NULL);
     self.frames.paused = NO;

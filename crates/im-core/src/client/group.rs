@@ -174,6 +174,12 @@ pub(super) fn start_commit(
             device::root_of(package.leaf_node(), &gid)
         })
         .collect::<Result<Vec<_>>>()?;
+    let title = plan.state.as_ref().and_then(|next| {
+        chat.group_state
+            .as_ref()
+            .filter(|current| current.title != next.title)
+            .map(|_| next.title.clone())
+    });
     let committed = chat_crypto::commit(conn, &gid, &signer, plan)
         .map_err(|error| {
             if error.is::<chat_crypto::RuleBroken>() {
@@ -195,6 +201,7 @@ pub(super) fn start_commit(
         leaving: Some(committed.leaving),
         device: None,
         rekey: None,
+        title,
     });
     Ok(())
 }
@@ -268,6 +275,7 @@ impl Client {
             let id = chat.id.clone();
             state.chats.push(chat);
             state.save(conn)?;
+            super::appearance::save_new_chat_circle(conn, &state, &id)?;
             Ok(id)
         })
     }
@@ -1962,6 +1970,7 @@ impl Client {
                     leaving: Some(committed.leaving),
                     device: None,
                     rekey: None,
+                    title: None,
                 });
             }
             state.save(conn)

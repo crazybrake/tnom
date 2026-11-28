@@ -4,14 +4,17 @@ use super::theme;
 use crate::bridge::Bridge;
 use crate::model::chats::{chat_rows, ChatRow, RowMark};
 use gpui::{
-    canvas, div, point, prelude::FluentBuilder, px, size, AnyElement,
-    AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, ScrollStrategy, Size,
-    StatefulInteractiveElement, Styled, Subscription, Window,
+    canvas, div, fill, point, prelude::FluentBuilder, px, size,
+    AnyElement, AppContext, Bounds, Context, Entity, EventEmitter,
+    FocusHandle, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollStrategy,
+    Size, StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
+use gpui_base::ScrollBounce;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollbarHandle;
+use gpui_component::Disableable;
 use gpui_component::{
     v_virtual_list, ActiveTheme, VirtualListScrollHandle,
 };
@@ -20,8 +23,31 @@ use im_app::view::ViewId;
 use im_core::client::ChatId;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
-const ROW_HEIGHT: f32 = 64.;
+const TAP_FEEDBACK: Duration = Duration::from_millis(90);
+const SCROLL_THUMB_INSET: f32 = 3.;
+
+fn scroll_thumb(
+    track: Bounds<Pixels>,
+    viewport: Pixels,
+    content: Pixels,
+    offset: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let overflow = content - viewport;
+    if overflow <= px(0.) || viewport <= px(0.) {
+        return None;
+    }
+    let height = (track.size.height * (viewport / content))
+        .max(px(20.))
+        .min(track.size.height);
+    let progress = (-offset).clamp(px(0.), overflow) / overflow;
+    let y = track.top() + (track.size.height - height) * progress;
+    Some(Bounds::new(
+        point(track.left(), y),
+        size(track.size.width, height),
+    ))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cursor {
@@ -68,7 +94,9 @@ pub struct Sidebar {
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
     active: Option<ChatId>,
+    tapped: Option<(ChatId, Task<()>)>,
     scroll: VirtualListScrollHandle,
+    phone_scroll_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The snapshot generation and the chat of the shown rows.
     seen: Option<(u64, Option<ChatId>)>,
     _subscriptions: Vec<Subscription>,
@@ -111,7 +139,9 @@ impl Sidebar {
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
             active: None,
+            tapped: None,
             scroll: VirtualListScrollHandle::new(),
+            phone_scroll_bounds: Rc::default(),
             seen: None,
             _subscriptions: subscriptions,
         };
@@ -133,6 +163,9 @@ impl Sidebar {
         let rows = chat_rows(state, &filter);
         let active = state.view_in(self.view).active.clone();
         let moved = active != self.active;
+        if filter_changed || moved {
+            self.tapped = None;
+        }
         self.active = active;
         let at = |id: &ChatId| rows.iter().position(|row| &row.id == id);
         let on_active = self.active.as_ref().and_then(at);
@@ -147,10 +180,6 @@ impl Sidebar {
         } else {
             kept.or(on_active)
         };
-        if rows.len() != self.sizes.len() {
-            let row = size(px(1.), px(ROW_HEIGHT));
-            self.sizes = Rc::new(vec![row; rows.len()]);
-        }
         self.rows = Rc::new(rows);
         cx.notify();
     }
@@ -215,7 +244,7 @@ impl Sidebar {
     }
 
     pub(super) fn can_pull_search(&self, y: Pixels) -> bool {
-        let bounds = self.scroll.bounds();
+        let bounds = self.phone_scroll_bounds.get();
         self.scroll.offset().y >= px(-1.)
             && (bounds.origin.y..bounds.bottom()).contains(&y)
     }
@@ -265,7 +294,27 @@ impl Sidebar {
         self.refresh(true, cx);
     }
 
+    fn tap(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        self.cancel_group_auto_open(cx);
+        let chat = id.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TAP_FEEDBACK).await;
+            let _ = this.update(cx, |list, cx| {
+                if list.rows.iter().any(|row| row.id == chat) {
+                    list.select(chat, cx);
+                } else {
+                    list.tapped = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.tapped = Some((id, task));
+        cx.notify();
+    }
+
     pub(crate) fn select(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        self.cancel_group_auto_open(cx);
+        self.tapped = None;
         let state = &self.bridge.read(cx).session.state;
         let other = state.view_showing(&id).filter(|v| *v != self.view);
         if other.is_some() {
@@ -277,14 +326,27 @@ impl Sidebar {
         cx.emit(Selected);
     }
 
+    fn cancel_group_auto_open(&self, cx: &mut Context<Self>) {
+        if crate::mobile::is_phone(cx) {
+            self.bridge.update(cx, |bridge, _| {
+                bridge.session.state.cancel_group_auto_open(self.view);
+            });
+        }
+    }
+
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[index];
         let theme = cx.theme();
         let phone = crate::mobile::is_phone(cx);
         let active = !phone && self.active.as_ref() == Some(&row.id);
+        let tapped =
+            self.tapped.as_ref().is_some_and(|(id, _)| *id == row.id);
         let (selected, on_selected) = theme::selected(cx);
         let appearance = &self.bridge.read(cx).session.state.appearance;
-        let background = if active {
+        let feedback = selected.opacity(0.26);
+        let background = if tapped {
+            feedback
+        } else if active {
             selected
         } else {
             super::appearance::surface(appearance, None, theme.sidebar, cx)
@@ -303,7 +365,7 @@ impl Sidebar {
             RowMark::KeyChanged => Some(("✗", theme.danger)),
             RowMark::New => Some(("•", theme.primary)),
         };
-        let t = theme::tokens();
+        let t = theme::text_tokens(cx);
         let query = self.search.read(cx).value();
         let title = if phone && self.search_open {
             let highlights =
@@ -375,9 +437,7 @@ impl Sidebar {
             .gap(t.space[2])
             .bg(background)
             .when(active, |row| row.text_color(on_selected))
-            .when(phone, |row| {
-                row.active(move |style| style.bg(selected.opacity(0.18)))
-            })
+            .when(phone, |row| row.active(move |style| style.bg(feedback)))
             .child(theme::chat_avatar(
                 &row.title,
                 &row.id,
@@ -387,8 +447,13 @@ impl Sidebar {
             ))
             .child(text)
             .when(cursor, |row| row.border_2().border_color(theme.ring))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select(id.clone(), cx)
+            .on_click(cx.listener(move |this, event, _, cx| {
+                if phone && !matches!(event, gpui::ClickEvent::Keyboard(_))
+                {
+                    this.tap(id.clone(), cx);
+                } else {
+                    this.select(id.clone(), cx);
+                }
             }))
             .on_mouse_down(
                 MouseButton::Left,
@@ -415,6 +480,12 @@ impl Render for Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let row = size(px(1.), theme::text_tokens(cx).row_height);
+        if self.rows.len() != self.sizes.len()
+            || self.sizes.first().is_some_and(|cached| *cached != row)
+        {
+            self.sizes = Rc::new(vec![row; self.rows.len()]);
+        }
         self.list_focused = self.focus.is_focused(window);
         let phone = crate::mobile::is_phone(cx);
         let theme = cx.theme();
@@ -427,7 +498,14 @@ impl Render for Sidebar {
             },
         )
         .track_scroll(&self.scroll);
-        let t = theme::tokens();
+        let list = if phone {
+            ScrollBounce::new("chat-list-bounce", &self.scroll, list)
+                .enabled(true)
+                .into_any_element()
+        } else {
+            list.into_any_element()
+        };
+        let t = theme::text_tokens(cx);
         let (dot, online) = match self.bridge.read(cx).session.state.online
         {
             Some(true) => (theme.success, "online"),
@@ -486,6 +564,13 @@ impl Render for Sidebar {
                                     .rounded_full()
                                     .primary()
                                     .accessibility_label("Chat actions")
+                                    .disabled(
+                                        self.bridge
+                                            .read(cx)
+                                            .session
+                                            .state
+                                            .group_creation_pending(),
+                                    )
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let at = this.plus.get().map_or(
@@ -562,10 +647,135 @@ impl Render for Sidebar {
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(t.space[0])
                     .track_focus(&self.focus)
                     .key_context("ChatList")
-                    .child(list),
+                    .relative()
+                    .child(list)
+                    .when(phone, |list| {
+                        let scroll = self.scroll.clone();
+                        let bounds = self.phone_scroll_bounds.clone();
+                        let color = theme.muted_foreground.opacity(0.72);
+                        list.child(
+                            canvas(
+                                move |viewport, _, _| bounds.set(viewport),
+                                move |viewport, _, window, _| {
+                                    let inset = px(SCROLL_THUMB_INSET);
+                                    let track = Bounds::new(
+                                        point(
+                                            viewport.right() - px(5.),
+                                            viewport.top() + inset,
+                                        ),
+                                        size(
+                                            px(3.),
+                                            (viewport.size.height
+                                                - inset * 2.)
+                                                .max(px(0.)),
+                                        ),
+                                    );
+                                    if let Some(thumb) = scroll_thumb(
+                                        track,
+                                        scroll.bounds().size.height,
+                                        scroll.content_size().height,
+                                        scroll.offset().y,
+                                    ) {
+                                        window.paint_quad(
+                                            fill(thumb, color)
+                                                .corner_radii(1.5),
+                                        );
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                    }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn phone_chat_rows_keep_room_when_system_text_sizes_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::mobile::{Mobile, TextSizes};
+        use crate::model::fixtures::{chat, state};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(Mobile::default());
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(
+                (0..10)
+                    .map(|n| chat(&format!("chat-{n}"), "Chat title"))
+                    .collect(),
+            );
+            bridge
+        });
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            Sidebar::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(size(px(390.), px(700.)));
+        cx.run_until_parked();
+
+        for body in [34., 40.] {
+            cx.update(|_, cx| {
+                cx.set_global(TextSizes {
+                    body: px(body),
+                    footnote: px(body - 8.),
+                    subheadline: px(body - 4.),
+                    headline: px(body),
+                    accessibility: true,
+                });
+                cx.refresh_windows();
+            });
+            sidebar.update(cx, |list, cx| {
+                list.move_cursor(Cursor::First, cx);
+            });
+            cx.run_until_parked();
+            let first = cx.debug_bounds("chat-row-0").unwrap();
+            let second = cx.debug_bounds("chat-row-1").unwrap();
+            assert!(first.size.height > px(64.));
+            assert!(
+                first.bottom() <= second.top(),
+                "large chat rows overlap: {first:?}, {second:?}"
+            );
+            sidebar.update(cx, |list, cx| {
+                list.move_cursor(Cursor::Last, cx);
+            });
+            cx.run_until_parked();
+            let last = cx.debug_bounds("chat-row-9").unwrap();
+            let viewport = sidebar
+                .read_with(cx, |list, _| list.phone_scroll_bounds.get());
+            assert!(
+                last.top() >= viewport.top()
+                    && last.bottom() <= viewport.bottom() + px(1.),
+                "last row is clipped: {last:?}, viewport {viewport:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_scroll_thumb_tracks_overflow_and_position() {
+        let track =
+            Bounds::new(point(px(4.), px(10.)), size(px(3.), px(100.)));
+        assert!(scroll_thumb(track, px(100.), px(100.), px(0.)).is_none());
+        let top = scroll_thumb(track, px(100.), px(400.), px(0.)).unwrap();
+        let middle =
+            scroll_thumb(track, px(100.), px(400.), px(-150.)).unwrap();
+        let end =
+            scroll_thumb(track, px(100.), px(400.), px(-320.)).unwrap();
+        assert_eq!(top.size.height, px(25.));
+        assert_eq!(top.top(), track.top());
+        assert_eq!(middle.top(), px(47.5));
+        assert_eq!(end.bottom(), track.bottom());
     }
 }

@@ -41,8 +41,10 @@ impl Shell {
         if self.layout(window, cx).info == Info::Column {
             right -= INFO_WIDTH;
         }
-        let at =
-            point(px(right - 8.), theme::tokens().header_height - px(4.));
+        let at = point(
+            px(right - 8.),
+            theme::text_tokens(cx).header_height - px(4.),
+        );
         self.open_chat_menu(chat, at, Anchor::TopRight, window, cx);
     }
 
@@ -149,7 +151,9 @@ impl Shell {
                     .update(cx, |info, cx| info.open_group_invite(cx));
             }
             ChatAction::RenameGroup => {
-                self.show_info(window, cx);
+                if !crate::mobile::is_phone(cx) {
+                    self.show_info(window, cx);
+                }
                 self.info.update(cx, |info, cx| {
                     info.open_group_title(window, cx);
                 });
@@ -463,6 +467,8 @@ mod tests {
         let (shell, bridge, cx) = phone(cx, &dir, team);
         select_action("chat-action-rename-group", cx);
         assert!(cx.debug_bounds("group-title-sheet").is_some());
+        assert!(cx.debug_bounds("info-over").is_none());
+        assert!(cx.debug_bounds("message-feed").is_some());
         cx.update(|window, cx| {
             let title = shell.read(cx).info.read(cx).title.clone();
             title.update(cx, |title, cx| {

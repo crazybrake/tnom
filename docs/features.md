@@ -344,14 +344,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   `chat_crypto/group.rs` `commit`, `open`. the first valid commit of an
   epoch in the log wins.
 - token rotation on removal or demotion: `Client::change`, `rotate`.
-- leave: the app blocks new sends to the group until the worker answers.
-  a successful deletion sends `Event::ChatLeft`; iOS closes Info and
-  returns to Chats if the deleted chat was open. iOS explains the owner
-  transfer rule next to the leave button. tests:
-  `im-app/tests/state.rs` `a_group_leave_blocks_sends_until_the_worker_answers`
-  and `im-gui` `phone_leaving_a_group_closes_info_and_returns_to_the_list`,
+- leave: the app blocks new sends to the group until the worker answers. a
+  successful deletion sends `Event::ChatLeft`; iOS closes Info and returns
+  to Chats if the deleted chat was open. iOS explains the owner transfer
+  rule next to the leave button. tests: `im-app/tests/state.rs`
+  `a_group_leave_blocks_previews_until_the_worker_answers` and `im-gui`
+  `phone_leaving_a_group_closes_info_and_returns_to_the_list`,
   `phone_explains_when_the_owner_cannot_leave`. the server-backed test
-  `an_admin_can_leave_while_the_owner_stays` is in `im-evidence/tests/groups.rs`.
+  `an_admin_can_leave_while_the_owner_stays` is in
+  `im-evidence/tests/groups.rs`.
 - tests: `im-core/tests/group_rules.rs`, `group_state.rs`,
   `im-evidence/tests/groups.rs`.
 
@@ -369,8 +370,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   answer). the header of a GUI chat and the bottom line of the terminal say
   "offline" only when the gateway of that chat is down
   (`AppState::chat_online`), and a gateway line of `/status` and of the
-  desktop Status sheet ends with ", offline". on iOS, the Chats
-  header shows the connection state as an indicator. tests: `worker.rs`
+  desktop Status sheet ends with ", offline". on iOS, the Chats header
+  shows the connection state as an indicator. tests: `worker.rs`
   `one_gateway_down_is_still_online`, `the_only_gateway_down_is_offline`;
   `im-app/tests/state.rs`
   `a_chat_is_offline_only_when_its_gateway_is_down`; `views.rs`
@@ -590,8 +591,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_long_reason_in_the_menu_wraps`.
 - GUI invitation sheet: the QR module is 2 to 4 px from the free width of
   the sheet (`module_size` in `views/new_chat.rs`); Copy and Close are
-  above the QR code, and the sheet scrolls in a low window. tests:
-  `the_module_fits_the_free_width`,
+  above the QR code, and the sheet scrolls in a low window. on iOS, the
+  invitation and device-link sheets use the system font for code text.
+  tests: `the_module_fits_the_free_width`,
   `the_copy_button_stays_in_a_narrow_window`.
 - GUI Enter: each field runs the main button of its screen; the Status
   sheet closes on Enter (`views/shell_keys.rs`, `status_open`). tests send
@@ -600,13 +602,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   `enter_unlocks_again_after_a_wrong_password`; `group_info.rs`
   `enter_saves_the_group_title`; `shell.rs`
   `enter_closes_the_status_sheet`.
-- GUI chat order: [list model](../crates/im-gui/src/model/chats.rs)
-  sorts by newest message timestamp. group events do not move the chat.
-  ties keep snapshot order, and empty chats come last. the list cursor
-  stays with its chat across refresh, and navigation uses the same order.
-- iOS chat entry: [shell](../crates/im-gui/src/views/shell.rs) slides the
-  chat in from the right over the list and respects Reduce Motion.
-  shell tests exercise list selection and back navigation.
+- GUI chat order: [list model](../crates/im-gui/src/model/chats.rs) sorts
+  by newest message timestamp. group events do not move the chat. ties keep
+  snapshot order, and empty chats come last. the list cursor stays with its
+  chat across refresh, and navigation uses the same order.
+- iOS chat entry: [the list][ios-views-sidebar-rs] highlights the tapped
+  row for 90 ms before opening the chat.
+  [shell](../crates/im-gui/src/views/shell.rs) slides the chat in from the
+  right over the list and respects Reduce Motion. shell tests exercise tap
+  feedback, list selection, and back navigation.
 - GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
   `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
 - GUI member menu from a sender name, and the member sheet:
@@ -629,8 +633,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   README); headless screenshots, no screen permission.
 - iOS input experiment: [input probe][ios-input-probe]. uses the same
   `Textarea` component as the macOS composer. no profile, network,
-  persistence, or APNs. its README records build and manual checks.
-  this is a throwaway probe, not an implemented iOS client.
+  persistence, or APNs. its README records build and manual checks. this is
+  a throwaway probe, not an implemented iOS client.
 - iOS client: [iOS host][ios-host] hosts the shared `im-gui` library.
   [main.m][ios-main-m] embeds GPUI in a single UIKit scene;
   [Info.plist][ios-info-plist] declares its lifecycle.
@@ -640,42 +644,63 @@ change. the state is of 2026-11-21. the file of each module is in the
   [mobile geometry][ios-model-mobile-geometry]; views adapt narrow
   navigation, Return, Send, touch actions, and scrolling sheets. packaging,
   lifecycle, and known limits are in [iOS client](ios.md). current
-  unfinished work and checks: [iOS handover][ios-handover].
+  unfinished work and checks: [iOS handover][ios-handover]. the iOS Home
+  Screen shows Trust No One with [AppIcon][ios-launcher-icon].
+- iOS text size: UIKit supplies the Dynamic Type sizes of body text,
+  footnotes, subheadlines and headlines. [the Rust bridge][ios-host]
+  updates the GPUI theme and phone layout sizes when they change. the chat
+  feed and composer use the new sizes without restarting the app. the chat
+  list updates virtual row sizes with the rendered text height. test:
+  `phone_chat_rows_keep_room_when_system_text_sizes_change` in
+  [sidebar.rs][ios-views-sidebar-rs].
 - iOS back gesture: [UIKit host](../apps/ios/native/main.m) recognizes
-  horizontal rightward swipes starting in the left 90 percent.
-  drags that start in the message input or within a focused field and
-  its selection handles stay with text editing.
-  [shell navigation][ios-shell-keys] closes one layer or returns from the
-  chat to the list and keeps the selection. the shell renders the real
-  chat list behind the dragged chat and the real chat behind Info.
-  the back button also slides the chat out to the right over the list.
-  the shell view tests check the layer positions and back order.
-- iOS list search: pull down at the top of the rows or tap Chats.
-  the field expands and filters by name when the user types. matching
-  title text is highlighted and the count shows matching chats. swipe up
-  across the field or tap the cross to close it.
-- iOS message search: the magnifying glass opens the search header.
-  the query runs as the user types and selects its first hit. round
-  outlined arrows move among hits and keep the keyboard open. Results
-  shows snippets and jumps to a message. iOS search arrows, search
-  close buttons, and back buttons in a chat and Info have 44-point
-  touch targets. the feed uses an embedded down arrow on iOS to jump to
-  the newest messages while keeping the keyboard open.
-  message search keeps UTF-8 match bounds, and the GUI highlights the
-  matched text after display filtering. iOS shows the current hit and
-  the total. the cross closes the mode. on iOS, search match borders
-  take priority over the focused message border.
+  horizontal rightward swipes starting in the left 90 percent. drags that
+  start in the message input or within a focused field and its selection
+  handles stay with text editing. [shell navigation][ios-shell-keys] closes
+  one layer or returns from the chat to the list and keeps the selection.
+  the shell renders the real chat list behind the dragged chat and the real
+  chat behind Info. the back button also slides the chat out to the right
+  over the list. the shell view tests check the layer positions and back
+  order.
+- iOS list search: pull down at the top of the rows or tap Chats. the
+  native search recognizer keeps the same touch available to scrolling. the
+  list viewport stays below the header. its right-edge indicator shows the
+  position when the chat rows overflow. the field expands and filters by
+  name when the user types. matching title text is highlighted and the
+  count shows matching chats. swipe up across the field or tap the cross to
+  close it.
+- iOS message search: the magnifying glass opens the search header. the
+  query runs as the user types and selects its first hit. round outlined
+  arrows move among hits and keep the keyboard open. Results shows snippets
+  and jumps to a message. iOS search arrows, search close buttons, and back
+  buttons in a chat and Info have 44-point touch targets. the feed uses an
+  embedded down arrow on iOS to jump to the newest messages while keeping
+  the keyboard open. message search keeps UTF-8 match bounds, and the GUI
+  highlights the matched text after display filtering. iOS shows the
+  current hit and the total. the cross closes the mode. on iOS, search
+  match borders take priority over the focused message border. the iOS feed
+  shows a local send preview for each press of Send. the worker confirms
+  each encrypted outbox write and starts sync as soon as waiting local
+  commands are handled. `phone_preview_is_saved_before_network_work` in
+  [worker.rs](../crates/im-app/src/worker.rs) checks that two local writes
+  finish without mailbox requests and remain after reopening the profile.
+  it reports delivery before refreshing invitation balances. a local write
+  failure leaves a failed bubble in the open session. a final refusal of a
+  queued message keeps a failed status in the encrypted history.
 - iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
   actions panel below the plus button and closes on a tap outside. it
   offers Create group and Invite someone when the profile has access, then
   Paste the code and Settings. the creation and invitation forms open as
   rounded bottom sheets with the keyboard ready for their required title or
   name. the group title and Create share a row in landscape. a successful
-  creation opens the new group directly without a toast. Paste the code
-  reads the clipboard in the action panel and imports a valid code. a group
-  link opens a confirmation with an optional note. a tap outside dismisses
-  the input sheet and its keyboard. iOS rows in
-  [sidebar.rs][ios-views-sidebar-rs] highlight while pressed.
+  creation opens the new group directly unless a chat was selected while
+  waiting. the new group always appears in the list. the phone list uses
+  the message feed's scroll bounce at its edges. Paste the code reads the
+  clipboard in the action panel and imports a valid code. a group link
+  opens a confirmation with an optional note. a tap outside dismisses the
+  input sheet and its keyboard. iOS rows in
+  [sidebar.rs][ios-views-sidebar-rs] highlight while pressed. iOS restores
+  the chat list or the open chat from the encrypted profile.
   [chat menu model][ios-model-chat-menu-model] and
   [chat_menu.rs][ios-views-chat_menu-rs] route the phone chat actions
   through a bottom sheet. [header.rs][ios-views-header-rs] shows the
@@ -683,14 +708,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   pressed. Info leads the action sheet and opens the same animated screen
   as the chat header. Invite opens its choices in a rounded bottom sheet
   over the chat. tap outside or press Esc to close it. the rename forms
-  open with the keyboard. tap a member row for details or hold it for its
-  context menu. the Info panel keeps leave and delete confirmations.
+  open with the keyboard. Rename group opens over the chat. the new title
+  shows locally once the pending group change is saved. tap a member row
+  for details or hold it for its context menu. the Info panel keeps leave
+  and delete confirmations.
 - iOS Settings: [devices.rs][ios-views-devices-rs] shows the version and
   device linking. [appearance.rs][ios-views-appearance-rs] supplies app
-  colors and per-chat overrides. chat Settings also holds the local name,
-  the shared group title for members with the edit right, and admin rights
-  for the group owner. settings sheets slide up, scroll inside, and close
-  on a downward swipe on the handle or a tap outside. a view test checks
+  background tint and per-chat overrides. the encrypted appearance record
+  keeps an automatic circle color for each chat on this device. the worker
+  loads this record at unlock, before the chat screen opens or the first
+  network sync starts. chats choose a least-used color. only a per-chat
+  choice overrides it. chat Settings also holds the local name, the shared
+  group title for members with the edit right, and admin rights for the
+  group owner. settings sheets slide up, scroll inside, and close on a
+  downward swipe on the handle or a tap outside. a view test checks
   scrolling and both ways to dismiss in a short viewport. the phone uses
   shared pill buttons and fields from [mod.rs][ios-views-mod-rs]. the app
   state previews color changes immediately and retains the latest choice
@@ -702,20 +733,25 @@ change. the state is of 2026-11-21. the file of each module is in the
   the title row. settings slide in and out at the bottom and keep the title
   row visible while the content scrolls. the Info back button and swipe
   share the rightward exit animation.
-- successful profile unlock opens the chat view without a notice.
-  unlock failures still show their error.
+- successful profile unlock opens the chat view without a notice. unlock
+  failures still show their error.
 - iOS biometric lifecycle: the password screen has a switch for future
   biometric unlock. [root.rs][ios-root] records the opt-in after the
   Keychain accepts the password. a GUI test covers success and failure. the
   scene gates Keychain reads and cancels them on background or
   protected-data loss. the [native adapter](../apps/ios/native/Platform.m)
-  blocks resume from the lock notification until data becomes available.
-  the native host test covers an active callback within this interval.
-- iOS external keyboard: the UIKit window forwards Esc and Cmd-Enter to
-  [shell_keys.rs][ios-shell-keys]. Esc closes the top layer or animates
-  back to the previous screen. in the message field, Enter inserts a line
-  break and Cmd-Enter sends. shell tests:
-  `phone_escape_steps_back_through_info_and_chat`,
+  blocks resume from the lock notification until data becomes available. on
+  unlock, one biometric evaluation gates a noninteractive Keychain read. a
+  refusal offers password entry and keeps the existing item. native tests
+  cover rejection and an active callback during lock.
+- iOS keyboard: [backend preparation](../apps/ios/prepare.py) routes the
+  software Return key to GPUI. the UIKit window forwards hardware Return
+  from focused fields. in New group, Return submits the title as Create
+  does. a view test checks validation and a single submission. the UIKit
+  window forwards Esc and Cmd-Enter to [shell_keys.rs][ios-shell-keys]. Esc
+  closes the top layer or animates back to the previous screen. in the
+  message field, Enter inserts a line break and Cmd-Enter sends. shell
+  tests: `phone_escape_steps_back_through_info_and_chat`,
   `phone_escape_animates_the_chat_back_to_the_list`, and
   `phone_return_inserts_a_line_and_command_return_sends`. the host also
   sends cursor and selection keys to the focused text field. the shell
@@ -743,6 +779,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   [production helper](../apps/ios/input_handoff.rs) with the real
   Objective-C runtime and checks ABI and object lifetimes.
 
+[ios-launcher-icon]: ../apps/ios/native/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 [ios-shell-keys]: ../crates/im-gui/src/views/shell_keys.rs
 [ios-floating-cursor]: ../apps/ios/floating_cursor.rs
 [ios-input-tests]: ../apps/ios/tests/InputTests.swift
@@ -1235,10 +1272,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_failed_first_link_resumes_setup_instead_of_an_empty_client`,
   `a_waiting_link_keeps_its_connection_after_reopen`,
   `a_profile_with_only_a_registration_keeps_its_connection`.
-- startup failures keep fixed storage, network, service, and device
-  reasons (`UnlockFailure::setup_description` in `im-app/src/worker.rs`,
-  `im-gui/src/model/unlock.rs`); no raw error or endpoint reaches the
-  form.
+- startup failures keep fixed storage, network, service, and device reasons
+  (`UnlockFailure::setup_description` in `im-app/src/worker.rs`,
+  `im-gui/src/model/unlock.rs`); no raw error or endpoint reaches the form.
 - new chats after a link (stage 3a): `advance_transfers` calls `start` for
   each other device at each sync; `Chat::maker` is skipped. tests:
   `im-evidence/tests/devices_sync.rs`.

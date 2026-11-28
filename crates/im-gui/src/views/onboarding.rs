@@ -142,7 +142,7 @@ fn hint(flow: &UnlockFlow) -> &'static str {
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let flow = &root.flow;
-    let t = theme::tokens();
+    let t = theme::text_tokens(cx);
     let theme = cx.theme();
     let (danger, muted) = (theme.danger, theme.muted_foreground);
     let (accent, background) = (theme.primary, theme.background);
@@ -170,7 +170,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .child(
             div()
                 .text_center()
-                .text_size(px(20.))
+                .text_xl()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(title(flow.screen)),
         );
@@ -222,7 +222,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .clone()
                 .unwrap_or_default();
             column = column
-                .child(div().text_center().text_size(px(28.)).child(sas))
+                .child(div().text_center().text_2xl().child(sas))
                 .child(button("seen", "Continue", cx, |root, cx| {
                     root.link_seen(cx)
                 }));

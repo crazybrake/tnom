@@ -50,6 +50,16 @@ impl Session {
         self.flush();
     }
 
+    /// Save a phone navigation step before the profile can be closed.
+    pub fn set_main_chat_visible(&mut self, visible: bool) {
+        if self.locking {
+            return;
+        }
+        self.state.set_main_chat_visible(visible);
+        self.collect_writes();
+        self.flush();
+    }
+
     /// Applies new events and sends waiting commands. Returns true when
     /// an event changed the state, so that a view can redraw only then.
     pub fn tick(&mut self) -> bool {
@@ -213,6 +223,36 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_the_phone_list_clears_the_saved_chat_before_lock() {
+        let (_sender, receiver) = mpsc::sync_channel(4);
+        let (mut session, incoming) = with_channels(receiver);
+        session.state.phase = Phase::Open;
+        session.state.view_mut().active = Some("chat".into());
+
+        session.set_main_chat_visible(true);
+        assert!(matches!(incoming.recv().unwrap(),
+            Command::LastChat(Some(id)) if id == "chat"));
+        session.set_main_chat_visible(false);
+        assert!(matches!(
+            incoming.recv().unwrap(),
+            Command::LastChat(None)
+        ));
+        session.tick();
+        assert!(incoming.try_recv().is_err());
+
+        session.set_main_chat_visible(true);
+        assert!(matches!(incoming.recv().unwrap(),
+            Command::LastChat(Some(id)) if id == "chat"));
+        session.set_main_chat_visible(false);
+        session.lock();
+        assert!(matches!(
+            incoming.recv().unwrap(),
+            Command::LastChat(None)
+        ));
+        assert!(matches!(incoming.recv().unwrap(), Command::Lock));
+    }
+
+    #[test]
     fn lock_flushes_pending_drafts_before_closing_the_vault() {
         let (_sender, receiver) = mpsc::sync_channel(4);
         let (mut session, incoming) = with_channels(receiver);
@@ -224,7 +264,7 @@ mod tests {
             Command::Draft(id, text)
                 if id == "chat" && text.as_str() == "draft"));
         assert!(matches!(incoming.recv().unwrap(),
-            Command::LastChat(id) if id == "chat"));
+            Command::LastChat(Some(id)) if id == "chat"));
         assert!(matches!(incoming.recv().unwrap(), Command::Lock));
         session.lock();
         session.perform(Action::Contact(im_core::client::NewDirect {

@@ -51,6 +51,9 @@ pub(super) fn controls(
     ];
     let mut panel = div().flex().flex_col().gap_2();
     for (index, (field, label)) in fields.into_iter().enumerate() {
+        if chat.is_none() && field == AppearanceField::Circle {
+            continue;
+        }
         let current = chosen.get(field);
         let options = std::iter::once(("Default", None))
             .chain(PALETTE.map(|(label, color)| (label, Some(color))));

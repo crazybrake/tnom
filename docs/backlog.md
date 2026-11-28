@@ -311,18 +311,18 @@ release beyond the devices of the owner.
 
 ## iOS keyboard and modal findings
 
-owner reports from 2026-11-14; work stopped at the owner's request.
-record these findings without treating a proposed change as a fix:
+owner reports from 2026-11-14; work stopped at the owner's request. record
+these findings without treating a proposed change as a fix:
 
 - ordinary text entry always offers password selection with a key icon.
   inspect native secure-input state and autofill classification later.
 - each software-keyboard press appears to redraw or flicker. this is an
   owner observation; it has not been measured or independently reproduced.
 - opening a participant through More, then tapping outside the input,
-  crashes on iPhone. the report confirms main-thread stack exhaustion
-  in GPUI layout. an optimized development build is pending verification.
-- Face ID opt-in for an existing profile has source changes and two
-  passing model tests, but no installed or verified phone update yet.
+  crashes on iPhone. the report confirms main-thread stack exhaustion in
+  GPUI layout. an optimized development build is pending verification.
+- Face ID opt-in for an existing profile has source changes and two passing
+  model tests, but no installed or verified phone update yet.
 - camera QR linking remains deferred; manual linking now works on the
   owner's iPhone, including chat arrival after primary confirmation.
 
@@ -333,46 +333,94 @@ keyboard flicker while typing. after re-entering the app and unlocking
 through Face ID, the owner reports no key icon or flicker, but tapping the
 chat area still does not hide the keyboard. the keyboard also flickers in
 the new-group form; a shared cause is not established. the participant
-sheet did not crash in the owner's check, but its layout needs review.
-a later update added the feed dismissal request; the owner confirmed
-that tapping the chat area hides the keyboard and that repeat Face ID
-unlock works. after password unlock in the updated app, the owner saw
-neither the key icon nor keyboard flicker in the group composer and the
-new-group form. the [password input plan][ios-password-plan] records
-those live results. the participant sheet layout remains in [defects](../BUGS.md).
+sheet did not crash in the owner's check, but its layout needs review. a
+later update added the feed dismissal request; the owner confirmed that
+tapping the chat area hides the keyboard and that repeat Face ID unlock
+works. after password unlock in the updated app, the owner saw neither the
+key icon nor keyboard flicker in the group composer and the new-group form.
+the [password input plan][ios-password-plan] records those live results.
+the participant sheet layout remains in [defects](../BUGS.md).
 
 [ios-password-plan]: superpowers/plans/2026-11-21-ios-password-input.md
 
-owner conclusion from the experiments of 2026-11-14: the defects are
-the interface (it does not look like iOS), a wrong focus, no cursor
-movement in the text as in a normal input field, and no autocorrection.
-the owner asks whether the iOS client should use the native kit (UIKit or
-SwiftUI) over the shared Rust core. this is an open decision, not a
-change of plan. on 2026-11-21 the owner chose to fix the working GPUI
-client and rejected a toolkit migration for this work. keep the input
-fixes within that client. the historical discussion is also in the main
-backlog on `feat/gateways-b`, section "native UI for the iOS client".
+owner conclusion from the experiments of 2026-11-14: the defects are the
+interface (it does not look like iOS), a wrong focus, no cursor movement in
+the text as in a normal input field, and no autocorrection. the owner asks
+whether the iOS client should use the native kit (UIKit or SwiftUI) over
+the shared Rust core. this is an open decision, not a change of plan. on
+2026-11-21 the owner chose to fix the working GPUI client and rejected a
+toolkit migration for this work. keep the input fixes within that client.
+the historical discussion is also in the main backlog on `feat/gateways-b`,
+section "native UI for the iOS client".
 
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
+## iOS chat list actions
+
+owner request, 2026-11-28: a long press on a chat in the chat list opens a
+menu with Delete and Rename. support editing the chat list through these
+actions. keep the same actions available with an external keyboard.
+
+## iOS chat list row separation
+
+owner screenshot and proposal, 2026-11-28: the gap between a chat title and
+its last message looks larger than the gap between chats. adjacent chats
+blend together. compare smaller spacing within a row and more separation
+between rows. also try a thin translucent separator from the text inset to
+the right edge. compare the variants with and without message previews and
+with large system text before choosing the final style.
+
+## iOS verification window is covered
+
+owner report, 2026-11-28: opening verification for a user from chat
+Settings leaves the user information window above it. the verification
+window cannot be used. track the symptom and proposed investigation in
+[BUGS.md](../BUGS.md#ios-user-information-covers-the-verification-window).
+
+## iOS placement of popup windows
+
+owner request, 2026-11-28: popup windows appear at the bottom in some paths
+and at the top in others. compare placements in the simulator and on
+iPhone, then choose a consistent rule. include chat actions, user
+information, verification, the software keyboard, and Reachability in the
+experiments. the placement rule is still open.
+
+## native iOS input test loses keyboard focus
+
+found during verification on 2026-11-28 in
+[InputTests.swift](../apps/ios/tests/InputTests.swift),
+`testPasswordThenMessageAndBack`. on the iOS 26.4 simulator, the
+password-to-message transition accepts the first text, then XCTest cannot
+type the second burst because it finds no keyboard focus. the host status
+still reports `responder=1`. direct text-view typing and software-keyboard
+taps did not resolve the check; the latter found no keyboard. the other six
+native tests pass, including the biometric rejection check.
+
+cause is not established. a test host with visible input and a fresh
+installation of the disposable host and runner did not resolve the failure.
+the source comparison with HEAD was inconclusive because the runner
+reported older test statements. reproduce with a known current runner and
+inspect the responder, keyboard visibility, and simulator keyboard mode.
+this is a test finding, not a confirmed live-device defect.
+
 ## iOS chat server details
 
-show server information in the expanded Info for its chat. the Chats
-header shows the profile's connection state.
+show server information in the expanded Info for its chat. the Chats header
+shows the profile's connection state.
 
 ## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a
-typed code). the desktop Devices window already shows the link code as a
-QR code, so only the phone reader is missing. needs the camera permission
-and the `camera` module of GPUI Mobile, which the app builds but does not
-use today.
+typed code). the desktop Devices window already shows the link code as a QR
+code, so only the phone reader is missing. needs the camera permission and
+the `camera` module of GPUI Mobile, which the app builds but does not use
+today.
 
 owner decision 2026-11-14: a plain static QR code, no animation. the app
-has no camera reader of its own. the system camera (or Photos) reads the
-QR code, and the app takes the text that it reads. the typed code stays
-as the second way.
+has no camera reader of its own. the system camera (or Photos) reads the QR
+code, and the app takes the text that it reads. the typed code stays as the
+second way.
 
 owner decision 2026-11-14: the code reaches the app through a custom URL
 scheme. the app registers it (`CFBundleURLTypes` in `Info.plist`) and
@@ -382,13 +430,13 @@ server file, which the project does not have, so it is not chosen.
 points to check in the work:
 
 - the link code has the form `im:` and base64url (`IMLNK002`). the system
-  camera opens a URL, so check that `im:` followed by the base64url text
-  is a valid URL for the camera, or choose a scheme name and a form that
-  the camera opens. the QR code on the desktop must show that same form.
+  camera opens a URL, so check that `im:` followed by the base64url text is
+  a valid URL for the camera, or choose a scheme name and a form that the
+  camera opens. the QR code on the desktop must show that same form.
 - another app can claim a custom scheme. the code alone is not enough to
   link: the comparison words and the approval on the first device stay.
-- the handler must not log the code and must clear it after use. it goes
-  to the same path as the typed code, with the same checks of expiry.
+- the handler must not log the code and must clear it after use. it goes to
+  the same path as the typed code, with the same checks of expiry.
 - the code must work on a locked profile: keep it until the unlock ends.
 - a text paste field stays for the case when the user copies the text of
   the QR code from Photos.
@@ -397,13 +445,13 @@ points to check in the work:
 an animated code as in Apple device setup was considered and not chosen:
 
 - a changing picture does not stop a camera from filming the screen. the
-  gain is small, because the link code already lives 10 minutes, works
-  one time, and needs the approval on the first device after the
-  comparison words. see the threat model, section on the link code.
+  gain is small, because the link code already lives 10 minutes, works one
+  time, and needs the approval on the first device after the comparison
+  words. see the threat model, section on the link code.
 - a rotating code changes the protocol: a new secret and box each few
   seconds, or a signed counter. it needs a named threat first.
-- a stream of QR frames would help only for data larger than one QR
-  code. the link code of 300 bytes does not need it.
+- a stream of QR frames would help only for data larger than one QR code.
+  the link code of 300 bytes does not need it.
 
 reopen the idea only with a concrete threat that the animation removes.
 
@@ -411,17 +459,17 @@ reopen the idea only with a concrete threat that the animation removes.
 
 owner decision 2026-11-14: the first iOS client has no APNs integration.
 this is an accepted limit of the planned client, not an implemented
-feature. sync runs while the app is active and resumes after the user
-opens and unlocks it. timely message notifications while the app is
-suspended or terminated are not supported in this version.
+feature. sync runs while the app is active and resumes after the user opens
+and unlocks it. timely message notifications while the app is suspended or
+terminated are not supported in this version.
 
-add APNs in a later stage. that stage needs an Apple developer account
-with push capability, an App ID and signed app with that capability,
-server credentials, device-token registration and updates, and a server
+add APNs in a later stage. that stage needs an Apple developer account with
+push capability, an App ID and signed app with that capability, server
+credentials, device-token registration and updates, and a server
 integration that sends push requests. review metadata exposure before
-choosing how independent gateways reach the push provider. a push must
-not carry message text, sender names, or chat names. background push
-delivery is not guaranteed and must not replace normal message sync.
+choosing how independent gateways reach the push provider. a push must not
+carry message text, sender names, or chat names. background push delivery
+is not guaranteed and must not replace normal message sync.
 
 ## slow tests
 
@@ -870,6 +918,11 @@ server choice in the New sheet and the invitation screen, with the home
 gateway as the default; the form of the choice in the TUI. (owner,
 2026-11-19)
 
+on iOS, offer a server picker in the group form when more than one server
+permits creation. keep Create group visible when a server grants access. if
+all eligible servers are unavailable, explain why Create is unavailable and
+keep the typed name for a retry when a server returns. (owner, 2026-11-24)
+
 ## files and pictures
 
 owner decision 2026-11-20: files go to a separate file store on the server,
@@ -1142,6 +1195,14 @@ wishes of the owner, 2026-11-19, for `tnom-gui`:
 
 [ios-chat-entry]: superpowers/plans/2026-11-21-chat-list-recency.md
 
+## iOS transitions for full-screen panels
+
+owner request, 2026-11-28: panels that take most of the screen, such as
+chat Settings, should open with a swipe-style transition that keeps the
+previous screen visibly connected to them. the owner reports that the
+current left-to-right opening animation is choppy. review and smooth the
+transition in the simulator before checking it on the phone.
+
 ## messages and keys in the GUI
 
 wishes of the owner, 2026-11-19, for `tnom-gui`:
@@ -1356,17 +1417,15 @@ to do:
 
 - more default colors, for example 16 to 24 hues and two lightness steps,
   each one readable with white letters in the light and the dark theme.
-- a default that does not repeat while free colors are left: a new chat
-  takes a color that no other chat in the list has, and the hash only
-  breaks a tie. the color is kept, so it does not change when a chat is
-  added or removed.
-- add color settings to desktop GUI. iOS Settings already supports app
-  and per-chat colors with a reset to the default.
-- decide whether devices stage 3b should sync the local color choices
-  to the own devices.
+- iOS stores a least-used default circle color per chat. the remaining work
+  here is a larger palette and support in the desktop GUI.
+- add color settings to desktop GUI. iOS Settings already supports app and
+  per-chat colors with a reset to the default.
+- decide whether devices stage 3b should sync the local color choices to
+  the own devices.
 - the same rule for the colors of members in a group, if they also repeat.
-- test that automatic colors differ across the first few chats.
-  the iOS color storage test already covers restart and reset.
+- test that automatic colors differ across the first few chats. the iOS
+  color storage test already covers restart and reset.
 
 ## part 0 of stage E review residuals
 
@@ -1627,6 +1686,18 @@ to 5.2% CPU when idle.
 measurements: `the_time_of_a_request_over_loopback` (ignored,
 `im-net/tests/tls.rs`) gives about 60 us for a request on loopback, so the
 TLS path itself adds nothing.
+
+## simulator bundle identity
+
+[build.sh][ios-build] can inherit the physical bundle ID from the local
+signing file when building for the simulator. [run.sh][ios-run] then
+launches the standard simulator bundle, which can still contain the old
+build. make the standard simulator build and launcher use the same ID while
+keeping explicit IDs for separate fixtures.
+
+[ios-build]: ../apps/ios/build.sh
+[ios-run]: ../apps/ios/run.sh
+
 ## iOS chat list recency scan
 
 [ordered_chats][ios-recency] scans the loaded message history to sort by
@@ -1641,6 +1712,14 @@ timestamp on snapshot changes if the scan is significant.
 
 [ios-recency]: ../crates/im-gui/src/model/chats.rs
 [ios-sidebar]: ../crates/im-gui/src/views/sidebar.rs
+
+## a running sync can delay local iOS writes
+
+the phone shows a send preview immediately. once the worker writes it, the
+worker starts the next sync without waiting for the timer. a sync already
+waiting on the network still holds the same worker, so the encrypted outbox
+write can wait behind it. measure this on a phone with a stalled gateway
+before changing how the worker schedules network and local work.
 
 ## links and references
 

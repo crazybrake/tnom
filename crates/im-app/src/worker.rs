@@ -143,10 +143,11 @@ pub enum Command {
     CreateInvitation(NewDirect),
     Import(Zeroizing<String>, Option<String>),
     Send(ChatId, Zeroizing<String>),
+    PreviewSend(ChatId, String, Zeroizing<String>),
     Verify(ChatId, String),
     Draft(ChatId, Zeroizing<String>),
     /// The chat of the main view, kept in the encrypted profile.
-    LastChat(ChatId),
+    LastChat(Option<ChatId>),
     /// The warning before a code goes into a chat, kept in the profile.
     SetCodeWarning(bool),
     LoadAppearance,
@@ -213,6 +214,8 @@ pub enum Event {
     /// A send of this text to this chat failed; the text goes back to the
     /// composer.
     SendFailed(ChatId, Zeroizing<String>, &'static str),
+    PreviewSent(ChatId, String, Snapshot),
+    PreviewSendFailed(ChatId, String),
     Verified(Snapshot),
     Renamed(Snapshot),
     Read(Snapshot),
@@ -225,6 +228,7 @@ pub enum Event {
     /// same own name.
     Named(Vec<String>, Snapshot),
     Created(ChatId, Snapshot),
+    GroupCreationFailed(&'static str),
     Synced(u64),
     Failed(bool, &'static str),
     /// The profile did not open; the reason is typed.
@@ -572,6 +576,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             let _ = client.push();
             Event::Sent(chat, text, client.snapshot()?)
         }
+        Command::PreviewSend(chat, preview, text) => {
+            client.send(chat.clone(), text.as_str())?;
+            Event::PreviewSent(chat, preview, client.snapshot()?)
+        }
         Command::Verify(chat, code) => {
             client.verify(chat, &code)?;
             Event::Verified(client.snapshot()?)
@@ -581,12 +589,14 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             return Ok(None);
         }
         Command::LastChat(chat) => {
-            client.set_last_chat(Some(chat))?;
+            client.set_last_chat(chat)?;
             // The person left the chat: its read marker goes now.
             send_reads(client);
             return Ok(None);
         }
-        Command::LoadAppearance => Event::Appearance(client.appearance()?),
+        Command::LoadAppearance => {
+            Event::Appearance(client.appearance_for_chats()?)
+        }
         Command::SetAppearance(chat, field, color) => {
             Event::AppearanceSaved(
                 client
@@ -851,6 +861,23 @@ fn sync_online(result: &Result<()>, answered: bool) -> bool {
         || answered
 }
 
+fn publish_ready(
+    client: &mut Client,
+    snapshot: Snapshot,
+    events: &SyncSender<Event>,
+) -> bool {
+    // The first open screen needs the saved colors even if sync blocks.
+    match client.appearance_for_chats() {
+        Ok(appearance) => {
+            if events.send(Event::Appearance(appearance)).is_err() {
+                return false;
+            }
+        }
+        Err(error) => tracing::warn!(%error, "appearance could not load"),
+    }
+    events.send(Event::Ready(snapshot)).is_ok()
+}
+
 fn run(
     commands: Receiver<Command>,
     events: SyncSender<Event>,
@@ -859,26 +886,37 @@ fn run(
     let mut client = None;
     let mut pending_vault = None;
     let mut last_sync = Instant::now();
+    let mut send_waiting_for_sync = false;
     // The balance of the invitations is read at most once an hour.
     let mut last_balance: Option<Instant> = None;
     loop {
-        match commands.recv_timeout(Duration::from_millis(100)) {
+        // Finish local commands already in the channel before starting
+        // network work for a batch of outgoing messages.
+        let wait = if send_waiting_for_sync {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(100)
+        };
+        let received = commands.recv_timeout(wait);
+        let idle = matches!(received, Err(RecvTimeoutError::Timeout));
+        match received {
             Ok(Command::Unlock { path, password, setup })
                 if client.is_none() =>
             {
                 let result = unlock(path, password, setup, &cancellation);
                 tracing::info!(opened = result.is_ok(), "unlock");
                 match result {
-                    Ok(Unlocked::Client(opened, notice)) => {
+                    Ok(Unlocked::Client(mut opened, notice)) => {
                         match opened.snapshot() {
                             Ok(snapshot) => {
-                                client = Some(*opened);
-                                if events
-                                    .send(Event::Ready(snapshot))
-                                    .is_err()
-                                {
+                                if !publish_ready(
+                                    &mut opened,
+                                    snapshot,
+                                    &events,
+                                ) {
                                     return;
                                 }
+                                client = Some(*opened);
                                 if let Some(notice) = notice {
                                     let _ = events
                                         .send(Event::Problem(notice));
@@ -908,23 +946,30 @@ fn run(
                 if let Some(vault) = pending_vault.take() {
                     let initialized = setup.begin(vault, &cancellation);
                     match initialized {
-                        Ok((opened, notice)) => match opened.snapshot() {
-                            Ok(snapshot) => {
-                                client = Some(opened);
-                                let _ =
-                                    events.send(Event::Ready(snapshot));
-                                if let Some(notice) = notice {
-                                    let _ = events
-                                        .send(Event::Problem(notice));
+                        Ok((mut opened, notice)) => {
+                            match opened.snapshot() {
+                                Ok(snapshot) => {
+                                    if !publish_ready(
+                                        &mut opened,
+                                        snapshot,
+                                        &events,
+                                    ) {
+                                        return;
+                                    }
+                                    client = Some(opened);
+                                    if let Some(notice) = notice {
+                                        let _ = events
+                                            .send(Event::Problem(notice));
+                                    }
+                                }
+                                Err(_) => {
+                                    let _ = events.send(Event::Failed(
+                                        true,
+                                        "Profile could not open",
+                                    ));
                                 }
                             }
-                            Err(_) => {
-                                let _ = events.send(Event::Failed(
-                                    true,
-                                    "Profile could not open",
-                                ));
-                            }
-                        },
+                        }
                         Err(error) => {
                             let failure = failure_of(&error);
                             let event =
@@ -944,6 +989,7 @@ fn run(
             Ok(Command::Lock) => {
                 client = None;
                 pending_vault = None;
+                send_waiting_for_sync = false;
                 cancellation.reset();
                 if events.send(Event::Locked).is_err() {
                     return;
@@ -973,20 +1019,32 @@ fn run(
                         }
                         _ => None,
                     };
+                    let create =
+                        matches!(command, Command::CreateGroup(_));
                     let leaving = match &command {
                         Command::Leave(chat) => Some(chat.clone()),
                         _ => None,
                     };
+                    let preview = match &command {
+                        Command::PreviewSend(chat, id, _) => {
+                            Some((chat.clone(), id.clone()))
+                        }
+                        _ => None,
+                    };
                     match apply(client, command) {
                         Ok(Some(event)) => {
+                            let phone_send =
+                                matches!(event, Event::PreviewSent(..));
                             if events.send(event).is_err() {
                                 return;
                             }
-                            let dropped =
-                                client.snapshot().is_ok_and(|s| {
+                            if phone_send {
+                                send_waiting_for_sync = true;
+                            } else if !background
+                                && client.snapshot().is_ok_and(|s| {
                                     balance_dropped(&s.gateways)
-                                });
-                            if !background && dropped {
+                                })
+                            {
                                 last_balance = None;
                             }
                         }
@@ -1002,8 +1060,12 @@ fn run(
                                 Event::SendFailed(chat, text, problem)
                             } else if background {
                                 Event::Problem(problem)
+                            } else if create {
+                                Event::GroupCreationFailed(problem)
                             } else if let Some(chat) = leaving {
                                 Event::LeaveFailed(chat, problem)
+                            } else if let Some((chat, id)) = preview {
+                                Event::PreviewSendFailed(chat, id)
                             } else {
                                 Event::Failed(false, problem)
                             };
@@ -1018,8 +1080,10 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         if !cancellation.is_cancelled()
-            && last_sync.elapsed() >= Duration::from_secs(1)
+            && ((idle && send_waiting_for_sync)
+                || last_sync.elapsed() >= Duration::from_secs(1))
         {
+            send_waiting_for_sync = false;
             if let Some(client) = client.as_mut() {
                 let started = Instant::now();
                 let result = client.sync();
@@ -1028,7 +1092,10 @@ fn run(
                 }
                 let online =
                     sync_online(&result, client.last_pass_answered());
-                let mut snapshot = client.snapshot();
+                let snapshot = client.snapshot();
+                let registered = snapshot.as_ref().is_ok_and(|s| {
+                    s.gateways.iter().any(|gateway| gateway.registered)
+                });
                 let spent = started.elapsed().as_millis() as u64;
                 let _ = events.try_send(Event::Synced(spent));
                 tracing::debug!(spent_ms = spent, online, "sync");
@@ -1042,21 +1109,28 @@ fn run(
                         }
                     }
                 }
-                if online
-                    && last_balance
-                        .is_none_or(|at| at.elapsed() >= BALANCE_EVERY)
-                {
-                    last_balance = Some(Instant::now());
-                    refresh_balances(client);
-                    // the new balances go out in this update.
-                    snapshot = client.snapshot();
-                }
                 if let Ok(snapshot) = snapshot {
                     if events
                         .send(Event::Update(snapshot, online))
                         .is_err()
                     {
                         return;
+                    }
+                }
+                if online
+                    && registered
+                    && last_balance
+                        .is_none_or(|at| at.elapsed() >= BALANCE_EVERY)
+                {
+                    last_balance = Some(Instant::now());
+                    refresh_balances(client);
+                    if let Ok(snapshot) = client.snapshot() {
+                        if events
+                            .send(Event::Update(snapshot, online))
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                 }
             }
@@ -1093,6 +1167,10 @@ mod tests {
         let deadline = Duration::from_secs(15);
         assert!(matches!(
             events.recv_timeout(deadline).unwrap(),
+            Event::Appearance(_)
+        ));
+        assert!(matches!(
+            events.recv_timeout(deadline).unwrap(),
             Event::Ready(_)
         ));
         commands
@@ -1114,6 +1192,10 @@ mod tests {
         let vault = Vault::open(&root.path().join("a"), PASSWORD).unwrap();
         drop(vault);
         commands.send(open()).unwrap();
+        assert!(matches!(
+            events.recv_timeout(deadline).unwrap(),
+            Event::Appearance(_)
+        ));
         let Event::Ready(snapshot) =
             events.recv_timeout(deadline).unwrap()
         else {
@@ -1122,6 +1204,115 @@ mod tests {
         let chat = snapshot.chats.iter().find(|c| c.id == id).unwrap();
         assert_eq!(chat.draft, "mobile draft שלום");
         commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn phone_preview_is_saved_before_network_work() {
+        struct Offline(Arc<Mutex<usize>>);
+        impl Mailbox for Offline {
+            fn request(&mut self, _: Operation) -> Result<Reply> {
+                *self.0.lock().unwrap() += 1;
+                Err(ServiceError(Code::Unavailable).into())
+            }
+        }
+
+        let (root, alice, _bob, _) = pair();
+        let chat = alice.snapshot().unwrap().chats[0].id.clone();
+        drop(alice);
+        let calls = Arc::new(Mutex::new(0));
+        let mut alice = Client::open(
+            Vault::open(&root.path().join("a"), PASSWORD).unwrap(),
+            single(Box::new(Offline(calls.clone()))),
+        )
+        .unwrap();
+        *calls.lock().unwrap() = 0;
+        for (id, text) in [("first", "one"), ("second", "two")] {
+            let event = apply(
+                &mut alice,
+                Command::PreviewSend(
+                    chat.clone(),
+                    id.into(),
+                    text.to_owned().into(),
+                ),
+            )
+            .unwrap();
+            assert!(matches!(
+                event,
+                Some(Event::PreviewSent(_, preview, _)) if preview == id
+            ));
+        }
+        assert_eq!(*calls.lock().unwrap(), 0);
+        drop(alice);
+        let alice = Client::open(
+            Vault::open(&root.path().join("a"), PASSWORD).unwrap(),
+            single(Box::new(Offline(calls))),
+        )
+        .unwrap();
+        let snapshot = alice.snapshot().unwrap();
+        let saved = snapshot.chats.iter().find(|c| c.id == chat).unwrap();
+        let texts: Vec<_> = saved
+            .messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
+        assert_eq!(texts, ["one", "two"]);
+    }
+
+    #[test]
+    fn phone_send_starts_sync_without_waiting_for_the_poll_interval() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let (root, alice, _bob, _) = pair_at(&endpoint);
+        let chat = alice.snapshot().unwrap().chats[0].id.clone();
+        drop(alice);
+        let (dials, dialed) = mpsc::channel();
+        let peer = thread::spawn(move || {
+            for connection in listener.incoming() {
+                let connection = connection.unwrap();
+                if dials.send(Instant::now()).is_err() {
+                    break;
+                }
+                drop(connection);
+            }
+        });
+
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path: root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        while !matches!(
+            events.recv_timeout(Duration::from_secs(4)).unwrap(),
+            Event::Update(..)
+        ) {}
+        assert!(dialed.try_iter().count() > 0);
+        let started = Instant::now();
+        commands
+            .send(Command::PreviewSend(
+                chat,
+                "preview".into(),
+                "test".to_owned().into(),
+            ))
+            .unwrap();
+        let delay =
+            dialed.recv_timeout(Duration::from_secs(2)).unwrap() - started;
+        commands.send(Command::Quit).unwrap();
+        drop(dialed);
+        // Wake the listener so its thread can exit.
+        let _ = std::net::TcpStream::connect(endpoint);
+        peer.join().unwrap();
+        eprintln!("Send to next connection: {} ms", delay.as_millis());
+        assert!(
+            delay < Duration::from_millis(700),
+            "Send waited for the timer: {delay:?}"
+        );
     }
 
     #[test]
@@ -1262,6 +1453,91 @@ mod tests {
             .unwrap();
         assert_eq!(reset.effective(Some(&chat), Background), green);
         assert_eq!(reset.chosen(Some(&chat)).get(Background), None);
+    }
+
+    #[test]
+    fn a_final_append_refusal_keeps_a_failed_message_in_the_profile() {
+        use im_core::client::Delivery;
+
+        struct RefuseAppend;
+        impl Mailbox for RefuseAppend {
+            fn request(&mut self, operation: Operation) -> Result<Reply> {
+                let refusal = match operation {
+                    Operation::Append { .. } => Code::Invalid,
+                    _ => Code::Unavailable,
+                };
+                Err(ServiceError(refusal).into())
+            }
+        }
+
+        let (root, mut alice, _bob, _) = pair();
+        let id = alice.snapshot().unwrap().chats[0].id.clone();
+        let message = alice.send(id, "a refused message").unwrap();
+        drop(alice);
+        let reopen = || {
+            Client::open(
+                Vault::open(&root.path().join("a"), PASSWORD).unwrap(),
+                single(Box::new(RefuseAppend)),
+            )
+            .unwrap()
+        };
+        let mut alice = reopen();
+        let _ = alice.sync();
+        drop(alice);
+        let alice = reopen();
+        let snapshot = alice.snapshot().unwrap();
+        let saved = snapshot.chats[0]
+            .messages
+            .iter()
+            .find(|entry| entry.id == message)
+            .unwrap();
+        assert_eq!(saved.text, "a refused message");
+        assert_eq!(saved.delivery, Delivery::Failed);
+    }
+
+    #[test]
+    fn unlock_delivers_appearance_before_the_first_chat_screen() {
+        use AppearanceField::{Background, Circle};
+
+        // The worker will reopen this profile with its real network
+        // connector. The fixture endpoint has no listening server.
+        let (root, _alice, mut bob, chat) = pair();
+        let app_bg = Some(0x0f766e);
+        let chat_bg = Some(0x1d4ed8);
+        let circle = Some(0x6d28d9);
+        bob.set_appearance(None, Background, app_bg).unwrap();
+        bob.set_appearance(Some(chat.clone()), Background, chat_bg)
+            .unwrap();
+        bob.set_appearance(Some(chat.clone()), Circle, circle).unwrap();
+        drop(bob);
+
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path: root.path().join("b"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let deadline = Duration::from_secs(15);
+        let Event::Appearance(appearance) =
+            events.recv_timeout(deadline).unwrap()
+        else {
+            panic!(
+                "colors must reach the app before the profile is ready"
+            );
+        };
+        assert_eq!(appearance.chosen(None).background, app_bg);
+        assert_eq!(appearance.chosen(Some(&chat)).background, chat_bg);
+        assert_eq!(appearance.chosen(Some(&chat)).circle, circle);
+        assert!(appearance.chat_circle(&chat).is_some());
+        assert!(matches!(
+            events.recv_timeout(deadline).unwrap(),
+            Event::Ready(_)
+        ));
+        commands.send(Command::Quit).unwrap();
     }
 
     /// A connection that fails each request after `good` of them.

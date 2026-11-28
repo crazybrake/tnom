@@ -5,6 +5,9 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// The number of default chat-circle colors supported by the GUI.
+pub const CHAT_CIRCLE_COUNT: usize = 8;
+
 const RECORD: &str = "gui-appearance-v1";
 
 #[derive(
@@ -41,9 +44,36 @@ impl Colors {
 pub struct Appearance {
     app: Colors,
     chats: BTreeMap<ChatId, Colors>,
+    #[serde(
+        default,
+        alias = "group_circles",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    chat_circles: BTreeMap<ChatId, usize>,
 }
 
 impl Appearance {
+    /// The automatic circle color assigned to this chat on this device.
+    pub fn chat_circle(&self, chat: &str) -> Option<usize> {
+        self.chat_circles.get(chat).copied()
+    }
+
+    fn assign_chat_circle(&mut self, chat: &str) {
+        if self.chat_circles.contains_key(chat) {
+            return;
+        }
+        let mut counts = [0; CHAT_CIRCLE_COUNT];
+        for color in self.chat_circles.values() {
+            if let Some(count) = counts.get_mut(*color) {
+                *count += 1;
+            }
+        }
+        let color = (0..CHAT_CIRCLE_COUNT)
+            .min_by_key(|&index| counts[index])
+            .expect("the default palette is nonempty");
+        self.chat_circles.insert(chat.to_owned(), color);
+    }
+
     pub fn chosen(&self, chat: Option<&str>) -> Colors {
         match chat {
             Some(chat) => {
@@ -81,9 +111,43 @@ impl Appearance {
     }
 }
 
+pub(super) fn save_new_chat_circle(
+    conn: &rusqlite::Connection,
+    state: &State,
+    chat: &str,
+) -> Result<()> {
+    let mut appearance: Appearance =
+        record_get(conn, RECORD)?.unwrap_or_default();
+    appearance.chat_circles.retain(|id, _| state.chat_index(id).is_ok());
+    appearance.assign_chat_circle(chat);
+    record_put(conn, RECORD, &appearance)
+}
+
 impl Client {
     pub fn appearance(&self) -> Result<Appearance> {
         Ok(self.vault.get(RECORD)?.unwrap_or_default())
+    }
+
+    /// Loads local colors and assigns defaults to chats missing one.
+    pub fn appearance_for_chats(&mut self) -> Result<Appearance> {
+        self.vault.transaction(|conn| {
+            let mut current: Appearance =
+                record_get(conn, RECORD)?.unwrap_or_default();
+            let state = State::load(conn)?;
+            let old_count = current.chat_circles.len();
+            current
+                .chat_circles
+                .retain(|id, _| state.chat_index(id).is_ok());
+            let changed = current.chat_circles.len() != old_count;
+            let kept = current.chat_circles.len();
+            for chat in &state.chats {
+                current.assign_chat_circle(&chat.id);
+            }
+            if changed || current.chat_circles.len() != kept {
+                record_put(conn, RECORD, &current)?;
+            }
+            Ok(current)
+        })
     }
 
     pub fn set_appearance(
@@ -105,5 +169,41 @@ impl Client {
             record_put(conn, RECORD, &current)?;
             Ok(current)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_group_circle_assignments_are_kept() {
+        let record = r#"{"app":{},"chats":{},"group_circles":{"a":3}}"#;
+        let appearance: Appearance = serde_json::from_str(record).unwrap();
+        assert_eq!(appearance.chat_circle("a"), Some(3));
+    }
+
+    #[test]
+    fn chat_circle_defaults_survive_reload_and_skip_used_colors() {
+        let mut appearance = Appearance::default();
+        appearance.assign_chat_circle("first");
+        appearance.assign_chat_circle("second");
+        let first = appearance.chat_circle("first").unwrap();
+        let second = appearance.chat_circle("second").unwrap();
+        assert_ne!(first, second);
+
+        let stored = serde_json::to_vec(&appearance).unwrap();
+        let mut loaded: Appearance =
+            serde_json::from_slice(&stored).unwrap();
+        loaded.assign_chat_circle("third");
+        loaded.assign_chat_circle("second");
+        assert_eq!(loaded.chat_circle("first"), Some(first));
+        assert_eq!(loaded.chat_circle("second"), Some(second));
+        assert_ne!(loaded.chat_circle("third"), Some(first));
+        assert_ne!(loaded.chat_circle("third"), Some(second));
+        assert_eq!(
+            loaded.effective(Some("third"), AppearanceField::Circle),
+            None
+        );
     }
 }

@@ -9,19 +9,19 @@ application persistence boundary still needs executable evidence.
 ## profile files and key wrapper
 
 `im-app::Session::lock` clears visible state immediately and queues vault
-closure after pending drafts and the last-chat write. the worker drops
-the client and any setup vault before sending `Event::Locked`. until that
-acknowledgement, the session ignores old events and new user actions.
-the same worker can unlock the profile again. this supports the iOS
-background lifecycle; an already running operation can finish first.
-it is not a guarantee of zeroized GUI or allocator memory.
+closure after pending drafts and the last-chat write. the worker drops the
+client and any setup vault before sending `Event::Locked`. until that
+acknowledgement, the session ignores old events and new user actions. the
+same worker can unlock the profile again. this supports the iOS background
+lifecycle; an already running operation can finish first. it is not a
+guarantee of zeroized GUI or allocator memory.
 
-a failed first device-link request can leave a connection record without
-an enrollment secret or own-device state. if chats and outbox are also
-empty, `Client::connection` returns no configured connection. unlock
-resumes setup with the same vault and password; it does not discard data
-or display an empty connected client. a pending link retains its state
-and connection. a retry uses a valid link code from the primary device.
+a failed first device-link request can leave a connection record without an
+enrollment secret or own-device state. if chats and outbox are also empty,
+`Client::connection` returns no configured connection. unlock resumes setup
+with the same vault and password; it does not discard data or display an
+empty connected client. a pending link retains its state and connection. a
+retry uses a valid link code from the primary device.
 
 a profile uses generic names `vault.db` and `key.bin`. its directory mode
 is 0700 and file modes are 0600. reject unsafe paths and symbolic links for
@@ -42,14 +42,20 @@ is plain text, so it holds only values that say nothing about the chats:
 the switches `touch_id` and `show_text`, the list width, and the place and
 size of the main window. it holds no password, code, chat ID, or message
 text. the chat of the main window at the last close is in the encrypted
-client state (`last_chat`), as the drafts are. an older `tnom-gui` wrote
-that chat ID to `gui.json`; the next start removes it from the file. the
-setting `code_warning` (a warning before a code goes into a chat) is in the
-encrypted client state too, so the terminal and the GUI of one profile
-share it; a state of before the field loads with the default, `true`.
-the encrypted `gui-appearance-v1` record holds iOS app colors and each
-chat's optional overrides. an absent record uses the theme defaults.
-these choices stay on this device.
+client state (`last_chat`), as the drafts are. iOS clears this value on
+return to the chat list so the list reopens after unlock. an older
+`tnom-gui` wrote that chat ID to `gui.json`; the next start removes it from
+the file. the setting `code_warning` (a warning before a code goes into a
+chat) is in the encrypted client state too, so the terminal and the GUI of
+one profile share it; a state of before the field loads with the default,
+`true`. the worker reads the encrypted `gui-appearance-v1` record before
+opening the chat screen. the record holds iOS app colors and each chat's
+optional overrides. automatic circle palette indices use the same record.
+earlier group assignments are kept, and missing chat assignments are filled
+when the iOS client loads its colors. these choices stay on this device. a
+pending group title change keeps its local preview in the encrypted pending
+commit. a client applies that title to the local view until the commit
+merges or loses a race.
 
 the read marker of each chat is `read_seq` in the encrypted client state:
 the log `seq` of the last incoming text that the person read, and 0 when
@@ -318,7 +324,9 @@ application tables, all inside the encrypted database, represent:
 - history and drafts: authenticated message ID, group, peer, text,
   direction, timestamp, delivery state, the sender of a group text, the log
   number, the record token of an own text, and a deletion flag. a deletion
-  erases the text; drafts are encrypted here.
+  erases the text; drafts are encrypted here. a final server refusal drops
+  the envelope and marks the message failed in one transaction. a local
+  write failure can show an error in the open session.
 - the history of a chat is not in the state record. it is in records of its
   own, `history/<chat id>/<n>`, each a JSON list of at most 256 entries,
   the oldest first, numbered from 0 with no gap. a save writes only the

@@ -384,7 +384,7 @@ impl Render for InfoPanel {
         let chat = state.active_chat_of(self.view);
         let (Some(chat), true) = (chat, self.open) else {
             if crate::mobile::is_phone(cx)
-                && (self.invite_open || self.link_open)
+                && (self.invite_open || self.link_open || self.title_open)
             {
                 return div()
                     .absolute()

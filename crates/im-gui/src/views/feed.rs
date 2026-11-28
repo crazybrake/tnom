@@ -24,7 +24,8 @@ use gpui::{
     AnimationExt, AnyElement, App, AppContext, Bounds, ClipboardItem,
     Context, DismissEvent, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, Render, Styled, Subscription, WeakEntity, Window,
+    Point, Render, StatefulInteractiveElement, Styled, Subscription,
+    WeakEntity, Window,
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::menu::PopupMenu;
@@ -174,7 +175,13 @@ impl Feed {
             return;
         };
         let id = chat.id.clone();
-        let rows = feed_rows_at(chat, state.view_in(self.view).new_marker);
+        let previews = state.send_previews(&id);
+        let rows = feed_rows_at(
+            chat,
+            state.view_in(self.view).new_marker,
+            previews,
+            state.failed_sends(&id),
+        );
         self.banners = banners(chat);
         self.empty = if chat.setup == Setup::Pending
             && chat.kind == im_core::group::GroupKind::Group
@@ -189,6 +196,11 @@ impl Feed {
         let marker = rows.iter().position(|r| *r == FeedRow::NewMessages);
         match self.places.get_mut(&id) {
             Some(place) => {
+                let show_preview = previews.last().is_some_and(|preview| {
+                    !place.rows.last().is_some_and(|row| {
+                        matches!(row, FeedRow::Message(bubble) if bubble.id == preview.message.id)
+                    })
+                });
                 if let Some((range, count)) =
                     changed_range(&place.rows, &rows)
                 {
@@ -196,6 +208,9 @@ impl Feed {
                     self.jumping = true;
                     place.scroller.update(cx, |scroller, cx| {
                         scroller.splice(range, count, cx);
+                        if show_preview {
+                            scroller.scroll_to_end(cx);
+                        }
                     });
                 }
             }
@@ -657,7 +672,7 @@ impl Feed {
 
     fn pill_element(&self, cx: &App) -> Option<AnyElement> {
         let date = self.pill.as_ref()?;
-        let t = theme::tokens();
+        let t = theme::text_tokens(cx);
         let pill = div()
             .debug_selector(|| "date-pill".into())
             .px(t.space[2])
@@ -719,7 +734,7 @@ impl Feed {
 
 fn status(status: Status) -> Option<Icon> {
     match status {
-        Status::None => None,
+        Status::None | Status::Pending | Status::Failed => None,
         Status::Clock => Some(Icon::Clock),
         Status::One => Some(Icon::Check),
         Status::Two => Some(Icon::CheckCheck),
@@ -733,14 +748,20 @@ fn bubble(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let t = theme::tokens();
+    let t = theme::text_tokens(cx);
     let (background, color) = if bubble.outgoing {
         (theme::bubble_out(cx), theme.primary_foreground)
     } else {
         (theme::bubble_in(cx), theme.secondary_foreground)
     };
     let mut body = div()
-        .debug_selector(|| format!("bubble-{}", bubble.id))
+        .debug_selector(|| {
+            if bubble.status == Status::Pending {
+                "send-preview-bubble".into()
+            } else {
+                format!("bubble-{}", bubble.id)
+            }
+        })
         .max_w(t.bubble_width)
         .min_w_0()
         .px(t.space[2])
@@ -807,9 +828,8 @@ fn bubble(
     if bubble.deleted {
         text = text.italic().opacity(0.7);
     }
-    let mut line = div().flex().items_end().gap_2().min_w_0().child(text);
     let at_cursor = marks.cursor.as_ref() == Some(&bubble.id);
-    line = line.child(
+    let mut details = div().flex_none().flex().items_end().gap_2().child(
         div()
             .flex_none()
             .text_size(t.text_small)
@@ -817,15 +837,50 @@ fn bubble(
             .group_hover("bubble", |style| style.opacity(0.7))
             .child(bubble.time.clone()),
     );
-    if let Some(mark) = status(bubble.status) {
-        line = line.child(
+    if bubble.status == Status::Failed {
+        details = details.child(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "send-error-{}",
+                    bubble.id
+                )))
+                .debug_selector(|| "message-send-failed".into())
+                .aria_label("Send failed")
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .size(px(16.).max(t.text_small * 1.25))
+                .bg(theme.danger)
+                .text_color(theme.background)
+                .text_size(t.text_small)
+                .child("!"),
+        );
+    } else if let Some(mark) = status(bubble.status) {
+        details = details.child(
             div()
                 .flex_none()
                 .opacity(0.8)
                 .child(theme::icon(mark).size(t.text_small)),
         );
     }
-    body = body.child(line);
+    let large = cx
+        .try_global::<crate::mobile::TextSizes>()
+        .is_some_and(|sizes| sizes.accessibility);
+    body = if large {
+        body.child(text.flex_none()).child(details.justify_end())
+    } else {
+        body.child(
+            div()
+                .flex()
+                .items_end()
+                .gap_2()
+                .min_w_0()
+                .child(text)
+                .child(details),
+        )
+    };
     if at_cursor
         && !(crate::mobile::is_phone(cx) && match_ranges.is_some())
     {
@@ -912,7 +967,7 @@ fn bubble(
 }
 
 fn day_row(date: &str, cx: &App) -> AnyElement {
-    let t = theme::tokens();
+    let t = theme::text_tokens(cx);
     div()
         .w_full()
         .py(t.space[1])
@@ -934,7 +989,7 @@ fn day_row(date: &str, cx: &App) -> AnyElement {
 // a group change: grey text in the center, as a date row but with no
 // pill.
 fn event_row(text: &str, cx: &App) -> AnyElement {
-    let t = theme::tokens();
+    let t = theme::text_tokens(cx);
     div()
         .w_full()
         .py(t.space[1])

@@ -16,7 +16,7 @@ use gpui_component::input::{
 };
 use gpui_component::ActiveTheme;
 use im_gui::bridge::Bridge;
-use im_gui::mobile::Mobile;
+use im_gui::mobile::{Mobile, TextSizes};
 use im_gui::model::mobile::Insets;
 use im_gui::views::Root;
 use std::cell::RefCell;
@@ -133,7 +133,6 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
     .run_embedded(move |cx| {
         gpui_component::init(cx);
         bind_text_keys(cx);
-        gpui_component::Theme::global_mut(cx).font_size = px(16.);
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
         let bridge = cx.new(|_| bridge);
@@ -325,6 +324,30 @@ pub extern "C" fn im_ios_metrics(
         };
         if cx.try_global::<Mobile>() != Some(&mobile) {
             cx.set_global(mobile);
+            cx.refresh_windows();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_text_sizes(
+    body: f32,
+    footnote: f32,
+    subheadline: f32,
+    headline: f32,
+    accessibility: bool,
+) {
+    let sizes = TextSizes {
+        body: px(body),
+        footnote: px(footnote),
+        subheadline: px(subheadline),
+        headline: px(headline),
+        accessibility,
+    };
+    update(|cx| {
+        if cx.try_global::<TextSizes>() != Some(&sizes) {
+            cx.set_global(sizes);
+            gpui_component::Theme::global_mut(cx).font_size = sizes.body;
             cx.refresh_windows();
         }
     });

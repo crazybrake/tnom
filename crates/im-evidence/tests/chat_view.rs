@@ -153,6 +153,12 @@ fn the_last_chat_stays_in_the_encrypted_profile() -> Result<()> {
             bytes.windows(chat.len()).any(|w| w == chat.as_bytes());
         assert!(!plain, "the chat ID is in a profile file");
     }
+    let mut alice = fixture.reopen("a")?;
+    alice.set_last_chat(None)?;
+    drop(alice);
+    let alice = fixture.reopen("a")?;
+    assert_eq!(alice.snapshot()?.last_chat, None);
+    assert!(alice.snapshot()?.chats.iter().any(|view| view.id == chat));
     Ok(())
 }
 

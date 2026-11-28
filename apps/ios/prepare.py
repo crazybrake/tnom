@@ -134,6 +134,33 @@ if "fn focused_input_rect(" not in text:
 
 """
     text = text.replace(marker, geometry + marker)
+# UIKit delivers software Return through UITextView.insertText(_:).
+return_handler = """            // Route an unmarked Return as a GPUI key, not as pasted text.
+            let len: usize = msg_send![text, length];
+            if len == 1 {
+                let unit: u16 = msg_send![text, characterAtIndex: 0_usize];
+                let marked: *mut AnyObject = msg_send![this, markedTextRange];
+                let window: *mut c_void = *(*this).get_ivar(GPUI_WINDOW_IVAR);
+                if matches!(unit, 10 | 13) && marked.is_null()
+                    && (*this).get_ivar::<usize>("gpui_edit_depth") == &0
+                    && !window.is_null()
+                {
+                    (&*window.cast::<IosWindow>()).handle_key_event(0x28, 0, true);
+                    return;
+                }
+            }
+"""
+marker = ('        unsafe extern "C" fn insert_text(this: *mut AnyObject, '
+          '_sel: Sel, text: *mut AnyObject) {\n')
+if return_handler not in text:
+    if text.count(marker) != 1:
+        raise RuntimeError("pinned iOS Return input anchor changed")
+    text = text.replace(marker, marker + return_handler)
+allow_deprecated = "        #[allow(deprecated)]\n"
+if allow_deprecated + marker not in text:
+    if text.count(marker) != 1:
+        raise RuntimeError("pinned iOS Return input anchor changed")
+    text = text.replace(marker, allow_deprecated + marker)
 # UIKit floats its cursor over our scratch view. Route the gesture to GPUI.
 if 'include!("floating_cursor.rs");' not in text:
     for anchor, extra in [

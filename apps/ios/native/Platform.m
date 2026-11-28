@@ -53,18 +53,34 @@ int im_native_read_password(const char *account, uint8_t *output,
             if (!biometryActive || !app.protectedDataAvailable
                 || biometryRead) return;
             context = [LAContext new];
-            context.localizedReason = @"Unlock your im profile";
+            context.localizedFallbackTitle = @"";
             context.touchIDAuthenticationAllowableReuseDuration = 0;
             biometryRead = context;
         });
         if (!context) return 2;
 
-        NSMutableDictionary *attributes = query(account);
-        attributes[(__bridge id)kSecUseAuthenticationContext] = context;
-        attributes[(__bridge id)kSecReturnData] = @YES;
+        // This is the only operation that may present Face ID. The worker
+        // waits for the result while UIKit remains free to cancel it.
+        dispatch_semaphore_t reply = dispatch_semaphore_create(0);
+        __block BOOL authenticated = NO;
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+            localizedReason:@"Unlock your im profile"
+            reply:^(BOOL success, NSError *error) {
+                authenticated = success;
+                dispatch_semaphore_signal(reply);
+            }];
+        dispatch_semaphore_wait(reply, DISPATCH_TIME_FOREVER);
+
         CFTypeRef item = NULL;
-        OSStatus result = SecItemCopyMatching(
-            (__bridge CFDictionaryRef)attributes, &item);
+        OSStatus result = errSecUserCanceled;
+        if (authenticated) {
+            context.interactionNotAllowed = YES;
+            NSMutableDictionary *attributes = query(account);
+            attributes[(__bridge id)kSecUseAuthenticationContext] = context;
+            attributes[(__bridge id)kSecReturnData] = @YES;
+            result = SecItemCopyMatching(
+                (__bridge CFDictionaryRef)attributes, &item);
+        }
 
         __block bool current = false;
         dispatch_sync(dispatch_get_main_queue(), ^{
@@ -115,7 +131,9 @@ int im_native_save_password(const char *account, const uint8_t *data,
                     attributes[(__bridge id)kSecValueData],
                 (__bridge id)kSecAttrAccessControl: (__bridge id)access
             };
-            NSDictionary *find = query(account);
+            context.interactionNotAllowed = YES;
+            NSMutableDictionary *find = query(account);
+            find[(__bridge id)kSecUseAuthenticationContext] = context;
             result = SecItemUpdate((__bridge CFDictionaryRef)find,
                                    (__bridge CFDictionaryRef)value);
         }

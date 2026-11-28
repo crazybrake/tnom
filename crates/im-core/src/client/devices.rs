@@ -696,6 +696,7 @@ impl Client {
                 leaving: None,
                 device: None,
                 rekey: None,
+                title: None,
             });
             state.save(conn)
         })

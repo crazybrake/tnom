@@ -9,6 +9,17 @@ pub struct Mobile {
 
 impl Global for Mobile {}
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextSizes {
+    pub body: Pixels,
+    pub footnote: Pixels,
+    pub subheadline: Pixels,
+    pub headline: Pixels,
+    pub accessibility: bool,
+}
+
+impl Global for TextSizes {}
+
 pub fn is_phone(cx: &App) -> bool {
     cx.try_global::<Mobile>().is_some()
 }

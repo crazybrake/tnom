@@ -32,51 +32,66 @@ arm64, iOS 17 minimum), then use `bash apps/ios/run.sh` (default device:
 signing and installation can use a free Apple Personal Team (seven-day
 profile). after setup, `bash apps/ios/install.sh YOUR-IPHONE-UDID` signs
 and installs the Debug build; the device argument is required. see the iOS
-document for defaults, device selection, and verification limits. a failed
+document for defaults, device selection, and verification limits. the iOS
+launcher shows the Matrix brushstroke icon under Trust No One. a failed
 first device link resumes setup after unlock instead of opening an empty
 client. setup errors distinguish local storage, server connection, server
 refusal, and known device-link failures. the GUI lists chats by their
 newest message, with the newest at the top and empty chats at the end. on
-iOS, a chat slides in from the right when opened from the list and slides
-back out over the list when the back button is used, with Reduce Motion
-off. swipe right to close the top sheet or return from Info to a chat and
-from a chat to the list. with Reduce Motion off, Info and the chat follow
-the finger and reveal the previous screen. profile biometrics start only
-when the app is active and protected data is available. a protected-data
-lock blocks profile resume until iOS signals that the data is available. on
-iOS, pull down on the chat list at its top or tap Chats to reveal the list
-search. use the magnifying glass inside a chat to search messages and move
-between matches with the outlined round arrow buttons. the keyboard stays
-open when you tap a match arrow or jump to the newest message. the message
-field and search use the same rounded outline and focus ring. on iOS, the
-action panel unfolds below `+` in Chats for groups, invitations, entering a
-code, and **Settings**. tap outside the panel to close it. Settings slides
-up from the bottom and scrolls if it is too tall. it shows the app version,
-device linking, and appearance choices. swipe its handle down or tap
-outside to close it. the iOS Chats header displays the connection state.
-tap the chat header to slide into Info. after a successful group leave,
-iOS returns to Chats. sending to the group pauses while the leave is
-pending. when other members remain, Info tells the owner to transfer
-ownership before leaving. the ellipsis highlights while pressed and
-opens a bottom sheet when chat actions are available. Create
-group opens the keyboard and opens the chat after creation. in landscape,
-the title and Create share a row above the keyboard. Invite someone and the
-rename forms open the keyboard for the name. choose **Paste the code** from
-the `+` panel to use a code from the clipboard. a group link offers an
-optional note before joining. tap outside an input sheet to dismiss it. the
-password screen has a switch for biometric unlock on future opens. open
-Info from the chat header or the **Info** action in the chat sheet. use
-**Settings** there to choose chat colors and edit the local name. group
+iOS, the Chats list shows a scroll indicator when more rows are available.
+tapping a chat briefly highlights its row before the chat opens. chats
+slide in from the right and back out over the list with Reduce Motion off.
+swipe right to close the top sheet or return from Info to a chat and from a
+chat to the list. with Reduce Motion off, Info and the chat follow the
+finger and reveal the previous screen. profile biometrics start only when
+the app is active and protected data is available. a protected-data lock
+blocks profile resume until iOS signals that the data is available. each
+iOS biometric unlock makes one request. a refusal leaves the profile locked
+and offers password entry. iOS text follows the system text-size setting,
+including in chats. pull down on the chat list at its top or tap Chats to
+reveal the list search. use the magnifying glass inside a chat to search
+messages and move between matches with the outlined round arrow buttons.
+the keyboard stays open when you tap a match arrow or jump to the newest
+message. the message field and search use the same rounded outline and
+focus ring. on iOS, a message appears when you press Send. its status
+updates as it goes from the local outbox to the server. the worker starts
+sync after local writes, and you can send the next message while a write is
+pending. the action panel unfolds below `+` in Chats for groups,
+invitations, entering a code, and **Settings**. tap outside the panel to
+close it. Settings slides up from the bottom and scrolls if it is too tall.
+it shows the app version, device linking, and the app background color.
+saved colors are available on the first chat screen after unlock, even
+offline. chat circles get automatic colors and can be customized per chat.
+swipe the panel handle down or tap outside to close it. the iOS Chats
+header displays the connection state. after unlocking, iOS returns to the
+list or chat that was open before the app closed. tap the chat header to
+slide into Info. after a successful group leave, iOS returns to Chats.
+sending to the group pauses while the leave is pending. when other members
+remain, Info tells the owner to transfer ownership before leaving. the
+ellipsis highlights while pressed and opens a bottom sheet when chat
+actions are available. Create group opens the keyboard. Return submits the
+title and opens the new group after creation if you are still in the chat
+list. if you open another chat while creation is pending, the new group
+appears in the list and your current chat stays open. the chat list springs
+back at its scroll limits. in landscape, the title and Create share a row
+above the keyboard. Invite someone and the rename forms open the keyboard
+for the name. **Rename group** opens over the chat and shows the new title
+locally once saved. in the `+` panel, choose **Paste the code** to use a
+code from the clipboard. a group link offers an optional note before
+joining. on iOS, invitation and device-link codes use the system font and
+can be copied or scanned as QR codes. tap outside an input sheet to dismiss
+it. the password screen has a switch for biometric unlock on future opens.
+open Info from the chat header or the **Info** action in the chat sheet.
+use **Settings** there to choose chat colors and edit the local name. group
 settings also offer title and admin rights controls to those with
 permission. **Invite** opens a bottom sheet over the chat. tap outside to
-close it. phone keyboard dismissal covers taps in empty chat space as
-well as messages. targeted view tests pass, and the owner confirmed
-dismissal. on an external keyboard, Esc goes back one step. in the
-message field, Enter inserts a line break and Cmd-Enter sends. in text
-fields, use arrow keys to move the cursor and Shift to select.
-hold the software keyboard space bar and slide to move the cursor.
-drags that start in the message input or on a focused field's
-selection handles stay with text editing.
+close it. phone keyboard dismissal covers taps in empty chat space as well
+as messages. targeted view tests pass, and the owner confirmed dismissal.
+on an external keyboard, Esc goes back one step. in the message field,
+Enter inserts a line break and Cmd-Enter sends. in text fields, use arrow
+keys to move the cursor and Shift to select. hold the software keyboard
+space bar and slide to move the cursor. drags that start in the message
+input or on a focused field's selection handles stay with text editing.
 password and ordinary text use separate native input objects across a mode
 change, so message input does not retain the password suggestion. native
 transition and Rust ownership checks pass. the owner confirmed password

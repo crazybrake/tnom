@@ -11,6 +11,8 @@ void im_ios_active(bool active);
 void im_ios_background(void);
 void im_ios_metrics(float top, float bottom, float left, float right,
                     float keyboard, bool reduce_motion);
+void im_ios_text_sizes(float body, float footnote, float subheadline,
+                       float headline, bool accessibility);
 void gpui_ios_set_embedded(void);
 void *gpui_ios_get_window(void);
 void *gpui_ios_view_controller(void *window);

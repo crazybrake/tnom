@@ -3,8 +3,8 @@
 ## status
 
 the iOS client uses the shared `im-gui` views and `im-app` session through
-GPUI Mobile. the owner selected this approach after the input probe.
-this is development software; it is not an App Store release.
+GPUI Mobile. the owner selected this approach after the input probe. this
+is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
@@ -14,61 +14,67 @@ deletion, history, drafts, and receipts. permission checks and encrypted
 storage are the same Rust code used on macOS.
 
 the phone uses one window. chats with newer messages appear first; empty
-chats come last. tap a chat to slide it in from the right, or to open it
-immediately with Reduce Motion enabled. the back button slides the chat out
-to the right over the list. a horizontal swipe to the right from the left
-90 percent of the screen also goes back one step. drags that start in the
-message input or on a focused field's selection handles stay with text
-editing. the swipe closes the top sheet,
-menu, or search before leaving Info or a chat. the chat list is visible
-under the moving chat, and the chat is visible under Info. cancelling
-restores the current screen. sheets, menus, and search close on release.
-with Reduce Motion on, all back steps take place immediately on release.
-tap the chat header to slide into Info from the right. the ellipsis
-highlights while pressed and opens a bottom sheet for available chat
-actions. hold a message for its copy/delete menu. background colors extend
-under the status and home indicator areas. Settings in the `+` sheet shows
-device and app information. Return inserts a line; the adjacent Send button
-submits the message. on an external keyboard, Esc closes the top menu,
-sheet, or search, or animates back to the previous screen. in the message
-field, Enter inserts a line break and Cmd-Enter sends. in text fields,
-use the arrow keys to move, Option-Left or Option-Right to move by
-word, and Command with an arrow to reach a line or text boundary.
-hold Shift with a movement key to select text. Cmd-A selects all.
-hold the software keyboard space bar and slide to move the cursor,
-including between lines in the message field.
-tap the chat feed,
-including empty space, or go back to dismiss the keyboard. the draft stays
-available when you tap the input again. sheets scroll in the usable area.
+chats come last. tapping a chat briefly highlights the row. the chat then
+slides in from the right, or opens without a slide with Reduce Motion
+enabled. the back button slides the chat out to the right over the list. a
+horizontal swipe to the right from the left 90 percent of the screen also
+goes back one step. drags that start in the message input or on a focused
+field's selection handles stay with text editing. the swipe closes the top
+sheet, menu, or search before leaving Info or a chat. the chat list is
+visible under the moving chat, and the chat is visible under Info.
+cancelling restores the current screen. sheets, menus, and search close on
+release. with Reduce Motion on, all back steps take place immediately on
+release. tap the chat header to slide into Info from the right. the
+ellipsis highlights while pressed and opens a bottom sheet for available
+chat actions. hold a message for its copy/delete menu. background colors
+extend under the status and home indicator areas. Settings in the `+` sheet
+shows device and app information. Return inserts a line; the adjacent Send
+button submits the message. on an external keyboard, Esc closes the top
+menu, sheet, or search, or animates back to the previous screen. in the
+message field, Enter inserts a line break and Cmd-Enter sends. in text
+fields, use the arrow keys to move, Option-Left or Option-Right to move by
+word, and Command with an arrow to reach a line or text boundary. hold
+Shift with a movement key to select text. Cmd-A selects all. hold the
+software keyboard space bar and slide to move the cursor, including between
+lines in the message field. tap the chat feed, including empty space, or go
+back to dismiss the keyboard. the draft stays available when you tap the
+input again. sheets scroll in the usable area.
 
-pull down on the chat rows at the top of the list, or tap Chats, to
-reveal the list search. it expands without focusing the field. tap the
-field to filter chat titles as you type. matching title text is
-highlighted, and the count shows the number of chats. swipe up on the
-search row or tap the cross to close the filter. a pull elsewhere in a
-scrolled list scrolls it.
+pull down on the chat rows at the top of the list, or tap Chats, to reveal
+the list search. it expands without focusing the field. tap the field to
+filter chat titles as you type. matching title text is highlighted, and the
+count shows the number of chats. swipe up on the search row or tap the
+cross to close the filter. a pull elsewhere in a scrolled list scrolls it.
+swipe up from the top to scroll toward later chats. the indicator on the
+right shows the position within a long list. the search gesture leaves
+scroll touches available to the list.
 
-in a chat, the magnifying glass opens message search in the header.
-the query runs as you type. the feed jumps to the message containing
-the first match, and the header shows its index and the total. the
-outlined round arrow buttons at the bottom right move to the previous or
-next match and keep the keyboard open. tap the chat to hide the keyboard.
-the separate down arrow at the bottom center jumps to the newest
-message and keeps the keyboard open.
-the arrows, search cross, and back buttons in the chat and Info have
-44-point touch targets.
-the feed highlights the exact text and emphasizes the current match.
-a search match keeps its highlight border when its message has focus.
-Results shows snippets around the matching text; tap one to jump to its
-message. a back swipe or the cross exits search.
-the message field uses the same rounded border and focus ring as search.
+the iOS interface follows the Dynamic Type setting in Settings and Control
+Center. the chat feed, composer, titles, and captions use the system text
+sizes. chat rows and text controls give larger text extra room. changes
+take effect while the app is open. at accessibility sizes, the message
+bubble puts the time and delivery status below the text to leave the full
+line for the message.
 
-sheets with a Close action show a cross in the upper-right corner.
-the settings panel rises from the bottom and leaves part of the
-previous screen visible. its content scrolls below a fixed title row.
-settings slide down to close. the Info back button completes the same
-rightward slide as a back swipe. with Reduce Motion, these transitions
-happen immediately.
+in a chat, the magnifying glass opens message search in the header. the
+query runs as you type. the feed jumps to the message containing the first
+match, and the header shows its index and the total. the outlined round
+arrow buttons at the bottom right move to the previous or next match and
+keep the keyboard open. tap the chat to hide the keyboard. the separate
+down arrow at the bottom center jumps to the newest message and keeps the
+keyboard open. the arrows, search cross, and back buttons in the chat and
+Info have 44-point touch targets. the feed highlights the exact text and
+emphasizes the current match. a search match keeps its highlight border
+when its message has focus. Results shows snippets around the matching
+text; tap one to jump to its message. a back swipe or the cross exits
+search. the message field uses the same rounded border and focus ring as
+search.
+
+sheets with a Close action show a cross in the upper-right corner. the
+settings panel rises from the bottom and leaves part of the previous screen
+visible. its content scrolls below a fixed title row. settings slide down
+to close. the Info back button completes the same rightward slide as a back
+swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
@@ -77,61 +83,76 @@ the panel to close it. **Create group** and **Invite someone** appear when
 the profile has access on its home server. **Paste the code** and
 **Settings** are always available. **Create group** and **Invite someone**
 slide up from the bottom and open the keyboard for the required title or
-name. in landscape, the group title and **Create** share a row above the
-keyboard. successful creation opens the new group directly.
-**Paste the code** reads the clipboard from the action panel. if the
-clipboard is empty or the code is invalid, the panel shows the reason. a
-group link opens a confirmation with an optional note for the approver. tap
-outside an input sheet to close it and dismiss the keyboard. chat rows
-highlight while pressed.
+name. press Return in the group title field to submit it. in landscape, the
+group title and **Create** share a row above the keyboard. successful
+creation opens the new group directly unless the person has selected
+another chat while waiting. the group then appears in the list and the
+selected chat stays open. the list springs back at its scroll limits. the
+Chats plus button waits for the result before another action can open.
+after unlocking, iOS restores the last open chat or returns to the chat
+list if the list was open. **Paste the code** reads the clipboard from the
+action panel. if the clipboard is empty or the code is invalid, the panel
+shows the reason. a group link opens a confirmation with an optional note
+for the approver. tap outside an input sheet to close it and dismiss the
+keyboard. chat rows highlight while pressed.
 
-the Chats header displays the connection state. the server of a chat
-is shown in its Info when the profile is registered on that server.
-for an invitation choose **Private chat** or **Server access**
-before making the code. the server code also starts a private chat and
-uses one invitation. the app shows when server access is unavailable.
+the Chats header displays the connection state. the server of a chat is
+shown in its Info when the profile is registered on that server. for an
+invitation choose **Private chat** or **Server access** before making the
+code. the server code also starts a private chat and uses one invitation.
+the app shows when server access is unavailable.
 
 in a group, `⋯` opens the action sheet with **Info**, then **Invite** and
 **Rename group** when permitted. **Info** opens the same screen as tapping
 the chat header. Invite opens choices for a one-time code or a group link
-in a rounded bottom sheet over the chat. tap outside or press Esc to
-close it. Rename group changes the title for everyone. the rename
-forms focus their name fields and open the keyboard. tap a member in Info
-to open their details, or hold the row for the member's context actions.
-use Info to leave a group or delete a private chat. after you confirm
-**Leave**, sending to the group pauses until the result. on success, Info
-closes and Chats opens. on failure, the group stays available and Info
-shows the reason. if other members remain, the owner must give the owner
-role to another member first. Info explains this next to **Leave group**.
-an admin can leave while the owner remains.
+in a rounded bottom sheet over the chat. the invitation and device-link
+screens use the system font for the code and provide Copy and a QR code.
+tap outside or press Esc to close it. Rename group opens a form over the
+chat. the new title appears locally once the change is saved and reaches
+the other members after sync. the rename forms focus their name fields and
+open the keyboard. tap a member in Info to open their details, or hold the
+row for the member's context actions. use Info to leave a group or delete a
+private chat. after you confirm **Leave**, sending to the group pauses
+until the result. on success, Info closes and Chats opens. on failure, the
+group stays available and Info shows the reason. if other members remain,
+the owner must give the owner role to another member first. Info explains
+this next to **Leave group**. an admin can leave while the owner remains.
 
 **Settings** in the action sheet shows the app version, linked devices, and
 the option to add a device. Settings slides up from the bottom. if the
 screen is short, scroll inside the panel. swipe down on the handle or tap
-outside the panel to close it. set the app background tint and default chat
-circle there. each chat's **Settings** in Info can override either color
+outside the panel to close it. set the app background tint there. each
+chat's **Settings** in Info can override its background and circle colors
 and change the local chat name. members with the edit right can rename the
 group there. group owners can also set the rights of the admin role.
 **Default** restores inherited colors, or theme colors in app settings.
-colors apply as soon as they are selected and save in the encrypted local
-profile.
+chats choose from the least-used automatic circle colors. a color picked in
+a chat's Settings takes precedence. colors apply as soon as they are
+selected and save in the encrypted local profile. after unlock, the first
+chat screen uses the saved colors even while the servers are unreachable.
 
 text buttons and single-line fields use the same rounded shape. the
-single-line composer and Send have the same height. the composer grows
-for longer text and Send stays vertically centered.
-tap the caret in a focused field to open the system Paste menu when
-the clipboard has text.
+single-line composer and Send have the same height. the composer grows for
+longer text and Send stays vertically centered. Send immediately adds the
+message to the feed and clears the composer. the next message can be typed
+and sent while earlier writes are pending. after a local write, the worker
+starts sending without waiting for the regular sync timer. delivery updates
+come before invitation balance reads. its status changes as the send
+progresses. a final refusal marks the message with an error icon. if the
+local outbox write fails, the error stays in the feed for the open session.
+tap the caret in a focused field to open the system Paste menu when the
+clipboard has text.
 
 safe-area and keyboard bounds reduce the area available to the views.
 
-desktop-only window controls and Open in New Window are not offered on
-iOS. the desktop client retains its existing Enter-to-send behavior.
+desktop-only window controls and Open in New Window are not offered on iOS.
+the desktop client retains its existing Enter-to-send behavior.
 
 ## build and run
 
 requires macOS, Xcode with an iOS runtime, XcodeGen, Python 3, and Rust.
-Homebrew Rust needs rust-src; rustup installs the selected target.
-the first build fetches the pinned backend and Cargo dependencies.
+Homebrew Rust needs rust-src; rustup installs the selected target. the
+first build fetches the pinned backend and Cargo dependencies.
 
 from this worktree's root:
 
@@ -163,31 +184,31 @@ device.
 
 for a physical phone:
 
-1. build with `bash apps/ios/build.sh device`. the script records its
-   Rust cache path in ignored `apps/ios/Local.xcconfig`.
-1. open `apps/ios/Im.xcodeproj` in Xcode. add your Apple Account in
-   Xcode Settings > Accounts, then select your Personal Team in the
-   Im target's Signing & Capabilities tab. automatic signing is enabled.
+1. build with `bash apps/ios/build.sh device`. the script records its Rust
+   cache path in ignored `apps/ios/Local.xcconfig`.
+1. open `apps/ios/Im.xcodeproj` in Xcode. add your Apple Account in Xcode
+   Settings > Accounts, then select your Personal Team in the Im target's
+   Signing & Capabilities tab. automatic signing is enabled.
 1. choose a unique bundle identifier, for example `net.example.imtest`.
    keep it unchanged for later updates to preserve the app container.
 1. connect and unlock the iPhone, trust the Mac if prompted, and enable
    Settings > Privacy & Security > Developer Mode on the phone. follow
    Apple's restart and confirmation prompts.
-1. select the physical phone as the run destination and press Run.
-   Xcode creates a development certificate and installs the app.
-1. if iOS refuses the first launch, open Settings > General > VPN &
-   Device Management, select your developer account, and trust it.
-   launch im again.
+1. select the physical phone as the run destination and press Run. Xcode
+   creates a development certificate and installs the app.
+1. if iOS refuses the first launch, open Settings > General > VPN & Device
+   Management, select your developer account, and trust it. launch im
+   again.
 
 on a Mac with Apple silicon, build the device Rust library first, then
-select **My Mac (Designed for iPad)** in Xcode and press Run. the
-project supplies the bundle build number (default `1`) and version
-(default `0.1.0`). local signing settings are in `Local.xcconfig`.
+select **My Mac (Designed for iPad)** in Xcode and press Run. the project
+supplies the bundle build number (default `1`) and version (default
+`0.1.0`). local signing settings are in `Local.xcconfig`.
 
-an Apple Developer Program subscription is not required for Personal
-Team installation. the provisioning profile expires after seven days;
-rebuild and reinstall with the same team and bundle ID. do not delete
-an existing app to renew its signature. see [Apple account help][team].
+an Apple Developer Program subscription is not required for Personal Team
+installation. the provisioning profile expires after seven days; rebuild
+and reinstall with the same team and bundle ID. do not delete an existing
+app to renew its signature. see [Apple account help][team].
 
 [build.sh][build-script] validates unsigned builds with
 `CODE_SIGNING_ALLOWED=NO` on the command line. the generated IDE project
@@ -210,11 +231,13 @@ account enrollment, distribution, and App Store submission are separate.
 
 ## native boundary and backend
 
+the iOS Home Screen shows Trust No One with the [Matrix icon][app-icon].
+
 `apps/ios/rust` is a standalone Cargo package that depends on the shared
 workspace crates. desktop builds do not prepare or compile this package.
 the UIKit host provides app lifecycle, geometry, the protected sandbox
-path, and optional biometric Keychain access. it contains no messaging
-or cryptography implementation.
+path, and optional biometric Keychain access. it contains no messaging or
+cryptography implementation.
 
 [prepare.py][prepare-script] pins GPUI Mobile revision
 `7548ebc4b24f00494af9976af8852c7163ded9ce`. it aligns GPUI with 0.3.11,
@@ -247,21 +270,25 @@ Face ID or Touch ID is optional. on the password screen, turn on
 Keychain account uses the stable profile name, so an app container move
 does not change it. the entry is device-only, requires a device passcode,
 and is bound to the current biometric set. the app saves the opt-in after
-the Keychain accepts the password. cancelled or unavailable biometrics lead
-to password entry. the Keychain read starts only for the active scene with
-protected data available. entering the background or losing access to
-protected data invalidates any outstanding authentication context and
-discards its result. the protected-data lock notification blocks profile
-resume and new biometric reads until the matching availability
-notification. this also blocks an active-scene callback during lock. normal
-foreground return still starts automatic unlock when enabled. no Apple push
-credentials are needed for local builds or password unlock.
+the Keychain accepts the password. each automatic or manual biometric
+unlock evaluates biometrics once. the app reads the password through the
+same authenticated context with interaction disabled. a refusal leaves the
+profile locked and shows password entry. entering the profile password
+after a refusal keeps the existing Keychain entry. the biometric attempt
+starts only for the active scene with protected data available. entering
+the background or losing access to protected data invalidates any
+outstanding authentication context and discards its result. the
+protected-data lock notification blocks profile resume and new biometric
+reads until the matching availability notification. this also blocks an
+active-scene callback during lock. normal foreground return still starts
+automatic unlock when enabled. no Apple push credentials are needed for
+local builds or password unlock.
 
 the native host creates one UIWindow from a UIWindowScene and embeds the
 GPUI view controller. the scene delegate forwards active and background
-events; the app delegate retains protected-data handling. this adopts
-the [scene lifecycle required by iOS 27][scene]. reconnecting the scene
-reuses the same GPUI session.
+events; the app delegate retains protected-data handling. this adopts the
+[scene lifecycle required by iOS 27][scene]. reconnecting the scene reuses
+the same GPUI session.
 
 the app covers its window immediately when it becomes inactive. entering
 background clears the visible session, cancels network waits, and queues
@@ -277,6 +304,16 @@ while open and resumes after unlock. suspended or terminated apps do not
 give timely new-message notifications; APNs remains a later integration.
 
 ## checks and known limits
+
+verification on 2026-11-28: the unsigned simulator build, the full
+workspace test run (1646 passed, five ignored), and the focused send and
+large-text regressions passed. the native ownership handoff test passed.
+the native UIKit suite passed six of seven tests;
+`testPasswordThenMessageAndBack` still fails on the second typing burst.
+the
+[input test finding](backlog.md#native-ios-input-test-loses-keyboard-focus)
+remains open. no new physical-device installation or live check was made in
+this run.
 
 if a first link fails and the app is reopened, unlock resumes setup instead
 of showing an empty Online client. select Link to my other device to retry
@@ -295,18 +332,18 @@ bounds.
 
 the feed now requests keyboard dismissal from its container, including
 empty chat space. shell tests cover the request, unchanged drafts, resumed
-editing, one request for a message tap, and unchanged desktop behavior.
-the owner confirmed keyboard dismissal on the updated app on 2026-11-21.
-draft preservation and resumed editing are covered by the view tests;
-they were not separately confirmed in that live check.
+editing, one request for a message tap, and unchanged desktop behavior. the
+owner confirmed keyboard dismissal on the updated app on 2026-11-21. draft
+preservation and resumed editing are covered by the view tests; they were
+not separately confirmed in that live check.
 
 the [native input tests](../apps/ios/tests/InputTests.swift) use the
 production native adapter in a separate UIKit host. they have no profile,
 network, or real credentials. the host substitutes the GPUI window pointer
-handoff. the simulator must use English for the Passwords button
-assertion. on the installed update the owner entered a password, then
-checked the group composer and the new-group form. neither showed the
-password key icon or keyboard flicker while typing.
+handoff. the simulator must use English for the Passwords button assertion.
+on the installed update the owner entered a password, then checked the
+group composer and the new-group form. neither showed the password key icon
+or keyboard flicker while typing.
 
 ```sh
 # Run the native input checks on an available iOS simulator.
@@ -334,19 +371,18 @@ if Device Hub hides the keyboard, use Device > Keyboard > Toggle Software
 Keyboard. a hardware-keyboard simulation can suppress UIKit display even
 when the app has correctly requested it.
 
-simulator build and end-to-end evidence are recorded after execution in
-the implementation record. Personal Team signing and startup on a
-physical iPhone passed; the owner confirmed Welcome, device-link
-code comparison, approval on the primary, and chats on the phone.
-the owner also confirmed repeat unlock through Face ID on 2026-11-21.
-VoiceOver, Chinese/Japanese IME,
-hardware keyboards, and the complete group/device workflow matrix remain
-manual checks.
+simulator build and end-to-end evidence are recorded after execution in the
+implementation record. Personal Team signing and startup on a physical
+iPhone passed; the owner confirmed Welcome, device-link code comparison,
+approval on the primary, and chats on the phone. the owner also confirmed
+repeat unlock through Face ID on 2026-11-21. VoiceOver, Chinese/Japanese
+IME, hardware keyboards, and the complete group/device workflow matrix
+remain manual checks.
 
 the input probe found suggestion replacement and grapheme deletion
 problems. this port retains that backend behavior: compound emoji may
-delete in parts, and a selected suggestion may not replace the word.
-these are known toolkit issues, not guarantees of native iOS editing.
+delete in parts, and a selected suggestion may not replace the word. these
+are known toolkit issues, not guarantees of native iOS editing.
 
 ## links and references
 
@@ -363,6 +399,7 @@ these are known toolkit issues, not guarantees of native iOS editing.
 - [Apple background tasks][bg]
 - [Apple device-only Keychain protection][kc]
 
+[app-icon]: ../apps/ios/native/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 [build-script]: ../apps/ios/build.sh
 [run-script]: ../apps/ios/run.sh
 [install-script]: ../apps/ios/install.sh

@@ -220,9 +220,25 @@ impl Client {
                     // keeps it for the next sync.
                     self.vault.transaction(|conn| {
                         let mut state = State::load(conn)?;
-                        state.chats[index].problem = Some(problem);
+                        let chat = &mut state.chats[index];
+                        chat.problem = Some(problem);
                         if permanent {
-                            state.outbox.remove(position);
+                            let rejected = state.outbox.remove(position);
+                            if let Purpose::Text { message } =
+                                rejected.purpose
+                            {
+                                if let Some(entry) = chat
+                                    .messages
+                                    .iter_mut()
+                                    .find(|entry| {
+                                        entry.id == message
+                                            && entry.delivery
+                                                == Delivery::Queued
+                                    })
+                                {
+                                    entry.delivery = Delivery::Failed;
+                                }
+                            }
                         }
                         state.save(conn)
                     })?;
@@ -1128,6 +1144,7 @@ fn start_update(
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        title: None,
     });
     Ok(true)
 }

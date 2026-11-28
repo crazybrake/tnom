@@ -5,8 +5,8 @@ use gpui::{div, hsla, px, App, Div, Hsla, ParentElement, Pixels, Styled};
 use gpui_component::{ActiveTheme, Icon as Glyph};
 
 pub(super) const PHONE_CONTROL_SIZE: Pixels = px(44.);
-pub(super) const PHONE_CONTROL_RADIUS: Pixels = px(22.);
 
+#[derive(Clone, Copy)]
 pub struct Tokens {
     /// Spacing steps: 4, 8, 12, 16, 24 pt.
     pub space: [Pixels; 5],
@@ -41,6 +41,32 @@ static TOKENS: Tokens = Tokens {
 
 pub fn tokens() -> &'static Tokens {
     &TOKENS
+}
+
+pub fn text_tokens(cx: &App) -> Tokens {
+    let Some(sizes) = cx.try_global::<crate::mobile::TextSizes>() else {
+        return TOKENS;
+    };
+    Tokens {
+        text_body: sizes.body,
+        text_small: sizes.footnote,
+        text_sender: sizes.subheadline,
+        text_title: sizes.headline,
+        header_height: TOKENS
+            .header_height
+            .max((sizes.headline + sizes.footnote) * 1.35 + px(8.)),
+        row_height: TOKENS
+            .row_height
+            .max((sizes.headline + sizes.body) * 1.35 + px(12.)),
+        ..TOKENS
+    }
+}
+
+pub(super) fn phone_control_height(cx: &App) -> Pixels {
+    cx.try_global::<crate::mobile::TextSizes>()
+        .map_or(PHONE_CONTROL_SIZE, |sizes| {
+            PHONE_CONTROL_SIZE.max(sizes.body * 1.35 + px(14.))
+        })
 }
 
 pub fn bubble_out(cx: &App) -> Hsla {
@@ -83,19 +109,28 @@ pub(super) fn chat_avatar(
     appearance: &im_core::client::Appearance,
     cx: &App,
 ) -> Div {
-    let chosen = crate::mobile::is_phone(cx)
-        .then(|| {
-            appearance.effective(
-                Some(id),
-                im_core::client::AppearanceField::Circle,
-            )
-        })
-        .flatten();
-    let fill = chosen.map_or_else(
-        || avatar_color(id.as_bytes()),
-        |rgb| gpui::rgb(rgb).into(),
-    );
+    let fill = if crate::mobile::is_phone(cx) {
+        phone_chat_circle(id, appearance)
+    } else {
+        avatar_color(id.as_bytes())
+    };
     avatar_with_color(title, size, fill)
+}
+
+fn phone_chat_circle(
+    id: &str,
+    appearance: &im_core::client::Appearance,
+) -> Hsla {
+    if let Some(rgb) = appearance.chosen(Some(id)).circle {
+        return gpui::rgb(rgb).into();
+    }
+    appearance
+        .chat_circle(id)
+        .and_then(|index| HUES.get(index))
+        .map_or_else(
+            || avatar_color(id.as_bytes()),
+            |hue| hsla(*hue, 0.55, 0.5, 1.0),
+        )
 }
 
 fn avatar_with_color(title: &str, size: Pixels, color: Hsla) -> Div {
@@ -154,10 +189,68 @@ pub fn icon(name: Icon) -> Glyph {
 
 #[cfg(test)]
 mod tests {
+    use crate::mobile::TextSizes;
+    use gpui::{px, TestAppContext};
+
     #[test]
     fn the_sender_name_is_a_little_smaller_than_the_text() {
         let t = super::tokens();
         assert!(t.text_sender < t.text_body);
         assert!(t.text_sender > t.text_small);
+    }
+
+    #[gpui::test]
+    fn system_text_sizes_update_text_and_room_for_two_lines(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let initial = super::text_tokens(cx);
+            cx.set_global(TextSizes {
+                body: px(34.),
+                footnote: px(26.),
+                subheadline: px(30.),
+                headline: px(34.),
+                accessibility: true,
+            });
+            let large = super::text_tokens(cx);
+            assert_eq!(large.text_body, px(34.));
+            assert_eq!(large.text_small, px(26.));
+            assert_eq!(large.text_sender, px(30.));
+            assert_eq!(large.text_title, px(34.));
+            assert!(large.header_height > initial.header_height);
+            assert!(large.row_height > initial.row_height);
+        });
+    }
+}
+
+#[cfg(test)]
+mod chat_circle_tests {
+    use super::*;
+    use im_core::client::{Appearance, AppearanceField::Circle};
+
+    #[test]
+    fn a_legacy_app_circle_does_not_override_chat_colors() {
+        let mut appearance: Appearance = serde_json::from_str(
+            r#"{"app":{},"chats":{},"chat_circles":{"a":0,"b":1}}"#,
+        )
+        .unwrap();
+        appearance.set(None, Circle, Some(0x123456));
+        assert_ne!(
+            phone_chat_circle("a", &appearance),
+            phone_chat_circle("b", &appearance)
+        );
+        assert_ne!(
+            phone_chat_circle("a", &appearance),
+            gpui::rgb(0x123456).into()
+        );
+        appearance.set(Some("a"), Circle, Some(0x123456));
+        assert_eq!(
+            phone_chat_circle("a", &appearance),
+            gpui::rgb(0x123456).into()
+        );
+        assert_ne!(
+            phone_chat_circle("b", &appearance),
+            gpui::rgb(0x123456).into()
+        );
     }
 }

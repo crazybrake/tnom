@@ -74,6 +74,44 @@ fn join_problem(error: anyhow::Error) -> Option<JoinProblem> {
 }
 
 #[test]
+fn chat_circle_colors_differ_and_survive_reopen() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let first = alice.create_group("First")?;
+    let second = alice.create_group("Second")?;
+    alice.create_contact(&im_core::client::NewDirect {
+        name: "Private".into(),
+        note: None,
+    })?;
+    let direct = alice
+        .snapshot()?
+        .chats
+        .into_iter()
+        .find(|chat| chat.kind == GroupKind::Direct)
+        .unwrap()
+        .id;
+    let appearance = alice.appearance_for_chats()?;
+    let direct_color = appearance.chat_circle(&direct).unwrap();
+    let first_color = appearance.chat_circle(&first).unwrap();
+    let second_color = appearance.chat_circle(&second).unwrap();
+    assert_ne!(first_color, second_color);
+    assert!(![first_color, second_color].contains(&direct_color));
+
+    drop(alice);
+    let mut alice = fixture.reopen("a")?;
+    let third = alice.create_group("Third")?;
+    let appearance = alice.appearance()?;
+    assert_eq!(appearance.chat_circle(&first), Some(first_color));
+    assert_eq!(appearance.chat_circle(&second), Some(second_color));
+    let third_color = appearance.chat_circle(&third).unwrap();
+    assert_eq!(appearance.chat_circle(&direct), Some(direct_color));
+    assert!(
+        ![first_color, second_color, direct_color].contains(&third_color)
+    );
+    Ok(())
+}
+
+#[test]
 fn create_a_group_and_join_by_a_one_time_code() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
@@ -1213,6 +1251,9 @@ fn a_title_change_needs_edit() -> Result<()> {
     let error = bob.set_title(ids[1].clone(), "Mine").unwrap_err();
     assert_eq!(problem(&error), Some(GroupProblem::NotAllowed));
     alice.set_title(ids[0].clone(), "Renamed")?;
+    assert_eq!(view(&alice, &ids[0]).title, "Renamed");
+    assert_eq!(view(&alice, &ids[0]).label, "Renamed");
+    assert_ne!(view(&bob, &ids[1]).title, "Renamed");
     sync_all(&mut [&mut alice, &mut bob])?;
     assert_eq!(view(&bob, &ids[1]).title, "Renamed");
     // The title from the invitation is not a local label.
@@ -1511,13 +1552,32 @@ fn a_removed_member_joins_again() -> Result<()> {
 #[test]
 fn a_local_name_resets_to_the_group_title() -> Result<()> {
     let fixture = Fixture::new()?;
-    let (mut alice, mut bob) =
-        (fixture.client("a")?, fixture.client("b")?);
-    let ids = group_of(&mut [&mut alice, &mut bob])?;
-    bob.rename(ids[1].clone(), "Mine")?;
-    assert_eq!(view(&bob, &ids[1]).label, "Mine");
-    bob.clear_label(ids[1].clone())?;
-    assert_eq!(view(&bob, &ids[1]).label, "Team");
+    let mut alice = fixture.client("a")?;
+    let id = alice.create_group("Original title")?;
+    for title in ["Second title", "Third title", "Second title"] {
+        alice.set_title(id.clone(), title)?;
+        alice.sync()?;
+        assert_eq!(view(&alice, &id).label, title);
+        assert_eq!(
+            events(&alice, &id).last(),
+            Some(&format!("title changed to {title}"))
+        );
+    }
+
+    alice.rename(id.clone(), "Local name")?;
+    alice.set_title(id.clone(), "Final title")?;
+    alice.sync()?;
+    let chat = view(&alice, &id);
+    assert_eq!(chat.label, "Local name");
+    assert_eq!(chat.title, "Final title");
+    assert!(texts(&alice, &id).is_empty());
+    assert_eq!(
+        events(&alice, &id).last().map(String::as_str),
+        Some("title changed to Final title")
+    );
+
+    alice.clear_label(id.clone())?;
+    assert_eq!(view(&alice, &id).label, "Final title");
     Ok(())
 }
 

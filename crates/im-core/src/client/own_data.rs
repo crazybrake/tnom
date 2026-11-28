@@ -606,6 +606,8 @@ mod tests {
                 waiting_data: Vec::new(),
                 data_sent: false,
                 gone_data: Vec::new(),
+                history_asks: Vec::new(),
+                history_out: Vec::new(),
             }),
         }
     }

@@ -150,6 +150,12 @@ pub(super) struct OwnDevices {
     /// records are dropped, not kept waiting.
     #[serde(default)]
     pub gone_data: Vec<Vec<u8>>,
+    /// The primary: the own devices that asked for the history, and
+    /// the transfers that it uploads.
+    #[serde(default)]
+    pub history_asks: Vec<MemberId>,
+    #[serde(default)]
+    pub history_out: Vec<super::history_move::HistoryOut>,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -1853,6 +1859,8 @@ mod tests {
             waiting_data: Vec::new(),
             data_sent: true,
             gone_data: Vec::new(),
+            history_asks: Vec::new(),
+            history_out: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

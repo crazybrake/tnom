@@ -77,6 +77,21 @@ pub(super) enum SelfApp {
     Gateway { version: u16, grant: GatewayGrant },
     /// Own data of one chat: names, marks, and the read marker.
     Data { version: u16, data: super::own_data::ChatData },
+    /// A device that lacks the older history of its chats asks the
+    /// primary for it.
+    HistoryAsk { version: u16 },
+    /// The primary gives a device the transfer log of the history: its
+    /// read and manage tokens, the key of the parts, and the chats with
+    /// the count of their entries.
+    History {
+        version: u16,
+        to: MemberId,
+        log: im_wire::LogId,
+        read: Token,
+        manage: Token,
+        key: Secret,
+        chats: Vec<(Blob, u32)>,
+    },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -86,6 +101,13 @@ pub(super) struct Secret(Zeroizing<Vec<u8>>);
 impl Secret {
     pub(super) fn new(bytes: Zeroizing<Vec<u8>>) -> Self {
         Self(bytes)
+    }
+
+    /// The secret as a key of 32 bytes.
+    pub(super) fn key(&self) -> Result<Zeroizing<[u8; 32]>> {
+        let key: [u8; 32] =
+            self.0.as_slice().try_into().map_err(|_| invalid())?;
+        Ok(Zeroizing::new(key))
     }
 }
 
@@ -190,7 +212,9 @@ impl SelfApp {
             | Self::Rooted { version, .. }
             | Self::Left { version, .. }
             | Self::Gateway { version, .. }
-            | Self::Data { version, .. } => *version,
+            | Self::Data { version, .. }
+            | Self::HistoryAsk { version }
+            | Self::History { version, .. } => *version,
         }
     }
 }
@@ -225,6 +249,10 @@ fn accepts(
         SelfApp::Left { .. }
         | SelfApp::Gateway { .. }
         | SelfApp::Data { .. } => from != own,
+        SelfApp::HistoryAsk { .. } => own == primary && from != own,
+        SelfApp::History { to, .. } => {
+            from == primary && to == own && own != primary
+        }
     }
 }
 
@@ -407,6 +435,11 @@ pub(super) fn receive(
             super::own_data::apply(state, seq, &data);
             Ok(())
         }
+        SelfApp::HistoryAsk { .. } => {
+            super::history_move::asked(state, from);
+            Ok(())
+        }
+        SelfApp::History { .. } => Ok(()),
     })
 }
 
@@ -1645,6 +1678,8 @@ mod tests {
             waiting_data: Vec::new(),
             data_sent: true,
             gone_data: Vec::new(),
+            history_asks: Vec::new(),
+            history_out: Vec::new(),
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

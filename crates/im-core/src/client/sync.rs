@@ -618,6 +618,10 @@ impl Client {
         if let Err(error) = self.refresh_told() {
             first.get_or_insert(error);
         }
+        // The history of the chats for an own device that asked.
+        if let Err(error) = self.upload_history() {
+            first.get_or_insert(error);
+        }
         // The own data goes once after the update to stage 3b.
         if let Err(error) = self.first_data_sync() {
             first.get_or_insert(error);

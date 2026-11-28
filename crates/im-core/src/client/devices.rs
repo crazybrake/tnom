@@ -359,6 +359,8 @@ impl Client {
                 waiting_data: Vec::new(),
                 data_sent: true,
                 gone_data: Vec::new(),
+                history_asks: Vec::new(),
+                history_out: Vec::new(),
             });
             state.save(conn)
         })
@@ -524,6 +526,8 @@ impl Client {
                 waiting_data: Vec::new(),
                 data_sent: true,
                 gone_data: Vec::new(),
+                history_asks: Vec::new(),
+                history_out: Vec::new(),
             });
             state.save(conn)
         })?;

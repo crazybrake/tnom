@@ -1139,6 +1139,28 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    (the device keeps the last 256 such group IDs), and a `left` drops the
    waiting records of its chat. an old build ignores this kind.
 
+1. `history_ask`, from any device to the primary: no field. the device
+   lacks the older history of its chats. the primary keeps one ask for each
+   device and answers it when the server of the self group names
+   `transfer-v1`.
+1. `history`, from the primary to the device that asked: `to`, `log`,
+   `read`, and `manage` (the transfer log and its tokens; the device gets
+   no write token), `key` (32 random bytes), and `chats` (pairs of group ID
+   and the count of entries that move).
+
+the primary uploads the history to the transfer log in parts. a record is
+the part number (8 bytes, big endian, from 1) and the sealed part: a random
+nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext under `key`, with
+the associated data `tnom-history-v1` and the part number (8 bytes, big
+endian). the plain part is JSON of at most 120 KiB: `gid`, `entries` (the
+history entries of one chat, the oldest first), and `last` (true in the
+last part of the transfer). an entry moves with its log seq, time, sender,
+and delivery state; the local lines of the primary (the moved line, a
+newer-version line, a local line) and deleted entries do not move. a lost
+reply of an append can store a part twice; the device applies each part
+number once. the primary uploads at most 32 parts in one sync pass, and a
+`quota` reply waits for a later pass.
+
 an `offer` (and a `root`) also carries the own data of its chat: `aliases`
 (pairs of member and name), `verified`, `checked` (pairs of member and
 time), and `read_seq`. each is missing when empty, so an old build reads

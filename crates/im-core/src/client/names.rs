@@ -2,6 +2,7 @@
 //! of a group; an alias stays in this vault.
 
 use super::group::{group_chat, start_commit, GroupProblem};
+use super::own_data;
 use super::state::*;
 use super::{unsafe_display_char, ChatId, Client};
 use crate::chat_crypto::Plan;
@@ -204,7 +205,7 @@ impl Client {
         })
     }
 
-    /// Sets or removes a local alias. It never leaves this device.
+    /// Sets or removes a local alias. It goes only to the own devices.
     pub fn set_alias(
         &mut self,
         id: ChatId,
@@ -227,6 +228,10 @@ impl Client {
             if let Some(alias) = alias {
                 chat.aliases.push((member.clone(), alias.to_owned()));
             }
+            let change = (member.clone(), alias.map(str::to_owned));
+            own_data::queue(&mut state, index, |data| {
+                data.aliases = vec![change];
+            });
             state.save(conn)
         })
     }

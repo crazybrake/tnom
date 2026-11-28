@@ -662,7 +662,7 @@ pub(super) struct Chat {
     /// Own names from the group leaves, the own one too.
     #[serde(default)]
     pub own_names: Vec<(MemberId, String)>,
-    /// Local aliases of members. They never leave this device.
+    /// Local aliases of members. They go only to the own devices.
     #[serde(default)]
     pub aliases: Vec<(MemberId, String)>,
     /// The group join attempt, until the welcome.

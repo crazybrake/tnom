@@ -1298,7 +1298,7 @@ impl Client {
             let record = match sealed {
                 Sealed::Wait => return Ok(()),
                 Sealed::Bad => {
-                    self.drop_self_event()?;
+                    self.drop_self_event(None)?;
                     continue;
                 }
                 Sealed::Ready(bytes) => Blob::new(bytes)?,
@@ -1313,7 +1313,9 @@ impl Client {
                 },
             );
             match appended {
-                Ok(Reply::Appended { .. }) => self.drop_self_event()?,
+                Ok(Reply::Appended { seq }) => {
+                    self.drop_self_event(Some(seq))?;
+                }
                 Ok(_) => {
                     return Err(anyhow!("unexpected service response"))
                 }
@@ -1329,18 +1331,29 @@ impl Client {
                     if retry {
                         return Err(error);
                     }
-                    self.drop_self_event()?;
+                    self.drop_self_event(None)?;
                 }
             }
         }
     }
 
-    fn drop_self_event(&mut self) -> Result<()> {
+    /// Removes the first waiting event: appended at `seq`, or dropped
+    /// for good (`None`).
+    fn drop_self_event(&mut self, seq: Option<u64>) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            if let Some(own) = state.own.as_mut() {
-                if !own.outbox.is_empty() {
-                    own.outbox.remove(0);
+            let Some(own) = state.own.as_mut() else {
+                return Ok(());
+            };
+            if own.outbox.is_empty() {
+                return Ok(());
+            }
+            if let SelfApp::Data { data, .. } = own.outbox.remove(0) {
+                match seq {
+                    Some(seq) => {
+                        super::own_data::sent(&mut state, &data, seq)
+                    }
+                    None => super::own_data::dropped(&mut state, &data),
                 }
             }
             state.save(conn)

@@ -671,3 +671,95 @@ fn a_chat_made_on_the_other_device_has_no_moved_line() -> Result<()> {
     assert!(!events(&phone, &p_chat)?.iter().any(|l| l == MOVED));
     Ok(())
 }
+
+fn view(client: &Client, id: &str) -> Result<im_core::client::ChatView> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id);
+    chat.cloned().ok_or_else(|| anyhow::anyhow!("no chat {id}"))
+}
+
+fn other_member(
+    client: &Client,
+    id: &str,
+) -> Result<im_core::client::MemberView> {
+    let chat = view(client, id)?;
+    let member = chat.members.into_iter().find(|member| !member.own);
+    member.ok_or_else(|| anyhow::anyhow!("no other member"))
+}
+
+#[test]
+fn an_alias_and_a_label_reach_the_other_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, _, a_group, p_group) =
+        shared_group(&fixture)?;
+    let bob_id = other_member(&alice, &a_group)?.id;
+    alice.set_alias(a_group.clone(), &bob_id, Some("Bobby"))?;
+    alice.rename(a_group.clone(), "Our team")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let seen = other_member(&phone, &p_group)?;
+    assert_eq!(seen.alias.as_deref(), Some("Bobby"));
+    assert_eq!(view(&phone, &p_group)?.label, "Our team");
+    alice.set_alias(a_group.clone(), &bob_id, None)?;
+    alice.clear_label(a_group.clone())?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(other_member(&phone, &p_group)?.alias.is_none());
+    assert_ne!(view(&phone, &p_group)?.label, "Our team");
+    Ok(())
+}
+
+#[test]
+fn a_verify_reaches_the_other_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    let a_chat = only_chat(&alice)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_chat = only_chat(&phone)?;
+    let code = view(&alice, &a_chat)?.verification_code;
+    assert_eq!(view(&phone, &p_chat)?.verification_code, code);
+    alice.verify(a_chat.clone(), &code)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let seen = view(&phone, &p_chat)?.verification;
+    assert_eq!(seen, Verification::Verified);
+    Ok(())
+}
+
+#[test]
+fn a_group_check_reaches_the_other_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, _, a_group, p_group) =
+        shared_group(&fixture)?;
+    let member = other_member(&alice, &a_group)?;
+    alice.verify_member(a_group.clone(), &member.id, &member.code)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(other_member(&phone, &p_group)?.verified);
+    Ok(())
+}
+
+#[test]
+fn two_names_end_as_the_later_one() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, _, a_group, p_group) =
+        shared_group(&fixture)?;
+    alice.rename(a_group.clone(), "from alice")?;
+    phone.rename(p_group.clone(), "from phone")?;
+    // alice appends first, so the record of the phone is the later one.
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(view(&alice, &a_group)?.label, "from phone");
+    assert_eq!(view(&phone, &p_group)?.label, "from phone");
+    Ok(())
+}
+
+#[test]
+fn a_profile_with_one_device_queues_no_data() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let (_bob, _) = contact(&fixture, &mut alice, "b")?;
+    let a_chat = only_chat(&alice)?;
+    alice.rename(a_chat, "Bob")?;
+    assert_eq!(alice.self_outbox_len()?, 0);
+    Ok(())
+}

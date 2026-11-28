@@ -228,6 +228,10 @@ application tables, all inside the encrypted database, represent:
   registration and the enrollment secret of a gateway, and the arrival of
   an offered chat holds the pin and endpoint of its gateway. both stay in
   the encrypted state of the profile until sent or joined.
+- `own.waiting_data` holds at most 512 received `data` events, each with
+  its self log seq, for chats that are not on this device yet. each self
+  sync applies the ones whose chat came; a `left` drops the ones of its
+  chat.
 - the stock of chat tokens of a gateway is a list of `{key, token}` in the
   state of that gateway. a token is a bearer secret: it is never on two
   devices, so a linked device gets the registration secret and issues its
@@ -261,7 +265,12 @@ application tables, all inside the encrypted database, represent:
   and the added people whose welcome found the answer slot answered
   (`refused_joiners`, removed by the next own commit).
 - local names and aliases of group members, and the members whose codes the
-  person compared. these never leave the device.
+  person compared. the generated local names never leave the device. the
+  aliases, the compared members, the chat name (`label`), the verified mark
+  of a direct chat, and the read marker go to the other own devices in
+  `data` events of the self group, and to no one else. `synced` holds, for
+  each of these values, the self log seq of the record that set it, or the
+  largest number while a local change waits in the self outbox.
 - the own names from the group leaves, the hash chain of the group log with
   its last 1024 points, and flags for a changed history and a missed
   history.

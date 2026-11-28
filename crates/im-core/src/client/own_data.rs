@@ -3,7 +3,7 @@
 //! The later record of the self log wins; the read marker only grows.
 
 use super::state::*;
-use super::transfer::chat_of;
+use super::transfer::{chat_of, SelfApp, EVENT_VERSION};
 use crate::group::MemberId;
 use im_wire::Blob;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -168,6 +168,99 @@ pub(super) fn apply(state: &mut State, seq: u64, data: &ChatData) {
     if let Some(read) = data.read {
         chat.mark_read_up_to(read);
     }
+}
+
+/// Queues a change of the chat at `index` for the other own devices,
+/// and marks its values as pending. A profile with one device queues
+/// nothing.
+pub(super) fn queue(
+    state: &mut State,
+    index: usize,
+    fill: impl FnOnce(&mut ChatData),
+) {
+    let Some(own) = state.own.as_mut() else { return };
+    if own.devices.as_ref().is_none_or(|list| list.leaves().len() < 2) {
+        return;
+    }
+    let chat = &mut state.chats[index];
+    let Some(gid) = chat.group.clone().and_then(|g| Blob::new(g).ok())
+    else {
+        return;
+    };
+    let mut data = ChatData::new(gid);
+    fill(&mut data);
+    set_slots(&mut chat.synced, &data, |slot| *slot = PENDING);
+    own.outbox.push(SelfApp::Data { version: EVENT_VERSION, data });
+}
+
+// Runs `change` on the slot of each value that `data` holds.
+fn set_slots(
+    synced: &mut Synced,
+    data: &ChatData,
+    mut change: impl FnMut(&mut u64),
+) {
+    if data.label.is_some() {
+        change(&mut synced.label);
+    }
+    if data.verified.is_some() {
+        change(&mut synced.verified);
+    }
+    for (member, _) in &data.aliases {
+        change(member_slot(&mut synced.aliases, member));
+    }
+    for (member, _) in &data.checked {
+        change(member_slot(&mut synced.checked, member));
+    }
+}
+
+/// The record left the outbox: appended at `seq`, or dropped for good
+/// (`None`). A value that a later queued record holds stays pending.
+fn settle(state: &mut State, data: &ChatData, seq: Option<u64>) {
+    let Some(index) = chat_of(state, data.gid.data()) else { return };
+    let mut later = Synced::default();
+    let queued = state.own.iter().flat_map(|own| &own.outbox);
+    for app in queued {
+        if let SelfApp::Data { data: next, .. } = app {
+            if next.gid.data() == data.gid.data() {
+                set_slots(&mut later, next, |slot| *slot = PENDING);
+            }
+        }
+    }
+    let value = seq.unwrap_or(0);
+    let free = |slot: &mut u64, queued: bool| {
+        if *slot == PENDING && !queued {
+            *slot = value;
+        }
+    };
+    let queued = |list: &[(MemberId, u64)], member: &MemberId| {
+        list.iter().any(|(known, _)| known == member)
+    };
+    let synced = &mut state.chats[index].synced;
+    if data.label.is_some() {
+        free(&mut synced.label, later.label == PENDING);
+    }
+    if data.verified.is_some() {
+        free(&mut synced.verified, later.verified == PENDING);
+    }
+    for (member, _) in &data.aliases {
+        let later = queued(&later.aliases, member);
+        free(member_slot(&mut synced.aliases, member), later);
+    }
+    for (member, _) in &data.checked {
+        let later = queued(&later.checked, member);
+        free(member_slot(&mut synced.checked, member), later);
+    }
+}
+
+/// The record was appended at the self log `seq`.
+pub(super) fn sent(state: &mut State, data: &ChatData, seq: u64) {
+    settle(state, data, Some(seq));
+}
+
+/// The service refused the record for good: its values are free for
+/// received records again.
+pub(super) fn dropped(state: &mut State, data: &ChatData) {
+    settle(state, data, None);
 }
 
 fn wait(state: &mut State, seq: u64, data: &ChatData) {
@@ -387,6 +480,80 @@ mod tests {
         let waiting = &state.own.as_ref().unwrap().waiting_data;
         assert_eq!(waiting.len(), MAX_WAITING_DATA);
         assert_eq!(waiting[0].0, 2);
+    }
+
+    fn linked() -> State {
+        use crate::group::{DeviceEntry, SelfState};
+        let mut state = state();
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(9), entry(10)],
+            primary: id(9),
+        });
+        state
+    }
+
+    fn rename(state: &mut State, name: &str) {
+        state.chats[0].label = Some(name.into());
+        queue(state, 0, |data| data.label = Some(Some(name.into())));
+    }
+
+    // The first waiting event leaves the outbox, as the flush does it.
+    fn send_first(state: &mut State, seq: Option<u64>) {
+        let own = state.own.as_mut().unwrap();
+        let SelfApp::Data { data, .. } = own.outbox.remove(0) else {
+            panic!("not data")
+        };
+        match seq {
+            Some(seq) => sent(state, &data, seq),
+            None => dropped(state, &data),
+        }
+    }
+
+    #[test]
+    fn a_local_change_wins_over_an_older_received_one() {
+        let mut state = linked();
+        rename(&mut state, "mine");
+        apply(&mut state, 5, &label(Some("x")));
+        assert_eq!(state.chats[0].label.as_deref(), Some("mine"));
+        send_first(&mut state, Some(8));
+        apply(&mut state, 7, &label(Some("x")));
+        assert_eq!(state.chats[0].label.as_deref(), Some("mine"));
+        apply(&mut state, 9, &label(Some("y")));
+        assert_eq!(state.chats[0].label.as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn a_dropped_record_frees_its_values() {
+        let mut state = linked();
+        rename(&mut state, "mine");
+        send_first(&mut state, None);
+        apply(&mut state, 3, &label(Some("x")));
+        assert_eq!(state.chats[0].label.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_second_local_change_stays_pending_after_the_first_is_sent() {
+        let mut state = linked();
+        rename(&mut state, "one");
+        rename(&mut state, "two");
+        send_first(&mut state, Some(8));
+        apply(&mut state, 9, &label(Some("x")));
+        assert_eq!(state.chats[0].label.as_deref(), Some("two"));
+        send_first(&mut state, Some(10));
+        assert_eq!(state.chats[0].synced.label, 10);
+    }
+
+    #[test]
+    fn a_profile_with_one_device_queues_nothing() {
+        let mut state = state();
+        rename(&mut state, "mine");
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        assert_eq!(state.chats[0].synced.label, 0);
     }
 
     #[test]

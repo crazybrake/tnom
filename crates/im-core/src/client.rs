@@ -1531,6 +1531,13 @@ impl Client {
         })
     }
 
+    /// The number of self group events that wait to be sent.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_outbox_len(&self) -> Result<usize> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| own.outbox.len()))
+    }
+
     /// The root of a chat on this device.
     #[cfg(feature = "test-hooks")]
     pub fn root_of_chat(&self, id: &str) -> Result<MemberId> {
@@ -1682,8 +1689,12 @@ impl Client {
                     && code(&chat.own, &peer)? == snapshot,
                 "displayed identity is no longer current"
             );
-            state.chats[index].verified =
-                Some(Compared { own: chat.own.clone(), peer, at: now()? });
+            let mark =
+                Compared { own: chat.own.clone(), peer, at: now()? };
+            state.chats[index].verified = Some(mark.clone());
+            own_data::queue(&mut state, index, |data| {
+                data.verified = Some(Some(mark));
+            });
             state.save(conn)
         })
     }
@@ -1710,8 +1721,12 @@ impl Client {
                     && code(&chat.own, member)? == shown,
                 "displayed identity is no longer current"
             );
+            let at = now()?;
             chat.checked.retain(|(known, _)| known != member);
-            chat.checked.push((member.clone(), now()?));
+            chat.checked.push((member.clone(), at));
+            own_data::queue(&mut state, index, |data| {
+                data.checked = vec![(member.clone(), Some(at))];
+            });
             state.save(conn)
         })
     }
@@ -1763,6 +1778,9 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             state.chats[index].label = Some(name.to_owned());
+            own_data::queue(&mut state, index, |data| {
+                data.label = Some(Some(name.to_owned()));
+            });
             state.save(conn)
         })
     }
@@ -1774,6 +1792,9 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             state.chats[index].label = None;
+            own_data::queue(&mut state, index, |data| {
+                data.label = Some(None);
+            });
             state.save(conn)
         })
     }

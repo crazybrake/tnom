@@ -69,6 +69,46 @@ fn access_flags_are_checked_at_start() {
 }
 
 #[test]
+fn store_flags_are_checked_at_start() {
+    for flags in [
+        ["--transfer-log-bytes", "2048"],
+        ["--transfer-rate", "64MB"],
+        ["--total-bytes", "1.5GiB"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
+            .args(flags)
+            .arg("--check")
+            .env("HOME", "/nonexistent")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(64), "{flags:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("invalid value"), "{flags:?}: {stderr}");
+    }
+}
+
+#[test]
+fn help_shows_the_store_flags_with_their_defaults() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    for part in [
+        "--transfer-log-bytes",
+        "[default: 2GiB]",
+        "--transfer-rate",
+        "[default: 64MiB]",
+        "--total-bytes",
+        "[default: 8GiB]",
+        "--objects-endpoint",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+#[test]
 fn help_shows_the_access_flags_with_their_defaults() {
     let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
         .arg("--help")

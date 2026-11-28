@@ -830,8 +830,14 @@ change. the state is of 2026-11-21. the file of each module is in the
   `im-server/src/lib.rs` (`CreateLog` with `log_kind`, `Append`, `Objects`,
   the columns `kind` and `created`), the feature `transfer-v1`, and the
   wire forms `LogKind`, `Operation::Objects`, `Reply::Objects` in
-  `im-wire`. tests: `im-server/tests/transfer.rs`, `im-wire` unit tests
-  (`a_create_log_with_no_kind_has_the_old_form`).
+  `im-wire`. the flags of `tnomd`: `StoreArgs` and `parse_size` in
+  `im-server/src/main.rs` (`--transfer-log-bytes`, `--transfer-rate`,
+  `--total-bytes`, `--objects-endpoint`). tests:
+  `im-server/tests/transfer.rs`, `im-wire` unit tests
+  (`a_create_log_with_no_kind_has_the_old_form`), `main.rs` unit tests
+  (`a_size_takes_its_unit`, `a_size_needs_a_unit`), `server_process.rs`
+  (`store_flags_are_checked_at_start`,
+  `help_shows_the_store_flags_with_their_defaults`).
 - `im-server/src/lib.rs`: logs with read, write, and manage tokens, join
   boxes, records, deletion, enrollment. `main.rs` prints the server code
   `ims1:`. a join box takes 64 open requests (rows with no answer); tests:

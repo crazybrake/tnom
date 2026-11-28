@@ -685,6 +685,7 @@ removes the box characters and line breaks from such a selection.
 | `--rotate-token-keys` | `tnomd` | end the token keys and old tokens |
 | `--stats` | `tnomd` | print the statistics of the server and exit |
 | `--chat-budget` and 7 more | `tnomd` | access settings, see below |
+| `--transfer-log-bytes` and 3 more | `tnomd` | limits of large objects, see below |
 | `--debug` | `tnom` | enable `/debug`; take setup values from the env |
 | `--check-terminal` | `tnom` | report terminal capabilities and exit |
 
@@ -766,6 +767,27 @@ tnomd --invite-max 10 --invite-delay-days 3 --token-period-days 14
 in a test,
 `service.set_access_settings(AccessSettings { daily_registrations: 50, ..Default::default() })`
 does the same.
+
+### limits of large objects and of all records
+
+a transfer log is a one-time log for a large object, such as the history of
+a person for a new own device. it drops no record: an append over a limit
+gets `Quota`, and the client tries again. it goes 7 days after its
+creation. a size is a whole number and `B`, `KiB`, `MiB`, or `GiB`. the
+server reads them at start.
+
+| flag | default | meaning |
+| --- | --- | --- |
+| `--transfer-log-bytes SIZE` | `2GiB` | most bytes of one transfer log |
+| `--transfer-rate SIZE` | `64MiB` | bytes of one transfer log in each minute |
+| `--total-bytes SIZE` | `8GiB` | most bytes of all records of the server |
+| `--objects-endpoint HOST:PORT` | none | endpoint of large objects; none: this server |
+
+a server on a small disk:
+
+```sh
+tnomd --transfer-log-bytes 512MiB --total-bytes 2GiB
+```
 
 ### vouchers and statistics of the server
 

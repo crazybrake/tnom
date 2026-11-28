@@ -100,6 +100,13 @@ box IDs and all tokens are random 32-byte values.
   the request. a client asks it only when `hello` names `transfer-v1`. the
   reply of `hello` has no field for this, because a client of before
   refuses an unknown field there.
+- the limits of a transfer log are flags of `tnomd`: `--transfer-log-bytes`
+  (default `2GiB`), `--transfer-rate` (default `64MiB` in each minute), and
+  `--total-bytes` for all records (default `8GiB`); `--objects-endpoint`
+  (default none) sets the reply of `objects`. for example
+  `tnomd --transfer-log-bytes 512MiB --total-bytes 2GiB`. an append over a
+  limit gets `Quota` and drops nothing. the server removes a transfer log 7
+  days after its creation.
 - `append` can carry `record_hash`, the hash of a random record token. with
   that token, the author can later delete the record.
 - each fetched record has `seq`, `stored_at`, `payload`, and `digest`, the

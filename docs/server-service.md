@@ -49,6 +49,13 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
+the limits of large objects and of all records are flags too, for example a
+smaller disk:
+`ExecStart=/usr/local/bin/tnomd -p /var/lib/tnomd/server --listen 0.0.0.0:7443 --total-bytes 2GiB --transfer-log-bytes 512MiB`.
+the defaults are `--transfer-log-bytes 2GiB`, `--transfer-rate 64MiB`, and
+`--total-bytes 8GiB` (README.md, "limits of large objects and of all
+records").
+
 `/etc/tnomd/password` has mode `0600` and the owner root; systemd gives the
 service a copy in `$CREDENTIALS_DIRECTORY`. with `LoadCredentialEncrypted`,
 the file is made with `systemd-creds encrypt`.

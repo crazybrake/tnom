@@ -12,6 +12,7 @@ use im_core::server_code::ServerCode;
 use im_core::vault::{
     harden_process, random_bytes, record_put, Vault, WrongPassword,
 };
+use im_server::objects::StoreSettings;
 use im_server::{
     access::{AccessSettings, DAY, MAX_BATCH, MAX_DAYS},
     stats,
@@ -142,6 +143,8 @@ struct Cli {
     #[command(flatten)]
     access: AccessArgs,
     #[command(flatten)]
+    store: StoreArgs,
+    #[command(flatten)]
     common: CommonArgs,
 }
 
@@ -214,6 +217,70 @@ impl AccessArgs {
         settings.validate()?;
         Ok(settings)
     }
+}
+
+/// The limits of large objects (the transfer log) and of all records.
+#[derive(clap::Args, Debug)]
+struct StoreArgs {
+    /// The most bytes of one transfer log (with B, KiB, MiB, or GiB)
+    #[arg(
+        long,
+        default_value = "2GiB",
+        value_name = "SIZE",
+        value_parser = parse_size
+    )]
+    transfer_log_bytes: u64,
+    /// The most bytes that one transfer log takes in each minute
+    #[arg(
+        long,
+        default_value = "64MiB",
+        value_name = "SIZE",
+        value_parser = parse_size
+    )]
+    transfer_rate: u64,
+    /// The most bytes of all records of the server
+    #[arg(
+        long,
+        default_value = "8GiB",
+        value_name = "SIZE",
+        value_parser = parse_size
+    )]
+    total_bytes: u64,
+    /// The endpoint of large objects that clients use; none is the
+    /// endpoint of the server
+    #[arg(long, value_name = "HOST:PORT")]
+    objects_endpoint: Option<String>,
+}
+
+impl StoreArgs {
+    fn settings(&self) -> StoreSettings {
+        StoreSettings {
+            transfer_log_bytes: self.transfer_log_bytes,
+            transfer_rate_bytes: self.transfer_rate,
+            total_bytes: self.total_bytes,
+            endpoint: self.objects_endpoint.clone(),
+        }
+    }
+}
+
+/// A size: a whole number and one of `B`, `KiB`, `MiB`, or `GiB`.
+fn parse_size(text: &str) -> Result<u64, String> {
+    let bad = || format!("invalid size {text:?}: use B, KiB, MiB, or GiB");
+    let split =
+        text.find(|c: char| !c.is_ascii_digit()).ok_or_else(bad)?;
+    let (number, unit) = text.split_at(split);
+    let shift = match unit {
+        "B" => 0,
+        "KiB" => 10,
+        "MiB" => 20,
+        "GiB" => 30,
+        _ => return Err(bad()),
+    };
+    let number: u64 = number.parse().map_err(|_| bad())?;
+    number
+        .checked_shl(shift)
+        .filter(|v| v >> shift == number)
+        .ok_or_else(bad)
 }
 
 struct SetupRequired;
@@ -628,6 +695,7 @@ fn serve(
     settings: AccessSettings,
     data: &Path,
 ) -> Result<Exit> {
+    let store = cli.store.settings();
     let pin = Fixed(Sha256::digest(&tls.certificate).into());
     // the service signs its key list with the TLS key: its own copy
     let certificate = tls.certificate.clone();
@@ -644,6 +712,7 @@ fn serve(
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
     let mut service = QueueService::new(vault, enrollment)?;
     service.set_access_settings(settings);
+    service.set_store_settings(store);
     service.set_identity(certificate, private_key)?;
     let Ok(listener) = TcpListener::bind(&cli.listen) else {
         return Ok(fail(
@@ -853,6 +922,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_takes_its_unit() {
+        assert_eq!(parse_size("2GiB"), Ok(2 << 30));
+        assert_eq!(parse_size("64MiB"), Ok(64 << 20));
+        assert_eq!(parse_size("512KiB"), Ok(512 << 10));
+        assert_eq!(parse_size("10B"), Ok(10));
+    }
+
+    #[test]
+    fn a_size_needs_a_unit() {
+        for text in ["2048", "2GB", "", "-1MiB", "MiB", "1.5GiB"] {
+            assert!(parse_size(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_store_defaults_are_the_documented_ones() {
+        let cli = Cli::try_parse_from(["tnomd"]).unwrap();
+        let store = cli.store.settings();
+        assert_eq!(store.transfer_log_bytes, 2 << 30);
+        assert_eq!(store.transfer_rate_bytes, 64 << 20);
+        assert_eq!(store.total_bytes, 8 << 30);
+        assert!(store.endpoint.is_none());
+    }
 
     #[test]
     fn a_listen_address_for_all_interfaces_needs_a_public_endpoint() {

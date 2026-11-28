@@ -354,6 +354,13 @@ the GUI. terminal confirmations remain available. linked-worktree git
 metadata is watched when building the GUI, so About refreshes its build ID
 after a commit.
 
+on 2026-11-28, list-swipe and panel build `fba7dc0` passed 376 GUI tests
+with one ignored, GUI Clippy, and simulator/device builds. signing,
+in-place installation and launch passed. the installed package contains the
+current clean build ID. the full workspace and native input suite were not
+repeated. swipe feel, tactile feedback, and Reachability remain live owner
+checks.
+
 on 2026-11-28, action-context build `18f118d` passed 365 GUI library tests
 and 421 app/terminal tests. simulator and device builds, signing, in-place
 installation, and launch passed. physical tactile feel remains an owner

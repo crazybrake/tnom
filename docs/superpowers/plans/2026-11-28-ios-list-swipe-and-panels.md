@@ -27,20 +27,23 @@
   preserve a pending child removal dialog.
 - [x] resolve actual git metadata paths in the GUI build script; verify its
   emitted ID and watched paths in this linked worktree.
-- [ ] run GUI library tests, GUI Clippy, simulator/device builds, review,
+- [x] run GUI library tests, GUI Clippy, simulator/device builds, review,
   and documentation checks. update the same phone bundle in place.
-- [ ] record installed source and push the completed stage.
+- [x] record installed source and push the completed stage.
 
 ## verification
 
 - GUI library: 376 passed, one ignored; GUI Clippy passed.
-- the final simulator build passed. physical-device delivery is next.
+- simulator and device builds passed. code commit `fba7dc0` was pushed,
+  signed, installed over the existing iPhone app, and launched. signature
+  verification passed. the installed package contains the clean current
+  build ID. the app profile was preserved.
 - named RED tests reproduced simultaneous feedback/menu, the redundant
   success toast, missing swipe actions, the member-card X and failed Esc.
 - real-touch and direct-event regressions cover progressive reveal,
   confirmation, owner blocking, Esc, outside release and stale capture.
-- review requested robust gesture-owner capture after Started. it was
-  added with regressions and confirmed in a second review.
+- review requested robust gesture-owner capture after Started. it was added
+  with regressions and confirmed in a second review.
 - local documentation links and the diff were checked. formatting reports
   retain only the eight existing warnings.
 

@@ -260,6 +260,7 @@ impl Client {
     pub(super) fn create_log(
         &mut self,
         gateway: GatewayId,
+        kind: im_wire::LogKind,
     ) -> Result<(LogRef, Token, bool)> {
         let read = token()?;
         let write = token()?;
@@ -281,7 +282,8 @@ impl Client {
                     read_hash: hash(&read),
                     write_hash: hash(&write),
                     manage_hash: hash(&manage),
-                    kind: None,
+                    // A chat log has the frame of before.
+                    kind: (kind != im_wire::LogKind::Chat).then_some(kind),
                 },
             );
             let again = self.settle(gateway, &pay, &result)?;

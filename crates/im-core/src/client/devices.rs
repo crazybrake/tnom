@@ -323,7 +323,8 @@ impl Client {
         ensure!(state.own.is_none(), DeviceProblem::Busy);
         let gateway =
             state.self_gateway().ok_or(AccessProblem::NoAccess)?;
-        let (log, manage, paid) = self.create_log(gateway)?;
+        let (log, manage, paid) =
+            self.create_log(gateway, im_wire::LogKind::Chat)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             ensure!(state.own.is_none(), DeviceProblem::Busy);

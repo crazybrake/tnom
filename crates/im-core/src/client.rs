@@ -7,6 +7,7 @@ mod gateway;
 mod gateways;
 mod group;
 mod history;
+mod history_move;
 mod join;
 mod keycheck;
 mod names;
@@ -1112,7 +1113,8 @@ impl Client {
             state.chats.len() < MAX_CHATS,
             ClientProblem(Problem::ProfileFull)
         );
-        let (log, manage, paid) = self.create_log(gateway)?;
+        let (log, manage, paid) =
+            self.create_log(gateway, im_wire::LogKind::Chat)?;
         let made = tokens::box_payment(&state, gateway, paid).and_then(
             |enrollment| {
                 self.mailboxes.get(&state, gateway)?.request(

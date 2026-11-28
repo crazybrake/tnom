@@ -110,6 +110,9 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 - [`client/history.rs`](../crates/im-core/src/client/history.rs): the
   history of a chat, a shared list that a change copies once, and its
   chunks in the vault.
+- [`client/history_move.rs`](../crates/im-core/src/client/history_move.rs):
+  the move of the history of each chat to an own device through a transfer
+  log; the sealed parts.
 - [`client/own_data.rs`](../crates/im-core/src/client/own_data.rs): the own
   data of a chat for the other own devices (names, marks, the read marker)
   in the self event `data`; the later record of the self log wins.

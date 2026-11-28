@@ -239,7 +239,8 @@ impl Client {
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
         let gateway = state.home()?.id;
-        let (log, manage, paid) = self.create_log(gateway)?;
+        let (log, manage, paid) =
+            self.create_log(gateway, im_wire::LogKind::Chat)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let (signer, credential, own) = new_identity(conn)?;

@@ -99,6 +99,7 @@ folder yet.
 
 ## links and references
 
+- [Android client discussion](../android.md) (feasibility note)
 - [release 0.1](../release.md)
 - [backlog](../backlog.md)
 - [defects](../../BUGS.md)

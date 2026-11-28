@@ -299,7 +299,25 @@ impl Vault {
         if let Some(value) = cache::shared::<T>(&self.connection, key) {
             return Ok(Some(value));
         }
-        let Some(value) = cached_get::<T>(&self.connection, key)? else {
+        self.get_shared_with(key, |_, _| Ok(()))
+    }
+
+    /// As [`Vault::get_shared`], with the `fill` of [`cached_get_with`]
+    /// on a miss.
+    pub fn get_shared_with<T>(
+        &self,
+        key: &str,
+        fill: impl FnOnce(&Connection, &mut T) -> Result<()>,
+    ) -> Result<Option<std::sync::Arc<T>>>
+    where
+        T: DeserializeOwned + Clone + Send + Sync + 'static,
+    {
+        if let Some(value) = cache::shared::<T>(&self.connection, key) {
+            return Ok(Some(value));
+        }
+        let Some(value) =
+            cached_get_with::<T>(&self.connection, key, fill)?
+        else {
             return Ok(None);
         };
         Ok(cache::shared::<T>(&self.connection, key)
@@ -377,6 +395,31 @@ pub fn record_put<T: Serialize>(
     Ok(())
 }
 
+/// Deletes each record whose key starts with `prefix`.
+pub fn record_delete_prefix(
+    conn: &Connection,
+    prefix: &str,
+) -> Result<()> {
+    conn.execute(
+        "DELETE FROM im_records WHERE substr(k, 1, length(?1)) = ?1",
+        [prefix],
+    )?;
+    Ok(())
+}
+
+/// The keys of the records whose key starts with `prefix`, in order.
+pub fn record_keys(
+    conn: &Connection,
+    prefix: &str,
+) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT k FROM im_records WHERE substr(k, 1, length(?1)) = ?1
+         ORDER BY k",
+    )?;
+    let keys = statement.query_map([prefix], |row| row.get(0))?;
+    Ok(keys.collect::<rusqlite::Result<_>>()?)
+}
+
 impl Drop for Vault {
     fn drop(&mut self) {
         // No decoded record stays in memory after the vault closes.
@@ -423,6 +466,14 @@ where
     fill(conn, &mut value)?;
     cache::keep(conn, key, value.clone(), None);
     Ok(Some(value))
+}
+
+/// The cached value of a record, with no read of the database.
+pub fn cached_peek<T: Clone + 'static>(
+    conn: &Connection,
+    key: &str,
+) -> Option<T> {
+    cache::get::<T>(conn, key)
 }
 
 /// Writes a record of [`cached_get`]. `bytes` is its JSON form; a value

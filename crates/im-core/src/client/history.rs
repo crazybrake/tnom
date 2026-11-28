@@ -3,6 +3,9 @@
 //! the chunks that changed.
 
 use super::state::History;
+use crate::vault::{record_delete_prefix, record_get, record_put};
+use anyhow::Result;
+use rusqlite::Connection;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -11,10 +14,59 @@ use std::sync::Arc;
 pub(super) const HISTORY_CHUNK: usize = 256;
 
 /// The entries of a chat, and the entries of its last save or load.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Messages {
     entries: Arc<Vec<History>>,
     saved: Arc<Vec<History>>,
+}
+
+/// An empty list with nothing to save: a new chat, or a stored chat of
+/// the new form, whose entries the load reads from the chunks.
+impl Default for Messages {
+    fn default() -> Self {
+        Self::loaded(Vec::new())
+    }
+}
+
+fn key(chat: &str, number: usize) -> String {
+    format!("history/{chat}/{number}")
+}
+
+/// The stored entries of a chat, the oldest first.
+pub(super) fn load(conn: &Connection, chat: &str) -> Result<Vec<History>> {
+    let mut entries = Vec::new();
+    for number in 0.. {
+        let Some(chunk) =
+            record_get::<Vec<History>>(conn, &key(chat, number))?
+        else {
+            break;
+        };
+        entries.extend(chunk);
+    }
+    Ok(entries)
+}
+
+/// Writes the chunks of a chat that changed since its last save, and
+/// deletes the chunks past its end.
+pub(super) fn store(
+    conn: &Connection,
+    chat: &str,
+    messages: &Messages,
+) -> Result<()> {
+    for number in messages.changed_chunks() {
+        let key = key(chat, number);
+        if number < messages.chunk_count() {
+            record_put(conn, &key, &messages.chunk(number))?;
+        } else {
+            conn.execute("DELETE FROM im_records WHERE k=?1", [&key])?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes each stored chunk of a chat.
+pub(super) fn forget(conn: &Connection, chat: &str) -> Result<()> {
+    record_delete_prefix(conn, &format!("history/{chat}/"))
 }
 
 impl Messages {
@@ -93,6 +145,92 @@ impl<'de> Deserialize<'de> for Messages {
     }
 }
 
+#[cfg(feature = "test-hooks")]
+impl super::Client {
+    /// Adds `count` incoming texts of `size` bytes to a chat, with no
+    /// server: a long history for a test.
+    pub fn push_history(
+        &mut self,
+        chat: &str,
+        count: usize,
+        size: usize,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = super::state::State::load(conn)?;
+            let index = state.chat_index(chat)?;
+            let messages = &mut state.chats[index].messages;
+            for number in 0..count {
+                let text = format!("t{number}");
+                messages.push(test_entry(number, text, size));
+            }
+            state.save(conn)
+        })
+    }
+
+    /// The reads and writes of one stored chunk of a chat.
+    pub fn history_io(
+        &self,
+        chat: &str,
+        number: usize,
+    ) -> crate::vault::RecordIo {
+        self.vault.record_io(&key(chat, number))
+    }
+
+    /// The keys of the stored chunks of a chat.
+    pub fn history_keys(&mut self, chat: &str) -> Result<Vec<String>> {
+        self.vault.transaction(|conn| {
+            crate::vault::record_keys(conn, &format!("history/{chat}/"))
+        })
+    }
+
+    /// Erases the text of one entry on this device only.
+    pub fn delete_here_entry(
+        &mut self,
+        chat: &str,
+        at: usize,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = super::state::State::load(conn)?;
+            let index = state.chat_index(chat)?;
+            let entry = &mut state.chats[index].messages[at];
+            entry.text.clear();
+            entry.deleted = true;
+            state.save(conn)
+        })
+    }
+
+    /// Saves a new entry of a chat, then fails the transaction.
+    pub fn save_then_fail(&mut self, chat: &str) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = super::state::State::load(conn)?;
+            let index = state.chat_index(chat)?;
+            let entry = test_entry(9999, "lost".into(), 0);
+            state.chats[index].messages.push(entry);
+            state.save(conn)?;
+            Err(anyhow::anyhow!("stop"))
+        })
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+// An incoming text, filled with `x` up to `size` bytes.
+fn test_entry(number: usize, mut text: String, size: usize) -> History {
+    let fill = size.saturating_sub(text.len());
+    text.push_str(&"x".repeat(fill));
+    History {
+        id: format!("test-{number}"),
+        outgoing: false,
+        text,
+        timestamp: number as u64,
+        delivery: super::Delivery::PeerReceived,
+        sender: None,
+        seq: None,
+        record_token: None,
+        deleted: false,
+        event: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +302,29 @@ mod tests {
         a.mark_saved();
         assert!(!a.is_changed());
         assert!(a.changed_chunks().is_empty());
+    }
+
+    #[test]
+    fn a_shorter_history_removes_its_last_chunks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        let mut vault = crate::vault::Vault::create(
+            &path,
+            b"synthetic test password",
+        )?;
+        let json =
+            serde_json::to_value((0..600).map(entry).collect::<Vec<_>>())?;
+        let mut list: Messages = serde_json::from_value(json)?;
+        vault.transaction(|c| store(c, "c", &list))?;
+        list.mark_saved();
+        list.truncate(200);
+        vault.transaction(|c| store(c, "c", &list))?;
+        let keys = vault
+            .transaction(|c| crate::vault::record_keys(c, "history/c/"))?;
+        assert_eq!(keys, vec!["history/c/0".to_owned()]);
+        let back = vault.transaction(|c| load(c, "c"))?;
+        assert_eq!(back.len(), 200);
+        Ok(())
     }
 
     #[test]

@@ -284,6 +284,15 @@ application tables, all inside the encrypted database, represent:
   direction, timestamp, delivery state, the sender of a group text, the log
   number, the record token of an own text, and a deletion flag. a deletion
   erases the text; drafts are encrypted here.
+- the history of a chat is not in the state record. it is in records of its
+  own, `history/<chat id>/<n>`, each a JSON list of at most 256 entries,
+  the oldest first, numbered from 0 with no gap. a save writes only the
+  chunks that changed and deletes the chunks past the end; the delete of a
+  chat deletes its chunks. the state record and the chunks change in one
+  vault transaction. a state of before holds `messages` in each chat; the
+  load reads them, and the next save writes them as chunks and the state
+  with no `messages`. so `MAX_STATE` (16 MiB) counts the state without the
+  history.
 - outbox: the chat ID, the sealed record, its purpose, another log for a
   welcome to a joiner, the person that a welcome adds (`joiner`), the
   record token hash of a text, and whether an append or an answer went out.

@@ -91,3 +91,21 @@ fn the_time_of_a_quiet_pass() -> Result<()> {
     eprintln!("a quiet pass with 17 chats: {pass} ms");
     Ok(())
 }
+
+#[test]
+fn a_new_message_writes_one_chunk() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, chat, b_chat) = fixture.pair()?;
+    alice.push_history(&chat, 600, 0)?;
+    let writes = |alice: &im_core::client::Client| -> Vec<usize> {
+        (0..4).map(|n| alice.history_io(&chat, n).writes).collect()
+    };
+    let before = writes(&alice);
+    bob.send(b_chat, "new")?;
+    pump(&mut alice, &mut bob)?;
+    let after = writes(&alice);
+    let written: Vec<_> =
+        after.iter().zip(&before).map(|(a, b)| a - b).collect();
+    assert_eq!(written, vec![0, 0, 1, 0]);
+    Ok(())
+}

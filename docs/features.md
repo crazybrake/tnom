@@ -12,6 +12,16 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 - one encrypted SQLCipher vault per profile: `im-core/src/vault.rs`.
   `profile.lock` lets one client at a time open a profile.
+- the history of each chat is out of the state record (stage 3c, part 1):
+  `client/history.rs` (`Messages`, `load`, `store`, `forget`). each chat
+  keeps its entries in chunks of 256 under `history/<chat id>/<n>`; a save
+  writes only the chunks that changed, a deleted chat loses its chunks, and
+  a state of before holds its history inline and moves it out at its next
+  save. a transaction copies only the history that it changes (`Arc`). the
+  load fills the history on a cache miss (`State::fill_history`,
+  `cached_get_with`, `get_shared_with`). tests: `history.rs` (unit),
+  `im-evidence/tests/history_store.rs`, `sync_cost.rs`
+  `a_new_message_writes_one_chunk`.
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
   read; `deny_unknown_fields` is on the structs that only the vault stores.

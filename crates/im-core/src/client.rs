@@ -1038,7 +1038,7 @@ impl Client {
     /// transaction.
     fn state(&self) -> Result<std::sync::Arc<State>> {
         self.vault
-            .get_shared(STATE)?
+            .get_shared_with(STATE, State::fill_history)?
             .ok_or_else(|| anyhow!("stored client missing"))
     }
 

@@ -11,7 +11,9 @@ use crate::{
         GroupState, InviteKind, LogRef, MemberId, Role,
     },
     identity::{verification_code, SYMBOLS},
-    vault::{cached_get, cached_put, random_bytes, record_get},
+    vault::{
+        cached_get_with, cached_peek, cached_put, random_bytes, record_get,
+    },
 };
 use anyhow::{anyhow, Result};
 use im_wire::{Blob, Fixed, LogId, SignedKeyList, Token};
@@ -584,6 +586,9 @@ pub(super) struct Chat {
     pub stage: Stage,
     pub verified: Option<Compared>,
     pub candidate: Option<Token>,
+    /// In chunks of their own (`history.rs`); an older state holds them
+    /// here, and its next save moves them out.
+    #[serde(default, skip_serializing)]
     pub messages: super::history::Messages,
     pub draft: String,
     pub label: Option<String>,
@@ -1024,8 +1029,23 @@ impl State {
     }
 
     pub fn load(conn: &Connection) -> Result<Self> {
-        cached_get(conn, STATE)?
+        cached_get_with(conn, STATE, Self::fill_history)?
             .ok_or_else(|| anyhow!("stored client missing"))
+    }
+
+    /// Reads the history of each chat into a decoded state. A chat of
+    /// an older state has its entries inline already.
+    pub fn fill_history(
+        conn: &Connection,
+        state: &mut State,
+    ) -> Result<()> {
+        for chat in &mut state.chats {
+            if !chat.messages.is_changed() {
+                let entries = super::history::load(conn, &chat.id)?;
+                chat.messages = super::history::Messages::loaded(entries);
+            }
+        }
+        Ok(())
     }
 
     /// A join of before the answer slots waits for a welcome in a reply
@@ -1047,12 +1067,31 @@ impl State {
         }
     }
 
+    /// Writes the state with no history, the changed chunks of each
+    /// chat, and no chunk of a chat that is gone. The cached value is
+    /// this state with each history marked as saved.
     pub fn save(&self, conn: &Connection) -> Result<()> {
         let bytes = Zeroizing::new(serde_json::to_vec(self)?);
         if bytes.len() > MAX_STATE {
             return Err(ClientProblem(Problem::ProfileFull).into());
         }
-        cached_put(conn, STATE, self, &bytes)
+        // The state before this save is in the cache: each change goes
+        // through `State::load` first.
+        if let Some(before) = cached_peek::<State>(conn, STATE) {
+            for old in &before.chats {
+                if !self.chats.iter().any(|chat| chat.id == old.id) {
+                    super::history::forget(conn, &old.id)?;
+                }
+            }
+        }
+        let mut saved = self.clone();
+        for chat in &mut saved.chats {
+            if chat.messages.is_changed() {
+                super::history::store(conn, &chat.id, &chat.messages)?;
+                chat.messages.mark_saved();
+            }
+        }
+        cached_put(conn, STATE, &saved, &bytes)
     }
 
     pub fn chat_index(&self, id: &str) -> Result<usize> {
@@ -1725,8 +1764,12 @@ mod tests {
     }
 
     fn loaded(count: Option<u64>) -> Chat {
-        let mut value = serde_json::to_value(read_chat()).unwrap();
+        let chat = read_chat();
+        let mut value = serde_json::to_value(&chat).unwrap();
         let object = value.as_object_mut().unwrap();
+        // A state of before `read_seq` holds its history inline.
+        let inline = serde_json::to_value(&*chat.messages).unwrap();
+        object.insert("messages".into(), inline);
         object.remove("read_seq");
         object.insert("read_count".into(), serde_json::json!(count));
         let mut state = State {

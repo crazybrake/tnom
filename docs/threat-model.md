@@ -214,6 +214,27 @@ authenticity in that case.
 - evidence: `service_records_only_allowed_fields` inspects decoded wire
   requests and server records, not just encrypted database bytes.
 
+- accepted exposure: the own data of a person goes to each own device
+  (stage 3b): the aliases of members, the chat names, the verified marks,
+  and the read markers. it goes only inside `data` records of the self
+  group, end-to-end encrypted to the own leaves; no other member and no
+  server reads it. before stage 3b an alias never left its device.
+- accepted exposure: the server sees the size and the time of each self
+  record. a read marker goes after 3 seconds with no new read in the chat,
+  or at a change of the main chat, or at quit, so the server learns that
+  the person used the client at about that time. the server already sees
+  the time of each sent text and each sync, so the new leak is small. one
+  record goes for many reads, not one for each.
+- limit: a stolen linked device that is not removed yet gets the own data
+  too. it reads the chats anyway, so the risk does not grow.
+- control: a received verified mark does not make a key trusted. it applies
+  only when its keys are the keys that this device sees: the root of the
+  chat and the current peer with no candidate key, or a member that is in
+  the group. else the device drops it, and the person compares again.
+- evidence: `a_verify_reaches_the_other_device`,
+  `a_mark_for_other_keys_is_dropped`, and
+  `a_check_of_a_member_not_in_the_group_is_dropped`.
+
 ## resource exhaustion threats
 
 ### d1: oversized input or password-wrapper parameters

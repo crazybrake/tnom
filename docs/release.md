@@ -73,7 +73,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal) | part (2026-11-21) | join note of a one-time code |
 | 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core; notice and texts: app at `2d6095f`; access line and delay at `09e66b0`) | fail (2026-11-21); the new notice is not checked yet | step 1 of `/access accept` not proven |
 | 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core; moved-chat line at `09e66b0`) | none recorded | — |
-| 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | no | no | stage 3b |
+| 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | yes (core: `devices_sync.rs` at `8e2a2c7`, on `feat/devices-3b`) | no | merge of 3b; live check on two own devices |
 | 9 | a new own device gets the saved messages and the history of each chat | 3c | no | no | stage 3c |
 | 10 | a profile opens again after a restart, with Touch ID on macOS; a crash loses no sent message | GUI, first chat | yes (core; Enter keys: GUI at `2d6095f`) | part: Enter in the login window, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 11 | the server is down for a time, and the clients go on when it comes back | first chat, B | yes (core, terminal; per-server state: app, GUI, terminal at `2d6095f`) | pass: one server off and on, GUI, macOS (2026-11-21, `ec5c8e3`) | — |

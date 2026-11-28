@@ -1143,6 +1143,32 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_moved_group_says_where_its_older_messages_are`,
   `a_chat_made_on_the_other_device_has_no_moved_line`; `names.rs`
   `the_moved_line_has_its_text`.
+- synced own data (stage 3b): the aliases, the chat names, the verified
+  marks of a direct chat and of group members, and the read markers are the
+  same on each own device. `client/own_data.rs` (`ChatData`, `Synced`,
+  `apply`, `queue`, `queue_reads`, `first_sync`) and the self event `data`
+  (`SelfApp::Data` in `client/transfer.rs`). each setter (`set_alias`,
+  `rename`, `clear_label`, `verify`, `verify_member`) queues a record; the
+  later record of the self log wins, a local change that waits is kept, and
+  the read marker (`Chat::read_seq`, a log seq) only grows. a read record
+  goes after 3 s with no new read, or at once on a change of the main chat
+  and at quit (`Client::flush_reads`, called by the worker). a new device
+  gets the data in the offer of each chat; a profile of before 3b sends its
+  data once (`OwnDevices::data_sent`). `last_chat`, drafts, and settings
+  stay on each device. tests: `own_data.rs` (unit), `state.rs`
+  (`an_old_read_count_loads_as_a_seq`, `unread_counts_by_seq`), and
+  `devices_sync.rs`: `an_alias_and_a_label_reach_the_other_device`,
+  `a_verify_reaches_the_other_device`,
+  `a_group_check_reaches_the_other_device`,
+  `two_names_end_as_the_later_one`,
+  `a_profile_with_one_device_queues_no_data`,
+  `a_read_reaches_the_other_device`,
+  `reads_in_a_row_wait_for_a_quiet_time`,
+  `an_older_read_does_not_move_the_marker_back`,
+  `a_read_before_quit_reaches_the_other_device`,
+  `a_new_device_gets_the_data_of_each_chat`,
+  `the_first_sync_keeps_the_data_of_both_devices`,
+  `data_set_on_a_new_chat_of_the_other_device_arrives`.
 
 ## open work
 

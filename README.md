@@ -18,10 +18,10 @@ independent trusted channel before marking a peer verified.
 
 the [gateway design][gateways] and its [access design][gw-access] describe
 independent gateways, access by invitation, per-user server limits, and
-trust. stages A, B, C, and D of five are in `master`. stage E (part 0
-merged; the main part on `feat/gateways-e2`) adds the moved-chat line, the
-access line, the delay of a new member (`invite_state`), no note for a
-one-time group code, and `tnomd` under a supervisor
+trust. all five stages, A to E, are in `master`. stage E adds the
+moved-chat line, the access line, the delay of a new member
+(`invite_state`), no note for a one-time group code, and `tnomd` under a
+supervisor
 ([tnomd as a service](docs/server-service.md)).
 
 stage A, the server: anonymous access with VOPRF tokens (RFC 9497,
@@ -107,19 +107,23 @@ code admits once, each link request waits for an owner or an admin with
 `invite`, and a profile has at most one chat or join attempt for a group.
 retries and restarts reuse that attempt.
 
-stages 1 to 3a of more devices for one person are in: a leaf binds to a
-person with `im.device.v1`, and `/device link` (or "Devices..." in the GUI)
-links a new device with a link code and a 6-digit compare. a new profile
-can start from the link code alone, with no server code. the link gives the
-gateways of the profile with their registration and enrollment secrets (no
-chat token: each device issues its own), and a voucher that one device
-redeems later reaches the others. the new device then joins each direct
-chat and group, on any gateway, one by one after a random pause. a chat
-that a device makes after the link reaches the other devices; the device
-that made it gives the person key to the primary and then changes its leaf
-key. a leave or a delete of a chat goes to all own devices, and the
-confirmation says so. names, saved messages, history, removal, and recovery
-come in later stages.
+stages 1 to 3a of more devices for one person are in `master`, and stage 3b
+is on `feat/devices-3b`: a leaf binds to a person with `im.device.v1`, and
+`/device link` (or "Devices..." in the GUI) links a new device with a link
+code and a 6-digit compare. a new profile can start from the link code
+alone, with no server code. the link gives the gateways of the profile with
+their registration and enrollment secrets (no chat token: each device
+issues its own), and a voucher that one device redeems later reaches the
+others. the new device then joins each direct chat and group, on any
+gateway, one by one after a random pause. a chat that a device makes after
+the link reaches the other devices; the device that made it gives the
+person key to the primary and then changes its leaf key. a leave or a
+delete of a chat goes to all own devices, and the confirmation says so.
+stage 3b keeps the own data the same on each own device: the names that the
+person gives to members and to chats, the verified marks, and the read
+markers (a chat read on one device is read on the others). the open chat
+stays the choice of each device. saved messages, history, removal, and
+recovery come in later stages.
 
 this project is under development. the design has owner approval. encrypted
 storage, real MLS persistence, the log service, and pinned TLS have

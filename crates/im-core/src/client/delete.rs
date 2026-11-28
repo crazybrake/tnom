@@ -61,7 +61,7 @@ pub(super) fn receive(chat: &mut Chat, message_id: &Token, actor: Actor) {
         return;
     };
     if allowed(chat, &chat.messages[index], actor) {
-        erase_text(&mut chat.messages[index]);
+        erase_text(chat.messages.entry_mut(index));
     }
 }
 
@@ -126,7 +126,7 @@ impl Client {
                 if !state.outbox.remove(queued).attempted {
                     let mut removed =
                         state.chats[index].messages.remove(position);
-                    removed.text.zeroize();
+                    std::sync::Arc::make_mut(&mut removed).text.zeroize();
                     return state.save(conn);
                 }
             }
@@ -154,7 +154,7 @@ impl Client {
                 chat.manage.clone()
             };
             let erase = entry.seq.zip(token);
-            erase_text(&mut state.chats[index].messages[position]);
+            erase_text(state.chats[index].messages.entry_mut(position));
             state.outbox.push(Outgoing {
                 chat: id.clone(),
                 payload,

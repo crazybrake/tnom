@@ -1385,7 +1385,7 @@ fn is_incoming(message: &History) -> bool {
     !message.outgoing && message.event.is_none()
 }
 
-fn incoming_seq(messages: &[History]) -> u64 {
+fn incoming_seq(messages: &[super::history::Entry]) -> u64 {
     messages
         .iter()
         .filter(|message| is_incoming(message))
@@ -1754,12 +1754,12 @@ mod tests {
     // in 3, out 4, in 7, in 9
     fn read_chat() -> Chat {
         let mut chat = bare_chat();
-        *chat.messages = vec![
+        chat.messages = crate::client::history::Messages::loaded(vec![
             line(Some(3), false),
             line(Some(4), true),
             line(Some(7), false),
             line(Some(9), false),
-        ];
+        ]);
         chat
     }
 
@@ -1768,7 +1768,7 @@ mod tests {
         let mut value = serde_json::to_value(&chat).unwrap();
         let object = value.as_object_mut().unwrap();
         // A state of before `read_seq` holds its history inline.
-        let inline = serde_json::to_value(&*chat.messages).unwrap();
+        let inline = serde_json::to_value(&chat.messages).unwrap();
         object.insert("messages".into(), inline);
         object.remove("read_seq");
         object.insert("read_count".into(), serde_json::json!(count));

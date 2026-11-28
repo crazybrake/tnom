@@ -13,11 +13,15 @@ use std::sync::Arc;
 /// The most entries of one stored chunk.
 pub(super) const HISTORY_CHUNK: usize = 256;
 
+/// One entry, shared: a change of a chat copies the pointers of its
+/// entries and the one entry that changes, never the other texts.
+pub(super) type Entry = Arc<History>;
+
 /// The entries of a chat, and the entries of its last save or load.
 #[derive(Clone)]
 pub(super) struct Messages {
-    entries: Arc<Vec<History>>,
-    saved: Arc<Vec<History>>,
+    entries: Arc<Vec<Entry>>,
+    saved: Arc<Vec<Entry>>,
 }
 
 /// An empty list with nothing to save: a new chat, or a stored chat of
@@ -30,6 +34,11 @@ impl Default for Messages {
 
 fn key(chat: &str, number: usize) -> String {
     format!("history/{chat}/{number}")
+}
+
+/// The stored form of a chunk: a JSON list of entries.
+pub(super) fn chunk_form(chunk: &[Entry]) -> Vec<&History> {
+    chunk.iter().map(|entry| &**entry).collect()
 }
 
 /// The stored entries of a chat, the oldest first.
@@ -56,7 +65,7 @@ pub(super) fn store(
     for number in messages.changed_chunks() {
         let key = key(chat, number);
         if number < messages.chunk_count() {
-            record_put(conn, &key, &messages.chunk(number))?;
+            record_put(conn, &key, &chunk_form(messages.chunk(number)))?;
         } else {
             conn.execute("DELETE FROM im_records WHERE k=?1", [&key])?;
         }
@@ -72,7 +81,8 @@ pub(super) fn forget(conn: &Connection, chat: &str) -> Result<()> {
 impl Messages {
     /// A list as it is stored: no change to save.
     pub(super) fn loaded(entries: Vec<History>) -> Self {
-        let entries = Arc::new(entries);
+        let entries: Arc<Vec<Entry>> =
+            Arc::new(entries.into_iter().map(Arc::new).collect());
         Self { saved: entries.clone(), entries }
     }
 
@@ -85,7 +95,7 @@ impl Messages {
         self.entries.len().div_ceil(HISTORY_CHUNK)
     }
 
-    pub(super) fn chunk(&self, number: usize) -> &[History] {
+    pub(super) fn chunk(&self, number: usize) -> &[Entry] {
         chunk_of(&self.entries, number)
     }
 
@@ -98,7 +108,13 @@ impl Messages {
         let saved = self.saved.len().div_ceil(HISTORY_CHUNK);
         (0..self.chunk_count().max(saved))
             .filter(|&n| {
-                chunk_of(&self.entries, n) != chunk_of(&self.saved, n)
+                let (now, then) =
+                    (chunk_of(&self.entries, n), chunk_of(&self.saved, n));
+                now.len() != then.len()
+                    || now
+                        .iter()
+                        .zip(then)
+                        .any(|(a, b)| !Arc::ptr_eq(a, b))
             })
             .collect()
     }
@@ -106,24 +122,39 @@ impl Messages {
     pub(super) fn mark_saved(&mut self) {
         self.saved = self.entries.clone();
     }
+
+    /// Adds an entry at the end.
+    pub(super) fn push(&mut self, entry: History) {
+        Arc::make_mut(&mut self.entries).push(Arc::new(entry));
+    }
+
+    /// Adds an entry at `at`.
+    pub(super) fn insert(&mut self, at: usize, entry: History) {
+        Arc::make_mut(&mut self.entries).insert(at, Arc::new(entry));
+    }
+
+    /// One entry to change: the change copies this entry only.
+    pub(super) fn entry_mut(&mut self, at: usize) -> &mut History {
+        Arc::make_mut(&mut Arc::make_mut(&mut self.entries)[at])
+    }
 }
 
-fn chunk_of(entries: &[History], number: usize) -> &[History] {
+fn chunk_of(entries: &[Entry], number: usize) -> &[Entry] {
     let start = (number * HISTORY_CHUNK).min(entries.len());
     let end = (start + HISTORY_CHUNK).min(entries.len());
     &entries[start..end]
 }
 
 impl Deref for Messages {
-    type Target = Vec<History>;
+    type Target = Vec<Entry>;
 
-    fn deref(&self) -> &Vec<History> {
+    fn deref(&self) -> &Vec<Entry> {
         &self.entries
     }
 }
 
 impl DerefMut for Messages {
-    fn deref_mut(&mut self) -> &mut Vec<History> {
+    fn deref_mut(&mut self) -> &mut Vec<Entry> {
         // The saved list holds a second reference, so the first change
         // copies the entries, and the list counts as changed.
         Arc::make_mut(&mut self.entries)
@@ -132,7 +163,7 @@ impl DerefMut for Messages {
 
 impl Serialize for Messages {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.entries.serialize(s)
+        chunk_form(&self.entries).serialize(s)
     }
 }
 
@@ -141,6 +172,7 @@ impl<'de> Deserialize<'de> for Messages {
     /// They are not stored as chunks yet, so they count as changed.
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let entries = Vec::<History>::deserialize(d)?;
+        let entries = entries.into_iter().map(Arc::new).collect();
         Ok(Self { entries: Arc::new(entries), saved: Arc::default() })
     }
 }
@@ -192,7 +224,7 @@ impl super::Client {
         self.vault.transaction(|conn| {
             let mut state = super::state::State::load(conn)?;
             let index = state.chat_index(chat)?;
-            let entry = &mut state.chats[index].messages[at];
+            let entry = state.chats[index].messages.entry_mut(at);
             entry.text.clear();
             entry.deleted = true;
             state.save(conn)
@@ -286,13 +318,36 @@ mod tests {
     fn changed_chunks_name_only_the_changed_chunk() {
         let mut a = list(600);
         assert_eq!(a.chunk_count(), 3);
-        a[300].text = "new".into();
+        a.entry_mut(300).text = "new".into();
         assert_eq!(a.changed_chunks(), vec![1]);
         a.push(entry(600));
         assert_eq!(a.changed_chunks(), vec![1, 2]);
         a.truncate(200);
         assert_eq!(a.changed_chunks(), vec![0, 1, 2]);
         assert_eq!(a.chunk(0).len(), 200);
+    }
+
+    #[test]
+    fn a_change_of_one_entry_copies_no_other_entry() {
+        let a = list(1000);
+        let mut b = a.clone();
+        b.entry_mut(500).text = "x".into();
+        assert_eq!(b[500].text, "x");
+        assert_eq!(a[500].text, "text 500");
+        for i in (0..1000).filter(|&i| i != 500) {
+            assert!(Arc::ptr_eq(&a[i], &b[i]), "{i}");
+        }
+        assert_eq!(b.changed_chunks(), vec![1]);
+    }
+
+    #[test]
+    fn the_stored_chunk_form_is_unchanged() {
+        let a = list(3);
+        let json = serde_json::to_value(chunk_form(a.chunk(0))).unwrap();
+        let plain =
+            serde_json::to_value((0..3).map(entry).collect::<Vec<_>>())
+                .unwrap();
+        assert_eq!(json, plain);
     }
 
     #[test]

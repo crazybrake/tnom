@@ -273,9 +273,10 @@ impl Client {
                     super::asks::sent(chat, ask, seq);
                 }
                 if let Purpose::Text { message } = sent.purpose {
-                    if let Some(entry) =
-                        chat.messages.iter_mut().find(|m| m.id == message)
-                    {
+                    let at =
+                        chat.messages.iter().position(|m| m.id == message);
+                    if let Some(at) = at {
+                        let entry = chat.messages.entry_mut(at);
                         if entry.delivery == Delivery::Queued {
                             entry.delivery = Delivery::ServerAccepted;
                         }
@@ -1259,12 +1260,16 @@ fn receive(
         // A receipt from an own device is no delivery.
         Ok(App::Receipt { acknowledged, .. }) if !mine => {
             let id = acknowledged.encode();
-            if let Some(message) = chat
-                .messages
-                .iter_mut()
-                .find(|message| message.outgoing && message.id == id)
-            {
-                message.delivery = Delivery::PeerReceived;
+            // A change copies the entry and writes its chunk, so only a
+            // new value goes in.
+            let at = chat.messages.iter().position(|message| {
+                message.outgoing
+                    && message.id == id
+                    && message.delivery != Delivery::PeerReceived
+            });
+            if let Some(at) = at {
+                chat.messages.entry_mut(at).delivery =
+                    Delivery::PeerReceived;
             }
         }
         Ok(App::Delete { message_id, .. }) => {

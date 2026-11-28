@@ -15,6 +15,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const PENDING: u64 = u64::MAX;
 /// The most records that wait for a chat that is not on this device.
 pub(super) const MAX_WAITING_DATA: usize = 512;
+/// The most group IDs of chats that this device deleted, for which it
+/// drops records.
+const MAX_GONE: usize = 256;
 /// A read marker goes when the person read nothing in the chat for
 /// this many seconds.
 pub(super) const READ_QUIET: u64 = 3;
@@ -113,6 +116,25 @@ fn in_group(chat: &Chat, member: &MemberId) -> bool {
         .is_some_and(|group| group.roles.contains_key(member))
 }
 
+/// The most entries of one list for members that this device has not
+/// seen in the group yet.
+const MAX_UNSEEN: usize = 1024;
+
+// A member that this device has not seen yet may still come: its id is
+// its key, so a mark for it cannot fit another key. The list is bounded.
+fn room<T>(
+    chat: &Chat,
+    list: &[(MemberId, T)],
+    member: &MemberId,
+) -> bool {
+    if chat.group_state.is_none() {
+        return false;
+    }
+    in_group(chat, member)
+        || list.iter().any(|(known, _)| known == member)
+        || list.len() < MAX_UNSEEN
+}
+
 fn valid_label(label: &str) -> bool {
     !label.trim().is_empty()
         && label.len() <= super::MAX_LABEL
@@ -122,7 +144,7 @@ fn valid_label(label: &str) -> bool {
 /// Applies a received record at the self log `seq`. A record for a
 /// chat that is not on this device waits for it.
 pub(super) fn apply(state: &mut State, seq: u64, data: &ChatData) {
-    let Some(index) = chat_of(state, data.gid.data()) else {
+    let Some(index) = target(state, data.gid.data()) else {
         wait(state, seq, data);
         return;
     };
@@ -175,7 +197,7 @@ fn apply_to(chat: &mut Chat, seq: Option<u64>, data: &ChatData) {
         let valid = match alias {
             Some(name) => {
                 crate::group::extension::valid_own_name(name)
-                    && in_group(chat, member)
+                    && room(chat, &chat.aliases, member)
             }
             None => true,
         };
@@ -188,7 +210,7 @@ fn apply_to(chat: &mut Chat, seq: Option<u64>, data: &ChatData) {
     }
     for (member, at) in &data.checked {
         let valid = at.is_none()
-            || (in_group(chat, member) && *member != chat.own);
+            || (room(chat, &chat.checked, member) && *member != chat.own);
         if valid && newer(member_slot(&mut chat.synced.checked, member)) {
             chat.checked.retain(|(known, _)| known != member);
             if let Some(at) = at {
@@ -198,6 +220,8 @@ fn apply_to(chat: &mut Chat, seq: Option<u64>, data: &ChatData) {
     }
     if let Some(read) = data.read {
         chat.mark_read_up_to(read);
+        // The other devices have it: no echo of it goes back.
+        chat.read_told = chat.read_told.max(read);
     }
 }
 
@@ -388,7 +412,7 @@ fn set_slots(
 /// The record left the outbox: appended at `seq`, or dropped for good
 /// (`None`). A value that a later queued record holds stays pending.
 fn settle(state: &mut State, data: &ChatData, seq: Option<u64>) {
-    let Some(index) = chat_of(state, data.gid.data()) else { return };
+    let Some(index) = target(state, data.gid.data()) else { return };
     let mut later = Synced::default();
     let queued = state.own.iter().flat_map(|own| &own.outbox);
     for app in queued {
@@ -437,6 +461,9 @@ pub(super) fn dropped(state: &mut State, data: &ChatData) {
 
 fn wait(state: &mut State, seq: u64, data: &ChatData) {
     let Some(own) = state.own.as_mut() else { return };
+    if own.gone_data.iter().any(|gid| gid == data.gid.data()) {
+        return;
+    }
     own.waiting_data.push((seq, data.clone()));
     if own.waiting_data.len() > MAX_WAITING_DATA {
         own.waiting_data.remove(0);
@@ -453,6 +480,28 @@ pub(super) fn apply_waiting(state: &mut State) {
     for (seq, data) in waiting {
         apply(state, seq, &data);
     }
+}
+
+/// This device deleted the chat: its records are dropped from now on.
+pub(super) fn forget_chat(state: &mut State, gid: &[u8]) {
+    drop_waiting(state, gid);
+    let Some(own) = state.own.as_mut() else { return };
+    if !own.gone_data.iter().any(|known| known == gid) {
+        own.gone_data.push(gid.to_vec());
+        if own.gone_data.len() > MAX_GONE {
+            own.gone_data.remove(0);
+        }
+    }
+}
+
+// The chat that a record of `gid` is for: the open one first, because
+// a closed chat of a removal and a new join share the group ID.
+fn target(state: &State, gid: &[u8]) -> Option<usize> {
+    let open = state.chats.iter().position(|chat| {
+        chat.group.as_deref() == Some(gid)
+            && !matches!(chat.stage, Stage::Closed)
+    });
+    open.or_else(|| chat_of(state, gid))
 }
 
 /// Drops the waiting records of a chat that the person left.
@@ -556,6 +605,7 @@ mod tests {
                 adopts: Vec::new(),
                 waiting_data: Vec::new(),
                 data_sent: false,
+                gone_data: Vec::new(),
             }),
         }
     }
@@ -612,21 +662,30 @@ mod tests {
     }
 
     #[test]
-    fn a_check_of_a_member_not_in_the_group_is_dropped() {
+    fn a_check_of_a_member_not_seen_yet_is_kept() {
         let mut state = state();
-        apply(&mut state, 2, &checked(5, Some(1)));
-        apply(&mut state, 3, &checked(1, Some(1)));
+        apply(&mut state, 2, &checked(1, Some(1)));
         assert!(state.chats[1].checked.is_empty());
+        apply(&mut state, 3, &checked(5, Some(1)));
+        assert_eq!(state.chats[1].checked, vec![(id(5), 1)]);
         apply(&mut state, 4, &checked(4, Some(1)));
-        assert_eq!(state.chats[1].checked, vec![(id(4), 1)]);
         apply(&mut state, 5, &checked(4, None));
-        assert!(state.chats[1].checked.is_empty());
+        assert_eq!(state.chats[1].checked, vec![(id(5), 1)]);
     }
 
     fn alias(name: Option<&str>) -> ChatData {
         let mut data = ChatData::new(gid(3));
         data.aliases = vec![(id(4), name.map(str::to_owned))];
         data
+    }
+
+    #[test]
+    fn an_alias_of_a_member_not_seen_yet_is_kept() {
+        let mut state = state();
+        let mut data = ChatData::new(gid(3));
+        data.aliases = vec![(id(5), Some("New".into()))];
+        apply(&mut state, 2, &data);
+        assert_eq!(state.chats[1].aliases, vec![(id(5), "New".into())]);
     }
 
     #[test]
@@ -681,6 +740,40 @@ mod tests {
         apply(&mut state, 2, &unknown(6));
         drop_waiting(&mut state, &[8; 32]);
         assert!(state.own.as_ref().unwrap().waiting_data.is_empty());
+    }
+
+    #[test]
+    fn a_record_for_a_deleted_chat_is_dropped() {
+        let mut state = state();
+        apply(&mut state, 2, &unknown(6));
+        forget_chat(&mut state, &[8; 32]);
+        apply(&mut state, 3, &unknown(7));
+        assert!(state.own.as_ref().unwrap().waiting_data.is_empty());
+    }
+
+    // A closed chat of a removal before the open chat of a new join.
+    fn rejoined() -> State {
+        let mut state = linked();
+        let mut closed = state.chats[1].clone();
+        closed.stage = Stage::Closed;
+        state.chats.insert(0, closed);
+        state
+    }
+
+    #[test]
+    fn the_open_chat_of_a_shared_gid_takes_the_record() {
+        let mut state = rejoined();
+        apply(&mut state, 2, &alias(Some("Ann")));
+        assert_eq!(state.chats[2].aliases, vec![(id(4), "Ann".into())]);
+        assert!(state.chats[0].aliases.is_empty());
+    }
+
+    #[test]
+    fn a_sent_record_settles_the_open_chat_of_a_shared_gid() {
+        let mut state = rejoined();
+        queue(&mut state, 2, |data| data.label = Some(Some("x".into())));
+        send_first(&mut state, Some(5));
+        assert_eq!(state.chats[2].synced.label, 5);
     }
 
     #[test]
@@ -766,6 +859,22 @@ mod tests {
         rename(&mut state, "mine");
         assert!(state.own.as_ref().unwrap().outbox.is_empty());
         assert_eq!(state.chats[0].synced.label, 0);
+    }
+
+    #[test]
+    fn a_received_read_is_not_sent_back() {
+        let mut state = linked();
+        apply(&mut state, 2, &read(9));
+        assert!(!queue_reads(&mut state, u64::MAX / 2, true));
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+    }
+
+    #[test]
+    fn an_older_received_read_keeps_the_own_one_to_send() {
+        let mut state = linked();
+        state.chats[0].read_seq = 12;
+        apply(&mut state, 2, &read(9));
+        assert!(queue_reads(&mut state, u64::MAX / 2, true));
     }
 
     #[test]

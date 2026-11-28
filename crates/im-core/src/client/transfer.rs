@@ -1644,6 +1644,7 @@ mod tests {
             adopts: Vec::new(),
             waiting_data: Vec::new(),
             data_sent: true,
+            gone_data: Vec::new(),
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

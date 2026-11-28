@@ -910,6 +910,7 @@ pub(super) fn delete_chat(
     let shared = state.chats.iter().any(|c| c.group == chat.group);
     if let (Some(gid), false) = (&chat.group, shared) {
         chat_crypto::forget(conn, gid)?;
+        super::own_data::forget_chat(state, gid);
         let making = chat.leaf.is_none()
             && state.own.as_ref().is_some_and(|own| {
                 own.adopts.iter().any(|adopt| adopt.gid == *gid)

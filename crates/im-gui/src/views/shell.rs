@@ -18,6 +18,9 @@ use super::toast::Toast;
 use super::verify::VerifySheet;
 use super::windows;
 use crate::bridge::Bridge;
+
+/// The longest wait at the quit of the app for the worker to stop.
+const QUIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 use crate::model::layout::{
     clamp_list, layout, Info, Input, Layout, Narrow, INFO_WIDTH,
     LIST_DEFAULT,
@@ -233,8 +236,12 @@ impl Shell {
                 let _ = entity.update(cx, |shell, _| shell.save_place());
                 true
             });
-            cx.on_app_quit(|shell, _| {
+            cx.on_app_quit(|shell, cx| {
                 shell.save_place();
+                // The drafts and the read markers go before the exit.
+                shell
+                    .bridge
+                    .update(cx, |bridge, _| bridge.stop(QUIT_LIMIT));
                 async {}
             })
             .detach();

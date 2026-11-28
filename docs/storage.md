@@ -232,6 +232,9 @@ application tables, all inside the encrypted database, represent:
   its self log seq, for chats that are not on this device yet. each self
   sync applies the ones whose chat came; a `left` drops the ones of its
   chat.
+- `own.gone_data` holds the group IDs of the last 256 chats that this
+  device deleted. a `data` event for one of them is dropped, not kept
+  waiting.
 - the stock of chat tokens of a gateway is a list of `{key, token}` in the
   state of that gateway. a token is a bearer secret: it is never on two
   devices, so a linked device gets the registration secret and issues its

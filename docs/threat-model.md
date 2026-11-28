@@ -229,11 +229,13 @@ authenticity in that case.
   too. it reads the chats anyway, so the risk does not grow.
 - control: a received verified mark does not make a key trusted. it applies
   only when its keys are the keys that this device sees: the root of the
-  chat and the current peer with no candidate key, or a member that is in
-  the group. else the device drops it, and the person compares again.
+  chat and the current peer with no candidate key. else the device drops
+  it, and the person compares again. a check of a group member names the
+  member ID, which is the key itself, so it cannot fit another key; a check
+  of a member that this device has not seen yet is kept for the add.
 - evidence: `a_verify_reaches_the_other_device`,
   `a_mark_for_other_keys_is_dropped`, and
-  `a_check_of_a_member_not_in_the_group_is_dropped`.
+  `a_check_of_a_member_not_seen_yet_is_kept`.
 
 ## resource exhaustion threats
 

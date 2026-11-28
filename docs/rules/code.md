@@ -11,7 +11,9 @@ these rules hold now:
 
 1. the UI thread of `tnom` and `tnom-gui` never waits for the network, the
    disk, or a lock that the worker holds. it sends a command to the worker
-   and draws the result when it comes.
+   and draws the result when it comes. one exception: at quit, a client
+   waits a bounded time for the worker to stop (`QUIT_LIMIT`), so that the
+   drafts and the read markers go out.
 1. hold a lock only for work in memory. do not hold a lock across a network
    call, a disk write, or a call that takes another lock.
 1. each network call has a timeout. a peer that does not answer costs the

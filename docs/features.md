@@ -1152,10 +1152,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   later record of the self log wins, a local change that waits is kept, and
   the read marker (`Chat::read_seq`, a log seq) only grows. a read record
   goes after 3 s with no new read, or at once on a change of the main chat
-  and at quit (`Client::flush_reads`, called by the worker). a new device
-  gets the data in the offer of each chat; a profile of before 3b sends its
-  data once (`OwnDevices::data_sent`). `last_chat`, drafts, and settings
-  stay on each device. tests: `own_data.rs` (unit), `state.rs`
+  and at quit (`Client::flush_reads`, called by the worker; `tnom-gui`
+  waits at most 3 s at quit, `Bridge::stop`). a received read sends no
+  echo. a record for a deleted chat is dropped (`OwnDevices::gone_data`). a
+  new device gets the data in the offer of each chat; a profile of before
+  3b sends its data once (`OwnDevices::data_sent`). `last_chat`, drafts,
+  and settings stay on each device. tests: `own_data.rs` (unit), `state.rs`
   (`an_old_read_count_loads_as_a_seq`, `unread_counts_by_seq`), and
   `devices_sync.rs`: `an_alias_and_a_label_reach_the_other_device`,
   `a_verify_reaches_the_other_device`,

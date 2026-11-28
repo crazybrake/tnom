@@ -1099,12 +1099,17 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    log seq up to which the person read the chat). for each value, a device
    keeps the self log seq of the record that set it and takes a value only
    from a later record, so the order of the log decides and no clock of a
-   device does. `read` only moves the marker forward. a mark applies only
-   to the keys that this device sees: `verified` when `own` is the root of
-   the chat and `peer` the current peer with no candidate key, `checked`
-   when the member is in the group. a record for a chat that is not on the
-   device waits (at most 512 records) until the chat comes; a `left` drops
-   the waiting records of its chat. an old build ignores this kind.
+   device does. `read` only moves the marker forward, and a device that
+   takes a `read` sends no echo of it. `verified` applies only when `own`
+   is the root of the chat and `peer` the current peer with no candidate
+   key. an alias or a `checked` mark of a member that this device has not
+   seen in the group yet is kept (at most 1024 for each list), because the
+   member ID is its key and the add can come later. a record goes to the
+   open chat of its group ID, not to a closed chat of a removal. a record
+   for a chat that is not on the device waits (at most 512 records) until
+   the chat comes; a record for a chat that this device deleted is dropped
+   (the device keeps the last 256 such group IDs), and a `left` drops the
+   waiting records of its chat. an old build ignores this kind.
 
 an `offer` (and a `root`) also carries the own data of its chat: `aliases`
 (pairs of member and name), `verified`, `checked` (pairs of member and

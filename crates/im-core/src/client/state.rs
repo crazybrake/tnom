@@ -144,6 +144,10 @@ pub(super) struct OwnDevices {
     /// before stage 3b has not.
     #[serde(default)]
     pub data_sent: bool,
+    /// The group IDs of chats that this device deleted: their own data
+    /// records are dropped, not kept waiting.
+    #[serde(default)]
+    pub gone_data: Vec<Vec<u8>>,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -1805,6 +1809,7 @@ mod tests {
             adopts: Vec::new(),
             waiting_data: Vec::new(),
             data_sent: true,
+            gone_data: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

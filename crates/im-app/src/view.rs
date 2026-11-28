@@ -13,6 +13,7 @@ impl ViewId {
 }
 
 pub struct ViewState {
+    pub(crate) action_context: bool,
     pub active: Option<ChatId>,
     pub panel: Panel,
     pub search: Option<Matches>,
@@ -53,6 +54,7 @@ pub struct CodeConfirm {
 impl ViewState {
     pub fn new(auto_select: bool) -> Self {
         Self {
+            action_context: false,
             active: None,
             panel: Panel::None,
             search: None,

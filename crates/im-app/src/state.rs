@@ -300,6 +300,23 @@ impl AppState {
         id
     }
 
+    /// A separate context for a chat action form.
+    pub fn add_action_view(&mut self, chat: ChatId) -> Option<ViewId> {
+        if !self.snapshot.chats.iter().any(|c| c.id == chat) {
+            return None;
+        }
+        let id = self.add_view(false);
+        let context = self.views.get_mut(&id)?;
+        context.action_context = true;
+        context.active = Some(chat);
+        Some(id)
+    }
+
+    /// True while a chat command waits for its worker result.
+    pub fn action_pending(&self) -> bool {
+        self.action_pending
+    }
+
     /// Removes a view. The main view stays.
     pub fn remove_view(&mut self, id: ViewId) {
         if id == ViewId::MAIN {
@@ -351,7 +368,9 @@ impl AppState {
     pub fn view_showing(&self, chat: &ChatId) -> Option<ViewId> {
         self.views
             .iter()
-            .find(|(_, view)| view.active.as_ref() == Some(chat))
+            .find(|(_, view)| {
+                !view.action_context && view.active.as_ref() == Some(chat)
+            })
             .map(|(id, _)| *id)
     }
 
@@ -1013,7 +1032,10 @@ impl AppState {
             self.delete_here = None;
         }
         for (other, state) in self.views.iter_mut() {
-            if *other != view && state.active.as_ref() == Some(&id) {
+            if *other != view
+                && !state.action_context
+                && state.active.as_ref() == Some(&id)
+            {
                 state.clear();
             }
         }

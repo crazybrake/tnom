@@ -16,7 +16,7 @@ use gpui_component::input::{
 };
 use gpui_component::ActiveTheme;
 use im_gui::bridge::Bridge;
-use im_gui::mobile::{Mobile, TextSizes};
+use im_gui::mobile::{MenuFeedback, Mobile, TextSizes};
 use im_gui::model::mobile::Insets;
 use im_gui::views::Root;
 use std::cell::RefCell;
@@ -135,6 +135,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         bind_text_keys(cx);
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
+        cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
         let bridge = cx.new(|_| bridge);
         let opened =
             cx.open_window(WindowOptions::default(), |window, cx| {

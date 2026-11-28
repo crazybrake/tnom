@@ -383,3 +383,36 @@ fn status_shows_the_invitation_balance() {
 fn direct() -> im_core::client::NewDirect {
     im_core::client::NewDirect { name: "Ann".into(), note: None }
 }
+
+#[test]
+fn action_forms_do_not_claim_the_visible_chat() {
+    let mut state = open(vec![chat("a", "Ann"), chat("b", "Bob")]);
+    let form = state.add_action_view("a".into()).unwrap();
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+    assert_eq!(state.view_showing(&"a".into()), Some(ViewId::MAIN));
+    assert_eq!(active(&state, form).as_deref(), Some("a"));
+    state.dispatch_in(ViewId::MAIN, Action::SelectChat("b".into()));
+    state.dispatch_in(ViewId::MAIN, Action::SelectChat("a".into()));
+    assert_eq!(active(&state, form).as_deref(), Some("a"));
+    let commands = state.dispatch_in(form, Action::Rename("New".into()));
+    assert!(matches!(commands.as_slice(), [Command::Rename(id, name)]
+        if id == "a" && name == "New"));
+    state.remove_view(form);
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+}
+
+#[test]
+fn an_action_context_targets_another_chat_without_opening_it() {
+    let mut state = open(vec![chat("a", "Ann"), chat("b", "Bob")]);
+    let form = state.add_action_view("b".into()).unwrap();
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+    assert_eq!(state.view_showing(&"b".into()), None);
+    let commands =
+        state.dispatch_in(form, Action::Leave { confirmed: true });
+    assert!(
+        matches!(commands.as_slice(), [Command::Leave(id)] if id == "b")
+    );
+    assert!(state.leave_pending("b"));
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+    assert!(state.add_action_view("missing".into()).is_none());
+}

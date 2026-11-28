@@ -729,7 +729,10 @@ impl InfoPanel {
         let Some(chat) = self.group_chat(cx) else {
             return;
         };
-        if group_title_block(chat).is_some() {
+        if group_title_block(chat).is_some()
+            || (crate::mobile::is_phone(cx)
+                && chat.role != Some(Role::Owner))
+        {
             return;
         }
         let title = clean_text(&chat.title);
@@ -763,10 +766,12 @@ impl InfoPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.title_open
-            && self
-                .group_chat(cx)
-                .is_none_or(|chat| group_title_block(chat).is_some())
+        if (self.title_open || crate::mobile::is_phone(cx))
+            && self.group_chat(cx).is_none_or(|chat| {
+                group_title_block(chat).is_some()
+                    || (crate::mobile::is_phone(cx)
+                        && chat.role != Some(Role::Owner))
+            })
         {
             self.close_group_title(window, cx);
             return;
@@ -1210,8 +1215,9 @@ impl InfoPanel {
             sheets.push(deferred_window_layer(overlay, window, cx));
         }
         if self.title_open {
-            let card = sheet("Rename group", cx)
+            let card = sheet("Rename", cx)
                 .debug_selector(|| "group-title-sheet".into())
+                .child("For all members")
                 .child(form_input(&self.title, cx))
                 .child(
                     buttons(cx)

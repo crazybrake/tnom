@@ -123,9 +123,6 @@ pub fn phone_chat_actions(
         if group_invite_block(chat).is_none() {
             actions.push(ChatAction::Invite);
         }
-        if group_title_block(chat).is_none() {
-            actions.push(ChatAction::RenameGroup);
-        }
     } else if phone_offer_peer(chat, gateways).is_some() {
         actions.push(ChatAction::InviteToServer);
     }
@@ -167,13 +164,10 @@ mod tests {
         let labels = |team: &ChatView| phone_action_labels(team, &[]);
         assert_eq!(
             labels(&team),
-            ["Invite", "Rename group", "Rename…", "Leave the Group"]
+            ["Invite", "Rename…", "Leave the Group"]
         );
         team.can_create = false;
-        assert_eq!(
-            labels(&team),
-            ["Rename group", "Rename…", "Leave the Group"]
-        );
+        assert_eq!(labels(&team), ["Rename…", "Leave the Group"]);
         team.rights = Rights(0);
         assert_eq!(labels(&team), ["Rename…", "Leave the Group"]);
         team.rights = Rights(Rights::ALL);

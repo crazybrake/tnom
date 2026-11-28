@@ -75,6 +75,7 @@ state is in the table below.
 | iOS notices and verification | live defect reports | [plan](plans/2026-11-28-ios-notices-verification.md) | implemented; automated checks passed; live check pending |
 | iOS chat list actions | design in plan | [plan](plans/2026-11-28-ios-chat-list-actions.md) | implemented; automated checks passed; live check pending |
 | iOS list separation and overlays | design in plan | [plan](plans/2026-11-28-ios-list-and-overlays.md) | implemented; automated checks passed; installed and launched at `0a4fa50`; live UI checks pending |
+| iOS context menu feedback and direct actions | owner requirements in plan | [plan](plans/2026-11-28-ios-context-menu-feedback.md) | implementation checked; native delivery next |
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 
 

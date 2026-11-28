@@ -9,6 +9,19 @@ pub struct Mobile {
 
 impl Global for Mobile {}
 
+pub struct MenuFeedback(pub std::rc::Rc<dyn Fn()>);
+
+impl Global for MenuFeedback {}
+
+pub fn menu_feedback(cx: &App) {
+    if !is_phone(cx) {
+        return;
+    }
+    if let Some(feedback) = cx.try_global::<MenuFeedback>() {
+        (feedback.0)();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextSizes {
     pub body: Pixels,
@@ -44,4 +57,53 @@ pub fn password_input(secure: bool) {
     }
     #[cfg(not(target_os = "ios"))]
     let _ = secure;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn phone_menu_feedback_invokes_provider_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let pulses = Rc::new(Cell::new(0));
+        let received = pulses.clone();
+        cx.update(|cx| {
+            cx.set_global(Mobile::default());
+            cx.set_global(MenuFeedback(Rc::new(move || {
+                received.set(received.get() + 1);
+            })));
+            menu_feedback(cx);
+        });
+        assert_eq!(pulses.get(), 1);
+    }
+
+    #[gpui::test]
+    fn desktop_menu_feedback_does_not_invoke_provider(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let pulses = Rc::new(Cell::new(0));
+        let received = pulses.clone();
+        cx.update(|cx| {
+            cx.set_global(MenuFeedback(Rc::new(move || {
+                received.set(received.get() + 1);
+            })));
+            menu_feedback(cx);
+        });
+        assert_eq!(pulses.get(), 0);
+    }
+
+    #[gpui::test]
+    fn menu_feedback_without_provider_is_harmless(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            menu_feedback(cx);
+            cx.set_global(Mobile::default());
+            menu_feedback(cx);
+        });
+    }
 }

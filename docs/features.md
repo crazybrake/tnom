@@ -500,8 +500,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   [Chat actions](../crates/im-gui/src/views/chat_menu.rs). the
   [menu model](../crates/im-gui/src/model/chat_menu.rs) includes local
   Rename and Delete or Leave without server invitation rights. the menu
-  targets its row, preserves deletion confirmation, and supports Shift-F10
-  and Esc. real-touch regressions in the menu view cover hold/release, drag
+  heading names its chat. a held row stays highlighted, with one native
+  tactile pulse on recognition. action forms use non-exclusive app view
+  contexts, preserving selection and unread state. Info alone navigates.
+  owners have one shared Rename; other members rename locally and see the
+  shared title read-only. `phone_names_tests`, menu view tests,
+  `mobile::tests`, and [app view tests](../crates/im-app/tests/views.rs)
+  cover names, role guards, feedback callbacks and action targeting. the
+  menu preserves deletion confirmation and supports Shift-F10 and Esc.
+  real-touch regressions in the menu view cover hold/release, drag
   cancellation, the target of Rename, Delete and Info, keyboard access, and
   occlusion by an open sheet.
 
@@ -746,10 +753,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   pressed. Info leads the action sheet and opens the same animated screen
   as the chat header. Invite opens its choices in a rounded centered sheet
   over the chat. tap outside or press Esc to close it. the rename forms
-  open with the keyboard. Rename group opens over the chat. the new title
-  shows locally once the pending group change is saved. tap a member row
-  for details or hold it for its context menu. the Info panel keeps leave
-  and delete confirmations.
+  open with the keyboard. Rename opens over the current screen. the new
+  title shows locally once the pending group change is saved. tap a member
+  row for details or hold it for its context menu. the Info panel keeps
+  leave and delete confirmations.
 - iOS Settings: [devices.rs][ios-views-devices-rs] shows the version and
   device linking. [appearance.rs][ios-views-appearance-rs] supplies app
   background tint and per-chat overrides. the encrypted appearance record

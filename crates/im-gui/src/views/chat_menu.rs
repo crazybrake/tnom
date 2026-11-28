@@ -10,9 +10,10 @@ use crate::model::chat_menu::{
 use crate::model::layout::{Info, INFO_WIDTH};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    anchored, deferred, div, point, px, Anchor, AnyElement, App, Context,
-    DismissEvent, Focusable, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Styled, Window,
+    anchored, deferred, div, point, px, Anchor, AnyElement, App,
+    AppContext, Context, DismissEvent, Focusable, Global,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Styled,
+    Window,
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::Disableable;
@@ -73,6 +74,9 @@ impl Shell {
                 window.dismiss_virtual_keyboard();
                 window.blur(cx);
                 self.phone_chat_actions_close = None;
+                self.sidebar.update(cx, |s, cx| {
+                    s.set_menu_target(Some(chat.clone()), cx)
+                });
                 self.phone_chat_actions_chat = Some(chat);
                 cx.notify();
             }
@@ -117,6 +121,7 @@ impl Shell {
     }
 
     pub(crate) fn close_chat_menu(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.update(cx, |s, cx| s.set_menu_target(None, cx));
         self.menu = None;
         self.menu_chat = None;
         cx.notify();
@@ -141,6 +146,10 @@ impl Shell {
             {
                 return;
             }
+        }
+        if crate::mobile::is_phone(cx) {
+            self.run_phone_chat_action(action, chat, window, cx);
+            return;
         }
         self.close_chat_menu(cx);
         if action == ChatAction::OpenInNewWindow {
@@ -211,23 +220,122 @@ impl Shell {
         }
     }
 
-    pub(super) fn dismiss_phone_chat_actions(
+    fn run_phone_chat_action(
         &mut self,
-        window: &Window,
+        action: ChatAction,
+        chat: ChatId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.bridge().read(cx).session.state.action_pending() {
+            return;
+        }
+        self.action_forms_watch = None;
+        if let Some((view, _, _)) = self.action_forms.take() {
+            self.bridge()
+                .update(cx, |b, _| b.session.state.remove_view(view));
+        }
+        let view = self.bridge().update(cx, |b, _| {
+            b.session.state.add_action_view(chat.clone())
+        });
+        let Some(view) = view else {
+            return;
+        };
+        let bridge = self.bridge().clone();
+        let info = cx.new(|cx| {
+            super::info::InfoPanel::new(bridge.clone(), view, window, cx)
+        });
+        let codes = cx.new(|cx| {
+            super::new_chat::NewChat::new(bridge.clone(), view, window, cx)
+        });
+        info.update(cx, |i, cx| i.sync(window, cx));
+        self.action_forms = Some((view, info.clone(), codes));
+        match action {
+            ChatAction::Rename => {
+                info.update(cx, |i, cx| i.ask_rename(window, cx))
+            }
+            ChatAction::RenameGroup => {
+                info.update(cx, |i, cx| i.open_group_title(window, cx))
+            }
+            ChatAction::Invite => {
+                info.update(cx, |i, cx| i.open_group_invite(cx))
+            }
+            ChatAction::Leave => info.update(cx, |i, cx| i.ask_leave(cx)),
+            ChatAction::InviteToServer => {
+                let peer = bridge
+                    .read(cx)
+                    .session
+                    .state
+                    .active_chat_of(view)
+                    .and_then(|c| {
+                        phone_offer_peer(
+                            c,
+                            &bridge
+                                .read(cx)
+                                .session
+                                .state
+                                .snapshot
+                                .gateways,
+                        )
+                    })
+                    .cloned();
+                if let Some(peer) = peer {
+                    perform_in(
+                        &bridge,
+                        view,
+                        Action::OfferAccessOf(peer),
+                        cx,
+                    );
+                }
+            }
+            ChatAction::ResetName => perform_in(
+                &bridge,
+                view,
+                Action::Rename(String::new()),
+                cx,
+            ),
+            ChatAction::OpenInNewWindow => {}
+        }
+        if info.read(cx).has_dialog() {
+            self.action_forms_watch = Some(cx.observe_in(
+                &info,
+                window,
+                |this, info, window, cx| {
+                    if !info.read(cx).has_dialog() {
+                        this.action_forms_watch = None;
+                        window.dismiss_virtual_keyboard();
+                        this.focus_default(window, cx);
+                    }
+                    cx.notify();
+                },
+            ));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_phone_chat_actions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar.update(cx, |s, cx| s.set_menu_target(None, cx));
         if self.phone_chat_actions_close.is_some() {
             return;
         }
         if cx.reduce_motion() {
             self.phone_chat_actions_chat = None;
+            self.focus_default(window, cx);
         } else {
-            self.phone_chat_actions_close =
-                Some(super::settings_exit(window, cx, |this, _, cx| {
+            self.phone_chat_actions_close = Some(super::settings_exit(
+                window,
+                cx,
+                |this, window, cx| {
                     this.phone_chat_actions_close = None;
                     this.phone_chat_actions_chat = None;
+                    this.focus_default(window, cx);
                     cx.notify();
-                }));
+                },
+            ));
         }
         cx.notify();
     }
@@ -248,6 +356,9 @@ impl Shell {
                 .label("Info")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.phone_chat_actions_close.is_none() {
+                        this.sidebar.update(cx, |s, cx| {
+                            s.set_menu_target(None, cx)
+                        });
                         this.phone_chat_actions_chat = None;
                         this.open_chat(info_chat.clone(), window, cx);
                         this.show_info(window, cx);
@@ -291,7 +402,16 @@ impl Shell {
             let label = if leaving {
                 "Leaving…"
             } else {
-                action.label_for(found)
+                match action {
+                    ChatAction::Leave
+                        if found.kind
+                            == im_core::group::GroupKind::Group =>
+                    {
+                        "Leave group"
+                    }
+                    ChatAction::Leave => "Delete chat",
+                    _ => action.label_for(found),
+                }
             };
             let chat = chat.clone();
             buttons = buttons.child(
@@ -302,9 +422,21 @@ impl Shell {
                         button.danger()
                     })
                     .label(label)
-                    .disabled(leaving || blocked.is_some())
+                    .disabled(
+                        leaving
+                            || blocked.is_some()
+                            || self
+                                .bridge()
+                                .read(cx)
+                                .session
+                                .state
+                                .action_pending(),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.phone_chat_actions_close.is_none() {
+                            this.sidebar.update(cx, |s, cx| {
+                                s.set_menu_target(None, cx)
+                            });
                             this.phone_chat_actions_chat = None;
                             this.run_chat_action(
                                 action,
@@ -320,7 +452,7 @@ impl Shell {
             this.dismiss_phone_chat_actions(window, cx);
         });
         Some(super::settings_layer(
-            "Chat actions",
+            &crate::model::chats::phone_chat_name(found),
             buttons,
             self.phone_chat_actions_close.is_some(),
             move |window, cx| dismiss(&(), window, cx),
@@ -456,7 +588,22 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let (shell, bridge, cx) = phone_list(cx, &dir);
+        let pulses = Rc::new(std::cell::Cell::new(0));
+        let received = pulses.clone();
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::MenuFeedback(Rc::new(
+                move || received.set(received.get() + 1),
+            )))
+        });
         hold_row(cx, false);
+        assert_eq!(pulses.get(), 1);
+        assert!(shell.read_with(cx, |s, cx| s
+            .sidebar
+            .read(cx)
+            .menu_target
+            .as_deref()
+            == Some("b")));
+
         assert!(cx.debug_bounds("chat-action-rename").is_some());
         assert!(cx.debug_bounds("chat-action-leave").is_some());
         let popup = cx.debug_bounds("settings-sheet").unwrap();
@@ -478,6 +625,18 @@ mod tests {
         cx.simulate_click(rename.center(), Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("rename-sheet").is_some());
+        assert!(shell.read_with(cx, |s, cx| s
+            .sidebar
+            .read(cx)
+            .menu_target
+            .is_none()));
+        assert!(cx.debug_bounds("info-back").is_none());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rename-sheet").is_none());
+        assert!(shell.read_with(cx, |s, _| s.narrow
+            == crate::model::layout::Narrow::List));
+
         assert_eq!(
             bridge.read_with(cx, |b, _| b
                 .session
@@ -485,7 +644,7 @@ mod tests {
                 .view_in(ViewId::MAIN)
                 .active
                 .clone()),
-            Some("b".into())
+            Some("a".into())
         );
     }
 
@@ -565,7 +724,15 @@ mod tests {
     fn phone_chat_row_drag_does_not_open_actions(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (_, _, cx) = phone_list(cx, &dir);
+        let pulses = Rc::new(std::cell::Cell::new(0));
+        let received = pulses.clone();
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::MenuFeedback(Rc::new(
+                move || received.set(received.get() + 1),
+            )))
+        });
         hold_row(cx, true);
+        assert_eq!(pulses.get(), 0);
         assert!(cx.debug_bounds("chat-action-info").is_none());
     }
 
@@ -588,7 +755,7 @@ mod tests {
                 .view_in(ViewId::MAIN)
                 .active
                 .clone()),
-            Some("b".into())
+            Some("a".into())
         );
     }
 
@@ -710,7 +877,7 @@ mod tests {
         let at = cx.debug_bounds("chat-settings").unwrap().center();
         cx.simulate_click(at, Default::default());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("name-field").is_some());
+        assert!(cx.debug_bounds("name-field").is_none());
         assert!(cx.debug_bounds("admin-rights").is_some());
 
         let at =
@@ -750,14 +917,26 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let mut team = group("g", "Local name", Rights::ALL);
+        team.role = Some(im_core::group::Role::Owner);
         team.title = "Public title".into();
         let (shell, bridge, cx) = phone(cx, &dir, team);
-        select_action("chat-action-rename-group", cx);
+        select_action("chat-action-rename", cx);
+        assert!(cx.debug_bounds("group-title-sheet").is_some());
+        bridge.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
         assert!(cx.debug_bounds("group-title-sheet").is_some());
         assert!(cx.debug_bounds("info-over").is_none());
         assert!(cx.debug_bounds("message-feed").is_some());
         cx.update(|window, cx| {
-            let title = shell.read(cx).info.read(cx).title.clone();
+            let title = shell
+                .read(cx)
+                .action_forms
+                .as_ref()
+                .unwrap()
+                .1
+                .read(cx)
+                .title
+                .clone();
             title.update(cx, |title, cx| {
                 assert_eq!(title.value().as_str(), "Public title");
                 title.set_value("New title", window, cx);
@@ -766,6 +945,115 @@ mod tests {
         let rename = cx.debug_bounds("group-title-save").unwrap().center();
         cx.simulate_click(rename, Default::default());
         assert_eq!(performed(&bridge, cx), ["Title New title"]);
+    }
+
+    #[gpui::test]
+    fn phone_admin_renames_locally_and_cannot_edit_shared_title(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut team = group("g", "Local", Rights::ALL);
+        team.role = Some(im_core::group::Role::Admin);
+        let (shell, bridge, cx) = phone(cx, &dir, team);
+        select_action("chat-action-rename", cx);
+        assert!(cx.debug_bounds("chat-action-rename-group").is_none());
+        assert!(cx.debug_bounds("rename-sheet").is_some());
+        cx.update(|window, cx| {
+            let info =
+                shell.read(cx).action_forms.as_ref().unwrap().1.clone();
+            info.update(cx, |i, cx| {
+                i.open_group_title(window, cx);
+                assert!(!i.title_open);
+                i.rename_field
+                    .update(cx, |f, cx| f.set_value("Mine", window, cx));
+                i.submit_rename(cx);
+            });
+        });
+        assert_eq!(performed(&bridge, cx), ["Rename Mine"]);
+    }
+
+    #[gpui::test]
+    fn closed_action_context_does_not_take_focus_from_new_group(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        hold_row(cx, false);
+        let rename =
+            cx.debug_bounds("chat-action-rename").unwrap().center();
+        cx.simulate_click(rename, Default::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            shell
+                .read(cx)
+                .new_chat
+                .clone()
+                .update(cx, |n, cx| n.new_group(window, cx))
+        });
+        cx.run_until_parked();
+        bridge.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let title = shell.read(cx).new_chat.read(cx).title.clone();
+            assert!(title.read(cx).focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn phone_context_invitation_result_stays_over_the_list(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let mut team = group("g", "Team", Rights::ALL);
+        team.role = Some(im_core::group::Role::Owner);
+        bridge.update(cx, |b, cx| {
+            b.session.state.snapshot.chats.push(team);
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.run_chat_action(
+                    ChatAction::Invite,
+                    "g".into(),
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        let invite = cx.debug_bounds("invite-once").unwrap().center();
+        cx.simulate_click(invite, Default::default());
+        cx.run_until_parked();
+        bridge.update(cx, |b, cx| {
+            let shot = b.session.state.snapshot.clone();
+            b.session.state.apply(im_app::worker::Event::Invitation(
+                zeroize::Zeroizing::new(format!(
+                    "tnom:{}",
+                    "A".repeat(557)
+                )),
+                shot,
+            ));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("invite-copy").is_some());
+        assert!(shell.read_with(cx, |s, _| s.narrow
+            == crate::model::layout::Narrow::List));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("a".into())
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("invite-copy").is_none());
     }
 
     #[gpui::test]

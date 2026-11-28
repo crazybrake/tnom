@@ -180,7 +180,11 @@ impl InfoPanel {
     }
 
     // Another chat puts its label into the field.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let state = &self.bridge.read(cx).session.state;
         let failed = super::composer::error_notice(state);
         if failed != self.seen_notice {
@@ -237,6 +241,13 @@ impl InfoPanel {
         let Some(chat) = state.active_chat_of(self.view) else {
             return;
         };
+        if crate::mobile::is_phone(cx)
+            && chat.kind == GroupKind::Group
+            && chat.role == Some(im_core::group::Role::Owner)
+        {
+            self.open_group_title(window, cx);
+            return;
+        }
         let label = clean_text(&chat.label);
         self.rename_field.update(cx, |field, cx| {
             field.set_value(label, window, cx);
@@ -254,6 +265,22 @@ impl InfoPanel {
         if !std::mem::take(&mut self.rename_open) {
             return;
         }
+        if crate::mobile::is_phone(cx)
+            && self
+                .bridge
+                .read(cx)
+                .session
+                .state
+                .active_chat_of(self.view)
+                .is_some_and(|c| {
+                    c.kind == GroupKind::Group
+                        && c.role == Some(im_core::group::Role::Owner)
+                })
+        {
+            self.refocus = true;
+            cx.notify();
+            return;
+        }
         let name = self.rename_field.read(cx).value().trim().to_owned();
         perform_in(&self.bridge, self.view, Action::Rename(name), cx);
         self.refocus = true;
@@ -264,6 +291,18 @@ impl InfoPanel {
         self.rename_open = false;
         self.refocus = true;
         cx.notify();
+    }
+
+    fn floating_forms(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let mut forms = self.group_sheets(window, cx);
+        if self.rename_open {
+            forms.push(self.rename_sheet(window, cx));
+        }
+        forms
     }
 
     fn rename_sheet(
@@ -331,31 +370,38 @@ impl InfoPanel {
         &self,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut controls =
-            self.chat_name_controls(div().flex().flex_col().gap_2(), cx);
         let state = &self.bridge.read(cx).session.state;
+        let owner = crate::mobile::is_phone(cx)
+            && state.active_chat_of(self.view).is_some_and(|c| {
+                c.kind == GroupKind::Group
+                    && c.role == Some(im_core::group::Role::Owner)
+            });
+        let mut controls = div().flex().flex_col().gap_2();
+        if !owner {
+            controls = self.chat_name_controls(controls, cx);
+        }
         if let Some(chat) = state.active_chat_of(self.view) {
-            if group_title_block(chat).is_none() {
-                controls = controls
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Group title, for all members"),
-                    )
-                    .child(field_row(
-                        div().child(clean_text(&chat.title)),
+            if chat.kind == GroupKind::Group {
+                let editable = group_title_block(chat).is_none()
+                    && (!crate::mobile::is_phone(cx) || owner);
+                let mut row = div().child(clean_text(&chat.title));
+                if editable {
+                    row = row.child(
                         form_button("settings-rename-group", cx)
                             .debug_selector(|| {
                                 "settings-rename-group".into()
                             })
-                            .label("Rename group")
+                            .label("Rename")
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     this.open_group_title(window, cx)
                                 },
                             )),
-                    ));
+                    );
+                }
+                controls = controls
+                    .child(div().text_sm().child("Group name"))
+                    .child(row);
             }
         }
         if self.is_group(cx) {
@@ -383,13 +429,11 @@ impl Render for InfoPanel {
         let state = &self.bridge.read(cx).session.state;
         let chat = state.active_chat_of(self.view);
         let (Some(chat), true) = (chat, self.open) else {
-            if crate::mobile::is_phone(cx)
-                && (self.invite_open || self.link_open || self.title_open)
-            {
+            if crate::mobile::is_phone(cx) && self.has_dialog() {
                 return div()
                     .absolute()
                     .size_0()
-                    .children(self.group_sheets(window, cx))
+                    .children(self.floating_forms(window, cx))
                     .into_any_element();
             }
             return div().absolute().size_0().into_any_element();
@@ -568,10 +612,7 @@ impl Render for InfoPanel {
                 focus.focus(window, cx)
             });
         }
-        let mut sheets = self.group_sheets(window, cx);
-        if self.rename_open {
-            sheets.push(self.rename_sheet(window, cx));
-        }
+        let sheets = self.floating_forms(window, cx);
         div()
             .id("info")
             .size_full()

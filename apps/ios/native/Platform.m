@@ -195,6 +195,40 @@ void im_native_password_input(bool secure) {
     });
 }
 
+void im_native_menu_feedback(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            im_native_menu_feedback();
+        });
+        return;
+    }
+    if (UIApplication.sharedApplication.applicationState
+        != UIApplicationStateActive) return;
+    void *window = gpui_ios_get_window();
+    if (!window) return;
+    UIViewController *controller = (__bridge UIViewController *)
+        gpui_ios_view_controller(window);
+    UIView *view = controller.viewIfLoaded;
+    if (!view.window || view.window.windowScene.activationState
+        != UISceneActivationStateForegroundActive) return;
+
+    static UIImpactFeedbackGenerator *feedback;
+    static __weak UIView *feedbackView;
+    if (!feedback || feedbackView != view) {
+        if (@available(iOS 17.5, *)) {
+            [feedbackView removeInteraction:feedback];
+            feedback = [UIImpactFeedbackGenerator
+                feedbackGeneratorWithStyle:UIImpactFeedbackStyleMedium
+                forView:view];
+        } else {
+            feedback = [[UIImpactFeedbackGenerator alloc]
+                initWithStyle:UIImpactFeedbackStyleMedium];
+        }
+        feedbackView = view;
+    }
+    [feedback impactOccurred];
+}
+
 @interface ImEditMenu () <UIEditMenuInteractionDelegate,
                           UIGestureRecognizerDelegate>
 @property(nonatomic, assign) void *gpuiWindow;

@@ -94,6 +94,7 @@ pub struct Sidebar {
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
     active: Option<ChatId>,
+    pub(crate) menu_target: Option<ChatId>,
     tapped: Option<(ChatId, Task<()>)>,
     scroll: VirtualListScrollHandle,
     phone_scroll_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -139,6 +140,7 @@ impl Sidebar {
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
             active: None,
+            menu_target: None,
             tapped: None,
             scroll: VirtualListScrollHandle::new(),
             phone_scroll_bounds: Rc::default(),
@@ -160,7 +162,11 @@ impl Sidebar {
             return;
         }
         self.seen = Some(seen);
-        let rows = chat_rows(state, &filter);
+        let rows = if crate::mobile::is_phone(cx) {
+            crate::model::chats::phone_chat_rows(state, &filter)
+        } else {
+            chat_rows(state, &filter)
+        };
         let active = state.view_in(self.view).active.clone();
         let moved = active != self.active;
         if filter_changed || moved {
@@ -189,6 +195,15 @@ impl Sidebar {
             let id = row.id.clone();
             self.select(id, cx);
         }
+    }
+
+    pub(crate) fn set_menu_target(
+        &mut self,
+        target: Option<ChatId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_target = target;
+        cx.notify();
     }
 
     pub(crate) fn request_menu(
@@ -344,7 +359,9 @@ impl Sidebar {
         let (selected, on_selected) = theme::selected(cx);
         let appearance = &self.bridge.read(cx).session.state.appearance;
         let feedback = selected.opacity(0.26);
-        let background = if tapped {
+        let background = if tapped
+            || self.menu_target.as_ref() == Some(&row.id)
+        {
             feedback
         } else if active {
             selected
@@ -498,6 +515,7 @@ impl Sidebar {
                                         )
                                         && !window.default_prevented()
                                     {
+                                        crate::mobile::menu_feedback(cx);
                                         window.prevent_default();
                                         cx.stop_propagation();
                                         let _ =

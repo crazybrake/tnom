@@ -137,6 +137,11 @@ impl Shell {
             || self.chat_appearance.is_some()
             || panel
             || info
+            || self.action_forms.as_ref().is_some_and(|(view, i, n)| {
+                i.read(cx).has_dialog()
+                    || n.read(cx).is_open()
+                    || !matches!(state.view_in(*view).panel, Panel::None)
+            })
         {
             layers.push(Layer::Dialog);
         }
@@ -556,6 +561,40 @@ impl Shell {
                     // the focus again.
                     self.composer.update(cx, |c, cx| c.cancel_code(cx));
                     self.focus_composer(window, cx);
+                } else if self
+                    .action_forms
+                    .as_ref()
+                    .is_some_and(|(_, i, _)| i.read(cx).has_dialog())
+                {
+                    let info =
+                        self.action_forms.as_ref().unwrap().1.clone();
+                    info.update(cx, |i, cx| i.close_dialog(cx));
+                    window.dismiss_virtual_keyboard();
+                    self.focus_default(window, cx);
+                } else if self.action_forms.as_ref().is_some_and(
+                    |(view, _, n)| {
+                        n.read(cx).is_open()
+                            || !matches!(
+                                self.bridge()
+                                    .read(cx)
+                                    .session
+                                    .state
+                                    .view_in(*view)
+                                    .panel,
+                                Panel::None
+                            )
+                    },
+                ) {
+                    let (view, _, codes) =
+                        self.action_forms.as_ref().unwrap().clone();
+                    codes.update(cx, |n, cx| n.close(window, cx));
+                    super::perform_in(
+                        self.bridge(),
+                        view,
+                        Action::ClosePanel,
+                        cx,
+                    );
+                    self.focus_default(window, cx);
                 } else if self.info.read(cx).has_dialog() {
                     self.info.update(cx, |info, cx| info.close_dialog(cx));
                 } else if self.feed.read(cx).has_dialog() {

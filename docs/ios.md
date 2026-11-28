@@ -91,11 +91,18 @@ translucent separator between rows, inset to the text. a chat with no
 messages shows its title without an empty preview line. row and
 virtual-list heights stay aligned when system text sizes change.
 
-hold a chat row to open Chat actions without opening the chat first. Rename
-changes the local chat name; Delete the Chat asks for confirmation. groups
-show Leave the Group and keep the existing owner-transfer restriction.
-dragging cancels a hold. the same actions are available from the chat
-ellipsis and Shift-F10; Esc closes the action sheet.
+hold a chat row to highlight it and open actions headed by the chat name.
+one short tactile pulse marks recognition; a tap or drag gives no pulse.
+the highlight ends on dismissal or action. all actions except Info open the
+required form or confirmation over the current screen without selecting the
+target chat. cancel keeps navigation and list position. Rename edits the
+shared title for an owner and the local name for another member.
+non-owners, including admins with edit rights, see the shared title as
+read-only. legacy owner local labels stay stored but the phone list and
+header show the shared title. Delete chat and Leave group keep confirmation
+and the owner-transfer restriction. dragging cancels a hold. the same
+actions are available from the chat ellipsis and Shift-F10; Esc closes the
+action sheet.
 
 verification opened from a participant card replaces that card and appears
 above chat Info and Settings. Not now and Esc close only the verification
@@ -128,16 +135,16 @@ code. the server code also starts a private chat and uses one invitation.
 the app shows when server access is unavailable.
 
 in a group, `⋯` opens the action sheet with **Info**, then **Invite** and
-**Rename group** when permitted. **Info** opens the same screen as tapping
-the chat header. Invite opens choices for a one-time code or a group link
-in a rounded centered sheet over the chat. the invitation and device-link
-screens use the system font for the code and provide Copy and a QR code.
-tap outside or press Esc to close it. Rename group opens a form over the
-chat. the new title appears locally once the change is saved and reaches
-the other members after sync. the rename forms focus their name fields and
-open the keyboard. tap a member in Info to open their details, or hold the
-row for the member's context actions. use Info to leave a group or delete a
-private chat. after you confirm **Leave**, sending to the group pauses
+**Rename**. **Info** opens the same screen as tapping the chat header.
+Invite opens choices for a one-time code or a group link in a rounded
+centered sheet over the chat. the invitation and device-link screens use
+the system font for the code and provide Copy and a QR code. tap outside or
+press Esc to close it. Rename opens a form over the current screen. the new
+title appears locally once the change is saved and reaches the other
+members after sync. the rename forms focus their name fields and open the
+keyboard. tap a member in Info to open their details, or hold the row for
+the member's context actions. use the chat menu to leave a group or delete
+a private chat. after you confirm **Leave**, sending to the group pauses
 until the result. on success, Info closes and Chats opens. on failure, the
 group stays available and Info shows the reason. if other members remain,
 the owner must give the owner role to another member first. Info explains

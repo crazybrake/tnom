@@ -64,6 +64,9 @@ pub struct Shell {
     pub(crate) menu: Option<(Entity<PopupMenu>, Point<Pixels>, Anchor)>,
     /// The chat of the open chat menu.
     pub(crate) menu_chat: Option<ChatId>,
+    pub(super) action_forms_watch: Option<Subscription>,
+    pub(super) action_forms:
+        Option<(ViewId, Entity<InfoPanel>, Entity<NewChat>)>,
     pub(super) phone_chat_actions_chat: Option<ChatId>,
     pub(super) phone_chat_actions_close: Option<Task<()>>,
     /// The layout of the last frame, for tests.
@@ -148,6 +151,31 @@ impl Shell {
             ),
             cx.observe_in(&bridge, window, |this, bridge, window, cx| {
                 this.check_gone(window, cx);
+                let state = &bridge.read(cx).session.state;
+                let stale_menu = this
+                    .phone_chat_actions_chat
+                    .as_ref()
+                    .is_some_and(|id| {
+                        !state.snapshot.chats.iter().any(|c| &c.id == id)
+                    });
+                let stale_form = this.action_forms.as_ref().is_some_and(
+                    |(view, _, _)| state.active_chat_of(*view).is_none(),
+                ) && !state.action_pending();
+                if stale_menu {
+                    this.phone_chat_actions_chat = None;
+                    this.phone_chat_actions_close = None;
+                    this.sidebar
+                        .update(cx, |s, cx| s.set_menu_target(None, cx));
+                }
+                if stale_form {
+                    this.action_forms_watch = None;
+                    if let Some((view, _, _)) = this.action_forms.take() {
+                        bridge.update(cx, |b, _| {
+                            b.session.state.remove_view(view)
+                        });
+                    }
+                    this.focus_default(window, cx);
+                }
                 if crate::mobile::is_phone(cx)
                     && bridge.update(cx, |bridge, _| {
                         bridge.session.state.take_chat_left(this.view)
@@ -278,6 +306,12 @@ impl Shell {
         ];
         let mut subscriptions = subscriptions;
         subscriptions.push(Self::intercept_keys(window, cx));
+        subscriptions.push(cx.on_release(|this, cx| {
+            if let Some((view, _, _)) = this.action_forms.take() {
+                this.bridge
+                    .update(cx, |b, _| b.session.state.remove_view(view));
+            }
+        }));
         let mut shell = Self {
             bridge,
             view,
@@ -292,6 +326,8 @@ impl Shell {
             header_focus: cx.focus_handle(),
             menu: None,
             menu_chat: None,
+            action_forms_watch: None,
+            action_forms: None,
             phone_chat_actions_chat: None,
             phone_chat_actions_close: None,
             last_layout: None,
@@ -1105,6 +1141,9 @@ impl Render for Shell {
                 move |window, cx| dismiss(&(), window, cx),
                 cx,
             ));
+        }
+        if let Some((_, info, codes)) = &self.action_forms {
+            screen = screen.child(info.clone()).child(codes.clone());
         }
         screen
             .child(self.new_chat.clone())

@@ -16,9 +16,15 @@ extern "C" {
         length: usize,
     ) -> i32;
     fn im_native_delete_password(account: *const std::ffi::c_char);
+    fn im_native_menu_feedback();
 }
 
 pub struct IosPlatform;
+
+pub fn menu_feedback() {
+    // Native code checks the active view on the UIKit main thread.
+    unsafe { im_native_menu_feedback() }
+}
 
 fn account(profile: &Path) -> Result<CString, KeychainError> {
     // The single sandbox profile keeps its name across app updates.

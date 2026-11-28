@@ -89,6 +89,11 @@ impl Shell {
         };
         let (title, subtitle) =
             header_lines(chat, state.chat_online(chat));
+        let title = if crate::mobile::is_phone(cx) {
+            crate::model::chats::phone_chat_name(chat)
+        } else {
+            title
+        };
         let has_menu = !crate::mobile::is_phone(cx)
             || !phone_chat_actions(chat, &state.snapshot.gateways)
                 .is_empty();

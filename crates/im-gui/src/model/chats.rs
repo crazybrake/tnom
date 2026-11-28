@@ -58,6 +58,37 @@ pub fn chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
         .collect()
 }
 
+/// Owners use the shared title; other members keep their local label.
+pub fn phone_chat_name(chat: &ChatView) -> String {
+    clean_text(
+        if chat.kind == GroupKind::Group
+            && chat.role == Some(im_core::group::Role::Owner)
+        {
+            &chat.title
+        } else {
+            &chat.label
+        },
+    )
+}
+
+pub fn phone_chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
+    let filter = filter.trim().to_lowercase();
+    ordered_chats(state)
+        .into_iter()
+        .filter_map(|chat| {
+            let title = phone_chat_name(chat);
+            title.to_lowercase().contains(&filter).then(|| ChatRow {
+                id: chat.id.clone(),
+                title,
+                preview: preview(chat),
+                unread: chat.unread,
+                mark: mark(state, chat),
+                group: chat.kind == GroupKind::Group,
+            })
+        })
+        .collect()
+}
+
 fn preview(chat: &ChatView) -> String {
     let Some(last) = chat.messages.last() else {
         return String::new();
@@ -183,5 +214,26 @@ mod tests {
         assert_eq!(rows[0].mark, RowMark::KeyChanged);
         assert_eq!(rows[1].mark, RowMark::Unverified);
         assert_eq!(rows[1].unread, 3);
+    }
+}
+
+#[cfg(test)]
+mod phone_names_tests {
+    use super::*;
+    #[test]
+    fn owner_uses_shared_title_and_member_uses_local_name() {
+        let mut team = crate::model::fixtures::group(
+            "g",
+            "Private",
+            im_core::group::Rights::ALL,
+        );
+        team.title = "Public".into();
+        team.role = Some(im_core::group::Role::Owner);
+        assert_eq!(phone_chat_name(&team), "Public");
+        let state = crate::model::fixtures::state(vec![team.clone()]);
+        assert!(phone_chat_rows(&state, "Private").is_empty());
+        assert_eq!(phone_chat_rows(&state, "Public")[0].title, "Public");
+        team.role = Some(im_core::group::Role::Admin);
+        assert_eq!(phone_chat_name(&team), "Private");
     }
 }

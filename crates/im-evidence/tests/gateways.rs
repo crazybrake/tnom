@@ -274,11 +274,16 @@ fn a_client_learns_the_features_of_a_gateway() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("alice")?;
     let features = alice.server_features(0)?;
-    let exact: std::collections::BTreeSet<String> =
-        ["answers", "balance", "invite_state", "make_right"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+    let exact: std::collections::BTreeSet<String> = [
+        "answers",
+        "balance",
+        "invite_state",
+        "make_right",
+        "transfer-v1",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     assert_eq!(features, exact);
     alice.server_features(0)?;
     assert_eq!(fixture.shared.count("hello"), 1);

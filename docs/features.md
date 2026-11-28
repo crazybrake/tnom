@@ -825,6 +825,13 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## server
 
+- transfer log (stage 3c, part 2): `im-server/src/objects.rs`
+  (`StoreSettings`, `append`, `remove_expired`), routes in
+  `im-server/src/lib.rs` (`CreateLog` with `log_kind`, `Append`, `Objects`,
+  the columns `kind` and `created`), the feature `transfer-v1`, and the
+  wire forms `LogKind`, `Operation::Objects`, `Reply::Objects` in
+  `im-wire`. tests: `im-server/tests/transfer.rs`, `im-wire` unit tests
+  (`a_create_log_with_no_kind_has_the_old_form`).
 - `im-server/src/lib.rs`: logs with read, write, and manage tokens, join
   boxes, records, deletion, enrollment. `main.rs` prints the server code
   `ims1:`. a join box takes 64 open requests (rows with no answer); tests:

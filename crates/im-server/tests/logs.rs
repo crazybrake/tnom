@@ -901,7 +901,13 @@ fn hello_names_the_range_and_the_features() {
     assert_eq!((min, max), (4, 4));
     assert_eq!(
         features,
-        ["answers", "balance", "invite_state", "make_right"]
+        [
+            "answers",
+            "balance",
+            "invite_state",
+            "make_right",
+            "transfer-v1",
+        ]
     );
 }
 

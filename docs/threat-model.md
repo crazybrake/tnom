@@ -288,6 +288,24 @@ authenticity in that case.
   removes it, and the oldest records go first. a person cannot be blocked
   for all time: a manager can always rotate and remove.
 
+### d4: a transfer log fills the server
+
+- attack: a person with access makes transfer logs, which drop nothing, to
+  fill the disk of the server.
+- control: a transfer log costs a chat token, as each new log. it holds at
+  most `--transfer-log-bytes` (default 2 GiB), takes at most
+  `--transfer-rate` (default 64 MiB) in each minute, and goes 7 days after
+  its creation. all records of the server count in `--total-bytes` (default
+  8 GiB); over it, each append gets `Quota`.
+- limit: a transfer log and a chat log share the total limit, so a full
+  server refuses chat appends too until the transfer logs go. the server
+  sees the size and the time of a transfer log (for example, the size of
+  the history of a person), and holds its ciphertext for up to 7 days; it
+  reads no content.
+- evidence: `a_full_transfer_log_refuses_and_keeps_its_records`,
+  `a_full_server_refuses_a_transfer_append`,
+  `a_transfer_log_goes_after_seven_days`.
+
 ## permission escalation threats
 
 ### e1: a writer reads or manages a log

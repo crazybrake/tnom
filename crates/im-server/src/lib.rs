@@ -1,4 +1,5 @@
 pub mod access;
+pub mod objects;
 pub mod stats;
 pub mod voucher;
 
@@ -22,7 +23,7 @@ use zeroize::Zeroizing;
 
 /// The names of the features of this server, sorted.
 pub const FEATURES: &[&str] =
-    &["answers", "balance", "invite_state", "make_right"];
+    &["answers", "balance", "invite_state", "make_right", "transfer-v1"];
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -32,7 +33,6 @@ const RATE_WINDOW: u64 = 60;
 const RATE_APPENDS: i64 = 300;
 const RATE_BYTES: i64 = 16 * 1024 * 1024;
 const MAX_JOIN_BOXES: i64 = 16;
-const TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const IDLE_LOG: u64 = 4 * RETENTION;
 /// How often a read moves the mark of a used log.
 const TOUCH_EVERY: u64 = 86_400;
@@ -46,7 +46,7 @@ pub struct QueueService {
     vault: Vault,
     clock: fn() -> u64,
     log_limit: u64,
-    total_limit: u64,
+    store: objects::StoreSettings,
     access: AccessSettings,
     identity: Option<Identity>,
     warned: Warned,
@@ -128,7 +128,9 @@ impl QueueService {
                         manage_hash BLOB NOT NULL,
                         next_seq INTEGER NOT NULL DEFAULT 1,
                         touched INTEGER NOT NULL DEFAULT 0,
-                        paid INTEGER NOT NULL DEFAULT 0
+                        paid INTEGER NOT NULL DEFAULT 0,
+                        kind INTEGER NOT NULL DEFAULT 0,
+                        created INTEGER NOT NULL DEFAULT 0
                     );
                     CREATE TABLE IF NOT EXISTS records (
                         log_id BLOB NOT NULL,
@@ -198,6 +200,21 @@ impl QueueService {
                          NOT NULL DEFAULT 0;",
                     )?;
                 }
+                // A log from before transfer logs is a chat log.
+                let kind: i64 = conn.query_row(
+                    "SELECT count(*) FROM pragma_table_info('logs')
+                     WHERE name = 'kind'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if kind == 0 {
+                    conn.execute_batch(
+                        "ALTER TABLE logs ADD COLUMN kind INTEGER
+                         NOT NULL DEFAULT 0;
+                         ALTER TABLE logs ADD COLUMN created INTEGER
+                         NOT NULL DEFAULT 0;",
+                    )?;
+                }
                 access::create_tables(conn)?;
                 match enrollment {
                     Some(token) => {
@@ -213,7 +230,7 @@ impl QueueService {
             vault,
             clock: system_time,
             log_limit: LOG_BYTES,
-            total_limit: TOTAL_BYTES,
+            store: objects::StoreSettings::default(),
             access: AccessSettings::default(),
             identity: None,
             warned: Warned::default(),
@@ -232,7 +249,16 @@ impl QueueService {
 
     /// Replaces the size limit of all records. Only tests call this.
     pub fn set_total_limit(&mut self, bytes: u64) {
-        self.total_limit = bytes;
+        self.store.total_bytes = bytes;
+    }
+
+    /// Replaces the limits of large objects and the total limit.
+    /// `tnomd` sets them at start.
+    pub fn set_store_settings(
+        &mut self,
+        settings: objects::StoreSettings,
+    ) {
+        self.store = settings;
     }
 
     /// Replaces the settings of access. `tnomd` sets them at start.
@@ -296,7 +322,7 @@ impl QueueService {
     pub fn stats(&mut self) -> Result<stats::Stats> {
         let now = (self.clock)();
         let today = (now / access::DAY) as i64;
-        let (total_limit, access_days) = (self.total_limit, today);
+        let (total_limit, access_days) = (self.store.total_bytes, today);
         self.vault.transaction(|conn| {
             let mut rows = conn.prepare(
                 "SELECT day, registrations, issued_chat, issued_invite,
@@ -430,7 +456,7 @@ impl QueueService {
         let limits = Limits {
             now: (self.clock)(),
             log_bytes: self.log_limit,
-            total_bytes: self.total_limit,
+            total_bytes: self.store.total_bytes,
         };
         let outcome = if version < MIN_VERSION {
             Outcome::Error(Code::Upgrade)
@@ -439,8 +465,10 @@ impl QueueService {
         } else {
             let settings = &self.access;
             let identity = self.identity.as_ref();
+            let store = &self.store;
             let result = self.vault.transaction(|conn| {
-                dispatch(conn, operation, &limits, settings, identity)
+                let parts = (settings, store, identity);
+                dispatch(conn, operation, &limits, parts)
             });
             match result {
                 Ok(reply) => Outcome::Ok(reply),
@@ -537,17 +565,19 @@ fn touch(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
 // join boxes. Their messages are already past retention.
 fn remove_idle_logs(conn: &Connection, limits: &Limits) -> Result<()> {
     let cutoff = limits.now.saturating_sub(IDLE_LOG) as i64;
+    // A transfer log has its own life (`objects::remove_expired`).
+    let idle = format!("touched<{cutoff} AND kind=0");
     conn.execute_batch(&format!(
         "DELETE FROM records WHERE log_id IN
-            (SELECT id FROM logs WHERE touched<{cutoff});
+            (SELECT id FROM logs WHERE {idle});
          DELETE FROM join_requests WHERE box_id IN
             (SELECT b.id FROM join_boxes b JOIN logs l ON b.log_id=l.id
-             WHERE l.touched<{cutoff});
+             WHERE l.{idle});
          DELETE FROM join_boxes WHERE log_id IN
-            (SELECT id FROM logs WHERE touched<{cutoff});
-         DELETE FROM logs WHERE touched<{cutoff};"
+            (SELECT id FROM logs WHERE {idle});
+         DELETE FROM logs WHERE {idle};"
     ))?;
-    Ok(())
+    objects::remove_expired(conn, limits.now)
 }
 
 // Removes the requests and answers of all join boxes that are past
@@ -605,7 +635,7 @@ fn log_payload(conn: &Connection, log: &LogId) -> Result<u64> {
 }
 
 // The payload of all logs, for the total limit and the statistics.
-fn stored_total(conn: &Connection) -> Result<u64> {
+pub(crate) fn stored_total(conn: &Connection) -> Result<u64> {
     let bytes: i64 = conn.query_row(
         "SELECT
            (SELECT coalesce(sum(length(payload)),0) FROM records)
@@ -667,6 +697,10 @@ fn check_room(
 // Removes records past retention, then the oldest records over the size
 // limit of the log.
 fn trim(conn: &Connection, log: &LogId, limits: &Limits) -> Result<()> {
+    // A transfer log drops no record.
+    if objects::is_transfer(conn, log)? {
+        return Ok(());
+    }
     evict_for(conn, log, 0, limits)
 }
 
@@ -905,8 +939,11 @@ fn dispatch(
     conn: &Connection,
     operation: Operation,
     limits: &Limits,
-    settings: &AccessSettings,
-    identity: Option<&Identity>,
+    (settings, store, identity): (
+        &AccessSettings,
+        &objects::StoreSettings,
+        Option<&Identity>,
+    ),
 ) -> Result<Reply> {
     let now = limits.now;
     match operation {
@@ -918,7 +955,9 @@ fn dispatch(
                 .map(|name| name.to_string())
                 .collect(),
         }),
-        Operation::Objects {} => reject(Code::Invalid),
+        Operation::Objects {} => {
+            Ok(Reply::Objects { endpoint: store.endpoint.clone() })
+        }
         Operation::CheckEnrollment { enrollment } => {
             enrolled(conn, &enrollment)?;
             Ok(Reply::Done)
@@ -931,10 +970,10 @@ fn dispatch(
             manage_hash,
             kind,
         } => {
-            // The transfer log comes with the module of large objects.
-            if kind == Some(im_wire::LogKind::Transfer) {
-                return reject(Code::Invalid);
-            }
+            let kind = match kind {
+                Some(im_wire::LogKind::Transfer) => objects::TRANSFER,
+                Some(im_wire::LogKind::Chat) | None => 0,
+            };
             let paid = match (enrollment, token) {
                 (Some(enrollment), None) => {
                     enrolled(conn, &enrollment)?;
@@ -967,14 +1006,16 @@ fn dispatch(
                 [&read_hash, &write_hash, &manage_hash];
             conn.execute(
                 "INSERT INTO logs(id,read_hash,write_hash,manage_hash,
-                 touched,paid) VALUES (?1,?2,?3,?4,?5,?6)",
+                 touched,paid,kind,created)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?5)",
                 params![
                     log.0.as_slice(),
                     hashes[0].0.as_slice(),
                     hashes[1].0.as_slice(),
                     hashes[2].0.as_slice(),
                     limits.now as i64,
-                    paid
+                    paid,
+                    kind
                 ],
             )?;
             Ok(Reply::Log { log })
@@ -982,7 +1023,13 @@ fn dispatch(
         Operation::Append { log, write, record, record_hash } => {
             authorize(conn, &log, &write, Access::Write)?;
             touch(conn, &log, limits)?;
-            append(conn, &log, &record, record_hash.as_ref(), limits)
+            let hash = record_hash.as_ref();
+            if objects::is_transfer(conn, &log)? {
+                return objects::append(
+                    conn, &log, &record, hash, now, store,
+                );
+            }
+            append(conn, &log, &record, hash, limits)
         }
         Operation::DeleteRecord { log, seq, token } => {
             delete_record(conn, &log, seq, &token)

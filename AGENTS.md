@@ -131,6 +131,7 @@ do not read whole directories. read only the lines that the task needs.
 | log service | [`crates/im-server/src/lib.rs`](crates/im-server/src/lib.rs) |
 | server executable | [`crates/im-server/src/main.rs`](crates/im-server/src/main.rs) |
 | server access, statistics | [`access.rs`](crates/im-server/src/access.rs), [`stats.rs`](crates/im-server/src/stats.rs) |
+| server large objects, transfer log | [`objects.rs`](crates/im-server/src/objects.rs) |
 | GUI: model, views, platform | [`model`](crates/im-gui/src/model/), [`views`](crates/im-gui/src/views/), [`platform`](crates/im-gui/src/platform/) |
 | terminal view | [`crates/im-tui/src/view/`](crates/im-tui/src/view/) |
 | keys and event loop | [`keys.rs`](crates/im-tui/src/keys.rs), [`app.rs`](crates/im-tui/src/app.rs) |

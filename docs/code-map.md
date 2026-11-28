@@ -150,6 +150,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   its options ([README](../README.md#usage) gives each option).
 - [`lib.rs`](../crates/im-server/src/lib.rs): `QueueService`, logs,
   requests, and the server features.
+- [`objects.rs`](../crates/im-server/src/objects.rs): large objects: the
+  transfer log, its limits (`StoreSettings`), and its removal after 7 days.
 - [`access.rs`](../crates/im-server/src/access.rs): registrations, rights,
   token keys, spent sets.
 - [`voucher.rs`](../crates/im-server/src/voucher.rs): a re-export of the

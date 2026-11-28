@@ -330,6 +330,12 @@ give timely new-message notifications; APNs remains a later integration.
 
 ## checks and known limits
 
+on 2026-11-28, the centered-overlay and list-separation build `0a4fa50`
+passed 202 GUI view tests and the simulator and physical-device builds. the
+existing iPhone app was updated in place and launched. this does not mark
+the lowered-screen Reachability scenario as checked. the full workspace and
+native input suite were not repeated for this view-only change.
+
 verification on 2026-11-28: the unsigned simulator build, the full
 workspace test run (1646 passed, five ignored), and the focused send and
 large-text regressions passed. the native ownership handoff test passed.

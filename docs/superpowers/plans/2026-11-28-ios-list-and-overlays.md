@@ -31,7 +31,7 @@ lowered-screen check succeeds.
       formatting checks, with no repeated full workspace run.
 - [x] update README, feature map, iOS notes and stage status. retain
       explicit limits for Reachability and live checks.
-- [ ] commit and push the stage, build the device target, sign with ignored
+- [x] commit and push the stage, build the device target, sign with ignored
       local settings, update the same app container, and verify
       installation and launch separately.
 
@@ -53,6 +53,13 @@ lowered-screen check succeeds.
   from a physical lowered-screen check.
 - the full workspace and native input suite are not repeated for this
   view-only stage.
+
+## device delivery
+
+on 2026-11-28, code commit `0a4fa50` built for the physical iPhone. the
+signed bundle and team matched the existing installation. CoreDevice
+accepted the in-place installation and application launch. no profile reset
+was performed. the owner's visual and Reachability checks remain separate.
 
 ## links and references
 

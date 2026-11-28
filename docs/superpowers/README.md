@@ -74,7 +74,7 @@ state is in the table below.
 | iOS chat actions and controls | [design](specs/2026-11-22-ios-chat-actions-design.md) | [plan](plans/2026-11-22-ios-chat-actions.md) | implemented, simulator checked, and installed |
 | iOS notices and verification | live defect reports | [plan](plans/2026-11-28-ios-notices-verification.md) | implemented; automated checks passed; live check pending |
 | iOS chat list actions | design in plan | [plan](plans/2026-11-28-ios-chat-list-actions.md) | implemented; automated checks passed; live check pending |
-| iOS list separation and overlays | design in plan | [plan](plans/2026-11-28-ios-list-and-overlays.md) | implemented; automated checks passed; device update pending |
+| iOS list separation and overlays | design in plan | [plan](plans/2026-11-28-ios-list-and-overlays.md) | implemented; automated checks passed; installed and launched at `0a4fa50`; live UI checks pending |
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 
 

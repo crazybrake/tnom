@@ -774,7 +774,7 @@ fn read_setup(
     let mut phone = fixture.client("a2")?;
     alice.set_link_pause(Duration::ZERO);
     link(&mut alice, &mut phone, &mut [], "Phone")?;
-    let (mut bob, b_chat) = contact(&fixture, &mut alice, "b")?;
+    let (mut bob, b_chat) = contact(fixture, &mut alice, "b")?;
     let a_chat = only_chat(&alice)?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     let p_chat = only_chat(&phone)?;

@@ -3,7 +3,7 @@
 //! The later record of the self log wins; the read marker only grows.
 
 use super::state::*;
-use super::transfer::{chat_of, SelfApp, EVENT_VERSION};
+use super::transfer::{chat_of, ChatOffer, SelfApp, EVENT_VERSION};
 use super::Client;
 use crate::group::MemberId;
 use anyhow::Result;
@@ -18,6 +18,8 @@ pub(super) const MAX_WAITING_DATA: usize = 512;
 /// A read marker goes when the person read nothing in the chat for
 /// this many seconds.
 pub(super) const READ_QUIET: u64 = 3;
+/// The longest JSON of one `data` event; a longer change is split.
+pub(super) const MAX_DATA: usize = 16 * 1024;
 
 /// The changes of one chat. A missing field is no change; a null in
 /// `label` or `verified`, or in a list entry, removes the value.
@@ -124,10 +126,38 @@ pub(super) fn apply(state: &mut State, seq: u64, data: &ChatData) {
         wait(state, seq, data);
         return;
     };
-    let chat = &mut state.chats[index];
+    apply_to(&mut state.chats[index], Some(seq), data);
+}
+
+/// Applies the own data in the offer of a new chat. It sets no seq, so
+/// each later record wins over it.
+pub(super) fn apply_offer(chat: &mut Chat, offer: &ChatOffer) {
+    let Ok(gid) = Blob::new(chat.group.clone().unwrap_or_default()) else {
+        return;
+    };
+    let mut data = ChatData::new(gid);
+    data.verified = offer.verified.clone().map(Some);
+    data.aliases = offer
+        .aliases
+        .iter()
+        .map(|(member, name)| (member.clone(), Some(name.clone())))
+        .collect();
+    data.checked = offer
+        .checked
+        .iter()
+        .map(|(member, at)| (member.clone(), Some(*at)))
+        .collect();
+    data.read = Some(offer.read_seq);
+    apply_to(chat, None, &data);
+}
+
+// A record at `seq` takes a value when it is later than the one that
+// set it; the snapshot of an offer (`None`) takes it and sets no seq.
+fn apply_to(chat: &mut Chat, seq: Option<u64>, data: &ChatData) {
+    let newer = |slot: &mut u64| seq.is_none_or(|seq| take(slot, seq));
     if let Some(label) = &data.label {
         let valid = label.as_deref().is_none_or(valid_label);
-        if valid && take(&mut chat.synced.label, seq) {
+        if valid && newer(&mut chat.synced.label) {
             chat.label.clone_from(label);
         }
     }
@@ -137,7 +167,7 @@ pub(super) fn apply(state: &mut State, seq: u64, data: &ChatData) {
                 && chat.peer.as_ref() == Some(&mark.peer)
                 && chat.candidate.is_none()
         });
-        if valid && take(&mut chat.synced.verified, seq) {
+        if valid && newer(&mut chat.synced.verified) {
             chat.verified.clone_from(verified);
         }
     }
@@ -149,9 +179,7 @@ pub(super) fn apply(state: &mut State, seq: u64, data: &ChatData) {
             }
             None => true,
         };
-        if valid
-            && take(member_slot(&mut chat.synced.aliases, member), seq)
-        {
+        if valid && newer(member_slot(&mut chat.synced.aliases, member)) {
             chat.aliases.retain(|(known, _)| known != member);
             if let Some(name) = alias {
                 chat.aliases.push((member.clone(), name.clone()));
@@ -161,9 +189,7 @@ pub(super) fn apply(state: &mut State, seq: u64, data: &ChatData) {
     for (member, at) in &data.checked {
         let valid = at.is_none()
             || (in_group(chat, member) && *member != chat.own);
-        if valid
-            && take(member_slot(&mut chat.synced.checked, member), seq)
-        {
+        if valid && newer(member_slot(&mut chat.synced.checked, member)) {
             chat.checked.retain(|(known, _)| known != member);
             if let Some(at) = at {
                 chat.checked.push((member.clone(), *at));
@@ -234,7 +260,94 @@ pub(super) fn queue_reads(state: &mut State, now: u64, all: bool) -> bool {
     !due.is_empty()
 }
 
+// The own data of a chat as records of at most `MAX_DATA`: only the
+// set values, no removal.
+fn snapshot(chat: &Chat, gid: &Blob) -> Vec<ChatData> {
+    let mut first = ChatData::new(gid.clone());
+    first.label = chat.label.clone().map(Some);
+    first.verified = chat.verified.clone().map(Some);
+    first.read = (chat.read_seq > 0).then_some(chat.read_seq);
+    let mut records = vec![first];
+    let fits = |data: &ChatData| {
+        let app =
+            SelfApp::Data { version: EVENT_VERSION, data: data.clone() };
+        serde_json::to_vec(&app).is_ok_and(|bytes| bytes.len() <= MAX_DATA)
+    };
+    for (member, name) in &chat.aliases {
+        let last = records.last_mut().expect("one record");
+        last.aliases.push((member.clone(), Some(name.clone())));
+        if !fits(last) {
+            let entry = last.aliases.pop().expect("pushed");
+            let mut next = ChatData::new(gid.clone());
+            next.aliases.push(entry);
+            records.push(next);
+        }
+    }
+    for (member, at) in &chat.checked {
+        let last = records.last_mut().expect("one record");
+        last.checked.push((member.clone(), Some(*at)));
+        if !fits(last) {
+            let entry = last.checked.pop().expect("pushed");
+            let mut next = ChatData::new(gid.clone());
+            next.checked.push(entry);
+            records.push(next);
+        }
+    }
+    records.retain(|data| !is_empty(data));
+    records
+}
+
+fn is_empty(data: &ChatData) -> bool {
+    data.label.is_none()
+        && data.verified.is_none()
+        && data.read.is_none()
+        && data.aliases.is_empty()
+        && data.checked.is_empty()
+}
+
+/// The first sync after the update to stage 3b: each chat sends the
+/// values that this device holds, once. True when it changed the state.
+pub(super) fn first_sync(state: &mut State) -> bool {
+    let due = state.own.as_ref().is_some_and(|own| !own.data_sent);
+    if !due || !linked(state) {
+        return false;
+    }
+    for index in 0..state.chats.len() {
+        let chat = &state.chats[index];
+        let Some(gid) = chat.group.clone().and_then(|g| Blob::new(g).ok())
+        else {
+            continue;
+        };
+        for record in snapshot(chat, &gid) {
+            queue(state, index, |data| *data = record);
+        }
+        let chat = &mut state.chats[index];
+        chat.read_told = chat.read_seq;
+    }
+    if let Some(own) = state.own.as_mut() {
+        own.data_sent = true;
+    }
+    true
+}
+
 impl Client {
+    /// Sends the own data once after the update to stage 3b. A pass
+    /// with nothing to send writes no state.
+    pub(super) fn first_data_sync(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let due = state.own.as_ref().is_some_and(|own| !own.data_sent);
+        if !due || !linked(&state) {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if first_sync(&mut state) {
+                state.save(conn)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Queues the read markers that are due. A pass with none writes
     /// no state.
     pub(super) fn queue_reads(&mut self, all: bool) -> Result<()> {
@@ -349,6 +462,45 @@ pub(super) fn drop_waiting(state: &mut State, gid: &[u8]) {
     }
 }
 
+#[cfg(feature = "test-hooks")]
+impl Client {
+    /// Renames a chat with no record, as a build of before 3b did.
+    pub fn rename_unsynced(&mut self, id: &str, name: &str) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            state.chats[index].label = Some(name.to_owned());
+            state.save(conn)
+        })
+    }
+
+    /// Verifies a direct chat with no record, as a build of before 3b.
+    pub fn verify_unsynced(&mut self, id: &str, code: &str) -> Result<()> {
+        self.verify(id.to_owned(), code)?;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.outbox
+                    .retain(|app| !matches!(app, SelfApp::Data { .. }));
+            }
+            let index = state.chat_index(id)?;
+            state.chats[index].synced = Synced::default();
+            state.save(conn)
+        })
+    }
+
+    /// Makes the profile look as one of before stage 3b.
+    pub fn forget_data_sent(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.data_sent = false;
+            }
+            state.save(conn)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,6 +555,7 @@ mod tests {
                 outbox: Vec::new(),
                 adopts: Vec::new(),
                 waiting_data: Vec::new(),
+                data_sent: false,
             }),
         }
     }
@@ -613,6 +766,44 @@ mod tests {
         rename(&mut state, "mine");
         assert!(state.own.as_ref().unwrap().outbox.is_empty());
         assert_eq!(state.chats[0].synced.label, 0);
+    }
+
+    #[test]
+    fn a_large_first_sync_splits_into_records() {
+        let mut state = linked();
+        let names: Vec<(MemberId, String)> = (0..200u8)
+            .map(|n| (MemberId(Fixed([n; 32])), format!("{n:0>32}")))
+            .collect();
+        state.chats[1].aliases.clone_from(&names);
+        state.chats[1].label = Some("Team".into());
+        assert!(first_sync(&mut state));
+        let own = state.own.as_ref().unwrap();
+        assert!(own.data_sent);
+        let mut seen = Vec::new();
+        let mut records = 0;
+        for app in &own.outbox {
+            let SelfApp::Data { data, .. } = app else { panic!() };
+            assert!(serde_json::to_vec(app).unwrap().len() <= MAX_DATA);
+            if data.gid.data() == [3; 32] {
+                records += 1;
+                for (member, name) in &data.aliases {
+                    seen.push((member.clone(), name.clone().unwrap()));
+                }
+            }
+        }
+        assert!(records > 1);
+        assert_eq!(seen, names);
+        assert!(!first_sync(&mut state));
+    }
+
+    #[test]
+    fn the_first_sync_sends_no_removal() {
+        let mut state = linked();
+        assert!(first_sync(&mut state));
+        for app in &state.own.as_ref().unwrap().outbox {
+            let SelfApp::Data { data, .. } = app else { panic!() };
+            assert!(data.label.is_none() && data.verified.is_none());
+        }
     }
 
     #[test]

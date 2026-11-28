@@ -140,6 +140,10 @@ pub(super) struct OwnDevices {
     /// not on this device yet.
     #[serde(default)]
     pub waiting_data: Vec<(u64, super::own_data::ChatData)>,
+    /// This device sent the own data of each chat once; a profile of
+    /// before stage 3b has not.
+    #[serde(default)]
+    pub data_sent: bool,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -1800,6 +1804,7 @@ mod tests {
             outbox: Vec::new(),
             adopts: Vec::new(),
             waiting_data: Vec::new(),
+            data_sent: true,
         };
         serde_json::to_value(own).unwrap()
     }

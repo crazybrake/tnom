@@ -356,6 +356,7 @@ impl Client {
                 outbox: Vec::new(),
                 adopts: Vec::new(),
                 waiting_data: Vec::new(),
+                data_sent: true,
             });
             state.save(conn)
         })
@@ -519,6 +520,7 @@ impl Client {
                 outbox: Vec::new(),
                 adopts: Vec::new(),
                 waiting_data: Vec::new(),
+                data_sent: true,
             });
             state.save(conn)
         })?;

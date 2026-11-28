@@ -144,6 +144,19 @@ pub(super) struct ChatOffer {
     /// reads such an offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<ConnectionInfo>,
+    /// The own data of the chat (stage 3b); an old offer has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<(MemberId, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<Compared>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<(MemberId, u64)>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub read_seq: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// Why a new device does not join a chat yet.
@@ -859,18 +872,19 @@ fn join_direct(
         chat_crypto::forget(conn, &joined)?;
         return Err(invalid());
     }
-    let mut chat = Chat::new(offer.root, Stage::Ready, gateway)?;
+    let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
     chat.group = Some(joined);
     chat.maker = arrival.maker;
     chat.leaf = Some(arrival.leaf);
     chat.peer = Some(peer);
-    chat.creator = offer.creator;
-    chat.log = Some(offer.log);
-    chat.manage = offer.manage;
-    chat.label = offer.label;
+    chat.creator = offer.creator.clone();
+    chat.log = Some(offer.log.clone());
+    chat.manage = offer.manage.clone();
+    chat.label.clone_from(&offer.label);
     chat.kind = offer.kind;
     chat.cursor = seq;
     chat.refresh_devices(conn)?;
+    super::own_data::apply_offer(&mut chat, &offer);
     Ok(chat)
 }
 
@@ -908,11 +922,12 @@ fn join_group_chat(
     }
     let group = chat.group_state.clone().ok_or_else(invalid)?;
     let (write, manage) = super::group::tokens(&group, &offer.root);
-    let log = offer.log;
+    let log = offer.log.clone();
     chat.writable = write && log.write != Fixed([0; 32]);
     chat.log = Some(log);
-    chat.manage = offer.manage.filter(|_| manage);
-    chat.label = offer.label;
+    chat.manage = offer.manage.clone().filter(|_| manage);
+    chat.label.clone_from(&offer.label);
+    super::own_data::apply_offer(&mut chat, &offer);
     Ok(chat)
 }
 
@@ -1029,6 +1044,10 @@ pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
         own_name: super::names::own_name(chat, &chat.own)
             .map(str::to_owned),
         gateway,
+        aliases: chat.aliases.clone(),
+        verified: chat.verified.clone(),
+        checked: chat.checked.clone(),
+        read_seq: chat.read_seq,
     })
 }
 
@@ -1500,6 +1519,10 @@ mod tests {
                 label: None,
                 own_name: None,
                 gateway: None,
+                aliases: Vec::new(),
+                verified: None,
+                checked: Vec::new(),
+                read_seq: 0,
             }),
             secret: Secret::new(Zeroizing::new(vec![7; 32])),
         }
@@ -1620,6 +1643,7 @@ mod tests {
             outbox: Vec::new(),
             adopts: Vec::new(),
             waiting_data: Vec::new(),
+            data_sent: true,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(
@@ -1663,6 +1687,10 @@ mod tests {
                 label: None,
                 own_name: None,
                 gateway: None,
+                aliases: Vec::new(),
+                verified: None,
+                checked: Vec::new(),
+                read_seq: 0,
             };
             Ok((primary_state(&id(1)), offer, secret))
         })

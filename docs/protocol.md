@@ -1106,6 +1106,19 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    device waits (at most 512 records) until the chat comes; a `left` drops
    the waiting records of its chat. an old build ignores this kind.
 
+an `offer` (and a `root`) also carries the own data of its chat: `aliases`
+(pairs of member and name), `verified`, `checked` (pairs of member and
+time), and `read_seq`. each is missing when empty, so an old build reads
+the offer. the new device applies them with the checks of `data` and keeps
+no seq for them, so each later `data` record wins.
+
+a profile of before stage 3b sends its own data once, after the update,
+when the person has two or more devices: one or more `data` records for
+each chat with only the values that this device holds and no removal, and
+each record at most 16 KiB of JSON. so the first sync of one device cannot
+erase the values of another. `own.data_sent` in the state marks that it is
+done; a profile made after stage 3b starts with it set.
+
 the order for one chat is `offer`, `leaf`, `link`, `package`, then the Add
 commit, then `welcome`. the link of a leaf needs the leaf key first, so D2
 sends the leaf key, D1 signs the link, and D2 sends the key package. the

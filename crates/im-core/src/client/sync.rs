@@ -617,6 +617,10 @@ impl Client {
         if let Err(error) = self.refresh_told() {
             first.get_or_insert(error);
         }
+        // The own data goes once after the update to stage 3b.
+        if let Err(error) = self.first_data_sync() {
+            first.get_or_insert(error);
+        }
         // A read marker goes after a quiet time, with the welcomes.
         if let Err(error) = self.queue_reads(false) {
             first.get_or_insert(error);

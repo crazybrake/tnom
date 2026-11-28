@@ -849,3 +849,71 @@ fn a_read_before_quit_reaches_the_other_device() -> Result<()> {
     assert_eq!(view(&phone, &p_chat)?.unread, 0);
     Ok(())
 }
+
+#[test]
+fn a_new_device_gets_the_data_of_each_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, _, a_group, _) =
+        shared_group(&fixture)?;
+    let member = other_member(&alice, &a_group)?;
+    alice.set_alias(a_group.clone(), &member.id, Some("Bobby"))?;
+    alice.verify_member(a_group.clone(), &member.id, &member.code)?;
+    alice.rename(a_group.clone(), "Our team")?;
+    bob.send(only_chat(&bob)?, "hello")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    alice.mark_read(a_group.clone())?;
+    alice.flush_reads()?;
+    let mut tablet = fixture.client("a3")?;
+    link(&mut alice, &mut tablet, &mut [&mut bob, &mut phone], "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut tablet])?;
+    let t_group = only_chat(&tablet)?;
+    let seen = view(&tablet, &t_group)?;
+    assert_eq!(seen.label, "Our team");
+    let bob_seen = other_member(&tablet, &t_group)?;
+    assert_eq!(bob_seen.alias.as_deref(), Some("Bobby"));
+    assert!(bob_seen.verified);
+    assert_eq!(seen.unread, 0);
+    Ok(())
+}
+
+#[test]
+fn the_first_sync_keeps_the_data_of_both_devices() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    let a_bob = only_chat(&alice)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_bob = only_chat(&phone)?;
+    // Data of before stage 3b: set with no sync, as an old build did.
+    alice.rename_unsynced(&a_bob, "Bob B")?;
+    let code = view(&phone, &p_bob)?.verification_code;
+    phone.verify_unsynced(&p_bob, &code)?;
+    alice.forget_data_sent()?;
+    phone.forget_data_sent()?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    for (client, id) in [(&alice, &a_bob), (&phone, &p_bob)] {
+        let chat = view(client, id)?;
+        assert_eq!(chat.label, "Bob B");
+        assert_eq!(chat.verification, Verification::Verified);
+    }
+    Ok(())
+}
+
+#[test]
+fn data_set_on_a_new_chat_of_the_other_device_arrives() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut dave, _) = contact(&fixture, &mut phone, "d")?;
+    let p_chat = only_chat(&phone)?;
+    phone.rename(p_chat, "Dave D")?;
+    settle(&mut [&mut alice, &mut phone, &mut dave])?;
+    let a_chat = only_chat(&alice)?;
+    assert_eq!(view(&alice, &a_chat)?.label, "Dave D");
+    Ok(())
+}

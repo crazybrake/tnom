@@ -1664,6 +1664,22 @@ measurements: `the_time_of_a_request_over_loopback` (ignored,
 `im-net/tests/tls.rs`) gives about 60 us for a request on loopback, so the
 TLS path itself adds nothing.
 
+## iOS signed build cache across devices
+
+found during two-phone installation on 2026-11-28. reusing the same signed
+derived-data directory for different phone destinations let Xcode thin
+Assets.car for the second device without rerunning CodeSign. installation
+was accepted, but local strict signature verification then reported a
+modified sealed resource. the second launch was separately blocked because
+its screen was locked.
+
+a fresh signed derived-data directory is the installation workaround.
+update [install.sh][ios-install] to isolate destination-specific signing
+outputs or force a new seal after asset thinning. verify the signed app
+before installation and test two different destinations in sequence.
+
+[ios-install]: ../apps/ios/install.sh
+
 ## simulator bundle identity
 
 [build.sh][ios-build] can inherit the physical bundle ID from the local

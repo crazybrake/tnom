@@ -79,7 +79,7 @@ state is in the table below.
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 | iOS list swipe and panel follow-ups | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-list-swipe-and-panels.md) | checked, installed and launched at `fba7dc0`; live UI check pending |
 | iOS first entry and server details | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-first-open-server-info.md) | checked, installed and launched at `9990ae1`; live check pending |
-| iOS pending verification guidance | owner clarification on 2026-11-28 | [plan](plans/2026-11-28-ios-pending-verification.md) | in progress |
+| iOS pending verification guidance | owner clarification on 2026-11-28 | [plan](plans/2026-11-28-ios-pending-verification.md) | installed `469c3bc` on both phones; one launch awaits unlock |
 
 
 ## the next stages

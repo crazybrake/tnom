@@ -19,10 +19,10 @@ explanation. enable it when a ready snapshot arrives.
   `phone_pending_verify_explains_wait_and_enables_after_connection`.
 - [x] update the pending banner and phone Info. preserve the existing
   verification checks and hide expired-chat verification as before.
-- [ ] run GUI library tests, GUI Clippy, review, and simulator/device
+- [x] run GUI library tests, GUI Clippy, review, and simulator/device
       builds. update the development phones without changing their
       profiles.
-- [ ] record delivery and push.
+- [x] record delivery and push.
 
 ## verification
 
@@ -30,7 +30,14 @@ explanation. enable it when a ready snapshot arrives.
 - GUI library: 380 passed, one ignored; GUI Clippy and simulator build
   passed. review found no material issue.
 - local links and the diff check passed. formatting warnings are unchanged
-  from the baseline. physical-device delivery is next.
+  from the baseline.
+- code `469c3bc` was pushed, built for device, and installed in place on
+  both development phones. one launch passed; the other was refused with
+  Locked and still needs the owner to unlock the phone.
+- switching destinations exposed a signed-resource cache defect. a fresh
+  signed derived-data directory passed strict signature verification and
+  was installed on the second phone. the installer follow-up is in the
+  [backlog](../../backlog.md#ios-signed-build-cache-across-devices).
 
 ## limits
 

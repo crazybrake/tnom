@@ -370,6 +370,15 @@ the GUI. terminal confirmations remain available. linked-worktree git
 metadata is watched when building the GUI, so About refreshes its build ID
 after a commit.
 
+on 2026-11-28, pending-verification build `469c3bc` passed 380 GUI tests
+with one ignored, GUI Clippy and simulator/device builds. both development
+phones were updated in place. one launched; the other refused launch with
+Locked until the owner unlocks it. a fresh signed build directory avoided
+an asset-thinning signature cache defect; its strict signature check passed
+before installation. the installer follow-up is in the
+[backlog](backlog.md#ios-signed-build-cache-across-devices). the full
+workspace and native input suite were not repeated.
+
 on 2026-11-28, first-entry and server-details build `9990ae1` passed 379
 GUI tests with one ignored, GUI Clippy, and simulator/device builds. the
 same iPhone app was updated in place and launched; signature and current

@@ -88,6 +88,7 @@ each chat").
 the load tests measure the server and the clients with 1000 and 10 000
 people and with crashes ([backlog](../backlog.md), "end-to-end load and
 crash tests with 1000 and 10 000 people", "load and memory measurements").
+async I/O and the load tests are in [release 0.1](../release.md).
 
 the reply with a quote waits for a later stage ([backlog](../backlog.md),
 "reply to a message"). the other candidates are in the

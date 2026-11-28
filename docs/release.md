@@ -18,7 +18,10 @@ the owner decided on 2026-11-21:
 - users: the owner and a few friends, on the server of the owner.
 - clients: the terminal client `tnom` and the macOS client `tnom-gui`. the
   iOS client waits for a later release.
-- stages: gateways E, devices 3b, and devices 3c are in 0.1.
+- stages: gateways E, devices 3b, devices 3c, async I/O, and the load tests
+  are in 0.1 (async I/O and the load tests added on 2026-11-28). after
+  async I/O no operation blocks ([coding style](rules/code.md), "waits and
+  locks").
 - name: the product is `tnom`, "Trust No One Messenger" (2026-11-24). the
   executables are `tnom`, `tnom-gui`, and `tnomd`, and each code starts
   with `tnom:`.

@@ -42,7 +42,7 @@ fn small(log: u64, rate: u64, total: u64) -> StoreSettings {
         transfer_log_bytes: log,
         transfer_rate_bytes: rate,
         total_bytes: total,
-        endpoint: None,
+        ..StoreSettings::default()
     }
 }
 
@@ -335,4 +335,28 @@ fn an_empty_record_counts_against_the_rate() {
         assert!(appended(append(&mut service, &transfer, 0)));
     }
     assert!(quota(append(&mut service, &transfer, 0)));
+}
+
+#[test]
+fn transfer_logs_leave_room_for_chats() {
+    let settings = StoreSettings {
+        transfer_total_bytes: charged(2, 1000),
+        ..StoreSettings::default()
+    };
+    let (_dir, mut service) = service(settings);
+    let first = log(&mut service, Some(LogKind::Transfer));
+    let second = log(&mut service, Some(LogKind::Transfer));
+    let chat = log(&mut service, None);
+    assert!(appended(append(&mut service, &first, 1000)));
+    assert!(appended(append(&mut service, &second, 1000)));
+    assert!(quota(append(&mut service, &second, 1000)));
+    assert!(quota(append(&mut service, &first, 1000)));
+    assert!(appended(append(&mut service, &chat, 100_000)));
+}
+
+#[test]
+fn the_transfer_reserve_defaults_to_half_of_the_total() {
+    let settings = StoreSettings::default();
+    assert_eq!(settings.transfer_total_bytes, 4 << 30);
+    assert_eq!(settings.total_bytes, 8 << 30);
 }

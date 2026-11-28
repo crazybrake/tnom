@@ -328,7 +328,8 @@ each log has a `kind` (0 a chat log, 1 a transfer log) and the time of its
 creation, `created`. a database of before transfer logs gets both columns
 at its open, with 0, so each old log is a chat log. a transfer log drops no
 record: an append over its size (`--transfer-log-bytes`), its byte rate
-(`--transfer-rate`), or the total of the server (`--total-bytes`) is
+(`--transfer-rate`), the room of all transfer logs
+(`--transfer-total-bytes`), or the total of the server (`--total-bytes`) is
 refused. it is not an idle log and has no retention of 14 days; the server
 removes it, with its records and any join box, 7 days after `created`, also
 when nobody read it, at the start of each request (the index

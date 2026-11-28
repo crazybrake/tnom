@@ -246,6 +246,15 @@ struct StoreArgs {
         value_parser = parse_size
     )]
     total_bytes: u64,
+    /// The most bytes of all transfer logs together; less than
+    /// --total-bytes, so that the rest stays for the chats
+    #[arg(
+        long,
+        default_value = "4GiB",
+        value_name = "SIZE",
+        value_parser = parse_size
+    )]
+    transfer_total_bytes: u64,
     /// The endpoint of large objects that clients use; none is the
     /// endpoint of the server
     #[arg(long, value_name = "HOST:PORT")]
@@ -253,13 +262,18 @@ struct StoreArgs {
 }
 
 impl StoreArgs {
-    fn settings(&self) -> StoreSettings {
-        StoreSettings {
+    fn settings(&self) -> Result<StoreSettings, &'static str> {
+        if self.transfer_total_bytes >= self.total_bytes {
+            return Err("--transfer-total-bytes must be less than \
+                --total-bytes, so that room stays for the chats");
+        }
+        Ok(StoreSettings {
             transfer_log_bytes: self.transfer_log_bytes,
             transfer_rate_bytes: self.transfer_rate,
             total_bytes: self.total_bytes,
+            transfer_total_bytes: self.transfer_total_bytes,
             endpoint: self.objects_endpoint.clone(),
-        }
+        })
     }
 }
 
@@ -695,7 +709,8 @@ fn serve(
     settings: AccessSettings,
     data: &Path,
 ) -> Result<Exit> {
-    let store = cli.store.settings();
+    // Checked at start in `run`.
+    let store = cli.store.settings().map_err(|text| anyhow!(text))?;
     let pin = Fixed(Sha256::digest(&tls.certificate).into());
     // the service signs its key list with the TLS key: its own copy
     let certificate = tls.certificate.clone();
@@ -800,6 +815,9 @@ fn run() -> Exit {
         Ok(settings) => settings,
         Err(text) => return fail(Exit::Usage, text),
     };
+    if let Err(text) = cli.store.settings() {
+        return fail(Exit::Usage, text);
+    }
     let profile = match server_profile(cli.profile.as_deref(), &env) {
         Ok(profile) => profile,
         Err(ProfileError::MissingHome) => {
@@ -939,10 +957,27 @@ mod tests {
     }
 
     #[test]
+    fn the_transfer_reserve_must_be_under_the_total() {
+        let args = ["tnomd", "--total-bytes", "2GiB"];
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(cli.store.settings().is_err());
+        let args = [
+            "tnomd",
+            "--total-bytes",
+            "2GiB",
+            "--transfer-total-bytes",
+            "1GiB",
+        ];
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(cli.store.settings().is_ok());
+    }
+
+    #[test]
     fn the_store_defaults_are_the_documented_ones() {
         let cli = Cli::try_parse_from(["tnomd"]).unwrap();
-        let store = cli.store.settings();
+        let store = cli.store.settings().unwrap();
         assert_eq!(store.transfer_log_bytes, 2 << 30);
+        assert_eq!(store.transfer_total_bytes, 4 << 30);
         assert_eq!(store.transfer_rate_bytes, 64 << 20);
         assert_eq!(store.total_bytes, 8 << 30);
         assert!(store.endpoint.is_none());

@@ -832,7 +832,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   wire forms `LogKind`, `Operation::Objects`, `Reply::Objects` in
   `im-wire`. the flags of `tnomd`: `StoreArgs` and `parse_size` in
   `im-server/src/main.rs` (`--transfer-log-bytes`, `--transfer-rate`,
-  `--total-bytes`, `--objects-endpoint`). tests:
+  `--total-bytes`, `--transfer-total-bytes`, `--objects-endpoint`). tests:
   `im-server/tests/transfer.rs`, `im-wire` unit tests
   (`a_create_log_with_no_kind_has_the_old_form`), `main.rs` unit tests
   (`a_size_takes_its_unit`, `a_size_needs_a_unit`), `server_process.rs`

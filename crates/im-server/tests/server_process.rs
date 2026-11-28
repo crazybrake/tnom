@@ -89,6 +89,19 @@ fn store_flags_are_checked_at_start() {
 }
 
 #[test]
+fn the_transfer_reserve_must_leave_room_for_chats() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
+        .args(["--total-bytes", "2GiB", "--check"])
+        .env("HOME", "/nonexistent")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(64));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("room stays for the chats"), "{stderr}");
+}
+
+#[test]
 fn help_shows_the_store_flags_with_their_defaults() {
     let output = Command::new(env!("CARGO_BIN_EXE_tnomd"))
         .arg("--help")
@@ -102,6 +115,8 @@ fn help_shows_the_store_flags_with_their_defaults() {
         "[default: 64MiB]",
         "--total-bytes",
         "[default: 8GiB]",
+        "--transfer-total-bytes",
+        "[default: 4GiB]",
         "--objects-endpoint",
     ] {
         assert!(text.contains(part), "{part}: {text}");

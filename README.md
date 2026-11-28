@@ -685,7 +685,7 @@ removes the box characters and line breaks from such a selection.
 | `--rotate-token-keys` | `tnomd` | end the token keys and old tokens |
 | `--stats` | `tnomd` | print the statistics of the server and exit |
 | `--chat-budget` and 7 more | `tnomd` | access settings, see below |
-| `--transfer-log-bytes` and 3 more | `tnomd` | limits of large objects, see below |
+| `--transfer-log-bytes` and 4 more | `tnomd` | limits of large objects, see below |
 | `--debug` | `tnom` | enable `/debug`; take setup values from the env |
 | `--check-terminal` | `tnom` | report terminal capabilities and exit |
 
@@ -781,13 +781,18 @@ server reads them at start.
 | `--transfer-log-bytes SIZE` | `2GiB` | most bytes of one transfer log |
 | `--transfer-rate SIZE` | `64MiB` | bytes of one transfer log in each minute |
 | `--total-bytes SIZE` | `8GiB` | most bytes of all records of the server |
+| `--transfer-total-bytes SIZE` | `4GiB` | most bytes of all transfer logs; under `--total-bytes` |
 | `--objects-endpoint HOST:PORT` | none | endpoint of large objects; none: this server |
 
 a server on a small disk:
 
 ```sh
-tnomd --transfer-log-bytes 512MiB --total-bytes 2GiB
+tnomd --transfer-log-bytes 512MiB --transfer-total-bytes 1GiB --total-bytes 2GiB
 ```
+
+`--transfer-total-bytes` must be less than `--total-bytes`: the rest stays
+for the chat logs, so transfers never stop the chats. a full transfer part
+waits, and the client tries again later.
 
 ### vouchers and statistics of the server
 

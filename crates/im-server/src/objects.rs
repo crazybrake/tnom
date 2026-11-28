@@ -26,6 +26,9 @@ pub struct StoreSettings {
     pub transfer_rate_bytes: u64,
     /// The most bytes of all records of the server, of each kind.
     pub total_bytes: u64,
+    /// The most bytes of all transfer logs together, so that the rest of
+    /// `total_bytes` stays for the chat logs.
+    pub transfer_total_bytes: u64,
     /// The endpoint of this module; none is the endpoint of the request.
     pub endpoint: Option<String>,
 }
@@ -36,6 +39,7 @@ impl Default for StoreSettings {
             transfer_log_bytes: 2 << 30,
             transfer_rate_bytes: 64 << 20,
             total_bytes: 8 << 30,
+            transfer_total_bytes: 4 << 30,
             endpoint: None,
         }
     }
@@ -79,6 +83,7 @@ pub(crate) fn append(
     )?;
     if stored as u64 + size > settings.transfer_log_bytes
         || recent as u64 + size > settings.transfer_rate_bytes
+        || transfer_total(conn)? + size > settings.transfer_total_bytes
         || crate::stored_total(conn)? + size > settings.total_bytes
     {
         return crate::reject(Code::Quota);
@@ -104,6 +109,17 @@ pub(crate) fn append(
         [log.0.as_slice()],
     )?;
     Ok(Reply::Appended { seq: seq as u64 })
+}
+
+// The bytes of all transfer logs, each record with its charge.
+fn transfer_total(conn: &Connection) -> Result<u64> {
+    let bytes: i64 = conn.query_row(
+        "SELECT coalesce(sum(length(r.payload)+?2),0)
+         FROM records r JOIN logs l ON r.log_id=l.id WHERE l.kind=?1",
+        params![TRANSFER, RECORD_CHARGE as i64],
+        |row| row.get(0),
+    )?;
+    Ok(bytes as u64)
 }
 
 /// Removes each transfer log, with its records, that was made more than

@@ -300,11 +300,13 @@ authenticity in that case.
   log takes no join box, so nothing drops its records. all records of the
   server count in `--total-bytes` (default 8 GiB); over it, each append
   gets `Quota`.
-- limit: a transfer log and a chat log share the total limit, so a full
-  server refuses chat appends too until the transfer logs go. the server
-  sees the size and the time of a transfer log (for example, the size of
-  the history of a person), and holds its ciphertext for up to 7 days; it
-  reads no content.
+- control: all transfer logs together hold at most `--transfer-total-bytes`
+  (default 4 GiB), which must be less than `--total-bytes`; so a flood of
+  transfer logs cannot fill the room of the chat logs, and the chats go on.
+- limit: a flood of transfer logs can fill the room of transfers for 7
+  days, so a real transfer waits. the server sees the size and the time of
+  a transfer log (for example, the size of the history of a person), and
+  holds its ciphertext for up to 7 days; it reads no content.
 - evidence: `a_full_transfer_log_refuses_and_keeps_its_records`,
   `a_full_server_refuses_a_transfer_append`,
   `a_transfer_log_goes_after_seven_days`.

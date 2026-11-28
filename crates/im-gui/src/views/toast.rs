@@ -44,6 +44,11 @@ impl Toast {
         let text = notice
             .filter(|n| {
                 !n.error
+                    && !matches!(
+                        n.text.as_str(),
+                        im_app::worker::WARNING_ON
+                            | im_app::worker::WARNING_OFF
+                    )
                     && !(phone
                         && n.hint == Some(im_app::state::GROUP_HINT))
             })
@@ -104,5 +109,58 @@ impl Render for Toast {
                     .child(text),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::AppContext;
+    use im_app::state::Notice;
+
+    #[gpui::test]
+    fn gui_settings_confirmation_is_silent(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge =
+            cx.new(|_| Bridge::new(dir.path().join("p"), false).unwrap());
+        let toast = cx.new(|cx| Toast::new(bridge.clone(), cx));
+        for text in
+            [im_app::worker::WARNING_ON, im_app::worker::WARNING_OFF]
+        {
+            bridge.update(cx, |b, cx| {
+                b.session.state.notice = Some(Notice {
+                    text: text.into(),
+                    error: false,
+                    hint: None,
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(toast.read_with(cx, |t, _| t.text.is_none()));
+            assert_eq!(
+                bridge.read_with(cx, |b, _| b
+                    .session
+                    .state
+                    .notice
+                    .as_ref()
+                    .unwrap()
+                    .text
+                    .clone()),
+                text
+            );
+        }
+        bridge.update(cx, |b, cx| {
+            b.session.state.notice = Some(Notice {
+                text: "New chat".into(),
+                error: false,
+                hint: None,
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            toast.read_with(cx, |t, _| t.text.clone()),
+            Some("New chat".into())
+        );
     }
 }

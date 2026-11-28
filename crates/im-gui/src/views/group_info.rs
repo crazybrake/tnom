@@ -59,6 +59,7 @@ pub(crate) struct GroupUi {
     transfer: Option<MemberId>,
     /// The member of the member sheet.
     pub(crate) sheet_member: Option<MemberId>,
+    member_focus: Option<FocusHandle>,
     pub(crate) focus: FocusHandle,
     /// The member row at the cursor writes its place here at each frame.
     cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -73,6 +74,7 @@ impl GroupUi {
             remove: None,
             transfer: None,
             sheet_member: None,
+            member_focus: None,
             focus,
             cursor_bounds: Rc::default(),
         }
@@ -264,6 +266,11 @@ impl InfoPanel {
                     field.set_value(alias, window, cx)
                 });
                 self.group.sheet_member = Some(member);
+                if crate::mobile::is_phone(cx) {
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    self.group.member_focus = Some(focus);
+                }
             }
             MemberAction::SetAlias => {
                 let alias = self
@@ -299,6 +306,26 @@ impl InfoPanel {
         cx.notify();
     }
 
+    fn dismiss_member_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.group.sheet_member.is_none()
+            || self.group.menu.is_some()
+            || self.group.alias_for.is_some()
+            || self.group.remove.is_some()
+            || self.group.transfer.is_some()
+        {
+            return false;
+        }
+        window.dismiss_virtual_keyboard();
+        self.group.sheet_member = None;
+        self.refocus = true;
+        cx.notify();
+        true
+    }
+
     /// The member sheet: names, alias, role, verification, and remove.
     fn member_sheet(
         &self,
@@ -323,7 +350,12 @@ impl InfoPanel {
                 cx.notify();
             }),
         );
-        let (card, close) = super::sheet_with_close(&header[0], close, cx);
+        let phone = crate::mobile::is_phone(cx);
+        let (card, close) = if phone {
+            (sheet(&header[0], cx), None)
+        } else {
+            super::sheet_with_close(&header[0], close, cx)
+        };
         let mut card = card
             .debug_selector(|| "member-sheet".into())
             .children(header[1..].iter().cloned().map(small))
@@ -385,6 +417,29 @@ impl InfoPanel {
             end = end.child(remove);
         }
         card = card.child(end.children(close));
+        if phone {
+            card = card
+                .when_some(self.group.member_focus.as_ref(), |card, f| {
+                    card.track_focus(f)
+                })
+                .on_key_down(cx.listener(
+                    |this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape"
+                            && this.dismiss_member_sheet(window, cx)
+                        {
+                            cx.stop_propagation();
+                        }
+                    },
+                ));
+            card = super::dismiss_form_outside(
+                card,
+                "member-card",
+                cx,
+                cx.listener(|this, _, window, cx| {
+                    this.dismiss_member_sheet(window, cx);
+                }),
+            );
+        }
         Some(window_layer(card, window, cx))
     }
 
@@ -1017,9 +1072,11 @@ impl InfoPanel {
             .flex()
             .flex_col()
             .gap_1()
-            .on_key_down(cx.listener(|this, event, window, cx| {
-                this.member_key(event, window, cx)
-            }));
+            .on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, window, cx| {
+                    this.member_key(event, window, cx)
+                },
+            ));
         for (index, row) in rows.iter().enumerate() {
             let at_cursor = focused && self.group.cursor == Some(index);
             let id = row.id.clone();
@@ -1611,6 +1668,60 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("member-sheet").is_some());
         assert!(info.read_with(cx, |info, _| info.group.cursor.is_none()));
+    }
+
+    #[gpui::test]
+    fn phone_member_card_closes_on_outside_tap_without_close_button(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (info, _, cx) = info(cx);
+        choose(&info, id(2), MemberAction::More, cx);
+        assert!(cx.debug_bounds("member-close").is_none());
+        assert!(cx.debug_bounds("member-sheet").is_some());
+        cx.simulate_click(
+            gpui::point(gpui::px(4.), gpui::px(4.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("member-sheet").is_none());
+        assert!(info.read_with(cx, |info, _| {
+            info.group.sheet_member.is_none() && info.open
+        }));
+    }
+
+    #[gpui::test]
+    fn phone_member_card_closes_with_escape(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (info, _, cx) = info(cx);
+        choose(&info, id(2), MemberAction::More, cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("member-sheet").is_none());
+        assert!(info.read_with(cx, |info, _| info.open));
+    }
+
+    #[gpui::test]
+    fn phone_member_card_stays_under_remove_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (info, bridge, cx) = info(cx);
+        choose(&info, id(2), MemberAction::More, cx);
+        choose(&info, id(2), MemberAction::Remove, cx);
+        cx.simulate_click(
+            gpui::point(gpui::px(4.), gpui::px(4.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert!(info.read_with(cx, |info, _| {
+            info.group.sheet_member == Some(id(2))
+                && info.group.remove == Some(id(2))
+        }));
+        assert!(performed(&bridge, cx).is_empty());
+        info.update(cx, |info, cx| info.confirm_remove(false, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("member-sheet").is_some());
     }
 
     #[gpui::test]

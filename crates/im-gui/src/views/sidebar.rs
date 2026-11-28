@@ -26,6 +26,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const TAP_FEEDBACK: Duration = Duration::from_millis(90);
+pub(super) const HOLD_FEEDBACK: Duration = Duration::from_millis(90);
 const SCROLL_THUMB_INSET: f32 = 3.;
 
 fn scroll_thumb(
@@ -59,6 +60,9 @@ pub enum Cursor {
 
 /// A person opened a chat from the list.
 pub struct Selected;
+
+/// The trash action revealed by a horizontal phone swipe.
+pub struct LeaveRequested(pub ChatId);
 
 /// The chat of a row shows in another window.
 pub struct ShownElsewhere(pub ChatId);
@@ -95,6 +99,9 @@ pub struct Sidebar {
     sizes: Rc<Vec<Size<Pixels>>>,
     active: Option<ChatId>,
     pub(crate) menu_target: Option<ChatId>,
+    hold_menu: Option<Task<()>>,
+    swipe: Option<(ChatId, Pixels)>,
+    swiping: Option<(ChatId, Pixels)>,
     tapped: Option<(ChatId, Task<()>)>,
     scroll: VirtualListScrollHandle,
     phone_scroll_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -104,6 +111,7 @@ pub struct Sidebar {
 }
 
 impl EventEmitter<Selected> for Sidebar {}
+impl EventEmitter<LeaveRequested> for Sidebar {}
 impl EventEmitter<HeaderPressed> for Sidebar {}
 impl EventEmitter<MenuRequested> for Sidebar {}
 impl EventEmitter<ShownElsewhere> for Sidebar {}
@@ -141,6 +149,9 @@ impl Sidebar {
             sizes: Rc::new(Vec::new()),
             active: None,
             menu_target: None,
+            hold_menu: None,
+            swipe: None,
+            swiping: None,
             tapped: None,
             scroll: VirtualListScrollHandle::new(),
             phone_scroll_bounds: Rc::default(),
@@ -170,7 +181,17 @@ impl Sidebar {
         let active = state.view_in(self.view).active.clone();
         let moved = active != self.active;
         if filter_changed || moved {
+            self.swipe = None;
+            self.swiping = None;
             self.tapped = None;
+        }
+        if self
+            .swipe
+            .as_ref()
+            .is_some_and(|(id, _)| !rows.iter().any(|r| &r.id == id))
+        {
+            self.swipe = None;
+            self.swiping = None;
         }
         self.active = active;
         let at = |id: &ChatId| rows.iter().position(|row| &row.id == id);
@@ -202,8 +223,95 @@ impl Sidebar {
         target: Option<ChatId>,
         cx: &mut Context<Self>,
     ) {
+        if target.is_none() {
+            self.hold_menu = None;
+        }
         self.menu_target = target;
         cx.notify();
+    }
+
+    fn hold_menu(
+        &mut self,
+        chat: ChatId,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.swipe = None;
+        self.menu_target = Some(chat.clone());
+        crate::mobile::menu_feedback(cx);
+        self.hold_menu = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_FEEDBACK).await;
+            let _ = this.update(cx, |list, cx| {
+                list.hold_menu = None;
+                if list.rows.iter().any(|row| row.id == chat) {
+                    list.request_menu(chat, position, cx);
+                } else {
+                    list.set_menu_target(None, cx);
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn swipe_open(&self) -> bool {
+        self.swipe.is_some()
+    }
+
+    pub(crate) fn close_swipe(&mut self, cx: &mut Context<Self>) {
+        self.swipe = None;
+        self.swiping = None;
+        cx.notify();
+    }
+
+    fn swipe_row(
+        &mut self,
+        chat: ChatId,
+        event: &gpui::ScrollEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let delta = event.delta.pixel_delta(px(1.));
+        if event.touch_phase == gpui::TouchPhase::Started {
+            let base = self
+                .swipe
+                .as_ref()
+                .filter(|(id, _)| *id == chat)
+                .map_or(px(0.), |(_, offset)| *offset);
+            if delta.x.abs() <= delta.y.abs()
+                || (delta.x >= px(0.) && base == px(0.))
+            {
+                self.swipe = None;
+                self.swiping = None;
+                cx.notify();
+                return false;
+            }
+            self.hold_menu = None;
+            self.menu_target = None;
+            self.swiping = Some((chat.clone(), base));
+        }
+        let Some((target, offset)) = &self.swiping else {
+            return false;
+        };
+        if *target != chat {
+            return false;
+        }
+        let offset = (*offset - delta.x).clamp(px(0.), px(72.));
+        self.swipe = match event.touch_phase {
+            gpui::TouchPhase::Cancelled => None,
+            gpui::TouchPhase::Ended => {
+                (offset >= px(36.)).then_some((chat.clone(), px(72.)))
+            }
+            _ => Some((chat.clone(), offset)),
+        };
+        self.swiping = if matches!(
+            event.touch_phase,
+            gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
+        ) {
+            None
+        } else {
+            Some((chat, offset))
+        };
+        cx.notify();
+        true
     }
 
     pub(crate) fn request_menu(
@@ -351,6 +459,11 @@ impl Sidebar {
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[index];
+        let swipe_offset = self
+            .swipe
+            .as_ref()
+            .filter(|(id, _)| *id == row.id)
+            .map_or(px(0.), |(_, offset)| *offset);
         let theme = cx.theme();
         let phone = crate::mobile::is_phone(cx);
         let active = !phone && self.active.as_ref() == Some(&row.id);
@@ -450,7 +563,7 @@ impl Sidebar {
                         .child(row.preview.clone()),
                 )
             });
-        div()
+        let content = div()
             .id(index)
             .debug_selector(|| format!("chat-row-{index}"))
             .w_full()
@@ -497,7 +610,42 @@ impl Sidebar {
                                 gpui::HitboxBehavior::Normal,
                             )
                         },
-                        move |_, hitbox, window, _| {
+                        move |bounds, hitbox, window, _| {
+                            let drag_sidebar = sidebar.clone();
+                            let drag_chat = hold_id.clone();
+                            let drag_hitbox = hitbox.clone();
+                            let original = Bounds::new(
+                                bounds.origin
+                                    + point(swipe_offset, px(0.)),
+                                bounds.size,
+                            );
+                            window.on_mouse_event(
+                                move |event: &gpui::ScrollEvent,
+                                      phase,
+                                      window,
+                                      cx| {
+                                    if !phase.bubble() || window.default_prevented() { return; }
+                                    if event.touch_phase == gpui::TouchPhase::Started {
+                                        if !original.contains(&event.position) || !drag_hitbox.is_hovered_at(event.position, window) { return; }
+                                    } else {
+                                        let owned = drag_sidebar.read_with(cx, |s, _| s.swiping.as_ref().is_some_and(|(id, _)| *id == drag_chat)).unwrap_or(false);
+                                        if !owned { return; }
+                                    }
+                                    let claimed = drag_sidebar
+                                        .update(cx, |s, cx| {
+                                            s.swipe_row(
+                                                drag_chat.clone(),
+                                                event,
+                                                cx,
+                                            )
+                                        })
+                                        .unwrap_or(false);
+                                    if claimed {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            );
                             let hitbox = hitbox.clone();
                             let (sidebar, chat) =
                                 (sidebar.clone(), hold_id.clone());
@@ -515,12 +663,11 @@ impl Sidebar {
                                         )
                                         && !window.default_prevented()
                                     {
-                                        crate::mobile::menu_feedback(cx);
                                         window.prevent_default();
                                         cx.stop_propagation();
                                         let _ =
                                             sidebar.update(cx, |s, cx| {
-                                                s.request_menu(
+                                                s.hold_menu(
                                                     chat.clone(),
                                                     event.position,
                                                     cx,
@@ -536,6 +683,10 @@ impl Sidebar {
                 )
             })
             .on_click(cx.listener(move |this, event, _, cx| {
+                if phone && this.swipe.take().is_some() {
+                    cx.notify();
+                    return;
+                }
                 if phone && !matches!(event, gpui::ClickEvent::Keyboard(_))
                 {
                     this.tap(id.clone(), cx);
@@ -557,7 +708,44 @@ impl Sidebar {
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.request_menu(menu_id.clone(), event.position, cx)
                 }),
+            );
+        if !phone {
+            return content.into_any_element();
+        }
+        let chat = row.id.clone();
+        let state = &self.bridge.read(cx).session.state;
+        let found = state.snapshot.chats.iter().find(|c| c.id == chat);
+        let blocked =
+            found.and_then(crate::model::chat_menu::phone_leave_block);
+        let pending = state.leave_pending(&chat) || state.action_pending();
+        let label = if row.group { "Leave group" } else { "Delete chat" };
+        let trash = super::form_button(("chat-trash", index), cx)
+            .debug_selector(move || format!("chat-trash-{index}"))
+            .danger()
+            .icon(
+                gpui_component::Icon::default()
+                    .data(include_bytes!("../../assets/icons/trash.svg")),
             )
+            .tooltip(blocked.unwrap_or(label))
+            .accessibility_label(label)
+            .disabled(blocked.is_some() || pending)
+            .absolute()
+            .right_0()
+            .top_0()
+            .w(px(72.))
+            .h_full()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.swipe = None;
+                cx.emit(LeaveRequested(chat.clone()));
+                cx.notify();
+            }));
+        div()
+            .relative()
+            .w_full()
+            .h(t.row_height)
+            .overflow_hidden()
+            .when(swipe_offset > px(0.), |wrapper| wrapper.child(trash))
+            .child(content.relative().left(-swipe_offset))
             .into_any_element()
     }
 }
@@ -787,6 +975,36 @@ impl Render for Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn vertical_scroll_drops_stale_horizontal_capture(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|cx| {
+            gpui_component::init(cx);
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = crate::model::fixtures::state(vec![
+                crate::model::fixtures::chat("a", "Ann"),
+            ]);
+            b
+        });
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            Sidebar::new(bridge, ViewId::MAIN, window, cx)
+        });
+        sidebar.update(cx, |s, cx| {
+            s.swiping = Some(("a".into(), px(40.)));
+            let mut event = gpui::ScrollEvent {
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                touch_phase: gpui::TouchPhase::Started,
+                ..Default::default()
+            };
+            assert!(!s.swipe_row("a".into(), &event, cx));
+            assert!(s.swiping.is_none());
+            event.touch_phase = gpui::TouchPhase::Moved;
+            assert!(!s.swipe_row("a".into(), &event, cx));
+        });
+    }
 
     #[gpui::test]
     fn phone_chat_rows_keep_room_when_system_text_sizes_change(

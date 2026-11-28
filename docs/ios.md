@@ -92,17 +92,28 @@ messages shows its title without an empty preview line. row and
 virtual-list heights stay aligned when system text sizes change.
 
 hold a chat row to highlight it and open actions headed by the chat name.
-one short tactile pulse marks recognition; a tap or drag gives no pulse.
-the highlight ends on dismissal or action. all actions except Info open the
-required form or confirmation over the current screen without selecting the
-target chat. cancel keeps navigation and list position. Rename edits the
-shared title for an owner and the local name for another member.
-non-owners, including admins with edit rights, see the shared title as
-read-only. legacy owner local labels stay stored but the phone list and
-header show the shared title. Delete chat and Leave group keep confirmation
-and the owner-transfer restriction. dragging cancels a hold. the same
-actions are available from the chat ellipsis and Shift-F10; Esc closes the
-action sheet.
+one short tactile pulse marks recognition. the highlighted row has a 90 ms
+lead before the menu opens; a tap or drag gives no pulse. the highlight
+ends on dismissal or action. all actions except Info open the required form
+or confirmation over the current screen without selecting the target chat.
+cancel keeps navigation and list position. Rename edits the shared title
+for an owner and the local name for another member. non-owners, including
+admins with edit rights, see the shared title as read-only. legacy owner
+local labels stay stored but the phone list and header show the shared
+title. Delete chat and Leave group keep confirmation and the owner-transfer
+restriction. dragging cancels a hold. the same actions are available from
+the chat ellipsis and Shift-F10; Esc closes the action sheet.
+
+swipe a row left to reveal a red trash button while it moves. tap the
+button to ask for deletion or leave without opening chat Settings. a short
+or cancelled swipe closes the reveal; swipe right, tap a row, or press Esc
+to close it. vertical drags keep scrolling. owner-transfer and
+pending-action guards also apply to trash.
+
+the phone group header shows only the member count; your own group name
+remains in Info. tap outside a member card or press Esc to close it. the
+phone card has no X. a child removal or transfer confirmation stays above
+its member card.
 
 verification opened from a participant card replaces that card and appears
 above chat Info and Settings. Not now and Esc close only the verification
@@ -155,13 +166,14 @@ the option to add a device. Settings opens in the center. if the screen is
 short, scroll inside the panel. swipe down on the handle or tap outside the
 panel to close it. set the app background tint there. each chat's
 **Settings** in Info can override its background and circle colors and
-change the local chat name. members with the edit right can rename the
-group there. group owners can also set the rights of the admin role.
-**Default** restores inherited colors, or theme colors in app settings.
-chats choose from the least-used automatic circle colors. a color picked in
-a chat's Settings takes precedence. colors apply as soon as they are
-selected and save in the encrypted local profile. after unlock, the first
-chat screen uses the saved colors even while the servers are unreachable.
+rename the chat. the owner edits its shared group title; other members edit
+a local name and see the shared title read-only. group owners can also set
+the rights of the admin role. **Default** restores inherited colors, or
+theme colors in app settings. chats choose from the least-used automatic
+circle colors. a color picked in a chat's Settings takes precedence. colors
+apply as soon as they are selected and save in the encrypted local profile.
+after unlock, the first chat screen uses the saved colors even while the
+servers are unreachable.
 
 text buttons and single-line fields use the same rounded shape. the
 single-line composer and Send have the same height. the composer grows for
@@ -336,6 +348,16 @@ while open and resumes after unlock. suspended or terminated apps do not
 give timely new-message notifications; APNs remains a later integration.
 
 ## checks and known limits
+
+the successful code-warning switch change uses the checked state only in
+the GUI. terminal confirmations remain available. linked-worktree git
+metadata is watched when building the GUI, so About refreshes its build ID
+after a commit.
+
+on 2026-11-28, action-context build `18f118d` passed 365 GUI library tests
+and 421 app/terminal tests. simulator and device builds, signing, in-place
+installation, and launch passed. physical tactile feel remains an owner
+check.
 
 on 2026-11-28, the centered-overlay and list-separation build `0a4fa50`
 passed 202 GUI view tests and the simulator and physical-device builds. the

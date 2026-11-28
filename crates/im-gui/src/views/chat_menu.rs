@@ -71,6 +71,7 @@ impl Shell {
             if !phone_chat_actions(found, &state.snapshot.gateways)
                 .is_empty()
             {
+                self.sidebar.update(cx, |s, cx| s.close_swipe(cx));
                 window.dismiss_virtual_keyboard();
                 window.blur(cx);
                 self.phone_chat_actions_close = None;
@@ -579,7 +580,198 @@ mod tests {
             position: at,
             ..Default::default()
         });
+        cx.executor().advance_clock(super::super::sidebar::HOLD_FEEDBACK);
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn phone_hold_feedback_precedes_the_menu(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, _, cx) = phone_list(cx, &dir);
+        let at = cx.debug_bounds("chat-row-1").unwrap().center();
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase: gpui::TouchPhase::Started,
+            position: at,
+            ..Default::default()
+        });
+        cx.executor().advance_clock(
+            gpui::GestureTuning::default().long_press_duration
+                + std::time::Duration::from_millis(1),
+        );
+        cx.run_until_parked();
+        assert!(shell.read_with(cx, |s, cx| s
+            .sidebar
+            .read(cx)
+            .menu_target
+            .as_deref()
+            == Some("b")));
+        assert!(cx.debug_bounds("chat-action-info").is_none());
+        cx.executor().advance_clock(std::time::Duration::from_millis(120));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-action-info").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_swipe_reveals_trash_before_delete_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let start = cx.debug_bounds("chat-row-1").unwrap().center();
+        for (phase, shift) in [
+            (gpui::TouchPhase::Started, 0.),
+            (gpui::TouchPhase::Moved, -40.),
+        ] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(1),
+                phase,
+                position: start + point(px(shift), px(0.)),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-trash-1").is_some());
+        assert!(cx.debug_bounds("leave-sheet").is_none());
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase: gpui::TouchPhase::Ended,
+            position: start - point(px(85.), px(0.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let trash = cx.debug_bounds("chat-trash-1").unwrap().center();
+        cx.simulate_click(trash, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        assert!(performed(&bridge, cx).is_empty());
+        assert!(shell.read_with(cx, |s, _| s.narrow
+            == crate::model::layout::Narrow::List));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("a".into())
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_group_swipe_keeps_owner_guard_and_requires_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut team = group("g", "Team", Rights::ALL);
+        team.role = Some(im_core::group::Role::Owner);
+        team.members.push(crate::model::fixtures::member(1, "Peer"));
+        let (shell, bridge, cx) = phone(cx, &dir, team);
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| s.open_list(window, cx))
+        });
+        cx.run_until_parked();
+        let start = cx.debug_bounds("chat-row-0").unwrap().center();
+        let swipe = |cx: &mut VisualTestContext| {
+            for (phase, dx) in [
+                (gpui::TouchPhase::Started, 0.),
+                (gpui::TouchPhase::Moved, -72.),
+                (gpui::TouchPhase::Ended, -72.),
+            ] {
+                cx.simulate_event(gpui::TouchEvent {
+                    id: gpui::TouchId(1),
+                    phase,
+                    position: start + point(px(dx), px(0.)),
+                    ..Default::default()
+                });
+            }
+            cx.run_until_parked();
+        };
+        swipe(cx);
+        let at = cx.debug_bounds("chat-trash-0").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_none());
+        assert!(performed(&bridge, cx).is_empty());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-trash-0").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_member_swipe_requires_leave_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut team = group("g", "Team", Rights::ALL);
+        team.role = Some(im_core::group::Role::Member);
+        let (shell, bridge, cx) = phone(cx, &dir, team);
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| s.open_list(window, cx))
+        });
+        cx.run_until_parked();
+        let start = cx.debug_bounds("chat-row-0").unwrap().center();
+        for (phase, dx) in [
+            (gpui::TouchPhase::Started, 0.),
+            (gpui::TouchPhase::Moved, -72.),
+            (gpui::TouchPhase::Ended, -72.),
+        ] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(1),
+                phase,
+                position: start + point(px(dx), px(0.)),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        let at = cx.debug_bounds("chat-trash-0").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        assert!(performed(&bridge, cx).is_empty());
+        let confirm = cx.debug_bounds("leave-yes").unwrap().center();
+        cx.simulate_click(confirm, Default::default());
+        cx.run_until_parked();
+        assert_eq!(performed(&bridge, cx), ["Leave"]);
+    }
+
+    #[gpui::test]
+    fn phone_swipe_keeps_its_owner_when_release_is_outside(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, _, cx) = phone_list(cx, &dir);
+        let bounds = cx.debug_bounds("chat-row-1").unwrap();
+        let start = bounds.center();
+        for (touch_phase, position, dx) in [
+            (gpui::TouchPhase::Started, start, -40.),
+            (gpui::TouchPhase::Ended, point(px(-20.), px(-20.)), 0.),
+        ] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(point(px(dx), px(0.))),
+                touch_phase,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            cx.debug_bounds("chat-row-1").unwrap().left(),
+            bounds.left() - px(72.)
+        );
+        cx.simulate_event(gpui::ScrollEvent {
+            position: start,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            touch_phase: gpui::TouchPhase::Started,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(
+            !shell.read_with(cx, |s, cx| s.sidebar.read(cx).swipe_open())
+        );
     }
 
     #[gpui::test]

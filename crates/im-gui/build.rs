@@ -24,8 +24,28 @@ fn build_id() -> String {
 }
 
 fn main() {
-    // cargo ignores a missing path here, so a tree with no .git is ok.
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
-    println!("cargo:rerun-if-changed=../../.git/index");
+    // A worktree has a .git file; resolve its real metadata paths.
+    println!("cargo:rerun-if-changed=../../.git");
+    let branch = Command::new("git")
+        .args(["symbolic-ref", "--quiet", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok());
+    let mut names = vec!["HEAD", "index"];
+    if let Some(branch) = &branch {
+        names.push(branch.trim());
+    }
+    for name in names {
+        if let Ok(output) = Command::new("git")
+            .args(["rev-parse", "--git-path", name])
+            .output()
+        {
+            if output.status.success() {
+                let path = String::from_utf8_lossy(&output.stdout);
+                println!("cargo:rerun-if-changed={}", path.trim());
+            }
+        }
+    }
     println!("cargo:rustc-env=IM_BUILD={}", build_id());
 }

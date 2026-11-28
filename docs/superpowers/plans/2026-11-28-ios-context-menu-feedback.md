@@ -39,7 +39,7 @@ direct action dialogs that preserve navigation.
 - [x] show the chat title in the menu; route its single Rename item by
       owner role. show shared titles read-only to non-owners, including an
       admin with edit rights. test legacy local labels for owners.
-- [ ] run affected app/view/core projection tests, iOS simulator and device
+- [x] run affected app/view/core projection tests, iOS simulator and device
       builds, and proportional Clippy. update README, feature map, iOS
       notes and stage state. report native tactile feel separately from
       callback execution and installation.
@@ -66,6 +66,12 @@ direct action dialogs that preserve navigation.
   still need a live phone check.
 - this is iOS work outside release 0.1; release scenarios and their live
   marks stay unchanged. the separate live group-title defect remains open.
+
+the code commit `18f118d` was pushed, built for simulator and physical
+phone, signed, installed over the existing app, and launched on 2026-11-28.
+codesign verification passed outside the sandbox. physical feel is an owner
+check. follow-up reports continue in the
+[list swipe and panel plan](2026-11-28-ios-list-swipe-and-panels.md).
 
 ## links and references
 

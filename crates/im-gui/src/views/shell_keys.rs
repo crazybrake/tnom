@@ -147,6 +147,7 @@ impl Shell {
         }
         if self.menu.is_some()
             || self.phone_chat_actions_chat.is_some()
+            || self.sidebar.read(cx).swipe_open()
             || feed.has_menu()
         {
             layers.push(Layer::Menu);
@@ -517,6 +518,9 @@ impl Shell {
                     self.focus_default(window, cx);
                 } else if self.phone_chat_actions_chat.is_some() {
                     self.dismiss_phone_chat_actions(window, cx);
+                } else if self.sidebar.read(cx).swipe_open() {
+                    self.sidebar.update(cx, |s, cx| s.close_swipe(cx));
+                    self.focus_default(window, cx);
                 } else {
                     self.feed.update(cx, |feed, cx| feed.close_menu(cx));
                     let focus = self.feed.read(cx).focus.clone();

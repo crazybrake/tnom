@@ -14,7 +14,8 @@ use super::new_chat::NewChat;
 use super::perform_in;
 use super::search::{Closed, SearchBar};
 use super::sidebar::{
-    HeaderPressed, MenuRequested, Selected, ShownElsewhere, Sidebar,
+    HeaderPressed, LeaveRequested, MenuRequested, Selected,
+    ShownElsewhere, Sidebar,
 };
 use super::theme;
 use super::toast::Toast;
@@ -227,6 +228,18 @@ impl Shell {
                 window,
                 |this, _, _: &Selected, window, cx| {
                     this.opened(window, cx)
+                },
+            ),
+            cx.subscribe_in(
+                &sidebar,
+                window,
+                |this, _, event: &LeaveRequested, window, cx| {
+                    this.run_chat_action(
+                        crate::model::chat_menu::ChatAction::Leave,
+                        event.0.clone(),
+                        window,
+                        cx,
+                    );
                 },
             ),
             cx.subscribe_in(

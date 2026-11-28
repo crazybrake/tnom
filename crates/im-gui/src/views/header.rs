@@ -113,7 +113,11 @@ impl Shell {
                     .truncate()
                     .text_size(t.text_small)
                     .text_color(color)
-                    .child(subtitle.text()),
+                    .child(if crate::mobile::is_phone(cx) {
+                        subtitle.phone_text()
+                    } else {
+                        subtitle.text()
+                    }),
             );
         }
         let who = div()

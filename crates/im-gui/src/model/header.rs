@@ -40,6 +40,14 @@ impl Subtitle {
         }
     }
 
+    pub fn phone_text(&self) -> String {
+        match self {
+            Self::Members(1, _, _) => "1 member".into(),
+            Self::Members(count, _, _) => format!("{count} members"),
+            _ => self.text(),
+        }
+    }
+
     /// True for a line in the warning color.
     pub fn warns(&self) -> bool {
         matches!(
@@ -132,5 +140,18 @@ mod tests {
         let team = group("g", "Team", 1);
         assert_eq!(header_lines(&team, Some(false)).1, Subtitle::Offline);
         assert_eq!(header_lines(&team, None).1, Subtitle::Connecting);
+    }
+}
+
+#[cfg(test)]
+mod phone_subtitle_tests {
+    use super::*;
+    #[test]
+    fn phone_header_keeps_member_count_without_own_name() {
+        let subtitle =
+            Subtitle::Members(3, Some("A long own name".into()), 4);
+        assert_eq!(subtitle.phone_text(), "3 members");
+        assert!(subtitle.text().contains("A long own name"));
+        assert_eq!(Subtitle::Offline.phone_text(), "offline");
     }
 }

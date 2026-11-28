@@ -501,16 +501,27 @@ change. the state is of 2026-11-21. the file of each module is in the
   [menu model](../crates/im-gui/src/model/chat_menu.rs) includes local
   Rename and Delete or Leave without server invitation rights. the menu
   heading names its chat. a held row stays highlighted, with one native
-  tactile pulse on recognition. action forms use non-exclusive app view
-  contexts, preserving selection and unread state. Info alone navigates.
-  owners have one shared Rename; other members rename locally and see the
-  shared title read-only. `phone_names_tests`, menu view tests,
-  `mobile::tests`, and [app view tests](../crates/im-app/tests/views.rs)
-  cover names, role guards, feedback callbacks and action targeting. the
-  menu preserves deletion confirmation and supports Shift-F10 and Esc.
-  real-touch regressions in the menu view cover hold/release, drag
-  cancellation, the target of Rename, Delete and Info, keyboard access, and
-  occlusion by an open sheet.
+  tactile pulse on recognition, then opens its menu after a 90 ms feedback
+  lead. a horizontal left swipe progressively reveals a red trash button;
+  trash uses the same confirmation and owner/pending guards. real-touch
+  swipe regressions cover direct deletion, member leave and owner blocking.
+  action forms use non-exclusive app view contexts, preserving selection
+  and unread state. Info alone navigates. owners have one shared Rename;
+  other members rename locally and see the shared title read-only.
+  `phone_names_tests`, menu view tests, `mobile::tests`, and
+  [app view tests](../crates/im-app/tests/views.rs) cover names, role
+  guards, feedback callbacks and action targeting. the menu preserves
+  deletion confirmation and supports Shift-F10 and Esc. real-touch
+  regressions in the menu view cover hold/release, drag cancellation, the
+  target of Rename, Delete and Info, keyboard access, and occlusion by an
+  open sheet.
+- phone group subtitles keep the member count without the own-name suffix;
+  connection/verification warnings retain priority. member cards close
+  outside or with Esc, without X, while child confirmations remain. tests:
+  `phone_subtitle_tests` and `phone_member_card_` in the header model and
+  group Info view. GUI setting-success toasts are suppressed for the
+  code-warning switch only; `gui_settings_confirmation_is_silent` checks
+  that terminal notices and other GUI notices remain.
 
 - new-chat notices keep keyboard instructions in `Notice::hint`, which only
   the terminal displays. test:

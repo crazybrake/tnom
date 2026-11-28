@@ -1402,6 +1402,25 @@ from the final review of part 1 (2026-11-28).
 - an older state with inline history does not delete stored chunks past its
   length; harmless while no such chunks exist.
 
+## devices stage 3c part 2 follow-ups
+
+from the final review of part 2 (2026-11-28).
+
+- `LogKind` in `im-wire/src/lib.rs` sits between the doc comment of
+  `TokenKind` and its derive; move the comment back.
+- the size flags of `tnomd` take `0B` and values under `MAX_ENVELOPE`, so a
+  full part can never fit and the client retries forever; refuse them at
+  start. `--objects-endpoint` is not checked; use the endpoint check of
+  `tnomd`.
+- no test shows that a chat log of an old database still goes after
+  `IDLE_LOG` while a transfer log is not idle-swept.
+- each transfer append sums all records of its log and of all transfer
+  logs; a byte counter for each log in `logs` would make it cheap.
+- `objects.rs` has its own `RATE_WINDOW`, the same value as `lib.rs`.
+- the total of the server counts payloads only; the 1 KiB charge of a
+  transfer record counts in the log, the rate, and the room of transfers,
+  not in `--total-bytes`.
+
 ## a sync pass waits one round trip for each chat
 
 found on 2026-11-24 and 2026-11-26 on a live profile (logs of

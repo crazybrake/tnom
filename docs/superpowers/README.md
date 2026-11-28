@@ -62,7 +62,7 @@ state is in the table below.
 | rename to tnom | [design][rename-d] | [plan][rename-p] | merged |
 | cost of a sync pass | no design | no plan | merged |
 | devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | done on `feat/devices-3b`, not merged |
-| devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2] | part 1 done, part 2 planned, on `feat/devices-3c` |
+| devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2] | parts 1 and 2 done, on `feat/devices-3c`; part 3 next |
 | async I/O | no design yet | no plan yet | after 3c |
 | load tests | no design yet | no plan yet | after async I/O |
 | iOS client | no design yet | no plan yet | later |

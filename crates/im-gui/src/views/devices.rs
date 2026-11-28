@@ -832,7 +832,7 @@ mod tests {
         cx.simulate_resize(size(px(700.), px(240.)));
         cx.update(|_, cx| cx.set_reduce_motion(true));
         show(&bridge, cx);
-        let panel = cx.debug_bounds("settings-bottom-sheet").unwrap();
+        let panel = cx.debug_bounds("settings-sheet").unwrap();
         let body = cx.debug_bounds("settings-scroll").unwrap();
         let first = cx.debug_bounds("device-0").unwrap();
         assert!(panel.origin.y > px(0.));
@@ -847,7 +847,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("device-0").unwrap().top() < first.top());
-        assert!(cx.debug_bounds("settings-bottom-sheet").is_some());
+        assert!(cx.debug_bounds("settings-sheet").is_some());
 
         let start = cx.debug_bounds("settings-grabber").unwrap().center();
         for (phase, distance) in [
@@ -863,7 +863,7 @@ mod tests {
             });
         }
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-bottom-sheet").is_none());
+        assert!(cx.debug_bounds("settings-sheet").is_none());
 
         cx.update(|_, cx| cx.set_reduce_motion(false));
         show(&bridge, cx);
@@ -871,10 +871,10 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_click(point(px(10.), px(10.)), Default::default());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-bottom-sheet").is_some());
+        assert!(cx.debug_bounds("settings-sheet").is_some());
         cx.executor().advance_clock(crate::views::SETTINGS_MOTION);
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-bottom-sheet").is_none());
+        assert!(cx.debug_bounds("settings-sheet").is_none());
     }
 
     #[gpui::test]

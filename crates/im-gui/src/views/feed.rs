@@ -577,12 +577,19 @@ impl Feed {
         cx.notify();
     }
 
-    fn menu_element(&self) -> Option<AnyElement> {
+    fn menu_element(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let (popup, position) = match (&self.menu, &self.member_menu) {
             (_, Some((popup, at))) => (popup.clone(), at),
             (Some((_, at)), None) => (self.popup.clone()?, at),
             (None, None) => return None,
         };
+        if crate::mobile::is_phone(cx) {
+            return Some(super::phone_context_layer(popup, window, cx));
+        }
         let menu =
             anchored().position(*position).snap_to_window().child(popup);
         Some(deferred(menu).into_any_element())
@@ -590,11 +597,13 @@ impl Feed {
 
     fn confirm_element(
         &self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.confirm.as_ref()?;
         let muted = cx.theme().muted_foreground;
         let card = sheet("Delete for all?", cx)
+            .debug_selector(|| "message-delete-sheet".into())
             .child(div().text_sm().text_color(muted).child(
                 "The message is deleted on each device in the chat. \
                  This cannot be undone.",
@@ -617,7 +626,11 @@ impl Feed {
                             })),
                     ),
             );
-        Some(layer(card, cx).into_any_element())
+        Some(if crate::mobile::is_phone(cx) {
+            super::window_layer(card, window, cx)
+        } else {
+            layer(card, cx).into_any_element()
+        })
     }
 
     /// The list state changed. A change that the feed made itself (a
@@ -1258,10 +1271,10 @@ impl Render for Feed {
         column = column.child(
             div().relative().flex_1().min_h_0().child(list).children(pill),
         );
-        if let Some(menu) = self.menu_element() {
+        if let Some(menu) = self.menu_element(window, cx) {
             column = column.child(menu);
         }
-        if let Some(confirm) = self.confirm_element(cx) {
+        if let Some(confirm) = self.confirm_element(window, cx) {
             column = column.child(confirm);
         }
         column

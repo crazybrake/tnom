@@ -9,9 +9,10 @@ what a person sees: with the iPhone screen lowered by Reachability, tapping
 the ellipsis in a chat opens its action sheet below the visible area. the
 user cannot see the actions.
 
-cause: the sheet is anchored to the bottom of the app window. iOS moves the
-window for Reachability. the public UIKit headers have no Reachability
-state or dismissal API.
+cause in the reported build: the sheet was anchored to the bottom of the
+app window, which iOS moves for Reachability. the current implementation
+centers app-owned popups, but no lowered-screen check has confirmed this
+defect fixed.
 
 proposed fix: check native presentation on a phone, or place the chat
 actions near the ellipsis where they are reachable. Apple's documented way

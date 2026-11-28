@@ -25,7 +25,7 @@ visible under the moving chat, and the chat is visible under Info.
 cancelling restores the current screen. sheets, menus, and search close on
 release. with Reduce Motion on, all back steps take place immediately on
 release. tap the chat header to slide into Info from the right. the
-ellipsis highlights while pressed and opens a bottom sheet for available
+ellipsis highlights while pressed and opens a centered sheet for available
 chat actions. hold a message for its copy/delete menu. background colors
 extend under the status and home indicator areas. Settings in the `+` sheet
 shows device and app information. Return inserts a line; the adjacent Send
@@ -71,12 +71,25 @@ search. the message field uses the same rounded border and focus ring as
 search.
 
 sheets with a Close action show a cross in the upper-right corner. the
-settings panel rises from the bottom and leaves part of the previous screen
-visible. its content scrolls below a fixed title row. settings slide down
-to close. the Info back button completes the same rightward slide as a back
+settings panel opens in the center and leaves part of the previous screen
+visible. its content scrolls below a fixed title row. settings fade out to
+close. the Info back button completes the same rightward slide as a back
 swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
+
+the owner chose centered popup windows on 2026-11-28. all app-owned menus
+and dialogs use the center of the available phone area: chat actions,
+message actions, member actions, forms, Settings, participant information
+and verification. a long menu scrolls its keyboard selection into view.
+panels cap their height and scroll when the keyboard or landscape leaves
+little room. Reachability still needs a separate check on a physically
+lowered screen.
+
+the chat list uses compact title and preview line boxes with a thin
+translucent separator between rows, inset to the text. a chat with no
+messages shows its title without an empty preview line. row and
+virtual-list heights stay aligned when system text sizes change.
 
 hold a chat row to open Chat actions without opening the chat first. Rename
 changes the local chat name; Delete the Chat asks for confirmation. groups
@@ -90,23 +103,23 @@ sheet. new-chat notices contain the chat label without terminal shortcut
 text. these paths have automated GPUI checks; a new live-device check is
 pending.
 
-tap `+` in Chats to unfold the action panel below the button. tap outside
-the panel to close it. **Create group** and **Invite someone** appear when
-the profile has access on its home server. **Paste the code** and
-**Settings** are always available. **Create group** and **Invite someone**
-slide up from the bottom and open the keyboard for the required title or
-name. press Return in the group title field to submit it. in landscape, the
-group title and **Create** share a row above the keyboard. successful
-creation opens the new group directly unless the person has selected
-another chat while waiting. the group then appears in the list and the
-selected chat stays open. the list springs back at its scroll limits. the
-Chats plus button waits for the result before another action can open.
-after unlocking, iOS restores the last open chat or returns to the chat
-list if the list was open. **Paste the code** reads the clipboard from the
-action panel. if the clipboard is empty or the code is invalid, the panel
-shows the reason. a group link opens a confirmation with an optional note
-for the approver. tap outside an input sheet to close it and dismiss the
-keyboard. chat rows highlight while pressed.
+tap `+` in Chats to open the centered action panel. tap outside the panel
+to close it. **Create group** and **Invite someone** appear when the
+profile has access on its home server. **Paste the code** and **Settings**
+are always available. **Create group** and **Invite someone** open in the
+center with the keyboard for the required title or name. press Return in
+the group title field to submit it. in landscape, the group title and
+**Create** share a row above the keyboard. successful creation opens the
+new group directly unless the person has selected another chat while
+waiting. the group then appears in the list and the selected chat stays
+open. the list springs back at its scroll limits. the Chats plus button
+waits for the result before another action can open. after unlocking, iOS
+restores the last open chat or returns to the chat list if the list was
+open. **Paste the code** reads the clipboard from the action panel. if the
+clipboard is empty or the code is invalid, the panel shows the reason. a
+group link opens a confirmation with an optional note for the approver. tap
+outside an input sheet to close it and dismiss the keyboard. chat rows
+highlight while pressed.
 
 the Chats header displays the connection state. the server of a chat is
 shown in its Info when the profile is registered on that server. for an
@@ -117,7 +130,7 @@ the app shows when server access is unavailable.
 in a group, `⋯` opens the action sheet with **Info**, then **Invite** and
 **Rename group** when permitted. **Info** opens the same screen as tapping
 the chat header. Invite opens choices for a one-time code or a group link
-in a rounded bottom sheet over the chat. the invitation and device-link
+in a rounded centered sheet over the chat. the invitation and device-link
 screens use the system font for the code and provide Copy and a QR code.
 tap outside or press Esc to close it. Rename group opens a form over the
 chat. the new title appears locally once the change is saved and reaches
@@ -131,11 +144,11 @@ the owner must give the owner role to another member first. Info explains
 this next to **Leave group**. an admin can leave while the owner remains.
 
 **Settings** in the action sheet shows the app version, linked devices, and
-the option to add a device. Settings slides up from the bottom. if the
-screen is short, scroll inside the panel. swipe down on the handle or tap
-outside the panel to close it. set the app background tint there. each
-chat's **Settings** in Info can override its background and circle colors
-and change the local chat name. members with the edit right can rename the
+the option to add a device. Settings opens in the center. if the screen is
+short, scroll inside the panel. swipe down on the handle or tap outside the
+panel to close it. set the app background tint there. each chat's
+**Settings** in Info can override its background and circle colors and
+change the local chat name. members with the edit right can rename the
 group there. group owners can also set the rights of the admin role.
 **Default** restores inherited colors, or theme colors in app settings.
 chats choose from the least-used automatic circle colors. a color picked in

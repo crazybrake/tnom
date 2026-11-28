@@ -459,6 +459,10 @@ mod tests {
         hold_row(cx, false);
         assert!(cx.debug_bounds("chat-action-rename").is_some());
         assert!(cx.debug_bounds("chat-action-leave").is_some());
+        let popup = cx.debug_bounds("settings-sheet").unwrap();
+        let viewport = cx.update(|window, _| window.viewport_size());
+        assert!((popup.center().x - viewport.width / 2.).abs() <= px(1.));
+        assert!((popup.center().y - viewport.height / 2.).abs() <= px(1.));
         assert!(shell.read_with(cx, |s, _| s.narrow
             == crate::model::layout::Narrow::List));
         assert_eq!(

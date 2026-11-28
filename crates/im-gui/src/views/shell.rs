@@ -3581,6 +3581,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_delete_confirmation_centers_above_a_tall_composer(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, screen, cx) = team_shell(cx, &dir);
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                let input = s.composer.read(cx).input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_value("one\ntwo\nthree\nfour", window, cx);
+                });
+                s.feed.update(cx, |feed, cx| {
+                    feed.confirm = Some("2".into());
+                    cx.notify();
+                });
+            });
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("message-delete-sheet").unwrap();
+        assert!((panel.center().x - px(195.)).abs() <= px(1.));
+        assert!(
+            (panel.center().y - px(350.)).abs() <= px(1.),
+            "delete confirmation is not globally centered: {panel:?}"
+        );
+    }
+
+    #[gpui::test]
     fn phone_member_verification_replaces_the_member_sheet(
         cx: &mut TestAppContext,
     ) {

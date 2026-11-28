@@ -385,6 +385,8 @@ impl Sidebar {
                 .flex_1()
                 .truncate()
                 .text_size(t.text_title)
+                .when(phone, |title| title.line_height(t.text_title * 1.2))
+                .debug_selector(|| format!("chat-title-{index}"))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(title),
         );
@@ -418,13 +420,19 @@ impl Sidebar {
             .flex_col()
             .gap_0p5()
             .child(top)
-            .child(
-                div()
-                    .text_size(t.text_body)
-                    .truncate()
-                    .text_color(muted)
-                    .child(row.preview.clone()),
-            );
+            .when(!phone || !row.preview.is_empty(), |text| {
+                text.child(
+                    div()
+                        .text_size(t.text_body)
+                        .when(phone, |preview| {
+                            preview.line_height(t.text_body * 1.2)
+                        })
+                        .debug_selector(|| format!("chat-preview-{index}"))
+                        .truncate()
+                        .text_color(muted)
+                        .child(row.preview.clone()),
+                )
+            });
         div()
             .id(index)
             .debug_selector(|| format!("chat-row-{index}"))
@@ -448,6 +456,20 @@ impl Sidebar {
                 cx,
             ))
             .child(text)
+            .when(phone && index + 1 < self.rows.len(), |row| {
+                row.relative().child(
+                    div()
+                        .debug_selector(|| {
+                            format!("chat-separator-{index}")
+                        })
+                        .absolute()
+                        .left(t.space[2] * 2. + t.avatar_list)
+                        .right(t.space[2])
+                        .bottom_0()
+                        .h(px(0.5))
+                        .bg(theme::muted_text(cx).opacity(0.18)),
+                )
+            })
             .when(cursor, |row| row.border_2().border_color(theme.ring))
             .when(phone, |row| {
                 row.relative().child(
@@ -808,6 +830,62 @@ mod tests {
                     && last.bottom() <= viewport.bottom() + px(1.),
                 "last row is clipped: {last:?}, viewport {viewport:?}"
             );
+        }
+    }
+
+    #[gpui::test]
+    fn phone_chat_rows_separate_compact_titles_and_previews(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::mobile::{Mobile, TextSizes};
+        use crate::model::fixtures::{chat, message, state};
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(Mobile::default());
+            let mut first = chat("a", "First chat");
+            first.messages = vec![message("m", "Last message", false)];
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(vec![
+                first,
+                chat("b", "Second chat"),
+                chat("c", "Third chat"),
+            ]);
+            bridge
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            Sidebar::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(size(px(390.), px(700.)));
+        for font in [17., 34., 40.] {
+            cx.update(|_, cx| {
+                cx.set_global(TextSizes {
+                    body: px(font),
+                    footnote: px(font - 4.),
+                    subheadline: px(font),
+                    headline: px(font),
+                    accessibility: font > 17.,
+                });
+                cx.refresh_windows();
+            });
+            cx.run_until_parked();
+            let title = cx.debug_bounds("chat-title-0").unwrap();
+            let preview = cx.debug_bounds("chat-preview-0").unwrap();
+            let next = cx.debug_bounds("chat-title-1").unwrap();
+            let separator = cx
+                .debug_bounds("chat-separator-0")
+                .expect("separator between chat rows");
+            let row = cx.debug_bounds("chat-row-0").unwrap();
+            assert!(title.size.height <= px(font * 1.25 + 1.));
+            assert!(preview.size.height <= px(font * 1.25 + 1.));
+            assert!(preview.top() - title.bottom() <= px(3.));
+            assert!(next.top() - preview.bottom() > px(6.));
+            assert_eq!(separator.left(), title.left());
+            assert!(separator.right() < row.right());
+            assert!(separator.size.height <= px(1.));
+            assert!(cx.debug_bounds("chat-preview-1").is_none());
+            assert!(cx.debug_bounds("chat-separator-2").is_none());
         }
     }
 

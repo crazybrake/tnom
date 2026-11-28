@@ -51,7 +51,7 @@ pub struct NewChat {
     /// The place of the open New menu, under the plus of the list.
     pub(crate) menu_at: Option<Point<Pixels>>,
     popup: Option<Entity<PopupMenu>>,
-    phone_actions_top: Option<Pixels>,
+    phone_actions_open: bool,
     phone_actions_close: Option<gpui::Task<()>>,
     phone_paste_problem: Option<&'static str>,
     /// True while the "Enter a code" sheet is open.
@@ -163,7 +163,7 @@ impl NewChat {
             view,
             menu_at: None,
             popup: None,
-            phone_actions_top: None,
+            phone_actions_open: false,
             phone_actions_close: None,
             phone_paste_problem: None,
             joining: false,
@@ -186,7 +186,7 @@ impl NewChat {
     /// True while the menu or a sheet of this view is open.
     pub(crate) fn is_open(&self) -> bool {
         self.menu_at.is_some()
-            || self.phone_actions_top.is_some()
+            || self.phone_actions_open
             || self.joining
             || self.naming
             || self.chatting
@@ -198,7 +198,7 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.phone_actions_top.is_some() {
+        if self.phone_actions_open {
             self.close_phone_actions(window, cx);
             return;
         }
@@ -231,10 +231,7 @@ impl NewChat {
             window.dismiss_virtual_keyboard();
             self.phone_actions_close = None;
             self.phone_paste_problem = None;
-            let bounds = crate::mobile::content_bounds(window, cx);
-            self.phone_actions_top = Some(
-                (at.y - bounds.origin.y).clamp(px(0.), bounds.size.height),
-            );
+            self.phone_actions_open = true;
             cx.notify();
             return;
         }
@@ -351,24 +348,19 @@ impl NewChat {
             return;
         }
         if cx.reduce_motion() {
-            self.phone_actions_top = None;
+            self.phone_actions_open = false;
         } else {
             self.phone_actions_close =
                 Some(super::settings_exit(window, cx, |this, _, cx| {
                     this.phone_actions_close = None;
-                    this.phone_actions_top = None;
+                    this.phone_actions_open = false;
                     cx.notify();
                 }));
         }
         cx.notify();
     }
 
-    fn phone_actions(
-        &self,
-        top: Pixels,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        use gpui::{relative, Animation, AnimationExt};
+    fn phone_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         let has_access =
             self.bridge.read(cx).session.state.snapshot.has_access;
         let mut actions = div().flex().flex_col().gap_2();
@@ -394,7 +386,7 @@ impl NewChat {
                             this.paste_join_code(window, cx);
                             return;
                         }
-                        this.phone_actions_top = None;
+                        this.phone_actions_open = false;
                         match id {
                             "actions-group" => this.new_group(window, cx),
                             "actions-invite" => this.invite(window, cx),
@@ -419,67 +411,22 @@ impl NewChat {
             }));
         let card = sheet("Chat actions", cx)
             .id("list-actions-card")
-            .relative()
-            .rounded(super::PHONE_PANEL_RADIUS)
-            .max_h_full()
-            .min_h_0()
-            .on_mouse_down_out(cx.listener(
-                |this, event: &gpui::MouseDownEvent, window, cx| {
-                    if event.button == gpui::MouseButton::Left {
-                        this.close_phone_actions(window, cx);
-                    }
-                },
-            ))
+            .debug_selector(|| "list-actions-sheet".into())
             .child(
                 actions
                     .id("list-actions-scroll")
                     .min_h_0()
                     .overflow_y_scroll(),
             );
-        let closing = self.phone_actions_close.is_some();
-        let card = if cx.reduce_motion() {
-            card.into_any_element()
-        } else {
-            card.with_animation(
-                if closing {
-                    "list-actions-hide"
-                } else {
-                    "list-actions-show"
-                },
-                Animation::new(super::SETTINGS_MOTION),
-                move |card, progress| {
-                    let remaining = (1. - progress).powi(3);
-                    card.top(relative(if closing {
-                        remaining - 1.
-                    } else {
-                        -remaining
-                    }))
-                },
-            )
-            .into_any_element()
-        };
-        div()
-            .absolute()
-            .inset_0()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation()
-            })
-            .child(super::modal_backdrop(cx))
-            .child(
-                div()
-                    .debug_selector(|| "list-actions-sheet".into())
-                    .absolute()
-                    .top(top)
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .px(super::theme::tokens().space[2])
-                    .flex()
-                    .items_start()
-                    .justify_end()
-                    .overflow_hidden()
-                    .child(card),
-            )
+        let dismiss = cx.listener(|this, _, window, cx| {
+            this.close_phone_actions(window, cx);
+        });
+        super::phone_panel_layer(
+            card,
+            self.phone_actions_close.is_some(),
+            move |window, cx| dismiss(&(), window, cx),
+            cx,
+        )
     }
 
     /// Opens the "New chat" sheet for a code of the chat only.
@@ -507,7 +454,7 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.phone_actions_top = None;
+        self.phone_actions_open = false;
         self.phone_actions_close = None;
         self.menu_at = None;
         self.popup = None;
@@ -633,12 +580,12 @@ impl NewChat {
         } else {
             match preview_code(&code) {
                 Ok(CodePreview::Group { at_once: false, .. }) => {
-                    self.phone_actions_top = None;
+                    self.phone_actions_open = false;
                     self.enter_code(Some(code), window, cx);
                     None
                 }
                 Ok(_) => {
-                    self.phone_actions_top = None;
+                    self.phone_actions_open = false;
                     perform_in(
                         &self.bridge,
                         self.view,
@@ -1252,8 +1199,8 @@ impl Render for NewChat {
         self.sync_qr(cx);
         let mut layers = div().absolute().inset_0();
         let mut shown = false;
-        if let Some(top) = self.phone_actions_top {
-            layers = layers.child(self.phone_actions(top, cx));
+        if self.phone_actions_open {
+            layers = layers.child(self.phone_actions(cx));
             shown = true;
         }
         if let (Some(at), Some(menu)) = (self.menu_at, self.popup.clone())
@@ -1359,7 +1306,8 @@ mod tests {
         });
         cx.run_until_parked();
         let panel = cx.debug_bounds("list-actions-sheet").unwrap();
-        assert_eq!(panel.origin.y, gpui::px(40.));
+        assert!((panel.center().x - gpui::px(195.)).abs() <= gpui::px(1.));
+        assert!((panel.center().y - gpui::px(350.)).abs() <= gpui::px(1.));
         let item = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(item, Default::default());
         cx.run_until_parked();
@@ -1399,8 +1347,9 @@ mod tests {
             });
         });
         cx.run_until_parked();
+        let panel = cx.debug_bounds("list-actions-sheet").unwrap();
         cx.simulate_click(
-            gpui::point(gpui::px(40.), gpui::px(60.)),
+            panel.origin + gpui::point(gpui::px(8.), gpui::px(8.)),
             Default::default(),
         );
         cx.run_until_parked();

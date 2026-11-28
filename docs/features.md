@@ -478,6 +478,23 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- iOS list separation: [sidebar](../crates/im-gui/src/views/sidebar.rs)
+  keeps compact title and preview line boxes, omits empty previews, and
+  draws half-point inset separators.
+  `phone_chat_rows_separate_compact_titles_and_previews` checks sizes 17,
+  34 and 40; existing virtual-row and touch tests retain scrolling and hold
+  behavior.
+- centered iOS overlays:
+  [shared presentation](../crates/im-gui/src/views/mod.rs) centers
+  app-owned dialogs and context menus, caps their height, and lets the menu
+  own keyboard scrolling.
+  `phone_sheets_center_in_portrait_landscape_and_keyboard_space` checks
+  phone and short-window geometry;
+  `phone_context_menu_arrows_reveal_the_last_item` checks keyboard
+  visibility. [shell](../crates/im-gui/src/views/shell.rs) checks that
+  message deletion remains globally centered above a tall composer.
+  Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
+
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
   routes GPUI long-press events for a visible row to
   [Chat actions](../crates/im-gui/src/views/chat_menu.rs). the
@@ -709,25 +726,25 @@ change. the state is of 2026-11-21. the file of each module is in the
   failure leaves a failed bubble in the open session. a final refusal of a
   queued message keeps a failed status in the encrypted history.
 - iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
-  actions panel below the plus button and closes on a tap outside. it
-  offers Create group and Invite someone when the profile has access, then
-  Paste the code and Settings. the creation and invitation forms open as
-  rounded bottom sheets with the keyboard ready for their required title or
-  name. the group title and Create share a row in landscape. a successful
-  creation opens the new group directly unless a chat was selected while
-  waiting. the new group always appears in the list. the phone list uses
-  the message feed's scroll bounce at its edges. Paste the code reads the
-  clipboard in the action panel and imports a valid code. a group link
-  opens a confirmation with an optional note. a tap outside dismisses the
-  input sheet and its keyboard. iOS rows in
+  actions panel in the center from the plus button and closes on a tap
+  outside. it offers Create group and Invite someone when the profile has
+  access, then Paste the code and Settings. the creation and invitation
+  forms open as rounded centered sheets with the keyboard ready for their
+  required title or name. the group title and Create share a row in
+  landscape. a successful creation opens the new group directly unless a
+  chat was selected while waiting. the new group always appears in the
+  list. the phone list uses the message feed's scroll bounce at its edges.
+  Paste the code reads the clipboard in the action panel and imports a
+  valid code. a group link opens a confirmation with an optional note. a
+  tap outside dismisses the input sheet and its keyboard. iOS rows in
   [sidebar.rs][ios-views-sidebar-rs] highlight while pressed. iOS restores
   the chat list or the open chat from the encrypted profile.
   [chat menu model][ios-model-chat-menu-model] and
   [chat_menu.rs][ios-views-chat_menu-rs] route the phone chat actions
-  through a bottom sheet. [header.rs][ios-views-header-rs] shows the
+  through a centered sheet. [header.rs][ios-views-header-rs] shows the
   ellipsis when actions are available. the ellipsis highlights while
   pressed. Info leads the action sheet and opens the same animated screen
-  as the chat header. Invite opens its choices in a rounded bottom sheet
+  as the chat header. Invite opens its choices in a rounded centered sheet
   over the chat. tap outside or press Esc to close it. the rename forms
   open with the keyboard. Rename group opens over the chat. the new title
   shows locally once the pending group change is saved. tap a member row
@@ -741,8 +758,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   network sync starts. chats choose a least-used color. only a per-chat
   choice overrides it. chat Settings also holds the local name, the shared
   group title for members with the edit right, and admin rights for the
-  group owner. settings sheets slide up, scroll inside, and close on a
-  downward swipe on the handle or a tap outside. a view test checks
+  group owner. settings sheets open in the center, scroll inside, and close
+  on a downward swipe on the handle or a tap outside. a view test checks
   scrolling and both ways to dismiss in a short viewport. the phone uses
   shared pill buttons and fields from [mod.rs][ios-views-mod-rs]. the app
   state previews color changes immediately and retains the latest choice
@@ -751,7 +768,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   and search share the phone field style with a focus ring. a GUI test
   checks composer and Send height.
 - iOS sheet dismissal: [mod.rs][ios-views-mod-rs] places the close cross in
-  the title row. settings slide in and out at the bottom and keep the title
+  the title row. settings fade in and out at the center and keep the title
   row visible while the content scrolls. the Info back button and swipe
   share the rightward exit animation.
 - successful profile unlock opens the chat view without a notice. unlock

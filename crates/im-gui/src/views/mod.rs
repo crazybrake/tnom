@@ -93,7 +93,14 @@ pub(crate) fn popup(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<PopupMenu> {
+    let phone = crate::mobile::is_phone(cx);
+    let height = (crate::mobile::content_bounds(window, cx).size.height
+        - px(24.))
+    .max(px(1.));
     PopupMenu::build(window, cx, move |mut menu, _, _| {
+        if phone {
+            menu = menu.scrollable(true).max_h(height);
+        }
         for entry in entries {
             menu = match entry {
                 MenuEntry::Item(label, run) => menu.item(
@@ -271,8 +278,7 @@ fn phone_panel_layer(
     let (top, bottom) = phone_overlay_insets(cx);
     let panel = panel
         .relative()
-        .rounded(px(0.))
-        .rounded_t(PHONE_PANEL_RADIUS)
+        .rounded(PHONE_PANEL_RADIUS)
         .max_w(relative(0.94))
         .max_h_full()
         .min_h_0()
@@ -290,11 +296,7 @@ fn phone_panel_layer(
                 Animation::new(SETTINGS_MOTION),
                 move |panel, progress| {
                     let eased = 1. - (1. - progress).powi(3);
-                    panel.top(relative(if closing {
-                        eased
-                    } else {
-                        1. - eased
-                    }))
+                    panel.opacity(if closing { 1. - eased } else { eased })
                 },
             )
             .into_any_element()
@@ -304,9 +306,10 @@ fn phone_panel_layer(
         .inset_0()
         .top(-top)
         .bottom(-bottom)
-        .pt(px(24.) + top)
+        .pt(px(12.) + top)
+        .pb(px(12.) + bottom)
         .flex()
-        .items_end()
+        .items_center()
         .justify_center()
         .overflow_hidden()
         .child(
@@ -403,7 +406,7 @@ pub(super) fn settings_layer(
     let panel = sheet_frame(cx)
         .pt_0()
         .pb(px(12.) + bottom)
-        .debug_selector(|| "settings-bottom-sheet".into())
+        .debug_selector(|| "settings-sheet".into())
         .child(grabber)
         .child(sheet_heading(title).flex_none())
         .child(
@@ -425,6 +428,17 @@ pub(super) fn settings_layer(
 /// Puts a sheet card on a dimmed layer over the whole window. A click
 /// on the layer does nothing, so that a sheet closes only by a button.
 pub(crate) fn layer(card: Div, cx: &App) -> Div {
+    if crate::mobile::is_phone(cx) {
+        let (_, bottom) = phone_overlay_insets(cx);
+        return phone_panel_layer(
+            card.id("mobile-sheet-scroll")
+                .overflow_y_scroll()
+                .pb(px(12.) + bottom),
+            false,
+            |_, _| {},
+            cx,
+        );
+    }
     div()
         .absolute()
         .inset_0()
@@ -454,6 +468,36 @@ pub(crate) fn window_layer(
     cx: &App,
 ) -> AnyElement {
     deferred_window_layer(layer(card, cx), window, cx)
+}
+
+/// Phone context menus share the centered modal placement.
+pub(super) fn phone_context_layer(
+    menu: impl IntoElement,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let cover = div()
+        .absolute()
+        .inset_0()
+        .p_3()
+        .flex()
+        .items_center()
+        .justify_center()
+        .occlude()
+        .bg(cx.theme().overlay)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .id("phone-context-menu-scroll")
+                .max_w_full()
+                .max_h_full()
+                .debug_selector(|| "phone-context-menu".into())
+                .overflow_hidden()
+                .child(menu),
+        );
+    deferred_window_layer(cover, window, cx)
 }
 
 pub(super) fn deferred_window_layer(
@@ -589,5 +633,114 @@ fn action_name(action: &Action) -> String {
         }
         Action::CancelCodeSend => "CancelCodeSend".into(),
         _ => "other".into(),
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+    use gpui::{size, Render, TestAppContext};
+
+    struct Panels;
+    impl Render for Panels {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div().size_full().relative().child(layer(
+                sheet("Verify", cx)
+                    .debug_selector(|| "test-centered-panel".into())
+                    .child(div().h(px(40.)).child("Compare the code")),
+                cx,
+            ))
+        }
+    }
+
+    struct ContextPanel {
+        menu: Option<Entity<PopupMenu>>,
+    }
+    impl Render for ContextPanel {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div().size_full().relative().children(
+                self.menu.as_ref().map(|menu| {
+                    phone_context_layer(menu.clone(), window, cx)
+                }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn phone_context_menu_arrows_reveal_the_last_item(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::Focusable;
+        use std::cell::Cell;
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let (panel, cx) =
+            cx.add_window_view(|_, _| ContextPanel { menu: None });
+        cx.simulate_resize(size(px(390.), px(180.)));
+        let clicked = Rc::new(Cell::new(None));
+        cx.update(|window, cx| {
+            let entries = (0..20)
+                .map(|n| {
+                    let clicked = clicked.clone();
+                    MenuEntry::Named(
+                        format!("Item {n}"),
+                        Rc::new(move |_, _| clicked.set(Some(n))),
+                    )
+                })
+                .collect();
+            let menu = popup(entries, window, cx);
+            menu.focus_handle(cx).focus(window, cx);
+            panel.update(cx, |panel, cx| {
+                panel.menu = Some(menu);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        let menu = cx.debug_bounds("phone-context-menu").unwrap();
+        cx.simulate_click(
+            gpui::point(menu.center().x, menu.bottom() - px(16.)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            clicked.get(),
+            Some(19),
+            "the last keyboard-selected item must be visible to click"
+        );
+    }
+
+    #[gpui::test]
+    fn phone_sheets_center_in_portrait_landscape_and_keyboard_space(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Panels);
+        for (w, h) in [(390., 700.), (750., 300.), (750., 145.)] {
+            cx.simulate_resize(size(px(w), px(h)));
+            cx.run_until_parked();
+            let panel = cx.debug_bounds("test-centered-panel").unwrap();
+            assert!((panel.center().x - px(w / 2.)).abs() <= px(1.));
+            assert!(
+                (panel.center().y - px(h / 2.)).abs() <= px(1.),
+                "panel is not centered: {panel:?}"
+            );
+            assert!(panel.top() >= px(0.) && panel.bottom() <= px(h));
+        }
     }
 }

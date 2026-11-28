@@ -356,23 +356,6 @@ section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
-## iOS chat list row separation
-
-owner screenshot and proposal, 2026-11-28: the gap between a chat title and
-its last message looks larger than the gap between chats. adjacent chats
-blend together. compare smaller spacing within a row and more separation
-between rows. also try a thin translucent separator from the text inset to
-the right edge. compare the variants with and without message previews and
-with large system text before choosing the final style.
-
-## iOS placement of popup windows
-
-owner request, 2026-11-28: popup windows appear at the bottom in some paths
-and at the top in others. compare placements in the simulator and on
-iPhone, then choose a consistent rule. include chat actions, user
-information, verification, the software keyboard, and Reachability in the
-experiments. the placement rule is still open.
-
 ## native iOS input test loses keyboard focus
 
 found during verification on 2026-11-28 in

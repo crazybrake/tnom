@@ -1155,11 +1155,19 @@ impl InfoPanel {
             self.admin_part(panel, cx).child(self.leave_button(cx))
         };
         if let Some((_, menu, at)) = &self.group.menu {
-            let menu = anchored()
-                .position(*at)
-                .snap_to_window()
-                .child(menu.clone());
-            panel = panel.child(deferred(menu));
+            if phone {
+                panel = panel.child(super::phone_context_layer(
+                    menu.clone(),
+                    window,
+                    cx,
+                ));
+            } else {
+                let menu = anchored()
+                    .position(*at)
+                    .snap_to_window()
+                    .child(menu.clone());
+                panel = panel.child(deferred(menu));
+            }
         }
 
         panel
@@ -1617,6 +1625,15 @@ mod tests {
             Some(id(2))
         );
         assert!(cx.debug_bounds("member-sheet").is_none());
+        let popup = cx.debug_bounds("phone-context-menu").unwrap();
+        let viewport = cx.update(|window, _| window.viewport_size());
+        assert!(
+            (popup.center().x - viewport.width / 2.).abs() <= gpui::px(1.)
+        );
+        assert!(
+            (popup.center().y - viewport.height / 2.).abs()
+                <= gpui::px(1.)
+        );
     }
 
     #[gpui::test]

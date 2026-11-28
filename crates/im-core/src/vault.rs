@@ -404,8 +404,30 @@ where
     Ok(value)
 }
 
+/// As [`cached_get`], but on a miss `fill` completes the decoded value
+/// (with the records that it does not hold) before the cache keeps it.
+pub fn cached_get_with<T>(
+    conn: &Connection,
+    key: &str,
+    fill: impl FnOnce(&Connection, &mut T) -> Result<()>,
+) -> Result<Option<T>>
+where
+    T: DeserializeOwned + Clone + Send + Sync + 'static,
+{
+    if let Some(value) = cache::get::<T>(conn, key) {
+        return Ok(Some(value));
+    }
+    let Some(mut value) = record_get::<T>(conn, key)? else {
+        return Ok(None);
+    };
+    fill(conn, &mut value)?;
+    cache::keep(conn, key, value.clone(), None);
+    Ok(Some(value))
+}
+
 /// Writes a record of [`cached_get`]. `bytes` is its JSON form; a value
-/// with the same bytes as the current one is not written again.
+/// with the same bytes as the current one is not written again, but it
+/// becomes the cached value, since its JSON can leave fields out.
 pub fn cached_put<T>(
     conn: &Connection,
     key: &str,
@@ -417,17 +439,18 @@ where
 {
     #[cfg(feature = "test-hooks")]
     cache::count_save(conn, key);
-    if cache::same_bytes(conn, key, bytes) {
+    let bytes = std::sync::Arc::new(Zeroizing::new(bytes.to_vec()));
+    if cache::same_bytes(conn, key, &bytes) {
+        cache::stage(conn, key, value.clone(), bytes);
         return Ok(());
     }
     conn.execute(
         "INSERT INTO im_records(k,v) VALUES (?1,?2)
          ON CONFLICT(k) DO UPDATE SET v=excluded.v",
-        params![key, bytes],
+        params![key, bytes.as_slice()],
     )?;
     #[cfg(feature = "test-hooks")]
     cache::count(conn, key, false, true);
-    let bytes = std::sync::Arc::new(Zeroizing::new(bytes.to_vec()));
     cache::stage(conn, key, value.clone(), bytes);
     Ok(())
 }
@@ -690,6 +713,55 @@ mod tests {
             Some("one")
         );
         assert_eq!(vault.get::<String>("c")?.as_deref(), Some("one"));
+        Ok(())
+    }
+
+    // A value whose JSON leaves out one field, as the client state
+    // leaves out the history of its chats.
+    #[derive(Clone, serde::Serialize, serde::Deserialize)]
+    struct Partial {
+        shown: u8,
+        #[serde(skip)]
+        hidden: u8,
+    }
+
+    fn put_partial(conn: &Connection, hidden: u8) -> Result<()> {
+        let value = Partial { shown: 1, hidden };
+        let bytes = serde_json::to_vec(&value)?;
+        cached_put(conn, "p", &value, &bytes)
+    }
+
+    #[test]
+    fn a_put_with_the_same_bytes_keeps_the_new_value() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut vault = Vault::create(&dir.path().join("p"), PASSWORD)?;
+        vault.transaction(|c| put_partial(c, 1))?;
+        vault.transaction(|c| put_partial(c, 2))?;
+        let seen = vault.get_cached::<Partial>("p")?.map(|p| p.hidden);
+        assert_eq!(seen, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn cached_get_with_fills_only_on_a_miss() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("p");
+        let mut vault = Vault::create(&path, PASSWORD)?;
+        vault.transaction(|c| {
+            record_put(c, "f", &Partial { shown: 1, hidden: 0 })
+        })?;
+        let calls = std::cell::Cell::new(0);
+        for _ in 0..2 {
+            let got = vault.transaction(|c| {
+                cached_get_with::<Partial>(c, "f", |_, value| {
+                    calls.set(calls.get() + 1);
+                    value.hidden = 7;
+                    Ok(())
+                })
+            })?;
+            assert_eq!(got.map(|p| p.hidden), Some(7));
+        }
+        assert_eq!(calls.get(), 1);
         Ok(())
     }
 

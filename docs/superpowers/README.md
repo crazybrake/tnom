@@ -72,6 +72,7 @@ state is in the table below.
 | GUI chat order and iOS chat entry | existing iOS design | [plan](plans/2026-11-21-chat-list-recency.md) | implemented and live checked; not merged |
 | iOS pull-down search | existing iOS design | [plan](plans/2026-11-21-ios-pull-search.md) | implemented and live checked; unmerged |
 | iOS chat actions and controls | [design](specs/2026-11-22-ios-chat-actions-design.md) | [plan](plans/2026-11-22-ios-chat-actions.md) | implemented, simulator checked, and installed |
+| iOS notices and verification | live defect reports | [plan](plans/2026-11-28-ios-notices-verification.md) | implemented; automated checks passed; live check pending |
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 
 

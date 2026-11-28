@@ -371,13 +371,6 @@ between rows. also try a thin translucent separator from the text inset to
 the right edge. compare the variants with and without message previews and
 with large system text before choosing the final style.
 
-## iOS verification window is covered
-
-owner report, 2026-11-28: opening verification for a user from chat
-Settings leaves the user information window above it. the verification
-window cannot be used. track the symptom and proposed investigation in
-[BUGS.md](../BUGS.md#ios-user-information-covers-the-verification-window).
-
 ## iOS placement of popup windows
 
 owner request, 2026-11-28: popup windows appear at the bottom in some paths

@@ -3581,6 +3581,97 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_member_verification_replaces_the_member_sheet(
+        cx: &mut TestAppContext,
+    ) {
+        member_verification(cx, false);
+    }
+
+    #[gpui::test]
+    fn phone_verification_stays_above_chat_settings(
+        cx: &mut TestAppContext,
+    ) {
+        member_verification(cx, true);
+    }
+
+    fn member_verification(cx: &mut TestAppContext, settings: bool) {
+        use crate::model::members::MemberAction;
+        let dir = tempfile::tempdir().unwrap();
+        let (bridge, screen, cx) = team_shell(cx, &dir);
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.show_info(window, cx);
+                if settings {
+                    s.chat_appearance = Some("g".into());
+                }
+                s.info.update(cx, |info, cx| {
+                    info.choose_member(
+                        zed(),
+                        MemberAction::More,
+                        window,
+                        cx,
+                    );
+                });
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("member-sheet").is_some());
+        cx.update(|window, cx| {
+            screen.read(cx).info.clone().update(cx, |info, cx| {
+                info.choose_member(
+                    zed(),
+                    MemberAction::Verify,
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("member-sheet").is_none());
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view_in(ViewId::MAIN).panel,
+            im_app::state::Panel::Verify { .. }
+        )));
+        keys(cx, "escape");
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view_in(ViewId::MAIN).panel,
+            im_app::state::Panel::None
+        )));
+        assert!(screen.read_with(cx, |s, cx| s.info.read(cx).open));
+        assert_eq!(
+            screen.read_with(cx, |s, _| s.chat_appearance.is_some()),
+            settings,
+        );
+        cx.update(|window, cx| {
+            screen.read(cx).info.clone().update(cx, |info, cx| {
+                info.choose_member(
+                    zed(),
+                    MemberAction::Verify,
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        let cancel = cx.debug_bounds("verify-cancel").unwrap();
+        cx.simulate_click(cancel.center(), Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view_in(ViewId::MAIN).panel,
+            im_app::state::Panel::None
+        )));
+        assert_eq!(
+            screen.read_with(cx, |s, _| s.chat_appearance.is_some()),
+            settings,
+        );
+    }
+
+    #[gpui::test]
     fn the_sheet_sets_an_alias(cx: &mut TestAppContext) {
         use crate::model::members::MemberAction;
         let dir = tempfile::tempdir().unwrap();

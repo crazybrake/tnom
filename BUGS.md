@@ -3,19 +3,6 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## iOS user information covers the verification window
-
-reported by the owner on 2026-11-28.
-
-what a person sees: from chat Settings, opening verification for a user
-shows the verification window behind another window with information about
-that user. the information window covers verification.
-
-cause: not investigated.
-
-proposed fix: reproduce this navigation path and inspect the presentation
-order and dismissal of the user information window before choosing a fix.
-
 ## Reachability hides the iOS chat action sheet
 
 what a person sees: with the iPhone screen lowered by Reachability, tapping

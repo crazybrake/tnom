@@ -78,6 +78,12 @@ swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
+verification opened from a participant card replaces that card and appears
+above chat Info and Settings. Not now and Esc close only the verification
+sheet. new-chat notices contain the chat label without terminal shortcut
+text. these paths have automated GPUI checks; a new live-device check is
+pending.
+
 tap `+` in Chats to unfold the action panel below the button. tap outside
 the panel to close it. **Create group** and **Invite someone** appear when
 the profile has access on its home server. **Paste the code** and

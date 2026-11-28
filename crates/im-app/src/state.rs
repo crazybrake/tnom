@@ -91,7 +91,7 @@ const NOT_GROUP: &str = "Open a group first";
 pub struct Notice {
     pub text: String,
     pub error: bool,
-    /// A terminal command that answers the notice. Only the terminal
+    /// A terminal command or shortcut for the notice. Only the terminal
     /// view shows it; the GUI has a button for it.
     pub hint: Option<&'static str>,
 }
@@ -794,7 +794,10 @@ impl AppState {
             }
         }
         if let Some(label) = arrived {
-            self.say(format!("New chat with {label}; Ctrl-O opens chats"));
+            self.say(format!("New chat with {label}"));
+            if let Some(notice) = &mut self.notice {
+                notice.hint = Some("Ctrl-O opens chats");
+            }
         }
     }
 

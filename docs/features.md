@@ -478,6 +478,17 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- new-chat notices keep keyboard instructions in `Notice::hint`, which only
+  the terminal displays. test:
+  `a_new_chat_gives_a_notice_and_a_lasting_mark` in
+  [state tests](../crates/im-app/tests/state.rs).
+- iOS verification replaces the participant card and uses the full-window
+  sheet layer above Info and Settings. Esc and Not now return to the
+  underlying page. tests:
+  `phone_member_verification_replaces_the_member_sheet` and
+  `phone_verification_stays_above_chat_settings` in
+  [shell tests](../crates/im-gui/src/views/shell.rs).
+
 - shared application state: `im-app/src/state.rs` (actions to commands,
   events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
   suggestions), `worker.rs` (calls `Client`).

@@ -727,7 +727,11 @@ fn a_new_chat_gives_a_notice_and_a_lasting_mark() {
         snapshot(vec![chat("a", "ann"), chat("b", "bob")]),
         true,
     ));
-    assert!(notice(&state).contains("bob"));
+    assert_eq!(notice(&state), "New chat with bob");
+    assert_eq!(
+        state.notice.as_ref().unwrap().hint,
+        Some("Ctrl-O opens chats")
+    );
     assert!(state.is_new("b"));
     state.notice = None;
     let Unread::One { label, count } = state.other_unread() else {

@@ -519,6 +519,23 @@ impl Shell {
                 }
             }
             Layer::Dialog => {
+                if matches!(
+                    self.bridge()
+                        .read(cx)
+                        .session
+                        .state
+                        .view_in(self.view)
+                        .panel,
+                    Panel::Verify { .. }
+                ) {
+                    super::perform_in(
+                        self.bridge(),
+                        self.view,
+                        Action::ClosePanel,
+                        cx,
+                    );
+                    return;
+                }
                 if self.chat_appearance.is_some()
                     && !self.info.read(cx).has_dialog()
                 {

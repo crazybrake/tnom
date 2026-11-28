@@ -1,11 +1,11 @@
 //! The verification sheet: the code of the open chat as emoji, words,
 //! or hexadecimal groups, and "They match".
-use super::{buttons, layer, nothing, perform_in, sheet};
+use super::{buttons, nothing, perform_in, sheet, window_layer};
 use crate::bridge::Bridge;
 use crate::model::verify::{verify_rows, VerifyForm};
 use gpui::{
-    div, Context, Entity, IntoElement, ParentElement, Render, Styled,
-    Subscription, Window,
+    div, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window,
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::{ActiveTheme, Selectable};
@@ -52,7 +52,7 @@ impl VerifySheet {
 impl Render for VerifySheet {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = self.view;
@@ -90,7 +90,8 @@ impl Render for VerifySheet {
             let line = div().child(row);
             grid = grid.child(if big { line.text_2xl() } else { line });
         }
-        let mut card = sheet(&format!("Verify {label}"), cx);
+        let mut card = sheet(&format!("Verify {label}"), cx)
+            .debug_selector(|| "verification-sheet".into());
         if changed {
             card = card.child(div().text_sm().text_color(danger).child(
                 "The identity of this person changed. Compare the new \
@@ -110,6 +111,7 @@ impl Render for VerifySheet {
                 buttons(cx)
                     .child(
                         super::form_button("not-now", cx)
+                            .debug_selector(|| "verify-cancel".into())
                             .label("Cancel")
                             .on_click(move |_, _, cx| {
                                 perform_in(
@@ -134,6 +136,6 @@ impl Render for VerifySheet {
                             }),
                     ),
             );
-        layer(card, cx).into_any_element()
+        window_layer(card, window, cx)
     }
 }

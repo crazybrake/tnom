@@ -218,12 +218,15 @@ impl InfoPanel {
         }
         let (bridge, view) = (self.bridge().clone(), self.view());
         match action {
-            MemberAction::Verify => perform_in(
-                &bridge,
-                view,
-                Action::ShowVerifyMember(member),
-                cx,
-            ),
+            MemberAction::Verify => {
+                self.group.sheet_member = None;
+                perform_in(
+                    &bridge,
+                    view,
+                    Action::ShowVerifyMember(member),
+                    cx,
+                );
+            }
             MemberAction::Role(Role::Owner) => {
                 self.group.transfer = Some(member)
             }

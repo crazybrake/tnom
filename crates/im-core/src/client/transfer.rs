@@ -75,6 +75,8 @@ pub(super) enum SelfApp {
     /// An own device redeemed a voucher or added a gateway: the other
     /// devices add it and take the secrets that they do not hold.
     Gateway { version: u16, grant: GatewayGrant },
+    /// Own data of one chat: names, marks, and the read marker.
+    Data { version: u16, data: super::own_data::ChatData },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -174,7 +176,8 @@ impl SelfApp {
             | Self::Adopt { version, .. }
             | Self::Rooted { version, .. }
             | Self::Left { version, .. }
-            | Self::Gateway { version, .. } => *version,
+            | Self::Gateway { version, .. }
+            | Self::Data { version, .. } => *version,
         }
     }
 }
@@ -206,7 +209,9 @@ fn accepts(
         SelfApp::Adopt { to, .. } | SelfApp::Rooted { to, .. } => {
             from == primary && to == own && own != primary
         }
-        SelfApp::Left { .. } | SelfApp::Gateway { .. } => from != own,
+        SelfApp::Left { .. }
+        | SelfApp::Gateway { .. }
+        | SelfApp::Data { .. } => from != own,
     }
 }
 
@@ -339,6 +344,7 @@ pub(super) fn receive(
     state: &mut State,
     bytes: &[u8],
     from: &MemberId,
+    seq: u64,
 ) -> Result<()> {
     let Ok(app) = serde_json::from_slice::<SelfApp>(bytes) else {
         return Ok(());
@@ -383,6 +389,10 @@ pub(super) fn receive(
         SelfApp::Left { gid, .. } => left(conn, state, gid.data()),
         SelfApp::Gateway { grant, .. } => {
             take_grant(state, &grant).map(|_| ())
+        }
+        SelfApp::Data { data, .. } => {
+            super::own_data::apply(state, seq, &data);
+            Ok(())
         }
     })
 }
@@ -595,6 +605,7 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
     own.arrivals.retain(|a| a.offer.gid.data() != gid);
     own.adopts.retain(|a| keep_adopt || a.gid != gid);
     own.transfer.retain(|t| t.gid != gid);
+    super::own_data::drop_waiting(state, gid);
     Ok(())
 }
 
@@ -1494,6 +1505,13 @@ mod tests {
         SelfApp::Rooted { version: EVENT_VERSION, to, gid: gid() }
     }
 
+    fn data() -> SelfApp {
+        let mut data = super::super::own_data::ChatData::new(gid());
+        data.label = Some(None);
+        data.read = Some(4);
+        SelfApp::Data { version: EVENT_VERSION, data }
+    }
+
     fn left() -> SelfApp {
         SelfApp::Left { version: EVENT_VERSION, gid: gid() }
     }
@@ -1535,6 +1553,7 @@ mod tests {
             (adopt(id(2)), "adopt"),
             (rooted(id(2)), "rooted"),
             (left(), "left"),
+            (data(), "data"),
         ];
         for (app, kind) in events {
             let bytes = serde_json::to_vec(&app).unwrap();
@@ -1587,6 +1606,7 @@ mod tests {
             arrivals: Vec::new(),
             outbox: Vec::new(),
             adopts: Vec::new(),
+            waiting_data: Vec::new(),
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

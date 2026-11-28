@@ -355,6 +355,7 @@ impl Client {
                 arrivals: Vec::new(),
                 outbox: Vec::new(),
                 adopts: Vec::new(),
+                waiting_data: Vec::new(),
             });
             state.save(conn)
         })
@@ -517,6 +518,7 @@ impl Client {
                 arrivals: Vec::new(),
                 outbox: Vec::new(),
                 adopts: Vec::new(),
+                waiting_data: Vec::new(),
             });
             state.save(conn)
         })?;
@@ -1014,15 +1016,19 @@ impl Client {
                             own.devices = Some(new);
                         }
                         Ok(SelfOpened::Event(bytes, from)) => {
-                            events.push((Zeroizing::new(bytes), from));
+                            let bytes = Zeroizing::new(bytes);
+                            events.push((bytes, from, record.seq));
                         }
                         Err(_) => {}
                     }
                 }
                 transfer::start(&mut state, &joined);
-                for (bytes, from) in &events {
-                    transfer::receive(conn, &mut state, bytes, from)?;
+                for (bytes, from, seq) in &events {
+                    transfer::receive(
+                        conn, &mut state, bytes, from, *seq,
+                    )?;
                 }
+                super::own_data::apply_waiting(&mut state);
                 state.save(conn)
             })?;
             if count < MAX_FETCH as usize {

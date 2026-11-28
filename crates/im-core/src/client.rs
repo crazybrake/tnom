@@ -9,6 +9,7 @@ mod group;
 mod join;
 mod keycheck;
 mod names;
+mod own_data;
 mod state;
 mod sync;
 mod tokens;

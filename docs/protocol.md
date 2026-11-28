@@ -1090,6 +1090,21 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    gateway and takes the registration and the enrollment secret that it
    does not hold. it goes only when the person has two or more devices. an
    old build ignores this kind, because it cannot read the event.
+1. `data`, from any device: the own data of one chat (stage 3b). `gid`, and
+   only the fields that changed: `aliases` (a list of pairs of member and
+   name; a null name removes the alias), `label` (the chat name, or null to
+   remove it), `verified` (`own`, `peer`, and `at` of a compared direct
+   chat, or null), `checked` (a list of pairs of member and time of a
+   compared group member; a null time removes the mark), and `read` (the
+   log seq up to which the person read the chat). for each value, a device
+   keeps the self log seq of the record that set it and takes a value only
+   from a later record, so the order of the log decides and no clock of a
+   device does. `read` only moves the marker forward. a mark applies only
+   to the keys that this device sees: `verified` when `own` is the root of
+   the chat and `peer` the current peer with no candidate key, `checked`
+   when the member is in the group. a record for a chat that is not on the
+   device waits (at most 512 records) until the chat comes; a `left` drops
+   the waiting records of its chat. an old build ignores this kind.
 
 the order for one chat is `offer`, `leaf`, `link`, `package`, then the Add
 commit, then `welcome`. the link of a leaf needs the leaf key first, so D2

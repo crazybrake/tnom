@@ -136,6 +136,10 @@ pub(super) struct OwnDevices {
     /// A device that made chats: the adds of the primary to them.
     #[serde(default)]
     pub adopts: Vec<Adopt>,
+    /// Own data records, with their self log seq, for chats that are
+    /// not on this device yet.
+    #[serde(default)]
+    pub waiting_data: Vec<(u64, super::own_data::ChatData)>,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -582,6 +586,9 @@ pub(super) struct Chat {
     /// means none. A state of before this field computes it at load.
     #[serde(default = "unset_seq")]
     pub read_seq: u64,
+    /// The self log seq of the record that set each synced value.
+    #[serde(default)]
+    pub synced: super::own_data::Synced,
     pub problem: Option<Problem>,
     #[serde(default = "direct_kind")]
     pub kind: GroupKind,
@@ -1175,6 +1182,7 @@ impl Chat {
             label: None,
             read_count: None,
             read_seq: 0,
+            synced: super::own_data::Synced::default(),
             problem: None,
             kind: GroupKind::Direct,
             gateway,
@@ -1783,6 +1791,7 @@ mod tests {
             arrivals: Vec::new(),
             outbox: Vec::new(),
             adopts: Vec::new(),
+            waiting_data: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

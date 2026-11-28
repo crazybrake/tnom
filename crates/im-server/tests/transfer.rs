@@ -125,6 +125,11 @@ fn seqs(service: &mut QueueService, log: &Log) -> Result<Vec<u64>, Code> {
 
 const MIB: u64 = 1 << 20;
 
+// What `n` records of `size` bytes count in the limits of a transfer log.
+fn charged(n: u64, size: u64) -> u64 {
+    n * (size + im_server::objects::RECORD_CHARGE)
+}
+
 #[test]
 fn hello_lists_the_transfer_feature() {
     let (_dir, mut service) = service(StoreSettings::default());
@@ -141,7 +146,8 @@ fn hello_lists_the_transfer_feature() {
 
 #[test]
 fn a_full_transfer_log_refuses_and_keeps_its_records() {
-    let (_dir, mut service) = service(small(3000, 64 * MIB, 64 * MIB));
+    let size = charged(3, 1000);
+    let (_dir, mut service) = service(small(size, 64 * MIB, 64 * MIB));
     let log = log(&mut service, Some(LogKind::Transfer));
     for _ in 0..3 {
         assert!(appended(append(&mut service, &log, 1000)));
@@ -161,7 +167,8 @@ fn a_transfer_log_has_no_append_count_limit() {
 
 #[test]
 fn a_transfer_log_keeps_its_byte_rate() {
-    let (_dir, mut service) = service(small(64 * MIB, 2000, 64 * MIB));
+    let rate = charged(2, 1000);
+    let (_dir, mut service) = service(small(64 * MIB, rate, 64 * MIB));
     let log = log(&mut service, Some(LogKind::Transfer));
     assert!(appended(append(&mut service, &log, 1000)));
     assert!(appended(append(&mut service, &log, 1000)));
@@ -192,7 +199,9 @@ fn a_transfer_log_goes_after_seven_days() {
 
 #[test]
 fn a_full_server_refuses_a_transfer_append() {
-    let (_dir, mut service) = service(small(64 * MIB, 64 * MIB, 3000));
+    // the total counts payloads; a transfer record adds its charge
+    let total = 2000 + im_server::objects::RECORD_CHARGE + 600;
+    let (_dir, mut service) = service(small(64 * MIB, 64 * MIB, total));
     let transfer = log(&mut service, Some(LogKind::Transfer));
     let chat = log(&mut service, None);
     assert!(appended(append(&mut service, &transfer, 2000)));
@@ -218,9 +227,10 @@ fn objects_names_the_endpoint() {
         outcome,
         Outcome::Ok(Reply::Objects { endpoint: None })
     ));
-    let mut settings = StoreSettings::default();
-    settings.endpoint = Some("gw.example.org:7444".into());
-    service.set_store_settings(settings);
+    service.set_store_settings(StoreSettings {
+        endpoint: Some("gw.example.org:7444".into()),
+        ..StoreSettings::default()
+    });
     let Outcome::Ok(Reply::Objects { endpoint }) =
         call(&mut service, Operation::Objects {})
     else {
@@ -247,7 +257,8 @@ fn an_old_database_opens_with_chat_logs() {
         vault
             .transaction(|c| {
                 c.execute_batch(
-                    "ALTER TABLE logs DROP COLUMN kind;
+                    "DROP INDEX logs_kind_created;
+                     ALTER TABLE logs DROP COLUMN kind;
                      ALTER TABLE logs DROP COLUMN created;",
                 )?;
                 Ok(())
@@ -263,4 +274,65 @@ fn an_old_database_opens_with_chat_logs() {
         assert!(appended(append(&mut service, &old, 10)));
     }
     assert!(quota(append(&mut service, &old, 10)));
+}
+
+fn expired_transfer() -> (TempDir, QueueService, Log) {
+    let (dir, mut service) = service(StoreSettings::default());
+    let transfer = log(&mut service, Some(LogKind::Transfer));
+    assert!(appended(append(&mut service, &transfer, 10)));
+    later(7 * DAY + 1);
+    (dir, service, transfer)
+}
+
+#[test]
+fn an_append_after_seven_days_finds_no_log() {
+    let (_dir, mut service, transfer) = expired_transfer();
+    let outcome = append(&mut service, &transfer, 10);
+    assert!(matches!(outcome, Outcome::Error(Code::Unauthorized)));
+}
+
+#[test]
+fn a_fetch_after_seven_days_finds_no_log() {
+    let (_dir, mut service, transfer) = expired_transfer();
+    assert_eq!(seqs(&mut service, &transfer), Err(Code::Unauthorized));
+}
+
+#[test]
+fn an_expired_transfer_log_frees_its_room_for_a_chat() {
+    let total = 2500 + im_server::objects::RECORD_CHARGE;
+    let (_dir, mut service) = service(small(64 * MIB, 64 * MIB, total));
+    let chat = log(&mut service, None);
+    let transfer = log(&mut service, Some(LogKind::Transfer));
+    assert!(appended(append(&mut service, &transfer, 2500)));
+    assert!(quota(append(&mut service, &chat, 2000)));
+    later(7 * DAY + 1);
+    assert!(appended(append(&mut service, &chat, 2000)));
+}
+
+#[test]
+fn a_join_box_on_a_transfer_log_is_refused() {
+    let (_dir, mut service) = service(StoreSettings::default());
+    let transfer = log(&mut service, Some(LogKind::Transfer));
+    let outcome = call(
+        &mut service,
+        Operation::CreateJoinBox {
+            enrollment: Some(ENROLLMENT),
+            token: None,
+            log: transfer.id.clone(),
+            manage: Fixed([4; 32]),
+        },
+    );
+    assert!(matches!(outcome, Outcome::Error(Code::Invalid)));
+}
+
+#[test]
+fn an_empty_record_counts_against_the_rate() {
+    // each record counts at least RECORD_CHARGE bytes
+    let rate = 3 * im_server::objects::RECORD_CHARGE;
+    let (_dir, mut service) = service(small(64 * MIB, rate, 64 * MIB));
+    let transfer = log(&mut service, Some(LogKind::Transfer));
+    for _ in 0..3 {
+        assert!(appended(append(&mut service, &transfer, 0)));
+    }
+    assert!(quota(append(&mut service, &transfer, 0)));
 }

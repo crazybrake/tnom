@@ -215,6 +215,11 @@ impl QueueService {
                          NOT NULL DEFAULT 0;",
                     )?;
                 }
+                // Each request looks for expired transfer logs.
+                conn.execute_batch(
+                    "CREATE INDEX IF NOT EXISTS logs_kind_created
+                     ON logs(kind, created);",
+                )?;
                 access::create_tables(conn)?;
                 match enrollment {
                     Some(token) => {
@@ -946,6 +951,9 @@ fn dispatch(
     ),
 ) -> Result<Reply> {
     let now = limits.now;
+    // A transfer log past its life is gone for each operation, and its
+    // bytes do not count in the total any more.
+    objects::remove_expired(conn, now)?;
     match operation {
         Operation::Hello {} => Ok(Reply::Hello {
             min: MIN_VERSION,
@@ -1038,6 +1046,12 @@ fn dispatch(
             authorize(conn, &log, &read, Access::Read)?;
             touch(conn, &log, limits)?;
             fetch(conn, &log, after, limit, limits)
+        }
+        Operation::CreateJoinBox { log, .. }
+            if objects::is_transfer(conn, &log)? =>
+        {
+            // A join box makes room by the drop of old records.
+            reject(Code::Invalid)
         }
         Operation::CreateJoinBox { enrollment, token, log, manage } => {
             let free = match (enrollment, token) {

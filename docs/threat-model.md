@@ -295,8 +295,11 @@ authenticity in that case.
 - control: a transfer log costs a chat token, as each new log. it holds at
   most `--transfer-log-bytes` (default 2 GiB), takes at most
   `--transfer-rate` (default 64 MiB) in each minute, and goes 7 days after
-  its creation. all records of the server count in `--total-bytes` (default
-  8 GiB); over it, each append gets `Quota`.
+  its creation, checked at each request. each record counts 1 KiB more than
+  its size, so a flood of empty records meets the same limits. a transfer
+  log takes no join box, so nothing drops its records. all records of the
+  server count in `--total-bytes` (default 8 GiB); over it, each append
+  gets `Quota`.
 - limit: a transfer log and a chat log share the total limit, so a full
   server refuses chat appends too until the transfer logs go. the server
   sees the size and the time of a transfer log (for example, the size of

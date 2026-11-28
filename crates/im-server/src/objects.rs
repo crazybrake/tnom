@@ -9,6 +9,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 /// The life of a transfer log from its creation.
 pub const TRANSFER_LIFE: u64 = 7 * 24 * 60 * 60;
+/// The bytes that each record of a transfer log counts at least, so
+/// that empty records cannot pass the limits.
+pub const RECORD_CHARGE: u64 = 1024;
 /// The length of the window of the byte rate.
 const RATE_WINDOW: u64 = 60;
 /// The value of `logs.kind` for a transfer log; a chat log has 0.
@@ -61,14 +64,17 @@ pub(crate) fn append(
     now: u64,
     settings: &StoreSettings,
 ) -> Result<Reply> {
-    remove_expired(conn, now)?;
-    let size = record.data().len() as u64;
+    let size = record.data().len() as u64 + RECORD_CHARGE;
     let (stored, recent): (i64, i64) = conn.query_row(
-        "SELECT coalesce(sum(length(payload)),0),
+        "SELECT coalesce(sum(length(payload)+?3),0),
                 coalesce(sum(CASE WHEN stored_at>?2
-                    THEN length(payload) ELSE 0 END),0)
+                    THEN length(payload)+?3 ELSE 0 END),0)
          FROM records WHERE log_id=?1",
-        params![log.0.as_slice(), now.saturating_sub(RATE_WINDOW) as i64],
+        params![
+            log.0.as_slice(),
+            now.saturating_sub(RATE_WINDOW) as i64,
+            RECORD_CHARGE as i64
+        ],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if stored as u64 + size > settings.transfer_log_bytes
@@ -104,9 +110,21 @@ pub(crate) fn append(
 /// `TRANSFER_LIFE` ago, also when nobody read it.
 pub(crate) fn remove_expired(conn: &Connection, now: u64) -> Result<()> {
     let cutoff = now.saturating_sub(TRANSFER_LIFE) as i64;
+    let gone = "SELECT id FROM logs WHERE kind=?1 AND created<?2";
     conn.execute(
-        "DELETE FROM records WHERE log_id IN
-            (SELECT id FROM logs WHERE kind=?1 AND created<?2)",
+        &format!("DELETE FROM records WHERE log_id IN ({gone})"),
+        params![TRANSFER, cutoff],
+    )?;
+    // A transfer log takes no join box; this removes old ones too.
+    conn.execute(
+        &format!(
+            "DELETE FROM join_requests WHERE box_id IN
+                (SELECT id FROM join_boxes WHERE log_id IN ({gone}))"
+        ),
+        params![TRANSFER, cutoff],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM join_boxes WHERE log_id IN ({gone})"),
         params![TRANSFER, cutoff],
     )?;
     conn.execute(

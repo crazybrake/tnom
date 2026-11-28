@@ -92,9 +92,13 @@ box IDs and all tokens are random 32-byte values.
 - `create_log` takes the three token hashes, and `log_kind`: `chat` (also
   when it is missing) or `transfer`. a transfer log is a one-time log for a
   large object, such as the history of a person for a new own device. it
-  needs the feature `transfer-v1`; a server of before refuses `log_kind` as
-  invalid, so a client sends it only to a server that names the feature. a
-  client of before never sends it.
+  needs the feature `transfer-v1`. a server of before cannot read a frame
+  with `log_kind` (or `objects`) and closes the connection, so a client
+  sends it only to a server that names the feature. a client of before
+  never sends it. a transfer log takes no join box (`create_join_box` gets
+  `invalid`), because a join box makes room by the drop of old records.
+  each record of a transfer log counts its size and 1 KiB more in its
+  limits, so empty records cannot pass them.
 - `objects {}` asks where the module of large objects is. the reply
   `objects {endpoint}` names its `host:port`; none means the endpoint of
   the request. a client asks it only when `hello` names `transfer-v1`. the
@@ -105,8 +109,10 @@ box IDs and all tokens are random 32-byte values.
   `--total-bytes` for all records (default `8GiB`); `--objects-endpoint`
   (default none) sets the reply of `objects`. for example
   `tnomd --transfer-log-bytes 512MiB --total-bytes 2GiB`. an append over a
-  limit gets `Quota` and drops nothing. the server removes a transfer log 7
-  days after its creation.
+  limit gets `Quota` and drops nothing. a transfer log is gone 7 days after
+  its creation: the server removes it at the start of each request, so
+  after that each operation on it gets `unauthorized`, as for a log that
+  does not exist.
 - `append` can carry `record_hash`, the hash of a random record token. with
   that token, the author can later delete the record.
 - each fetched record has `seq`, `stored_at`, `payload`, and `digest`, the

@@ -330,8 +330,10 @@ at its open, with 0, so each old log is a chat log. a transfer log drops no
 record: an append over its size (`--transfer-log-bytes`), its byte rate
 (`--transfer-rate`), or the total of the server (`--total-bytes`) is
 refused. it is not an idle log and has no retention of 14 days; the server
-removes it with its records 7 days after `created`, also when nobody read
-it, at the next creation of a log or append to a transfer log.
+removes it, with its records and any join box, 7 days after `created`, also
+when nobody read it, at the start of each request (the index
+`logs_kind_created` makes this check cheap). each record of a transfer log
+counts its size and 1 KiB more in the limits of the log.
 
 the server store also holds the data of access. `token_keys` keeps the
 secret of each token key with its start and end. the key in force turns

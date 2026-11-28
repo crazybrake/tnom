@@ -1355,6 +1355,30 @@ fix: wrap the notice over two or three lines in the form, or end a cut text
 with "…". test: a notice of 80 characters shows its last word in an
 80-column terminal.
 
+## devices stage 3b follow-ups
+
+from the final review of stage 3b (2026-11-28). none blocks the devices of
+the owner.
+
+- the offer of a chat carries each alias and each check with no split. a
+  group of about 1000 members with most of them set makes an offer over
+  `MAX_ENVELOPE`; the seal fails and the chat does not reach a new device.
+  send the lists as follow-up `data` records (the splitter of
+  `own_data::snapshot`).
+- no bound on a received `read`: a buggy own device that sends `u64::MAX`
+  marks each later message read on each device. refuse a value far above
+  the cursor of the chat.
+- the first sync after mixed versions: a change on a 3b device while
+  another device still runs 3a is undone when that device updates, since
+  its first sync is later in the log. tell the users to update all own
+  devices together, or skip the values that a received `data` record set.
+- after a final refusal of a `data` record, the devices can disagree on
+  that value until the next change.
+- `Command::LastChat` sends the self outbox outside a sync pass: with no
+  network, each chat switch can hold the worker for a network timeout.
+- `send_reads` in `im-app/src/worker.rs` sits between the doc comment of
+  `refresh_balances` and that function.
+
 ## a sync pass waits one round trip for each chat
 
 found on 2026-11-24 and 2026-11-26 on a live profile (logs of

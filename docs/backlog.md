@@ -420,6 +420,18 @@ an animated code as in Apple device setup was considered and not chosen:
 
 reopen the idea only with a concrete threat that the animation removes.
 
+## iOS decoy profile
+
+owner request, 2026-11-28: consider a decoy profile in the iOS app. this is
+an idea for discussion before implementation.
+
+open questions:
+
+- in which situations should the app enter the decoy profile?
+- how should the person enter it and distinguish this from normal login?
+
+no entry conditions or login method have been selected.
+
 ## iOS push notifications
 
 owner decision 2026-11-14: the first iOS client has no APNs integration.

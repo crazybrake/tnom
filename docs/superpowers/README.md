@@ -61,7 +61,7 @@ state is in the table below.
 | gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | merged |
 | rename to tnom | [design][rename-d] | [plan][rename-p] | merged |
 | cost of a sync pass | no design | no plan | merged |
-| devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | no plan yet | design approved, on `feat/devices-3b` |
+| devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | plan written, on `feat/devices-3b` |
 | devices 3c: history | [design][devices-d] | no plan yet | after 3b |
 | async I/O | no design yet | no plan yet | after 3c |
 | load tests | no design yet | no plan yet | after async I/O |
@@ -141,3 +141,4 @@ folder yet.
 [gw-d-d]: specs/2026-11-20-gateways-d-design.md
 [gw-pd]: plans/2026-11-20-gateways-d.md
 [dev-3b-d]: specs/2026-11-27-devices-3b-synced-data-design.md
+[dev-3b-p]: plans/2026-11-28-devices-stage-3b.md

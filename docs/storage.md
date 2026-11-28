@@ -31,6 +31,14 @@ setting `code_warning` (a warning before a code goes into a chat) is in the
 encrypted client state too, so the terminal and the GUI of one profile
 share it; a state of before the field loads with the default, `true`.
 
+the read marker of each chat is `read_seq` in the encrypted client state:
+the log `seq` of the last incoming text that the person read, and 0 when
+the person read nothing. it is a log number and not a place in the local
+history, so it means the same message on each own device. a state of before
+the field has `read_count` (the number of read history entries; none means
+that all is read); the load computes `read_seq` from it, and the next save
+writes only `read_seq`.
+
 `key.bin` version 1 is exactly 96 bytes:
 
 - eight ASCII bytes `IMKEY001`.

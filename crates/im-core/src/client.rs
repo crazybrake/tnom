@@ -1782,7 +1782,7 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             let chat = &mut state.chats[index];
-            chat.read_count = Some(chat.messages.len() as u64);
+            chat.mark_read_up_to(chat.last_incoming_seq());
             state.save(conn)
         })
     }

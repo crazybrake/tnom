@@ -90,6 +90,9 @@ impl From<StoredState> for State {
             code_warning: old.code_warning,
         };
         state.close_old_joins();
+        for chat in &mut state.chats {
+            chat.load_read_marker();
+        }
         state
     }
 }
@@ -572,7 +575,13 @@ pub(super) struct Chat {
     pub messages: Vec<History>,
     pub draft: String,
     pub label: Option<String>,
-    pub read_count: Option<u64>,
+    /// The stored form of before `read_seq`, read only at load.
+    #[serde(default, skip_serializing)]
+    read_count: Option<u64>,
+    /// The log seq of the last incoming record that the person read; 0
+    /// means none. A state of before this field computes it at load.
+    #[serde(default = "unset_seq")]
+    pub read_seq: u64,
     pub problem: Option<Problem>,
     #[serde(default = "direct_kind")]
     pub kind: GroupKind,
@@ -1164,7 +1173,8 @@ impl Chat {
             messages: Vec::new(),
             draft: String::new(),
             label: None,
-            read_count: Some(0),
+            read_count: None,
+            read_seq: 0,
             problem: None,
             kind: GroupKind::Direct,
             gateway,
@@ -1262,30 +1272,68 @@ impl Chat {
         }
     }
 
-    // Index of the first message that the user has not read.
-    fn read_index(&self) -> usize {
-        let count = self.read_count.unwrap_or(u64::MAX);
-        usize::try_from(count)
-            .unwrap_or(usize::MAX)
-            .min(self.messages.len())
+    // An incoming text, not an event line, that is after the marker.
+    fn is_unread(&self, message: &History) -> bool {
+        is_incoming(message)
+            && message.seq.is_some_and(|seq| seq > self.read_seq)
     }
 
     pub fn first_unread(&self) -> Option<usize> {
-        let start = self.read_index();
-        self.messages[start..]
-            .iter()
-            .position(|message| {
-                !message.outgoing && message.event.is_none()
-            })
-            .map(|offset| start + offset)
+        self.messages.iter().position(|message| self.is_unread(message))
     }
 
     pub fn unread(&self) -> usize {
-        self.messages[self.read_index()..]
+        self.messages
             .iter()
-            .filter(|message| !message.outgoing && message.event.is_none())
+            .filter(|message| self.is_unread(message))
             .count()
     }
+
+    /// The largest log seq of an incoming text, or 0.
+    pub fn last_incoming_seq(&self) -> u64 {
+        incoming_seq(&self.messages)
+    }
+
+    /// Moves the read marker forward; it never moves back. True when it
+    /// moved.
+    pub fn mark_read_up_to(&mut self, seq: u64) -> bool {
+        if seq <= self.read_seq {
+            return false;
+        }
+        self.read_seq = seq;
+        true
+    }
+
+    // The marker of a state of before `read_seq`: the old count of read
+    // entries, and none means that all is read.
+    fn load_read_marker(&mut self) {
+        if self.read_seq != unset_seq() {
+            return;
+        }
+        let count = self.read_count.take().map_or(usize::MAX, |count| {
+            usize::try_from(count).unwrap_or(usize::MAX)
+        });
+        let end = count.min(self.messages.len());
+        self.read_seq = incoming_seq(&self.messages[..end]);
+    }
+}
+
+fn is_incoming(message: &History) -> bool {
+    !message.outgoing && message.event.is_none()
+}
+
+fn incoming_seq(messages: &[History]) -> u64 {
+    messages
+        .iter()
+        .filter(|message| is_incoming(message))
+        .filter_map(|message| message.seq)
+        .max()
+        .unwrap_or(0)
+}
+
+// A stored chat with no `read_seq`: the load computes it.
+fn unset_seq() -> u64 {
+    u64::MAX
 }
 
 pub(super) fn token() -> Result<Token> {
@@ -1623,6 +1671,87 @@ mod tests {
         chat.leaf = Some(MemberId(Fixed([2; 32])));
         assert_eq!(chat.own_leaf(), &MemberId(Fixed([2; 32])));
         assert_eq!(chat.own, MemberId(Fixed([1; 32])));
+    }
+
+    fn line(seq: Option<u64>, outgoing: bool) -> History {
+        History {
+            id: format!("m{seq:?}"),
+            outgoing,
+            text: "hi".into(),
+            timestamp: 5,
+            delivery: Delivery::PeerReceived,
+            sender: None,
+            seq,
+            record_token: None,
+            deleted: false,
+            event: None,
+        }
+    }
+
+    // in 3, out 4, in 7, in 9
+    fn read_chat() -> Chat {
+        let mut chat = bare_chat();
+        chat.messages = vec![
+            line(Some(3), false),
+            line(Some(4), true),
+            line(Some(7), false),
+            line(Some(9), false),
+        ];
+        chat
+    }
+
+    fn loaded(count: Option<u64>) -> Chat {
+        let mut value = serde_json::to_value(read_chat()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("read_seq");
+        object.insert("read_count".into(), serde_json::json!(count));
+        let mut state = State {
+            gateways: Vec::new(),
+            chats: Vec::new(),
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+            code_warning: true,
+        };
+        let mut json = serde_json::to_value(&state).unwrap();
+        json["chats"] = serde_json::json!([value]);
+        state = serde_json::from_value(json).unwrap();
+        state.chats.remove(0)
+    }
+
+    #[test]
+    fn an_old_read_count_loads_as_a_seq() {
+        assert_eq!(loaded(Some(3)).read_seq, 7);
+        assert_eq!(loaded(Some(0)).read_seq, 0);
+        assert_eq!(loaded(None).read_seq, 9);
+    }
+
+    #[test]
+    fn unread_counts_by_seq() {
+        let mut chat = read_chat();
+        chat.read_seq = 7;
+        assert_eq!(chat.unread(), 1);
+        assert_eq!(chat.first_unread(), Some(3));
+    }
+
+    #[test]
+    fn an_event_line_with_no_seq_is_never_unread() {
+        let mut chat = read_chat();
+        chat.read_seq = 9;
+        let mut left = line(None, false);
+        left.event = Some(GroupEvent::PeerLeft);
+        chat.messages.push(left);
+        assert_eq!(chat.unread(), 0);
+        assert_eq!(chat.first_unread(), None);
+    }
+
+    #[test]
+    fn the_read_marker_does_not_move_back() {
+        let mut chat = read_chat();
+        assert!(chat.mark_read_up_to(chat.last_incoming_seq()));
+        assert_eq!(chat.read_seq, 9);
+        assert!(!chat.mark_read_up_to(7));
+        assert_eq!(chat.read_seq, 9);
     }
 
     #[test]

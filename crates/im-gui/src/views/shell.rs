@@ -971,6 +971,9 @@ impl Render for Shell {
                 .text_color(theme.muted_foreground)
                 .child("tnom is locked; unlock it in the main window");
         }
+        if crate::mobile::is_phone(cx) && !self.has_chat(cx) {
+            self.narrow = Narrow::List;
+        }
         let shown = self.layout(window, cx);
         self.last_layout = Some(shown);
         let offset = self.phone_back_offset;
@@ -2416,6 +2419,26 @@ mod tests {
         assert_eq!(active(&bridge, cx).as_deref(), Some("b"));
         assert!(cx.debug_bounds("back-preview-list").is_some());
         assert!(cx.debug_bounds("message-feed").is_some());
+    }
+
+    #[gpui::test]
+    fn first_phone_chat_open_slides_from_the_initial_list(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (_, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_none());
+        let at = cx.debug_bounds("chat-row-0").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("back-preview-list").is_some());
+        assert!(cx.debug_bounds("message-feed").unwrap().left() > px(0.));
     }
 
     #[gpui::test]

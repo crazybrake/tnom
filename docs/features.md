@@ -666,7 +666,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   row for 90 ms before opening the chat.
   [shell](../crates/im-gui/src/views/shell.rs) slides the chat in from the
   right over the list and respects Reduce Motion. shell tests exercise tap
-  feedback, list selection, and back navigation.
+  feedback, list selection, and back navigation. the initial phone list
+  also sets List navigation mode before its first selection;
+  `first_phone_chat_open_slides_from_the_initial_list` covers that path.
+  phone Info puts the full endpoint above its invitation limit;
+  `phone_server_address_has_its_own_wrapping_line` checks narrow layout,
+  and `phone_server_details_distinguish_missing_limit_from_no_access`
+  checks missing balance, known balance and registration.
 - GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
   `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
 - GUI member menu from a sender name, and the member sheet:

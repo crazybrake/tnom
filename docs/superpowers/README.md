@@ -78,6 +78,7 @@ state is in the table below.
 | iOS context menu feedback and direct actions | owner requirements in plan | [plan](plans/2026-11-28-ios-context-menu-feedback.md) | installed `18f118d`; live checks pending |
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 | iOS list swipe and panel follow-ups | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-list-swipe-and-panels.md) | checked, installed and launched at `fba7dc0`; live UI check pending |
+| iOS first entry and server details | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-first-open-server-info.md) | in progress |
 
 
 ## the next stages

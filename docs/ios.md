@@ -15,30 +15,31 @@ storage are the same Rust code used on macOS.
 
 the phone uses one window. chats with newer messages appear first; empty
 chats come last. tapping a chat briefly highlights the row. the chat then
-slides in from the right, or opens without a slide with Reduce Motion
-enabled. the back button slides the chat out to the right over the list. a
-horizontal swipe to the right from the left 90 percent of the screen also
-goes back one step. drags that start in the message input or on a focused
-field's selection handles stay with text editing. the swipe closes the top
-sheet, menu, or search before leaving Info or a chat. the chat list is
-visible under the moving chat, and the chat is visible under Info.
-cancelling restores the current screen. sheets, menus, and search close on
-release. with Reduce Motion on, all back steps take place immediately on
-release. tap the chat header to slide into Info from the right. the
-ellipsis highlights while pressed and opens a centered sheet for available
-chat actions. hold a message for its copy/delete menu. background colors
-extend under the status and home indicator areas. Settings in the `+` sheet
-shows device and app information. Return inserts a line; the adjacent Send
-button submits the message. on an external keyboard, Esc closes the top
-menu, sheet, or search, or animates back to the previous screen. in the
-message field, Enter inserts a line break and Cmd-Enter sends. in text
-fields, use the arrow keys to move, Option-Left or Option-Right to move by
-word, and Command with an arrow to reach a line or text boundary. hold
-Shift with a movement key to select text. Cmd-A selects all. hold the
-software keyboard space bar and slide to move the cursor, including between
-lines in the message field. tap the chat feed, including empty space, or go
-back to dismiss the keyboard. the draft stays available when you tap the
-input again. sheets scroll in the usable area.
+slides in from the right, including the first entry from the initial list,
+or opens without a slide with Reduce Motion enabled. the back button slides
+the chat out to the right over the list. a horizontal swipe to the right
+from the left 90 percent of the screen also goes back one step. drags that
+start in the message input or on a focused field's selection handles stay
+with text editing. the swipe closes the top sheet, menu, or search before
+leaving Info or a chat. the chat list is visible under the moving chat, and
+the chat is visible under Info. cancelling restores the current screen.
+sheets, menus, and search close on release. with Reduce Motion on, all back
+steps take place immediately on release. tap the chat header to slide into
+Info from the right. the ellipsis highlights while pressed and opens a
+centered sheet for available chat actions. hold a message for its
+copy/delete menu. background colors extend under the status and home
+indicator areas. Settings in the `+` sheet shows device and app
+information. Return inserts a line; the adjacent Send button submits the
+message. on an external keyboard, Esc closes the top menu, sheet, or
+search, or animates back to the previous screen. in the message field,
+Enter inserts a line break and Cmd-Enter sends. in text fields, use the
+arrow keys to move, Option-Left or Option-Right to move by word, and
+Command with an arrow to reach a line or text boundary. hold Shift with a
+movement key to select text. Cmd-A selects all. hold the software keyboard
+space bar and slide to move the cursor, including between lines in the
+message field. tap the chat feed, including empty space, or go back to
+dismiss the keyboard. the draft stays available when you tap the input
+again. sheets scroll in the usable area.
 
 pull down on the chat rows at the top of the list, or tap Chats, to reveal
 the list search. it expands without focusing the field. tap the field to
@@ -160,6 +161,12 @@ until the result. on success, Info closes and Chats opens. on failure, the
 group stays available and Info shows the reason. if other members remain,
 the owner must give the owner role to another member first. Info explains
 this next to **Leave group**. an admin can leave while the owner remains.
+
+chat Info shows the full endpoint of its server on a separate wrapping
+line. the invitation limit is below it. **Invitation limit not received**
+means no successful balance response is cached; it is not a zero balance.
+**No invitation access** means this profile has no registration on that
+server. desktop server rows retain their compact presentation.
 
 **Settings** in the action sheet shows the app version, linked devices, and
 the option to add a device. Settings opens in the center. if the screen is

@@ -374,11 +374,6 @@ reported older test statements. reproduce with a known current runner and
 inspect the responder, keyboard visibility, and simulator keyboard mode.
 this is a test finding, not a confirmed live-device defect.
 
-## iOS chat server details
-
-show server information in the expanded Info for its chat. the Chats header
-shows the profile's connection state.
-
 ## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a

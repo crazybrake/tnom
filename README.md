@@ -80,39 +80,42 @@ card closes first. Esc or Not now closes verification while the underlying
 page stays open. new-chat notifications show the chat name; terminal
 keyboard hints stay in the terminal. after unlocking, iOS returns to the
 list or chat that was open before the app closed. tap the chat header to
-slide into Info. after a successful group leave, iOS returns to Chats.
-sending to the group pauses while the leave is pending. when other members
-remain, Info tells the owner to transfer ownership before leaving. the
-ellipsis highlights while pressed and opens a centered sheet when chat
-actions are available. Create group opens the keyboard. Return submits the
-title and opens the new group after creation if you are still in the chat
-list. if you open another chat while creation is pending, the new group
-appears in the list and your current chat stays open. the chat list springs
-back at its scroll limits. in landscape, the title and Create share a row
-above the keyboard. Invite someone and the rename forms open the keyboard
-for the name. **Rename** opens over the current screen and shows the new
-title locally once saved. in the `+` panel, choose **Paste the code** to
-use a code from the clipboard. a group link offers an optional note before
-joining. on iOS, invitation and device-link codes use the system font and
-can be copied or scanned as QR codes. tap outside an input sheet to dismiss
-it. the password screen has a switch for biometric unlock on future opens.
-open Info from the chat header or the **Info** action in the chat sheet.
-tap outside a member card or press Esc to close it. the phone group header
-shows the member count; your group name is in Info. the code-warning switch
-confirms its state with its check mark, without a success toast. use
-**Settings** there to choose chat colors and edit the chat name. the owner
-edits one shared group name; other members edit their local name and see
-the shared name as read-only. admin rights controls follow role
-permissions. **Invite** opens a centered sheet over the chat. tap outside
-to close it. phone keyboard dismissal covers taps in empty chat space as
-well as messages. targeted view tests pass, and the owner confirmed
-dismissal. on an external keyboard, Esc goes back one step. in the message
-field, Enter inserts a line break and Cmd-Enter sends. in text fields, use
-arrow keys to move the cursor and Shift to select. hold the software
-keyboard space bar and slide to move the cursor. drags that start in the
-message input or on a focused field's selection handles stay with text
-editing. password and ordinary text use separate native input objects
-across a mode change, so message input does not retain the password
+slide into Info. the first chat opened after startup has the same slide as
+later entries. chat Info shows the full server endpoint on a separate line
+from the invitation limit. a missing limit is reported as not received,
+without implying zero invitations. after a successful group leave, iOS
+returns to Chats. sending to the group pauses while the leave is pending.
+when other members remain, Info tells the owner to transfer ownership
+before leaving. the ellipsis highlights while pressed and opens a centered
+sheet when chat actions are available. Create group opens the keyboard.
+Return submits the title and opens the new group after creation if you are
+still in the chat list. if you open another chat while creation is pending,
+the new group appears in the list and your current chat stays open. the
+chat list springs back at its scroll limits. in landscape, the title and
+Create share a row above the keyboard. Invite someone and the rename forms
+open the keyboard for the name. **Rename** opens over the current screen
+and shows the new title locally once saved. in the `+` panel, choose
+**Paste the code** to use a code from the clipboard. a group link offers an
+optional note before joining. on iOS, invitation and device-link codes use
+the system font and can be copied or scanned as QR codes. tap outside an
+input sheet to dismiss it. the password screen has a switch for biometric
+unlock on future opens. open Info from the chat header or the **Info**
+action in the chat sheet. tap outside a member card or press Esc to close
+it. the phone group header shows the member count; your group name is in
+Info. the code-warning switch confirms its state with its check mark,
+without a success toast. use **Settings** there to choose chat colors and
+edit the chat name. the owner edits one shared group name; other members
+edit their local name and see the shared name as read-only. admin rights
+controls follow role permissions. **Invite** opens a centered sheet over
+the chat. tap outside to close it. phone keyboard dismissal covers taps in
+empty chat space as well as messages. targeted view tests pass, and the
+owner confirmed dismissal. on an external keyboard, Esc goes back one step.
+in the message field, Enter inserts a line break and Cmd-Enter sends. in
+text fields, use arrow keys to move the cursor and Shift to select. hold
+the software keyboard space bar and slide to move the cursor. drags that
+start in the message input or on a focused field's selection handles stay
+with text editing. password and ordinary text use separate native input
+objects across a mode change, so message input does not retain the password
 suggestion. native transition and Rust ownership checks pass. the owner
 confirmed password fallback without a crash. after password unlock, neither
 the group composer nor the new-group form showed a key icon or flickered

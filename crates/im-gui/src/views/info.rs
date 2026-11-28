@@ -21,7 +21,10 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
-use im_app::text::{chat_gateway_line, clean_text, gateway_lines};
+use im_app::text::{
+    balance_text, chat_gateway, chat_gateway_line, clean_text,
+    gateway_lines,
+};
 use im_app::view::ViewId;
 use im_core::client::{ChatId, Setup, Verification};
 use im_core::group::GroupKind;
@@ -411,6 +414,27 @@ impl InfoPanel {
     }
 }
 
+fn phone_server_details(
+    gateway: &im_core::client::GatewayView,
+) -> (String, String) {
+    let address = if gateway.endpoint.trim().is_empty() {
+        &gateway.name
+    } else {
+        &gateway.endpoint
+    };
+    let mut invitations = if !gateway.registered {
+        "No invitation access".to_owned()
+    } else {
+        balance_text(gateway.invite_balance, gateway.invite_delayed)
+            .map(|balance| format!("Invitations: {balance}"))
+            .unwrap_or_else(|| "Invitation limit not received".into())
+    };
+    if gateway.problem.is_some() {
+        invitations.push_str(" · offline");
+    }
+    (clean_text(address), invitations)
+}
+
 fn verification(state: Verification) -> &'static str {
     match state {
         Verification::Verified => "Verified",
@@ -588,20 +612,55 @@ impl Render for InfoPanel {
         // sheet lists each server of the profile.
         let server = {
             let state = &self.bridge.read(cx).session.state;
-            state
-                .active_chat_of(self.view)
-                .and_then(|chat| chat_gateway_line(&state.snapshot, chat))
+            state.active_chat_of(self.view).and_then(|chat| {
+                if phone {
+                    chat_gateway(&state.snapshot, chat)
+                        .map(phone_server_details)
+                } else {
+                    chat_gateway_line(&state.snapshot, chat)
+                }
+            })
         };
         if let Some((name, balance)) = server {
             let selector = format!("info-server-{name}");
-            panel = panel.child(label("Server of this chat")).child(
+            let details = if phone {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .debug_selector(|| {
+                                "info-server-address".into()
+                            })
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| {
+                                "info-server-invitations".into()
+                            })
+                            .w_full()
+                            .whitespace_normal()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(balance),
+                    )
+            } else {
                 div()
                     .flex()
                     .gap_2()
-                    .debug_selector(move || selector)
                     .child(div().flex_1().truncate().child(name))
-                    .child(div().child(balance)),
-            );
+                    .child(div().child(balance))
+            };
+            panel = panel
+                .child(label("Server of this chat"))
+                .child(details.debug_selector(move || selector));
         }
         if phone {
             panel = panel.child(self.leave_button(cx));
@@ -834,6 +893,71 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("info-server-two").is_some());
         assert!(cx.debug_bounds("info-server-one").is_none());
+    }
+
+    #[test]
+    fn phone_server_details_distinguish_missing_limit_from_no_access() {
+        let mut server = crate::model::fixtures::gateway(1, "Alias");
+        server.endpoint = "example.test:443".into();
+        server.invite_balance = None;
+        assert_eq!(
+            super::phone_server_details(&server),
+            (
+                "example.test:443".into(),
+                "Invitation limit not received".into()
+            )
+        );
+        server.invite_balance = Some((5, 0));
+        assert_eq!(
+            super::phone_server_details(&server).1,
+            "Invitations: 5 left"
+        );
+        server.registered = false;
+        assert_eq!(
+            super::phone_server_details(&server).1,
+            "No invitation access"
+        );
+    }
+
+    #[gpui::test]
+    fn phone_server_address_has_its_own_wrapping_line(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::{Action, Bridge, InfoPanel, ViewId};
+        use crate::model::fixtures::{chat, gateway, state};
+        use gpui::{px, AppContext};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut ann = chat("a", "Ann");
+        ann.gateway = "home".into();
+        let mut server = gateway(1, "home");
+        server.endpoint = "tcp://a-long-server-address-that-needs-more-than-one-line.example.test:443".into();
+        server.invite_balance = None;
+        let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+        b.session.state = state(vec![ann]);
+        b.session.state.snapshot.gateways = vec![server];
+        b.session.perform(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| b);
+        let (info, cx) = cx.add_window_view(|window, cx| {
+            InfoPanel::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(390.), px(844.)));
+        cx.update(|window, cx| {
+            info.update(cx, |i, cx| i.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        let address = cx.debug_bounds("info-server-address").unwrap();
+        let invitations =
+            cx.debug_bounds("info-server-invitations").unwrap();
+        assert!(address.right() <= px(390.));
+        assert!(
+            address.size.height > px(28.),
+            "long address must wrap: {address:?}"
+        );
+        assert!(invitations.top() >= address.bottom());
     }
 
     #[gpui::test]

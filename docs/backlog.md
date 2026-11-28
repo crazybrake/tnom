@@ -1379,6 +1379,29 @@ the owner.
 - `send_reads` in `im-app/src/worker.rs` sits between the doc comment of
   `refresh_balances` and that function.
 
+## devices stage 3c part 1 follow-ups
+
+from the final review of part 1 (2026-11-28).
+
+- before part 3 of stage 3c: the first change of a chat in a transaction
+  copies the whole history of that chat (`Arc::make_mut` in
+  `client/history.rs`), and `changed_chunks` compares each entry; the whole
+  history of each chat stays in memory from the open. a full history makes
+  each incoming text cost its size. keep an `Arc` for each chunk, so that a
+  change copies one chunk and the compare is one pointer for each chunk,
+  and load the history of a chat when a view or a pass needs it.
+- the delete of the chunks of a chat that is gone rests on the cached state
+  before the save (`cached_peek` in `State::save`); also call
+  `history::forget` where a chat is removed.
+- `record_delete_prefix` and `record_keys` scan the whole table; use a key
+  range so that the primary key index works.
+- `State::save` clones the state three times; peek through the shared
+  `Arc`, and let `cached_put` take its value.
+- `messages.remove(position)` (an unsent text in `delete.rs`) moves each
+  later entry, so it rewrites each later chunk; rare, add a comment.
+- an older state with inline history does not delete stored chunks past its
+  length; harmless while no such chunks exist.
+
 ## a sync pass waits one round trip for each chat
 
 found on 2026-11-24 and 2026-11-26 on a live profile (logs of

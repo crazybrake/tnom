@@ -122,8 +122,11 @@ delete of a chat goes to all own devices, and the confirmation says so.
 stage 3b keeps the own data the same on each own device: the names that the
 person gives to members and to chats, the verified marks, and the read
 markers (a chat read on one device is read on the others). the open chat
-stays the choice of each device. saved messages, history, removal, and
-recovery come in later stages.
+stays the choice of each device. stage 3c (on `feat/devices-3c`) moves the
+history of each chat out of the state record of the profile into records of
+its own, so a long history no longer fills the profile. saved messages, the
+move of the history to a new device, removal, and recovery come in later
+stages.
 
 this project is under development. the design has owner approval. encrypted
 storage, real MLS persistence, the log service, and pinned TLS have

@@ -1383,13 +1383,10 @@ the owner.
 
 from the final review of part 1 (2026-11-28).
 
-- before part 3 of stage 3c: the first change of a chat in a transaction
-  copies the whole history of that chat (`Arc::make_mut` in
-  `client/history.rs`), and `changed_chunks` compares each entry; the whole
-  history of each chat stays in memory from the open. a full history makes
-  each incoming text cost its size. keep an `Arc` for each chunk, so that a
-  change copies one chunk and the compare is one pointer for each chunk,
-  and load the history of a chat when a view or a pass needs it.
+- the whole history of each chat stays in memory from the open of a
+  profile. load the history of a chat when a view or a pass needs it, and
+  drop it when no view shows the chat. a change of a chat copies only
+  pointers since stage 3c part 3 (an `Arc` for each entry).
 - the delete of the chunks of a chat that is gone rests on the cached state
   before the save (`cached_peek` in `State::save`); also call
   `history::forget` where a chat is removed.

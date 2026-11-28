@@ -478,6 +478,16 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
+  routes GPUI long-press events for a visible row to
+  [Chat actions](../crates/im-gui/src/views/chat_menu.rs). the
+  [menu model](../crates/im-gui/src/model/chat_menu.rs) includes local
+  Rename and Delete or Leave without server invitation rights. the menu
+  targets its row, preserves deletion confirmation, and supports Shift-F10
+  and Esc. real-touch regressions in the menu view cover hold/release, drag
+  cancellation, the target of Rename, Delete and Info, keyboard access, and
+  occlusion by an open sheet.
+
 - new-chat notices keep keyboard instructions in `Notice::hint`, which only
   the terminal displays. test:
   `a_new_chat_gives_a_notice_and_a_lasting_mark` in

@@ -4,14 +4,18 @@ use super::shell::Shell;
 use super::theme;
 use super::{perform_in, popup, MenuEntry, MenuRun};
 use crate::model::chat_menu::{
-    chat_menu, phone_chat_actions, phone_offer_peer, ChatAction, MenuItem,
+    chat_menu, phone_chat_actions, phone_leave_block, phone_offer_peer,
+    ChatAction, MenuItem,
 };
 use crate::model::layout::{Info, INFO_WIDTH};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     anchored, deferred, div, point, px, Anchor, AnyElement, App, Context,
     DismissEvent, Focusable, Global, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point, Styled, Window,
 };
+use gpui_component::button::ButtonVariants;
+use gpui_component::Disableable;
 use im_app::action::Action;
 use im_core::client::ChatId;
 use std::rc::Rc;
@@ -125,6 +129,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if action == ChatAction::Leave && crate::mobile::is_phone(cx) {
+            let state = &self.bridge().read(cx).session.state;
+            if state.leave_pending(&chat)
+                || state
+                    .snapshot
+                    .chats
+                    .iter()
+                    .find(|c| c.id == chat)
+                    .is_some_and(|c| phone_leave_block(c).is_some())
+            {
+                return;
+            }
+        }
         self.close_chat_menu(cx);
         if action == ChatAction::OpenInNewWindow {
             let hook = cx.try_global::<OpenWindow>().map(|h| h.0.clone());
@@ -223,14 +240,16 @@ impl Shell {
         let snapshot = &self.bridge().read(cx).session.state.snapshot;
         let found =
             snapshot.chats.iter().find(|found| &found.id == chat)?;
+        let info_chat = chat.clone();
         let mut buttons = div().flex().flex_col().gap_2().child(
             super::form_button("chat-action-info", cx)
                 .debug_selector(|| "chat-action-info".into())
                 .w_full()
                 .label("Info")
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if this.phone_chat_actions_close.is_none() {
                         this.phone_chat_actions_chat = None;
+                        this.open_chat(info_chat.clone(), window, cx);
                         this.show_info(window, cx);
                     }
                 })),
@@ -238,19 +257,52 @@ impl Shell {
         for action in phone_chat_actions(found, &snapshot.gateways) {
             let id = match action {
                 ChatAction::Invite => "chat-action-invite",
+                ChatAction::Rename => "chat-action-rename",
+                ChatAction::Leave => "chat-action-leave",
                 ChatAction::RenameGroup => "chat-action-rename-group",
                 ChatAction::InviteToServer => {
                     "chat-action-invite-to-server"
                 }
                 _ => continue,
             };
-            let label = action.label_for(found);
+            let blocked = if action == ChatAction::Leave {
+                phone_leave_block(found)
+            } else {
+                None
+            };
+            let leaving = action == ChatAction::Leave
+                && self
+                    .bridge()
+                    .read(cx)
+                    .session
+                    .state
+                    .leave_pending(&found.id);
+            if let Some(reason) = blocked {
+                buttons = buttons.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::muted_text(cx))
+                        .debug_selector(|| {
+                            "chat-action-leave-reason".into()
+                        })
+                        .child(reason),
+                );
+            }
+            let label = if leaving {
+                "Leaving…"
+            } else {
+                action.label_for(found)
+            };
             let chat = chat.clone();
             buttons = buttons.child(
                 super::form_button(id, cx)
                     .debug_selector(move || id.into())
                     .w_full()
+                    .when(action == ChatAction::Leave, |button| {
+                        button.danger()
+                    })
                     .label(label)
+                    .disabled(leaving || blocked.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.phone_chat_actions_close.is_none() {
                             this.phone_chat_actions_chat = None;
@@ -338,6 +390,237 @@ mod tests {
         cx: &mut VisualTestContext,
     ) -> Vec<String> {
         bridge.read_with(cx, |bridge, _| bridge.performed.clone())
+    }
+
+    fn phone_list<'a>(
+        cx: &'a mut TestAppContext,
+        dir: &tempfile::TempDir,
+    ) -> (Entity<Shell>, Entity<Bridge>, &'a mut VisualTestContext) {
+        let (shell, bridge, cx) = phone(cx, dir, chat("a", "Ann"));
+        bridge.update(cx, |bridge, cx| {
+            let mut snapshot = bridge.session.state.snapshot.clone();
+            snapshot.chats.push(chat("b", "Bob"));
+            bridge
+                .session
+                .state
+                .apply(im_app::worker::Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| s.open_list(window, cx));
+        });
+        cx.run_until_parked();
+        (shell, bridge, cx)
+    }
+
+    fn hold_row(cx: &mut VisualTestContext, moved: bool) {
+        hold_row_at(cx, 1, moved);
+    }
+
+    fn hold_row_at(cx: &mut VisualTestContext, row: usize, moved: bool) {
+        let at = cx
+            .debug_bounds(["chat-row-0", "chat-row-1"][row])
+            .unwrap()
+            .center();
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase: gpui::TouchPhase::Started,
+            position: at,
+            ..Default::default()
+        });
+        if moved {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(1),
+                phase: gpui::TouchPhase::Moved,
+                position: at - gpui::point(px(0.), px(40.)),
+                ..Default::default()
+            });
+        }
+        cx.executor().advance_clock(
+            gpui::GestureTuning::default().long_press_duration
+                + std::time::Duration::from_millis(1),
+        );
+        cx.run_until_parked();
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase: gpui::TouchPhase::Ended,
+            position: at,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn phone_chat_row_hold_opens_actions_without_opening_chat(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        hold_row(cx, false);
+        assert!(cx.debug_bounds("chat-action-rename").is_some());
+        assert!(cx.debug_bounds("chat-action-leave").is_some());
+        assert!(shell.read_with(cx, |s, _| s.narrow
+            == crate::model::layout::Narrow::List));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("a".into())
+        );
+        let rename = cx.debug_bounds("chat-action-rename").unwrap();
+        cx.simulate_click(rename.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rename-sheet").is_some());
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("b".into())
+        );
+    }
+
+    #[gpui::test]
+    fn phone_chat_row_hold_does_not_retarget_under_a_sheet(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, _, cx) = phone_list(cx, &dir);
+        hold_row(cx, false);
+        assert_eq!(
+            shell.read_with(cx, |s, _| {
+                s.phone_chat_actions_chat.clone()
+            }),
+            Some("b".into())
+        );
+        hold_row_at(cx, 0, false);
+        // Releasing outside can dismiss the sheet, but cannot open A.
+        assert_ne!(
+            shell.read_with(cx, |s, _| {
+                s.phone_chat_actions_chat.clone()
+            }),
+            Some("a".into())
+        );
+        assert!(shell.read_with(cx, |s, _| s.narrow
+            == crate::model::layout::Narrow::List));
+    }
+
+    #[gpui::test]
+    fn phone_chat_row_menu_info_targets_its_row(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, bridge, cx) = phone_list(cx, &dir);
+        hold_row(cx, false);
+        let info = cx.debug_bounds("chat-action-info").unwrap();
+        cx.simulate_click(info.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("b".into())
+        );
+        assert!(cx.debug_bounds("info-back").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_chat_list_keyboard_opens_and_closes_actions(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, _, cx) = phone_list(cx, &dir);
+        cx.update(|window, cx| {
+            let sidebar = shell.read(cx).sidebar.clone();
+            sidebar.update(cx, |s, cx| {
+                s.move_cursor(super::super::sidebar::Cursor::Last, cx);
+                s.focus.focus(window, cx);
+            });
+        });
+        cx.simulate_keystrokes("shift-f10");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-action-rename").is_some());
+        assert_eq!(
+            shell.read_with(cx, |s, _| {
+                s.phone_chat_actions_chat.clone()
+            }),
+            Some("b".into())
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-action-rename").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_chat_row_drag_does_not_open_actions(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, _, cx) = phone_list(cx, &dir);
+        hold_row(cx, true);
+        assert!(cx.debug_bounds("chat-action-info").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_chat_row_hold_delete_needs_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, bridge, cx) = phone_list(cx, &dir);
+        hold_row(cx, false);
+        let delete = cx.debug_bounds("chat-action-leave").unwrap();
+        cx.simulate_click(delete.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        assert!(!performed(&bridge, cx).iter().any(|s| s == "Leave"));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("b".into())
+        );
+    }
+
+    #[gpui::test]
+    fn phone_chat_menu_explains_why_an_owner_cannot_leave(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::member;
+        use im_core::group::Role;
+        let dir = tempfile::tempdir().unwrap();
+        let mut team = group("g", "Team", Rights::ALL);
+        team.role = Some(Role::Owner);
+        let mut own = member(1, "Me");
+        own.own = true;
+        team.members = vec![own, member(2, "Peer")];
+        let (_, bridge, cx) = phone(cx, &dir, team);
+        select_action("chat-action-leave", cx);
+        assert!(cx.debug_bounds("chat-action-leave-reason").is_some());
+        assert!(cx.debug_bounds("leave-sheet").is_none());
+        assert!(!performed(&bridge, cx).iter().any(|s| s == "Leave"));
+    }
+
+    #[gpui::test]
+    fn phone_chat_menu_does_not_repeat_a_pending_leave(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, bridge, cx) = phone(cx, &dir, chat("d", "Deb"));
+        bridge.update(cx, |b, cx| {
+            b.session.state.dispatch(Action::Leave { confirmed: true });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        select_action("chat-action-leave", cx);
+        assert!(cx.debug_bounds("leave-sheet").is_none());
+        assert!(!performed(&bridge, cx).iter().any(|s| s == "Leave"));
     }
 
     #[gpui::test]
@@ -489,7 +772,7 @@ mod tests {
         let mut expired = chat("d", "Deb");
         expired.setup = Setup::Expired;
         let (_, bridge, cx) = phone(cx, &dir, expired);
-        assert!(cx.debug_bounds("chat-more").is_none());
+        assert!(cx.debug_bounds("chat-more").is_some());
         assert!(cx.debug_bounds("delete-chat").is_none());
         let header = cx.debug_bounds("chat-info-header").unwrap().center();
         cx.simulate_click(header, Default::default());

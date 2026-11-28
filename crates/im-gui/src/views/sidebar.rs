@@ -408,6 +408,8 @@ impl Sidebar {
         }
         let id = row.id.clone();
         let menu_id = row.id.clone();
+        let hold_id = row.id.clone();
+        let sidebar = cx.weak_entity();
         let text = div()
             .flex_1()
             .min_w_0()
@@ -447,6 +449,52 @@ impl Sidebar {
             ))
             .child(text)
             .when(cursor, |row| row.border_2().border_color(theme.ring))
+            .when(phone, |row| {
+                row.relative().child(
+                    canvas(
+                        |bounds, window, _| {
+                            window.insert_hitbox(
+                                bounds,
+                                gpui::HitboxBehavior::Normal,
+                            )
+                        },
+                        move |_, hitbox, window, _| {
+                            let hitbox = hitbox.clone();
+                            let (sidebar, chat) =
+                                (sidebar.clone(), hold_id.clone());
+                            window.on_mouse_event(
+                                move |event: &gpui::LongPressEvent,
+                                      phase,
+                                      window,
+                                      cx| {
+                                    if phase.bubble()
+                                        && event.phase
+                                            == gpui::TouchPhase::Started
+                                        && hitbox.is_hovered_at(
+                                            event.position,
+                                            window,
+                                        )
+                                        && !window.default_prevented()
+                                    {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        let _ =
+                                            sidebar.update(cx, |s, cx| {
+                                                s.request_menu(
+                                                    chat.clone(),
+                                                    event.position,
+                                                    cx,
+                                                );
+                                            });
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .on_click(cx.listener(move |this, event, _, cx| {
                 if phone && !matches!(event, gpui::ClickEvent::Keyboard(_))
                 {

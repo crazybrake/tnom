@@ -356,12 +356,6 @@ section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
-## iOS chat list actions
-
-owner request, 2026-11-28: a long press on a chat in the chat list opens a
-menu with Delete and Rename. support editing the chat list through these
-actions. keep the same actions available with an external keyboard.
-
 ## iOS chat list row separation
 
 owner screenshot and proposal, 2026-11-28: the gap between a chat title and

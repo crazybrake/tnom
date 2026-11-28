@@ -836,9 +836,7 @@ impl InfoPanel {
 
     fn owner_must_transfer(&self, cx: &gpui::App) -> bool {
         self.group_chat(cx).is_some_and(|chat| {
-            chat.kind == GroupKind::Group
-                && chat.role == Some(Role::Owner)
-                && chat.members.iter().any(|member| !member.own)
+            crate::model::chat_menu::phone_leave_block(chat).is_some()
         })
     }
 

@@ -73,6 +73,7 @@ state is in the table below.
 | iOS pull-down search | existing iOS design | [plan](plans/2026-11-21-ios-pull-search.md) | implemented and live checked; unmerged |
 | iOS chat actions and controls | [design](specs/2026-11-22-ios-chat-actions-design.md) | [plan](plans/2026-11-22-ios-chat-actions.md) | implemented, simulator checked, and installed |
 | iOS notices and verification | live defect reports | [plan](plans/2026-11-28-ios-notices-verification.md) | implemented; automated checks passed; live check pending |
+| iOS chat list actions | design in plan | [plan](plans/2026-11-28-ios-chat-list-actions.md) | implemented; automated checks passed; live check pending |
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 
 

@@ -78,6 +78,12 @@ swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
+hold a chat row to open Chat actions without opening the chat first. Rename
+changes the local chat name; Delete the Chat asks for confirmation. groups
+show Leave the Group and keep the existing owner-transfer restriction.
+dragging cancels a hold. the same actions are available from the chat
+ellipsis and Shift-F10; Esc closes the action sheet.
+
 verification opened from a participant card replaces that card and appears
 above chat Info and Settings. Not now and Esc close only the verification
 sheet. new-chat notices contain the chat label without terminal shortcut

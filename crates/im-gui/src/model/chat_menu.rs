@@ -2,8 +2,10 @@
 use crate::model::members::{
     chat_balance, chat_registered, direct_access, sections, MemberAction,
 };
-use im_core::client::{AccessProblem, ChatView, GatewayView, Setup};
-use im_core::group::{GroupKind, MemberId};
+use im_core::client::{
+    AccessProblem, ChatView, GatewayView, GroupProblem, Setup,
+};
+use im_core::group::{GroupKind, MemberId, Role};
 
 /// Phase B adds pin, mute, read marks, and clear here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +106,14 @@ pub fn phone_offer_peer<'a>(
     }
 }
 
+/// The phone explains why a group owner must transfer the role first.
+pub fn phone_leave_block(chat: &ChatView) -> Option<&'static str> {
+    (chat.kind == GroupKind::Group
+        && chat.role == Some(Role::Owner)
+        && chat.members.iter().any(|member| !member.own))
+    .then_some(GroupProblem::OwnerMustStay.description())
+}
+
 pub fn phone_chat_actions(
     chat: &ChatView,
     gateways: &[GatewayView],
@@ -119,6 +129,7 @@ pub fn phone_chat_actions(
     } else if phone_offer_peer(chat, gateways).is_some() {
         actions.push(ChatAction::InviteToServer);
     }
+    actions.extend([ChatAction::Rename, ChatAction::Leave]);
     actions
 }
 
@@ -141,38 +152,57 @@ mod tests {
     }
 
     #[test]
+    fn phone_chat_list_actions_include_local_rename_and_leave() {
+        for view in [chat("d", "Deb"), group("g", "Team", 0)] {
+            let actions = phone_chat_actions(&view, &[]);
+            assert!(actions.contains(&ChatAction::Rename));
+            assert!(actions.contains(&ChatAction::Leave));
+            assert!(!actions.contains(&ChatAction::OpenInNewWindow));
+        }
+    }
+
+    #[test]
     fn phone_group_actions_follow_invite_and_title_rights() {
         let mut team = group("g", "Team", Rights::INVITE | Rights::EDIT);
         let labels = |team: &ChatView| phone_action_labels(team, &[]);
-        assert_eq!(labels(&team), ["Invite", "Rename group"]);
+        assert_eq!(
+            labels(&team),
+            ["Invite", "Rename group", "Rename…", "Leave the Group"]
+        );
         team.can_create = false;
-        assert_eq!(labels(&team), ["Rename group"]);
+        assert_eq!(
+            labels(&team),
+            ["Rename group", "Rename…", "Leave the Group"]
+        );
         team.rights = Rights(0);
-        assert!(phone_chat_actions(&team, &[]).is_empty());
+        assert_eq!(labels(&team), ["Rename…", "Leave the Group"]);
         team.rights = Rights(Rights::ALL);
         team.can_create = true;
         team.setup = Setup::Pending;
-        assert!(phone_chat_actions(&team, &[]).is_empty());
+        assert_eq!(labels(&team), ["Rename…", "Leave the Group"]);
     }
 
     #[test]
     fn phone_direct_invite_needs_a_peer_who_can_accept() {
         let mut direct = chat("d", "Deb");
         let labels = |direct: &ChatView| phone_action_labels(direct, &[]);
-        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        assert_eq!(labels(&direct), ["Rename…", "Delete the Chat"]);
         direct.peer_access = Some(PeerAccess {
             id: MemberId(Fixed([1; 32])),
             access: true,
         });
-        assert_eq!(labels(&direct), ["Invite to my server"]);
+        assert_eq!(
+            labels(&direct),
+            ["Invite to my server", "Rename…", "Delete the Chat"]
+        );
         direct.peer_access.as_mut().unwrap().access = false;
-        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        assert_eq!(labels(&direct), ["Rename…", "Delete the Chat"]);
         direct.peer_access.as_mut().unwrap().access = true;
         direct.can_create = false;
-        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        assert_eq!(labels(&direct), ["Rename…", "Delete the Chat"]);
         direct.can_create = true;
         direct.setup = Setup::Expired;
-        assert!(phone_chat_actions(&direct, &[]).is_empty());
+        assert_eq!(labels(&direct), ["Rename…", "Delete the Chat"]);
     }
 
     #[test]
@@ -186,14 +216,20 @@ mod tests {
         let mut gateways = [gateway(1, "Home"), gateway(2, "Chat server")];
         gateways[0].invite_balance = Some((2, 0));
         gateways[1].invite_balance = Some((0, 0));
-        assert!(phone_chat_actions(&direct, &gateways).is_empty());
+        assert_eq!(
+            phone_action_labels(&direct, &gateways),
+            ["Rename…", "Delete the Chat"]
+        );
         gateways[1].invite_balance = Some((1, 0));
         assert_eq!(
             phone_action_labels(&direct, &gateways),
-            ["Invite to my server"]
+            ["Invite to my server", "Rename…", "Delete the Chat"]
         );
         gateways[1].registered = false;
-        assert!(phone_chat_actions(&direct, &gateways).is_empty());
+        assert_eq!(
+            phone_action_labels(&direct, &gateways),
+            ["Rename…", "Delete the Chat"]
+        );
     }
 
     #[test]

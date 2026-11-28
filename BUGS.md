@@ -287,3 +287,24 @@ camera no longer offers Messages. the fix ends when the iOS client
 registers the URL scheme `tnom:`, so that a tap opens our app; what the
 camera offers for a `tnom:` text with no app is not checked yet. the iOS
 client is on its own branch (`feat/ios-client`).
+
+## a narrow window shows the chat Info and not the chat
+
+found on 2026-11-28 in `tnom-gui`.
+
+what a person sees: in a wide window the chat list, the chat, and the chat
+Info (the settings of the chat) are visible at one time. when the person
+makes the window narrower, the window shows the Info over the chat, not
+the chat. the person expects the chat, as before the Info was open.
+
+cause: the Info stays open when the window becomes narrower. `layout` in
+`crates/im-gui/src/model/layout.rs` shows an open Info as a column at the
+right of the chat when the width is at least `INFO_COLUMN_AT`, and else as
+a layer over the feed (`Info::Over`). so an Info that was a column becomes
+a layer that hides the chat when the width goes under the limit.
+
+proposed fix: an Info that was open as a column closes (or waits hidden)
+when the window becomes too narrow for the column; only an Info that the
+person opens in a narrow window shows as a layer. add a test in
+`layout.rs`: open the Info at a wide width, then lay out at a narrow
+width, and the chat shows with no Info layer.

@@ -3,6 +3,9 @@ use im_app::text::clean_text;
 use im_core::client::{AskEnd, ChatView, Setup, Verification};
 use im_core::group::{GroupKind, Rights};
 
+pub const WAITING_FOR_PEER: &str =
+    "Waiting for the other person to open the app";
+
 /// What a bar of an ask offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AskBar {
@@ -47,7 +50,7 @@ impl Banner {
                 "The group history differs between members"
             }
             Self::Problem(text) => text,
-            Self::SetupPending => "Setup pending; waiting for the person",
+            Self::SetupPending => WAITING_FOR_PEER,
             Self::WaitingForApproval => {
                 "Waiting to join; a link needs approval by an owner or admin"
             }

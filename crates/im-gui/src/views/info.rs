@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, Disableable};
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
 use im_app::text::{
@@ -476,7 +476,12 @@ impl Render for InfoPanel {
             })
             .flatten();
         let ready = chat.setup == Setup::Ready;
-        let shown = verification(chat.verification);
+        let waiting = phone && chat.setup == Setup::Pending;
+        let shown = if waiting {
+            "Waiting for connection"
+        } else {
+            verification(chat.verification)
+        };
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let label = |text: &'static str| {
@@ -552,11 +557,12 @@ impl Render for InfoPanel {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().child(shown))
-                    .when(ready, |row| {
+                    .when(ready || waiting, |row| {
                         row.child(
                             form_button("verify", cx)
                                 .debug_selector(|| "verify".into())
                                 .label("Verify")
+                                .disabled(!ready)
                                 .on_click(move |_, _, cx| {
                                     perform_in(
                                         &bridge,
@@ -568,6 +574,15 @@ impl Render for InfoPanel {
                         )
                     }),
             );
+            if waiting {
+                panel = panel.child(
+                    div()
+                        .debug_selector(|| "verify-waiting".into())
+                        .text_sm()
+                        .text_color(muted)
+                        .child(crate::model::banners::WAITING_FOR_PEER),
+                );
+            }
             if let Some((action, block, peer)) = direct_item {
                 let bridge = self.bridge.clone();
                 panel = panel.child(label("Access to the server"));
@@ -958,6 +973,61 @@ mod tests {
             "long address must wrap: {address:?}"
         );
         assert!(invitations.top() >= address.bottom());
+    }
+
+    #[gpui::test]
+    fn phone_pending_verify_explains_wait_and_enables_after_connection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::{Action, Bridge, InfoPanel, Panel, ViewId};
+        use crate::model::fixtures::{chat, state};
+        use gpui::AppContext;
+        use im_core::client::Setup;
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut ann = chat("a", "Ann");
+        ann.setup = Setup::Pending;
+        let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+        b.session.state = state(vec![ann]);
+        b.session.perform(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| b);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(|window, cx| {
+            InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |i, cx| i.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("verify-waiting").is_some());
+        let button = cx.debug_bounds("verify").unwrap().center();
+        cx.simulate_click(button, Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::None
+        )));
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
+        bridge.update(cx, |b, cx| {
+            let mut snapshot = b.session.state.snapshot.clone();
+            snapshot.chats[0].setup = Setup::Ready;
+            b.session
+                .state
+                .apply(im_app::worker::Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("verify-waiting").is_none());
+        let button = cx.debug_bounds("verify").unwrap().center();
+        cx.simulate_click(button, Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::Verify { .. }
+        )));
     }
 
     #[gpui::test]

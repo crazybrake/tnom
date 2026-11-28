@@ -672,7 +672,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   phone Info puts the full endpoint above its invitation limit;
   `phone_server_address_has_its_own_wrapping_line` checks narrow layout,
   and `phone_server_details_distinguish_missing_limit_from_no_access`
-  checks missing balance, known balance and registration.
+  checks missing balance, known balance and registration. pending direct
+  chats explain that the other person must open the app. phone Info keeps
+  Verify visible but disabled until setup is ready;
+  `phone_pending_verify_explains_wait_and_enables_after_connection` checks
+  the explanation, blocked activation, and automatic enablement.
 - GUI chat menu (Rename…, Reset Name, Leave): `model/chat_menu.rs`,
   `views/chat_menu.rs`; the rename sheet is in `views/info.rs`.
 - GUI member menu from a sender name, and the member sheet:

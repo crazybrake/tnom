@@ -116,6 +116,15 @@ remains in Info. tap outside a member card or press Esc to close it. the
 phone card has no X. a child removal or transfer confirmation stays above
 its member card.
 
+after a direct invitation is accepted, the inviter must open and unlock the
+app to complete the key exchange. either person can stay in the chat list;
+selecting the chat is not required. while setup waits, the feed says
+**Waiting for the other person to open the app**. phone Info shows
+**Waiting for connection** and a disabled Verify button with the same
+explanation. the button enables when the chat becomes ready. iOS does not
+complete this exchange while the inviter's profile is locked in the
+background.
+
 verification opened from a participant card replaces that card and appears
 above chat Info and Settings. Not now and Esc close only the verification
 sheet. new-chat notices contain the chat label without terminal shortcut

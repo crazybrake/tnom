@@ -156,6 +156,12 @@ pub(super) struct OwnDevices {
     pub history_asks: Vec<MemberId>,
     #[serde(default)]
     pub history_out: Vec<super::history_move::HistoryOut>,
+    /// The primary: the own devices that got the history once.
+    #[serde(default)]
+    pub history_done: Vec<MemberId>,
+    /// The history that this device takes from the primary.
+    #[serde(default)]
+    pub history_in: Option<super::history_move::HistoryIn>,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -529,6 +535,9 @@ pub(super) enum GroupEvent {
     /// The chat came to this device from another own device; its older
     /// messages stay there. A local line, never sent.
     MovedHere,
+    /// The move of the older messages from another own device failed;
+    /// the person can ask again. A local line, never sent.
+    MoveFailed,
     /// A grant of this chat gave access to `server`. `invite_from` is
     /// the end of the delay of a new member, when the server told it.
     /// A local line, never sent.
@@ -1861,6 +1870,8 @@ mod tests {
             gone_data: Vec::new(),
             history_asks: Vec::new(),
             history_out: Vec::new(),
+            history_done: Vec::new(),
+            history_in: None,
         };
         serde_json::to_value(own).unwrap()
     }

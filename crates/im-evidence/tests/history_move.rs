@@ -133,3 +133,236 @@ fn a_full_transfer_log_waits() -> Result<()> {
     Client::set_parts_per_pass(32);
     Ok(())
 }
+
+use common::devices::group_of;
+use common::{advance_server_clock, Fault};
+
+const MOVED: &str = "Earlier messages are on your other devices";
+const FAILED: &str = "Older messages could not be moved";
+
+fn first_line(client: &Client, id: &str) -> Result<Option<String>> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id).unwrap();
+    Ok(chat.messages.first().and_then(|m| m.event.clone()))
+}
+
+fn chat_texts(client: &Client, id: &str) -> Result<Vec<String>> {
+    let snapshot = client.snapshot()?;
+    let chat = snapshot.chats.iter().find(|chat| chat.id == id).unwrap();
+    let texts = chat.messages.iter().map(|m| m.text.clone());
+    Ok(texts.filter(|text| !text.is_empty()).collect())
+}
+
+fn numbered(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("t{n}")).collect()
+}
+
+/// As `moved`, but no part goes until the test says so.
+fn held(
+    fixture: &Fixture,
+    count: usize,
+) -> Result<(Client, Client, Client, String, String)> {
+    Client::set_parts_per_pass(0);
+    let all = moved(fixture, count)?;
+    Client::set_parts_per_pass(1000);
+    Ok(all)
+}
+
+#[test]
+fn a_new_device_gets_the_whole_history_of_a_direct_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = moved(&fixture, 300)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(300));
+    assert_ne!(first_line(&phone, &p_chat)?.as_deref(), Some(MOVED));
+    assert_eq!(phone.history_ins()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_new_device_gets_the_whole_history_of_a_group() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.push_history(&ids[0], 200, 0)?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let p_group = only_chat(&phone)?;
+    assert_eq!(chat_texts(&phone, &p_group)?, numbered(200));
+    Ok(())
+}
+
+#[test]
+fn a_history_over_a_chat_log_moves() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.shared.service.lock().unwrap().set_log_limit(1 << 20);
+    let mut alice = fixture.client("a")?;
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    let a_chat = only_chat(&alice)?;
+    alice.push_history(&a_chat, 100, 32 * 1024)?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    let p_chat = only_chat(&phone)?;
+    assert_eq!(chat_texts(&phone, &p_chat)?.len(), 100);
+    Ok(())
+}
+
+#[test]
+fn the_old_device_can_go_offline_after_the_upload() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, _bob, _, p_chat) = held(&fixture, 300)?;
+    for _ in 0..5 {
+        alice.sync()?;
+    }
+    assert_eq!(alice.history_outs()?, 0);
+    drop(alice);
+    for _ in 0..4 {
+        phone.sync()?;
+    }
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(300));
+    Ok(())
+}
+
+#[test]
+fn a_message_on_both_devices_shows_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = held(&fixture, 10)?;
+    let b_chat = only_chat(&bob)?;
+    Client::set_parts_per_pass(0);
+    bob.send(b_chat, "on both")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    Client::set_parts_per_pass(1000);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let texts = chat_texts(&phone, &p_chat)?;
+    assert_eq!(texts.iter().filter(|t| *t == "on both").count(), 1);
+    assert_eq!(texts.len(), 11);
+    Ok(())
+}
+
+#[test]
+fn a_part_that_comes_twice_is_applied_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = held(&fixture, 300)?;
+    fixture.fault(Fault::LoseAppendReply);
+    let _ = alice.sync();
+    fixture.fault(Fault::None);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(300));
+    Ok(())
+}
+
+#[test]
+fn a_download_goes_on_after_a_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, _bob, _, p_chat) = held(&fixture, 3000)?;
+    alice.sync()?;
+    Client::set_parts_per_pass(1);
+    phone.sync()?;
+    assert_eq!(phone.history_ins()?, 1);
+    drop(phone);
+    Client::set_parts_per_pass(1000);
+    let mut phone = fixture.reopen("a2")?;
+    for _ in 0..3 {
+        phone.sync()?;
+    }
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(3000));
+    assert_eq!(phone.history_ins()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_part_of_a_deleted_chat_is_dropped() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, _bob, _, p_chat) = held(&fixture, 300)?;
+    phone.delete_here(p_chat)?;
+    alice.sync()?;
+    for _ in 0..3 {
+        phone.sync()?;
+    }
+    assert!(phone.snapshot()?.chats.is_empty());
+    assert_eq!(phone.history_ins()?, 0);
+    Ok(())
+}
+
+#[test]
+fn an_expired_transfer_shows_the_failed_line() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, _bob, _, p_chat) = held(&fixture, 300)?;
+    alice.sync()?;
+    advance_server_clock(8 * 24 * 60 * 60);
+    Client::set_parts_per_pass(1000);
+    phone.sync()?;
+    let _ = phone.sync();
+    assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(FAILED));
+    Ok(())
+}
+
+#[test]
+fn get_older_messages_after_a_failure_moves_them() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = held(&fixture, 300)?;
+    Client::set_parts_per_pass(0);
+    alice.sync()?;
+    phone.sync()?;
+    advance_server_clock(8 * 24 * 60 * 60);
+    Client::set_parts_per_pass(1000);
+    let _ = phone.sync();
+    assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(FAILED));
+    phone.ask_history()?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(300));
+    assert_ne!(first_line(&phone, &p_chat)?.as_deref(), Some(FAILED));
+    Ok(())
+}
+
+#[test]
+fn a_device_of_before_gets_the_history_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, _) = moved(&fixture, 10)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(alice.history_outs()?, 0);
+    alice.forget_history_done()?;
+    Client::set_parts_per_pass(0);
+    alice.sync()?;
+    assert_eq!(alice.history_outs()?, 1);
+    Client::set_parts_per_pass(1000);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    for _ in 0..3 {
+        alice.sync()?;
+        assert_eq!(alice.history_outs()?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_server_sees_no_text() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = held(&fixture, 0)?;
+    let a_chat = only_chat(&alice)?;
+    alice.push_history(&a_chat, 5, 40)?;
+    alice.forget_history_done()?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(chat_texts(&phone, &p_chat)?.len(), 5);
+    let needle = b"xxxxxxxxxxxxxxxxxxxxxxxx";
+    let appends = fixture.shared.appends.lock().unwrap();
+    let mut records = 0;
+    for operation in appends.iter() {
+        if let im_wire::Operation::Append { record, .. } = operation {
+            records += 1;
+            let bytes = record.data();
+            assert!(!bytes.windows(needle.len()).any(|w| w == needle));
+        }
+    }
+    assert!(records > 0);
+    Ok(())
+}

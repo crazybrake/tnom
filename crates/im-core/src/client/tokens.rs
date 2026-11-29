@@ -549,7 +549,7 @@ impl Client {
     /// Deletes a log and puts the token that the gateway gives back
     /// into the stock. Gives false, with no request, when the gateway
     /// has no registration or is halted: the log lives on then.
-    fn delete_log(
+    pub(super) fn delete_log(
         &mut self,
         gateway: GatewayId,
         log: &LogRef,

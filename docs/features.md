@@ -1166,6 +1166,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_moved_group_says_where_its_older_messages_are`,
   `a_chat_made_on_the_other_device_has_no_moved_line`; `names.rs`
   `the_moved_line_has_its_text`.
+- the move of the history (stage 3c, part 3): `client/history_move.rs`. the
+  primary gives the history once to each other own device when each chat
+  went to it (`history_done`), and again on an ask (`history_ask`,
+  `Client::ask_history`). it makes a transfer log (`transfer_log`, only
+  with `transfer-v1`, and none when nothing moves), sends the key and the
+  tokens in the self event `history`, and uploads sealed parts
+  (`seal_part`, `next_part`, at most 32 in a pass, the place saved after
+  each part). the device takes the parts when no chat waits for it
+  (`download_history`), skips a part number that came before, puts the
+  entries after the moved line and before its own, skips an entry that it
+  has, and at the end removes the moved line and deletes the log; a gone
+  log or a bad part gives `MoveFailed`. a change of a chat copies no text
+  (an `Arc` for each entry, `history.rs`). tests:
+  `im-evidence/tests/history_move.rs`, unit tests of `history_move.rs`.
 - synced own data (stage 3b): the aliases, the chat names, the verified
   marks of a direct chat and of group members, and the read markers are the
   same on each own device. `client/own_data.rs` (`ChatData`, `Synced`,

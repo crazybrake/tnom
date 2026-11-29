@@ -45,23 +45,141 @@ pub(super) struct HistoryOut {
     pub sent: bool,
 }
 
+/// The history that this device takes from the primary. `cursor` is the
+/// last record read, `next` the next part number, and `inserted` the
+/// count of entries put into each chat so far.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HistoryIn {
+    pub from: MemberId,
+    pub log: LogId,
+    pub read: Token,
+    pub manage: Token,
+    pub key: Secret,
+    pub chats: Vec<Blob>,
+    pub cursor: u64,
+    pub next: u64,
+    pub inserted: Vec<(Blob, usize)>,
+    /// The log is gone or a part did not open; the person can ask again.
+    pub failed: bool,
+}
+
+/// The device takes a `history` event: a new transfer replaces an old
+/// one.
+pub(super) fn offered(
+    state: &mut State,
+    from: &MemberId,
+    (log, read, manage): (LogId, Token, Token),
+    key: Secret,
+    chats: Vec<Blob>,
+) {
+    let Some(own) = state.own.as_mut() else { return };
+    own.history_in = Some(HistoryIn {
+        from: from.clone(),
+        log,
+        read,
+        manage,
+        key,
+        chats,
+        cursor: 0,
+        next: 1,
+        inserted: Vec::new(),
+        failed: false,
+    });
+}
+
+fn is_moved_line(entry: &History) -> bool {
+    matches!(
+        entry.event,
+        Some(GroupEvent::MovedHere | GroupEvent::MoveFailed)
+    )
+}
+
+// The chat of a group ID: the open one first, as a closed chat of a
+// removal and the chat of a new join share it.
+fn chat_for(state: &State, gid: &[u8]) -> Option<usize> {
+    let open = state.chats.iter().position(|chat| {
+        chat.group.as_deref() == Some(gid)
+            && !matches!(chat.stage, super::state::Stage::Closed)
+    });
+    open.or_else(|| chat_of(state, gid))
+}
+
+/// Puts the entries of a part before the own entries of its chat, in
+/// their order, after the moved line; an entry that the chat has (the
+/// same ID or log seq) is skipped. A part of a chat that is not here is
+/// dropped.
+fn merge(
+    state: &mut State,
+    inserted: &mut Vec<(Blob, usize)>,
+    part: &Part,
+) {
+    let Some(index) = chat_for(state, part.gid.data()) else { return };
+    let chat = &mut state.chats[index];
+    let ids: std::collections::HashSet<String> =
+        chat.messages.iter().map(|m| m.id.clone()).collect();
+    let seqs: std::collections::HashSet<u64> =
+        chat.messages.iter().filter_map(|m| m.seq).collect();
+    let base = usize::from(
+        chat.messages.first().is_some_and(|m| is_moved_line(m)),
+    );
+    let slot = match inserted.iter().position(|(gid, _)| *gid == part.gid)
+    {
+        Some(slot) => slot,
+        None => {
+            inserted.push((part.gid.clone(), 0));
+            inserted.len() - 1
+        }
+    };
+    for entry in &part.entries {
+        let known = ids.contains(&entry.id)
+            || entry.seq.is_some_and(|seq| seqs.contains(&seq));
+        if known {
+            continue;
+        }
+        let at = (base + inserted[slot].1).min(chat.messages.len());
+        chat.messages.insert(at, entry.clone());
+        inserted[slot].1 += 1;
+    }
+}
+
+// Turns the moved line of each chat into `line`, or removes it (none).
+fn set_moved_lines(state: &mut State, line: Option<GroupEvent>) {
+    for chat in &mut state.chats {
+        if !chat.messages.first().is_some_and(|m| is_moved_line(m)) {
+            continue;
+        }
+        match &line {
+            Some(event) => {
+                chat.messages.entry_mut(0).event = Some(event.clone())
+            }
+            None => {
+                chat.messages.remove(0);
+            }
+        }
+    }
+}
+
 /// An entry that moves: not a local line of this device, not deleted.
 fn moves(entry: &History) -> bool {
     let local = entry.id == "moved" || entry.id.starts_with("local-");
     let line = matches!(
         entry.event,
-        Some(GroupEvent::MovedHere | GroupEvent::Newer { .. })
+        Some(
+            GroupEvent::MovedHere
+                | GroupEvent::MoveFailed
+                | GroupEvent::Newer { .. }
+        )
     );
     !local && !line && !entry.deleted
 }
 
-/// The primary takes an ask of an own device; one transfer at a time
-/// for each device.
+/// The primary takes an ask of an own device. A new ask replaces a
+/// transfer to that device that did not end: its log can be gone.
 pub(super) fn asked(state: &mut State, from: &MemberId) {
     let Some(own) = state.own.as_mut() else { return };
-    let busy = own.history_asks.contains(from)
-        || own.history_out.iter().any(|out| out.to == *from);
-    if !busy {
+    own.history_out.retain(|out| out.to != *from);
+    if !own.history_asks.contains(from) {
         own.history_asks.push(from.clone());
     }
 }
@@ -181,11 +299,31 @@ impl Client {
     pub(super) fn upload_history(&mut self) -> Result<()> {
         let state = self.state()?;
         let Some(own) = &state.own else { return Ok(()) };
-        if own.history_asks.is_empty() && own.history_out.is_empty() {
+        if own.history_asks.is_empty()
+            && own.history_out.is_empty()
+            && due_devices(own).is_empty()
+        {
             return Ok(());
         }
         let gateway = own.gateway;
+        self.history_for_new_devices()?;
+        let state = self.state()?;
+        let Some(own) = &state.own else { return Ok(()) };
         for asker in own.history_asks.clone() {
+            // With nothing to move, no log is made and no token spent.
+            if !state
+                .chats
+                .iter()
+                .any(|c| c.messages.iter().any(|e| moves(e)))
+            {
+                self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    let own = state.own.as_mut().ok_or_else(invalid)?;
+                    own.history_asks.retain(|ask| *ask != asker);
+                    state.save(conn)
+                })?;
+                continue;
+            }
             let Some((log, manage)) = self.transfer_log(gateway)? else {
                 break;
             };
@@ -219,6 +357,137 @@ impl Client {
             })?;
         }
         self.send_parts(gateway)
+    }
+
+    // The primary gives the history once to each other own device, when
+    // each chat went to it (no transfer of a chat waits for it).
+    fn history_for_new_devices(&mut self) -> Result<()> {
+        let state = self.state()?;
+        let Some(own) = &state.own else { return Ok(()) };
+        if due_devices(own).is_empty() {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_ref().ok_or_else(invalid)?;
+            let due = due_devices(own);
+            for device in &due {
+                asked(&mut state, device);
+            }
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            own.history_done.extend(due);
+            state.save(conn)
+        })
+    }
+
+    /// The device takes the parts of its transfer, at most
+    /// `PARTS_PER_PASS` in one pass, when each offered chat is here. A
+    /// fetch is bounded by the frame, so a pass makes several.
+    pub(super) fn download_history(&mut self) -> Result<()> {
+        let mut budget = parts_per_pass();
+        while budget > 0 {
+            match self.download_some(budget)? {
+                0 => return Ok(()),
+                taken => budget = budget.saturating_sub(taken),
+            }
+        }
+        Ok(())
+    }
+
+    // One fetch of the parts after the cursor; the count of records read.
+    fn download_some(&mut self, budget: usize) -> Result<usize> {
+        let state = self.state()?;
+        let Some(own) = &state.own else { return Ok(0) };
+        let Some(incoming) = own.history_in.clone() else { return Ok(0) };
+        if incoming.failed || !own.arrivals.is_empty() {
+            return Ok(0);
+        }
+        let gateway = own.gateway;
+        let reply = self.mailboxes.get(&state, gateway)?.request(
+            Operation::Fetch {
+                log: incoming.log.clone(),
+                read: incoming.read.clone(),
+                after: incoming.cursor,
+                limit: u32::try_from(budget).unwrap_or(u32::MAX),
+            },
+        );
+        let records = match reply {
+            Ok(Reply::Records { records, .. }) => records,
+            Ok(_) => return Err(anyhow!("unexpected service response")),
+            Err(error) => {
+                let code = error.downcast_ref::<ServiceError>();
+                return match code.map(|ServiceError(code)| *code) {
+                    Some(Code::Unauthorized | Code::Expired) => {
+                        self.fail().map(|()| 0)
+                    }
+                    _ => Err(error),
+                };
+            }
+        };
+        if records.is_empty() {
+            return Ok(0);
+        }
+        let count = records.len();
+        let key = incoming.key.key()?;
+        let done = self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            let Some(mut incoming) = own.history_in.take() else {
+                return Ok(None);
+            };
+            let mut done = false;
+            for record in &records {
+                incoming.cursor = record.seq;
+                let Some(data) = &record.payload else { continue };
+                let Some(part) =
+                    take_part(&key, &mut incoming, data.data())
+                else {
+                    break;
+                };
+                merge(&mut state, &mut incoming.inserted, &part);
+                if part.last {
+                    done = true;
+                    break;
+                }
+            }
+            if incoming.failed {
+                set_moved_lines(&mut state, Some(GroupEvent::MoveFailed));
+            }
+            let finished = done
+                .then(|| (incoming.log.clone(), incoming.manage.clone()));
+            if done {
+                set_moved_lines(&mut state, None);
+            } else {
+                let own = state.own.as_mut().ok_or_else(invalid)?;
+                own.history_in = Some(incoming);
+            }
+            state.save(conn)?;
+            Ok(finished)
+        })?;
+        if let Some((log, manage)) = done {
+            // The log goes with no wait; a failure leaves it to expire.
+            let log = LogRef {
+                log,
+                read: im_wire::Fixed([0; 32]),
+                write: im_wire::Fixed([0; 32]),
+            };
+            let _ = self.delete_log(gateway, &log, &manage);
+            return Ok(0);
+        }
+        Ok(count)
+    }
+
+    // The log of the transfer is gone: each moved line says so.
+    fn fail(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            if let Some(incoming) = own.history_in.as_mut() {
+                incoming.failed = true;
+            }
+            set_moved_lines(&mut state, Some(GroupEvent::MoveFailed));
+            state.save(conn)
+        })
     }
 
     // The `history` events, then the parts of each transfer.
@@ -344,11 +613,24 @@ impl Client {
         })
     }
 
-    /// Asks the primary for the older history of each chat.
+    /// Asks the primary for the older history of each chat: "Get older
+    /// messages". A failed transfer goes, and the lines say "earlier"
+    /// again until the new one comes.
     pub fn ask_history(&mut self) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
+            let failed = state
+                .own
+                .as_ref()
+                .and_then(|own| own.history_in.as_ref())
+                .is_some_and(|incoming| incoming.failed);
+            if failed {
+                set_moved_lines(&mut state, Some(GroupEvent::MovedHere));
+            }
             let own = state.own.as_mut().ok_or_else(invalid)?;
+            if failed {
+                own.history_in = None;
+            }
             let event = SelfApp::HistoryAsk { version: EVENT_VERSION };
             own.outbox.push(event);
             state.save(conn)
@@ -370,6 +652,76 @@ impl Client {
         let (log, manage, _) =
             self.create_log(gateway, LogKind::Transfer)?;
         Ok(Some((log, manage)))
+    }
+}
+
+// The other own devices that have no history yet and no chat on the way.
+fn due_devices(own: &super::state::OwnDevices) -> Vec<MemberId> {
+    let Some(devices) = &own.devices else { return Vec::new() };
+    if devices.primary != own.leaf {
+        return Vec::new();
+    }
+    devices
+        .leaves()
+        .into_iter()
+        .filter(|leaf| *leaf != own.leaf)
+        .filter(|leaf| !own.history_done.contains(leaf))
+        .filter(|leaf| {
+            !own.transfer.iter().any(|t| {
+                t.device == *leaf && t.step != super::state::Step::Done
+            })
+        })
+        .collect()
+}
+
+// Opens the next part of a record. A part that came before gives an
+// empty part; a gap or a part that does not open sets `failed`.
+fn take_part(
+    key: &[u8; 32],
+    incoming: &mut HistoryIn,
+    data: &[u8],
+) -> Option<Part> {
+    let opened = open_record(key, incoming.next, data);
+    match opened {
+        Ok(Some(part)) => {
+            incoming.next += 1;
+            Some(part)
+        }
+        Ok(None) => Some(Part::skip()),
+        Err(_) => {
+            incoming.failed = true;
+            None
+        }
+    }
+}
+
+// The part of a record when its number is `next`; none for a number
+// that came before.
+fn open_record(
+    key: &[u8; 32],
+    next: u64,
+    data: &[u8],
+) -> Result<Option<Part>> {
+    if data.len() < 8 {
+        return Err(invalid());
+    }
+    let (number, sealed) = data.split_at(8);
+    let number = u64::from_be_bytes(number.try_into()?);
+    if number < next {
+        return Ok(None);
+    }
+    if number > next {
+        return Err(invalid());
+    }
+    let plain = open_part(key, number, sealed)?;
+    Ok(Some(serde_json::from_slice(&plain)?))
+}
+
+impl Part {
+    // A part that came twice: no entry, not the last.
+    fn skip() -> Self {
+        let gid = Blob::new(Vec::new()).expect("an empty blob");
+        Self { gid, entries: Vec::new(), last: false }
     }
 }
 
@@ -405,6 +757,25 @@ impl Client {
     /// Sets the most parts of one pass on this thread.
     pub fn set_parts_per_pass(count: usize) {
         PARTS.with(|parts| parts.set(count));
+    }
+
+    /// The transfer that this device takes: 0 or 1.
+    pub fn history_ins(&self) -> Result<usize> {
+        let state = self.state()?;
+        let own = state.own.as_ref();
+        Ok(usize::from(own.is_some_and(|own| own.history_in.is_some())))
+    }
+
+    /// Makes the primary forget which devices got the history, as a
+    /// primary of before stage 3c.
+    pub fn forget_history_done(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.history_done.clear();
+            }
+            state.save(conn)
+        })
     }
 
     /// The transfers that this device uploads.

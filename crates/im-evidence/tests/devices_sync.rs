@@ -620,6 +620,8 @@ fn first_line(client: &Client, id: &str) -> Result<Option<String>> {
 
 #[test]
 fn a_moved_chat_says_where_its_older_messages_are() -> Result<()> {
+    // The line stays while the history has not moved yet.
+    Client::set_parts_per_pass(0);
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, a_chat, _) = fixture.pair()?;
     alice.send(a_chat, "before the link")?;
@@ -640,6 +642,8 @@ fn a_moved_chat_says_where_its_older_messages_are() -> Result<()> {
 
 #[test]
 fn a_moved_group_says_where_its_older_messages_are() -> Result<()> {
+    // The line stays while the history has not moved yet.
+    Client::set_parts_per_pass(0);
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;

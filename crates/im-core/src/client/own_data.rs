@@ -608,6 +608,8 @@ mod tests {
                 gone_data: Vec::new(),
                 history_asks: Vec::new(),
                 history_out: Vec::new(),
+                history_done: Vec::new(),
+                history_in: None,
             }),
         }
     }

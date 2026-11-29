@@ -235,6 +235,15 @@ application tables, all inside the encrypted database, represent:
 - `own.gone_data` holds the group IDs of the last 256 chats that this
   device deleted. a `data` event for one of them is dropped, not kept
   waiting.
+- the move of the history (stage 3c): the primary keeps `own.history_asks`
+  (the own devices that asked), `own.history_out` (each upload: the
+  transfer log with its tokens, the key of the parts, the chats, the place
+  of the next entry, and the next part number), and `own.history_done` (the
+  devices that got the history once). a device keeps `own.history_in`: the
+  transfer log, its read and manage tokens, the key, the last record read,
+  the next part number, the count of entries put into each chat, and
+  `failed`. the key and the tokens are secrets of the encrypted state, as
+  the other tokens. a moved line that failed is `MoveFailed`, a local line.
 - the stock of chat tokens of a gateway is a list of `{key, token}` in the
   state of that gateway. a token is a bearer secret: it is never on two
   devices, so a linked device gets the registration secret and issues its

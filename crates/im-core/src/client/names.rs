@@ -104,6 +104,9 @@ fn line(
         GroupEvent::MovedHere => {
             "Earlier messages are on your other devices".to_owned()
         }
+        GroupEvent::MoveFailed => {
+            "Older messages could not be moved".to_owned()
+        }
         GroupEvent::Access { server, invite_from } => {
             let server: String = server
                 .chars()

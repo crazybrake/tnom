@@ -439,7 +439,17 @@ pub(super) fn receive(
             super::history_move::asked(state, from);
             Ok(())
         }
-        SelfApp::History { .. } => Ok(()),
+        SelfApp::History { log, read, manage, key, chats, .. } => {
+            let chats = chats.into_iter().map(|(gid, _)| gid).collect();
+            super::history_move::offered(
+                state,
+                from,
+                (log, read, manage),
+                key,
+                chats,
+            );
+            Ok(())
+        }
     })
 }
 
@@ -1680,6 +1690,8 @@ mod tests {
             gone_data: Vec::new(),
             history_asks: Vec::new(),
             history_out: Vec::new(),
+            history_done: Vec::new(),
+            history_in: None,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

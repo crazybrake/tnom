@@ -361,6 +361,8 @@ impl Client {
                 gone_data: Vec::new(),
                 history_asks: Vec::new(),
                 history_out: Vec::new(),
+                history_done: Vec::new(),
+                history_in: None,
             });
             state.save(conn)
         })
@@ -528,6 +530,8 @@ impl Client {
                 gone_data: Vec::new(),
                 history_asks: Vec::new(),
                 history_out: Vec::new(),
+                history_done: Vec::new(),
+                history_in: None,
             });
             state.save(conn)
         })?;

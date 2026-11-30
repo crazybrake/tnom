@@ -288,6 +288,24 @@ authenticity in that case.
   removes it, and the oldest records go first. a person cannot be blocked
   for all time: a manager can always rotate and remove.
 
+### i4: the history of a person on the way to a new own device
+
+- attack: the server reads the moved history, or swaps or reorders its
+  parts; a stolen linked device takes the history.
+- control: the parts are sealed with XChaCha20-Poly1305 under a random key
+  of 32 bytes for each transfer. the key and the read token go only in the
+  sealed self event `history`, to the leaf of that device. the part number
+  is in the associated data, so a part cannot stand for another; a gap or a
+  part that does not open ends the transfer. the device gets no write token
+  of the transfer log, and it deletes the log at the end.
+- limit: the server sees the size and the time of the transfer, so it
+  learns about how much history the person has. a stolen linked device that
+  is not removed yet gets the whole history; the link needs the 6-digit
+  compare, so the risk grows little.
+- evidence: `the_server_sees_no_text`,
+  `a_part_does_not_open_with_another_number_or_key`,
+  `a_part_that_comes_twice_is_applied_once`.
+
 ### d4: a transfer log fills the server
 
 - attack: a person with access makes transfer logs, which drop nothing, to

@@ -1439,6 +1439,25 @@ from the final review of part 3 (2026-11-30).
 - the key of the parts in `upload_history` is a plain array; use
   `Zeroizing`.
 
+## devices stage 3c part 4 follow-ups
+
+from the final review of part 4 (2026-11-30).
+
+- the doc comment of `HistoryAsk` sits on `Note` in `transfer.rs`.
+- a note can stay "Queued" for good: after a final refusal of its event, or
+  when a queued note moves with the history. mark a moved note sent, and
+  let a later `note` raise the delivery of a known ID.
+- two devices that write at one time show the notes in their own arrival
+  order; insert by `at`.
+- `noted` takes an empty text, an ID of any length, and the IDs `moved` and
+  `local-*`; `delete_note` queues `note_deleted` for an unknown ID.
+- a profile with one device still appends each note to the self log; a
+  later device gets them by the move, so the append can wait for a link.
+- the spec names the event `text` and a delete by record token; the code
+  uses `note` and the note ID. align the spec.
+- a test in `im-gui/src/model/chats.rs` sits above the `use` lines of its
+  module; `ensure_saved` does not check `MAX_CHATS`.
+
 ## a sync pass waits one round trip for each chat
 
 found on 2026-11-24 and 2026-11-26 on a live profile (logs of

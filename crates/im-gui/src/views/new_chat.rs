@@ -272,6 +272,21 @@ impl NewChat {
                         }
                     }),
                 ),
+                NewItem::Saved => MenuEntry::Item(
+                    "Saved messages",
+                    Rc::new({
+                        let bridge = self.bridge.clone();
+                        let view = self.view;
+                        move |_, cx| {
+                            perform_in(
+                                &bridge,
+                                view,
+                                Action::OpenSaved,
+                                cx,
+                            )
+                        }
+                    }),
+                ),
             });
         }
         let menu = popup(entries, window, cx);
@@ -739,6 +754,8 @@ enum NewItem {
     NoAccess,
     EnterCode,
     Group,
+    /// Saved messages: notes to self.
+    Saved,
 }
 
 fn new_items(has_access: bool) -> Vec<NewItem> {
@@ -748,6 +765,7 @@ fn new_items(has_access: bool) -> Vec<NewItem> {
             NewItem::InviteAccess,
             NewItem::EnterCode,
             NewItem::Group,
+            NewItem::Saved,
         ]
     } else {
         vec![NewItem::NoAccess, NewItem::EnterCode]
@@ -860,7 +878,8 @@ mod tests {
                 NewItem::Invite,
                 NewItem::InviteAccess,
                 NewItem::EnterCode,
-                NewItem::Group
+                NewItem::Group,
+                NewItem::Saved
             ]
         );
         assert_eq!(

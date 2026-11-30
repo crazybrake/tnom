@@ -34,6 +34,10 @@ pub(super) fn fit(text: &str, cells: usize) -> String {
 }
 
 fn chat_state(chat: &ChatView, style: Style) -> Span<'static> {
+    // Saved messages have no peer to verify.
+    if chat.saved {
+        return Span::styled("notes to self", style.dim());
+    }
     if chat.setup == Setup::Pending {
         return Span::styled("… setup pending", style.warning());
     }

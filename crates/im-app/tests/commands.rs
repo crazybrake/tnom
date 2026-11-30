@@ -162,7 +162,7 @@ fn contact_takes_a_name_and_a_note() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 32);
+    assert_eq!(REGISTRY.len(), 33);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
@@ -646,6 +646,7 @@ fn device_join_parses_the_code_and_the_name() {
     assert!(matches!(run("/device link"), Action::StartLink));
     assert!(matches!(run("/device confirm"), Action::ConfirmLink(true)));
     assert!(matches!(run("/device history"), Action::AskHistory));
+    assert!(matches!(run("/saved"), Action::OpenSaved));
     assert!(matches!(run("/device reject"), Action::ConfirmLink(false)));
     assert!(usage("/device join im2:abc"));
     assert!(usage("/device"));

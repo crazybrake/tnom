@@ -1107,6 +1107,11 @@ impl AppState {
                     ));
                 }
             }
+            Event::Opened(chat, snapshot) => {
+                self.adopt(snapshot);
+                self.select(chat);
+                self.action_pending = false;
+            }
             Event::Created(chat, snapshot) => {
                 self.adopt(snapshot);
                 self.select(chat);
@@ -1743,6 +1748,7 @@ impl AppState {
                 return vec![Command::ConfirmLink(accept)];
             }
             Action::AskHistory => return vec![Command::AskHistory],
+            Action::OpenSaved => return vec![Command::OpenSaved],
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {
                     self.fail("This server code is for another server");

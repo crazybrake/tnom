@@ -64,6 +64,7 @@ fn mark(state: &AppState, chat: &ChatView) -> RowMark {
     } else if state.is_new(&chat.id) {
         RowMark::New
     } else if chat.kind == GroupKind::Direct
+        && !chat.saved
         && chat.verification == Verification::Unverified
     {
         RowMark::Unverified
@@ -75,6 +76,16 @@ fn mark(state: &AppState, chat: &ChatView) -> RowMark {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_saved_chat_has_no_unverified_mark() {
+        let mut notes =
+            crate::model::fixtures::chat("s", "Saved messages");
+        notes.saved = true;
+        notes.verification = Verification::Unverified;
+        let state = crate::model::fixtures::state(vec![notes.clone()]);
+        assert_eq!(mark(&state, &notes), RowMark::None);
+    }
     use crate::model::fixtures::{chat, message, state};
     use im_core::client::Verification;
 

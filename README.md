@@ -126,8 +126,10 @@ stays the choice of each device. stage 3c (on `feat/devices-3c`) moves the
 history of each chat out of the state record of the profile into records of
 its own, so a long history no longer fills the profile, and moves the whole
 older history of each chat to a new own device through a transfer log of
-the server; the old device can go offline after the upload. saved messages,
-removal, and recovery come in later stages.
+the server; the old device can go offline after the upload. saved messages
+("New" menu of `tnom-gui`, or `/saved`) keep notes to self on each own
+device and move with the history. removal and recovery come in later
+stages.
 
 this project is under development. the design has owner approval. encrypted
 storage, real MLS persistence, the log service, and pinned TLS have
@@ -549,6 +551,7 @@ owner role to another member before it leaves.
 | `/device join CODE NAME` | link this new profile to another device |
 | `/device confirm`, `/device reject` | decide a link after the compare |
 | `/device history` | ask the primary again for the older messages |
+| `/saved` | open saved messages: notes to self on each own device |
 | `/access ask [NAME]` | ask a member (or the other person) for access to this server |
 | `/access offer [NAME]` | offer a member (or the other person) access on a server of yours |
 | `/access accept [NAME]`, `/access refuse [NAME]` | answer an ask or offer |

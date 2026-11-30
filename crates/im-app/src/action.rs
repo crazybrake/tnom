@@ -113,6 +113,8 @@ pub enum Action {
     ConfirmLink(bool),
     /// Asks the primary again for the older messages of the chats.
     AskHistory,
+    /// Opens saved messages; the chat comes at its first open.
+    OpenSaved,
     /// Asks a member of the active group for access to its server. In
     /// a direct chat the name is empty or names the other person.
     AskAccess(String),

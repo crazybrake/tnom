@@ -53,6 +53,17 @@ fn top_line_shows_an_unverified_chat() {
 }
 
 #[test]
+fn the_saved_chat_header_has_no_peer() {
+    let mut view = chat("s", "Saved messages");
+    view.saved = true;
+    view.verification = Verification::Unverified;
+    let (state, mut ui) = open(vec![view]);
+    let lines = screen(80, 12, &state, &mut ui);
+    assert!(!lines[0].contains("unverified"), "{}", lines[0]);
+    assert!(lines[0].contains("notes to self"), "{}", lines[0]);
+}
+
+#[test]
 fn messages_show_time_sender_text_and_delivery() {
     for width in WIDTHS {
         let mut view = chat("a", "bob");

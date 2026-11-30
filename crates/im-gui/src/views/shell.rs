@@ -370,6 +370,12 @@ impl Shell {
         }
     }
 
+    // Saved messages have no members, so no Info.
+    fn saved_open(&self, cx: &App) -> bool {
+        let state = &self.bridge.read(cx).session.state;
+        state.active_chat_of(self.view).is_some_and(|chat| chat.saved)
+    }
+
     pub(crate) fn has_chat(&self, cx: &App) -> bool {
         let state = &self.bridge.read(cx).session.state;
         state.active_chat_of(self.view).is_some()
@@ -492,7 +498,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.has_chat(cx) {
+        if !self.has_chat(cx) || self.saved_open(cx) {
             return;
         }
         self.info.update(cx, |info, cx| {
@@ -2038,6 +2044,28 @@ mod tests {
         cx.simulate_resize(gpui::size(px(1000.), px(700.)));
         cx.run_until_parked();
         (bridge, screen, cx)
+    }
+
+    #[gpui::test]
+    fn the_saved_chat_has_no_member_info(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (bridge, screen, cx) = team_shell(cx, &dir);
+        let mut notes =
+            crate::model::fixtures::chat("s", "Saved messages");
+        notes.saved = true;
+        let mut snapshot =
+            bridge.read_with(cx, |b, _| b.session.state.snapshot.clone());
+        snapshot.chats.insert(0, notes);
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(snapshot, true));
+            b.session.perform(Action::SelectChat("s".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        screen.update_in(cx, |s, window, cx| s.show_info(window, cx));
+        cx.run_until_parked();
+        let open = screen.read_with(cx, |s, cx| s.info.read(cx).open);
+        assert!(!open);
     }
 
     fn zed() -> im_core::group::MemberId {

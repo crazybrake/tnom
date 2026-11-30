@@ -183,10 +183,13 @@ pub enum Command {
     JoinDevice(Zeroizing<String>, String),
     ConfirmLink(bool),
     AskHistory,
+    OpenSaved,
 }
 
 pub enum Event {
     NeedsSetup,
+    /// A chat to open in the active view, with no notice.
+    Opened(ChatId, Snapshot),
     Ready(Snapshot),
     Update(Snapshot, bool),
     Invitation(Zeroizing<String>, Snapshot),
@@ -617,6 +620,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
                 .unwrap_or_default();
             client.confirm_link(accept)?;
             Event::LinkDone(accept, name, client.snapshot()?)
+        }
+        Command::OpenSaved => {
+            let chat = client.saved_chat()?;
+            Event::Opened(chat, client.snapshot()?)
         }
         Command::AskHistory => {
             client.ask_history()?;

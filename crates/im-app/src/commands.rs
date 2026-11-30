@@ -138,6 +138,7 @@ pub const REGISTRY: &[CommandSpec] = &[
         Availability::Always,
     ),
     spec("devices", "", "show your devices", Availability::Always),
+    spec("saved", "", "open saved messages", Availability::Always),
     spec(
         "device",
         "link | join CODE NAME | confirm | reject",
@@ -719,6 +720,7 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         // The secret is typed in a hidden field, never on the command line.
         ("enroll", true) => Action::ShowEnroll,
         ("devices", true) => Action::ShowDevices,
+        ("saved", true) => Action::OpenSaved,
         ("device", _) => match device_action(rest) {
             Some(action) => action,
             None => return Parsed::Usage(spec),

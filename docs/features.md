@@ -1189,6 +1189,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`the_coming_line_names_the_device`, `the_failed_line_has_its_text`),
   `im-app/tests/commands.rs`, `im-gui` `devices.rs`
   (`the_devices_window_offers_older_messages_after_a_failure`).
+- saved messages (stage 3c, part 4): `client/saved.rs` (`Chat::saved`,
+  `Client::saved_chat`, `send_note`, `delete_note`, self events `note` and
+  `note_deleted`). the chat comes at its first use (an open, a note of
+  another own device, a moved history), is first in each list, and has no
+  peer, no Info, and no "unverified" mark. a profile with no self group
+  makes it at the first open. the notes move with the history under the
+  group ID of the self group. screens: `/saved` (`Action::OpenSaved`,
+  `Event::Opened`), "Saved messages" in the New menu of `tnom-gui`. tests:
+  `im-evidence/tests/saved.rs`, `the_saved_chat_has_no_member_info` (GUI
+  shell), `the_saved_chat_has_no_unverified_mark` (GUI model),
+  `the_saved_chat_header_has_no_peer` (terminal).
 - synced own data (stage 3b): the aliases, the chat names, the verified
   marks of a direct chat and of group members, and the read markers are the
   same on each own device. `client/own_data.rs` (`ChatData`, `Synced`,

@@ -79,6 +79,10 @@ pub(super) enum SelfApp {
     Data { version: u16, data: super::own_data::ChatData },
     /// A device that lacks the older history of its chats asks the
     /// primary for it.
+    /// A note to self of an own device (saved messages).
+    Note { version: u16, id: String, text: String, at: u64 },
+    /// The delete of a note.
+    NoteDeleted { version: u16, id: String },
     HistoryAsk {
         version: u16,
         /// The person asked (Get older messages), not the device alone.
@@ -219,6 +223,8 @@ impl SelfApp {
             | Self::Gateway { version, .. }
             | Self::Data { version, .. }
             | Self::HistoryAsk { version, .. }
+            | Self::Note { version, .. }
+            | Self::NoteDeleted { version, .. }
             | Self::History { version, .. } => *version,
         }
     }
@@ -253,7 +259,9 @@ fn accepts(
         }
         SelfApp::Left { .. }
         | SelfApp::Gateway { .. }
-        | SelfApp::Data { .. } => from != own,
+        | SelfApp::Data { .. }
+        | SelfApp::Note { .. }
+        | SelfApp::NoteDeleted { .. } => from != own,
         SelfApp::HistoryAsk { .. } => own == primary && from != own,
         SelfApp::History { to, .. } => {
             from == primary && to == own && own != primary
@@ -438,6 +446,14 @@ pub(super) fn receive(
         }
         SelfApp::Data { data, .. } => {
             super::own_data::apply(state, seq, &data);
+            Ok(())
+        }
+        SelfApp::Note { id, text, at, .. } => {
+            super::saved::noted(state, id, text, at);
+            Ok(())
+        }
+        SelfApp::NoteDeleted { id, .. } => {
+            super::saved::note_deleted(state, &id);
             Ok(())
         }
         SelfApp::HistoryAsk { again, .. } => {
@@ -1415,13 +1431,17 @@ impl Client {
             if own.outbox.is_empty() {
                 return Ok(());
             }
-            if let SelfApp::Data { data, .. } = own.outbox.remove(0) {
-                match seq {
+            match own.outbox.remove(0) {
+                SelfApp::Data { data, .. } => match seq {
                     Some(seq) => {
                         super::own_data::sent(&mut state, &data, seq)
                     }
                     None => super::own_data::dropped(&mut state, &data),
+                },
+                SelfApp::Note { id, .. } if seq.is_some() => {
+                    super::saved::note_sent(&mut state, &id);
                 }
+                _ => {}
             }
             state.save(conn)
         })

@@ -1139,6 +1139,12 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    (the device keeps the last 256 such group IDs), and a `left` drops the
    waiting records of its chat. an old build ignores this kind.
 
+1. `note`, from any device: `id`, `text` (at most the limit of a chat
+   text), and `at`, a note of the person to self (saved messages). each
+   other own device puts it into its local chat "Saved messages", as an own
+   text; a note with an ID that the chat has is skipped.
+1. `note_deleted`, from any device: `id`; each other own device erases the
+   text of that note.
 1. `history_ask`, from any device to the primary: `again` (true when the
    person asked: "Get older messages"; missing is false). the primary gives
    the history once to each other own device by itself, when each chat went

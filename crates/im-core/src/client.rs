@@ -12,6 +12,7 @@ mod join;
 mod keycheck;
 mod names;
 mod own_data;
+mod saved;
 mod state;
 mod sync;
 mod tokens;
@@ -388,6 +389,8 @@ pub struct InviteView {
 #[derive(Clone)]
 pub struct ChatView {
     pub id: ChatId,
+    /// Saved messages: the notes of the person to self.
+    pub saved: bool,
     pub label: String,
     pub setup: Setup,
     pub verification: Verification,
@@ -1431,7 +1434,15 @@ impl Client {
     }
 
     pub fn send(&mut self, id: ChatId, text: &str) -> Result<MessageId> {
+        if self.is_saved(&id)? {
+            return self.send_note(text);
+        }
         self.send_text(id, text, true)
+    }
+
+    fn is_saved(&self, id: &str) -> Result<bool> {
+        let state = self.state()?;
+        Ok(state.chats.iter().any(|chat| chat.id == id && chat.saved))
     }
 
     /// The number of MLS groups in the vault, for tests that check that
@@ -1934,6 +1945,7 @@ impl Client {
                 .filter(|group| group.kind == GroupKind::Group)
                 .map(|group| group.title.clone());
             chats.push(ChatView {
+                saved: chat.saved,
                 id: chat.id.clone(),
                 title: title.clone().unwrap_or_default(),
                 role: group
@@ -1959,12 +1971,16 @@ impl Client {
                             names.contains(ACCESS_V1)
                         }),
                     }),
-                label: chat.label.clone().or(title).unwrap_or_else(|| {
-                    chat.peer.as_ref().map_or_else(
-                        || "new chat".to_owned(),
-                        |peer| format!("peer {}", short(peer)),
-                    )
-                }),
+                label: if chat.saved {
+                    saved::SAVED_LABEL.to_owned()
+                } else {
+                    chat.label.clone().or(title).unwrap_or_else(|| {
+                        chat.peer.as_ref().map_or_else(
+                            || "new chat".to_owned(),
+                            |peer| format!("peer {}", short(peer)),
+                        )
+                    })
+                },
                 setup,
                 verification,
                 verification_code,
@@ -2048,6 +2064,8 @@ impl Client {
                     .unwrap_or_default(),
             });
         }
+        // Saved messages are first in each list.
+        chats.sort_by_key(|chat| !chat.saved);
         let (devices, link, link_sas) = devices::views(&state)?;
         Ok(Snapshot {
             chats,

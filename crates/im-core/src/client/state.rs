@@ -620,6 +620,9 @@ pub(super) struct Chat {
     /// The self log seq of the record that set each synced value.
     #[serde(default)]
     pub synced: super::own_data::Synced,
+    /// The saved messages of the person: notes to self, no log, no peer.
+    #[serde(default)]
+    pub saved: bool,
     /// The read marker that this device last queued for its other
     /// devices, and the time of the last read.
     #[serde(default)]
@@ -1254,6 +1257,7 @@ impl Chat {
             read_count: None,
             read_seq: 0,
             synced: super::own_data::Synced::default(),
+            saved: false,
             read_told: 0,
             read_at: 0,
             problem: None,

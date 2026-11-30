@@ -590,6 +590,8 @@ impl Client {
                 Stage::Joining { expires_at, .. } => self
                     .resume_join(&id)
                     .and_then(|()| self.await_welcome(&id, expires_at)),
+                // Saved messages have no log: notes go by the self group.
+                Stage::Ready if state.chats[index].saved => Ok(()),
                 Stage::Ready
                     if state.chats[index].kind
                         == crate::group::GroupKind::Group =>

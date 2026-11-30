@@ -32,6 +32,7 @@ fn message(text: &str, outgoing: bool) -> MessageView {
 
 fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        saved: false,
         id: id.into(),
         label: label.into(),
         setup: Setup::Ready,

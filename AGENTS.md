@@ -127,6 +127,7 @@ do not read whole directories. read only the lines that the task needs.
 | own data on each own device | [`own_data.rs`](crates/im-core/src/client/own_data.rs) |
 | history of a chat, its storage | [`history.rs`](crates/im-core/src/client/history.rs) |
 | move of the history to an own device | [`history_move.rs`](crates/im-core/src/client/history_move.rs) |
+| saved messages | [`saved.rs`](crates/im-core/src/client/saved.rs) |
 | VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |
 | TCP and pinned TLS | [`tls.rs`](crates/im-net/src/tls.rs), [`connector.rs`](crates/im-net/src/connector.rs), [`mailbox.rs`](crates/im-net/src/mailbox.rs) |
 | log service | [`crates/im-server/src/lib.rs`](crates/im-server/src/lib.rs) |

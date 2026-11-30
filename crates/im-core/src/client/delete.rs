@@ -78,6 +78,9 @@ impl Client {
         id: ChatId,
         message: &str,
     ) -> Result<()> {
+        if self.state()?.chats.iter().any(|c| c.id == id && c.saved) {
+            return self.delete_note(message);
+        }
         self.delete(id, message, true)
     }
 

@@ -791,6 +791,7 @@ mod tests {
 
     fn chat(id: &str, draft: &str) -> ChatView {
         ChatView {
+            saved: false,
             id: id.into(),
             label: id.into(),
             setup: Setup::Ready,

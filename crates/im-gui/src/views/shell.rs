@@ -722,6 +722,7 @@ mod tests {
 
     fn chat(id: &str, setup: Setup) -> ChatView {
         ChatView {
+            saved: false,
             id: id.into(),
             label: format!("Chat {id}"),
             setup,

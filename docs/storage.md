@@ -235,6 +235,10 @@ application tables, all inside the encrypted database, represent:
 - `own.gone_data` holds the group IDs of the last 256 chats that this
   device deleted. a `data` event for one of them is dropped, not kept
   waiting.
+- saved messages (stage 3c): a chat with `saved` set is the local chat
+  "Saved messages" of this device: no log, no peer, no MLS group. its notes
+  are own entries in its history records; a note that waits is a `note`
+  event in the self outbox. the chat comes at its first use.
 - the move of the history (stage 3c): the primary keeps `own.history_asks`
   (the own devices that asked), `own.history_out` (each upload: the
   transfer log with its tokens, the key of the parts, the chats, the place

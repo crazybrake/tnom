@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        saved: false,
         id: id.into(),
         label: label.into(),
         setup: Setup::Ready,

@@ -1229,11 +1229,11 @@ the reply with a quote is in the section "reply to a message" (stage E).
 
 ## the look of the GUI as a theme
 
-owner request on 2026-11-30: provide usable iOS themes with coherent,
-readable colors. current iOS appearance controls tint the background and
-select chat-circle colors; they do not define a full theme. agree on the
-light and dark palettes, text contrast, message bubbles, controls, and
-selection colors before implementation.
+iOS update on 2026-11-30: System, Light, and Dark now apply coordinated
+palettes to text, surfaces, fields, buttons, selection, and message
+bubbles. text contrast has a 4.5:1 regression test. the remaining theme
+work below concerns layout/style literals, desktop controls, and theme
+files.
 
 wish of the owner, 2026-11-19: the look of `tnom-gui` (the forms of the
 elements, the colors, the shadows, the fonts, and the like) lives apart
@@ -1697,17 +1697,6 @@ outputs or force a new seal after asset thinning. verify the signed app
 before installation and test two different destinations in sequence.
 
 [ios-install]: ../apps/ios/install.sh
-
-## simulator bundle identity
-
-[build.sh][ios-build] can inherit the physical bundle ID from the local
-signing file when building for the simulator. [run.sh][ios-run] then
-launches the standard simulator bundle, which can still contain the old
-build. make the standard simulator build and launcher use the same ID while
-keeping explicit IDs for separate fixtures.
-
-[ios-build]: ../apps/ios/build.sh
-[ios-run]: ../apps/ios/run.sh
 
 ## iOS chat list recency scan
 

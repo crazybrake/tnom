@@ -11,6 +11,7 @@ mod header;
 mod info;
 mod new_chat;
 mod onboarding;
+mod phone_theme;
 mod root;
 mod search;
 mod shell;
@@ -23,6 +24,7 @@ pub mod windows;
 pub use about::{title as about_title, version_text};
 pub use chat_menu::OpenWindow;
 pub use root::Root;
+pub use phone_theme::sync_phone_theme;
 pub use shell::bind_keys;
 pub use shell_keys::{ShowAbout, ShowDevices, ShowEmoji};
 

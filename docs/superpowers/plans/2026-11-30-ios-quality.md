@@ -56,6 +56,10 @@ files: [settings](../../../crates/im-gui/src/model/settings.rs),
 [appearance](../../../crates/im-gui/src/views/appearance.rs),
 [theme](../../../crates/im-gui/src/views/theme.rs), and Devices.
 
+part 2 evidence: all GUI library tests pass (387 passed, 1 ignored),
+including theme selection, persistence, and text contrast. unsigned
+simulator build passes. physical-device theme checks remain pending.
+
 ## part 3: notifications
 
 - [ ] inspect Apple requirements and existing server boundaries; implement

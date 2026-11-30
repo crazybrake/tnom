@@ -321,3 +321,17 @@ static UICommand *paste_command(NSArray<UIMenuElement *> *actions) {
     [self.menu dismissMenu];
 }
 @end
+
+void im_native_theme_mode(int mode) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        void *window = gpui_ios_get_window();
+        if (!window) return;
+        UIViewController *controller = (__bridge UIViewController *)
+            gpui_ios_view_controller(window);
+        controller.view.window.overrideUserInterfaceStyle =
+            mode == 2 ? UIUserInterfaceStyleDark
+            : mode == 1 ? UIUserInterfaceStyleLight
+            : UIUserInterfaceStyleUnspecified;
+        [controller setNeedsStatusBarAppearanceUpdate];
+    });
+}

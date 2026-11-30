@@ -235,6 +235,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [`assets.rs`](../crates/im-gui/src/assets.rs): the icons.
 - [`platform/`](../crates/im-gui/src/platform/): the Keychain with Touch ID
   (`macos.rs`, `fake.rs`).
+- [phone theme](../crates/im-gui/src/views/phone_theme.rs): applies the
+  coordinated phone palettes and saves System, Light, or Dark choices.
 - [`model/unlock.rs`](../crates/im-gui/src/model/unlock.rs): the first
   start and unlock as a state machine.
 - [`model/chats.rs`](../crates/im-gui/src/model/chats.rs),

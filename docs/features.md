@@ -478,6 +478,24 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- [iOS simulator launcher](../apps/ios/run.sh) uses the built bundle ID and
+  replaces an older running process. local signing overrides cannot make it
+  launch a different installed copy. regression:
+  [test_run.py](../apps/ios/tests/test_run.py).
+
+
+- [phone themes](../crates/im-gui/src/views/phone_theme.rs) provide System
+  (default), Light, and Dark.
+  [GUI settings](../crates/im-gui/src/model/settings.rs) persists the
+  device-local choice and reads older files as System. the phone host
+  detects device appearance changes without reloading settings on each
+  poll. theme updates keep GPUI component colors and semantic tokens in
+  step; UIKit follows explicit choices for the keyboard. tests:
+  `theme_preference_survives_other_settings_updates`,
+  `phone_theme_controls_apply_and_persist_the_choice`, and
+  `phone_palettes_keep_small_text_readable` (4.5:1 text contrast).
+
+
 - iOS link authorization: [Devices](../crates/im-gui/src/views/devices.rs)
   keeps the form visible while the worker checks a password, blocks repeat
   submission, and shows each error inline. the root enables native password

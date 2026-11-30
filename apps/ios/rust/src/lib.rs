@@ -42,6 +42,7 @@ struct PhoneRoot {
     bridge: Entity<Bridge>,
     content: Option<Entity<Root>>,
     active: bool,
+    status_dark: Option<bool>,
 }
 
 impl Render for PhoneRoot {
@@ -50,6 +51,15 @@ impl Render for PhoneRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let dark = cx.theme().mode.is_dark();
+        if self.status_dark != Some(dark) {
+            self.status_dark = Some(dark);
+            gpui_mobile::ios::set_status_bar_style(if dark {
+                gpui_mobile::StatusBarContentStyle::Light
+            } else {
+                gpui_mobile::StatusBarContentStyle::Dark
+            });
+        }
         let base = div().size_full().bg(cx.theme().background);
         if !self.active || self.bridge.read(cx).session.is_locking() {
             return base;
@@ -143,6 +153,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     bridge: bridge.clone(),
                     content: None,
                     active: false,
+                    status_dark: None,
                 });
                 cx.set_global(Shared {
                     bridge,
@@ -259,6 +270,10 @@ pub extern "C" fn im_ios_poll() -> bool {
         let Some(shared) = cx.try_global::<Shared>() else { return false };
         let (bridge, screen) =
             (shared.bridge.clone(), shared.screen.clone());
+        let window = shared.window;
+        let _ = window.update(cx, |_, window, cx| {
+            im_gui::views::sync_phone_theme(window, cx);
+        });
         let (changed, locking) = bridge.update(cx, |bridge, cx| {
             let changed = bridge.pump();
             if changed {

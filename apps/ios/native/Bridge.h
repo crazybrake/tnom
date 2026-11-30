@@ -40,6 +40,7 @@ int im_native_save_password(const char *account, const uint8_t *data,
                             size_t length);
 void im_native_delete_password(const char *account);
 void im_native_password_input(bool secure);
+void im_native_theme_mode(int mode);
 void im_native_menu_feedback(void);
 
 @interface ImEditMenu : UIView

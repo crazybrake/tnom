@@ -22,6 +22,10 @@ messenger. GPUI is selected for the iOS client, now in development; APNs is
 deferred. profile lock cancels network waits, saves pending drafts, and
 discards old worker events while the vault closes.
 
+iOS Settings offers System (default), Light, and Dark themes. System
+follows the device appearance; the explicit choices also set the keyboard
+appearance. the choice is local to this device and survives restart.
+
 iOS device-link authorization offers saved-password biometrics and native
 password AutoFill. the form stays open during authorization and shows
 failed attempts inline. message times remain visible without hover. the
@@ -33,45 +37,46 @@ explicit Send, and background profile locking. the native host uses
 UIScene, including the lifecycle required by iOS 27. build the unsigned
 simulator app with `bash apps/ios/build.sh` (default: `simulator`, Debug,
 arm64, iOS 17 minimum), then use `bash apps/ios/run.sh` (default device:
-`booted`). `bash apps/ios/build.sh device` compiles for a physical phone;
-signing and installation can use a free Apple Personal Team (seven-day
-profile). after setup, `bash apps/ios/install.sh YOUR-IPHONE-UDID` signs
-and installs the Debug build; the device argument is required. see the iOS
-document for defaults, device selection, and verification limits. the iOS
-launcher shows the Matrix brushstroke icon under Trust No One. a failed
-first device link resumes setup after unlock instead of opening an empty
-client. setup errors distinguish local storage, server connection, server
-refusal, and known device-link failures. the GUI lists chats by their
-newest message, with the newest at the top and empty chats at the end. on
-iOS, the Chats list shows a scroll indicator when more rows are available.
-tapping a chat briefly highlights its row before the chat opens. chats
-slide in from the right and back out over the list with Reduce Motion off.
-swipe right to close the top sheet or return from Info to a chat and from a
-chat to the list. with Reduce Motion off, Info and the chat follow the
-finger and reveal the previous screen. profile biometrics start only when
-the app is active and protected data is available. a protected-data lock
-blocks profile resume until iOS signals that the data is available. each
-iOS biometric unlock makes one request. a refusal leaves the profile locked
-and offers password entry. iOS text follows the system text-size setting,
-including in chats. pull down on the chat list at its top or tap Chats to
-reveal the list search. use the magnifying glass inside a chat to search
-messages and move between matches with the outlined round arrow buttons.
-the keyboard stays open when you tap a match arrow or jump to the newest
-message. the message field and search use the same rounded outline and
-focus ring. on iOS, a message appears when you press Send. its status
-updates as it goes from the local outbox to the server. the worker starts
-sync after local writes, and you can send the next message while a write is
-pending. the action panel opens in the center from `+` in Chats for groups,
-invitations, entering a code, and **Settings**. tap outside the panel to
-close it. Settings opens in the center and scrolls if it is too tall. it
-shows the app version, device linking, and the app background color. saved
-colors are available on the first chat screen after unlock, even offline.
-chat circles get automatic colors and can be customized per chat. swipe the
-panel handle down or tap outside to close it. the iOS Chats header displays
-the connection state. chat rows keep titles and last messages together,
-omit an empty preview, and use a thin inset separator. all app-owned menus
-and dialogs open in the center of the available phone area, including above
-the keyboard. long content scrolls within the panel. hold a chat in the iOS
+`booted`; it launches the bundle ID from the built app).
+`bash apps/ios/build.sh device` compiles for a physical phone; signing and
+installation can use a free Apple Personal Team (seven-day profile). after
+setup, `bash apps/ios/install.sh YOUR-IPHONE-UDID` signs and installs the
+Debug build; the device argument is required. see the iOS document for
+defaults, device selection, and verification limits. the iOS launcher shows
+the Matrix brushstroke icon under Trust No One. a failed first device link
+resumes setup after unlock instead of opening an empty client. setup errors
+distinguish local storage, server connection, server refusal, and known
+device-link failures. the GUI lists chats by their newest message, with the
+newest at the top and empty chats at the end. on iOS, the Chats list shows
+a scroll indicator when more rows are available. tapping a chat briefly
+highlights its row before the chat opens. chats slide in from the right and
+back out over the list with Reduce Motion off. swipe right to close the top
+sheet or return from Info to a chat and from a chat to the list. with
+Reduce Motion off, Info and the chat follow the finger and reveal the
+previous screen. profile biometrics start only when the app is active and
+protected data is available. a protected-data lock blocks profile resume
+until iOS signals that the data is available. each iOS biometric unlock
+makes one request. a refusal leaves the profile locked and offers password
+entry. iOS text follows the system text-size setting, including in chats.
+pull down on the chat list at its top or tap Chats to reveal the list
+search. use the magnifying glass inside a chat to search messages and move
+between matches with the outlined round arrow buttons. the keyboard stays
+open when you tap a match arrow or jump to the newest message. the message
+field and search use the same rounded outline and focus ring. on iOS, a
+message appears when you press Send. its status updates as it goes from the
+local outbox to the server. the worker starts sync after local writes, and
+you can send the next message while a write is pending. the action panel
+opens in the center from `+` in Chats for groups, invitations, entering a
+code, and **Settings**. tap outside the panel to close it. Settings opens
+in the center and scrolls if it is too tall. it shows the app version,
+device linking, and the app background color. saved colors are available on
+the first chat screen after unlock, even offline. chat circles get
+automatic colors and can be customized per chat. swipe the panel handle
+down or tap outside to close it. the iOS Chats header displays the
+connection state. chat rows keep titles and last messages together, omit an
+empty preview, and use a thin inset separator. all app-owned menus and
+dialogs open in the center of the available phone area, including above the
+keyboard. long content scrolls within the panel. hold a chat in the iOS
 list to highlight the row and open a menu headed by its name, with one
 short tactile pulse before the menu appears. swipe a row left to reveal a
 red trash button; tap it to ask for deletion or leave. Rename edits the

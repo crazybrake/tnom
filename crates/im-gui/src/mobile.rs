@@ -59,6 +59,18 @@ pub fn password_input(secure: bool) {
     let _ = secure;
 }
 
+pub fn theme_mode(mode: i32) {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        extern "C" {
+            fn im_native_theme_mode(mode: i32);
+        }
+        im_native_theme_mode(mode);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = mode;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,6 +9,7 @@ const FILE: &str = "gui.json";
 #[serde(deny_unknown_fields, default)]
 pub struct GuiSettings {
     pub touch_id: bool,
+    pub theme: ThemePreference,
     pub show_text: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_width: Option<f32>,
@@ -19,6 +20,17 @@ pub struct GuiSettings {
     /// read only to remove it: the encrypted profile keeps it now.
     #[serde(rename = "last_chat", skip_serializing)]
     pub(crate) old_last_chat: Option<String>,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -147,6 +159,24 @@ mod tests {
         assert!(settings.touch_id);
         let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
         assert!(!text.contains("last_chat") && !text.contains("c1d2"));
+    }
+
+    #[test]
+    fn theme_preference_survives_other_settings_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(FILE),
+            br#"{"touch_id":true,"theme":"dark"}"#,
+        )
+        .unwrap();
+        GuiSettings::update(dir.path(), |s| s.show_text = true).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.path().join(FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["theme"], "dark");
+        assert_eq!(value["touch_id"], true);
+        assert_eq!(value["show_text"], true);
     }
 
     #[test]

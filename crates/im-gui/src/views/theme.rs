@@ -80,6 +80,9 @@ pub fn bubble_in(cx: &App) -> Hsla {
 /// The open chat in the list: a strong accent with white text, so that
 /// it stands out from the other rows in light and dark mode.
 pub fn selected(cx: &App) -> (Hsla, Hsla) {
+    if crate::mobile::is_phone(cx) {
+        return (cx.theme().primary, cx.theme().primary_foreground);
+    }
     let dark = cx.theme().mode.is_dark();
     let lightness = if dark { 0.42 } else { 0.48 };
     (hsla(0.59, 0.68, lightness, 1.0), gpui::white())

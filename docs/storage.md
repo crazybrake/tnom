@@ -99,6 +99,12 @@ the first version has no password-reset or key-recovery service. a lost
 password can mean loss of the profile. encrypted backup design is later
 work and must not be implied by the presence of server ciphertext.
 
+the non-secret device-local `gui.json` also stores `theme`: `system`
+(default), `light`, or `dark`. for example, `"theme":"dark"` selects the
+dark phone palette. an older file without this key selects System. the
+setting does not contain message content or identifiers and does not sync
+to other devices.
+
 ## database requirements
 
 set the raw SQLCipher key before reading or creating schema. verify a

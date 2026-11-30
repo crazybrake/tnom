@@ -598,6 +598,8 @@ impl DevicesSheet {
                     .text_color(muted)
                     .child(super::about::version_text()),
             );
+            card =
+                card.child(super::phone_theme::controls(&self.bridge, cx));
             card = card.child(super::appearance::controls(
                 &self.bridge,
                 view,
@@ -1017,6 +1019,35 @@ mod tests {
         cx.executor().advance_clock(crate::views::SETTINGS_MOTION);
         cx.run_until_parked();
         assert!(cx.debug_bounds("settings-sheet").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_theme_controls_apply_and_persist_the_choice(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::settings::{GuiSettings, ThemePreference};
+        let (sheet, bridge, cx) = setup(cx, snapshot(vec![]));
+        let profile =
+            bridge.read_with(cx, |b, _| b.session.state.path.clone());
+        std::fs::create_dir_all(&profile).unwrap();
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        show(&bridge, cx);
+        for (name, choice, dark) in [
+            ("theme-dark", ThemePreference::Dark, true),
+            ("theme-light", ThemePreference::Light, false),
+            ("theme-system", ThemePreference::System, false),
+        ] {
+            let at = cx.debug_bounds(name).expect("theme choice").center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+            assert_eq!(GuiSettings::load(&profile).theme, choice);
+            cx.update(|_, cx| {
+                assert_eq!(cx.theme().mode.is_dark(), dark);
+            });
+        }
+        drop(sheet);
     }
 
     #[gpui::test]

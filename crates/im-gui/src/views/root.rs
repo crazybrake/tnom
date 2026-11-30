@@ -106,6 +106,7 @@ impl Root {
             Seen::Stopped => flow.stopped(),
             Seen::Locked | Seen::Open => {}
         }
+        super::phone_theme::initialize(settings.theme, window, cx);
         let fields = Fields::new(window, cx);
         let mut subscriptions =
             vec![cx.observe(&bridge, |root, _, cx| root.sync(cx))];

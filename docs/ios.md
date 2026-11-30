@@ -79,6 +79,14 @@ swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
+Settings offers System (default), Light, and Dark themes. System follows
+changes to the device appearance. Light and Dark also select the native
+keyboard appearance. one palette defines the text, surfaces, fields,
+buttons, selection, and incoming/outgoing messages. text contrast tests
+require at least 4.5:1 for normal text pairs in both palettes. the choice
+is device-local in `gui.json`; for example, `"theme":"dark"` selects Dark.
+existing background and chat-circle choices remain available.
+
 message times are always visible. in Invite someone, Server access remains
 selectable when unavailable, so the form can explain its reason. Create
 stays off until registration and invitation credit permit the action.
@@ -227,6 +235,13 @@ desktop-only window controls and Open in New Window are not offered on iOS.
 the desktop client retains its existing Enter-to-send behavior.
 
 ## build and run
+
+[run.sh](../apps/ios/run.sh) reads the bundle ID from the built app and
+replaces its running process before launch. this keeps local signing
+identity overrides and separate fixture IDs aligned with the installed
+build. it does not remove the app container. the launcher regression is
+`python3 apps/ios/tests/test_run.py`.
+
 
 requires macOS, Xcode with an iOS runtime, XcodeGen, Python 3, and Rust.
 Homebrew Rust needs rust-src; rustup installs the selected target. the

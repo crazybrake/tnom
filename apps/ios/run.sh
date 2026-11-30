@@ -8,7 +8,11 @@ ios_app="$PWD/build/simulator/Build/Products"
 ios_app="$ios_app/Debug-iphonesimulator/Im.app"
 test -d "$ios_app"
 xcrun simctl install "$ios_device" "$ios_app"
-xcrun simctl launch "$ios_device" local.im.client
+# Read the built identity: local signing can override the project default.
+ios_bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
+  "$ios_app/Info.plist")
+xcrun simctl launch --terminate-running-process \
+  "$ios_device" "$ios_bundle"
 if [ -d "$(xcode-select -p)/../Applications/DeviceHub.app" ]; then
   open "$(xcode-select -p)/../Applications/DeviceHub.app"
 else

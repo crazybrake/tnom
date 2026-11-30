@@ -257,7 +257,7 @@ fn next_part(state: &State, out: &HistoryOut) -> (Part, usize, usize) {
 fn part_record(key: &[u8; 32], number: u64, part: &Part) -> Result<Blob> {
     let plain = Zeroizing::new(serde_json::to_vec(part)?);
     let sealed = seal_part(key, number, &plain)?;
-    Ok(Blob::new([number.to_be_bytes().as_slice(), &sealed].concat())?)
+    Blob::new([number.to_be_bytes().as_slice(), &sealed].concat())
 }
 
 /// The plain form of one part: entries of one chat, the oldest first.
@@ -768,6 +768,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// A part read back in a test: the group ID, the texts, and `last`.
+#[cfg(feature = "test-hooks")]
+pub type SentPart = (Vec<u8>, Vec<String>, bool);
+
 #[cfg(feature = "test-hooks")]
 fn parts_per_pass() -> usize {
     PARTS.with(std::cell::Cell::get)
@@ -812,9 +816,7 @@ impl Client {
 
     /// The parts of the last transfer of this thread, read back from the
     /// server and opened: the group ID, the texts, and `last`.
-    pub fn sent_history_parts(
-        &mut self,
-    ) -> Result<Vec<(Vec<u8>, Vec<String>, bool)>> {
+    pub fn sent_history_parts(&mut self) -> Result<Vec<SentPart>> {
         let out =
             LAST.with(|last| last.borrow().clone()).ok_or_else(invalid)?;
         let state = self.state()?;

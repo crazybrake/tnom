@@ -611,6 +611,8 @@ fn a_redeem_on_one_device_reaches_the_other() -> Result<()> {
 }
 
 const MOVED: &str = "Earlier messages are on your other devices";
+/// The moved line while the history comes from the primary.
+const COMING: &str = "Older messages are coming from device 1";
 
 fn first_line(client: &Client, id: &str) -> Result<Option<String>> {
     let snapshot = client.snapshot()?;
@@ -620,7 +622,8 @@ fn first_line(client: &Client, id: &str) -> Result<Option<String>> {
 
 #[test]
 fn a_moved_chat_says_where_its_older_messages_are() -> Result<()> {
-    // The line stays while the history has not moved yet.
+    // The line stays while the history has not moved yet, and names the
+    // device that sends it.
     Client::set_parts_per_pass(0);
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, a_chat, _) = fixture.pair()?;
@@ -630,19 +633,21 @@ fn a_moved_chat_says_where_its_older_messages_are() -> Result<()> {
     link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     let p_chat = only_chat(&phone)?;
-    assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(MOVED));
+    assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(COMING));
     let lines = events(&phone, &p_chat)?;
-    assert_eq!(lines.iter().filter(|l| *l == MOVED).count(), 1);
+    assert_eq!(lines.iter().filter(|l| *l == COMING).count(), 1);
     // the device that had the chat shows no such line
     for chat in alice.snapshot()?.chats {
-        assert!(!events(&alice, &chat.id)?.iter().any(|l| l == MOVED));
+        let lines = events(&alice, &chat.id)?;
+        assert!(!lines.iter().any(|l| l == MOVED || l == COMING));
     }
     Ok(())
 }
 
 #[test]
 fn a_moved_group_says_where_its_older_messages_are() -> Result<()> {
-    // The line stays while the history has not moved yet.
+    // The line stays while the history has not moved yet, and names the
+    // device that sends it.
     Client::set_parts_per_pass(0);
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
@@ -656,7 +661,7 @@ fn a_moved_group_says_where_its_older_messages_are() -> Result<()> {
     link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     let p_group = only_chat(&phone)?;
-    assert_eq!(first_line(&phone, &p_group)?.as_deref(), Some(MOVED));
+    assert_eq!(first_line(&phone, &p_group)?.as_deref(), Some(COMING));
     Ok(())
 }
 

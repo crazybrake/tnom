@@ -22,6 +22,7 @@ pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
+pub use history_move::HistoryView;
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use transfer::{TransferState, TransferView};
 
@@ -478,6 +479,8 @@ pub struct Snapshot {
     pub link_sas: Option<String>,
     /// The chats that a new device did not join yet.
     pub transfers: Vec<TransferView>,
+    /// The move of the older history to this device, while it runs.
+    pub history: Option<HistoryView>,
     /// A warning shows before a code goes into a chat (the default).
     pub code_warning: bool,
 }
@@ -1862,6 +1865,10 @@ impl Client {
 
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
+        // While the older messages come, the moved line names the device.
+        let coming = history_move::view(&state)
+            .filter(|history| !history.failed)
+            .map(|history| history.from);
         let mut chats = Vec::new();
         for chat in state.chats.iter().filter(|chat| !chat.departing) {
             let verification = if chat.candidate.is_some() {
@@ -1991,10 +1998,14 @@ impl Client {
                             message,
                             delete::Actor::Own,
                         ),
-                        event: message
-                            .event
-                            .as_ref()
-                            .map(|event| names::event_line(chat, event)),
+                        event: message.event.as_ref().map(|event| match (
+                            event, &coming,
+                        ) {
+                            (GroupEvent::MovedHere, Some(device)) => {
+                                names::coming_line(device)
+                            }
+                            _ => names::event_line(chat, event),
+                        }),
                     })
                     .collect(),
                 draft: chat.draft.clone(),
@@ -2049,6 +2060,7 @@ impl Client {
             link,
             link_sas,
             transfers: transfer::views(&state),
+            history: history_move::view(&state),
             own_label: "no name".to_owned(),
             server: state.first_gateway()?.connection.endpoint.clone(),
             gateways: self.gateway_views(&state),

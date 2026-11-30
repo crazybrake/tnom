@@ -1180,6 +1180,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   log or a bad part gives `MoveFailed`. a change of a chat copies no text
   (an `Arc` for each entry, `history.rs`). tests:
   `im-evidence/tests/history_move.rs`, unit tests of `history_move.rs`.
+  screens: while the history comes, the moved line says "Older messages are
+  coming from DEVICE" (`names::coming_line`, `Snapshot::history`,
+  `HistoryView`); a failed move says "Older messages could not be moved",
+  and the Devices window of `tnom-gui` shows "Get older messages"
+  (`older-messages`), and `/device history` in the terminal does the same
+  (`Action::AskHistory`, `Command::AskHistory`). tests: `names.rs`
+  (`the_coming_line_names_the_device`, `the_failed_line_has_its_text`),
+  `im-app/tests/commands.rs`, `im-gui` `devices.rs`
+  (`the_devices_window_offers_older_messages_after_a_failure`).
 - synced own data (stage 3b): the aliases, the chat names, the verified
   marks of a direct chat and of group members, and the read markers are the
   same on each own device. `client/own_data.rs` (`ChatData`, `Synced`,

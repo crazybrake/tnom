@@ -645,6 +645,7 @@ fn device_join_parses_the_code_and_the_name() {
     assert!(matches!(run("/devices"), Action::ShowDevices));
     assert!(matches!(run("/device link"), Action::StartLink));
     assert!(matches!(run("/device confirm"), Action::ConfirmLink(true)));
+    assert!(matches!(run("/device history"), Action::AskHistory));
     assert!(matches!(run("/device reject"), Action::ConfirmLink(false)));
     assert!(usage("/device join im2:abc"));
     assert!(usage("/device"));

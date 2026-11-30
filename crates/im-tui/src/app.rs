@@ -835,6 +835,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         let mut app = App {
             session,
@@ -1064,6 +1065,7 @@ mod tests {
                 link: None,
                 link_sas: None,
                 transfers: Vec::new(),
+                history: None,
             },
             true,
         ));

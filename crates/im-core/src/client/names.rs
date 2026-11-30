@@ -45,6 +45,11 @@ pub(super) fn shown(chat: &Chat, member: &MemberId) -> String {
 
 /// The text of a system line. The own member is "You"; a title loses
 /// each character that could change how nearby text shows.
+/// The moved line while the older messages come from `device`.
+pub(super) fn coming_line(device: &str) -> String {
+    format!("Older messages are coming from {device}")
+}
+
 pub(super) fn event_line(chat: &Chat, event: &GroupEvent) -> String {
     line(event, |member| {
         (*member != chat.own).then(|| shown(chat, member))
@@ -306,6 +311,22 @@ mod tests {
         assert_eq!(
             named(&event),
             format!("You have access to gw.test now. You can invite from {day}.")
+        );
+    }
+
+    #[test]
+    fn the_coming_line_names_the_device() {
+        assert_eq!(
+            coming_line("Laptop"),
+            "Older messages are coming from Laptop"
+        );
+    }
+
+    #[test]
+    fn the_failed_line_has_its_text() {
+        assert_eq!(
+            line(&GroupEvent::MoveFailed, |_| None),
+            "Older messages could not be moved"
         );
     }
 

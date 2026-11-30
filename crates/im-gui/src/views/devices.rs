@@ -585,6 +585,18 @@ impl DevicesSheet {
             card = card
                 .child(self.code_warning_switch(snapshot.code_warning));
         }
+        // The move of the older messages failed: the person asks again.
+        if snapshot.history.as_ref().is_some_and(|h| h.failed) {
+            let bridge = self.bridge.clone();
+            row = row.child(
+                Button::new("older-messages")
+                    .debug_selector(|| "older-messages".into())
+                    .label("Get older messages")
+                    .on_click(move |_, _, cx| {
+                        perform_in(&bridge, view, Action::AskHistory, cx)
+                    }),
+            );
+        }
         if !busy && elsewhere.is_none() && !no_self {
             row = row.child(
                 Button::new("devices-link")
@@ -632,7 +644,9 @@ mod tests {
     use crate::model::fixtures::chat;
     use gpui::{TestAppContext, VisualTestContext};
     use im_app::worker::Event;
-    use im_core::client::{DeviceView, LinkView, TransferView};
+    use im_core::client::{
+        DeviceView, HistoryView, LinkView, TransferView,
+    };
 
     fn snapshot(devices: Vec<DeviceView>) -> Snapshot {
         Snapshot {
@@ -648,6 +662,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }
     }
 
@@ -738,6 +753,27 @@ mod tests {
         show(&bridge, cx);
         assert!(cx.debug_bounds("devices-link").is_none());
         assert!(cx.debug_bounds("link-elsewhere").is_some());
+    }
+
+    #[gpui::test]
+    fn the_devices_window_offers_older_messages_after_a_failure(
+        cx: &mut TestAppContext,
+    ) {
+        let devices = vec![
+            device("Laptop", false, true),
+            device("Phone", true, false),
+        ];
+        let mut failed = snapshot(devices.clone());
+        failed.history =
+            Some(HistoryView { from: "Laptop".into(), failed: true });
+        let (_sheet, bridge, cx) = setup(cx, snapshot(devices));
+        show(&bridge, cx);
+        assert!(cx.debug_bounds("older-messages").is_none());
+        update(&bridge, failed, cx);
+        assert!(cx.debug_bounds("older-messages").is_some());
+        let at = cx.debug_bounds("older-messages").unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert!(performed(&bridge, cx).contains(&"AskHistory".to_owned()));
     }
 
     #[test]

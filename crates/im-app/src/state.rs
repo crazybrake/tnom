@@ -194,6 +194,7 @@ impl AppState {
                 link: None,
                 link_sas: None,
                 transfers: Vec::new(),
+                history: None,
             },
             online: None,
             path,
@@ -1741,6 +1742,7 @@ impl AppState {
                 self.action_pending = true;
                 return vec![Command::ConfirmLink(accept)];
             }
+            Action::AskHistory => return vec![Command::AskHistory],
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {
                     self.fail("This server code is for another server");

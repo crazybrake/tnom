@@ -476,6 +476,7 @@ fn device_action(rest: &str) -> Option<Action> {
         "link" => return Some(Action::StartLink),
         "confirm" => return Some(Action::ConfirmLink(true)),
         "reject" => return Some(Action::ConfirmLink(false)),
+        "history" => return Some(Action::AskHistory),
         _ => {}
     }
     let tail = trimmed.strip_prefix("join")?;

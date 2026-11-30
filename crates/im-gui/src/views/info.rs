@@ -632,6 +632,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         bridge.session.perform(Action::SelectChat("a".into()));
         let bridge = cx.new(|_| bridge);
@@ -684,6 +685,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         bridge.session.perform(Action::SelectChat("a".into()));
         let bridge = cx.new(|_| bridge);
@@ -727,6 +729,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         bridge.session.perform(Action::SelectChat("a".into()));
         let bridge = cx.new(|_| bridge);
@@ -773,6 +776,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         let bridge = cx.new(|_| bridge);
@@ -820,6 +824,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         let bridge = cx.new(|_| bridge);
@@ -873,6 +878,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         bridge.session.perform(Action::SelectChat("g".into()));
         let bridge = cx.new(|_| bridge);

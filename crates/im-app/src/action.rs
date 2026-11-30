@@ -111,6 +111,8 @@ pub enum Action {
     },
     /// Accepts (true) or rejects (false) the device link.
     ConfirmLink(bool),
+    /// Asks the primary again for the older messages of the chats.
+    AskHistory,
     /// Asks a member of the active group for access to its server. In
     /// a direct chat the name is empty or names the other person.
     AskAccess(String),

@@ -252,6 +252,7 @@ fn action_name(action: &Action) -> String {
         Action::StartLink => "StartLink".into(),
         Action::LinkPassword(_) => "LinkPassword".into(),
         Action::ConfirmLink(yes) => format!("ConfirmLink {yes}"),
+        Action::AskHistory => "AskHistory".into(),
         Action::JoinDevice { code, name } => {
             format!("JoinDevice {} {name}", code.as_str())
         }

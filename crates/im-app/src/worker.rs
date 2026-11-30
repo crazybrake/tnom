@@ -182,6 +182,7 @@ pub enum Command {
     LinkDevice(Zeroizing<String>),
     JoinDevice(Zeroizing<String>, String),
     ConfirmLink(bool),
+    AskHistory,
 }
 
 pub enum Event {
@@ -616,6 +617,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
                 .unwrap_or_default();
             client.confirm_link(accept)?;
             Event::LinkDone(accept, name, client.snapshot()?)
+        }
+        Command::AskHistory => {
+            client.ask_history()?;
+            Event::Changed("Older messages asked for", client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
         Command::Unlock { .. } | Command::Setup(_) => {

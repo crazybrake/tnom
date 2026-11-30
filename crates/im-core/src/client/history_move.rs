@@ -45,6 +45,32 @@ pub(super) struct HistoryOut {
     pub sent: bool,
 }
 
+/// The move of the history to this device, for the screens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryView {
+    /// The name of the device that sends it.
+    pub from: String,
+    /// The move failed; "Get older messages" asks again.
+    pub failed: bool,
+}
+
+/// The view of the move of the history to this device, if one runs.
+pub(super) fn view(state: &State) -> Option<HistoryView> {
+    let own = state.own.as_ref()?;
+    let incoming = own.history_in.as_ref()?;
+    let from = own
+        .devices
+        .as_ref()
+        .and_then(|list| {
+            list.devices.iter().find(|d| d.leaf == incoming.from)
+        })
+        .map_or_else(
+            || "your other device".to_owned(),
+            |d| d.name.clone(),
+        );
+    Some(HistoryView { from, failed: incoming.failed })
+}
+
 /// The history that this device takes from the primary. `cursor` is the
 /// last record read, `next` the next part number, and `inserted` the
 /// count of entries put into each chat so far.

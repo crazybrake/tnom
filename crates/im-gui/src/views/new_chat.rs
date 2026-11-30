@@ -897,6 +897,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         };
         bridge.session.state.apply(Event::Ready(shot()));
         let code = format!("tnom:{}", "A".repeat(557));
@@ -949,6 +950,7 @@ mod tests {
             link: None,
             link_sas: None,
             transfers: Vec::new(),
+            history: None,
         }));
         let bridge = cx.new(|_| bridge);
         let (view, cx) = cx.add_window_view(|window, cx| {

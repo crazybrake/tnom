@@ -1,26 +1,53 @@
 // UIKit keeps context for replacements; GPUI owns the actual document.
+#[derive(PartialEq, Eq)]
+struct NativeState {
+    focus: Option<gpui::FocusId>,
+    text_hash: u64,
+    selection: std::ops::Range<usize>,
+}
+
+impl NativeState {
+    fn read(
+        handler: &mut gpui::PlatformInputHandler,
+    ) -> Option<(Self, String)> {
+        if !handler.query_accepts_focused_text_input() {
+            return None;
+        }
+        let selection = handler.selected_text_range(false)?.range;
+        let text = handler.text_for_range(0..usize::MAX, &mut None)?;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&text, &mut hash);
+        Some((
+            Self {
+                focus: handler.focus_id(),
+                text_hash: std::hash::Hasher::finish(&hash),
+                selection,
+            },
+            text,
+        ))
+    }
+}
+
 impl IosWindow {
     #[allow(deprecated)]
     unsafe fn sync_native_document(&self, input: *mut AnyObject) {
         unsafe {
-            let marked: *mut AnyObject = msg_send![input, markedTextRange];
-            if !marked.is_null() {
-                return;
-            }
             let Some(mut slot) = self.input_handler.try_borrow_mut().ok()
             else {
                 return;
             };
             let Some(handler) = slot.as_mut() else { return };
-            let Some(selection) = handler.selected_text_range(false)
-            else {
+            let Some((state, text)) = NativeState::read(handler) else {
                 return;
             };
-            let Some(text) =
-                handler.text_for_range(0..usize::MAX, &mut None)
-            else {
+            // Preserve provisional UIKit selection until the native commit.
+            if self.native_state.borrow().as_ref() == Some(&state) {
                 return;
-            };
+            }
+            let marked: *mut AnyObject = msg_send![input, markedTextRange];
+            if !marked.is_null() {
+                let _: () = msg_send![input, unmarkText];
+            }
             let current: *mut AnyObject = msg_send![input, text];
             let utf8: *const i8 = msg_send![current, UTF8String];
             let length: usize = msg_send![current,
@@ -37,10 +64,11 @@ impl IosWindow {
                 let _: () = msg_send![value, release];
             }
             let range = super::text_input::ObjcNSRange {
-                location: selection.range.start,
-                length: selection.range.len(),
+                location: state.selection.start,
+                length: state.selection.len(),
             };
             let _: () = msg_send![input, setSelectedRange: range];
+            self.native_state.replace(Some(state));
         }
     }
 
@@ -52,6 +80,10 @@ impl IosWindow {
                 return;
             };
             let Some(handler) = slot.as_mut() else { return };
+            if !handler.query_accepts_focused_text_input() {
+                self.native_state.replace(None);
+                return;
+            }
             let native: *mut AnyObject = msg_send![input, text];
             let utf8: *const u8 = msg_send![native, UTF8String];
             if utf8.is_null() {
@@ -81,7 +113,13 @@ impl IosWindow {
                 }
                 Some(start as usize..end as usize)
             };
-            text_edit::commit(handler, &after, selection, marked);
+            text_edit::commit(handler, &after, selection.clone(), marked);
+            let state = NativeState::read(handler)
+                .filter(|(state, text)| {
+                    text == &after && state.selection == selection
+                })
+                .map(|(state, _)| state);
+            self.native_state.replace(state);
         }
     }
 }

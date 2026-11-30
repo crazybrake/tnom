@@ -60,6 +60,7 @@ input_hooks = """
     /// It clears composition and resigns the old input before this call.
     pub unsafe fn set_text_input_view(&self, input: *mut AnyObject) {
         self.floating_cursor.set(None);
+        self.native_state.replace(None);
         unsafe {
             super::input_handoff::replace(
                 &self.text_input_view,
@@ -275,6 +276,36 @@ if 'selector: sel!(gpuiSyncDocument)' not in text:
     if text.count(marker) != 1:
         raise RuntimeError('native document focus anchor changed')
     text = text.replace(marker, marker + refresh)
+# Keep only a fingerprint and selection, never another retained text copy.
+if 'native_state: RefCell<Option<NativeState>>,' not in text:
+    field = '    floating_cursor: Cell<Option<FloatingCursor>>,'
+    init = '                floating_cursor: Cell::new(None),'
+    if text.count(field) != 1 or text.count(init) != 1:
+        raise RuntimeError('native state ownership anchor changed')
+    text = text.replace(field, field
+        + '\n    native_state: RefCell<Option<NativeState>>,')
+    text = text.replace(init, init
+        + '\n                native_state: RefCell::new(None),')
+start = text.index('        #[allow(deprecated)]\n'
+                   '        unsafe extern "C" fn reset_composition(')
+end = text.index('        unsafe extern "C" fn replace_range(', start)
+text = text[:start] + r"""        #[allow(deprecated)]
+        unsafe extern "C" fn reset_composition(this: *mut AnyObject, _sel: Sel) {
+            // Focus can already name another field. Discard without projection.
+            *(*this).get_mut_ivar::<usize>("gpui_edit_depth") += 1;
+            let _: () = msg_send![super(this, class!(UITextView)), unmarkText];
+            let empty: *mut AnyObject = msg_send![class!(NSString), new];
+            let _: () = msg_send![this, setText: empty];
+            let _: () = msg_send![empty, release];
+            *(*this).get_mut_ivar::<Bool>("gpui_marked_text") = Bool::NO;
+            *(*this).get_mut_ivar::<usize>("gpui_edit_depth") -= 1;
+            let window: *mut c_void = *(*this).get_ivar(GPUI_WINDOW_IVAR);
+            if !window.is_null() {
+                (&*window.cast::<IosWindow>()).native_state.replace(None);
+            }
+        }
+
+""" + text[end:]
 if 'include!("native_document.rs");' not in text:
     text += '\ninclude!("native_document.rs");\n'
 for name in ['native_document.rs', 'text_edit.rs']:

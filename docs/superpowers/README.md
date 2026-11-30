@@ -76,6 +76,7 @@ state is in the table below.
 | iOS chat list actions | design in plan | [plan](plans/2026-11-28-ios-chat-list-actions.md) | implemented; automated checks passed; live check pending |
 | iOS list separation and overlays | design in plan | [plan](plans/2026-11-28-ios-list-and-overlays.md) | implemented; automated checks passed; installed and launched at `0a4fa50`; live UI checks pending |
 | iOS context menu feedback and direct actions | owner requirements in plan | [plan](plans/2026-11-28-ios-context-menu-feedback.md) | installed `18f118d`; live checks pending |
+| iOS smart dash replacement | repeated owner report; native UIKit reproduction | [plan](plans/2026-11-30-ios-smart-dashes.md) | five native keyboard regressions pass; phone recheck pending |
 | iOS quality: input, themes, notifications | owner instructions, 2026-11-30 | [plan](plans/2026-11-30-ios-quality.md) | parts 1 and 2 checked and simulator-launched; part 3 relay architecture selected; implementation pending; phone checks pending |
 | responsive client | design in plan | [plan](plans/2026-11-26-responsive-client.md) | baseline in progress |
 | iOS list swipe and panel follow-ups | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-list-swipe-and-panels.md) | checked, installed and launched at `fba7dc0`; live UI check pending |

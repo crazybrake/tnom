@@ -323,6 +323,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   with standalone boundary regressions.
 - [iOS floating cursor](../apps/ios/floating_cursor.rs): routes the
   software keyboard trackpad gesture to the focused GPUI input.
+- [iOS keyboard Rust fixture](../apps/ios/tests/keyboard/src/lib.rs): one
+  local Textarea with the production prepared backend and value feedback.
+- [iOS keyboard UIKit host](../apps/ios/tests/keyboard/main.m): native
+  reference input, GPUI value labels, and deterministic input actions.
+- [iOS keyboard UI tests](../apps/ios/tests/keyboard/KeyboardTests.swift):
+  software-key replacement, caret ordering, and native composition;
+  [runner](../apps/ios/test-keyboard.sh) builds the isolated simulator app.
 - [iOS native input tests](../apps/ios/tests/): a UIKit host for the
   production adapter and UI tests of password-to-text transitions.
   [runner](../apps/ios/test-input.sh) builds this host on a simulator.

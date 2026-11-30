@@ -1,0 +1,24 @@
+[package]
+name = "im-ios-keyboard-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.11" }
+gpui-component = "=0.9.0"
+
+[dependencies.gpui-mobile]
+package = "gpui-pre-mobile"
+path = "../../backend"
+default-features = false
+features = ["camera", "video_player"]
+
+[profile.dev]
+opt-level = 1
+debug = 0

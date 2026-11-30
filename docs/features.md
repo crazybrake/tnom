@@ -518,8 +518,17 @@ change. the state is of 2026-11-21. the file of each module is in the
 - native iOS text replacement:
   [shadow document](../apps/ios/native_document.rs) keeps UIKit context in
   step with the focused GPUI document and forwards minimal replacement
-  ranges in UTF-16 units. [range tests](../apps/ios/text_edit.rs) cover
-  smart dashes, phrase expansion, emoji, Cyrillic text, and deletion.
+  ranges in UTF-16 units. the bridge projects GPUI state only when the
+  focused field, text fingerprint, or selection differs from the last
+  committed native state. it preserves UIKit replacement selection when
+  GPUI is unchanged and applies GPUI caret changes before immediate native
+  input. hiding or replacing native input invalidates the saved state.
+  [range tests](../apps/ios/text_edit.rs) cover edit/IME reconciliation;
+  [native keyboard tests](../apps/ios/tests/keyboard/KeyboardTests.swift)
+  exercise the actual prepared backend: software-key smart dashes, explicit
+  replacement selection, deferred and immediate GPUI caret changes, and
+  native composition. [runner](../apps/ios/test-keyboard.sh) uses an
+  isolated app without a profile, network service, or saved messages.
 
 
 - iOS list separation: [sidebar](../crates/im-gui/src/views/sidebar.rs)

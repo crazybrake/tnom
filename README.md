@@ -30,6 +30,11 @@ iOS Settings offers System (default), Light, and Dark themes. System
 follows the device appearance; the explicit choices also set the keyboard
 appearance. the choice is local to this device and survives restart.
 
+iOS smart-dash replacement preserves the system keyboard's selection.
+software-keyboard regressions check `--` followed by Space against a native
+text field, and check GPUI/native cursor changes and composition. these
+simulator checks do not replace the owner's phone recheck.
+
 iOS device-link authorization offers saved-password biometrics and native
 password AutoFill. the form stays open during authorization and shows
 failed attempts inline. message times remain visible without hover. the

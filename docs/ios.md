@@ -478,6 +478,22 @@ and [push capability][apns-register].
 
 ## checks and known limits
 
+on 2026-11-30 the owner repeated `--` on the installed phone and still saw
+`-—`. previous algorithm tests had not tested the keyboard's incoming
+replacement selection. the native fixture reproduced it: a normal
+UITextView made an em dash, while the production GPUI backend appended it
+after a hyphen. incoming synchronization had overwritten UIKit's selection.
+
+the corrected bridge retains a focused-field/text-fingerprint/selection
+state after native commits. unchanged GPUI state leaves UIKit's replacement
+selection alone. changed GPUI state is projected before native input, so a
+GPUI arrow followed immediately by a native character uses the new caret.
+the fingerprint stores no additional copy of the field text. five native
+keyboard tests pass, including the actual software `-`, `-`, Space taps,
+explicit replacement, immediate/deferred caret movement, and composition.
+physical-device recheck of this correction remains pending.
+
+
 the successful code-warning switch change uses the checked state only in
 the GUI. terminal confirmations remain available. linked-worktree git
 metadata is watched when building the GUI, so About refreshes its build ID
@@ -548,6 +564,28 @@ editing, one request for a message tap, and unchanged desktop behavior. the
 owner confirmed keyboard dismissal on the updated app on 2026-11-21. draft
 preservation and resumed editing are covered by the view tests; they were
 not separately confirmed in that live check.
+
+the
+[keyboard integration tests](../apps/ios/tests/keyboard/KeyboardTests.swift)
+link the same prepared mobile backend as the app and use a local Textarea.
+UIKit labels expose the native buffer and GPUI value separately. the test
+host has no profile, message service, or persistence. a normal UITextView
+is the reference for system smart punctuation. XCTest `typeText` bypasses
+that transformation, so the smart-dash test taps the actual screen keys.
+
+```sh
+# Run on an already booted arm64 iOS simulator, in portrait.
+bash apps/ios/test-keyboard.sh SIMULATOR-UUID
+```
+
+[test-keyboard.sh](../apps/ios/test-keyboard.sh) requires an explicit
+simulator ID; it does not default to a phone. it builds unsigned Debug code
+for `aarch64-apple-ios-sim`. the Cargo cache defaults to
+`apps/ios/rust/target`, with `CARGO_BUILD_JOBS=3`; for example,
+`CARGO_BUILD_JOBS=2 bash apps/ios/test-keyboard.sh SIMULATOR-UUID` uses two
+build jobs. Xcode output stays in `apps/ios/tests/keyboard/build`. these
+checks cover the real keyboard/backend boundary, independently of the
+native adapter host below.
 
 the [native input tests](../apps/ios/tests/InputTests.swift) use the
 production native adapter in a separate UIKit host. they have no profile,

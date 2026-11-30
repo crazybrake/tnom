@@ -79,7 +79,12 @@ pub(super) enum SelfApp {
     Data { version: u16, data: super::own_data::ChatData },
     /// A device that lacks the older history of its chats asks the
     /// primary for it.
-    HistoryAsk { version: u16 },
+    HistoryAsk {
+        version: u16,
+        /// The person asked (Get older messages), not the device alone.
+        #[serde(default)]
+        again: bool,
+    },
     /// The primary gives a device the transfer log of the history: its
     /// read and manage tokens, the key of the parts, and the chats with
     /// the count of their entries.
@@ -213,7 +218,7 @@ impl SelfApp {
             | Self::Left { version, .. }
             | Self::Gateway { version, .. }
             | Self::Data { version, .. }
-            | Self::HistoryAsk { version }
+            | Self::HistoryAsk { version, .. }
             | Self::History { version, .. } => *version,
         }
     }
@@ -435,8 +440,8 @@ pub(super) fn receive(
             super::own_data::apply(state, seq, &data);
             Ok(())
         }
-        SelfApp::HistoryAsk { .. } => {
-            super::history_move::asked(state, from);
+        SelfApp::HistoryAsk { again, .. } => {
+            super::history_move::asked(state, from, again);
             Ok(())
         }
         SelfApp::History { log, read, manage, key, chats, .. } => {
@@ -1692,6 +1697,7 @@ mod tests {
             history_out: Vec::new(),
             history_done: Vec::new(),
             history_in: None,
+            history_asked: false,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

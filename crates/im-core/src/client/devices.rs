@@ -363,6 +363,7 @@ impl Client {
                 history_out: Vec::new(),
                 history_done: Vec::new(),
                 history_in: None,
+                history_asked: false,
             });
             state.save(conn)
         })
@@ -532,6 +533,7 @@ impl Client {
                 history_out: Vec::new(),
                 history_done: Vec::new(),
                 history_in: None,
+                history_asked: false,
             });
             state.save(conn)
         })?;

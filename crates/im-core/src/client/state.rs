@@ -162,6 +162,9 @@ pub(super) struct OwnDevices {
     /// The history that this device takes from the primary.
     #[serde(default)]
     pub history_in: Option<super::history_move::HistoryIn>,
+    /// This device asked the primary for the history by itself once.
+    #[serde(default)]
+    pub history_asked: bool,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -1872,6 +1875,7 @@ mod tests {
             history_out: Vec::new(),
             history_done: Vec::new(),
             history_in: None,
+            history_asked: false,
         };
         serde_json::to_value(own).unwrap()
     }

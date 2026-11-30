@@ -366,3 +366,37 @@ fn the_server_sees_no_text() -> Result<()> {
     assert!(records > 0);
     Ok(())
 }
+
+#[test]
+fn a_second_transfer_after_a_partial_one_keeps_the_order() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = held(&fixture, 3000)?;
+    alice.sync()?;
+    Client::set_parts_per_pass(1);
+    phone.sync()?;
+    assert!(!chat_texts(&phone, &p_chat)?.is_empty());
+    advance_server_clock(8 * 24 * 60 * 60);
+    Client::set_parts_per_pass(1000);
+    let _ = phone.sync();
+    assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(FAILED));
+    phone.ask_history()?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(3000));
+    Ok(())
+}
+
+#[test]
+fn a_device_that_missed_the_history_asks_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = held(&fixture, 300)?;
+    alice.sync()?;
+    // an old build drops the `history` event and later updates
+    phone.forget_history_in()?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(300));
+    Ok(())
+}

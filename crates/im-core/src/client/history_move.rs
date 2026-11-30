@@ -157,16 +157,27 @@ fn merge(
             inserted.len() - 1
         }
     };
+    // The cursor goes after each entry that is here already, so a new
+    // transfer after a part of an old one keeps the order.
+    let mut cursor = (base + inserted[slot].1).min(chat.messages.len());
     for entry in &part.entries {
         let known = ids.contains(&entry.id)
             || entry.seq.is_some_and(|seq| seqs.contains(&seq));
         if known {
+            let same = |m: &super::history::Entry| {
+                m.id == entry.id
+                    || (entry.seq.is_some() && m.seq == entry.seq)
+            };
+            if let Some(at) = chat.messages[cursor..].iter().position(same)
+            {
+                cursor += at + 1;
+            }
             continue;
         }
-        let at = (base + inserted[slot].1).min(chat.messages.len());
-        chat.messages.insert(at, entry.clone());
-        inserted[slot].1 += 1;
+        chat.messages.insert(cursor, entry.clone());
+        cursor += 1;
     }
+    inserted[slot].1 = cursor.saturating_sub(base);
 }
 
 // Turns the moved line of each chat into `line`, or removes it (none).
@@ -186,6 +197,33 @@ fn set_moved_lines(state: &mut State, line: Option<GroupEvent>) {
     }
 }
 
+/// The text of an entry whose JSON does not fit a part; a peer can send
+/// a text of control characters that the JSON makes six times longer.
+pub(super) const TOO_LARGE: &str = "(a message too large to move)";
+
+/// The entry as it moves: one that does not fit a part moves with the
+/// text `TOO_LARGE`, so it cannot stop the move.
+fn fit(entry: &History) -> History {
+    let size = serde_json::to_vec(entry).map_or(usize::MAX, |b| b.len());
+    let mut entry = entry.clone();
+    if size > PART_BYTES / 2 {
+        entry.text = TOO_LARGE.to_owned();
+    }
+    entry
+}
+
+/// The chats whose history moves: each group ID once.
+fn chat_list(state: &State) -> Vec<Blob> {
+    let mut chats: Vec<Blob> = Vec::new();
+    for gid in state.chats.iter().filter_map(|chat| chat.group.clone()) {
+        let Ok(gid) = Blob::new(gid) else { continue };
+        if !chats.contains(&gid) {
+            chats.push(gid);
+        }
+    }
+    chats
+}
+
 /// An entry that moves: not a local line of this device, not deleted.
 fn moves(entry: &History) -> bool {
     let local = entry.id == "moved" || entry.id.starts_with("local-");
@@ -200,10 +238,15 @@ fn moves(entry: &History) -> bool {
     !local && !line && !entry.deleted
 }
 
-/// The primary takes an ask of an own device. A new ask replaces a
-/// transfer to that device that did not end: its log can be gone.
-pub(super) fn asked(state: &mut State, from: &MemberId) {
+/// The primary takes an ask of an own device. An ask of the person
+/// (`again`) replaces a transfer to that device that did not end, as its
+/// log can be gone; an ask of the device alone waits for a running one.
+pub(super) fn asked(state: &mut State, from: &MemberId, again: bool) {
     let Some(own) = state.own.as_mut() else { return };
+    let running = own.history_out.iter().any(|out| out.to == *from);
+    if running && !again {
+        return;
+    }
     own.history_out.retain(|out| out.to != *from);
     if !own.history_asks.contains(from) {
         own.history_asks.push(from.clone());
@@ -216,7 +259,7 @@ fn next_part(state: &State, out: &HistoryOut) -> (Part, usize, usize) {
     let (mut chat, mut entry) = (out.chat, out.entry);
     while chat < out.chats.len() {
         let gid = out.chats[chat].clone();
-        let Some(index) = chat_of(state, gid.data()) else {
+        let Some(index) = chat_for(state, gid.data()) else {
             (chat, entry) = (chat + 1, 0);
             continue;
         };
@@ -225,13 +268,14 @@ fn next_part(state: &State, out: &HistoryOut) -> (Part, usize, usize) {
         while entry < messages.len() {
             let one = &messages[entry];
             if moves(one) {
+                let one = fit(one);
                 let bytes =
-                    serde_json::to_vec(&**one).map_or(0, |b| b.len());
+                    serde_json::to_vec(&one).map_or(0, |b| b.len());
                 if size + bytes + 1 > PART_BYTES && !entries.is_empty() {
                     break;
                 }
                 size += bytes + 1;
-                entries.push((**one).clone());
+                entries.push(one);
             }
             entry += 1;
         }
@@ -356,12 +400,7 @@ impl Client {
             let key: [u8; 32] = crate::vault::random_bytes()?;
             self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
-                let chats = state
-                    .chats
-                    .iter()
-                    .filter_map(|chat| chat.group.clone())
-                    .filter_map(|gid| Blob::new(gid).ok())
-                    .collect();
+                let chats = chat_list(&state);
                 let own = state.own.as_mut().ok_or_else(invalid)?;
                 own.history_asks.retain(|ask| *ask != asker);
                 own.history_out.push(HistoryOut {
@@ -398,7 +437,7 @@ impl Client {
             let own = state.own.as_ref().ok_or_else(invalid)?;
             let due = due_devices(own);
             for device in &due {
-                asked(&mut state, device);
+                asked(&mut state, device, false);
             }
             let own = state.own.as_mut().ok_or_else(invalid)?;
             own.history_done.extend(due);
@@ -410,6 +449,7 @@ impl Client {
     /// `PARTS_PER_PASS` in one pass, when each offered chat is here. A
     /// fetch is bounded by the frame, so a pass makes several.
     pub(super) fn download_history(&mut self) -> Result<()> {
+        self.ask_once()?;
         let mut budget = parts_per_pass();
         while budget > 0 {
             match self.download_some(budget)? {
@@ -597,7 +637,7 @@ impl Client {
                     .iter()
                     .map(|gid| {
                         let count =
-                            chat_of(&state, gid.data()).map_or(0, |i| {
+                            chat_for(&state, gid.data()).map_or(0, |i| {
                                 state.chats[i]
                                     .messages
                                     .iter()
@@ -657,11 +697,39 @@ impl Client {
             if failed {
                 own.history_in = None;
             }
-            let event = SelfApp::HistoryAsk { version: EVENT_VERSION };
+            let event = SelfApp::HistoryAsk {
+                version: EVENT_VERSION,
+                again: true,
+            };
             own.outbox.push(event);
+            own.history_asked = true;
             state.save(conn)
         })?;
         self.flush_self()
+    }
+
+    // A device with a moved chat and no history on the way asks the
+    // primary once by itself: a device of before 3c can have missed the
+    // `history` event that the primary sent before its update.
+    fn ask_once(&mut self) -> Result<()> {
+        let state = self.state()?;
+        if !needs_ask(&state) {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if !needs_ask(&state) {
+                return Ok(());
+            }
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            let ask = SelfApp::HistoryAsk {
+                version: EVENT_VERSION,
+                again: false,
+            };
+            own.outbox.push(ask);
+            own.history_asked = true;
+            state.save(conn)
+        })
     }
 
     /// A transfer log on a gateway, with its manage token; none when the
@@ -679,6 +747,22 @@ impl Client {
             self.create_log(gateway, LogKind::Transfer)?;
         Ok(Some((log, manage)))
     }
+}
+
+// A device that is not the primary, with a moved chat, no history on
+// the way, no chat that waits for it, and no ask of its own yet.
+fn needs_ask(state: &State) -> bool {
+    let Some(own) = &state.own else { return false };
+    let primary =
+        own.devices.as_ref().is_some_and(|d| d.primary == own.leaf);
+    let moved = state.chats.iter().any(|chat| {
+        chat.messages.first().is_some_and(|m| is_moved_line(m))
+    });
+    !primary
+        && moved
+        && own.history_in.is_none()
+        && !own.history_asked
+        && own.arrivals.is_empty()
 }
 
 // The other own devices that have no history yet and no chat on the way.
@@ -789,6 +873,18 @@ impl Client {
         PARTS.with(|parts| parts.set(count));
     }
 
+    /// Forgets the `history` event, as an old build that dropped it.
+    pub fn forget_history_in(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.history_in = None;
+                own.history_asked = false;
+            }
+            state.save(conn)
+        })
+    }
+
     /// The transfer that this device takes: 0 or 1.
     pub fn history_ins(&self) -> Result<usize> {
         let state = self.state()?;
@@ -872,6 +968,74 @@ mod tests {
     use super::*;
 
     const KEY: [u8; 32] = [5; 32];
+
+    fn entry(text: &str) -> History {
+        History {
+            id: "m".into(),
+            outgoing: false,
+            text: text.into(),
+            timestamp: 1,
+            delivery: crate::client::Delivery::PeerReceived,
+            sender: None,
+            seq: Some(1),
+            record_token: None,
+            deleted: false,
+            event: None,
+        }
+    }
+
+    fn test_out(chats: Vec<Blob>) -> HistoryOut {
+        let token = im_wire::Fixed([2; 32]);
+        HistoryOut {
+            to: crate::group::MemberId(im_wire::Fixed([9; 32])),
+            log: im_wire::Fixed([1; 32]),
+            read: token.clone(),
+            write: token.clone(),
+            manage: token,
+            key: Secret::new(Zeroizing::new(vec![5; 32])),
+            chats,
+            chat: 0,
+            entry: 0,
+            part: 1,
+            sent: true,
+        }
+    }
+
+    #[test]
+    fn an_entry_too_large_for_a_part_moves_as_a_stub() {
+        let big = entry(&"\u{1}".repeat(im_wire::MAX_TEXT));
+        let fitted = fit(&big);
+        assert_eq!(fitted.text, TOO_LARGE);
+        assert!(serde_json::to_vec(&fitted).unwrap().len() < PART_BYTES);
+        let small = entry("hello");
+        assert_eq!(fit(&small).text, "hello");
+    }
+
+    #[test]
+    fn the_open_chat_of_a_shared_group_id_moves() {
+        use crate::client::state::{Chat, Stage};
+        let own = crate::group::MemberId(im_wire::Fixed([1; 32]));
+        let mut closed = Chat::new(own.clone(), Stage::Closed, 0).unwrap();
+        closed.group = Some(vec![3; 32]);
+        closed.messages.push(entry("old"));
+        let mut open = Chat::new(own, Stage::Ready, 0).unwrap();
+        open.group = Some(vec![3; 32]);
+        open.messages.push(entry("new"));
+        let state = State {
+            gateways: Vec::new(),
+            chats: vec![closed, open],
+            outbox: Vec::new(),
+            last_chat: None,
+            own: None,
+            code_warning: true,
+        };
+        let gid = Blob::new(vec![3; 32]).unwrap();
+        let chats = chat_list(&state);
+        assert_eq!(chats, vec![gid.clone()]);
+        let out = test_out(chats);
+        let (part, _, _) = next_part(&state, &out);
+        assert_eq!(part.entries[0].text, "new");
+    }
 
     #[test]
     fn a_part_opens_with_its_key_and_number() {

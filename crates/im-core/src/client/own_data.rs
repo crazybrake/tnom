@@ -610,6 +610,7 @@ mod tests {
                 history_out: Vec::new(),
                 history_done: Vec::new(),
                 history_in: None,
+                history_asked: false,
             }),
         }
     }

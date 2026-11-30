@@ -294,14 +294,18 @@ authenticity in that case.
   parts; a stolen linked device takes the history.
 - control: the parts are sealed with XChaCha20-Poly1305 under a random key
   of 32 bytes for each transfer. the key and the read token go only in the
-  sealed self event `history`, to the leaf of that device. the part number
-  is in the associated data, so a part cannot stand for another; a gap or a
-  part that does not open ends the transfer. the device gets no write token
-  of the transfer log, and it deletes the log at the end.
+  sealed self event `history`. the self group seals it to each own leaf, so
+  each own device can read the key; `to` names the device that takes it.
+  the part number is in the associated data, so a part cannot stand for
+  another; a gap or a part that does not open ends the transfer. the device
+  gets no write token of the transfer log, and it deletes the log at the
+  end.
 - limit: the server sees the size and the time of the transfer, so it
-  learns about how much history the person has. a stolen linked device that
-  is not removed yet gets the whole history; the link needs the 6-digit
-  compare, so the risk grows little.
+  learns about how much history the person has. the server can hold back
+  parts: the moved line then says "coming" until the log goes after 7 days,
+  and then shows the failed line, and the person can ask again. a stolen
+  linked device that is not removed yet gets the whole history; the link
+  needs the 6-digit compare, so the risk grows little.
 - evidence: `the_server_sees_no_text`,
   `a_part_does_not_open_with_another_number_or_key`,
   `a_part_that_comes_twice_is_applied_once`.

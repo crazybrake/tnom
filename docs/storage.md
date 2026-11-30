@@ -244,6 +244,8 @@ application tables, all inside the encrypted database, represent:
   the next part number, the count of entries put into each chat, and
   `failed`. the key and the tokens are secrets of the encrypted state, as
   the other tokens. a moved line that failed is `MoveFailed`, a local line.
+  `own.history_asked` says that the device asked the primary by itself
+  once.
 - the stock of chat tokens of a gateway is a list of `{key, token}` in the
   state of that gateway. a token is a bearer secret: it is never on two
   devices, so a linked device gets the registration secret and issues its

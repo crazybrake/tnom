@@ -1139,10 +1139,15 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    (the device keeps the last 256 such group IDs), and a `left` drops the
    waiting records of its chat. an old build ignores this kind.
 
-1. `history_ask`, from any device to the primary: no field. the device
-   lacks the older history of its chats. the primary keeps one ask for each
-   device and answers it when the server of the self group names
-   `transfer-v1`.
+1. `history_ask`, from any device to the primary: `again` (true when the
+   person asked: "Get older messages"; missing is false). the primary gives
+   the history once to each other own device by itself, when each chat went
+   to it (`history_done`). a device with a moved chat and no history on the
+   way also asks once by itself, so a device that an old build ran when the
+   `history` event came still gets it. an ask with `again` replaces a
+   transfer to that device that did not end; an ask without it waits for a
+   running one. the primary answers when the server of the self group names
+   `transfer-v1`, and makes no transfer when no entry moves.
 1. `history`, from the primary to the device that asked: `to`, `log`,
    `read`, and `manage` (the transfer log and its tokens; the device gets
    no write token), `key` (32 random bytes), and `chats` (pairs of group ID
@@ -1156,10 +1161,15 @@ endian). the plain part is JSON of at most 120 KiB: `gid`, `entries` (the
 history entries of one chat, the oldest first), and `last` (true in the
 last part of the transfer). an entry moves with its log seq, time, sender,
 and delivery state; the local lines of the primary (the moved line, a
-newer-version line, a local line) and deleted entries do not move. a lost
-reply of an append can store a part twice; the device applies each part
-number once. the primary uploads at most 32 parts in one sync pass, and a
-`quota` reply waits for a later pass.
+newer-version line, a local line) and deleted entries do not move. an entry
+whose JSON does not fit half a part (a text of control characters can grow
+six times in JSON) moves with the text "(a message too large to move)". the
+device puts each entry after the entries of the history that it has
+already, so a second transfer after a part of an old one keeps the order. a
+group ID moves once, from the open chat when a closed chat of a removal
+shares it. a lost reply of an append can store a part twice; the device
+applies each part number once. the primary uploads at most 32 parts in one
+sync pass, and a `quota` reply waits for a later pass.
 
 an `offer` (and a `root`) also carries the own data of its chat: `aliases`
 (pairs of member and name), `verified`, `checked` (pairs of member and

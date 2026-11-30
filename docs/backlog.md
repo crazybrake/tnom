@@ -1418,6 +1418,27 @@ from the final review of part 2 (2026-11-28).
   transfer record counts in the log, the rate, and the room of transfers,
   not in `--total-bytes`.
 
+## devices stage 3c part 3 follow-ups
+
+from the final review of part 3 (2026-11-30).
+
+- `send_parts` walks the transfers by index; when one ends, the next one
+  waits for the next pass. walk them by `to`.
+- an ask that replaces a transfer, and "Get older messages" after a
+  failure, drop the old transfer log with no delete; it stays up to 7 days
+  with its chat token. delete it with the manage token that is at hand.
+- the place of an upload is an entry index; a queued text that is removed
+  before it makes the next entry skip.
+- a queued outgoing text of the primary moves as `Queued`; the device skips
+  the record later by its ID, so it shows "sending" until a receipt.
+- a chat in `Waiting(OldPeer)` holds back the history of each chat, and no
+  screen says why.
+- `merge` builds the sets of IDs and seqs for each part; the removal of the
+  moved line at the end rewrites each chunk of the chat once.
+- `coming_line` sits between `event_line` and its doc comment (`names.rs`).
+- the key of the parts in `upload_history` is a plain array; use
+  `Zeroizing`.
+
 ## a sync pass waits one round trip for each chat
 
 found on 2026-11-24 and 2026-11-26 on a live profile (logs of

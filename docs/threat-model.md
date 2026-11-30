@@ -249,6 +249,39 @@ authenticity in that case.
   `a_mark_for_other_keys_is_dropped`, and
   `a_check_of_a_member_not_seen_yet_is_kept`.
 
+### i4: planned push relay metadata
+
+owner decision on 2026-11-30: the planned notification path is message
+server -> separate relay -> APNs -> device. the relay has a different
+public IP. the [iOS boundary](ios.md#planned-push-notification-boundary)
+defines the selected architecture. no push implementation is present yet.
+
+- attack: a push provider learns the message server's location, or
+  correlates device activity with message traffic.
+- control: only the relay connects to APNs. do not include the message
+  server's address, hostname, endpoint, or links in APNs requests. block
+  direct APNs egress from the message server, including retry/fallback
+  paths. send only a fixed generic alert plus required routing and
+  authentication fields; no chat content or chat/message identifiers.
+- accepted exposure when enabled: Apple sees the relay's source IP, device
+  token, application topic, provider identity, payload, and timing. the
+  relay sees its delivery routing and timing; a direct connection also
+  exposes the message server address to it. compromised relay routing can
+  link signals to devices, forge alerts, or suppress alerts.
+- limit: a relay prevents direct server-address disclosure through the
+  selected push path. it does not prove anonymity or prevent timing
+  correlation, shared-infrastructure linkage, or discovery by other means.
+  the relay must not have message-read credentials or identity keys.
+- control: explicit opt-in after a metadata explanation; off by default.
+  off means no permission request, token registration, push connection, or
+  retry activity. disablement must stop new work and remove earlier relay
+  registrations, with offline cleanup specified before implementation.
+  account for pushes already accepted by APNs; do not promise recall.
+- evidence required: disabled startup/restart with zero provider activity;
+  a payload/routing inspection; direct-egress and fallback checks; relay
+  failure with normal message sync; token rotation, disablement, and late
+  response tests. no such implementation evidence exists yet.
+
 ## resource exhaustion threats
 
 ### d1: oversized input or password-wrapper parameters

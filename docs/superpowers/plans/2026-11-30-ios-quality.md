@@ -75,10 +75,17 @@ prove Face ID, AutoFill, or the original keyboard sequence on a phone.
 
 ## part 3: notifications
 
-Apple requirements and the existing absence of provider/entitlements were
-checked. the provider/capability and server scope question is pending with
-the owner. no notification code or OS registration was added. do not mark
-this part complete or substitute local-only alerts for remote push.
+owner decision on 2026-11-30: use a separate relay with a different public
+IP; only it connects to APNs. the message server must have no direct APNs
+path, even on failure. notification requests must not expose its address or
+hostname. the generic payload, consent, default-off behavior, metadata
+limits, and remaining protocol work are recorded in
+[the iOS boundary](../../ios.md#planned-push-notification-boundary).
+
+architecture is selected; Apple capability/signing, provider credentials,
+relay deployment, and implementation remain pending. no notification code
+or OS registration was added. do not mark this part complete or substitute
+local-only alerts for remote push.
 
 - [ ] inspect Apple requirements and existing server boundaries; implement
   a separate notification adapter with a strict disabled gate.

@@ -398,6 +398,84 @@ there are no background delivery modes or APNs entitlements. sync works
 while open and resumes after unlock. suspended or terminated apps do not
 give timely new-message notifications; APNs remains a later integration.
 
+## planned push notification boundary
+
+owner decision on 2026-11-30: keep the message server address out of the
+APNs path. notifications will use a separate relay with a different public
+IP address:
+
+```text
+message server -> notification relay -> Apple APNs -> iPhone
+```
+
+this is the selected architecture, not an implemented feature. the project
+has no APNs provider, push entitlements, or notification setting yet.
+implementation requires Apple Developer Program membership, an App ID with
+Push Notifications enabled, signing with that capability, provider
+credentials, and deployment of the separate relay. a third-party provider
+subscription is not required; the relay can be operated by the owner.
+
+### separation and payload
+
+the relay is separate from message storage, encryption, sync, and delivery
+receipts. the message server sends only a notification signal and the
+routing data needed by the relay. this channel carries no message text,
+sender or chat names, chat or message IDs, identity keys, or message-read
+credentials. the relay must not need access to message logs. exact relay
+routing and authorization formats still need a design; this decision does
+not add a wire operation or change the protocol version.
+
+only the relay connects to APNs. its request contains the required device
+token, application topic, provider authentication, and a fixed generic
+alert, "New messages". do not include the message server's IP address,
+hostname, endpoint, links, or other identifying values in the APNs payload
+or optional headers. do not copy internal routing data into the push.
+
+the message server must have no direct APNs path, including retries and
+fallbacks. enforce this in deployment egress rules, not only in the normal
+code path. a relay failure may delay or lose an alert; it must not cause a
+direct APNs connection or block message sync. the app opens normally and
+syncs after unlock; a push is not proof of delivery or a replacement for
+sync.
+
+### consent and disabled state
+
+notifications are a separate setting, off by default. before enabling,
+explain the relay and Apple metadata exposure. while off, do not request
+notification permission, register with APNs, send a token to the relay or
+message server, or start notification-related network work. ordinary
+message sync remains independent.
+
+disablement must stop new notification work, cancel notification retries,
+and remove earlier relay registrations. the implementation design must
+specify cleanup when offline and the treatment of alerts already queued
+outside the app. do not claim that a local switch can retract a push
+already accepted by APNs.
+
+### metadata and trust limits
+
+in this topology Apple receives connections from the relay address, not
+directly from the message server. APNs still receives the device token,
+application topic, provider identity, generic payload, and request timing.
+this is protection against direct disclosure of the message server address
+through push requests, not a guarantee against traffic correlation or other
+ways to discover that address.
+
+the relay is another trust boundary: it knows delivery tokens and timing,
+and a direct connection from the message server exposes that server's
+network address to the relay. a compromised relay can link signals and
+destinations, send false alerts, or suppress alerts. it must not receive
+chat content or cryptographic access to chats. retention, logs, routing
+authorization, rate limits, and token revocation need an implementation
+design and tests. there is no claim of anonymous or metadata-free push.
+
+references: [APNs connections][apns-connect], [APNs requests][apns-send],
+and [push capability][apns-register].
+
+[apns-connect]: https://developer.apple.com/documentation/usernotifications/establishing-a-connection-to-apns
+[apns-send]: https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns
+[apns-register]: https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns
+
 ## checks and known limits
 
 the successful code-warning switch change uses the checked state only in

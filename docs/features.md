@@ -1545,6 +1545,14 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## open work
 
+- planned iOS notifications use a separate relay with a different public
+  IP; only it contacts APNs. notifications are off by default and carry
+  only a generic signal plus required delivery/authentication fields. this
+  is an approved architecture, not an implemented feature. see
+  [the iOS boundary](ios.md#planned-push-notification-boundary) and
+  [backlog](backlog.md#ios-push-notifications).
+
+
 see `docs/backlog.md` for open work with no plan, and `BUGS.md` for open
 defects found on live devices.
 

@@ -434,33 +434,44 @@ no entry conditions or login method have been selected.
 
 ## iOS push notifications
 
-owner requirements on 2026-11-30: implement notifications as a separate,
-optional mechanism, apart from message sync and delivery. the setting is
-off by default. while off, do not request notification permission, register
-for remote notifications, register a device token with a server, or start
-notification traffic. a notification carries only the generic fact that new
-messages exist: no message content, sender, chat, or message identifier.
-the settings must explain the metadata exposure before opt-in. the
-notification design must define disablement and removal of an earlier
-registration; message sync must work without this mechanism.
+owner decision on 2026-11-30: use a separate notification relay with a
+different public IP, between the message server and Apple APNs. only the
+relay connects to APNs. the message server must not connect directly,
+including on failure or retry; deployment egress rules must enforce this.
+Apple must not receive the message server's address, hostname, endpoint, or
+links in the push request.
 
-these requirements supersede the earlier deferral as the requested next
-work. APNs is still not implemented. token routing and timing exposure need
-a design before implementation; no claim of metadata-free push is made.
+notifications are independent of message sync and off by default. while
+off, do not request notification permission, register for remote push,
+register a delivery token, or start notification network work. a push
+carries only a generic "New messages" alert and required APNs routing and
+authentication fields. no message content, sender, chat, or message IDs go
+to APNs. the relay must not receive message content or chat-read secrets.
 
-owner decision 2026-11-14: the first iOS client has no APNs integration.
-this is an accepted limit of the planned client, not an implemented
-feature. sync runs while the app is active and resumes after the user opens
-and unlocks it. timely message notifications while the app is suspended or
-terminated are not supported in this version.
+before opt-in, explain that Apple still sees the relay IP, the delivery
+token, app/provider identity, and timing. the relay sees delivery routing,
+timing, and the source address of a direct message-server connection. this
+hides the message server address from direct APNs requests; it does not
+prevent traffic correlation or give metadata-free push.
 
-add APNs in a later stage. that stage needs an Apple developer account with
-push capability, an App ID and signed app with that capability, server
-credentials, device-token registration and updates, and a server
-integration that sends push requests. review metadata exposure before
-choosing how independent gateways reach the push provider. a push must not
-carry message text, sender names, or chat names. background push delivery
-is not guaranteed and must not replace normal message sync.
+status: architecture selected; implementation and deployment are pending.
+there is no provider, entitlement, or implemented notification setting.
+prerequisites are Apple Developer Program membership, push capability and
+signing, provider credentials, and a relay deployment. the owner can run
+the relay; no third-party notification subscription is required.
+
+remaining design: authenticated relay routing, token registration and
+rotation, storage and log retention, rate limits, revocation, and offline
+disablement cleanup. disablement stops new work and retries; account for
+pushes already accepted outside the app. sync must work when the relay is
+down. no local-only alert is a substitute for background remote delivery.
+
+see [the planned iOS boundary](ios.md#planned-push-notification-boundary)
+and
+[the disclosure threat](threat-model.md#i4-planned-push-relay-metadata).
+the earlier no-APNs implementation remains the current state: sync runs
+while active and resumes after unlock. no timely delivery while suspended
+or terminated has been implemented.
 
 ## slow tests
 

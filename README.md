@@ -18,9 +18,13 @@ independent trusted channel before marking a peer verified.
 
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
-messenger. GPUI is selected for the iOS client, now in development; APNs is
-deferred. profile lock cancels network waits, saves pending drafts, and
-discards old worker events while the vault closes.
+messenger. GPUI is selected for the iOS client, now in development. APNs is
+not implemented. the
+[planned notification path](docs/ios.md#planned-push-notification-boundary)
+uses a separate relay to avoid sending the message server address to Apple
+directly; notifications will be off by default. profile lock cancels
+network waits, saves pending drafts, and discards old worker events while
+the vault closes.
 
 iOS Settings offers System (default), Light, and Dark themes. System
 follows the device appearance; the explicit choices also set the keyboard

@@ -647,6 +647,27 @@ ready. a joiner that gets `closed` reports that the code was used.
   chat too. a closed chat is deleted with no record. an old client does not
   know the record and skips it.
 
+### planned notification boundary
+
+owner decision on 2026-11-30: future iOS notification signals use a
+separate relay before APNs. this is an optional transport outside message
+encryption, storage, sync, and receipts. a generic push does not carry a
+message, chat/message ID, read capability, or server endpoint. the
+notification path must not change message delivery semantics or become a
+requirement for sync.
+
+only the relay contacts APNs; the message server must have no direct
+fallback. the relay uses a different public IP, and APNs requests must not
+contain the message server address or hostname. required APNs delivery
+routing and provider authentication remain visible to Apple. see the
+[iOS boundary](ios.md#planned-push-notification-boundary) and
+[metadata threat](threat-model.md#i4-planned-push-relay-metadata).
+
+this records an architecture requirement only. relay routing,
+authorization, registration, revocation, and offline cleanup formats are
+not specified yet. no notification operation or protocol-version change is
+introduced by this decision.
+
 ## identity verification contract
 
 the code is SHA-256 over:

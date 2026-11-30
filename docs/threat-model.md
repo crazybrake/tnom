@@ -22,9 +22,11 @@ native inactive-window cover. background lock interrupts network waits,
 queues closure after draft writes, and hides old worker results. finite OS
 background time can still delay closure until resume. this covers vault
 closure and the inactive window. copies in GUI buffers, active screenshots,
-and input extensions are outside that protection. there is no APNs service
-or background-delivery claim in this version. see [iOS client](ios.md) for
-implementation and verification limits.
+and input extensions are outside that protection. UIKit also holds a memory
+copy of the focused text for keyboard context; the input bridge clears it
+when the keyboard is hidden or its secure-input view is replaced. there is
+no APNs service or background-delivery claim in this version. see
+[iOS client](ios.md) for implementation and verification limits.
 
 - private client identity keys, MLS secrets, and history belong only to the
   endpoint vault and unlocked client memory.

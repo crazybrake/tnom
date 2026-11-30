@@ -102,7 +102,9 @@ this does not enable biometric password storage without consent.
 UIKit retains the focused input context for smart dashes and system text
 replacement. edits replace the corresponding GPUI range once; ranges use
 UTF-16 units so an earlier emoji does not shift the replacement. native
-composition stays separate from ordinary committed edits.
+composition stays separate from ordinary committed edits. native selection
+is restored even when the text is unchanged. NSString reads use explicit
+byte lengths so embedded NUL cannot discard later text.
 
 
 the owner chose centered popup windows on 2026-11-28. all app-owned menus

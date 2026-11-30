@@ -1164,7 +1164,23 @@ impl AppState {
                     format!("{name} was not linked")
                 });
             }
-            Event::LinkCode(_, snapshot) | Event::LinkSas(_, snapshot) => {
+            Event::LinkFailed(view, message) => {
+                if let Some(state) = self.views.get_mut(&view) {
+                    state.link_pending = false;
+                    state.link_error = Some(message);
+                }
+                self.apply_current(Event::Failed(false, message));
+            }
+            Event::LinkCode(view, _, snapshot) => {
+                self.adopt(snapshot);
+                if let Some(state) = self.views.get_mut(&view) {
+                    state.link_pending = false;
+                    state.link_error = None;
+                    state.panel = Panel::Devices;
+                }
+                self.action_pending = false;
+            }
+            Event::LinkSas(_, snapshot) => {
                 self.adopt(snapshot);
                 self.cur_mut().panel = Panel::Devices;
                 self.action_pending = false;
@@ -1396,6 +1412,10 @@ impl AppState {
                 }
             }
             Event::Locked => {
+                for view in self.views.values_mut() {
+                    view.link_pending = false;
+                    view.link_error = None;
+                }
                 let generation = self.generation.wrapping_add(1);
                 *self = Self::new(
                     !self.path.exists(),
@@ -1990,12 +2010,24 @@ impl AppState {
                 if self.no_self_group() {
                     return Vec::new();
                 }
+                self.cur_mut().link_error = None;
                 self.cur_mut().panel = Panel::LinkPassword
             }
             Action::LinkPassword(password) => {
+                if self.views.values().any(|view| view.link_pending) {
+                    if !self.cur().link_pending {
+                        self.cur_mut().link_error = Some(
+                            "Device authorization is already running",
+                        );
+                    }
+                    return Vec::new();
+                }
+                let view = self.current;
+                self.cur_mut().link_pending = true;
+                self.cur_mut().link_error = None;
                 self.cur_mut().panel = Panel::Devices;
                 self.action_pending = true;
-                return vec![Command::LinkDevice(password)];
+                return vec![Command::LinkDevice(view, password)];
             }
             Action::JoinDevice { code, name } => {
                 self.action_pending = true;

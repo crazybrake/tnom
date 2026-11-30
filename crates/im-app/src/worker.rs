@@ -186,7 +186,7 @@ pub enum Command {
     OfferAccess(ChatId, MemberId),
     AnswerAsk(ChatId, Token, bool),
     CancelAsk(ChatId, Token),
-    LinkDevice(Zeroizing<String>),
+    LinkDevice(crate::view::ViewId, Zeroizing<String>),
     JoinDevice(Zeroizing<String>, String),
     ConfirmLink(bool),
     AskHistory,
@@ -204,7 +204,8 @@ pub enum Event {
     Update(Snapshot, bool),
     Invitation(Zeroizing<String>, Snapshot),
     /// The code of a device link; it is also in the snapshot.
-    LinkCode(Zeroizing<String>, Snapshot),
+    LinkCode(crate::view::ViewId, Zeroizing<String>, Snapshot),
+    LinkFailed(crate::view::ViewId, &'static str),
     /// The check words of a device link.
     LinkSas(String, Snapshot),
     /// The primary accepted (true) or rejected the device by this name.
@@ -738,10 +739,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.resume_gateway(id)?;
             Event::Changed("Server resumed", client.snapshot()?)
         }
-        Command::LinkDevice(password) => {
+        Command::LinkDevice(view, password) => {
             let text =
                 Zeroizing::new(client.link_device(password.as_bytes())?);
-            Event::LinkCode(text, client.snapshot()?)
+            Event::LinkCode(view, text, client.snapshot()?)
         }
         Command::JoinDevice(code, name) => {
             let sas = client.join_device(&code, &name)?;
@@ -1011,6 +1012,10 @@ fn run(
                             | Command::MarkRead(_)
                             | Command::LastChat(_)
                     );
+                    let link = match &command {
+                        Command::LinkDevice(view, _) => Some(*view),
+                        _ => None,
+                    };
                     let invite =
                         matches!(command, Command::CreateInvite(..));
                     let send = match &command {
@@ -1066,6 +1071,8 @@ fn run(
                                 Event::LeaveFailed(chat, problem)
                             } else if let Some((chat, id)) = preview {
                                 Event::PreviewSendFailed(chat, id)
+                            } else if let Some(view) = link {
+                                Event::LinkFailed(view, problem)
                             } else {
                                 Event::Failed(false, problem)
                             };
@@ -1665,6 +1672,45 @@ mod tests {
             action_failure_message(&error),
             "This invitation was already used"
         );
+    }
+
+    #[test]
+    fn wrong_link_password_returns_to_its_requesting_view() {
+        let (root, alice, _bob, _) = pair();
+        drop(alice);
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path: root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let timeout = Duration::from_secs(15);
+        while !matches!(
+            events.recv_timeout(timeout).unwrap(),
+            Event::Ready(_)
+        ) {}
+        commands
+            .send(Command::LinkDevice(
+                crate::view::ViewId(42),
+                Zeroizing::new("wrong".into()),
+            ))
+            .unwrap();
+        loop {
+            match events.recv_timeout(timeout).unwrap() {
+                Event::LinkFailed(view, message) => {
+                    assert_eq!(view, crate::view::ViewId(42));
+                    assert_eq!(message, "Wrong password");
+                    break;
+                }
+                Event::Failed(_, message) => panic!("unscoped: {message}"),
+                _ => {}
+            }
+        }
+        commands.send(Command::Quit).unwrap();
     }
 
     #[test]

@@ -36,7 +36,7 @@ pub(super) fn initialize(
 pub fn sync_phone_theme(window: &mut Window, cx: &mut App) {
     let Some(state) = cx.try_global::<PhoneTheme>() else { return };
     let mode = match state.choice {
-        ThemePreference::System => window.appearance().into(),
+        ThemePreference::System => cx.window_appearance().into(),
         ThemePreference::Light => ThemeMode::Light,
         ThemePreference::Dark => ThemeMode::Dark,
     };

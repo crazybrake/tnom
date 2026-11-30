@@ -319,7 +319,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   focused GPUI field with UIKit context and forwards native replacement and
   composition edits.
 - [iOS text edit ranges](../apps/ios/text_edit.rs): calculates minimal
-  replacements in UTF-16 units, with standalone range regressions.
+  replacements and native selection/IME reconciliation in UTF-16 units,
+  with standalone boundary regressions.
 - [iOS floating cursor](../apps/ios/floating_cursor.rs): routes the
   software keyboard trackpad gesture to the focused GPUI input.
 - [iOS native input tests](../apps/ios/tests/): a UIKit host for the

@@ -503,7 +503,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   link; a cancelled or stale read never starts it. tests:
   `link_password_errors_stay_in_the_form_and_allow_retry`,
   `link_biometrics_authorize_once_and_cancel_to_password`, and
-  `dismissed_link_biometrics_cannot_start_a_link`.
+  `dismissed_link_biometrics_cannot_start_a_link`, and
+  `an_unrelated_failure_does_not_release_link_authorization`. the worker
+  tags link outcomes with their requesting view; a link can have only one
+  pending authorization across windows. app tests:
+  `link_authorization_is_scoped_and_only_one_can_run` and
+  `wrong_link_password_returns_to_its_requesting_view`.
 - [message feed](../crates/im-gui/src/views/feed.rs) always displays the
   existing local-time label.
   [invitation form](../crates/im-gui/src/views/new_chat.rs) permits

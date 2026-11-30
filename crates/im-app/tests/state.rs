@@ -1,5 +1,6 @@
 use im_app::action::Action;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
+use im_app::view::ViewId;
 use im_app::worker::{Command, Event, UnlockFailure};
 use im_core::client::{AskView, ConnectionInfo, PeerAccess};
 use im_core::client::{
@@ -1227,11 +1228,52 @@ fn device_link_asks_for_the_password() {
         .dispatch(Action::LinkPassword(Zeroizing::new("pw".to_owned())));
     assert!(matches!(
         commands.as_slice(),
-        [Command::LinkDevice(password)] if password.as_str() == "pw"
+        [Command::LinkDevice(ViewId::MAIN, password)]
+            if password.as_str() == "pw"
     ));
     assert!(matches!(state.view().panel, Panel::Devices));
     state.dispatch(Action::ShowDevices);
     assert!(matches!(state.view().panel, Panel::Devices));
+}
+
+#[test]
+fn link_authorization_is_scoped_and_only_one_can_run() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let other = state.add_view(false);
+    let commands = state.dispatch_in(
+        other,
+        Action::LinkPassword(Zeroizing::new("secret".into())),
+    );
+    assert!(matches!(commands.as_slice(),
+        [Command::LinkDevice(view, _)] if *view == other));
+    state.apply(Event::Failed(false, "Another operation"));
+    assert!(state.view_of(other).unwrap().link_pending);
+    assert!(state
+        .dispatch(Action::LinkPassword(Zeroizing::new("other".into())))
+        .is_empty());
+    state.apply(Event::LinkFailed(other, "Wrong password"));
+    assert!(!state.view_of(other).unwrap().link_pending);
+    assert_eq!(
+        state.view_of(other).unwrap().link_error,
+        Some("Wrong password")
+    );
+    assert_ne!(state.view().link_error, Some("Wrong password"));
+    assert_eq!(
+        state
+            .dispatch_in(
+                other,
+                Action::LinkPassword(Zeroizing::new("retry".into()))
+            )
+            .len(),
+        1
+    );
+    state.apply(Event::LinkCode(
+        other,
+        Zeroizing::new("code".into()),
+        state.snapshot.clone(),
+    ));
+    assert!(!state.view_of(other).unwrap().link_pending);
+    assert!(state.view_of(other).unwrap().link_error.is_none());
 }
 
 #[test]
@@ -1249,7 +1291,11 @@ fn device_join_and_link_events_open_the_devices_panel() {
     let snapshot = state.snapshot.clone();
     state.apply(Event::LinkSas("fox-cat".into(), snapshot.clone()));
     assert!(matches!(state.view().panel, Panel::Devices));
-    state.apply(Event::LinkCode(Zeroizing::new("c".into()), snapshot));
+    state.apply(Event::LinkCode(
+        ViewId::MAIN,
+        Zeroizing::new("c".into()),
+        snapshot,
+    ));
     assert!(matches!(state.view().panel, Panel::Devices));
 }
 

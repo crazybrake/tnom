@@ -1721,6 +1721,19 @@ waiting on the network still holds the same worker, so the encrypted outbox
 write can wait behind it. measure this on a phone with a stalled gateway
 before changing how the worker schedules network and local work.
 
+## GUI command results can use another window's action context
+
+found during the iOS quality review on 2026-11-30.
+[AppState](../crates/im-app/src/state.rs) retains one `sender` for general
+worker events. concurrent commands from multiple windows can therefore
+route an untagged result through another action's context. device-link
+success and failure now carry an explicit view and have independent pending
+state; other command kinds still need a routing audit.
+
+proposed work: tag each foreground command/result with its originating view
+or request and test two windows with interleaved success and failure. this
+is outside the iOS quality fixes.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

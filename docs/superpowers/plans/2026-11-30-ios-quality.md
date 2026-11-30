@@ -60,7 +60,25 @@ part 2 evidence: all GUI library tests pass (387 passed, 1 ignored),
 including theme selection, persistence, and text contrast. unsigned
 simulator build passes. physical-device theme checks remain pending.
 
+review corrections: native commit tests reproduce cursor drift, duplicate
+initial composition, embedded-NUL truncation, and missing IME commit
+notification. the view-scoped link result prevents an unrelated operation
+from releasing authorization; closing and reopening invalidates an older
+biometric read immediately. all findings have regression tests.
+
+final parts 1 and 2 verification: workspace 1697 passed, 0 failed, 5
+ignored; five standalone native edit regressions and the Python launcher
+regression pass. unsigned simulator build, in-place installation, and
+fresh-process launch pass. the running simulator follows Light to Dark and
+back without restart; both status-bar styles match. these checks do not
+prove Face ID, AutoFill, or the original keyboard sequence on a phone.
+
 ## part 3: notifications
+
+Apple requirements and the existing absence of provider/entitlements were
+checked. the provider/capability and server scope question is pending with
+the owner. no notification code or OS registration was added. do not mark
+this part complete or substitute local-only alerts for remote push.
 
 - [ ] inspect Apple requirements and existing server boundaries; implement
   a separate notification adapter with a strict disabled gate.

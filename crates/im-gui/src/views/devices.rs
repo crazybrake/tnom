@@ -87,7 +87,6 @@ pub struct DevicesSheet {
     /// The password panel was open at the last sync.
     password_open: bool,
     link_error: Option<String>,
-    submitted_failures: Option<u32>,
     reading_password: bool,
     authorization: u64,
     close_timer: Option<Task<()>>,
@@ -148,7 +147,6 @@ impl DevicesSheet {
             clock,
             password_open: false,
             link_error: None,
-            submitted_failures: None,
             reading_password: false,
             authorization: 0,
             close_timer: None,
@@ -222,7 +220,7 @@ impl DevicesSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.reading_password || self.submitted_failures.is_some() {
+        if self.authorizing(cx) {
             return;
         }
         let password = Fields::take(&self.password, window, cx);
@@ -234,14 +232,23 @@ impl DevicesSheet {
         self.authorize(password, cx);
     }
 
+    fn authorizing(&self, cx: &gpui::App) -> bool {
+        self.reading_password
+            || self
+                .bridge
+                .read(cx)
+                .session
+                .state
+                .view_in(self.view)
+                .link_pending
+    }
+
     fn authorize(
         &mut self,
         password: Zeroizing<String>,
         cx: &mut Context<Self>,
     ) {
         self.link_error = None;
-        self.submitted_failures =
-            Some(self.bridge.read(cx).session.state.action_failures);
         perform_in(
             &self.bridge,
             self.view,
@@ -257,7 +264,7 @@ impl DevicesSheet {
     }
 
     fn read_password(&mut self, cx: &mut Context<Self>) {
-        if self.reading_password || self.submitted_failures.is_some() {
+        if self.authorizing(cx) {
             return;
         }
         let bridge = self.bridge.read(cx);
@@ -330,6 +337,8 @@ impl DevicesSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.authorization += 1;
+        self.reading_password = false;
         Fields::take(&self.password, window, cx);
         perform_in(&self.bridge, self.view, Action::ClosePanel, cx);
         cx.notify();
@@ -361,12 +370,7 @@ impl DevicesSheet {
             && self.bridge.read(cx).platform.is_some()
             && crate::model::settings::GuiSettings::load(&state.path)
                 .touch_id;
-        let failures = state.action_failures;
-        let error = state
-            .notice
-            .as_ref()
-            .filter(|notice| notice.error)
-            .map(|notice| notice.text.clone());
+        let error = state.view_in(self.view).link_error;
         // The password must not go to the composer of the chat.
         if password && !self.password_open {
             self.link_error = None;
@@ -375,15 +379,11 @@ impl DevicesSheet {
         if !password && self.password_open {
             self.authorization += 1;
             self.reading_password = false;
-            self.submitted_failures = None;
             self.link_error = None;
         }
         if password {
-            if let Some(previous) = self.submitted_failures {
-                if failures != previous {
-                    self.submitted_failures = None;
-                    self.link_error = error;
-                }
+            if let Some(error) = error {
+                self.link_error = Some(error.into());
             }
         }
         self.password_open = password;
@@ -457,10 +457,7 @@ impl DevicesSheet {
                     card.child(
                         super::form_button("link-biometry", cx)
                             .label("Use biometrics")
-                            .disabled(
-                                self.reading_password
-                                    || self.submitted_failures.is_some(),
-                            )
+                            .disabled(self.authorizing(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.read_password(cx);
                             })),
@@ -483,19 +480,12 @@ impl DevicesSheet {
                     .child(
                         super::form_button("link-continue", cx)
                             .primary()
-                            .disabled(
-                                self.reading_password
-                                    || self.submitted_failures.is_some(),
-                            )
-                            .label(
-                                if self.reading_password
-                                    || self.submitted_failures.is_some()
-                                {
-                                    "Authorizing…"
-                                } else {
-                                    "Continue"
-                                },
-                            )
+                            .disabled(self.authorizing(cx))
+                            .label(if self.authorizing(cx) {
+                                "Authorizing…"
+                            } else {
+                                "Continue"
+                            })
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     this.send_password(window, cx)
@@ -1183,10 +1173,10 @@ mod tests {
             cx.run_until_parked();
             assert!(cx.debug_bounds("link-password-sheet").is_some());
             bridge.update(cx, |bridge, cx| {
-                bridge
-                    .session
-                    .state
-                    .apply(Event::Failed(false, "Wrong password".into()));
+                bridge.session.state.apply(Event::LinkFailed(
+                    ViewId::MAIN,
+                    "Wrong password",
+                ));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -1196,6 +1186,38 @@ mod tests {
             performed(&bridge, cx),
             ["StartLink", "LinkPassword", "LinkPassword",]
         );
+    }
+
+    #[gpui::test]
+    fn an_unrelated_failure_does_not_release_link_authorization(
+        cx: &mut TestAppContext,
+    ) {
+        let (sheet, bridge, cx) = setup(cx, snapshot(vec![]));
+        show(&bridge, cx);
+        let at = cx.debug_bounds("devices-link").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.update(|window, cx| {
+            sheet.update(cx, |sheet, cx| {
+                sheet.password.update(cx, |field, cx| {
+                    field.set_value("secret", window, cx);
+                });
+                sheet.send_password(window, cx);
+            });
+        });
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Failed(false, "Other action"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            sheet.update(cx, |sheet, cx| {
+                sheet.password.update(cx, |field, cx| {
+                    field.set_value("secret", window, cx);
+                });
+                sheet.send_password(window, cx);
+            });
+        });
+        assert_eq!(performed(&bridge, cx), ["StartLink", "LinkPassword"]);
     }
 
     #[gpui::test]
@@ -1243,6 +1265,12 @@ mod tests {
             sheet.update(cx, |sheet, cx| {
                 sheet.read_password(cx);
                 sheet.close_panel(window, cx);
+                perform_in(
+                    &sheet.bridge,
+                    sheet.view,
+                    Action::StartLink,
+                    cx,
+                );
             });
         });
         cx.run_until_parked();

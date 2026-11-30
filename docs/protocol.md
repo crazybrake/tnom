@@ -1173,9 +1173,11 @@ six times in JSON) moves with the text "(a message too large to move)". the
 device puts each entry after the entries of the history that it has
 already, so a second transfer after a part of an old one keeps the order. a
 group ID moves once, from the open chat when a closed chat of a removal
-shares it. a lost reply of an append can store a part twice; the device
-applies each part number once. the primary uploads at most 32 parts in one
-sync pass, and a `quota` reply waits for a later pass.
+shares it. saved messages move under the group ID of the self group, and
+the device puts them into its saved chat (it makes the chat when it has
+none). a lost reply of an append can store a part twice; the device applies
+each part number once. the primary uploads at most 32 parts in one sync
+pass, and a `quota` reply waits for a later pass.
 
 an `offer` (and a `root`) also carries the own data of its chat: `aliases`
 (pairs of member and name), `verified`, `checked` (pairs of member and

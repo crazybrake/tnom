@@ -150,3 +150,21 @@ impl Client {
         Ok(())
     }
 }
+
+#[cfg(feature = "test-hooks")]
+impl Client {
+    /// Removes the first `count` notes here, as notes that this device
+    /// never got.
+    pub fn drop_saved_notes(&mut self, count: usize) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = saved_index(&state)
+                .ok_or_else(|| anyhow!("no saved chat"))?;
+            let messages = &mut state.chats[index].messages;
+            for _ in 0..count.min(messages.len()) {
+                messages.remove(0);
+            }
+            state.save(conn)
+        })
+    }
+}

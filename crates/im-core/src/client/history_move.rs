@@ -121,9 +121,19 @@ fn is_moved_line(entry: &History) -> bool {
     )
 }
 
-// The chat of a group ID: the open one first, as a closed chat of a
-// removal and the chat of a new join share it.
+// The group ID of the self group, which names saved messages in a move.
+fn self_gid(state: &State) -> Option<Blob> {
+    let gid = state.own.as_ref()?.gid.clone()?;
+    Blob::new(gid).ok()
+}
+
+// The chat of a group ID: saved messages for the self group, else the
+// open one first, as a closed chat of a removal and the chat of a new
+// join share it.
 fn chat_for(state: &State, gid: &[u8]) -> Option<usize> {
+    if self_gid(state).is_some_and(|own| own.data() == gid) {
+        return super::saved::saved_index(state);
+    }
     let open = state.chats.iter().position(|chat| {
         chat.group.as_deref() == Some(gid)
             && !matches!(chat.stage, super::state::Stage::Closed)
@@ -140,6 +150,12 @@ fn merge(
     inserted: &mut Vec<(Blob, usize)>,
     part: &Part,
 ) {
+    // Saved messages come with their first moved note.
+    if self_gid(state).is_some_and(|own| own == part.gid)
+        && super::saved::ensure_saved(state).is_err()
+    {
+        return;
+    }
     let Some(index) = chat_for(state, part.gid.data()) else { return };
     let chat = &mut state.chats[index];
     let ids: std::collections::HashSet<String> =
@@ -212,9 +228,14 @@ fn fit(entry: &History) -> History {
     entry
 }
 
-/// The chats whose history moves: each group ID once.
+/// The chats whose history moves: each group ID once, and saved messages
+/// under the group ID of the self group.
 fn chat_list(state: &State) -> Vec<Blob> {
     let mut chats: Vec<Blob> = Vec::new();
+    let saved = super::saved::saved_index(state).is_some();
+    if let Some(gid) = self_gid(state).filter(|_| saved) {
+        chats.push(gid);
+    }
     for gid in state.chats.iter().filter_map(|chat| chat.group.clone()) {
         let Ok(gid) = Blob::new(gid) else { continue };
         if !chats.contains(&gid) {

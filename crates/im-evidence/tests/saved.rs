@@ -146,3 +146,47 @@ fn a_profile_has_no_saved_chat_before_its_first_use() -> Result<()> {
     assert!(phone.snapshot()?.chats.iter().all(|c| !c.saved));
     Ok(())
 }
+
+fn numbered(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("note {n}")).collect()
+}
+
+#[test]
+fn a_new_device_gets_the_saved_messages() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    let chat = alice.saved_chat()?;
+    for text in numbered(20) {
+        alice.send(chat.clone(), &text)?;
+    }
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    assert_eq!(notes(&phone)?, numbered(20));
+    Ok(())
+}
+
+#[test]
+fn get_older_messages_brings_missed_notes() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = linked(&fixture)?;
+    let chat = alice.saved_chat()?;
+    for text in numbered(5) {
+        alice.send(chat.clone(), &text)?;
+    }
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(notes(&phone)?, numbered(5));
+    // the self log kept them no more when the phone was away
+    phone.drop_saved_notes(3)?;
+    assert_eq!(notes(&phone)?.len(), 2);
+    phone.ask_history()?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    assert_eq!(notes(&phone)?, numbered(5));
+    Ok(())
+}

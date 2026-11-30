@@ -478,6 +478,27 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- iOS link authorization: [Devices](../crates/im-gui/src/views/devices.rs)
+  keeps the form visible while the worker checks a password, blocks repeat
+  submission, and shows each error inline. the root enables native password
+  input for this panel. the existing opted-in Keychain can authorize a
+  link; a cancelled or stale read never starts it. tests:
+  `link_password_errors_stay_in_the_form_and_allow_retry`,
+  `link_biometrics_authorize_once_and_cancel_to_password`, and
+  `dismissed_link_biometrics_cannot_start_a_link`.
+- [message feed](../crates/im-gui/src/views/feed.rs) always displays the
+  existing local-time label.
+  [invitation form](../crates/im-gui/src/views/new_chat.rs) permits
+  selecting Server access to inspect a block reason; creation still
+  requires invitation credit and registration. test:
+  `phone_server_access_explains_a_blocked_invitation`.
+- native iOS text replacement:
+  [shadow document](../apps/ios/native_document.rs) keeps UIKit context in
+  step with the focused GPUI document and forwards minimal replacement
+  ranges in UTF-16 units. [range tests](../apps/ios/text_edit.rs) cover
+  smart dashes, phrase expansion, emoji, Cyrillic text, and deletion.
+
+
 - iOS list separation: [sidebar](../crates/im-gui/src/views/sidebar.rs)
   keeps compact title and preview line boxes, omits empty previews, and
   draws half-point inset separators.

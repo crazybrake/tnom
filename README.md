@@ -22,6 +22,11 @@ messenger. GPUI is selected for the iOS client, now in development; APNs is
 deferred. profile lock cancels network waits, saves pending drafts, and
 discards old worker events while the vault closes.
 
+iOS device-link authorization offers saved-password biometrics and native
+password AutoFill. the form stays open during authorization and shows
+failed attempts inline. message times remain visible without hover. the
+Server access invitation choice explains unavailable invitation credit.
+
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,
 explicit Send, and background profile locking. the native host uses

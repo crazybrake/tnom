@@ -434,6 +434,20 @@ no entry conditions or login method have been selected.
 
 ## iOS push notifications
 
+owner requirements on 2026-11-30: implement notifications as a separate,
+optional mechanism, apart from message sync and delivery. the setting is
+off by default. while off, do not request notification permission, register
+for remote notifications, register a device token with a server, or start
+notification traffic. a notification carries only the generic fact that new
+messages exist: no message content, sender, chat, or message identifier.
+the settings must explain the metadata exposure before opt-in. the
+notification design must define disablement and removal of an earlier
+registration; message sync must work without this mechanism.
+
+these requirements supersede the earlier deferral as the requested next
+work. APNs is still not implemented. token routing and timing exposure need
+a design before implementation; no claim of metadata-free push is made.
+
 owner decision 2026-11-14: the first iOS client has no APNs integration.
 this is an accepted limit of the planned client, not an implemented
 feature. sync runs while the app is active and resumes after the user opens
@@ -1193,8 +1207,6 @@ wishes of the owner, 2026-11-19, for `tnom-gui`:
    line breaks, and its trailing spaces and line breaks, so that a chat has
    no empty lines (also in the owner's `TODO.md`). do it in the core, so
    that the terminal client does the same.
-4. the time of each message is always on screen, not only under the mouse
-   pointer.
 5. clear a chat: an action that removes all messages of a chat on this
    device (the deletion rules of one message apply: say if it removes them
    for this device only or for each member).
@@ -1216,6 +1228,12 @@ wishes of the owner, 2026-11-19, for `tnom-gui`:
 the reply with a quote is in the section "reply to a message" (stage E).
 
 ## the look of the GUI as a theme
+
+owner request on 2026-11-30: provide usable iOS themes with coherent,
+readable colors. current iOS appearance controls tint the background and
+select chat-circle colors; they do not define a full theme. agree on the
+light and dark palettes, text contrast, message bubbles, controls, and
+selection colors before implementation.
 
 wish of the owner, 2026-11-19: the look of `tnom-gui` (the forms of the
 elements, the colors, the shadows, the fonts, and the like) lives apart

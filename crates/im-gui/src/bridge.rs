@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 /// each 16 ms and redraws when it returns true.
 pub struct Bridge {
     pub session: Session,
+    pub platform: Option<std::sync::Arc<dyn crate::platform::Platform>>,
     /// The names of the actions that the views performed.
     #[cfg(test)]
     pub performed: Vec<String>,
@@ -23,6 +24,7 @@ impl Bridge {
         session.state.set_auto_select(ViewId::MAIN, false);
         Ok(Self {
             session,
+            platform: None,
             #[cfg(test)]
             performed: Vec::new(),
         })

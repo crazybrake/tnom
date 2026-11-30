@@ -83,6 +83,9 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        bridge.update(cx, |bridge, _| {
+            bridge.platform = Some(platform.clone());
+        });
         let state = &bridge.read(cx).session.state;
         let profile = state.path.clone();
         let failures = state.startup_failures;
@@ -382,13 +385,23 @@ impl Render for Root {
     ) -> impl IntoElement {
         let open = matches!(self.phase, Seen::Open);
         crate::mobile::password_input(
-            !open
+            (open
                 && matches!(
-                    self.flow.screen,
-                    Screen::NewPassword
-                        | Screen::Confirm
-                        | Screen::Password,
-                ),
+                    self.bridge
+                        .read(cx)
+                        .session
+                        .state
+                        .view_in(ViewId::MAIN)
+                        .panel,
+                    im_app::state::Panel::LinkPassword
+                ))
+                || (!open
+                    && matches!(
+                        self.flow.screen,
+                        Screen::NewPassword
+                            | Screen::Confirm
+                            | Screen::Password,
+                    )),
         );
         if !open || self.flow.shows() {
             let screen = self.flow.screen;

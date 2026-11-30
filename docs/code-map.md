@@ -313,6 +313,11 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [iOS input probe][ios-probe]: the initial keyboard experiment.
 - [iOS input handoff](../apps/ios/input_handoff.rs): Objective-C reference
   ownership and window backpointers, shared by the backend and host tests.
+- [iOS shadow document](../apps/ios/native_document.rs): synchronizes the
+  focused GPUI field with UIKit context and forwards native replacement and
+  composition edits.
+- [iOS text edit ranges](../apps/ios/text_edit.rs): calculates minimal
+  replacements in UTF-16 units, with standalone range regressions.
 - [iOS floating cursor](../apps/ios/floating_cursor.rs): routes the
   software keyboard trackpad gesture to the focused GPUI input.
 - [iOS native input tests](../apps/ios/tests/): a UIKit host for the

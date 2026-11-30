@@ -1007,7 +1007,6 @@ impl NewChat {
                     .label(label)
                     .debug_selector(move || label.into())
                     .selected(self.with_access == access)
-                    .disabled(access && problem.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.with_access = access;
                         cx.notify();
@@ -1022,7 +1021,7 @@ impl NewChat {
             .child(div().text_sm().text_color(muted).child(format!(
                 "Server access includes a private chat and uses {cost}."
             )))
-            .children(problem.map(|reason| {
+            .children(problem.filter(|_| self.with_access).map(|reason| {
                 div()
                     .debug_selector(|| "invite-access-reason".into())
                     .text_sm()
@@ -1438,6 +1437,37 @@ mod tests {
             bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
             ["ContactAccess Ann note from work", "Contact Bob"]
         );
+    }
+
+    #[gpui::test]
+    fn phone_server_access_explains_a_blocked_invitation(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.snapshot.gateways[0].invite_balance =
+                Some((0, 0));
+            cx.notify();
+        });
+        choose_new_item(&view, "actions-invite", cx);
+        let at = cx.debug_bounds("Server access").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.with_access));
+        assert!(cx.debug_bounds("invite-access-reason").is_some());
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.chat_name.update(cx, |field, cx| {
+                    field.set_value("Ann", window, cx);
+                });
+                view.create_chat(window, cx);
+            });
+        });
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
+        let at = cx.debug_bounds("Private chat").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.with_access));
     }
 
     #[gpui::test]

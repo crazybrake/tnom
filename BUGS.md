@@ -3,6 +3,17 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS keyboard replacements leave an extra hyphen
+
+reported by the owner on 2026-11-30: a keyboard shortcut that should
+produce a dash produces `-—` instead.
+
+source fix: the bridge now retains UIKit context and replaces a matching
+GPUI UTF-16 range instead of clearing the native context after every
+character. range regressions pass for dashes, phrase expansion, emoji,
+Cyrillic text, and deletion. the exact owner sequence still needs a native
+simulator and physical-device check; keep this entry until that check.
+
 ## Reachability hides the iOS chat action sheet
 
 what a person sees: with the iPhone screen lowered by Reachability, tapping

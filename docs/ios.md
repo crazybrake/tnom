@@ -79,6 +79,24 @@ swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
+message times are always visible. in Invite someone, Server access remains
+selectable when unavailable, so the form can explain its reason. Create
+stays off until registration and invitation credit permit the action.
+
+Link a device uses a native password field, including system AutoFill. when
+the profile already has biometric unlock enabled, the form requests its
+protected Keychain password once. Use biometrics retries a cancelled
+request; manual password input remains available. the form stays open while
+authorization runs, blocks duplicate requests, and shows errors inline.
+closing the form or locking the profile discards a late biometric result.
+this does not enable biometric password storage without consent.
+
+UIKit retains the focused input context for smart dashes and system text
+replacement. edits replace the corresponding GPUI range once; ranges use
+UTF-16 units so an earlier emoji does not shift the replacement. native
+composition stays separate from ordinary committed edits.
+
+
 the owner chose centered popup windows on 2026-11-28. all app-owned menus
 and dialogs use the center of the available phone area: chat actions,
 message actions, member actions, forms, Settings, participant information

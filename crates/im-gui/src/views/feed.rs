@@ -846,8 +846,7 @@ fn bubble(
         div()
             .flex_none()
             .text_size(t.text_small)
-            .opacity(if at_cursor { 0.7 } else { 0. })
-            .group_hover("bubble", |style| style.opacity(0.7))
+            .opacity(0.7)
             .child(bubble.time.clone()),
     );
     if bubble.status == Status::Failed {

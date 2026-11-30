@@ -201,6 +201,84 @@ if 'include!("floating_cursor.rs");' not in text:
 """
     text = text.replace(marker, callbacks + marker)
     text += '\ninclude!("floating_cursor.rs");\n'
+# Keep a native shadow document for UIKit text replacement and smart dashes.
+start = text.index('        #[allow(deprecated)]\n        unsafe fn begin_edit(')
+end = text.index('        unsafe extern "C" fn has_text(', start)
+text = text[:start] + r"""        #[allow(deprecated)]
+        unsafe fn begin_edit(this: *mut AnyObject) {
+            let depth = *(*this).get_ivar::<usize>("gpui_edit_depth");
+            *(*this).get_mut_ivar::<usize>("gpui_edit_depth") += 1;
+            if depth == 0 {
+                let window: *mut c_void = *(*this).get_ivar(GPUI_WINDOW_IVAR);
+                if !window.is_null() {
+                    (&*window.cast::<IosWindow>()).sync_native_document(this);
+                }
+            }
+        }
+
+        #[allow(deprecated)]
+        unsafe fn end_edit(this: *mut AnyObject) {
+            let depth = *(*this).get_ivar::<usize>("gpui_edit_depth");
+            if depth == 1 {
+                let window: *mut c_void = *(*this).get_ivar(GPUI_WINDOW_IVAR);
+                if !window.is_null() {
+                    (&*window.cast::<IosWindow>()).commit_native_document(this);
+                }
+            }
+            *(*this).get_mut_ivar::<usize>("gpui_edit_depth") -= 1;
+        }
+
+""" + text[end:]
+# Refresh context after GPUI focus, cursor movement, or hardware editing.
+marker = '        unsafe extern "C" fn has_text('
+callback = r"""        #[allow(deprecated)]
+        unsafe extern "C" fn sync_document(this: *mut AnyObject, _: Sel) {
+            let focused: Bool = msg_send![this, isFirstResponder];
+            if focused.as_bool()
+                && *(*this).get_ivar::<usize>("gpui_edit_depth") == 0
+            {
+                begin_edit(this);
+                *(*this).get_mut_ivar::<usize>("gpui_edit_depth") -= 1;
+            }
+        }
+
+"""
+if 'fn sync_document(' not in text:
+    text = text.replace(marker, callback + marker)
+marker = '        unsafe {\n            decl.add_method(\n                sel!(hasText),'
+registration = r"""        unsafe {
+            decl.add_method(
+                sel!(gpuiSyncDocument),
+                sync_document as unsafe extern "C" fn(*mut AnyObject, Sel),
+            );
+        }
+
+"""
+if 'sel!(gpuiSyncDocument),' not in text:
+    if text.count(marker) != 1:
+        raise RuntimeError('native document callback anchor changed')
+    text = text.replace(marker, registration + marker)
+marker = '        *self.input_handler.borrow_mut() = Some(input_handler);'
+refresh = r"""
+        unsafe {
+            let input = self.text_input_view.get();
+            let _: () = msg_send![class!(NSObject),
+                cancelPreviousPerformRequestsWithTarget: input,
+                selector: sel!(gpuiSyncDocument),
+                object: ptr::null::<AnyObject>()];
+            let _: () = msg_send![input,
+                performSelector: sel!(gpuiSyncDocument),
+                withObject: ptr::null::<AnyObject>(), afterDelay: 0.0_f64];
+        }
+"""
+if 'selector: sel!(gpuiSyncDocument)' not in text:
+    if text.count(marker) != 1:
+        raise RuntimeError('native document focus anchor changed')
+    text = text.replace(marker, marker + refresh)
+if 'include!("native_document.rs");' not in text:
+    text += '\ninclude!("native_document.rs");\n'
+for name in ['native_document.rs', 'text_edit.rs']:
+    (source / 'src/ios' / name).write_bytes((ROOT / name).read_bytes())
 window.write_text(text)
 (source / "src/ios/floating_cursor.rs").write_bytes(
     (ROOT / "floating_cursor.rs").read_bytes())

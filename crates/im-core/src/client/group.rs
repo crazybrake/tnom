@@ -1532,6 +1532,8 @@ impl Client {
         let state = self.state()?;
         let index = state.chat_index(&id)?;
         let chat = state.chats[index].clone();
+        // Saved messages are no chat to leave; this keeps the notes.
+        ensure!(!chat.saved, "saved messages stay");
         if chat.kind == GroupKind::Direct {
             return self.leave_direct(&chat);
         }
@@ -1576,6 +1578,7 @@ impl Client {
         let state = self.state()?;
         let index = state.chat_index(&id)?;
         let chat = state.chats[index].clone();
+        ensure!(!chat.saved, "saved messages stay");
         owner_may_go(&chat)?;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;

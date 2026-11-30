@@ -310,6 +310,20 @@ authenticity in that case.
   `a_part_does_not_open_with_another_number_or_key`,
   `a_part_that_comes_twice_is_applied_once`.
 
+### i5: saved messages
+
+- attack: the server reads the notes of the person to self.
+- control: a note goes only in the sealed self event `note`, to the own
+  leaves of the self group; the server keeps its ciphertext in the self log
+  for at most 14 days, and each device keeps the note in its encrypted
+  vault. a note that the person deletes before it went never leaves the
+  device.
+- limit: the server sees the size and the time of each note, also on a
+  profile with one device. a deleted note that went stays as ciphertext in
+  the self log until the log drops it.
+- evidence: `a_note_shows_on_the_other_device`,
+  `a_note_deleted_before_it_went_never_leaves`.
+
 ### d4: a transfer log fills the server
 
 - attack: a person with access makes transfer logs, which drop nothing, to

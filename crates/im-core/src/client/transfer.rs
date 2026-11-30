@@ -1384,7 +1384,15 @@ impl Client {
                     self.drop_self_event(None)?;
                     continue;
                 }
-                Sealed::Ready(bytes) => Blob::new(bytes)?,
+                // An event too large for a record would stop each event
+                // after it, so it goes.
+                Sealed::Ready(bytes) => match Blob::new(bytes) {
+                    Ok(record) => record,
+                    Err(_) => {
+                        self.drop_self_event(None)?;
+                        continue;
+                    }
+                },
             };
             let gateway = state.home()?.id;
             let appended = self.mailboxes.get(&state, gateway)?.request(

@@ -190,3 +190,57 @@ fn get_older_messages_brings_missed_notes() -> Result<()> {
     assert_eq!(notes(&phone)?, numbered(5));
     Ok(())
 }
+
+#[test]
+fn a_note_too_large_for_a_record_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = linked(&fixture)?;
+    let chat = alice.saved_chat()?;
+    // control characters grow six times in JSON
+    let big = "\u{1}".repeat(22_000);
+    assert!(alice.send(chat.clone(), &big).is_err());
+    alice.send(chat, "after")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(notes(&phone)?, vec!["after".to_owned()]);
+    Ok(())
+}
+
+#[test]
+fn the_saved_chat_needs_no_verification() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    alice.saved_chat()?;
+    let chat = saved(&alice)?;
+    assert_eq!(chat.verification, im_core::client::Verification::Verified);
+    Ok(())
+}
+
+#[test]
+fn a_note_deleted_before_it_went_never_leaves() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = linked(&fixture)?;
+    let chat = alice.saved_chat()?;
+    fixture.fault(Fault::Down);
+    let id = alice.send(chat.clone(), "typed offline")?;
+    alice.delete_message(chat, &id)?;
+    // only the delete waits; the note itself is gone from the outbox
+    assert_eq!(alice.self_outbox_len()?, 1);
+    fixture.fault(Fault::None);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    // the phone never got the note, so it has no saved chat at all
+    assert!(phone.snapshot()?.chats.iter().all(|c| !c.saved));
+    Ok(())
+}
+
+#[test]
+fn the_saved_chat_cannot_be_left_deleted_or_renamed() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let chat = alice.saved_chat()?;
+    alice.send(chat.clone(), "keep me")?;
+    assert!(alice.leave(chat.clone()).is_err());
+    assert!(alice.delete_here(chat.clone()).is_err());
+    assert!(alice.rename(chat, "x").is_err());
+    assert_eq!(notes(&alice)?, vec!["keep me".to_owned()]);
+    Ok(())
+}

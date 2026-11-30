@@ -1784,6 +1784,7 @@ impl Client {
     }
 
     pub fn rename(&mut self, id: ChatId, name: &str) -> Result<()> {
+        ensure!(!self.is_saved(&id)?, "saved messages keep their name");
         let name = name.trim();
         ensure!(
             !name.is_empty()
@@ -1882,7 +1883,10 @@ impl Client {
             .map(|history| history.from);
         let mut chats = Vec::new();
         for chat in state.chats.iter().filter(|chat| !chat.departing) {
-            let verification = if chat.candidate.is_some() {
+            // Notes to self have no peer: nothing to compare.
+            let verification = if chat.saved {
+                Verification::Verified
+            } else if chat.candidate.is_some() {
                 Verification::KeyChanged
             } else if chat.verified.as_ref().is_some_and(|record| {
                 Some(&record.peer) == chat.peer.as_ref()

@@ -1142,7 +1142,9 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
 1. `note`, from any device: `id`, `text` (at most the limit of a chat
    text), and `at`, a note of the person to self (saved messages). each
    other own device puts it into its local chat "Saved messages", as an own
-   text; a note with an ID that the chat has is skipped.
+   text; a note with an ID that the chat has is skipped. a note whose event
+   would not fit a record is refused at the send ("message limit"), and an
+   old build ignores both kinds.
 1. `note_deleted`, from any device: `id`; each other own device erases the
    text of that note.
 1. `history_ask`, from any device to the primary: `again` (true when the

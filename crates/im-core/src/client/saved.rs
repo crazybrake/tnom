@@ -13,6 +13,23 @@ use zeroize::Zeroize;
 /// The name of the chat on each screen.
 pub(super) const SAVED_LABEL: &str = "Saved messages";
 
+/// The most bytes of the JSON of a note event: under a record, with room
+/// for the seal of the self group.
+const MAX_NOTE_JSON: usize = im_wire::MAX_ENVELOPE - 8 * 1024;
+
+// A note whose event fits a record; control characters grow six times
+// in JSON.
+fn fits(text: &str) -> bool {
+    let event = SelfApp::Note {
+        version: EVENT_VERSION,
+        id: "0".repeat(64),
+        text: text.to_owned(),
+        at: u64::MAX,
+    };
+    serde_json::to_vec(&event)
+        .is_ok_and(|json| json.len() <= MAX_NOTE_JSON)
+}
+
 /// The index of the saved chat.
 pub(super) fn saved_index(state: &State) -> Option<usize> {
     state.chats.iter().position(|chat| chat.saved)
@@ -102,7 +119,7 @@ impl Client {
     /// Writes a note. It waits in the self outbox when the network is
     /// down, as a chat text waits in the outbox.
     pub(super) fn send_note(&mut self, text: &str) -> Result<MessageId> {
-        ensure!(text.len() <= MAX_TEXT, "message limit");
+        ensure!(text.len() <= MAX_TEXT && fits(text), "message limit");
         let id = self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = saved_index(&state)
@@ -140,6 +157,10 @@ impl Client {
                 .own
                 .as_mut()
                 .ok_or_else(|| anyhow!("no self group"))?;
+            // A note that never left goes without a trace.
+            own.outbox.retain(|app| {
+                !matches!(app, SelfApp::Note { id, .. } if id == message)
+            });
             own.outbox.push(SelfApp::NoteDeleted {
                 version: EVENT_VERSION,
                 id: message.to_owned(),

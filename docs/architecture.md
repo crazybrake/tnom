@@ -53,6 +53,15 @@ each request the task takes the logs that it wrote
 costs a task and a little memory, no CPU (500 waiting watches run no
 request: `five_hundred_waiting_watches_run_no_request`).
 
+`Notices` also counts the writes (an epoch) and keeps the epoch of the last
+write of each log. each connection keeps the epoch at the start of its last
+`watch`; a log written after it is news for the next `watch`, so a write
+that moves no log number between two watches is not lost
+(`a_delete_between_two_watches_wakes_the_next`). the first `watch` of a
+connection answers at once with each log. the write of a reply has the same
+limit as a read (`--idle-timeout`), so a client that does not read frees
+its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
+
 ## the connections of a client
 
 - the client keeps one TLS connection to each gateway of its profile, made
@@ -89,12 +98,14 @@ for each open profile:
   server with `watch-v1`, each ready chat log and the self log with its
   cursor. a watcher is one thread with a connection of its own
   (`Client::watch_mailbox`, a new connection as `Mailboxes::apart`) that
-  sends `watch` with a wait of 60 s (deadline 70 s) and wakes the worker on
-  news (`Wake::News`) or on a failure (`Wake::Lost`). after a wake it waits
-  for the next list; when the cursors did not move within a second, the
-  next `watch` waits a pause of 1 s, doubled up to 60 s. a lost watcher
-  connects again after the same pause. at lock the worker stops the
-  watchers; a stop waits at most one `watch`, in the watcher thread.
+  sends `watch` with a wait of 60 s (deadline 70 s: a `watch` is the one
+  request that is not cut at `TIMEOUT`, `im_net::request_deadline`) and
+  wakes the worker on news (`Wake::News`) or on a failure (`Wake::Lost`).
+  after a wake it waits for the next list; when the cursors did not move
+  within a second, the next `watch` waits a pause of 1 s, doubled up to 60
+  s. a lost watcher connects again after the same pause. at lock the worker
+  stops the watchers; a stop waits at most one `watch`, in the watcher
+  thread.
 - the screen thread never calls the network or the vault
   ([coding style](rules/code.md), "waits and locks"). `tnom-gui` reads the
   events in a timer task each 16 ms (`Bridge::pump`); `tnom` reads them in

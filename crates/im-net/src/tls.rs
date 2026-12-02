@@ -133,7 +133,11 @@ impl Channel for TlsChannel<ClientConnection> {
         &mut self,
         deadline: Option<Instant>,
     ) -> io::Result<()> {
-        self.stream.sock.set_deadline(operation_deadline(deadline));
+        // the caller gives the deadline of its request (TIMEOUT at most,
+        // or the long one of a `watch`)
+        let deadline =
+            deadline.unwrap_or_else(|| operation_deadline(None));
+        self.stream.sock.set_deadline(deadline);
         self.stream.sock.check()
     }
 }

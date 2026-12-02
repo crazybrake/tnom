@@ -1780,3 +1780,27 @@ is outside the iOS quality fixes.
 (`items_after_test_module`). fix: move the test module to the end of the
 file. found on `feat/async-io` on 2026-12-02; the branch does not touch the
 file.
+
+## async I/O part 1 review residuals
+
+found in the final review of `feat/async-io` on 2026-12-02; not fixed in
+part 1:
+
+- a frame header makes the server allocate the whole body (up to 256 KiB)
+  before the body comes: 10 000 connections that send only a header take
+  about 2.5 GiB until the idle timeout. read the body in parts. measure in
+  the load tests.
+- `tnomd` does not check the limit of open files (RLIMIT_NOFILE) at start
+  against `--max-connections`; an accept that fails pauses 100 ms.
+- the watcher backs off only when a pass answers in under a second
+  (`QUICK`); the check that the list did not change is enough.
+- a stop of a watcher can wait its pause (up to 60 s) plus one `watch`.
+- `watch` answers `changed` for a gone log before it checks the token: a
+  caller can learn that a log ID is gone (IDs are random 32 bytes).
+- logs after the first 1024 of one gateway sync only at the heartbeat.
+- one revoked read token fails the whole `watch`; the gateway then polls
+  each second and tries a new watcher after each pause.
+- the tick of `stats.json` waits for the lock of the service inside the
+  select loop of `run_async`; new connections wait for that time.
+- the test fixture (`Direct`) does not answer the first `watch` of a
+  connection at once, as `tnomd` does.

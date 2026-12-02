@@ -1,5 +1,5 @@
 use crate::{
-    deadline::{operation_deadline, remaining},
+    deadline::{operation_deadline, remaining, request_deadline},
     Cancellation, Channel, Connector, TlsConnector,
 };
 use anyhow::{anyhow, ensure, Context, Result};
@@ -76,7 +76,7 @@ impl Mailbox for RemoteMailbox {
     }
 
     fn request(&mut self, operation: Operation) -> Result<Reply> {
-        let deadline = operation_deadline(self.deadline);
+        let deadline = request_deadline(&operation, self.deadline);
         remaining(deadline)?;
         let (request, limit) = self.prepare(operation)?;
         let mut channel = self

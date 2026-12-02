@@ -479,9 +479,7 @@ impl Mailbox for LazyMailbox {
 
     fn request(&mut self, operation: Operation) -> Result<Reply> {
         tracing::debug!(operation = operation.kind(), "request");
-        let local = Instant::now() + Duration::from_secs(10);
-        let deadline =
-            self.deadline.map_or(local, |outer| outer.min(local));
+        let deadline = im_net::request_deadline(&operation, self.deadline);
         // The server closes an idle connection, so a request on an old
         // connection can fail before it arrives. One new connection then
         // tries again; the client handles a record that came twice.
@@ -929,10 +927,7 @@ fn run(
         let wakes: Vec<Wake> = watchers.wakes().try_iter().collect();
         for wake in wakes {
             woken = true;
-            match wake {
-                Wake::News(gateway) => watchers.heard(gateway),
-                Wake::Lost(gateway) => watchers.lost(gateway),
-            }
+            watchers.handle(wake);
         }
         match received {
             Ok(Command::Unlock { path, password, setup })
@@ -1143,6 +1138,9 @@ fn run(
                 if cancellation.is_cancelled() {
                     continue;
                 }
+                // a failed pass (a refused push, a busy server) is tried
+                // again after a second, not at the next wake
+                asked |= result.is_err();
                 let online =
                     sync_online(&result, client.last_pass_answered());
                 let snapshot = client.snapshot();
@@ -1521,10 +1519,11 @@ mod tests {
         let (commands, _events) = served.alice();
         thread::sleep(Duration::from_millis(1500));
         let before = served.requests();
-        thread::sleep(Duration::from_secs(4));
+        // longer than the 10 s deadline of other requests: a watch waits
+        thread::sleep(Duration::from_secs(12));
         let spent = served.requests() - before;
         commands.send(Command::Quit).unwrap();
-        // a pass each second would run 4 passes of two fetches or more
+        // a pass each second would run 12 passes of two fetches or more
         assert!(spent <= 1, "an idle client ran {spent} requests");
     }
 

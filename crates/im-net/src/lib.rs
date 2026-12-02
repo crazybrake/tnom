@@ -5,6 +5,6 @@ mod resolver;
 mod tls;
 
 pub use connector::{Channel, Connector, TlsConnector};
-pub use deadline::Cancellation;
+pub use deadline::{request_deadline, Cancellation};
 pub use mailbox::RemoteMailbox;
 pub use tls::{accept, server_config, ServerChannel};

@@ -375,8 +375,10 @@ defines the selected architecture. no push implementation is present yet.
   wait, to use up the server.
 - control: a connection is a task, not a thread; at most
   `--max-connections` (default 10000) at one time; a connection with no
-  frame closes after `--idle-timeout` (default 120 s); a `watch` waits at
-  most 60 s and holds no lock; a byte during the wait ends the connection.
+  frame, or that does not read a reply, closes after `--idle-timeout`
+  (default 120 s); a failed accept (no file handle) pauses 100 ms; a
+  `watch` waits at most 60 s and holds no lock; a byte during the wait ends
+  the connection.
 - limit: the server learns that a client is online while its `watch` waits,
   and that its logs belong to one client, as it learns from the one
   connection of a sync pass (ADR 0004).

@@ -108,12 +108,18 @@ box IDs and all tokens are random 32-byte values.
   waits until a write to one of the logs (an append, a deleted record, a
   join post or answer, a removed log) or the end of `wait`, and answers
   `changed` with those logs, or with no log. the wait holds no lock. a
-  client sends `watch` only to a server that names `watch-v1`, on a
-  connection of its own, and sends nothing on that connection while the
-  `watch` waits: a closed connection or any byte during the wait ends the
-  connection. the server closes a connection with no frame for
-  `--idle-timeout` (default 120 s) and takes at most `--max-connections`
-  (default 10000) at one time; for example
+  write that moves no log number (a join post or answer, a deleted record)
+  between two `watch` requests of one connection is news for the second
+  one; the server cannot know what a client missed before the first `watch`
+  of a connection, so that one answers `changed` at once with each of its
+  logs. the `watch` of a client has a deadline of its wait plus 10 s, not
+  the 10 s of other requests. a client sends `watch` only to a server that
+  names `watch-v1`, on a connection of its own, and sends nothing on that
+  connection while the `watch` waits: a closed connection or any byte
+  during the wait ends the connection. the server closes a connection with
+  no frame for `--idle-timeout` (default 120 s), or that does not read a
+  reply for that time, and takes at most `--max-connections` (default
+  10000) at one time; for example
   `tnomd --max-connections 2000 --idle-timeout 300`.
 - `objects {}` asks where the module of large objects is. the reply
   `objects {endpoint}` names its `host:port`; none means the endpoint of

@@ -2,7 +2,7 @@
 //! the connection limit, and the idle timeout, over real TLS.
 use im_core::mailbox::Mailbox;
 use im_core::vault::Vault;
-use im_net::RemoteMailbox;
+use im_net::{Connector, RemoteMailbox, TlsConnector};
 use im_server::net::{serve, NetCounters, NetSettings};
 use im_server::QueueService;
 use im_wire::{
@@ -105,11 +105,49 @@ fn watch(
     log: &LogId,
     wait: u32,
 ) -> Vec<LogId> {
-    let logs = vec![WatchLog { log: log.clone(), read: READ, after: 0 }];
+    watch_after(mailbox, log, 0, wait)
+}
+
+fn watch_after(
+    mailbox: &mut RemoteMailbox,
+    log: &LogId,
+    after: u64,
+    wait: u32,
+) -> Vec<LogId> {
+    let logs = vec![WatchLog { log: log.clone(), read: READ, after }];
     match mailbox.request(Operation::Watch { logs, wait }).unwrap() {
         Reply::Changed { logs } => logs,
         other => panic!("{other:?}"),
     }
+}
+
+// The first watch of a connection names each log at once: the server
+// cannot know what the client missed before it.
+fn primed(server: &Server, log: &LogId) -> RemoteMailbox {
+    let mut client = connect(server);
+    assert_eq!(watch(&mut client, log, 1), vec![log.clone()]);
+    client
+}
+
+#[test]
+fn a_delete_between_two_watches_wakes_the_next() {
+    let server = start(64, Duration::from_secs(60));
+    let mut writer = connect(&server);
+    let log = log(&mut writer);
+    append(&mut writer, &log);
+    let mut watcher = connect(&server);
+    assert_eq!(watch_after(&mut watcher, &log, 1, 1), vec![log.clone()]);
+    // a write that moves no seq, between this answer and the next watch
+    writer
+        .request(Operation::DeleteRecord {
+            log: log.clone(),
+            seq: 1,
+            token: Fixed([4; 32]),
+        })
+        .unwrap();
+    let started = Instant::now();
+    assert_eq!(watch_after(&mut watcher, &log, 1, 5), vec![log]);
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
@@ -126,7 +164,7 @@ fn a_watch_wakes_on_an_append_from_another_connection() {
     let server = start(64, Duration::from_secs(60));
     let mut writer = connect(&server);
     let log = log(&mut writer);
-    let mut watcher = connect(&server);
+    let mut watcher = primed(&server, &log);
     let watched = log.clone();
     let started = Instant::now();
     let waiting = thread::spawn(move || watch(&mut watcher, &watched, 8));
@@ -142,6 +180,7 @@ fn a_watch_ends_at_its_wait() {
     let server = start(64, Duration::from_secs(60));
     let mut client = connect(&server);
     let log = log(&mut client);
+    let mut client = primed(&server, &log);
     let started = Instant::now();
     assert!(watch(&mut client, &log, 1).is_empty());
     assert!(started.elapsed() >= Duration::from_millis(900));
@@ -153,7 +192,7 @@ fn a_closed_watch_frees_its_slot() {
     let mut first = connect(&server);
     let log = log(&mut first);
     drop(first);
-    let mut watcher = connect(&server);
+    let mut watcher = primed(&server, &log);
     watcher
         .set_deadline(Some(Instant::now() + Duration::from_millis(500)));
     let logs = vec![WatchLog { log, read: READ, after: 0 }];
@@ -193,7 +232,7 @@ fn five_hundred_waiting_watches_run_no_request() {
     let log = log(&mut writer);
     let mut waiting = Vec::new();
     for _ in 0..500 {
-        let mut client = connect(&server);
+        let mut client = primed(&server, &log);
         let log = log.clone();
         waiting.push(thread::spawn(move || watch(&mut client, &log, 6)));
     }
@@ -207,4 +246,52 @@ fn five_hundred_waiting_watches_run_no_request() {
     for handle in waiting {
         assert_eq!(handle.join().unwrap(), vec![log.clone()]);
     }
+}
+
+#[test]
+fn a_client_that_does_not_read_is_closed_at_the_idle_timeout() {
+    let server = start(64, Duration::from_millis(800));
+    let mut writer = connect(&server);
+    let log = log(&mut writer);
+    for _ in 0..8 {
+        writer
+            .request(Operation::Append {
+                log: log.clone(),
+                write: WRITE,
+                record: Blob::new(vec![7; 100_000]).unwrap(),
+                record_hash: None,
+            })
+            .unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut channel = TlsConnector
+        .connect_deadline(&server.endpoint, server.pin.clone(), deadline)
+        .unwrap();
+    // large replies that the client never reads, until the writes stall
+    let fetch = im_wire::Request {
+        version: im_wire::PROTOCOL_VERSION,
+        request_id: 1,
+        operation: Operation::Fetch {
+            log,
+            read: READ,
+            after: 0,
+            limit: im_wire::MAX_FETCH,
+        },
+    };
+    for _ in 0..200 {
+        if im_wire::write_frame(&mut channel, &fetch).is_err() {
+            break;
+        }
+    }
+    // the connection stays open: only the timeout of the server can
+    // free its task
+    let started = Instant::now();
+    while server.counters.active.load(Ordering::Acquire) > 0
+        && started.elapsed() < Duration::from_secs(5)
+    {
+        thread::sleep(Duration::from_millis(100));
+    }
+    // the writer closed at its idle timeout, the stalled one too
+    assert_eq!(server.counters.active.load(Ordering::Acquire), 0);
+    drop((channel, writer));
 }

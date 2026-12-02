@@ -28,11 +28,13 @@ pub enum Wake {
     /// A watched log of this server has news: run a pass.
     News(GatewayId),
     /// The watch of this server failed (network, refused): run a pass,
-    /// which refreshes the tokens, and connect again after a pause.
-    Lost(GatewayId),
+    /// which refreshes the tokens, and connect again after a pause. The
+    /// number names the watcher, so a late loss drops no newer one.
+    Lost(GatewayId, u64),
 }
 
 struct Handle {
+    id: u64,
     lists: Sender<Vec<WatchLog>>,
     stop: Arc<AtomicBool>,
 }
@@ -44,6 +46,7 @@ pub struct Watchers {
     wakes: Sender<Wake>,
     woken: Receiver<Wake>,
     wait: u32,
+    next: u64,
 }
 
 impl Watchers {
@@ -56,6 +59,7 @@ impl Watchers {
             wakes,
             woken,
             wait: wait.min(MAX_WATCH_WAIT),
+            next: 0,
         }
     }
 
@@ -103,16 +107,36 @@ impl Watchers {
             let (lists, list) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let _ = lists.send(target.logs);
+            self.next += 1;
+            let id = self.next;
             let (wakes, gateway, wait) =
                 (self.wakes.clone(), target.gateway, self.wait);
             let flag = stop.clone();
             let spawned = thread::Builder::new()
                 .name("watch".into())
                 .spawn(move || {
-                    watch(mailbox, gateway, list, flag, wakes, wait)
+                    let ids = (gateway, id);
+                    watch(mailbox, ids, list, flag, wakes, wait)
                 });
             if spawned.is_ok() {
-                self.threads.insert(gateway, Handle { lists, stop });
+                self.threads.insert(gateway, Handle { id, lists, stop });
+            }
+        }
+    }
+
+    /// Takes a wake of a watcher: news resets the pause of its server;
+    /// a loss counts only for the watcher that runs now.
+    pub fn handle(&mut self, wake: Wake) {
+        match wake {
+            Wake::News(gateway) => self.heard(gateway),
+            Wake::Lost(gateway, id) => {
+                let newer = self
+                    .threads
+                    .get(&gateway)
+                    .is_some_and(|handle| handle.id != id);
+                if !newer {
+                    self.lost(gateway);
+                }
             }
         }
     }
@@ -120,7 +144,9 @@ impl Watchers {
     /// A watcher of `gateway` ended: the next one waits a pause that
     /// doubles each time, up to `MAX_BACKOFF`.
     pub fn lost(&mut self, gateway: GatewayId) {
-        self.threads.remove(&gateway);
+        if let Some(handle) = self.threads.remove(&gateway) {
+            handle.stop.store(true, Ordering::Release);
+        }
         let pause = self
             .retry
             .get(&gateway)
@@ -178,7 +204,7 @@ fn next(pause: Duration) -> Duration {
 // next `watch` waits a pause.
 fn watch(
     mut mailbox: Box<dyn Mailbox>,
-    gateway: GatewayId,
+    (gateway, id): (GatewayId, u64),
     lists: Receiver<Vec<WatchLog>>,
     stop: Arc<AtomicBool>,
     wakes: Sender<Wake>,
@@ -188,8 +214,13 @@ fn watch(
     let mut pause = Duration::ZERO;
     let wait_for = Duration::from_secs(wait.into());
     loop {
-        while let Ok(newer) = lists.try_recv() {
-            logs = newer;
+        loop {
+            match lists.try_recv() {
+                Ok(newer) => logs = newer,
+                Err(mpsc::TryRecvError::Empty) => break,
+                // the worker dropped this watcher
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
         }
         if stop.load(Ordering::Acquire) {
             return;
@@ -223,7 +254,7 @@ fn watch(
                 }
             }
             Ok(_) | Err(_) => {
-                let _ = wakes.send(Wake::Lost(gateway));
+                let _ = wakes.send(Wake::Lost(gateway, id));
                 return;
             }
         }
@@ -319,7 +350,7 @@ mod tests {
         let mut once = Some(Box::new(script) as Box<dyn Mailbox>);
         watchers.update(vec![target()], |_| Ok(once.take().unwrap()));
         let wake = watchers.wakes().recv_timeout(Duration::from_secs(2));
-        assert_eq!(wake, Ok(Wake::Lost(0)));
+        assert!(matches!(wake, Ok(Wake::Lost(0, _))));
         watchers.lost(0);
         // no new watcher before the pause ends
         let mut opened = false;
@@ -329,6 +360,29 @@ mod tests {
         });
         assert!(!opened);
         assert!(watchers.watched().is_empty());
+    }
+
+    #[test]
+    fn an_old_loss_does_not_drop_the_new_watcher() {
+        let refused = Err(anyhow::anyhow!("connection reset"));
+        let replies = Arc::new(Mutex::new(vec![refused]));
+        let count = Arc::new(Mutex::new(0));
+        let mut watchers = Watchers::new(1);
+        let first = Script { replies, count, pause: Duration::ZERO };
+        let mut once = Some(Box::new(first) as Box<dyn Mailbox>);
+        watchers.update(vec![target()], |_| Ok(once.take().unwrap()));
+        let old = watchers.wakes().recv_timeout(Duration::from_secs(2));
+        let old = old.unwrap();
+        thread::sleep(Duration::from_millis(100));
+        // a pass ended before the worker read the loss: a new watcher
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let count = Arc::new(Mutex::new(0));
+        let second = Script { replies, count, pause: Duration::ZERO };
+        let mut once = Some(Box::new(second) as Box<dyn Mailbox>);
+        watchers.update(vec![target()], |_| Ok(once.take().unwrap()));
+        watchers.handle(old);
+        assert_eq!(watchers.watched(), vec![0]);
+        assert!(!watchers.retrying());
     }
 
     #[test]

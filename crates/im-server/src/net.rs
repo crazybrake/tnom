@@ -22,6 +22,8 @@ use zeroize::Zeroizing;
 
 /// The time of a TLS handshake.
 const HANDSHAKE: Duration = Duration::from_secs(10);
+/// The pause after a failed accept.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 /// The limits of the connections.
 #[derive(Clone, Debug)]
@@ -61,46 +63,89 @@ struct Waiter {
 /// The waiters of one log, each with its ID.
 type Waiters = Vec<(u64, Arc<Waiter>)>;
 
-/// The waiting `watch` requests of each log.
+#[derive(Default)]
+struct Inner {
+    waiters: HashMap<LogId, Waiters>,
+    /// One more at each write that wakes waiters.
+    epoch: u64,
+    /// The epoch of the last write to each log.
+    last: HashMap<LogId, u64>,
+    next: u64,
+}
+
+/// The waiting `watch` requests of each log, and the epoch of the last
+/// write to each, so that a write between two watches of a connection
+/// (also one that moves no `seq`: a join post, a deleted record) is news
+/// for the next one.
 #[derive(Default)]
 struct Notices {
-    waiters: Mutex<HashMap<LogId, Waiters>>,
-    next: AtomicU64,
+    inner: Mutex<Inner>,
+}
+
+/// A waiter in place, with the epoch at its start and the logs that had
+/// a write since the previous watch of its connection.
+struct Registered {
+    id: u64,
+    waiter: Arc<Waiter>,
+    epoch: u64,
+    missed: Vec<LogId>,
 }
 
 impl Notices {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     // A waiter for these logs. It is in place before the check of the
-    // logs, so a write between the check and the wait wakes it.
-    fn register(&self, logs: &[LogId]) -> (u64, Arc<Waiter>) {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+    // logs, so a write between the check and the wait wakes it. With no
+    // `since` (the first watch of a connection) each log is missed.
+    fn register(&self, logs: &[LogId], since: Option<u64>) -> Registered {
+        let mut inner = self.lock();
+        inner.next += 1;
+        let id = inner.next;
+        let epoch = inner.epoch;
+        let missed = logs
+            .iter()
+            .filter(|log| {
+                since.is_none_or(|since| {
+                    inner.last.get(*log).is_some_and(|at| *at > since)
+                })
+            })
+            .cloned()
+            .collect();
         let waiter = Arc::new(Waiter::default());
-        let mut map =
-            self.waiters.lock().unwrap_or_else(|e| e.into_inner());
         for log in logs {
-            map.entry(log.clone()).or_default().push((id, waiter.clone()));
+            let list = inner.waiters.entry(log.clone()).or_default();
+            list.push((id, waiter.clone()));
         }
-        (id, waiter)
+        Registered { id, waiter, epoch, missed }
     }
 
     fn unregister(&self, id: u64, logs: &[LogId]) {
-        let mut map =
-            self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.lock();
         for log in logs {
-            if let Some(list) = map.get_mut(log) {
+            if let Some(list) = inner.waiters.get_mut(log) {
                 list.retain(|(known, _)| *known != id);
                 if list.is_empty() {
-                    map.remove(log);
+                    inner.waiters.remove(log);
                 }
             }
         }
     }
 
-    /// Wakes each waiter of each log. A waiter that does not wait yet
-    /// keeps the wake (a permit of `Notify`).
+    /// Notes the write of each log and wakes its waiters. A waiter that
+    /// does not wait yet keeps the wake (a permit of `Notify`).
     fn fire(&self, logs: &[LogId]) {
-        let map = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        if logs.is_empty() {
+            return;
+        }
+        let mut inner = self.lock();
+        inner.epoch += 1;
+        let epoch = inner.epoch;
         for log in logs {
-            for (_, waiter) in map.get(log).into_iter().flatten() {
+            inner.last.insert(log.clone(), epoch);
+            for (_, waiter) in inner.waiters.get(log).into_iter().flatten()
+            {
                 let mut hit =
                     waiter.hit.lock().unwrap_or_else(|e| e.into_inner());
                 if !hit.contains(log) {
@@ -142,7 +187,13 @@ pub async fn serve(
             () = &mut stop => return Ok(()),
             accepted = listener.accept() => match accepted {
                 Ok(pair) => pair,
-                Err(_) => continue,
+                // out of file handles, for example: a pause, so that
+                // the loop does not spin
+                Err(error) => {
+                    tracing::warn!(%error, "accept failed");
+                    tokio::time::sleep(ACCEPT_PAUSE).await;
+                    continue;
+                }
             },
         };
         let Ok(slot) = slots.clone().try_acquire_owned() else {
@@ -171,6 +222,8 @@ async fn connection(
     let tls =
         tokio::time::timeout(HANDSHAKE, acceptor.accept(socket)).await??;
     let (mut reader, mut writer) = tokio::io::split(tls);
+    // the epoch at the start of the last answered watch
+    let mut since = None;
     loop {
         let idle = shared.settings.idle_timeout;
         let Ok(body) =
@@ -183,12 +236,14 @@ async fn connection(
             Err(refused) => refused,
             Ok(request) => match &request.operation {
                 Operation::Watch { .. } => {
-                    watch(shared, request, &mut reader).await?
+                    watch(shared, request, &mut since, &mut reader).await?
                 }
                 _ => run(shared, request).await?,
             },
         };
-        write_frame(&mut writer, &response).await?;
+        // a client that does not read its replies closes as an idle one
+        let written = write_frame(&mut writer, &response);
+        tokio::time::timeout(idle, written).await??;
     }
 }
 
@@ -233,6 +288,7 @@ async fn run(shared: &Shared, request: Request) -> Result<Response> {
 async fn watch<R: AsyncRead + Unpin>(
     shared: &Shared,
     request: Request,
+    since: &mut Option<u64>,
     reader: &mut R,
 ) -> Result<Response> {
     let Operation::Watch { logs, wait } = &request.operation else {
@@ -241,18 +297,26 @@ async fn watch<R: AsyncRead + Unpin>(
     let ids: Vec<LogId> =
         logs.iter().map(|entry| entry.log.clone()).collect();
     let wait = Duration::from_secs(u64::from((*wait).min(MAX_WATCH_WAIT)));
-    let (id, waiter) = shared.notices.register(&ids);
-    let first = run(shared, request.clone()).await;
-    let news = matches!(
-        &first,
-        Ok(Response { outcome: Outcome::Ok(Reply::Changed { logs }), .. })
-            if !logs.is_empty()
-    );
-    let failed = !matches!(
-        &first,
-        Ok(Response { outcome: Outcome::Ok(Reply::Changed { .. }), .. })
-    );
-    if news || failed {
+    let Registered { id, waiter, epoch, missed } =
+        shared.notices.register(&ids, *since);
+    // the check also checks each read token
+    let mut first = run(shared, request.clone()).await;
+    if let Ok(Response {
+        outcome: Outcome::Ok(Reply::Changed { logs }),
+        ..
+    }) = &mut first
+    {
+        *since = Some(epoch);
+        for log in missed {
+            if !logs.contains(&log) {
+                logs.push(log);
+            }
+        }
+        if !logs.is_empty() {
+            shared.notices.unregister(id, &ids);
+            return first;
+        }
+    } else {
         shared.notices.unregister(id, &ids);
         return first;
     }
@@ -315,16 +379,24 @@ mod tests {
     async fn a_write_between_check_and_wait_wakes() {
         let notices = Notices::default();
         let log: LogId = Fixed([1; 32]);
-        let (id, waiter) = notices.register(std::slice::from_ref(&log));
+        let one = std::slice::from_ref(&log);
+        let registered = notices.register(one, Some(0));
+        assert!(registered.missed.is_empty());
         // the write comes before the wait starts
-        notices.fire(std::slice::from_ref(&log));
+        notices.fire(one);
         let woke = tokio::time::timeout(
             Duration::from_millis(200),
-            waiter.notify.notified(),
+            registered.waiter.notify.notified(),
         )
         .await;
         assert!(woke.is_ok());
-        notices.unregister(id, std::slice::from_ref(&log));
-        assert!(notices.waiters.lock().unwrap().is_empty());
+        notices.unregister(registered.id, one);
+        assert!(notices.lock().waiters.is_empty());
+        // the next watch of the connection, from that epoch: no news;
+        // from before the write: the write is news
+        let later = notices.register(one, Some(registered.epoch + 1));
+        assert!(later.missed.is_empty());
+        let earlier = notices.register(one, Some(registered.epoch));
+        assert_eq!(earlier.missed, vec![log]);
     }
 }

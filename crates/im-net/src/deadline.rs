@@ -61,6 +61,18 @@ pub(crate) fn operation_deadline(outer: Option<Instant>) -> Instant {
     outer.map_or(local, |outer| outer.min(local))
 }
 
+/// The deadline of one request: `TIMEOUT` at most, but a `watch` waits
+/// by design and takes the deadline of its caller as it is.
+pub fn request_deadline(
+    operation: &im_wire::Operation,
+    outer: Option<Instant>,
+) -> Instant {
+    match (operation, outer) {
+        (im_wire::Operation::Watch { .. }, Some(outer)) => outer,
+        _ => operation_deadline(outer),
+    }
+}
+
 pub(crate) struct DeadlineSocket {
     socket: TcpStream,
     deadline: Instant,

@@ -1,0 +1,188 @@
+# how the system runs
+
+## status
+
+this document describes how `tnomd` and the clients run: processes,
+threads, connections, the sync cycle, the path of a message, the storage,
+and the limits. it is the state of `master` on 2026-12-02, before the async
+I/O stage. each change of these things (a thread, a connection model, a
+loop, a timer, a limit) updates this document in the same change
+([AGENTS.md](../AGENTS.md)). the format of the frames is in
+[protocol.md](protocol.md), the stored data in [storage.md](storage.md),
+the modules in [code-map.md](code-map.md).
+
+## the parts
+
+- `tnomd` (crate `im-server`): the log service. it keeps logs of encrypted
+  records, join boxes, and the data of access. it reads no message: each
+  record is MLS ciphertext or a sealed self event.
+- the clients: `tnom` (terminal, crate `im-tui`), `tnom-gui` (macOS, crate
+  `im-gui`), and the iOS app (`apps/ios`, GPUI Mobile, the same crates).
+  each one runs the same core.
+- the core: `im-core` (the `Client`: MLS, the vault, the sync pass),
+  `im-net` (TLS with a pinned key, the mailbox), `im-wire` (the frames),
+  `im-app` (the session of a screen and the worker thread).
+
+## the server
+
+one process. the threads:
+
+- the main thread: the accept loop (`listen` in
+  `crates/im-server/src/main.rs`). the listening socket is non-blocking;
+  with no new connection the loop sleeps `POLL` (50 ms) and tries again.
+  the same loop writes `stats.json` each `STATS_EVERY` (60 s) and reacts to
+  the signals (SIGTERM and SIGINT stop, SIGHUP opens the log file again,
+  SIGUSR1 writes counters to the log).
+- one OS thread for each connection (`serve_connection`). it reads a frame,
+  handles it, writes the reply, and waits for the next frame on a blocking
+  socket. there is no idle timeout: a connection that sends nothing keeps
+  its thread and its slot until the client closes it.
+- at most `MAX_CONNECTIONS` (64) connections at one time; the next one is
+  closed at once (`connection limit reached` in the log).
+
+each request takes one global lock: `Arc<Mutex<QueueService>>`. so the
+server handles one request at a time, whatever the number of threads.
+`QueueService::handle` runs the request in one transaction of its vault
+(SQLCipher). a request costs 0.3 to 1 ms on the server (`spent_us` in the
+log of `tnomd -vv`).
+
+the server never sends a frame by itself: it only answers a request. a
+client learns of a new record only when it asks (`fetch`).
+
+## the connections of a client
+
+- the client keeps one TLS connection to each gateway of its profile, made
+  at the first request of a pass and kept while it works (`Mailboxes` in
+  `crates/im-core/src/client/gateways.rs`). the TLS key of the server is
+  pinned; the profile holds the pin.
+- some requests go on a new connection of their own (`Mailboxes::apart`),
+  so that the server cannot link them by the connection, for example the
+  redeem of a right.
+- a request has a deadline (`TIMEOUT`, 10 s, in
+  `crates/im-net/src/deadline.rs`); a gateway that fails or answers
+  `unavailable` is skipped for the rest of the pass.
+- `Mailbox::request_many` writes several frames and then reads the replies
+  (pipelining), so the fetches of one pass to one gateway wait one round
+  trip, not one for each log.
+- all network calls block: rustls over a blocking `TcpStream`. there is no
+  async runtime (no tokio) in the workspace.
+
+## the worker and the screens
+
+`im-app` (`crates/im-app/src/worker.rs`) runs the core on one worker thread
+for each open profile:
+
+- the screen sends a `Command` on a channel; the worker runs it on the
+  `Client` and sends an `Event` with a new `Snapshot` back.
+- the worker waits for a command with a timeout and runs a sync pass
+  (`Client::sync`) each second (`last_sync.elapsed() >= 1 s`), also when
+  nothing happens. a send pushes its text at once (`Client::push`).
+- the screen thread never calls the network or the vault
+  ([coding style](rules/code.md), "waits and locks"). `tnom-gui` reads the
+  events in a timer task each 16 ms (`Bridge::pump`); `tnom` reads them in
+  its event loop (`POLL`, 40 ms, in `crates/im-tui/src/app.rs`).
+- at quit, a client waits at most a bounded time (`QUIT_LIMIT`) for the
+  worker, so that the drafts and the read markers go out.
+
+## one sync pass
+
+`Client::pass` in `crates/im-core/src/client/sync.rs`, in this order:
+
+1. make the self group when the profile has access and none (`retry_self`);
+   refresh the tokens and the key lists that are due.
+2. read the self log (`sync_self`): own devices, transfers of chats, own
+   data (3b), the move of the history (3c), notes.
+3. send the outbox (`flush`).
+4. fetch the first page of each ready log, one batch for each gateway
+   (`fetch_ready_logs`).
+5. for each chat by its stage: the join steps, or the read of its log and
+   the commits of a group (`sync_group`, `read_log`); caps, key lists, a
+   departure.
+6. the history to and from own devices (`upload_history`,
+   `download_history`), the first sync of own data, the read markers.
+7. send the self outbox (`flush_self`), then the outbox again; the asks for
+   access (`sync_asks`).
+
+a pass with no new record decodes and writes no state
+(`a_quiet_pass_decodes_and_writes_no_state`), but it still sends one
+`fetch` for each log of each chat and of the self group: a profile with N
+chats sends about N + 1 requests each second. with three clients open, an
+idle `tnomd` takes about 2 % of a CPU core (measured on 2026-12-02).
+
+## the path of a message
+
+1. `Client::send` seals the text with MLS (`App::Text`), puts it into the
+   history (`Queued`) and the outbox, and saves the state in one vault
+   transaction; then `Client::push` sends the outbox.
+2. the outbox appends the record to the log of the chat (`append` with the
+   write token); the reply gives its `seq`, and the entry becomes
+   `ServerAccepted`.
+3. each other member reads the record at its next sync pass (`fetch` with
+   the read token), opens it with MLS, puts it into its history, and sends
+   a receipt record.
+4. the worker sends a new snapshot to the screen.
+
+so a message reaches a peer within about one second plus the round trips,
+if the peer is online.
+
+## storage
+
+- each profile is one SQLCipher vault (`vault.db`, key wrapped by the
+  password in `key.bin`); `profile.lock` lets one process open it. the
+  vault holds the MLS storage, the client state record (`client-state-v2`,
+  at most `MAX_STATE`, 16 MiB, with no history), the history of each chat
+  in chunks of 256 entries (`history/<chat>/<n>`), and other records
+  ([storage.md](storage.md)).
+- the vault caches the decoded client state; each transaction starts from
+  the cached value, and a history entry is shared (`Arc`), so a change
+  copies only what it changes.
+- the server keeps its data in a vault of the same kind: logs, records,
+  join boxes, access, and the transfer logs.
+
+## limits and where they are set
+
+| limit | value | where |
+| --- | --- | --- |
+| connections of `tnomd` at one time | 64 | `MAX_CONNECTIONS`, `im-server/src/main.rs` |
+| a frame on the wire | 256 KiB | `MAX_FRAME`, `im-wire/src/lib.rs` |
+| a record (envelope) | 128 KiB | `MAX_ENVELOPE`, `im-wire` |
+| a text | 32 KiB | `MAX_TEXT`, `im-wire` |
+| records of one fetch | 32 | `MAX_FETCH`, `im-wire` |
+| a chat log | 64 MiB, oldest dropped | `LOG_BYTES`, `im-server/src/lib.rs` |
+| appends to a chat log | 300 and 16 MiB a minute | `RATE_APPENDS`, `RATE_BYTES` |
+| retention of a record | 14 days | `RETENTION` |
+| an idle log | removed after 8 weeks | `IDLE_LOG` |
+| logs of a server | 100 000 | `MAX_LOGS` |
+| a transfer log | 2 GiB, 64 MiB a minute, 7 days | `--transfer-log-bytes`, `--transfer-rate`, `objects.rs` |
+| all transfer logs | 4 GiB | `--transfer-total-bytes` |
+| all records of a server | 8 GiB | `--total-bytes` |
+| the client state record | 16 MiB | `MAX_STATE`, `im-core/src/client/state.rs` |
+| chats of a profile | 128 | `MAX_CHATS` |
+| the outbox | 1000 | `MAX_OUTBOX` |
+| a network request | 10 s | `TIMEOUT`, `im-net/src/deadline.rs` |
+| the sync pass | each 1 s | `worker.rs` |
+
+the access limits (chat budget, invitations, daily registrations, token
+batches) are flags of `tnomd`; see README.md, "access settings of the
+server".
+
+## where the system blocks or waits today
+
+- the server: one thread for each connection, a blocking socket for each,
+  and one global lock for all requests.
+- the client: the worker blocks on the network and on the vault for the
+  whole pass; a slow gateway delays the commands that wait behind it.
+- the clients poll: there is no message from the server to a client, so an
+  idle client sends requests each second.
+
+the async I/O stage changes these points ([plans](superpowers/README.md)).
+
+## links and references
+
+- [project instructions](../AGENTS.md)
+- [code map](code-map.md)
+- [feature map](features.md)
+- [protocol](protocol.md)
+- [storage](storage.md)
+- [threat model](threat-model.md)
+- [coding style](rules/code.md)

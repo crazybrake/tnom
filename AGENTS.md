@@ -31,6 +31,10 @@
    change the scope without the owner.
 1. a module that is added, removed, or moved updates
    [`docs/code-map.md`](docs/code-map.md) in the same change.
+1. how the system runs (processes, threads, connections, loops, timers, the
+   path of a message, limits) is in
+   [`docs/architecture.md`](docs/architecture.md). read it before a change
+   of these things, and update it in the same change.
 
 # tests
 
@@ -110,6 +114,7 @@ do not read whole directories. read only the lines that the task needs.
 
 | area | start here |
 | --- | --- |
+| how the system runs: threads, connections, sync, limits | [`docs/architecture.md`](docs/architecture.md) |
 | profiles and storage | [`crates/im-core/src/vault.rs`](crates/im-core/src/vault.rs) |
 | verification code, symbols | [`crates/im-core/src/identity/`](crates/im-core/src/identity/) |
 | MLS and chat crypto | [`crates/im-core/src/mls.rs`](crates/im-core/src/mls.rs), [`chat_crypto/`](crates/im-core/src/chat_crypto/) |
@@ -167,6 +172,7 @@ do not read whole directories. read only the lines that the task needs.
 
 # links and references
 
+- [architecture: how the system runs](docs/architecture.md)
 - [code map](docs/code-map.md)
 - [testing](TESTING.md)
 - [plans and designs](docs/superpowers/README.md)

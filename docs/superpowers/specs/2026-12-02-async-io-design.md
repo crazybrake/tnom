@@ -110,10 +110,8 @@ over Tor later.
 
 ### the client
 
-- `im-net` gets an async connection for `watch` only (tokio-rustls with the
-  pinned key check of today) and a watcher: one tokio runtime with one
-  thread for each open profile, one connection and one `watch` for each
-  server with `watch-v1`.
+- a watcher (see "decisions after the builder check"): one thread and one
+  connection for each server with `watch-v1`.
 - `Client::watch_list() -> Vec<WatchTarget>`: for each such server, its
   endpoint and pin and the logs (each ready chat log and the self log) with
   their read tokens and cursors.
@@ -163,6 +161,36 @@ docs/protocol.md and docs/server-service.md.
 cycle, the limits), `docs/protocol.md` (`watch`, `changed`, `watch-v1`, the
 flags), README.md, `docs/server-service.md`, `docs/threat-model.md`,
 `docs/features.md`, `docs/code-map.md`, `AGENTS.md`.
+
+## decisions after the builder check
+
+- the watcher of the client is one thread for each server, not tokio: it
+  gets its connection from the `Connector` of `im-core`, as each request
+  does, so the test fixture and a later Tor connector work with it. its
+  connection has a deadline of 70 s for a `watch` (the 10 s `TIMEOUT` of
+  the other requests stays). tokio comes into the client with the async
+  client core (part 2). the watcher stops with the worker; a stop waits at
+  most one `watch`, and its copies of the read tokens go with it.
+- `QueueService` answers `watch` at once: it only checks the logs. the wait
+  lives in the connection layer of `tnomd` (async) and in the fixture of
+  the tests (a counter of writes with a `Condvar`), so no lock is held
+  while a `watch` waits.
+- `QueueService` notes each log that a request wrote (an append, a deleted
+  record, a join post or answer, an append to a transfer log, a removed
+  log); `tnomd` fires the notifier of those logs after the request, out of
+  the lock. a drop of old records (trim) is no news.
+- after `changed`, the watcher waits for the next list from the worker;
+  when the cursors of the changed logs did not move, the next `watch` waits
+  the backoff (1 s up to 60 s), so a log that cannot move does not make a
+  busy loop. `unauthorized` wakes the worker (a pass refreshes the tokens)
+  and waits the backoff too.
+- a profile has at most 128 chats and one self log (`MAX_CHATS`), so 1024
+  entries of `watch` are never reached; the client refuses a longer list.
+- the iOS app gets the watcher through `im-app`; a locked session stops the
+  worker and the watcher.
+- the server tests with TCP (the connection limit, the idle timeout, 500
+  waiting connections) run against the async server in-process in
+  `crates/im-server/tests/`, through a real TLS client.
 
 ## left to the builder
 

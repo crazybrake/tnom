@@ -1057,8 +1057,10 @@ unmeasured (see "large groups and welcomes").
 
 facts today (`crates/im-server/src/main.rs`, `lib.rs`, `im-wire`):
 
-- one thread for each connection, at most `MAX_CONNECTIONS` = 64 at the
-  same time; a connection over the limit is closed with a log line.
+- a tokio task for each connection (async I/O part 1), at most
+  `--max-connections` (default 10000) at the same time; a connection over
+  the limit is closed with a log line. a waiting `watch` costs a task, no
+  CPU.
 - one `Mutex` over the whole `QueueService`: each request waits for the
   requests of all other connections, so the throughput is that of one
   thread.
@@ -1769,3 +1771,12 @@ is outside the iOS quality fixes.
 [rfc9578]: https://www.rfc-editor.org/rfc/rfc9578
 [apns-docs]: https://developer.apple.com/documentation/usernotifications
 [apple-membership]: https://developer.apple.com/programs/whats-included/
+
+## clippy on master: items after a test module
+
+`cargo clippy --workspace --all-targets -- -D warnings` fails on master
+(commit 38719a2): `crates/im-gui/src/views/composer.rs:355`, the module
+`notice_tests` comes before the function `paste_handler`
+(`items_after_test_module`). fix: move the test module to the end of the
+file. found on `feat/async-io` on 2026-12-02; the branch does not touch the
+file.

@@ -30,6 +30,10 @@ iOS Settings offers System (default), Light, and Dark themes. System
 follows the device appearance; the explicit choices also set the keyboard
 appearance. the choice is local to this device and survives restart.
 
+open Saved messages from the iOS chat-list actions when the profile has
+server access. this chat stays first, even when it is empty or older than
+other chats. the same profile keeps its saved messages on its own devices.
+
 iOS smart-dash replacement preserves the system keyboard's selection.
 software-keyboard regressions check `--` followed by Space against a native
 text field, and check GPUI/native cursor changes and composition. these

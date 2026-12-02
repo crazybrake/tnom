@@ -79,6 +79,12 @@ swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
+the chat-list actions include Saved messages for a profile with server
+access. its first open creates the notes-to-self chat through the shared
+client; the worker reply opens it in the requesting window. Saved messages
+stays first in both GUI lists, before chats ordered by recent messages. the
+existing history retry in Devices uses the same phone-sized controls.
+
 an open incoming server-access ask shows "N access request(s)" in its
 chat-list preview, including after the chat was read. the normal message
 preview returns after the request ends. errors from answering access asks

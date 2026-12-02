@@ -1550,7 +1550,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   peer, no Info, and no "unverified" mark. a profile with no self group
   makes it at the first open. the notes move with the history under the
   group ID of the self group. screens: `/saved` (`Action::OpenSaved`,
-  `Event::Opened`), "Saved messages" in the New menu of `tnom-gui`. tests:
+  `Event::Opened`), "Saved messages" in the New menu of `tnom-gui` and the
+  iOS chat-list actions. GUI recency sorting keeps this chat first even
+  when empty. the worker reply selects the requesting view and opens the
+  narrow chat once. tests:
+  `saved_messages_stays_first_when_empty_or_older`,
+  `phone_list_can_open_saved_messages`,
+  `phone_saved_messages_needs_access`,
+  `phone_opens_saved_messages_after_the_worker_reply` (GUI),
+  `saved_messages_opens_in_its_requesting_view_once` (app views),
   `im-evidence/tests/saved.rs`, `the_saved_chat_has_no_member_info` (GUI
   shell), `the_saved_chat_has_no_unverified_mark` (GUI model),
   `the_saved_chat_header_has_no_peer` (terminal).

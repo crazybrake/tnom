@@ -96,6 +96,25 @@ fn active(state: &AppState, id: ViewId) -> Option<String> {
 }
 
 #[test]
+fn saved_messages_opens_in_its_requesting_view_once() {
+    let mut state = open(vec![chat("a", "Alpha")]);
+    let second = state.add_view(false);
+    let commands = state.dispatch_in(second, Action::OpenSaved);
+    assert!(matches!(&commands[..], [Command::OpenSaved]));
+    let mut notes = chat("s", "Saved messages");
+    notes.saved = true;
+    state.apply(Event::Opened(
+        "s".into(),
+        snapshot(vec![chat("a", "Alpha"), notes]),
+    ));
+    assert_eq!(active(&state, second).as_deref(), Some("s"));
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+    assert!(state.take_opened_chat(second));
+    assert!(!state.take_opened_chat(second));
+    assert!(!state.take_opened_chat(ViewId::MAIN));
+}
+
+#[test]
 fn two_views_have_separate_search() {
     let mut state = open(vec![with_text("a", "x"), with_text("b", "x")]);
     let second = state.add_view(false);

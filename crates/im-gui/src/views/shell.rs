@@ -208,7 +208,7 @@ impl Shell {
                             bridge
                                 .session
                                 .state
-                                .take_created_group(this.view)
+                                .take_opened_chat(this.view)
                         })
                     {
                         this.opened(window, cx);
@@ -720,7 +720,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.has_chat(cx) || self.saved_open(cx) || self.info.read(cx).open {
+        if !self.has_chat(cx)
+            || self.saved_open(cx)
+            || self.info.read(cx).open
+        {
             return;
         }
         if crate::mobile::is_phone(cx) && !cx.reduce_motion() {
@@ -2680,6 +2683,35 @@ mod tests {
         cx.simulate_click(plus, Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("list-actions-sheet").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_opens_saved_messages_after_the_worker_reply(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            screen.update(cx, |s, cx| s.open_list(window, cx));
+        });
+        bridge.update(cx, |b, cx| {
+            let state = &mut b.session.state;
+            state.dispatch(Action::OpenSaved);
+            let mut snapshot = state.snapshot.clone();
+            let mut notes =
+                crate::model::fixtures::chat("s", "Saved messages");
+            notes.saved = true;
+            snapshot.chats.push(notes);
+            state.apply(Event::Opened("s".into(), snapshot));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("message-feed").is_some());
+        assert!(screen.read_with(cx, |s, _| s.narrow == Narrow::Chat));
     }
 
     #[gpui::test]

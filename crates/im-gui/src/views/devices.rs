@@ -794,7 +794,7 @@ impl DevicesSheet {
         if snapshot.history.as_ref().is_some_and(|h| h.failed) {
             let bridge = self.bridge.clone();
             row = row.child(
-                Button::new("older-messages")
+                super::form_button("older-messages", cx)
                     .debug_selector(|| "older-messages".into())
                     .label("Get older messages")
                     .on_click(move |_, _, cx| {

@@ -26,16 +26,19 @@ pub struct ChatRow {
     pub group: bool,
 }
 
-/// Newer messages come first. Keep snapshot order when dates match.
+/// Saved messages first, then newer messages. Keep equal dates stable.
 pub fn ordered_chats(state: &AppState) -> Vec<&ChatView> {
     let mut chats: Vec<_> = state.snapshot.chats.iter().collect();
     chats.sort_by_cached_key(|chat| {
-        Reverse(
-            chat.messages
-                .iter()
-                .filter(|message| message.event.is_none())
-                .map(|message| message.timestamp)
-                .max(),
+        (
+            !chat.saved,
+            Reverse(
+                chat.messages
+                    .iter()
+                    .filter(|message| message.event.is_none())
+                    .map(|message| message.timestamp)
+                    .max(),
+            ),
         )
     });
     chats
@@ -142,6 +145,24 @@ mod tests {
     }
     use crate::model::fixtures::{chat, message, state};
     use im_core::client::Verification;
+
+    #[test]
+    fn saved_messages_stays_first_when_empty_or_older() {
+        for empty in [true, false] {
+            let mut notes = chat("s", "Saved messages");
+            notes.saved = true;
+            if !empty {
+                notes.messages = vec![message("old", "Notes", true)];
+                notes.messages[0].timestamp = 1;
+            }
+            let mut newer = chat("n", "Newer");
+            newer.messages = vec![message("new", "Recent", false)];
+            newer.messages[0].timestamp = 20;
+            let state = state(vec![notes, newer]);
+            assert_eq!(chat_rows(&state, "")[0].id, "s");
+            assert_eq!(phone_chat_rows(&state, "")[0].id, "s");
+        }
+    }
 
     #[test]
     fn pending_access_requests_stay_visible_until_answered() {

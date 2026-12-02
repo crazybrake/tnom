@@ -354,11 +354,11 @@ impl AppState {
         }
     }
 
-    /// A successful local creation selected a group in this view.
-    pub fn take_created_group(&mut self, view: ViewId) -> bool {
+    /// A successful create or explicit open selected a chat in this view.
+    pub fn take_opened_chat(&mut self, view: ViewId) -> bool {
         self.views
             .get_mut(&view)
-            .is_some_and(|view| std::mem::take(&mut view.created_group))
+            .is_some_and(|view| std::mem::take(&mut view.opened_chat))
     }
 
     pub fn leave_pending(&self, chat: &str) -> bool {
@@ -1317,6 +1317,7 @@ impl AppState {
             Event::Opened(chat, snapshot) => {
                 self.adopt(snapshot);
                 self.select(chat);
+                self.cur_mut().opened_chat = true;
                 self.action_pending = false;
             }
             Event::Created(chat, snapshot) => {
@@ -1325,7 +1326,7 @@ impl AppState {
                 if let Some(GroupCreation::OpenIn(view)) = creation {
                     if self.views.contains_key(&view) {
                         self.select_in(view, chat);
-                        self.views.get_mut(&view).unwrap().created_group =
+                        self.views.get_mut(&view).unwrap().opened_chat =
                             true;
                     }
                 }
@@ -2085,7 +2086,10 @@ impl AppState {
                 return vec![Command::ConfirmLink(accept)];
             }
             Action::AskHistory => return vec![Command::AskHistory],
-            Action::OpenSaved => return vec![Command::OpenSaved],
+            Action::OpenSaved => {
+                self.action_pending = true;
+                return vec![Command::OpenSaved];
+            }
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {
                     self.fail("This server code is for another server");

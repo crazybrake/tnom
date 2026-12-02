@@ -577,6 +577,7 @@ fn direct_name(word: &str, new: &im_core::client::NewDirect) -> String {
 #[cfg(test)]
 fn action_name(action: &Action) -> String {
     match action {
+        Action::OpenSaved => "OpenSaved".into(),
         Action::Contact(new) => direct_name("Contact", new),
         Action::ContactAccess(new) => direct_name("ContactAccess", new),
         Action::Join(code, None) => format!("Join {}", code.as_str()),

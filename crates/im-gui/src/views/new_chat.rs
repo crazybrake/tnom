@@ -368,6 +368,7 @@ impl NewChat {
             ("actions-group", "Create group", has_access),
             ("actions-invite", "Invite someone", has_access),
             ("actions-code", "Paste the code", true),
+            ("actions-saved", "Saved messages", has_access),
             ("actions-settings", "Settings", true),
         ] {
             if !enabled {
@@ -390,6 +391,12 @@ impl NewChat {
                         match id {
                             "actions-group" => this.new_group(window, cx),
                             "actions-invite" => this.invite(window, cx),
+                            "actions-saved" => perform_in(
+                                &this.bridge,
+                                this.view,
+                                Action::OpenSaved,
+                                cx,
+                            ),
                             _ => perform_in(
                                 &this.bridge,
                                 this.view,
@@ -1310,6 +1317,28 @@ mod tests {
         let item = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(item, Default::default());
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn phone_saved_messages_needs_access(cx: &mut TestAppContext) {
+        let (view, _, cx) = phone_view(cx, false);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_menu(gpui::point(px(300.), px(40.)), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("actions-saved").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_list_can_open_saved_messages(cx: &mut TestAppContext) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        choose_new_item(&view, "actions-saved", cx);
+        assert!(cx.debug_bounds("list-actions-sheet").is_none());
+        assert!(bridge.read_with(cx, |b, _| b
+            .performed
+            .contains(&"OpenSaved".to_owned())));
     }
 
     #[gpui::test]

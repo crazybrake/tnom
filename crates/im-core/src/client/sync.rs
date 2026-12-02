@@ -227,16 +227,17 @@ impl Client {
                             if let Purpose::Text { message } =
                                 rejected.purpose
                             {
-                                if let Some(entry) = chat
+                                if let Some(at) = chat
                                     .messages
-                                    .iter_mut()
-                                    .find(|entry| {
+                                    .iter()
+                                    .position(|entry| {
                                         entry.id == message
                                             && entry.delivery
                                                 == Delivery::Queued
                                     })
                                 {
-                                    entry.delivery = Delivery::Failed;
+                                    chat.messages.entry_mut(at).delivery =
+                                        Delivery::Failed;
                                 }
                             }
                         }

@@ -963,6 +963,7 @@ fn dispatch(
                 .map(|name| name.to_string())
                 .collect(),
         }),
+        Operation::Watch { .. } => reject(Code::Invalid),
         Operation::Objects {} => {
             Ok(Reply::Objects { endpoint: store.endpoint.clone() })
         }

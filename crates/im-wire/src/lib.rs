@@ -171,6 +171,20 @@ pub const MAX_JOIN_REQUEST: usize = 8192;
 /// `MAX_ENVELOPE` after base64 (a unit test checks it).
 pub const MAX_ANSWER: usize = 92160;
 pub const MAX_FETCH: u32 = 32;
+/// The most logs of one `watch`.
+pub const MAX_WATCH_LOGS: usize = 1024;
+/// The most seconds that a `watch` waits.
+pub const MAX_WATCH_WAIT: u32 = 60;
+
+/// One log of a `watch`: its read token, and the last log number that
+/// the client has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchLog {
+    pub log: LogId,
+    pub read: Token,
+    pub after: u64,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +223,12 @@ pub enum Operation {
     },
     /// Asks where the module of large objects is.
     Objects {},
+    /// Waits until one of the logs has news, or `wait` seconds. Needs
+    /// the feature `watch-v1`.
+    Watch {
+        logs: Vec<WatchLog>,
+        wait: u32,
+    },
     Append {
         log: LogId,
         write: Token,
@@ -350,6 +370,10 @@ pub struct JoinEntry {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Done,
+    /// The logs of a `watch` that have news; none at the end of its wait.
+    Changed {
+        logs: Vec<LogId>,
+    },
     /// The endpoint of the module of large objects; none is the endpoint
     /// of the request.
     Objects {
@@ -518,6 +542,7 @@ impl Operation {
             Self::CheckEnrollment { .. } => "check_enrollment",
             Self::CreateLog { .. } => "create_log",
             Self::Objects { .. } => "objects",
+            Self::Watch { .. } => "watch",
             Self::Append { .. } => "append",
             Self::Fetch { .. } => "fetch",
             Self::CreateJoinBox { .. } => "create_join_box",
@@ -552,6 +577,41 @@ mod tests {
             write_hash: Fixed([2; 32]),
             manage_hash: Fixed([3; 32]),
             kind,
+        }
+    }
+
+    #[test]
+    fn a_watch_round_trips() {
+        let watch = Operation::Watch {
+            logs: vec![WatchLog {
+                log: Fixed([1; 32]),
+                read: Fixed([2; 32]),
+                after: 7,
+            }],
+            wait: MAX_WATCH_WAIT,
+        };
+        let back: Operation =
+            serde_json::from_value(serde_json::to_value(&watch).unwrap())
+                .unwrap();
+        let Operation::Watch { logs, wait } = back else { panic!() };
+        assert_eq!((logs.len(), logs[0].after, wait), (1, 7, 60));
+        assert_eq!(
+            Operation::Watch { logs: Vec::new(), wait: 1 }.kind(),
+            "watch"
+        );
+        assert_eq!(MAX_WATCH_LOGS, 1024);
+    }
+
+    #[test]
+    fn a_changed_reply_round_trips() {
+        for logs in [Vec::new(), vec![Fixed([1; 32]), Fixed([2; 32])]] {
+            let reply = Reply::Changed { logs: logs.clone() };
+            let back: Reply = serde_json::from_value(
+                serde_json::to_value(&reply).unwrap(),
+            )
+            .unwrap();
+            let Reply::Changed { logs: got } = back else { panic!() };
+            assert_eq!(got, logs);
         }
     }
 

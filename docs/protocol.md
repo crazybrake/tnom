@@ -99,6 +99,17 @@ box IDs and all tokens are random 32-byte values.
   `invalid`), because a join box makes room by the drop of old records.
   each record of a transfer log counts its size and 1 KiB more in its
   limits, so empty records cannot pass them.
+- `watch {logs, wait}` waits for news in the logs of a client. `logs` is a
+  list of at most 1024 entries `{log, read, after}`: a log ID, its read
+  token, and the last log number that the client has; `wait` is at most 60
+  seconds. the server checks each read token (one wrong token makes the
+  whole request `unauthorized`) and answers `changed {logs}` at once with
+  each log that has a record after `after` or is gone; with no such log it
+  waits until a write to one of the logs (an append, a deleted record, a
+  join post or answer, a removed log) or the end of `wait`, and answers
+  `changed` with those logs, or with no log. the wait holds no lock. a
+  client sends `watch` only to a server that names `watch-v1`, on a
+  connection of its own.
 - `objects {}` asks where the module of large objects is. the reply
   `objects {endpoint}` names its `host:port`; none means the endpoint of
   the request. a client asks it only when `hello` names `transfer-v1`. the

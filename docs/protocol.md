@@ -109,7 +109,12 @@ box IDs and all tokens are random 32-byte values.
   join post or answer, a removed log) or the end of `wait`, and answers
   `changed` with those logs, or with no log. the wait holds no lock. a
   client sends `watch` only to a server that names `watch-v1`, on a
-  connection of its own.
+  connection of its own, and sends nothing on that connection while the
+  `watch` waits: a closed connection or any byte during the wait ends the
+  connection. the server closes a connection with no frame for
+  `--idle-timeout` (default 120 s) and takes at most `--max-connections`
+  (default 10000) at one time; for example
+  `tnomd --max-connections 2000 --idle-timeout 300`.
 - `objects {}` asks where the module of large objects is. the reply
   `objects {endpoint}` names its `host:port`; none means the endpoint of
   the request. a client asks it only when `hello` names `transfer-v1`. the

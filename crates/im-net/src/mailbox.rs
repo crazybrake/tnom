@@ -235,6 +235,8 @@ fn check(
                         Operation::DeleteLog { .. },
                         Reply::Refunded { .. }
                     )
+                    | (Operation::Watch { .. }, Reply::Changed { .. })
+                    | (Operation::Objects { .. }, Reply::Objects { .. })
             ),
             "response kind mismatch"
         );

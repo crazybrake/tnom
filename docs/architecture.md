@@ -25,29 +25,33 @@ the modules in [code-map.md](code-map.md).
 
 ## the server
 
-one process. the threads:
+one process on a multi-thread tokio runtime (`run_async` in
+`crates/im-server/src/main.rs`, the connection layer in
+`crates/im-server/src/net.rs`):
 
-- the main thread: the accept loop (`listen` in
-  `crates/im-server/src/main.rs`). the listening socket is non-blocking;
-  with no new connection the loop sleeps `POLL` (50 ms) and tries again.
-  the same loop writes `stats.json` each `STATS_EVERY` (60 s) and reacts to
-  the signals (SIGTERM and SIGINT stop, SIGHUP opens the log file again,
-  SIGUSR1 writes counters to the log).
-- one OS thread for each connection (`serve_connection`). it reads a frame,
-  handles it, writes the reply, and waits for the next frame on a blocking
-  socket. there is no idle timeout: a connection that sends nothing keeps
-  its thread and its slot until the client closes it.
-- at most `MAX_CONNECTIONS` (64) connections at one time; the next one is
-  closed at once (`connection limit reached` in the log).
+- the accept loop, the TLS handshake (tokio-rustls, at most 10 s), and each
+  connection are tasks, not threads. a connection waits for its next frame
+  with no CPU; with no frame for `--idle-timeout` (default 120 s) it
+  closes.
+- at most `--max-connections` (default 10000) connections at one time; the
+  next one is closed at once (`connection limit reached` in the log).
+- the same loop waits for the signals (SIGTERM and SIGINT stop, SIGHUP
+  opens the log file again, SIGUSR1 writes counters to the log) and writes
+  `stats.json` each `STATS_EVERY` (60 s). nothing polls.
 
-each request takes one global lock: `Arc<Mutex<QueueService>>`. so the
-server handles one request at a time, whatever the number of threads.
-`QueueService::handle` runs the request in one transaction of its vault
-(SQLCipher). a request costs 0.3 to 1 ms on the server (`spent_us` in the
-log of `tnomd -vv`).
+each request runs in the blocking pool of tokio (`spawn_blocking`) under
+one global lock: `Arc<Mutex<QueueService>>`. so the server still handles
+one request at a time, as one transaction of its vault (SQLCipher); a
+request costs 0.3 to 1 ms (`spent_us` in the log of `tnomd -vv`). no lock
+is held across an `.await`.
 
-the server never sends a frame by itself: it only answers a request. a
-client learns of a new record only when it asks (`fetch`).
+`watch` waits out of the lock: the task puts a waiter on the watched logs
+(`Notices`), runs the check of `QueueService`, and with no news waits for a
+wake, the end of its wait (at most 60 s), or the close of the client. after
+each request the task takes the logs that it wrote
+(`QueueService::take_written`) and wakes their waiters. a waiting `watch`
+costs a task and a little memory, no CPU (500 waiting watches run no
+request: `five_hundred_waiting_watches_run_no_request`).
 
 ## the connections of a client
 
@@ -64,8 +68,9 @@ client learns of a new record only when it asks (`fetch`).
 - `Mailbox::request_many` writes several frames and then reads the replies
   (pipelining), so the fetches of one pass to one gateway wait one round
   trip, not one for each log.
-- all network calls block: rustls over a blocking `TcpStream`. there is no
-  async runtime (no tokio) in the workspace.
+- all network calls of the client block: rustls over a blocking
+  `TcpStream`. the client core has no async runtime; the server does
+  (tokio).
 
 ## the worker and the screens
 
@@ -143,7 +148,9 @@ if the peer is online.
 
 | limit | value | where |
 | --- | --- | --- |
-| connections of `tnomd` at one time | 64 | `MAX_CONNECTIONS`, `im-server/src/main.rs` |
+| connections of `tnomd` at one time | 10000 | `--max-connections` |
+| an idle connection of `tnomd` | closes after 120 s | `--idle-timeout` |
+| a `watch` | 1024 logs, 60 s | `MAX_WATCH_LOGS`, `MAX_WATCH_WAIT`, `im-wire` |
 | a frame on the wire | 256 KiB | `MAX_FRAME`, `im-wire/src/lib.rs` |
 | a record (envelope) | 128 KiB | `MAX_ENVELOPE`, `im-wire` |
 | a text | 32 KiB | `MAX_TEXT`, `im-wire` |
@@ -168,8 +175,8 @@ server".
 
 ## where the system blocks or waits today
 
-- the server: one thread for each connection, a blocking socket for each,
-  and one global lock for all requests.
+- the server: one global lock for all requests (one at a time); the
+  connections are tasks.
 - the client: the worker blocks on the network and on the vault for the
   whole pass; a slow gateway delays the commands that wait behind it.
 - the clients poll: there is no message from the server to a client, so an

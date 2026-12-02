@@ -369,6 +369,21 @@ defines the selected architecture. no push implementation is present yet.
 - evidence: `a_note_shows_on_the_other_device`,
   `a_note_deleted_before_it_went_never_leaves`.
 
+### d5: connections that wait
+
+- attack: a client opens many connections, or many `watch` requests that
+  wait, to use up the server.
+- control: a connection is a task, not a thread; at most
+  `--max-connections` (default 10000) at one time; a connection with no
+  frame closes after `--idle-timeout` (default 120 s); a `watch` waits at
+  most 60 s and holds no lock; a byte during the wait ends the connection.
+- limit: the server learns that a client is online while its `watch` waits,
+  and that its logs belong to one client, as it learns from the one
+  connection of a sync pass (ADR 0004).
+- evidence: `the_connection_limit_refuses_the_next`,
+  `an_idle_connection_closes_at_the_idle_timeout`,
+  `five_hundred_waiting_watches_run_no_request`.
+
 ### d4: a transfer log fills the server
 
 - attack: a person with access makes transfer logs, which drop nothing, to

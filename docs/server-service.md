@@ -52,7 +52,9 @@ WantedBy=multi-user.target
 the limits of large objects and of all records are flags too, for example a
 smaller disk:
 `ExecStart=/usr/local/bin/tnomd -p /var/lib/tnomd/server --listen 0.0.0.0:7443 --total-bytes 2GiB --transfer-total-bytes 1GiB --transfer-log-bytes 512MiB`.
-the defaults are `--transfer-log-bytes 2GiB`, `--transfer-rate 64MiB`,
+`--max-connections` (default 10000) and `--idle-timeout` (default 120 s)
+bound the connections; for example `--max-connections 2000`. the defaults
+are `--transfer-log-bytes 2GiB`, `--transfer-rate 64MiB`,
 `--transfer-total-bytes 4GiB` (less than the total), and
 `--total-bytes 8GiB` (README.md, "limits of large objects and of all
 records").

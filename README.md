@@ -831,6 +831,8 @@ removes the box characters and line breaks from such a selection.
 | `--stats` | `tnomd` | print the statistics of the server and exit |
 | `--chat-budget` and 7 more | `tnomd` | access settings, see below |
 | `--transfer-log-bytes` and 4 more | `tnomd` | limits of large objects, see below |
+| `--max-connections COUNT` | `tnomd` | most connections at one time (default 10000) |
+| `--idle-timeout SECONDS` | `tnomd` | close a connection with no frame (default 120) |
 | `--debug` | `tnom` | enable `/debug`; take setup values from the env |
 | `--check-terminal` | `tnom` | report terminal capabilities and exit |
 
@@ -912,6 +914,17 @@ tnomd --invite-max 10 --invite-delay-days 3 --token-period-days 14
 in a test,
 `service.set_access_settings(AccessSettings { daily_registrations: 50, ..Default::default() })`
 does the same.
+
+### connections of the server
+
+`tnomd` runs on tokio: each connection is a task, and a connection that
+waits costs no CPU. `--max-connections` (default 10000) bounds the
+connections at one time; `--idle-timeout` (default 120 s) closes a
+connection with no frame, and a waiting `watch` is no idle time.
+
+```sh
+tnomd --max-connections 2000 --idle-timeout 300
+```
 
 ### limits of large objects and of all records
 

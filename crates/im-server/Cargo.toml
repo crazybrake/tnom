@@ -30,9 +30,12 @@ rustls = { workspace = true, features = ["ring", "std"] }
 rpassword.workspace = true
 qrcode.workspace = true
 base64.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "signal", "macros"] }
+tokio-rustls.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
+rcgen.workspace = true
 serde_json.workspace = true
 im-core = { path = "../im-core" }
 tempfile.workspace = true

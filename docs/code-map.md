@@ -157,6 +157,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   its options ([README](../README.md#usage) gives each option).
 - [`lib.rs`](../crates/im-server/src/lib.rs): `QueueService`, logs,
   requests, and the server features.
+- [`net.rs`](../crates/im-server/src/net.rs): the async connection layer of
+  `tnomd` (tokio): tasks, TLS, frames, the wait of `watch`, the limits.
 - [`objects.rs`](../crates/im-server/src/objects.rs): large objects: the
   transfer log, its limits (`StoreSettings`), and its removal after 7 days.
 - [`access.rs`](../crates/im-server/src/access.rs): registrations, rights,

@@ -12,6 +12,7 @@ use im_core::server_code::ServerCode;
 use im_core::vault::{
     harden_process, random_bytes, record_put, Vault, WrongPassword,
 };
+use im_server::net::{self, NetCounters, NetSettings};
 use im_server::objects::StoreSettings;
 use im_server::{
     access::{AccessSettings, DAY, MAX_BATCH, MAX_DAYS},
@@ -19,27 +20,22 @@ use im_server::{
     voucher::VoucherCode,
     QueueService,
 };
-use im_wire::{read_frame_bytes, write_frame, Fixed, Token};
+use im_wire::{Fixed, Token};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs::OpenOptions,
     io::{self, IsTerminal, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
-
-const MAX_CONNECTIONS: usize = 64;
-
-const POLL: Duration = Duration::from_millis(50);
 
 const STATS_EVERY: Duration = Duration::from_secs(60);
 
@@ -145,6 +141,8 @@ struct Cli {
     #[command(flatten)]
     store: StoreArgs,
     #[command(flatten)]
+    net: NetArgs,
+    #[command(flatten)]
     common: CommonArgs,
 }
 
@@ -217,6 +215,114 @@ impl AccessArgs {
         settings.validate()?;
         Ok(settings)
     }
+}
+
+/// The limits of the connections.
+#[derive(clap::Args, Debug)]
+struct NetArgs {
+    /// The most connections at one time
+    #[arg(
+        long,
+        default_value_t = 10_000,
+        value_name = "COUNT",
+        value_parser = clap::value_parser!(u64).range(1..=1_000_000)
+    )]
+    max_connections: u64,
+    /// Seconds with no frame after which a connection closes; a waiting
+    /// watch is no idle time
+    #[arg(
+        long,
+        default_value_t = 120,
+        value_name = "SECONDS",
+        value_parser = clap::value_parser!(u64).range(10..=3600)
+    )]
+    idle_timeout: u64,
+}
+
+impl NetArgs {
+    fn settings(&self) -> NetSettings {
+        NetSettings {
+            max_connections: self.max_connections as usize,
+            idle_timeout: Duration::from_secs(self.idle_timeout),
+        }
+    }
+}
+
+/// Serves on tokio until SIGTERM or SIGINT. SIGHUP opens the log file
+/// again, SIGUSR1 writes the counters, and `stats.json` is written each
+/// `STATS_EVERY`.
+fn run_async(
+    listener: TcpListener,
+    config: Arc<rustls::ServerConfig>,
+    service: QueueService,
+    net: NetSettings,
+    logs: &LogGuard,
+    data: &Path,
+) -> Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        listener.set_nonblocking(true)?;
+        let listener = tokio::net::TcpListener::from_std(listener)?;
+        let service = Arc::new(Mutex::new(service));
+        let counters = Arc::new(NetCounters::default());
+        let mut term = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        let mut user = signal(SignalKind::user_defined1())?;
+        let server = net::serve(
+            listener,
+            config,
+            service.clone(),
+            net,
+            counters.clone(),
+            std::future::pending(),
+        );
+        tokio::pin!(server);
+        let mut stats = tokio::time::interval(STATS_EVERY);
+        let mut stats_failing = false;
+        tracing::info!("listening");
+        loop {
+            tokio::select! {
+                result = &mut server => return result,
+                _ = term.recv() => break,
+                _ = interrupt.recv() => break,
+                _ = hangup.recv() => match logs.reopen() {
+                    Ok(()) => tracing::info!("log file opened again"),
+                    Err(_) => eprintln!("The log file could not open"),
+                },
+                _ = user.recv() => tracing::warn!(
+                    accepted = counters.accepted.load(Ordering::Relaxed),
+                    rejected = counters.rejected.load(Ordering::Relaxed),
+                    active = counters.active.load(Ordering::Relaxed),
+                    "counters"
+                ),
+                _ = stats.tick() => {
+                    let service = service.clone();
+                    let data = data.to_owned();
+                    let published = tokio::task::spawn_blocking(move || {
+                        service
+                            .lock()
+                            .ok()
+                            .map(|mut s| s.publish_stats(&data))
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    let failed = !matches!(published, Some(Ok(())));
+                    // warn on the first failure only; a success re-arms it
+                    if failed && !stats_failing {
+                        tracing::warn!("statistics could not be written");
+                    }
+                    stats_failing = failed;
+                }
+            }
+        }
+        tracing::info!("stopping");
+        Ok(())
+    })
 }
 
 /// The limits of large objects (the transfer log) and of all records.
@@ -318,34 +424,6 @@ impl std::error::Error for SetupRequired {}
 struct TlsRecord {
     certificate: Vec<u8>,
     private_key: Vec<u8>,
-}
-
-struct ConnectionSlot(Arc<AtomicUsize>);
-
-impl Drop for ConnectionSlot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-fn reserve_connection(
-    active: &Arc<AtomicUsize>,
-) -> Option<ConnectionSlot> {
-    let mut count = active.load(Ordering::Acquire);
-    loop {
-        if count >= MAX_CONNECTIONS {
-            return None;
-        }
-        match active.compare_exchange_weak(
-            count,
-            count + 1,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => return Some(ConnectionSlot(active.clone())),
-            Err(actual) => count = actual,
-        }
-    }
 }
 
 /// The enrollment secret, kept in the encrypted server profile, so that an
@@ -489,121 +567,6 @@ fn tls_record(vault: &mut Vault, setup: bool) -> Result<TlsRecord> {
     Ok(record)
 }
 
-fn serve_connection(
-    socket: TcpStream,
-    config: Arc<rustls::ServerConfig>,
-    service: Arc<Mutex<QueueService>>,
-) -> Result<()> {
-    let mut channel = im_net::accept(socket, config)?;
-    loop {
-        channel.begin_frame()?;
-        let body = read_frame_bytes(&mut channel)?;
-        let response = service
-            .lock()
-            .map_err(|_| anyhow!("service unavailable"))?
-            .handle_frame(&body)?;
-        write_frame(&mut channel, &response)?;
-    }
-}
-
-struct Signals {
-    stop: Arc<AtomicBool>,
-    reopen: Arc<AtomicBool>,
-    counters: Arc<AtomicBool>,
-}
-
-impl Signals {
-    fn register() -> io::Result<Self> {
-        let signals = Self {
-            stop: Arc::new(AtomicBool::new(false)),
-            reopen: Arc::new(AtomicBool::new(false)),
-            counters: Arc::new(AtomicBool::new(false)),
-        };
-        signal_hook::flag::register(libc::SIGTERM, signals.stop.clone())?;
-        signal_hook::flag::register(libc::SIGINT, signals.stop.clone())?;
-        signal_hook::flag::register(libc::SIGHUP, signals.reopen.clone())?;
-        signal_hook::flag::register(
-            libc::SIGUSR1,
-            signals.counters.clone(),
-        )?;
-        Ok(signals)
-    }
-}
-
-fn listen(
-    listener: TcpListener,
-    config: Arc<rustls::ServerConfig>,
-    service: QueueService,
-    signals: &Signals,
-    logs: &LogGuard,
-    data: &Path,
-) -> Result<()> {
-    let service = Arc::new(Mutex::new(service));
-    let mut next_stats = Instant::now();
-    let mut stats_failing = false;
-    let active = Arc::new(AtomicUsize::new(0));
-    let mut accepted = 0u64;
-    let mut rejected = 0u64;
-    listener.set_nonblocking(true)?;
-    tracing::info!("listening");
-    while !signals.stop.load(Ordering::SeqCst) {
-        if Instant::now() >= next_stats {
-            next_stats = Instant::now() + STATS_EVERY;
-            let published = service
-                .lock()
-                .ok()
-                .map(|mut service| service.publish_stats(data));
-            let failed = !matches!(published, Some(Ok(())));
-            // warn on the first failure only; a success re-arms it
-            if failed && !stats_failing {
-                tracing::warn!("statistics could not be written");
-            }
-            stats_failing = failed;
-        }
-        if signals.reopen.swap(false, Ordering::SeqCst) {
-            match logs.reopen() {
-                Ok(()) => tracing::info!("log file opened again"),
-                Err(_) => eprintln!("The log file could not open"),
-            }
-        }
-        if signals.counters.swap(false, Ordering::SeqCst) {
-            tracing::warn!(
-                accepted,
-                rejected,
-                active = active.load(Ordering::Acquire),
-                "counters"
-            );
-        }
-        let socket = match listener.accept() {
-            Ok((socket, _)) => socket,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(POLL);
-                continue;
-            }
-            Err(_) => continue,
-        };
-        if socket.set_nonblocking(false).is_err() {
-            continue;
-        }
-        let Some(slot) = reserve_connection(&active) else {
-            rejected += 1;
-            tracing::warn!("connection limit reached");
-            continue;
-        };
-        accepted += 1;
-        let config = config.clone();
-        let service = service.clone();
-        let _ = thread::Builder::new()
-            .name("queue-connection".into())
-            .spawn(move || {
-                let _slot = slot;
-                let _ = serve_connection(socket, config, service);
-            });
-    }
-    tracing::info!("stopping");
-    Ok(())
-}
-
 fn command(env: &Env) -> Command {
     let default = match server_profile(None, env) {
         Ok(path) => path.display().to_string(),
@@ -741,8 +704,7 @@ fn serve(
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);
     io::stdout().flush()?;
-    let signals = Signals::register()?;
-    listen(listener, config, service, &signals, logs, data)?;
+    run_async(listener, config, service, cli.net.settings(), logs, data)?;
     Ok(Exit::Ok)
 }
 
@@ -1038,22 +1000,5 @@ mod tests {
         assert_eq!(VoucherCode::decode(line), Some(code));
         assert!(text.lines().count() > 10);
         assert!(text.contains('\u{2588}'));
-    }
-
-    #[test]
-    fn connection_limit_releases_a_slot_after_disconnect() {
-        let active = Arc::new(AtomicUsize::new(0));
-        let mut slots = Vec::new();
-        for _ in 0..64 {
-            slots.push(
-                reserve_connection(&active)
-                    .expect("connection below limit must get a slot"),
-            );
-        }
-        assert!(reserve_connection(&active).is_none());
-        slots.pop();
-        assert!(reserve_connection(&active).is_some());
-        drop(slots);
-        assert_eq!(active.load(Ordering::Acquire), 0);
     }
 }

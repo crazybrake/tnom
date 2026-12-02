@@ -511,6 +511,14 @@ decision comes before the work on the iOS client goes on. points to check:
 
 ## remove this device and sign out
 
+owner request on 2026-12-02: also let a person remove another linked device
+from the Devices screen, including on iOS. the current core and GUI have no
+removal action. remove the selected device's leaf from the self group and
+from each chat, revoke future access, and free its slot. deleting a list
+row alone is insufficient. define authorization, offline completion,
+primary handover, and the limits on already copied data in the devices
+stage 4 design before implementation.
+
 the owner asked on 2026-11-12 for an action "remove this device" (sign out
 of this device). before the profile data goes, the device removes its leaf
 from the self group and from each chat, so no dead leaf stays and the slot

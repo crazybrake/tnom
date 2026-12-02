@@ -13,9 +13,69 @@ use crate::group::{
     link_code::{new_reply_key, open_grant, seal_grant, MAX_GRANT},
     GroupKind, MemberId,
 };
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{ensure, Result};
 use im_wire::{AccessRight, Blob, Code, Token};
 use serde::{Deserialize, Serialize};
+
+/// Safe context for an access answer whose cause has no public text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessFailure {
+    Closed,
+    ReadRequest,
+    CheckInvitation,
+    PrepareGrant,
+    CreateAccess,
+    RefreshStatus,
+    SaveRequest,
+}
+
+impl AccessFailure {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Closed => concat!(
+                "This access request is no longer open; ",
+                "ask for a new request"
+            ),
+            Self::ReadRequest => {
+                "Could not read the access request from this profile"
+            }
+            Self::CheckInvitation => {
+                "Could not check the invitation balance; try again"
+            }
+            Self::PrepareGrant => {
+                "Could not prepare the access invitation; try again"
+            }
+            Self::CreateAccess => {
+                "Access is pending; the app will retry automatically"
+            }
+            Self::RefreshStatus => {
+                "Answer saved; could not refresh the profile status"
+            }
+            Self::SaveRequest => {
+                "Could not update the access request in this profile"
+            }
+        }
+    }
+
+    fn wrap(self, error: anyhow::Error) -> anyhow::Error {
+        if Problem::from_error(&error).is_some()
+            || error.is::<GroupProblem>()
+            || error.is::<Self>()
+        {
+            error
+        } else {
+            error.context(self)
+        }
+    }
+}
+
+impl std::fmt::Display for AccessFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for AccessFailure {}
 
 /// An ask that gets no answer in this time ends.
 pub const ASK_LIFE: u64 = super::tokens::GRANT_LIFE;
@@ -448,7 +508,7 @@ fn writes(chat: &Chat) -> bool {
 }
 
 fn not_open() -> anyhow::Error {
-    anyhow!("this ask is not open")
+    AccessFailure::Closed.into()
 }
 
 impl Client {
@@ -584,8 +644,12 @@ impl Client {
         accept: bool,
     ) -> Result<()> {
         let at = now()?;
-        let state = self.state()?;
-        let index = state.chat_index(chat)?;
+        let state = self
+            .state()
+            .map_err(|error| AccessFailure::ReadRequest.wrap(error))?;
+        let index = state
+            .chat_index(chat)
+            .map_err(|error| AccessFailure::ReadRequest.wrap(error))?;
         let entry = state.chats[index]
             .asks
             .iter()
@@ -631,7 +695,8 @@ impl Client {
         let gateway = own_gateway(&state, index, entry.pin.as_ref())?;
         // A grant spends one invitation: with none left, it is refused
         // now and nothing waits in the outbox.
-        self.need_invitation(gateway)?;
+        self.need_invitation(gateway)
+            .map_err(|error| AccessFailure::CheckInvitation.wrap(error))?;
         let (Some(reply_key), Some(leaf)) =
             (&entry.reply_key, &entry.leaf)
         else {
@@ -663,15 +728,18 @@ impl Client {
                 joiner: None,
             });
             Ok(())
-        })?;
+        })
+        .map_err(|error| AccessFailure::PrepareGrant.wrap(error))?;
         // The next sync sends the grant; a lost reply waits for it.
         match self.settle_grant(gateway, ask) {
             Ok(_) => Ok(()),
             Err(error) => {
                 if !transient(&error) {
-                    self.fail_grant(chat, ask, &error)?;
+                    self.fail_grant(chat, ask, &error).map_err(
+                        |error| AccessFailure::SaveRequest.wrap(error),
+                    )?;
                 }
-                Err(error)
+                Err(AccessFailure::CreateAccess.wrap(error))
             }
         }
     }

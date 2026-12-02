@@ -3,6 +3,30 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## Accept does not complete a server invitation on iOS
+
+found by the owner on 2026-12-02 after installing the iOS client.
+
+what a person sees: the in-chat bar says "user asks for access to the
+server". tapping Accept shows "Action could not complete; check the
+connection". messages with the same person still work. the owner confirmed
+these details on 2026-12-02; the affected device is an iPhone.
+
+cause: under investigation. the button reaches the worker failure path. the
+generic fallback does not distinguish a transport failure from an untyped
+local error, such as an ask that is no longer open. granting access also
+reads the invitation budget and makes a right on separate connections;
+working chat traffic alone does not prove those operations work.
+
+proposed fix: identify the failed operation on the affected device,
+preserve a safe specific reason, and add a regression test for the failed
+boundary. do not treat a core-only test as proof of a working iOS button.
+
+diagnostic correction: unknown failures now name the failed step. a saved
+grant awaiting automatic retry is distinguished from an open request, and a
+failed status refresh says when the answer was already saved. the cause of
+the owner's failure still needs the new message from the affected phone.
+
 ## Reachability hides the iOS chat action sheet
 
 what a person sees: with the iPhone screen lowered by Reachability, tapping

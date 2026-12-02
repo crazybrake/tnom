@@ -358,6 +358,20 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## screens to ask for access and to give it
 
+- access answers preserve known core and server problem texts. unknown
+  failures use typed `AccessFailure` context: reading the request, checking
+  invitation credit, preparing the grant, or creating access on the server.
+  a closed request asks for a new request instead of blaming the
+  connection. only fixed safe text reaches the UI; error causes remain
+  available internally. the live iPhone failure is still open. a transport
+  failure after a grant is saved names the automatic retry; the grant
+  completes on sync without a second Accept. a profile refresh failure
+  after a successful answer says that the answer was saved. regression
+  coverage:
+  `worker::tests::a_closed_access_request_does_not_blame_the_connection`,
+  `worker::tests::access_context_keeps_known_problems_and_hides_private_errors`,
+  `im-evidence/tests/access.rs`
+  `access_grant_failures_name_the_failed_step`.
 - commands: `/access ask|offer NAME`, `/access accept|refuse [NAME]`,
   `/access cancel` (`im-app/src/commands.rs`, `state.rs`, `worker.rs`).
   `/status` lists the invitation balance of each registered gateway

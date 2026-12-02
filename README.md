@@ -40,6 +40,10 @@ password AutoFill. the form stays open during authorization and shows
 failed attempts inline. message times remain visible without hover. the
 Server access invitation choice explains unavailable invitation credit.
 
+access-answer failures name a closed request or the failed invitation step,
+while keeping known server refusals. raw diagnostic errors remain private.
+the reported iPhone Accept failure is still under investigation.
+
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,
 explicit Send, and background profile locking. the native host uses

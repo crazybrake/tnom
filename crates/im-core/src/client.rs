@@ -22,7 +22,7 @@ mod transfer;
 pub use appearance::{
     Appearance, AppearanceField, Colors, CHAT_CIRCLE_COUNT,
 };
-pub use asks::{AskEnd, AskView, ASK_LIFE};
+pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
 pub use gateways::{single, Connector};

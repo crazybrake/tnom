@@ -2442,6 +2442,80 @@ fn a_grant_with_no_invitation_left_is_refused_at_once() -> Result<()> {
 }
 
 #[test]
+fn access_grant_failures_name_the_failed_step() -> Result<()> {
+    struct FailStep {
+        inner: Box<dyn im_core::mailbox::Mailbox>,
+        step: usize,
+        armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+    impl im_core::mailbox::Mailbox for FailStep {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            let failed = match &operation {
+                Operation::Balance { .. }
+                | Operation::InviteState { .. } => self.step == 0,
+                Operation::Issue { .. } => self.step == 1,
+                Operation::MakeRight { .. } => self.step == 2,
+                _ => false,
+            };
+            if failed
+                && self.armed.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                anyhow::bail!("private synthetic transport detail");
+            }
+            self.inner.request(operation)
+        }
+    }
+    let messages = [
+        "Could not check the invitation balance; try again",
+        "Access is pending; the app will retry automatically",
+        "Access is pending; the app will retry automatically",
+    ];
+    for (step, message) in messages.iter().enumerate() {
+        let fixture = Fixture::new()?;
+        let (mut alice, group, mut guests) =
+            group_with_guests(&fixture, &["b"])?;
+        let (mut bob, chat) = guests.remove(0);
+        bob.ask_access(&chat, &alice.root_of_chat(&group)?, None)?;
+        settle(&mut [&mut alice, &mut bob])?;
+        let id = asks(&alice, &group)[0].id.clone();
+        drop(alice);
+        let mut inner = fixture.connector();
+        let armed =
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let signal = armed.clone();
+        let connector = move |info: &im_core::client::ConnectionInfo| {
+            Ok(Box::new(FailStep {
+                inner: inner.connect(info)?,
+                step,
+                armed: signal.clone(),
+            }) as Box<dyn im_core::mailbox::Mailbox>)
+        };
+        let mut alice = Client::open(
+            Vault::open(&fixture.root.path().join("a"), common::PASSWORD)?,
+            Box::new(connector),
+        )?;
+        let error = alice.answer_ask(&group, &id, true).unwrap_err();
+        assert_eq!(error.to_string(), *message, "step {step}");
+        assert_eq!(
+            error.root_cause().to_string(),
+            "private synthetic transport detail"
+        );
+        assert_eq!(
+            asks(&alice, &group)[0].end,
+            (step > 0).then_some(AskEnd::Granted)
+        );
+        armed.store(false, std::sync::atomic::Ordering::SeqCst);
+        if step == 0 {
+            alice.answer_ask(&group, &id, true)?;
+        }
+        // Once saved, the grant must complete without a second Accept.
+        settle(&mut [&mut alice, &mut bob])?;
+        assert!(bob.snapshot()?.gateways[0].registered);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_refused_make_right_opens_the_ask_again() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, group, mut guests) =

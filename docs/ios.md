@@ -91,6 +91,20 @@ message times are always visible. in Invite someone, Server access remains
 selectable when unavailable, so the form can explain its reason. Create
 stays off until registration and invitation credit permit the action.
 
+Accept beside an incoming server-access ask runs the grant operation.
+unknown failures now name the step: reading the request, checking the
+invitation balance, preparing the grant, or creating access on the server.
+known server refusals keep their specific text. the UI never shows raw
+error details. the owner's 2026-12-02 failure is still open: working chat
+messages do not prove the separate grant requests succeed. these messages
+need a check on the affected iPhone before the live cause can be
+identified.
+
+after a grant is saved, a temporary transport failure says "Access is
+pending; the app will retry automatically". the user does not need to tap
+Accept again. if the answer succeeded but refreshing its view failed, the
+message says that the answer was saved.
+
 Link a device uses a native password field, including system AutoFill. when
 the profile already has biometric unlock enabled, the form requests its
 protected Keychain password once. Use biometrics retries a cancelled

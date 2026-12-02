@@ -685,13 +685,17 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         }
         Command::AnswerAsk(chat, ask, accept) => {
             client.answer_ask(&chat, &ask, accept)?;
+            let snapshot = client.snapshot().map_err(|error| {
+                error
+                    .context(im_core::client::AccessFailure::RefreshStatus)
+            })?;
             Event::Changed(
                 if accept {
                     "Answer sent: yes"
                 } else {
                     "Answer sent: no"
                 },
-                client.snapshot()?,
+                snapshot,
             )
         }
         Command::CancelAsk(chat, ask) => {
@@ -806,7 +810,12 @@ fn action_failure_message(error: &anyhow::Error) -> &'static str {
     if let Some(problem) = error.downcast_ref::<GroupProblem>() {
         return problem.description();
     }
-    Problem::from_error(error).map_or(ACTION_FAILED, Problem::description)
+    if let Some(problem) = Problem::from_error(error) {
+        return problem.description();
+    }
+    error
+        .downcast_ref::<im_core::client::AccessFailure>()
+        .map_or(ACTION_FAILED, |failure| failure.description())
 }
 
 /// The failure of a new invitation code. The server limits the open
@@ -1663,6 +1672,52 @@ mod tests {
         assert!(mailbox.request(check()).is_err());
         assert_eq!(*calls.lock().unwrap(), 1);
         assert!(mailbox.request(check()).is_ok());
+    }
+
+    #[test]
+    fn a_closed_access_request_does_not_blame_the_connection() {
+        let (_root, mut alice, _bob, _) = pair();
+        let chat = alice.snapshot().unwrap().chats[0].id.clone();
+        let error = apply(
+            &mut alice,
+            Command::AnswerAsk(chat, Fixed([99; 32]), true),
+        )
+        .err()
+        .expect("a missing request must fail");
+        assert_eq!(
+            action_failure_message(&error),
+            "This access request is no longer open; ask for a new request"
+        );
+    }
+
+    #[test]
+    fn access_context_keeps_known_problems_and_hides_private_errors() {
+        use im_core::client::{AccessFailure, AccessProblem};
+        for problem in [
+            AccessProblem::NoBudget,
+            AccessProblem::NoRegistration,
+            AccessProblem::Refused,
+        ] {
+            let error = anyhow::Error::from(problem)
+                .context(AccessFailure::CreateAccess);
+            assert_eq!(
+                action_failure_message(&error),
+                problem.description()
+            );
+        }
+        let error = anyhow!("private endpoint and credentials")
+            .context(AccessFailure::CreateAccess);
+        assert_eq!(
+            action_failure_message(&error),
+            "Access is pending; the app will retry automatically"
+        );
+        let error =
+            anyhow::Error::from(ServiceError(im_wire::Code::Quota))
+                .context(AccessFailure::CreateAccess);
+        assert_eq!(
+            action_failure_message(&error),
+            "Service quota reached"
+        );
     }
 
     #[test]

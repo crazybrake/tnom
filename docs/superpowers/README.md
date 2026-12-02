@@ -5,19 +5,19 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-11-27.
+of 2026-12-02.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
 voucher of the operator or with an invitation of a person who is already
 in. it has five stages, A to E.
 
-last stages: gateways stage E, the rename to `tnom`, and the cost of a sync
-pass (a cache of the decoded state, one batch of fetches for each gateway)
-are merged to `master`. gateways A to E are done.
+last stages: devices 3b (own data on each own device) and devices 3c
+(history records, the transfer log of the server, the move of the history,
+saved messages) are merged to `master`.
 
-next: devices stage 3b, then devices 3c, then async I/O, then load tests.
-see [the next stages](#the-next-stages).
+next: async I/O, then load tests; both are in release 0.1. see
+[the next stages](#the-next-stages).
 
 ## how a stage goes
 
@@ -63,9 +63,9 @@ state is in the table below.
 | gateways E: access lines, delay, imd service | [design][gw-e-d] | [part 0][gw-pe0], [main][gw-pe1] | merged |
 | rename to tnom | [design][rename-d] | [plan][rename-p] | merged |
 | cost of a sync pass | no design | no plan | merged |
-| devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | done on `feat/devices-3b`, not merged |
-| devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2], [part 3][dev-3c-p3], [part 4][dev-3c-p4] | done on `feat/devices-3c` (parts 1-4, reviewed), not merged |
-| async I/O | no design yet | no plan yet | after 3c |
+| devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | merged |
+| devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2], [part 3][dev-3c-p3], [part 4][dev-3c-p4] | merged |
+| async I/O | no design yet | no plan yet | next |
 | load tests | no design yet | no plan yet | after async I/O |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |

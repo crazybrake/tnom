@@ -1435,6 +1435,38 @@ fn an_offer_without_access_shows_the_no_access_text() {
 }
 
 #[test]
+fn an_access_failure_keeps_its_chat_after_navigation_and_can_be_dismissed()
+{
+    let mut state = open(vec![chat("a", "Alpha"), chat("b", "Beta")]);
+    state.dispatch(Action::SelectChat("b".into()));
+    state.apply(Event::AccessAnswerFailed("a".into(), "Access failed"));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
+    state.dispatch(Action::SelectChat("a".into()));
+    assert_eq!(
+        state.notice_of(ViewId::MAIN).unwrap().text,
+        "Access failed"
+    );
+    state.dispatch(Action::DismissNotice);
+    assert!(state.notice_of(ViewId::MAIN).is_none());
+    state.dispatch(Action::SelectChat("b".into()));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
+}
+
+#[test]
+fn an_access_retry_clears_the_previous_error_before_its_result() {
+    let mut alpha = group(Role::Member, 0);
+    alpha.asks.push(ask_view("a", "User", false, false));
+    let mut state = open(vec![alpha]);
+    state.apply(Event::AccessAnswerFailed("g".into(), "Access failed"));
+    assert!(state.notice_of(ViewId::MAIN).is_some());
+    let commands = state.dispatch(Action::AnswerAsk(None, false));
+    assert!(matches!(&commands[..], [Command::AnswerAsk(..)]));
+    assert!(state.notice.is_none());
+    state.apply(Event::Changed("Answer sent: no", state.snapshot.clone()));
+    assert!(!state.notice.as_ref().unwrap().error);
+}
+
+#[test]
 fn accept_answers_the_open_ask_to_this_person() {
     let mut view = group(Role::Member, 0);
     // an own ask is no ask to this person

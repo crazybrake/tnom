@@ -57,7 +57,7 @@ pub(super) fn draw(
         Line::raw(format!(" {input}")),
         Line::raw(""),
     ];
-    if let Some(notice) = &state.notice {
+    if let Some(notice) = state.notice_of(im_app::view::ViewId::MAIN) {
         let tone =
             if notice.error { style.error() } else { style.accent() };
         lines.push(Line::from(Span::styled(

@@ -42,7 +42,10 @@ Server access invitation choice explains unavailable invitation credit.
 
 access-answer failures name a closed request or the failed invitation step,
 while keeping known server refusals. raw diagnostic errors remain private.
-the reported iPhone Accept failure is still under investigation.
+the TLS adapter accepts the matching invitation-balance reply. open access
+requests appear in the chat-list preview until answered. an access error
+belongs to its originating chat and has a Dismiss action. the phone recheck
+of these changes is pending.
 
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,

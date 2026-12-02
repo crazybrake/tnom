@@ -140,6 +140,7 @@ pub struct AppState {
     pub online: Option<bool>,
     pub path: PathBuf,
     pub notice: Option<Notice>,
+    notice_chat: Option<ChatId>,
     pub debug: Option<DebugStats>,
     pub startup_failures: u32,
     /// Failed actions after the start, for a form that waits.
@@ -223,6 +224,7 @@ impl AppState {
             online: None,
             path,
             notice: None,
+            notice_chat: None,
             debug: debug.then(DebugStats::default),
             startup_failures: 0,
             appearance: Appearance::default(),
@@ -315,6 +317,16 @@ impl AppState {
     /// True while a chat command waits for its worker result.
     pub fn action_pending(&self) -> bool {
         self.action_pending
+    }
+
+    /// A chat-scoped result is visible only in that chat's window.
+    pub fn notice_of(&self, view: ViewId) -> Option<&Notice> {
+        self.notice.as_ref().filter(|_| {
+            self.notice_chat.as_ref().is_none_or(|id| {
+                self.active_chat_of(view)
+                    .is_some_and(|chat| chat.id == *id)
+            })
+        })
     }
 
     /// Removes a view. The main view stays.
@@ -631,6 +643,22 @@ impl AppState {
         id: Option<Token>,
         accept: bool,
     ) -> Vec<Command> {
+        let commands = self.answer_ask_inner(name, id, accept);
+        if commands.is_empty() {
+            self.notice_chat = self.cur().active.clone();
+        } else {
+            self.notice = None;
+            self.notice_chat = None;
+        }
+        commands
+    }
+
+    fn answer_ask_inner(
+        &mut self,
+        name: Option<Option<String>>,
+        id: Option<Token>,
+        accept: bool,
+    ) -> Vec<Command> {
         let Some(chat) = self.active_chat().cloned() else {
             self.fail(SELECT_FIRST);
             return Vec::new();
@@ -903,6 +931,7 @@ impl AppState {
     }
 
     fn say(&mut self, text: impl Into<String>) {
+        self.notice_chat = None;
         self.notice =
             Some(Notice { text: text.into(), error: false, hint: None });
     }
@@ -1016,6 +1045,7 @@ impl AppState {
     }
 
     fn fail(&mut self, text: impl Into<String>) {
+        self.notice_chat = None;
         self.notice =
             Some(Notice { text: text.into(), error: true, hint: None });
     }
@@ -1120,6 +1150,10 @@ impl AppState {
 
     fn apply_current(&mut self, event: Event) {
         match event {
+            Event::AccessAnswerFailed(chat, message) => {
+                self.apply_current(Event::Failed(false, message));
+                self.notice_chat = Some(chat);
+            }
             Event::NeedsSetup => {
                 self.phase = Phase::NeedsSetup;
                 self.say("Complete the service setup");
@@ -1733,6 +1767,10 @@ impl AppState {
 
     fn dispatch_current(&mut self, action: Action) -> Vec<Command> {
         match action {
+            Action::DismissNotice => {
+                self.notice = None;
+                self.notice_chat = None;
+            }
             Action::Unselect => self.cur_mut().clear(),
             Action::Help(name) => self.help(name),
             Action::ShowChats => {

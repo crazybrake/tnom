@@ -194,6 +194,7 @@ pub enum Command {
 }
 
 pub enum Event {
+    AccessAnswerFailed(ChatId, &'static str),
     Locked,
     NeedsSetup,
     /// A chat to open in the active view, with no notice.
@@ -1025,6 +1026,10 @@ fn run(
                         Command::LinkDevice(view, _) => Some(*view),
                         _ => None,
                     };
+                    let access = match &command {
+                        Command::AnswerAsk(chat, ..) => Some(chat.clone()),
+                        _ => None,
+                    };
                     let invite =
                         matches!(command, Command::CreateInvite(..));
                     let send = match &command {
@@ -1082,6 +1087,8 @@ fn run(
                                 Event::PreviewSendFailed(chat, id)
                             } else if let Some(view) = link {
                                 Event::LinkFailed(view, problem)
+                            } else if let Some(chat) = access {
+                                Event::AccessAnswerFailed(chat, problem)
                             } else {
                                 Event::Failed(false, problem)
                             };
@@ -1727,6 +1734,42 @@ mod tests {
             action_failure_message(&error),
             "This invitation was already used"
         );
+    }
+
+    #[test]
+    fn an_access_failure_returns_its_originating_chat() {
+        let (root, alice, _bob, _) = pair();
+        let chat = alice.snapshot().unwrap().chats[0].id.clone();
+        drop(alice);
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path: root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let timeout = Duration::from_secs(15);
+        while !matches!(
+            events.recv_timeout(timeout).unwrap(),
+            Event::Ready(_)
+        ) {}
+        commands
+            .send(Command::AnswerAsk(chat.clone(), Fixed([99; 32]), true))
+            .unwrap();
+        loop {
+            match events.recv_timeout(timeout).unwrap() {
+                Event::AccessAnswerFailed(origin, _) => {
+                    assert_eq!(origin, chat);
+                    break;
+                }
+                Event::Failed(_, text) => panic!("unscoped: {text}"),
+                _ => {}
+            }
+        }
+        commands.send(Command::Quit).unwrap();
     }
 
     #[test]

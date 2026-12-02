@@ -90,6 +90,15 @@ pub fn phone_chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
 }
 
 fn preview(chat: &ChatView) -> String {
+    let requests = chat
+        .asks
+        .iter()
+        .filter(|ask| !ask.offer && !ask.mine && ask.end.is_none())
+        .count();
+    if requests > 0 {
+        let plural = if requests == 1 { "" } else { "s" };
+        return format!("{requests} access request{plural}");
+    }
     let Some(last) = chat.messages.last() else {
         return String::new();
     };
@@ -133,6 +142,40 @@ mod tests {
     }
     use crate::model::fixtures::{chat, message, state};
     use im_core::client::Verification;
+
+    #[test]
+    fn pending_access_requests_stay_visible_until_answered() {
+        use im_core::client::{AskEnd, AskView};
+        use im_core::group::MemberId;
+        use im_wire::Fixed;
+
+        let mut alpha = chat("a", "Alpha");
+        alpha.asks.push(AskView {
+            id: Fixed([1; 32]),
+            from: MemberId(Fixed([2; 32])),
+            to: MemberId(Fixed([3; 32])),
+            from_name: "User".into(),
+            to_name: "Me".into(),
+            pin: None,
+            end: None,
+            mine: false,
+            offer: false,
+            made_at: 1,
+        });
+        alpha.messages = vec![message("m", "Latest message", false)];
+        alpha.unread = 0;
+        let mut state = state(vec![alpha]);
+        assert_eq!(
+            phone_chat_rows(&state, "")[0].preview,
+            "1 access request"
+        );
+        assert_eq!(chat_rows(&state, "")[0].preview, "1 access request");
+        state.snapshot.chats[0].asks[0].end = Some(AskEnd::Granted);
+        assert_eq!(
+            phone_chat_rows(&state, "")[0].preview,
+            "Latest message"
+        );
+    }
 
     #[test]
     fn rows_filter_without_case() {

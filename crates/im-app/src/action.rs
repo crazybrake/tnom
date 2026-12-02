@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 /// same value.
 pub enum Action {
     Help(Option<String>),
+    DismissNotice,
     ShowChats,
     Open(String),
     SelectChat(ChatId),

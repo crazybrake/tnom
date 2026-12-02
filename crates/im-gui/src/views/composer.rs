@@ -16,7 +16,7 @@ use gpui_component::button::ButtonVariants;
 use gpui_component::input::{
     Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
-use gpui_component::{ActiveTheme, Disableable};
+use gpui_component::{ActiveTheme, Disableable, Sizable};
 use im_app::action::Action;
 use im_app::commands::code_and_note;
 use im_app::history::InputHistory;
@@ -121,7 +121,7 @@ impl ComposerView {
                 let read_only = chat.is_some_and(|chat| {
                     banners(chat).contains(&Banner::ReadOnly)
                 });
-                let notice = error_notice(state);
+                let notice = error_notice(state, self.view);
                 let active = state.view_in(self.view).active.clone();
                 (
                     state.take_composer_update_of(self.view),
@@ -216,7 +216,7 @@ impl ComposerView {
             });
             perform_in(&self.bridge, self.view, action, cx);
             let state = &self.bridge.read(cx).session.state;
-            self.notice = error_notice(state);
+            self.notice = error_notice(state, self.view);
         }
         cx.notify();
     }
@@ -341,12 +341,69 @@ impl ComposerView {
     }
 }
 
-pub(crate) fn error_notice(state: &AppState) -> Option<String> {
+pub(crate) fn error_notice(
+    state: &AppState,
+    view: ViewId,
+) -> Option<String> {
     state
-        .notice
-        .as_ref()
+        .notice_of(view)
         .filter(|notice| notice.error)
         .map(|notice| notice.text.clone())
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+    use crate::model::fixtures::{chat, state};
+
+    #[test]
+    fn an_access_error_is_hidden_in_another_chat() {
+        let mut state = state(vec![chat("a", "Alpha"), chat("b", "Beta")]);
+        state.dispatch(Action::SelectChat("a".into()));
+        state
+            .dispatch(Action::AnswerAskOf(im_wire::Fixed([99; 32]), true));
+        assert!(error_notice(&state, ViewId::MAIN).is_some());
+        state.dispatch(Action::SelectChat("b".into()));
+        assert_eq!(error_notice(&state, ViewId::MAIN), None);
+    }
+
+    #[gpui::test]
+    fn a_phone_access_error_can_be_dismissed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        model.apply(im_app::worker::Event::AccessAnswerFailed(
+            "a".into(),
+            "Could not check the invitation balance; try again",
+        ));
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = model;
+            bridge
+        });
+        let source = bridge.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(source, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(300.)));
+        cx.run_until_parked();
+        let dismiss = cx.debug_bounds("dismiss-error").unwrap();
+        assert!(dismiss.right() <= gpui::px(390.));
+        assert!(dismiss.size.height >= gpui::px(44.));
+        cx.simulate_click(dismiss.center(), Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| b
+            .session
+            .state
+            .notice
+            .is_none()));
+        assert!(cx.debug_bounds("composer-error").is_none());
+    }
 }
 
 fn paste_handler(
@@ -455,9 +512,41 @@ impl Render for ComposerView {
             column.child(input)
         };
         let refused = self.model.refused.map(str::to_owned);
-        if let Some(text) = refused.or_else(|| self.notice.clone()) {
+        if let Some(text) = refused {
             column = column
                 .child(div().text_sm().text_color(danger).child(text));
+        } else if let Some(text) = self.notice.clone() {
+            let bridge = self.bridge.clone();
+            let view = self.view;
+            column = column.child(
+                div()
+                    .debug_selector(|| "composer-error".into())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(danger)
+                            .child(text),
+                    )
+                    .child(
+                        super::form_button("dismiss-error", cx)
+                            .small()
+                            .debug_selector(|| "dismiss-error".into())
+                            .label("Dismiss")
+                            .on_click(move |_, _, cx| {
+                                perform_in(
+                                    &bridge,
+                                    view,
+                                    Action::DismissNotice,
+                                    cx,
+                                )
+                            }),
+                    ),
+            );
         }
         if let Some(warning) = self.code_warning(cx) {
             column = column.child(self.confirm_sheet(warning, window, cx));

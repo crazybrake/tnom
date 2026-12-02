@@ -189,7 +189,7 @@ impl InfoPanel {
         cx: &mut Context<Self>,
     ) {
         let state = &self.bridge.read(cx).session.state;
-        let failed = super::composer::error_notice(state);
+        let failed = super::composer::error_notice(state, self.view);
         if failed != self.seen_notice {
             self.seen_notice = failed.clone();
             if self.open {

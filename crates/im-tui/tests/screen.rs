@@ -216,6 +216,25 @@ fn bottom_line_shows_offline_when_the_server_of_the_chat_is_down() {
 }
 
 #[test]
+fn an_access_error_is_hidden_after_switching_to_another_chat() {
+    use im_app::{action::Action, worker::Event};
+
+    let (mut state, mut ui) = open(vec![chat("a", "A"), chat("b", "B")]);
+    state.apply(Event::AccessAnswerFailed("a".into(), "Access failed"));
+    assert!(screen(80, 20, &state, &mut ui)
+        .join("\n")
+        .contains("Access failed"));
+    state.dispatch(Action::SelectChat("b".into()));
+    assert!(!screen(80, 20, &state, &mut ui)
+        .join("\n")
+        .contains("Access failed"));
+    ui.form = Some(im_tui::setup::Wizard::new(false));
+    assert!(!screen(80, 20, &state, &mut ui)
+        .join("\n")
+        .contains("Access failed"));
+}
+
+#[test]
 fn a_notice_is_on_the_bottom_line() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.notice = Some(im_app::state::Notice {

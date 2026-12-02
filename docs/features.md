@@ -375,6 +375,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   `worker::tests::access_context_keeps_known_problems_and_hides_private_errors`,
   `im-evidence/tests/access.rs`
   `access_grant_failures_name_the_failed_step`.
+- pending incoming server-access asks replace the chat-list message preview
+  with "N access request(s)". this does not depend on message unread
+  counts; an answered, expired, cancelled, or refused ask no longer
+  contributes. access-answer failures carry their originating chat through
+  the worker. GUI and terminal projections hide the latest result in other
+  chats. the GUI has Dismiss, and retry clears the old error before the
+  worker reply. this remains the latest action notice, not a per-chat error
+  history. tests: `pending_access_requests_stay_visible_until_answered`,
+  `an_access_error_is_hidden_in_another_chat`,
+  `a_phone_access_error_can_be_dismissed` (GUI);
+  `an_access_failure_keeps_its_chat_after_navigation_and_can_be_dismissed`,
+  `an_access_retry_clears_the_previous_error_before_its_result` (app
+  state); `an_access_failure_returns_its_originating_chat` (worker);
+  `an_access_error_is_hidden_after_switching_to_another_chat` (terminal).
 - commands: `/access ask|offer NAME`, `/access accept|refuse [NAME]`,
   `/access cancel` (`im-app/src/commands.rs`, `state.rs`, `worker.rs`).
   `/status` lists the invitation balance of each registered gateway

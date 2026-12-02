@@ -79,6 +79,14 @@ swipe. with Reduce Motion, these transitions happen immediately.
 
 ## chats, invitations, and settings
 
+an open incoming server-access ask shows "N access request(s)" in its
+chat-list preview, including after the chat was read. the normal message
+preview returns after the request ends. errors from answering access asks
+show only in the originating chat. Dismiss removes the latest action
+notice, and a new answer clears it while the result is pending. an action
+in another chat can also replace the latest notice; these are transient
+results, not an error history.
+
 Settings offers System (default), Light, and Dark themes. System follows
 changes to the device appearance. Light and Dark also select the native
 keyboard appearance. one palette defines the text, surfaces, fields,

@@ -3,24 +3,6 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## access asks are absent from the iOS chat list
-
-owner report on 2026-12-02: the list of chats does not show that a person
-asked for server access. a request is visible only after opening its chat.
-
-cause: chat-list rows show message unread counts and message previews,
-without the pending access asks. show a distinct pending-request label
-until the request is answered or ends; reading the chat must not hide it.
-
-## an access error follows the user into every chat
-
-owner report on 2026-12-02: an error from Accept appears in every chat and
-does not disappear.
-
-cause: the worker publishes a global failed-action notice, and each
-composer reads the same error notice. bind access-answer failures to their
-originating chat, clear them on retry or a new result, and offer Dismiss.
-
 ## Reachability hides the iOS chat action sheet
 
 what a person sees: with the iPhone screen lowered by Reachability, tapping

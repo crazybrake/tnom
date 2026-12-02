@@ -6,7 +6,8 @@ the owner reports that Accept beside an incoming access ask fails on an
 iPhone with the generic connection message, while chat messages work. the
 diagnostic build localized the failure to invitation balance. the TLS reply
 validator omitted InviteState; the transport fix and chat feedback changes
-below are implemented. the final phone check is pending.
+below are implemented. the owner confirmed Accept on the granting iPhone;
+recipient access still needs a live check.
 
 keep the access protocol, rights, retry rules, and storage unchanged. add
 typed error context at the request read, invitation check, grant creation,
@@ -28,7 +29,8 @@ uses the shared path; its live mark stays unchanged.
 - [x] build the iOS client and install in place on the affected phone.
 - [x] locate the balance failure and add the valid InviteState reply pair.
 - [x] show pending requests and scope and dismiss access errors.
-- [ ] repeat the live Accept operation on the final phone build.
+- [x] repeat Accept on the granting iPhone with the final phone build.
+- [ ] confirm that the recipient received working server access.
 
 ## evidence
 
@@ -99,9 +101,11 @@ the simulator launched to its first-start screen; no real server access
 exchange was performed there. the 390 px control check used the GPUI view
 fixture, not a UIKit account session. the final signed build was installed
 in place on the affected phone, without launching or removing its profile.
-the live Accept recheck is pending. no full workspace or coverage run was
-repeated for these bounded feedback changes. protocol and encrypted storage
-are unchanged.
+the owner confirmed Accept on the granting iPhone on 2026-12-02, using the
+installed source at `acaee34`. the recipient has not yet been checked; the
+full access exchange remains unconfirmed. no full workspace or coverage run
+was repeated for these bounded feedback changes. protocol and encrypted
+storage are unchanged.
 
 ## links and references
 

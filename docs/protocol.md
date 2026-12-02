@@ -244,6 +244,8 @@ operations:
   and `balance` stays for older clients. example:
   `{"op":"invite_state","secret":"…"}` gives
   `{"kind":"invite_state","invite":0,"next_at":1764288000,"delayed":true}`.
+  the TLS client validates this exact request/reply pair, including in
+  batches; a `balance` reply to `invite_state` is rejected.
 - `create_log` takes `enrollment` or `token` (a chat token), not both and
   not none, else `invalid`. a log made with a token is paid.
 - `create_join_box` takes `enrollment`, `token`, or none of them. with

@@ -228,6 +228,10 @@ fn check(
                     | (Operation::MakeRight { .. }, Reply::Done)
                     | (Operation::Balance { .. }, Reply::Balance { .. })
                     | (
+                        Operation::InviteState { .. },
+                        Reply::InviteState { .. }
+                    )
+                    | (
                         Operation::DeleteLog { .. },
                         Reply::Refunded { .. }
                     )

@@ -363,7 +363,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   invitation credit, preparing the grant, or creating access on the server.
   a closed request asks for a new request instead of blaming the
   connection. only fixed safe text reaches the UI; error causes remain
-  available internally. the live iPhone failure is still open. a transport
+  available internally. the TLS adapter accepts `InviteState` only for
+  `InviteState` requests; mismatched Balance replies stay rejected. tests:
+  `im-net/tests/tls.rs` `invite_state_roundtrips_over_pinned_tls` and
+  `invite_state_and_balance_replies_are_not_interchangeable`. a transport
   failure after a grant is saved names the automatic retry; the grant
   completes on sync without a second Accept. a profile refresh failure
   after a successful answer says that the answer was saved. regression

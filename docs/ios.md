@@ -95,10 +95,12 @@ Accept beside an incoming server-access ask runs the grant operation.
 unknown failures now name the step: reading the request, checking the
 invitation balance, preparing the grant, or creating access on the server.
 known server refusals keep their specific text. the UI never shows raw
-error details. the owner's 2026-12-02 failure is still open: working chat
-messages do not prove the separate grant requests succeed. these messages
-need a check on the affected iPhone before the live cause can be
-identified.
+error details. the 2026-12-02 diagnostic build located the failure at the
+invitation balance check. the TLS adapter rejected the valid `InviteState`
+reply as `response kind mismatch`; its allowed request/reply pairs now
+include that pair. chat traffic used other pairs and kept working. real TLS
+regressions cover single and batched requests and reject mismatched Balance
+replies. the fixed build still needs the owner's iPhone recheck.
 
 after a grant is saved, a temporary transport failure says "Access is
 pending; the app will retry automatically". the user does not need to tap

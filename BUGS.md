@@ -3,29 +3,23 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## Accept does not complete a server invitation on iOS
+## access asks are absent from the iOS chat list
 
-found by the owner on 2026-12-02 after installing the iOS client.
+owner report on 2026-12-02: the list of chats does not show that a person
+asked for server access. a request is visible only after opening its chat.
 
-what a person sees: the in-chat bar says "user asks for access to the
-server". tapping Accept shows "Action could not complete; check the
-connection". messages with the same person still work. the owner confirmed
-these details on 2026-12-02; the affected device is an iPhone.
+cause: chat-list rows show message unread counts and message previews,
+without the pending access asks. show a distinct pending-request label
+until the request is answered or ends; reading the chat must not hide it.
 
-cause: under investigation. the button reaches the worker failure path. the
-generic fallback does not distinguish a transport failure from an untyped
-local error, such as an ask that is no longer open. granting access also
-reads the invitation budget and makes a right on separate connections;
-working chat traffic alone does not prove those operations work.
+## an access error follows the user into every chat
 
-proposed fix: identify the failed operation on the affected device,
-preserve a safe specific reason, and add a regression test for the failed
-boundary. do not treat a core-only test as proof of a working iOS button.
+owner report on 2026-12-02: an error from Accept appears in every chat and
+does not disappear.
 
-diagnostic correction: unknown failures now name the failed step. a saved
-grant awaiting automatic retry is distinguished from an open request, and a
-failed status refresh says when the answer was already saved. the cause of
-the owner's failure still needs the new message from the affected phone.
+cause: the worker publishes a global failed-action notice, and each
+composer reads the same error notice. bind access-answer failures to their
+originating chat, clear them on retry or a new result, and offer Dismiss.
 
 ## Reachability hides the iOS chat action sheet
 

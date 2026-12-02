@@ -52,6 +52,22 @@ tests:
 `worker::tests` in `im-app`; `client::asks::tests` in `im-core`; the
 `access` integration test file in `im-evidence`.
 
+## located failure and transport fix
+
+the owner repeated Accept on the diagnostic iPhone build and reported
+"Could not check the invitation balance; try again". the transport
+whitelist omitted the valid `InviteState` request/reply pair. the new real
+TLS test failed with `response kind mismatch` before the fix and passed
+after it. core evidence tests use in-process mailboxes and did not cover
+that check.
+
+the fix adds only that exact pair. a second test keeps Balance and
+InviteState replies from being interchanged. single and batched requests
+are covered. all 20 active TLS tests and 7 transport unit tests passed; the
+loopback timing benchmark stayed ignored. the physical iPhone recheck of
+the fixed transport is pending. release scenario 6 gains this transport
+coverage; its live mark is unchanged.
+
 ## links and references
 
 - [live defect](../../../BUGS.md)

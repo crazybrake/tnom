@@ -352,6 +352,71 @@ fn reply_kind_must_match_requested_operation() -> Result<()> {
 }
 
 #[test]
+fn invite_state_roundtrips_over_pinned_tls() -> Result<()> {
+    let expected = Reply::InviteState {
+        invite: 3,
+        next_at: 1_800_000_000,
+        delayed: false,
+    };
+    let (endpoint, pin, worker) = serve(
+        Outcome::Ok(expected.clone()),
+        im_wire::PROTOCOL_VERSION,
+        0,
+        3,
+    );
+    let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+    let operation = Operation::InviteState { secret: Fixed([5; 32]) };
+    let first = mailbox.request(operation.clone());
+    let batch = if first.is_ok() {
+        mailbox.request_many(vec![operation.clone(), operation])
+    } else {
+        Vec::new()
+    };
+    drop(mailbox);
+    worker.join().unwrap();
+    let check = |reply| {
+        assert!(matches!(
+            reply,
+            Reply::InviteState {
+                invite: 3,
+                next_at: 1_800_000_000,
+                delayed: false
+            }
+        ));
+    };
+    check(first?);
+    assert_eq!(batch.len(), 2);
+    for result in batch {
+        check(result?);
+    }
+    Ok(())
+}
+
+#[test]
+fn invite_state_and_balance_replies_are_not_interchangeable() -> Result<()>
+{
+    let cases = [
+        (
+            Operation::InviteState { secret: Fixed([5; 32]) },
+            Reply::Balance { invite: 3, next_at: 0 },
+        ),
+        (
+            Operation::Balance { secret: Fixed([5; 32]) },
+            Reply::InviteState { invite: 3, next_at: 0, delayed: true },
+        ),
+    ];
+    for (operation, reply) in cases {
+        let (endpoint, pin, worker) =
+            serve(Outcome::Ok(reply), im_wire::PROTOCOL_VERSION, 0, 1);
+        let mut mailbox = RemoteMailbox::connect(&endpoint, pin)?;
+        let error = mailbox.request(operation).unwrap_err();
+        worker.join().unwrap();
+        assert!(error.to_string().contains("response kind mismatch"));
+    }
+    Ok(())
+}
+
+#[test]
 fn delete_record_takes_done() -> Result<()> {
     let (endpoint, pin, worker) =
         serve(Outcome::Ok(Reply::Done), im_wire::PROTOCOL_VERSION, 0, 1);

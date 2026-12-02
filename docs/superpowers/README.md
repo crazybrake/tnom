@@ -65,7 +65,8 @@ state is in the table below.
 | cost of a sync pass | no design | no plan | merged |
 | devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | merged |
 | devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2], [part 3][dev-3c-p3], [part 4][dev-3c-p4] | merged |
-| async I/O | no design yet | no plan yet | next |
+| async I/O, part 1: server on tokio, watch | [design][async-d] | no plan yet | design written, on `feat/async-io` |
+| async I/O, part 2: async client core | no design yet | no plan yet | after part 1 |
 | load tests | no design yet | no plan yet | after async I/O |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
@@ -84,7 +85,6 @@ state is in the table below.
 | iOS list swipe and panel follow-ups | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-list-swipe-and-panels.md) | checked, installed and launched at `fba7dc0`; live UI check pending |
 | iOS first entry and server details | owner reports on 2026-11-28 | [plan](plans/2026-11-28-ios-first-open-server-info.md) | checked, installed and launched at `9990ae1`; live check pending |
 | iOS pending verification guidance | owner clarification on 2026-11-28 | [plan](plans/2026-11-28-ios-pending-verification.md) | installed `469c3bc` on both phones; one launch awaits unlock |
-
 
 ## the next stages
 
@@ -171,3 +171,4 @@ covers the first fix. iOS remains outside release 0.1.
 [dev-3c-p2]: plans/2026-11-28-devices-stage-3c-part-2.md
 [dev-3c-p3]: plans/2026-11-28-devices-stage-3c-part-3.md
 [dev-3c-p4]: plans/2026-11-30-devices-stage-3c-part-4.md
+[async-d]: specs/2026-12-02-async-io-design.md

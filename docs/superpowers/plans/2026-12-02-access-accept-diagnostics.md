@@ -97,9 +97,11 @@ checks: 260 app tests, 391 GUI tests, and 169 terminal tests passed; one
 GUI test stayed ignored. the simulator and physical-device builds passed.
 the simulator launched to its first-start screen; no real server access
 exchange was performed there. the 390 px control check used the GPUI view
-fixture, not a UIKit account session. final phone delivery is in progress.
-no full workspace or coverage run was repeated for these bounded feedback
-changes. protocol and encrypted storage are unchanged.
+fixture, not a UIKit account session. the final signed build was installed
+in place on the affected phone, without launching or removing its profile.
+the live Accept recheck is pending. no full workspace or coverage run was
+repeated for these bounded feedback changes. protocol and encrypted storage
+are unchanged.
 
 ## links and references
 

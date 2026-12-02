@@ -40,7 +40,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
-| access Accept diagnostics | design in plan; owner report | [plan](plans/2026-12-02-access-accept-diagnostics.md) | transport fixed; feedback checks passed; final phone delivery pending |
+| access Accept diagnostics | design in plan; owner report | [plan](plans/2026-12-02-access-accept-diagnostics.md) | transport and feedback fixes installed; live Accept recheck pending |
 | first chat | [design][first-d] | [plan][first-p] | merged |
 | console UI | [design][console-d] | [plan][console-p] | merged |
 | groups: foundation | [design][groups-d] | [plan][groups-p1] | merged |

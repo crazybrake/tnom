@@ -16,7 +16,8 @@ last stages: devices 3b (own data on each own device) and devices 3c
 (history records, the transfer log of the server, the move of the history,
 saved messages) are merged to `master`.
 
-next: async I/O, then load tests; both are in release 0.1. see
+next: the merge of async I/O part 1 and a live check of idle CPU, then
+async I/O part 2 and the load tests; all are in release 0.1. see
 [the next stages](#the-next-stages).
 
 ## how a stage goes
@@ -65,7 +66,7 @@ state is in the table below.
 | cost of a sync pass | no design | no plan | merged |
 | devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | merged |
 | devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2], [part 3][dev-3c-p3], [part 4][dev-3c-p4] | merged |
-| async I/O, part 1: server on tokio, watch | [design][async-d] | [plan][async-p1] | planned, on `feat/async-io` |
+| async I/O, part 1: server on tokio, watch | [design][async-d] | [plan][async-p1] | done on `feat/async-io`, final review fixed, not merged |
 | async I/O, part 2: async client core | no design yet | no plan yet | after part 1 |
 | load tests | no design yet | no plan yet | after async I/O |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |

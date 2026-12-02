@@ -9,8 +9,9 @@ use anyhow::{anyhow, Result};
 use im_core::vault::{random_bytes, record_get, record_put, Vault};
 use im_wire::{
     Blob, Code, Fixed, Hash, JoinEntry, LogId, Operation, Outcome, Record,
-    Reply, Request, RequestHead, Response, Token, TokenKind, MAX_ANSWER,
-    MAX_FETCH, MAX_FRAME, MAX_JOIN_REQUEST, MIN_VERSION, PROTOCOL_VERSION,
+    Reply, Request, RequestHead, Response, Token, TokenKind, WatchLog,
+    MAX_ANSWER, MAX_FETCH, MAX_FRAME, MAX_JOIN_REQUEST, MAX_WATCH_LOGS,
+    MAX_WATCH_WAIT, MIN_VERSION, PROTOCOL_VERSION,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -22,8 +23,14 @@ use std::{
 use zeroize::Zeroizing;
 
 /// The names of the features of this server, sorted.
-pub const FEATURES: &[&str] =
-    &["answers", "balance", "invite_state", "make_right", "transfer-v1"];
+pub const FEATURES: &[&str] = &[
+    "answers",
+    "balance",
+    "invite_state",
+    "make_right",
+    "transfer-v1",
+    "watch-v1",
+];
 
 const RETENTION: u64 = 14 * 24 * 60 * 60;
 const MAX_LOGS: i64 = 100_000;
@@ -50,6 +57,9 @@ pub struct QueueService {
     access: AccessSettings,
     identity: Option<Identity>,
     warned: Warned,
+    /// The logs that requests wrote since the last `take_written`: the
+    /// connection layer wakes the `watch` requests of these logs.
+    written: Vec<LogId>,
 }
 
 // What the service has warned about, so that it warns once.
@@ -239,6 +249,7 @@ impl QueueService {
             access: AccessSettings::default(),
             identity: None,
             warned: Warned::default(),
+            written: Vec::new(),
         })
     }
 
@@ -454,6 +465,11 @@ impl QueueService {
         Ok(self.handle(request))
     }
 
+    /// The logs that requests wrote since the last call, each once.
+    pub fn take_written(&mut self) -> Vec<LogId> {
+        std::mem::take(&mut self.written)
+    }
+
     pub fn handle(&mut self, request: Request) -> Response {
         let Request { version, request_id, operation } = request;
         let kind = operation.kind();
@@ -471,12 +487,21 @@ impl QueueService {
             let settings = &self.access;
             let identity = self.identity.as_ref();
             let store = &self.store;
+            let touch = touched(&operation);
             let result = self.vault.transaction(|conn| {
                 let parts = (settings, store, identity);
-                dispatch(conn, operation, &limits, parts)
+                let reply = dispatch(conn, operation, &limits, parts)?;
+                Ok((reply, written_log(conn, touch)?))
             });
             match result {
-                Ok(reply) => Outcome::Ok(reply),
+                Ok((reply, written)) => {
+                    if let Some(log) = written {
+                        if !self.written.contains(&log) {
+                            self.written.push(log);
+                        }
+                    }
+                    Outcome::Ok(reply)
+                }
                 Err(error) if error.is::<Refused>() => {
                     let _ = self.vault.transaction(|conn| {
                         access::count(
@@ -924,6 +949,78 @@ fn purge_requests(
 }
 
 // Removes a log with its records, join boxes, and join requests.
+// What a request writes: a log, or a join box whose log it is.
+enum Touch {
+    Log(LogId),
+    JoinBox(LogId),
+}
+
+fn touched(operation: &Operation) -> Option<Touch> {
+    match operation {
+        Operation::Append { log, .. }
+        | Operation::DeleteRecord { log, .. }
+        | Operation::Answer { log, .. }
+        | Operation::DeleteLog { log, .. } => {
+            Some(Touch::Log(log.clone()))
+        }
+        Operation::PostJoin { join_box, .. } => {
+            Some(Touch::JoinBox(join_box.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn written_log(
+    conn: &Connection,
+    touch: Option<Touch>,
+) -> Result<Option<LogId>> {
+    match touch {
+        None => Ok(None),
+        Some(Touch::Log(log)) => Ok(Some(log)),
+        Some(Touch::JoinBox(id)) => {
+            let log: Option<Vec<u8>> = conn
+                .query_row(
+                    "SELECT log_id FROM join_boxes WHERE id=?1",
+                    [id.0.as_slice()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(log.and_then(|bytes| bytes.try_into().ok()).map(Fixed))
+        }
+    }
+}
+
+/// Checks the logs of a `watch`: each one with a record after its
+/// cursor, or that is gone. It never waits; the connection layer waits.
+fn watch(
+    conn: &Connection,
+    logs: &[WatchLog],
+    wait: u32,
+) -> Result<Reply> {
+    if logs.len() > MAX_WATCH_LOGS || wait > MAX_WATCH_WAIT {
+        return reject(Code::Invalid);
+    }
+    let mut changed = Vec::new();
+    for entry in logs {
+        let next: Option<i64> = conn
+            .query_row(
+                "SELECT next_seq FROM logs WHERE id=?1",
+                [entry.log.0.as_slice()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(next) = next else {
+            changed.push(entry.log.clone());
+            continue;
+        };
+        authorize(conn, &entry.log, &entry.read, Access::Read)?;
+        if (next as u64).saturating_sub(1) > entry.after {
+            changed.push(entry.log.clone());
+        }
+    }
+    Ok(Reply::Changed { logs: changed })
+}
+
 fn delete_log(conn: &Connection, log: &LogId) -> Result<()> {
     let id = log.0.as_slice();
     conn.execute(
@@ -963,7 +1060,7 @@ fn dispatch(
                 .map(|name| name.to_string())
                 .collect(),
         }),
-        Operation::Watch { .. } => reject(Code::Invalid),
+        Operation::Watch { logs, wait } => watch(conn, &logs, wait),
         Operation::Objects {} => {
             Ok(Reply::Objects { endpoint: store.endpoint.clone() })
         }

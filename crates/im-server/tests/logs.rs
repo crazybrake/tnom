@@ -907,6 +907,7 @@ fn hello_names_the_range_and_the_features() {
             "invite_state",
             "make_right",
             "transfer-v1",
+            "watch-v1",
         ]
     );
 }

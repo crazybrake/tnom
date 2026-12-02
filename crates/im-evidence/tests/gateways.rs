@@ -280,6 +280,7 @@ fn a_client_learns_the_features_of_a_gateway() -> Result<()> {
         "invite_state",
         "make_right",
         "transfer-v1",
+        "watch-v1",
     ]
     .into_iter()
     .map(String::from)

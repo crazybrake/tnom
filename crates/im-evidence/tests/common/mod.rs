@@ -15,6 +15,7 @@ use im_wire::{
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tempfile::{tempdir, TempDir};
 use zeroize::Zeroizing;
 
@@ -105,6 +106,9 @@ pub struct Shared {
     pub logs: Arc<Mutex<Vec<String>>>,
     /// The TLS identity of the service, as `tnomd` has it.
     identity: Arc<Identity>,
+    /// A count of the writes to logs, for the wait of `watch`, as the
+    /// connection layer of `tnomd` waits.
+    writes: Arc<(Mutex<u64>, std::sync::Condvar)>,
 }
 
 struct Identity {
@@ -136,6 +140,7 @@ impl Shared {
             seen: Arc::default(),
             logs: Arc::default(),
             identity: Arc::new(identity),
+            writes: Arc::default(),
         })
     }
 
@@ -251,7 +256,33 @@ impl Service {
 pub struct Direct(pub Shared);
 
 impl Direct {
+    // A watch waits out of the lock of the service, as tnomd does: it
+    // checks again after each write, until news or the end of its wait.
     fn call(&self, operation: Operation) -> Result<Reply> {
+        let Operation::Watch { wait, .. } = &operation else {
+            return self.call_once(operation);
+        };
+        let deadline = std::time::Instant::now()
+            + Duration::from_secs((*wait).into());
+        loop {
+            let seen = *self.0.writes.0.lock().unwrap();
+            let reply = self.call_once(operation.clone())?;
+            let empty = matches!(&reply, Reply::Changed { logs } if logs.is_empty());
+            let now = std::time::Instant::now();
+            if !empty || now >= deadline {
+                return Ok(reply);
+            }
+            let (lock, wake) = &*self.0.writes;
+            let count = lock.lock().unwrap();
+            let _ = wake
+                .wait_timeout_while(count, deadline - now, |count| {
+                    *count == seen
+                })
+                .unwrap();
+        }
+    }
+
+    fn call_once(&self, operation: Operation) -> Result<Reply> {
         let append = matches!(operation, Operation::Append { .. });
         let rotate = matches!(operation, Operation::RotateTokens { .. });
         self.0
@@ -259,11 +290,20 @@ impl Direct {
             .lock()
             .unwrap()
             .push(serde_json::to_string(&operation)?);
-        let response = self.0.service.lock().unwrap().handle(Request {
-            version: im_wire::PROTOCOL_VERSION,
-            request_id: 1,
-            operation,
-        });
+        let (response, written) = {
+            let mut service = self.0.service.lock().unwrap();
+            let response = service.handle(Request {
+                version: im_wire::PROTOCOL_VERSION,
+                request_id: 1,
+                operation,
+            });
+            (response, service.take_written())
+        };
+        if !written.is_empty() {
+            let (lock, wake) = &*self.0.writes;
+            *lock.lock().unwrap() += 1;
+            wake.notify_all();
+        }
         if rotate && matches!(response.outcome, Outcome::Ok(_)) {
             *self.0.rotations.lock().unwrap() += 1;
         }

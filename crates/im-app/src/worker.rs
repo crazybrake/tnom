@@ -1,3 +1,4 @@
+use crate::watcher::{Wake, Watchers};
 use anyhow::{anyhow, Result};
 use im_core::client::{Appearance, AppearanceField};
 use im_core::{
@@ -889,6 +890,13 @@ fn publish_ready(
     events.send(Event::Ready(snapshot)).is_ok()
 }
 
+/// A pass with no other cause: the heartbeat.
+const HEARTBEAT: Duration = Duration::from_secs(300);
+/// The wait of one `watch`.
+const WATCH_WAIT: u32 = 60;
+/// The least time between two passes that a command or a poll asks.
+const POLL_EVERY: Duration = Duration::from_secs(1);
+
 fn run(
     commands: Receiver<Command>,
     events: SyncSender<Event>,
@@ -900,6 +908,12 @@ fn run(
     let mut send_waiting_for_sync = false;
     // The balance of the invitations is read at most once an hour.
     let mut last_balance: Option<Instant> = None;
+    // A pass runs at once on a wake of a watcher, a second after a
+    // command, each second while a server has no watch, and each
+    // HEARTBEAT.
+    let mut watchers = Watchers::new(WATCH_WAIT);
+    let mut polling = true;
+    let mut asked = true;
     loop {
         // Finish local commands already in the channel before starting
         // network work for a batch of outgoing messages.
@@ -910,6 +924,16 @@ fn run(
         };
         let received = commands.recv_timeout(wait);
         let idle = matches!(received, Err(RecvTimeoutError::Timeout));
+        asked |= received.is_ok();
+        let mut woken = false;
+        let wakes: Vec<Wake> = watchers.wakes().try_iter().collect();
+        for wake in wakes {
+            woken = true;
+            match wake {
+                Wake::News(gateway) => watchers.heard(gateway),
+                Wake::Lost(gateway) => watchers.lost(gateway),
+            }
+        }
         match received {
             Ok(Command::Unlock { path, password, setup })
                 if client.is_none() =>
@@ -998,6 +1022,8 @@ fn run(
                 }
             }
             Ok(Command::Lock) => {
+                watchers.stop();
+                polling = true;
                 client = None;
                 pending_vault = None;
                 send_waiting_for_sync = false;
@@ -1102,11 +1128,15 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
         }
+        let since = last_sync.elapsed();
         if !cancellation.is_cancelled()
             && ((idle && send_waiting_for_sync)
-                || last_sync.elapsed() >= Duration::from_secs(1))
+                || woken
+                || ((asked || polling) && since >= POLL_EVERY)
+                || since >= HEARTBEAT)
         {
             send_waiting_for_sync = false;
+            asked = false;
             if let Some(client) = client.as_mut() {
                 let started = Instant::now();
                 let result = client.sync();
@@ -1156,6 +1186,16 @@ fn run(
                         }
                     }
                 }
+            }
+            if let Some(client) = client.as_mut() {
+                let targets = client.watch_list().unwrap_or_default();
+                polling = client
+                    .polled_gateways()
+                    .map_or(true, |p| !p.is_empty());
+                watchers.update(targets, |gateway| {
+                    client.watch_mailbox(gateway)
+                });
+                polling |= watchers.retrying();
             }
             last_sync = Instant::now();
         }
@@ -1279,6 +1319,248 @@ mod tests {
             .map(|message| message.text.as_str())
             .collect();
         assert_eq!(texts, ["one", "two"]);
+    }
+
+    // An in-process tnomd (tokio, TLS) on the service of a pair, so a
+    // worker reaches it through the network as a client does.
+    struct Served {
+        root: tempfile::TempDir,
+        chat: ChatId,
+        service: Arc<Mutex<QueueService>>,
+        config: Arc<rustls::ServerConfig>,
+        address: std::net::SocketAddr,
+        counters: Arc<im_server::net::NetCounters>,
+        stop: Option<tokio::sync::oneshot::Sender<()>>,
+        thread: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Served {
+        fn new() -> Self {
+            use sha2::{Digest, Sha256};
+            let made = rcgen::generate_simple_self_signed(vec![
+                "localhost".into(),
+            ])
+            .unwrap();
+            let certificate = made.cert.der().to_vec();
+            let key = made.signing_key.serialize_der();
+            let pin = Fixed(Sha256::digest(&certificate).into());
+            let config =
+                im_net::server_config(certificate.clone(), key.clone())
+                    .unwrap();
+            let listener =
+                std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            drop(listener);
+            let (root, alice, bob, chat, service) =
+                pair_with(&address.to_string(), pin);
+            service
+                .lock()
+                .unwrap()
+                .set_identity(certificate, key.into())
+                .unwrap();
+            drop((alice, bob));
+            let mut served = Self {
+                root,
+                chat,
+                service,
+                config,
+                address,
+                counters: Arc::default(),
+                stop: None,
+                thread: None,
+            };
+            served.start();
+            served
+        }
+
+        fn start(&mut self) {
+            let (stop, stopped) = tokio::sync::oneshot::channel();
+            let (service, config, address, counters) = (
+                self.service.clone(),
+                self.config.clone(),
+                self.address,
+                self.counters.clone(),
+            );
+            let (ready, bound) = mpsc::channel();
+            self.thread = Some(thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async move {
+                    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+                    socket.set_reuseaddr(true).unwrap();
+                    socket.bind(address).unwrap();
+                    let listener = socket.listen(64).unwrap();
+                    ready.send(()).unwrap();
+                    let _ = im_server::net::serve(
+                        listener,
+                        config,
+                        service,
+                        im_server::net::NetSettings::default(),
+                        counters,
+                        async {
+                            let _ = stopped.await;
+                        },
+                    )
+                    .await;
+                });
+                // the runtime drops here: each connection closes
+            }));
+            bound.recv().unwrap();
+            self.stop = Some(stop);
+        }
+
+        fn halt(&mut self) {
+            if let Some(stop) = self.stop.take() {
+                let _ = stop.send(());
+            }
+            if let Some(thread) = self.thread.take() {
+                thread.join().unwrap();
+            }
+        }
+
+        fn requests(&self) -> u64 {
+            self.counters
+                .requests
+                .load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        // A worker of alice, unlocked, after its first update.
+        fn alice(&self) -> (SyncSender<Command>, Receiver<Event>) {
+            let (commands, events) = spawn().unwrap();
+            commands
+                .send(Command::Unlock {
+                    path: self.root.path().join("a"),
+                    password: String::from_utf8(PASSWORD.to_vec())
+                        .unwrap()
+                        .into(),
+                    setup: None,
+                })
+                .unwrap();
+            while !matches!(
+                events.recv_timeout(Duration::from_secs(4)).unwrap(),
+                Event::Update(..)
+            ) {}
+            (commands, events)
+        }
+
+        // Bob through the network, as another client.
+        fn bob(&self) -> Client {
+            let vault = Vault::open(&self.root.path().join("b"), PASSWORD)
+                .unwrap();
+            Client::open(vault, connector(&Cancellation::default()))
+                .unwrap()
+        }
+    }
+
+    impl Drop for Served {
+        fn drop(&mut self) {
+            self.halt();
+        }
+    }
+
+    // Waits for an update in which alice has an unread text.
+    fn wait_unread(
+        events: &Receiver<Event>,
+        within: Duration,
+    ) -> Option<Duration> {
+        let started = Instant::now();
+        while started.elapsed() < within {
+            let left = within.saturating_sub(started.elapsed());
+            if let Ok(Event::Update(snapshot, _)) =
+                events.recv_timeout(left)
+            {
+                let unread =
+                    snapshot.chats.iter().any(|view| view.unread > 0);
+                if unread {
+                    return Some(started.elapsed());
+                }
+            }
+        }
+        None
+    }
+
+    // A server of before `watch`: its hello names no `watch-v1`.
+    struct OldServer(Direct);
+
+    impl Mailbox for OldServer {
+        fn request(&mut self, operation: Operation) -> Result<Reply> {
+            match self.0.request(operation)? {
+                Reply::Hello { min, max, mut features } => {
+                    features.retain(|name| name != "watch-v1");
+                    Ok(Reply::Hello { min, max, features })
+                }
+                reply => Ok(reply),
+            }
+        }
+    }
+
+    #[test]
+    fn an_old_server_is_polled() {
+        let (root, alice, bob, _, service) =
+            pair_with("127.0.0.1:1", Fixed([9; 32]));
+        drop((alice, bob));
+        let open = |mailbox: Box<dyn Mailbox>| {
+            let vault =
+                Vault::open(&root.path().join("a"), PASSWORD).unwrap();
+            Client::open(vault, single(mailbox)).unwrap()
+        };
+        let mut new = open(Box::new(Direct(service.clone())));
+        assert_eq!(new.watch_list().unwrap().len(), 1);
+        assert!(new.polled_gateways().unwrap().is_empty());
+        drop(new);
+        let mut old = open(Box::new(OldServer(Direct(service))));
+        assert!(old.watch_list().unwrap().is_empty());
+        assert_eq!(old.polled_gateways().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_idle_client_sends_no_fetch() {
+        let served = Served::new();
+        let (commands, _events) = served.alice();
+        thread::sleep(Duration::from_millis(1500));
+        let before = served.requests();
+        thread::sleep(Duration::from_secs(4));
+        let spent = served.requests() - before;
+        commands.send(Command::Quit).unwrap();
+        // a pass each second would run 4 passes of two fetches or more
+        assert!(spent <= 1, "an idle client ran {spent} requests");
+    }
+
+    #[test]
+    fn a_text_wakes_the_peer_at_once() {
+        let served = Served::new();
+        let (commands, events) = served.alice();
+        thread::sleep(Duration::from_millis(1500));
+        let mut bob = served.bob();
+        bob.send(served.chat.clone(), "hello").unwrap();
+        bob.push().unwrap();
+        let shown = wait_unread(&events, Duration::from_secs(3));
+        commands.send(Command::Quit).unwrap();
+        let shown = shown.expect("the text did not reach alice");
+        assert!(shown < Duration::from_secs(1), "it took {shown:?}");
+    }
+
+    #[test]
+    fn a_dropped_watch_reconnects_and_gets_the_record() {
+        let mut served = Served::new();
+        let (commands, events) = served.alice();
+        thread::sleep(Duration::from_millis(1500));
+        served.halt();
+        let mut bob = Client::open(
+            Vault::open(&served.root.path().join("b"), PASSWORD).unwrap(),
+            single(Box::new(Direct(served.service.clone()))),
+        )
+        .unwrap();
+        bob.send(served.chat.clone(), "while down").unwrap();
+        bob.push().unwrap();
+        drop(bob);
+        thread::sleep(Duration::from_millis(500));
+        served.start();
+        let shown = wait_unread(&events, Duration::from_secs(10));
+        commands.send(Command::Quit).unwrap();
+        assert!(shown.is_some(), "the record did not arrive");
     }
 
     #[test]
@@ -1409,6 +1691,20 @@ mod tests {
     fn pair_at(
         endpoint: &str,
     ) -> (tempfile::TempDir, Client, Client, ChatId) {
+        let (root, alice, bob, chat, _) =
+            pair_with(endpoint, Fixed([9; 32]));
+        (root, alice, bob, chat)
+    }
+
+    type Pair = (
+        tempfile::TempDir,
+        Client,
+        Client,
+        ChatId,
+        Arc<Mutex<QueueService>>,
+    );
+
+    fn pair_with(endpoint: &str, pin: im_wire::Hash) -> Pair {
         let root = tempfile::tempdir().unwrap();
         let enrollment: Token = Fixed([7; 32]);
         let vault =
@@ -1422,7 +1718,7 @@ mod tests {
                 single(Box::new(Direct(service.clone()))),
                 ConnectionInfo {
                     endpoint: endpoint.into(),
-                    pin: Fixed([9; 32]),
+                    pin: pin.clone(),
                 },
                 enrollment.clone(),
             )
@@ -1438,7 +1734,7 @@ mod tests {
             alice.sync().unwrap();
             bob.sync().unwrap();
         }
-        (root, alice, bob, chat)
+        (root, alice, bob, chat, service)
     }
 
     #[test]

@@ -113,6 +113,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 - [`client/history_move.rs`](../crates/im-core/src/client/history_move.rs):
   the move of the history of each chat to an own device through a transfer
   log; the sealed parts.
+- [`client/watch.rs`](../crates/im-core/src/client/watch.rs): what a client
+  watches: `watch_list`, `polled_gateways`, `watch_mailbox`.
 - [`client/saved.rs`](../crates/im-core/src/client/saved.rs): saved
   messages, the local chat of notes to self, and its self events.
 - [`client/own_data.rs`](../crates/im-core/src/client/own_data.rs): the own
@@ -182,6 +184,9 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   worker, ordered commands.
 - [`worker.rs`](../crates/im-app/src/worker.rs): the worker thread that
   calls the client library.
+- [`watcher.rs`](../crates/im-app/src/watcher.rs): the watchers of a
+  profile: a thread for each server with `watch-v1` that waits on `watch`
+  and wakes the worker.
 - [`view.rs`](../crates/im-app/src/view.rs): the state of one window: open
   chat, search, panel.
 - [`onboard.rs`](../crates/im-app/src/onboard.rs): first start from a link

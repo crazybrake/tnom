@@ -16,6 +16,12 @@ independent trusted channel before marking a peer verified.
 
 ## current status
 
+an idle client sends no request but one `watch` a minute to each server:
+the server answers it when a watched log has a new record, and the client
+then reads it at once. `tnomd` runs on tokio, so thousands of waiting
+connections use no CPU. a server of before this change is polled each
+second, as before.
+
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
 messenger. GPUI is selected for the iOS client, now in development. APNs is

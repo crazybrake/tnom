@@ -149,6 +149,7 @@ do not read whole directories. read only the lines that the task needs.
 | input history | [`crates/im-app/src/history.rs`](crates/im-app/src/history.rs) |
 | commands and state | [`commands.rs`](crates/im-app/src/commands.rs), [`state.rs`](crates/im-app/src/state.rs) |
 | worker thread | [`crates/im-app/src/worker.rs`](crates/im-app/src/worker.rs) |
+| watchers: wait for news of a server | [`watcher.rs`](crates/im-app/src/watcher.rs), [`client/watch.rs`](crates/im-core/src/client/watch.rs) |
 | options and logs | [`crates/im-cli/src/`](crates/im-cli/src/) |
 | product name, paths | [`brand.rs`](crates/im-core/src/brand.rs), [`paths.rs`](crates/im-core/src/paths.rs) |
 | tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |

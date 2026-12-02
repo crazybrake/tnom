@@ -1174,6 +1174,30 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`a_voucher_code_finishes_the_first_start_form`). the test module has
   `Fixture::{voucher, voucher_client, client_from_voucher}`.
 
+## watch: notices of new records
+
+- server: `Operation::Watch`, `Reply::Changed`, `WatchLog`,
+  `MAX_WATCH_LOGS`, `MAX_WATCH_WAIT` in `im-wire`; the check `watch` and
+  `take_written` in `im-server/src/lib.rs`, the feature `watch-v1`; the
+  wait (`Notices`), the tasks, `--max-connections`, and `--idle-timeout` in
+  `im-server/src/net.rs`, the runtime in `im-server/src/main.rs`
+  (`run_async`, `NetArgs`). tests: `im-server/tests/watch.rs`,
+  `im-server/tests/net.rs`, the unit test
+  `a_write_between_check_and_wait_wakes`.
+- client: `Client::watch_list`, `polled_gateways`, `watch_mailbox` in
+  `im-core/src/client/watch.rs`; the watcher threads in
+  `im-app/src/watcher.rs`; the passes of the worker (`HEARTBEAT`,
+  `POLL_EVERY`) in `im-app/src/worker.rs`. tests: the unit tests of
+  `watcher.rs`; in `worker.rs` `an_idle_client_sends_no_fetch`,
+  `a_text_wakes_the_peer_at_once`,
+  `a_dropped_watch_reconnects_and_gets_the_record`,
+  `an_old_server_is_polled`; the fixture in
+  `im-evidence/tests/common/mod.rs` and `im-evidence/tests/watch.rs`.
+- rules: a watched log is a ready chat log or the self log; a server with
+  no `watch-v1`, a join that is not done, and a watcher that waits to
+  connect again keep the pass each second. nothing is sent on a watch
+  connection while its `watch` waits.
+
 ## server
 
 - transfer log (stage 3c, part 2): `im-server/src/objects.rs`

@@ -18,6 +18,7 @@ mod state;
 mod sync;
 mod tokens;
 mod transfer;
+mod watch;
 
 pub use appearance::{
     Appearance, AppearanceField, Colors, CHAT_CIRCLE_COUNT,
@@ -30,6 +31,7 @@ pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::HistoryView;
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use transfer::{TransferState, TransferView};
+pub use watch::{WatchTarget, WATCH_FEATURE};
 
 use crate::{
     chat_crypto,

@@ -11,4 +11,5 @@ pub mod state;
 pub mod text;
 pub mod time;
 pub mod view;
+pub mod watcher;
 pub mod worker;

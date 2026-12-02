@@ -3895,7 +3895,11 @@ dependencies = [
  "im-server",
  "im-wire",
  "libc",
+ "rcgen",
+ "rustls",
+ "sha2 0.10.9",
  "tempfile",
+ "tokio",
  "tracing",
  "zeroize",
 ]

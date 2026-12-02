@@ -4,9 +4,9 @@
 
 this document describes how `tnomd` and the clients run: processes,
 threads, connections, the sync cycle, the path of a message, the storage,
-and the limits. it is the state of `master` on 2026-12-02, before the async
-I/O stage. each change of these things (a thread, a connection model, a
-loop, a timer, a limit) updates this document in the same change
+and the limits. it is the state of the branch `feat/async-io` (async I/O,
+part 1) on 2026-12-02. each change of these things (a thread, a connection
+model, a loop, a timer, a limit) updates this document in the same change
 ([AGENTS.md](../AGENTS.md)). the format of the frames is in
 [protocol.md](protocol.md), the stored data in [storage.md](storage.md),
 the modules in [code-map.md](code-map.md).
@@ -79,9 +79,22 @@ for each open profile:
 
 - the screen sends a `Command` on a channel; the worker runs it on the
   `Client` and sends an `Event` with a new `Snapshot` back.
-- the worker waits for a command with a timeout and runs a sync pass
-  (`Client::sync`) each second (`last_sync.elapsed() >= 1 s`), also when
-  nothing happens. a send pushes its text at once (`Client::push`).
+- the worker waits for a command with a timeout of 100 ms and runs a sync
+  pass (`Client::sync`) at once when a watcher wakes it, one second after a
+  command, each second while a server of the profile has no `watch-v1` (or
+  a join is not done, or a watcher waits to connect again), and else each
+  `HEARTBEAT` (300 s). a send pushes its text at once (`Client::push`).
+- the watchers (`crates/im-app/src/watcher.rs`): after each pass the worker
+  gives `Watchers::update` the list of `Client::watch_list`: for each
+  server with `watch-v1`, each ready chat log and the self log with its
+  cursor. a watcher is one thread with a connection of its own
+  (`Client::watch_mailbox`, a new connection as `Mailboxes::apart`) that
+  sends `watch` with a wait of 60 s (deadline 70 s) and wakes the worker on
+  news (`Wake::News`) or on a failure (`Wake::Lost`). after a wake it waits
+  for the next list; when the cursors did not move within a second, the
+  next `watch` waits a pause of 1 s, doubled up to 60 s. a lost watcher
+  connects again after the same pause. at lock the worker stops the
+  watchers; a stop waits at most one `watch`, in the watcher thread.
 - the screen thread never calls the network or the vault
   ([coding style](rules/code.md), "waits and locks"). `tnom-gui` reads the
   events in a timer task each 16 ms (`Bridge::pump`); `tnom` reads them in
@@ -110,9 +123,11 @@ for each open profile:
 
 a pass with no new record decodes and writes no state
 (`a_quiet_pass_decodes_and_writes_no_state`), but it still sends one
-`fetch` for each log of each chat and of the self group: a profile with N
-chats sends about N + 1 requests each second. with three clients open, an
-idle `tnomd` takes about 2 % of a CPU core (measured on 2026-12-02).
+`fetch` for each log of each chat and of the self group. before the async
+I/O stage a pass ran each second, so a profile with N chats sent about N +
+1 requests each second, and three idle clients kept `tnomd` at about 2 % of
+a CPU core (measured on 2026-12-02). now an idle client sends one `watch` a
+minute to each server (`an_idle_client_sends_no_fetch`).
 
 ## the path of a message
 
@@ -122,13 +137,14 @@ idle `tnomd` takes about 2 % of a CPU core (measured on 2026-12-02).
 2. the outbox appends the record to the log of the chat (`append` with the
    write token); the reply gives its `seq`, and the entry becomes
    `ServerAccepted`.
-3. each other member reads the record at its next sync pass (`fetch` with
-   the read token), opens it with MLS, puts it into its history, and sends
-   a receipt record.
+3. the server wakes the `watch` of each other member on that log; its
+   watcher wakes its worker, which runs a pass at once: `fetch` with the
+   read token, MLS open, the history, a receipt record.
 4. the worker sends a new snapshot to the screen.
 
-so a message reaches a peer within about one second plus the round trips,
-if the peer is online.
+so a message reaches an online peer within the round trips
+(`a_text_wakes_the_peer_at_once`: under one second); with a server of
+before `watch-v1`, within about one second plus the round trips.
 
 ## storage
 
@@ -167,7 +183,9 @@ if the peer is online.
 | chats of a profile | 128 | `MAX_CHATS` |
 | the outbox | 1000 | `MAX_OUTBOX` |
 | a network request | 10 s | `TIMEOUT`, `im-net/src/deadline.rs` |
-| the sync pass | each 1 s | `worker.rs` |
+| the sync pass | on a wake; 1 s after a command; 300 s heartbeat | `HEARTBEAT`, `POLL_EVERY`, `worker.rs` |
+| the sync pass with no `watch-v1` | each 1 s | `POLL_EVERY`, `worker.rs` |
+| the pause of a watcher | 1 s, doubled up to 60 s | `FIRST_BACKOFF`, `MAX_BACKOFF`, `watcher.rs` |
 
 the access limits (chat budget, invitations, daily registrations, token
 batches) are flags of `tnomd`; see README.md, "access settings of the
@@ -179,10 +197,9 @@ server".
   connections are tasks.
 - the client: the worker blocks on the network and on the vault for the
   whole pass; a slow gateway delays the commands that wait behind it.
-- the clients poll: there is no message from the server to a client, so an
-  idle client sends requests each second.
-
-the async I/O stage changes these points ([plans](superpowers/README.md)).
+- the client core stays synchronous: a pass blocks the worker, and a
+  watcher is a thread with a blocking connection. part 2 of the async I/O
+  stage makes the client core async ([plans](superpowers/README.md)).
 
 ## links and references
 

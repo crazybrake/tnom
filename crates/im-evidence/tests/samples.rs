@@ -5,10 +5,12 @@
 mod common;
 use anyhow::{ensure, Context, Result};
 use common::devices::{from_link, group_of, settle, texts};
-use common::{set_server_clock_at, Fixture, PASSWORD};
+use common::{named, set_server_clock_at, Fixture, PASSWORD};
 use im_core::client::Client;
 use im_core::vault::Vault;
-use im_wire::{Operation, Request};
+use im_server::QueueService;
+use im_wire::{Code, Operation, Outcome, Request};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -75,6 +77,31 @@ fn chat_named(client: &Client, label: &str) -> Result<String> {
         .with_context(|| format!("no chat {label}"))
 }
 
+// The rows of each table of a server vault, after its steps ran.
+fn table_rows(server: &Path) -> Result<BTreeMap<String, i64>> {
+    drop(QueueService::new(Vault::open(server, PASSWORD)?, None)?);
+    let mut vault = Vault::open(server, PASSWORD)?;
+    vault.transaction(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table'
+             ORDER BY name",
+        )?;
+        let names = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = BTreeMap::new();
+        for name in names {
+            let count: i64 = conn.query_row(
+                &format!("SELECT count(*) FROM \"{name}\""),
+                [],
+                |row| row.get(0),
+            )?;
+            rows.insert(name, count);
+        }
+        Ok(rows)
+    })
+}
+
 fn has_text(client: &Client, chat: &str, text: &str) -> Result<bool> {
     Ok(texts(client, chat)?.iter().any(|(t, _)| t == text))
 }
@@ -89,7 +116,13 @@ fn make_samples() -> Result<()> {
     );
     ensure!(!out.exists(), "{} exists", out.display());
     let fixture = Fixture::new()?;
-    let (mut alice, mut bob, a_chat, b_chat) = fixture.pair()?;
+    // each person starts by a voucher, as in release 0.1
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.voucher_client("b")?;
+    let code = alice.create_contact(&named("Chat"))?;
+    let b_chat = bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let a_chat = chat_named(&alice, "Chat")?;
     alice.send(a_chat.clone(), "hello bob")?;
     let gone = alice.send(a_chat.clone(), "a deleted text")?;
     alice.sync()?;
@@ -97,7 +130,7 @@ fn make_samples() -> Result<()> {
     bob.send(b_chat.clone(), "hi alice")?;
     alice.delete_message(a_chat.clone(), &gone)?;
     alice.rename(a_chat.clone(), "Bob")?;
-    let mut carol = fixture.client("c")?;
+    let mut carol = fixture.voucher_client("c")?;
     let groups = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
     alice.set_own_name(groups[0].clone(), Some("Alice"))?;
     alice.send(groups[0].clone(), "hello club")?;
@@ -129,6 +162,7 @@ fn make_samples() -> Result<()> {
         out.join("frames.json"),
         serde_json::to_vec_pretty(&frames)?,
     )?;
+    let tables = table_rows(&out.join("server/vault"))?;
     let var = |name: &str| {
         std::env::var(name).unwrap_or_else(|_| "unknown".into())
     };
@@ -136,6 +170,7 @@ fn make_samples() -> Result<()> {
         "version": var("TNOM_SAMPLES_VERSION"),
         "commit": var("TNOM_SAMPLES_COMMIT"),
         "made_at": common::server_now(),
+        "tables": tables,
     });
     fs::write(out.join("sample.json"), serde_json::to_vec_pretty(&made)?)?;
     Ok(())
@@ -157,6 +192,22 @@ fn each_sample_opens_and_syncs() -> Result<()> {
         set_server_clock_at(made_at);
         Client::set_clock_at(made_at);
         let path = root.path().to_path_buf();
+        // after its steps, the server keeps each row of the sample
+        let made: serde_json::Value = serde_json::from_slice(&fs::read(
+            sample.join("sample.json"),
+        )?)?;
+        let stored: BTreeMap<String, i64> =
+            serde_json::from_value(made["tables"].clone())
+                .context("tables of the sample")?;
+        ensure!(!stored.is_empty(), "no table in {}", sample.display());
+        let rows = table_rows(&path.join("server/vault"))?;
+        for (table, count) in &stored {
+            ensure!(
+                rows.get(table) == Some(count),
+                "{table}: {count} rows in the sample, {:?} now",
+                rows.get(table)
+            );
+        }
         let fixture = Fixture::open_server(root, &path.join("server"))
             .with_context(|| format!("server of {}", sample.display()))?;
         let mut alice = open(&fixture, &path, "alice")?;
@@ -197,6 +248,8 @@ fn each_stored_frame_parses_and_gets_a_reply() -> Result<()> {
             sample.join("frames.json"),
         )?)?;
         ensure!(!frames.is_empty(), "no frame in {}", sample.display());
+        // the start by a voucher is in each sample
+        ensure!(frames.iter().any(|frame| frame.contains("\"redeem\"")));
         let root = tempfile::tempdir()?;
         copy(&sample, root.path())?;
         set_server_clock_at(made_at);
@@ -212,7 +265,22 @@ fn each_stored_frame_parses_and_gets_a_reply() -> Result<()> {
                 operation,
             };
             let body = serde_json::to_vec(&request)?;
-            fixture.shared.service.lock().unwrap().handle_frame(&body)?;
+            let reply = fixture
+                .shared
+                .service
+                .lock()
+                .unwrap()
+                .handle_frame(&body)?;
+            // a replay can be refused (a spent token), but never for its
+            // form or its version
+            ensure!(
+                !matches!(
+                    reply.outcome,
+                    Outcome::Error(Code::Invalid | Code::Upgrade)
+                ),
+                "frame {frame}: {:?}",
+                reply.outcome
+            );
         }
     }
     Ok(())

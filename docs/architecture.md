@@ -225,6 +225,7 @@ server".
 ## links and references
 
 - [project instructions](../AGENTS.md)
+- [model of chats, people, and devices](model.md)
 - [code map](code-map.md)
 - [feature map](features.md)
 - [protocol](protocol.md)

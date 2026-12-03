@@ -1,0 +1,114 @@
+# the model of chats, people, and devices
+
+## status
+
+this document describes what a chat, a person, and a device are in the
+code, and which operations on them exist. read it before the design of a
+feature that adds, removes, or moves a person or a device: most such
+features are a new use of an operation that exists. it is the state of
+`master` on 2026-12-03. how the system runs (threads, connections, passes)
+is in [architecture.md](architecture.md); the frames are in
+[protocol.md](protocol.md).
+
+## a person and a device
+
+- a person has a root key: its member ID (`MemberId`) in each chat is that
+  key. a person is a member of a chat, not a device.
+- each device of a person has a leaf in each MLS group of that person. the
+  root signs the leaf key for one group; the leaf carries the signature in
+  the leaf extension `im.device.v1` (`crates/im-core/src/group/device.rs`).
+  so a peer knows that the leaf belongs to that person, and the server
+  cannot add a leaf for a person.
+- at most `MAX_DEVICES` (5) leaves of one person in a group, and
+  `MAX_LEAVES` (5000) leaves in a group.
+
+## the self group
+
+- the devices of one person form the self group: an MLS group with a log of
+  its own (the self log) (`crates/im-core/src/chat_crypto/self_group.rs`).
+- one device is the primary. only the primary commits in the self group;
+  the device list in the group context equals the tree.
+- the self log carries the events between own devices: the link of a new
+  device, the moves of chats to it, own data (names, aliases, verified
+  marks, read markers; stage 3b), notes (saved messages), and the move of
+  history (stage 3c).
+
+## a chat
+
+- each chat is one MLS group and one log on a server (a gateway). a direct
+  chat has two people; a group has roles.
+- the log has three tokens: read, write, and manage. the server keeps their
+  hashes. each member holds read; a member with `SEND` or a manager holds
+  write; a member with `INVITE`, `REMOVE`, or `DELETE` holds manage
+  (`tokens` in `client/group.rs`, `holds_manage` in `extension.rs`). the
+  tokens go to each leaf of the person in a sealed access record.
+- the group state is a group context extension: roles, rights, the
+  invitations, the title (`crates/im-core/src/group/extension.rs`).
+- each member checks each commit against the rules before it merges it
+  (`crates/im-core/src/group/rules.rs`, `check`). the check is pure, so the
+  members do not split on a decision. the author checks the rules first.
+- an invitation is a join box on the server, tied to the log of the chat: a
+  post to it wakes a `watch` of that log.
+
+## the rules of a commit
+
+from `rules.rs`:
+
+| change | who may make it |
+| --- | --- |
+| add a person | a member with `INVITE`; it spends an invitation; the use of a link needs an approver (an owner, or an admin with `INVITE`) |
+| remove a person | a member with `REMOVE`; never an owner |
+| leave | each member; an owner only when it is the last member |
+| add a device leaf | only the same person (the root of the committer), with no right; in a group, a person that is a member |
+| remove a device leaf | only the same person, with no right, or the leaf itself by its own proposal |
+| roles, admin rights, invitations | the rights of `roles`, `admin_rights`, `invitations` in `rules.rs` |
+
+the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
+`GRANT`, `EDIT`.
+
+## the operations that exist
+
+`Client` in `crates/im-core/src/client/` and `client.rs`:
+
+| operation | where | what it does |
+| --- | --- | --- |
+| `create_contact`, `join` | `client.rs` | a direct chat by a contact code |
+| `create_group`, `create_invite`, `revoke_invite`, `approve`, `reject` | `group.rs` | a group and its invitations |
+| `set_role`, `set_admin_rights`, `set_members_invite`, `set_title` | `group.rs`, `names.rs` | the group state, by a commit |
+| `remove_member` | `group.rs` | removes a person with all its leaves (`Plan::removes`); when the person loses write or manage, the chat rotates those tokens |
+| `leave` | `group.rs` | a remove proposal for each own leaf; another member commits it; this device deletes the group |
+| `delete_here` | `group.rs` | deletes a chat on this device only |
+| `send`, `delete_message`, `verify`, `rename`, `set_alias`, `mark_read` | `client.rs`, `delete.rs`, `names.rs` | the messages and the marks of a chat |
+| `ask_access`, `offer_access`, `answer_ask`, `cancel_ask` | `asks.rs` | a member with no server access asks another in a chat |
+| `link_device`, `join_device`, `confirm_link`, `initialize_from_link` | `devices.rs` | a new device joins the self group: a link code, a sealed request, the SAS on both screens, a welcome from the primary |
+| the move of chats | `transfer.rs` | the primary adds a new device to each chat, one by one, with a pause of 5 to 60 s after each add; the two devices talk by self events (offer, leaf, link, key package, welcome) |
+| `ask_history` and the move of history | `history_move.rs` | the primary uploads the history of each chat to a transfer log, in parts; the new device downloads it |
+| `saved_chat` | `saved.rs` | the saved messages, kept on each own device |
+
+in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
+removes, and a new group state), `leave` and `leave_all` (remove
+proposals), `commit_proposals`, `join_group`, `seal_to_member`,
+`seal_to_leaf`. in `self_group.rs`: `create_self`, `add_self_device`,
+`join_self`.
+
+## what does not exist yet
+
+- a commit that removes one device leaf of a person: the rules allow it,
+  but `Plan::removes` takes a person and removes all its leaves.
+- the removal of a device from the self group, and a handover of the
+  primary role.
+- a rotation of the tokens of a chat when a device goes: the devices of one
+  person share the tokens, so today a rotation runs only when a person
+  loses write or manage.
+- a join of a new device to a chat with no work of the primary (for example
+  an MLS external commit): today the primary must run each step of the
+  move.
+
+## links and references
+
+- [project instructions](../AGENTS.md)
+- [how the system runs](architecture.md)
+- [protocol](protocol.md)
+- [threat model](threat-model.md)
+- [code map](code-map.md)
+- [backlog](backlog.md)

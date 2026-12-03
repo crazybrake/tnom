@@ -22,11 +22,17 @@ pub(super) fn draw(
     };
     let style = ui.style;
     let width = area.width.saturating_sub(4).min(FORM_WIDTH);
+    // a note gets its sentences one on a line, above the input
+    let note: Vec<&str> = form
+        .note()
+        .map(|text| text.split_inclusive(". ").map(str::trim).collect())
+        .unwrap_or_default();
+    let height = FORM_HEIGHT + note.len() as u16;
     let rect = Rect {
         x: area.x + (area.width - width) / 2,
-        y: area.y + area.height.saturating_sub(FORM_HEIGHT) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
         width,
-        height: FORM_HEIGHT.min(area.height),
+        height: height.min(area.height),
     };
     frame.render_widget(Clear, rect);
     let block = Block::default()
@@ -51,12 +57,18 @@ pub(super) fn draw(
     let column = crate::cell_width(&tail) as u16;
     // a sent form shows no input line and no cursor.
     let input = if form.is_working() { String::new() } else { tail };
-    let mut lines = vec![
-        Line::raw(""),
+    let mut lines = vec![Line::raw("")];
+    for sentence in &note {
+        lines.push(Line::styled(
+            format!(" {}", fit(sentence, room)),
+            style.dim(),
+        ));
+    }
+    lines.extend([
         Line::raw(format!(" {}", fit(label, room))),
         Line::raw(format!(" {input}")),
         Line::raw(""),
-    ];
+    ]);
     if let Some(notice) = state.notice_of(im_app::view::ViewId::MAIN) {
         let tone =
             if notice.error { style.error() } else { style.accent() };
@@ -71,7 +83,7 @@ pub(super) fn draw(
     if !form.is_working() {
         frame.set_cursor_position(Position::new(
             inner.x + 1 + column,
-            inner.y + 2,
+            inner.y + 2 + note.len() as u16,
         ));
     }
 }

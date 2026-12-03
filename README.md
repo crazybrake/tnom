@@ -21,6 +21,10 @@ server database and the profiles have a schema version with steps, a newer
 one is refused unchanged, and `samples/` keeps data of each release that
 the tests open.
 
+a profile has no backup: if you lose all your devices, the profile and its
+chats are gone. the first start of `tnom`, `tnom-gui`, and the iOS app says
+so.
+
 an idle client sends no request but one `watch` a minute to each server:
 the server answers it when a watched log has a new record, and the client
 then reads it at once. `tnomd` runs on tokio, so thousands of waiting

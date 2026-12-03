@@ -141,6 +141,15 @@ impl Wizard {
         }
     }
 
+    /// A line above the password of a new profile: it has no backup.
+    pub fn note(&self) -> Option<&'static str> {
+        let creates = self.first && !self.link && !self.enroll;
+        (creates
+            && !self.incomplete
+            && matches!(self.stage, Stage::Password))
+        .then_some(im_app::onboard::NO_BACKUP)
+    }
+
     pub fn is_incomplete(&self) -> bool {
         self.incomplete
     }
@@ -408,6 +417,14 @@ mod tests {
             pin: Some(Zeroizing::new("A".repeat(43))),
             enrollment: Some(Zeroizing::new("Q".repeat(43))),
         }
+    }
+
+    #[test]
+    fn the_first_start_says_there_is_no_backup() {
+        let wizard = Wizard::new(true);
+        assert_eq!(wizard.note(), Some(im_app::onboard::NO_BACKUP));
+        // an unlock of an existing profile says nothing of it
+        assert_eq!(Wizard::new(false).note(), None);
     }
 
     #[test]

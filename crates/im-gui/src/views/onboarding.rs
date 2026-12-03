@@ -125,8 +125,11 @@ fn hint(flow: &UnlockFlow) -> &'static str {
             "On your other device open Devices and make a link code."
         }
         Screen::LinkSas => onboard::COMPARE,
+        // the first start says that there is no backup (NO_BACKUP)
         Screen::NewPassword => {
-            "The password encrypts the profile. Use 12 bytes or more."
+            "The password encrypts the profile. Use 12 bytes or more. \
+             There is no backup. If you lose all your devices, this \
+             profile and its chats are gone."
         }
         Screen::TouchIdOffer => {
             if cfg!(target_os = "ios") {
@@ -391,4 +394,17 @@ fn bar(level: u8, muted: Hsla, cx: &mut Context<Root>) -> AnyElement {
         row = row.child(div().flex_1().h_full().rounded_sm().bg(color));
     }
     row.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_start_says_there_is_no_backup() {
+        let settings = crate::model::settings::GuiSettings::default();
+        let (mut flow, _) = UnlockFlow::new(true, &settings);
+        flow.screen = Screen::NewPassword;
+        assert!(hint(&flow).contains(im_app::onboard::NO_BACKUP));
+    }
 }

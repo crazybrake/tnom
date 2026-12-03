@@ -78,7 +78,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 10 | a profile opens again after a restart, with Touch ID on macOS; a crash loses no sent message | GUI, first chat | yes (core; Enter keys: GUI at `2d6095f`) | part: Enter in the login window, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 11 | the server is down for a time, and the clients go on when it comes back | first chat, B | yes (core, terminal; per-server state: app, GUI, terminal at `2d6095f`) | pass: one server off and on, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | release data | yes (`samples.rs`, `schema.rs`, vault tests, on `feat/release-data`) | no | the sample of 0.1.0 at the release |
-| 13 | a new user learns that a profile has no backup, at the first start and in the documents | — | no | no | no text yet |
+| 13 | a new user learns that a profile has no backup, at the first start and in the documents | release data | yes (`the_first_start_says_there_is_no_backup` in `im-gui` and `im-tui`; README.md; on `feat/release-data`) | no | the owner's look at the first start |
 | 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`, on `feat/release-data`) | no | the frames of 0.1.0 at the release |
 
 ## release steps

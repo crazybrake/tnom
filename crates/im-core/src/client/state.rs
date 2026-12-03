@@ -1029,10 +1029,12 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
     if record_get::<serde_json::Value>(conn, STATE)?.is_some() {
         return Ok(false);
     }
-    let count: i64 =
-        conn.query_row("SELECT count(*) FROM im_records", [], |row| {
-            row.get(0)
-        })?;
+    // the format version is in each new vault; it is no profile data
+    let count: i64 = conn.query_row(
+        "SELECT count(*) FROM im_records WHERE k != ?1",
+        [crate::vault::SCHEMA_KEY],
+        |row| row.get(0),
+    )?;
     Ok(count > 0)
 }
 

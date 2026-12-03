@@ -257,6 +257,8 @@ pub enum UnlockFailure {
     Connection,
     Service,
     Device(DeviceProblem),
+    /// A newer version made the profile; it stays as it is.
+    Newer,
     Other,
 }
 
@@ -274,6 +276,10 @@ impl UnlockFailure {
                 "The server refused the setup request; try again later"
             }
             Self::Device(problem) => problem.description(),
+            Self::Newer => {
+                "This profile was made by a newer version of tnom. \
+                 Update the app."
+            }
             Self::Busy | Self::Password | Self::Other => return None,
         })
     }
@@ -294,6 +300,8 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Busy
     } else if error.is::<WrongPassword>() {
         UnlockFailure::Password
+    } else if error.is::<im_core::vault::NewerProfile>() {
+        UnlockFailure::Newer
     } else if let Some(problem) = error.downcast_ref::<JoinProblem>() {
         UnlockFailure::Code(problem.description())
     } else if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
@@ -2324,6 +2332,38 @@ mod tests {
             .unwrap();
         let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(event, Event::UnlockFailed(UnlockFailure::Busy)));
+    }
+
+    #[test]
+    fn unlock_of_a_newer_profile_reports_newer() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let mut vault = Vault::create(&path, PASSWORD).unwrap();
+        vault
+            .transaction(|conn| {
+                im_core::vault::record_put(
+                    conn,
+                    "schema",
+                    &(im_core::vault::PROFILE_SCHEMA + 1),
+                )
+            })
+            .unwrap();
+        drop(vault);
+        let (commands, events) = spawn().unwrap();
+        commands
+            .send(Command::Unlock {
+                path,
+                password: Zeroizing::new(
+                    "synthetic worker password".into(),
+                ),
+                setup: None,
+            })
+            .unwrap();
+        let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(
+            event,
+            Event::UnlockFailed(UnlockFailure::Newer)
+        ));
     }
 
     #[test]

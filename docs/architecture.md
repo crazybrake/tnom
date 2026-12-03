@@ -172,6 +172,8 @@ before `watch-v1`, within about one second plus the round trips.
 
 ## storage
 
+- a vault refuses a newer format and takes an older one to its version at
+  open (`Vault::open`, [storage.md](storage.md)).
 - each profile is one SQLCipher vault (`vault.db`, key wrapped by the
   password in `key.bin`); `profile.lock` lets one process open it. the
   vault holds the MLS storage, the client state record (`client-state-v2`,

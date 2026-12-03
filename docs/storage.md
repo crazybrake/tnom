@@ -105,6 +105,23 @@ dark phone palette. an older file without this key selects System. the
 setting does not contain message content or identifiers and does not sync
 to other devices.
 
+## format version of a vault
+
+each vault (a profile, and the vault of `tnomd`) keeps the version of its
+format, its records and its MLS storage, in the record `schema`
+(`PROFILE_SCHEMA`, `crates/im-core/src/vault.rs`). a vault of before the
+version has no such record: version 0. a new vault gets the current one.
+
+at each open the version is read first: a version above `PROFILE_SCHEMA` is
+refused with `NewerProfile` ("This profile was made by a newer version of
+tnom. Update the app."), before any write. a writable open then runs the
+migrations of the OpenMLS storage (they keep their own history and run in
+their own transactions, so they run on each open), and then the steps after
+the stored version and the new version in one transaction: a failed step
+keeps the old version, and the next open tries again. a read-only open runs
+no step. the server tables of `tnomd` have a version of their own (see
+"schema version of the server database").
+
 ## database requirements
 
 set the raw SQLCipher key before reading or creating schema. verify a

@@ -90,13 +90,20 @@ for each open profile:
   `Client` and sends an `Event` with a new `Snapshot` back.
 - the worker waits for a command with a timeout of 100 ms and runs a sync
   pass (`Client::sync`) at once when a watcher wakes it, one second after a
-  command, each second while a server of the profile has no `watch-v1` (or
-  a join is not done, or a watcher waits to connect again), and else each
-  `HEARTBEAT` (300 s). a send pushes its text at once (`Client::push`).
+  command, each second while a server of the profile answers with no
+  `watch-v1` (or a join of this profile waits for its answer, or a watcher
+  waits to connect again), after a pause of 1 s doubled up to 60 s while a
+  server does not answer, and else each `HEARTBEAT` (300 s). a failed pass
+  runs again a second later, unless a server is down. a server that is down
+  never makes a pass each second: the pass would load each other server
+  (measured on 2026-12-03: one client with a down second gateway kept
+  `tnomd` at 1 % of a core). a send pushes its text at once
+  (`Client::push`).
 - the watchers (`crates/im-app/src/watcher.rs`): after each pass the worker
-  gives `Watchers::update` the list of `Client::watch_list`: for each
-  server with `watch-v1`, each ready chat log and the self log with its
-  cursor. a watcher is one thread with a connection of its own
+  gives `Watchers::update` the targets of `Client::watch_plan`: for each
+  server with `watch-v1`, each ready chat log, each log whose code waits
+  for a join (the post comes to a box of that log), and the self log, with
+  its cursor. a watcher is one thread with a connection of its own
   (`Client::watch_mailbox`, a new connection as `Mailboxes::apart`) that
   sends `watch` with a wait of 60 s (deadline 70 s: a `watch` is the one
   request that is not cut at `TIMEOUT`, `im_net::request_deadline`) and

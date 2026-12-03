@@ -31,7 +31,7 @@ pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::HistoryView;
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use transfer::{TransferState, TransferView};
-pub use watch::{WatchTarget, WATCH_FEATURE};
+pub use watch::{WatchPlan, WatchTarget, WATCH_FEATURE};
 
 use crate::{
     chat_crypto,

@@ -1,6 +1,6 @@
-use crate::watcher::{Wake, Watchers};
+use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
-use im_core::client::{Appearance, AppearanceField};
+use im_core::client::{Appearance, AppearanceField, WatchPlan};
 use im_core::{
     client::{
         ChatId, ChatServerDown, Client, ConnectionInfo, Connector,
@@ -863,6 +863,13 @@ fn balance_dropped(gateways: &[im_core::client::GatewayView]) -> bool {
 /// at least one gateway gave a reply in it: one server that is down
 /// does not make each chat offline. A gateway that got no request in
 /// the pass is no answer.
+/// A failed pass (a refused push, a busy server) runs again a second
+/// later; but when a server is down, the pass fails each time, and the
+/// pause of that server decides.
+fn retry_soon(failed: bool, plan: &WatchPlan) -> bool {
+    failed && !plan.down
+}
+
 fn sync_online(result: &Result<()>, answered: bool) -> bool {
     result.is_ok()
         || result
@@ -911,6 +918,11 @@ fn run(
     // HEARTBEAT.
     let mut watchers = Watchers::new(WATCH_WAIT);
     let mut polling = true;
+    // a server that does not answer: the next pass after a pause, so
+    // that it does not make a pass each second on the other servers
+    let mut down = Backoff::default();
+    let mut down_retry: Option<Instant> = None;
+    let mut failed = false;
     let mut asked = true;
     loop {
         // Finish local commands already in the channel before starting
@@ -1019,6 +1031,8 @@ fn run(
             Ok(Command::Lock) => {
                 watchers.stop();
                 polling = true;
+                down.reset();
+                down_retry = None;
                 client = None;
                 pending_vault = None;
                 send_waiting_for_sync = false;
@@ -1128,6 +1142,7 @@ fn run(
             && ((idle && send_waiting_for_sync)
                 || woken
                 || ((asked || polling) && since >= POLL_EVERY)
+                || down_retry.is_some_and(|at| Instant::now() >= at)
                 || since >= HEARTBEAT)
         {
             send_waiting_for_sync = false;
@@ -1138,9 +1153,7 @@ fn run(
                 if cancellation.is_cancelled() {
                     continue;
                 }
-                // a failed pass (a refused push, a busy server) is tried
-                // again after a second, not at the next wake
-                asked |= result.is_err();
+                failed = result.is_err();
                 let online =
                     sync_online(&result, client.last_pass_answered());
                 let snapshot = client.snapshot();
@@ -1186,11 +1199,19 @@ fn run(
                 }
             }
             if let Some(client) = client.as_mut() {
-                let targets = client.watch_list().unwrap_or_default();
-                polling = client
-                    .polled_gateways()
-                    .map_or(true, |p| !p.is_empty());
-                watchers.update(targets, |gateway| {
+                let plan = client.watch_plan().unwrap_or(WatchPlan {
+                    polled: true,
+                    ..WatchPlan::default()
+                });
+                polling = plan.polled;
+                asked |= retry_soon(failed, &plan);
+                down_retry = if plan.down {
+                    Some(Instant::now() + down.fail())
+                } else {
+                    down.reset();
+                    None
+                };
+                watchers.update(plan.targets, |gateway| {
                     client.watch_mailbox(gateway)
                 });
                 polling |= watchers.retrying();
@@ -1505,12 +1526,52 @@ mod tests {
             Client::open(vault, single(mailbox)).unwrap()
         };
         let mut new = open(Box::new(Direct(service.clone())));
-        assert_eq!(new.watch_list().unwrap().len(), 1);
-        assert!(new.polled_gateways().unwrap().is_empty());
+        let plan = new.watch_plan().unwrap();
+        assert_eq!(plan.targets.len(), 1);
+        assert!(!plan.polled && !plan.down);
         drop(new);
         let mut old = open(Box::new(OldServer(Direct(service))));
-        assert!(old.watch_list().unwrap().is_empty());
-        assert_eq!(old.polled_gateways().unwrap().len(), 1);
+        let plan = old.watch_plan().unwrap();
+        assert!(plan.targets.is_empty());
+        assert!(plan.polled && !plan.down);
+    }
+
+    // A server that does not answer.
+    struct Down;
+
+    impl Mailbox for Down {
+        fn request(&mut self, _: Operation) -> Result<Reply> {
+            Err(anyhow!("connection refused"))
+        }
+    }
+
+    #[test]
+    fn a_down_server_is_down_not_polled() {
+        let (root, alice, bob, _, _) =
+            pair_with("127.0.0.1:1", Fixed([9; 32]));
+        drop((alice, bob));
+        let vault = Vault::open(&root.path().join("a"), PASSWORD).unwrap();
+        let mut client =
+            Client::open(vault, single(Box::new(Down))).unwrap();
+        let plan = client.watch_plan().unwrap();
+        assert!(plan.targets.is_empty());
+        assert!(plan.down && !plan.polled);
+    }
+
+    #[test]
+    fn an_open_contact_code_is_watched() {
+        let (_root, mut alice, _bob, _, _) =
+            pair_with("127.0.0.1:1", Fixed([9; 32]));
+        let before = alice.watch_plan().unwrap().targets[0].logs.len();
+        alice
+            .create_contact(&NewDirect {
+                name: "Carol".into(),
+                note: None,
+            })
+            .unwrap();
+        let plan = alice.watch_plan().unwrap();
+        assert_eq!(plan.targets[0].logs.len(), before + 1);
+        assert!(!plan.polled);
     }
 
     #[test]
@@ -2201,6 +2262,14 @@ mod tests {
         assert!(!balance_dropped(&[gateway(true, Some((2, 0)))]));
         // a gateway with no registration has no balance to read
         assert!(!balance_dropped(&[gateway(false, None)]));
+    }
+
+    #[test]
+    fn a_down_server_does_not_make_a_pass_each_second() {
+        let down = WatchPlan { down: true, ..WatchPlan::default() };
+        assert!(!retry_soon(true, &down));
+        assert!(retry_soon(true, &WatchPlan::default()));
+        assert!(!retry_soon(false, &WatchPlan::default()));
     }
 
     #[test]

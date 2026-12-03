@@ -33,6 +33,23 @@ pub enum Wake {
     Lost(GatewayId, u64),
 }
 
+/// A pause that doubles at each failure, from `FIRST_BACKOFF` up to
+/// `MAX_BACKOFF`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Backoff(Duration);
+
+impl Backoff {
+    /// The next pause after one more failure.
+    pub fn fail(&mut self) -> Duration {
+        self.0 = next(self.0);
+        self.0
+    }
+
+    pub fn reset(&mut self) {
+        self.0 = Duration::ZERO;
+    }
+}
+
 struct Handle {
     id: u64,
     lists: Sender<Vec<WatchLog>>,
@@ -79,6 +96,9 @@ impl Watchers {
         let now = Instant::now();
         let wanted: Vec<GatewayId> =
             targets.iter().map(|target| target.gateway).collect();
+        // a server gone from the list (down, or no logs) waits for no
+        // watcher; the worker has its own pause for a down server
+        self.retry.retain(|gateway, _| wanted.contains(gateway));
         self.threads.retain(|gateway, handle| {
             let keep = wanted.contains(gateway);
             if !keep {
@@ -383,6 +403,26 @@ mod tests {
         watchers.handle(old);
         assert_eq!(watchers.watched(), vec![0]);
         assert!(!watchers.retrying());
+    }
+
+    #[test]
+    fn a_server_gone_from_the_list_asks_for_no_pass() {
+        let mut watchers = Watchers::new(1);
+        watchers.lost(0);
+        assert!(watchers.retrying());
+        // the server is down: the worker lists no target for it
+        watchers.update(Vec::new(), |_| unreachable!());
+        assert!(!watchers.retrying());
+    }
+
+    #[test]
+    fn a_backoff_doubles_up_to_a_minute_and_resets() {
+        let mut backoff = Backoff::default();
+        let pauses: Vec<u64> =
+            (0..8).map(|_| backoff.fail().as_secs()).collect();
+        assert_eq!(pauses, vec![1, 2, 4, 8, 16, 32, 60, 60]);
+        backoff.reset();
+        assert_eq!(backoff.fail(), Duration::from_secs(1));
     }
 
     #[test]

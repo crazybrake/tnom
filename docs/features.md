@@ -1184,19 +1184,23 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`run_async`, `NetArgs`). tests: `im-server/tests/watch.rs`,
   `im-server/tests/net.rs`, the unit test
   `a_write_between_check_and_wait_wakes`.
-- client: `Client::watch_list`, `polled_gateways`, `watch_mailbox` in
+- client: `Client::watch_plan` (`WatchPlan`), `watch_mailbox` in
   `im-core/src/client/watch.rs`; the watcher threads in
   `im-app/src/watcher.rs`; the passes of the worker (`HEARTBEAT`,
   `POLL_EVERY`) in `im-app/src/worker.rs`. tests: the unit tests of
   `watcher.rs`; in `worker.rs` `an_idle_client_sends_no_fetch`,
   `a_text_wakes_the_peer_at_once`,
   `a_dropped_watch_reconnects_and_gets_the_record`,
-  `an_old_server_is_polled`; the fixture in
+  `an_old_server_is_polled`, `a_down_server_is_down_not_polled`,
+  `an_open_contact_code_is_watched`,
+  `a_down_server_does_not_make_a_pass_each_second`; the fixture in
   `im-evidence/tests/common/mod.rs` and `im-evidence/tests/watch.rs`.
-- rules: a watched log is a ready chat log or the self log; a server with
-  no `watch-v1`, a join that is not done, and a watcher that waits to
-  connect again keep the pass each second. nothing is sent on a watch
-  connection while its `watch` waits.
+- rules: a watched log is a ready chat log, a log whose code waits for a
+  join, or the self log; a server that answers with no `watch-v1`, a join
+  of this profile that waits for its answer, and a watcher that waits to
+  connect again keep the pass each second; a server that does not answer
+  gets a pass after a pause of 1 s doubled up to 60 s. nothing is sent on a
+  watch connection while its `watch` waits.
 
 ## server
 

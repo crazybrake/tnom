@@ -114,7 +114,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   the move of the history of each chat to an own device through a transfer
   log; the sealed parts.
 - [`client/watch.rs`](../crates/im-core/src/client/watch.rs): what a client
-  watches: `watch_list`, `polled_gateways`, `watch_mailbox`.
+  watches: `watch_plan`, `watch_mailbox`.
 - [`client/saved.rs`](../crates/im-core/src/client/saved.rs): saved
   messages, the local chat of notes to self, and its self events.
 - [`client/own_data.rs`](../crates/im-core/src/client/own_data.rs): the own

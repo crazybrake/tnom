@@ -1,6 +1,7 @@
 pub mod access;
 pub mod net;
 pub mod objects;
+pub mod schema;
 pub mod stats;
 pub mod voucher;
 
@@ -131,107 +132,7 @@ impl QueueService {
     ) -> Result<Self> {
         vault
             .transaction(|conn| {
-                conn.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS logs (
-                        id BLOB PRIMARY KEY NOT NULL,
-                        read_hash BLOB NOT NULL,
-                        write_hash BLOB NOT NULL,
-                        manage_hash BLOB NOT NULL,
-                        next_seq INTEGER NOT NULL DEFAULT 1,
-                        touched INTEGER NOT NULL DEFAULT 0,
-                        paid INTEGER NOT NULL DEFAULT 0,
-                        kind INTEGER NOT NULL DEFAULT 0,
-                        created INTEGER NOT NULL DEFAULT 0
-                    );
-                    CREATE TABLE IF NOT EXISTS records (
-                        log_id BLOB NOT NULL,
-                        seq INTEGER NOT NULL,
-                        stored_at INTEGER NOT NULL,
-                        payload BLOB NOT NULL,
-                        record_hash BLOB,
-                        digest BLOB,
-                        PRIMARY KEY(log_id, seq)
-                    );
-                    CREATE TABLE IF NOT EXISTS join_boxes (
-                        id BLOB PRIMARY KEY NOT NULL,
-                        log_id BLOB NOT NULL,
-                        write_hash BLOB NOT NULL,
-                        open INTEGER NOT NULL DEFAULT 1,
-                        next_number INTEGER NOT NULL DEFAULT 1
-                    );
-                    CREATE TABLE IF NOT EXISTS join_requests (
-                        box_id BLOB NOT NULL,
-                        number INTEGER NOT NULL,
-                        stored_at INTEGER NOT NULL,
-                        payload BLOB NOT NULL,
-                        answer_hash BLOB NOT NULL,
-                        answer BLOB,
-                        answered_at INTEGER,
-                        PRIMARY KEY(box_id, number)
-                    );",
-                )?;
-                // A database from before groups has an epoch column that
-                // this version does not write. Without this, each new log
-                // fails.
-                let epoch: i64 = conn.query_row(
-                    "SELECT count(*) FROM pragma_table_info('logs')
-                     WHERE name = 'epoch'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if epoch > 0 {
-                    conn.execute_batch(
-                        "ALTER TABLE logs DROP COLUMN epoch;",
-                    )?;
-                }
-                // A database from before deletion has no record token
-                // and no digest of a deleted record.
-                let deletion: i64 = conn.query_row(
-                    "SELECT count(*) FROM pragma_table_info('records')
-                     WHERE name = 'digest'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if deletion == 0 {
-                    conn.execute_batch(
-                        "ALTER TABLE records ADD COLUMN record_hash BLOB;
-                         ALTER TABLE records ADD COLUMN digest BLOB;",
-                    )?;
-                }
-                // A log from before tokens was made with the enrollment.
-                let paid: i64 = conn.query_row(
-                    "SELECT count(*) FROM pragma_table_info('logs')
-                     WHERE name = 'paid'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if paid == 0 {
-                    conn.execute_batch(
-                        "ALTER TABLE logs ADD COLUMN paid INTEGER
-                         NOT NULL DEFAULT 0;",
-                    )?;
-                }
-                // A log from before transfer logs is a chat log.
-                let kind: i64 = conn.query_row(
-                    "SELECT count(*) FROM pragma_table_info('logs')
-                     WHERE name = 'kind'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if kind == 0 {
-                    conn.execute_batch(
-                        "ALTER TABLE logs ADD COLUMN kind INTEGER
-                         NOT NULL DEFAULT 0;
-                         ALTER TABLE logs ADD COLUMN created INTEGER
-                         NOT NULL DEFAULT 0;",
-                    )?;
-                }
-                // Each request looks for expired transfer logs.
-                conn.execute_batch(
-                    "CREATE INDEX IF NOT EXISTS logs_kind_created
-                     ON logs(kind, created);",
-                )?;
-                access::create_tables(conn)?;
+                schema::migrate(conn)?;
                 match enrollment {
                     Some(token) => {
                         record_put(conn, ENROLLMENT, &hash(&token.0))
@@ -241,7 +142,13 @@ impl QueueService {
                         .ok_or_else(|| anyhow!("enrollment is required")),
                 }
             })
-            .map_err(|_| anyhow!("log initialization failed"))?;
+            .map_err(|error| {
+                if error.is::<schema::NewerDatabase>() {
+                    error
+                } else {
+                    anyhow!("log initialization failed")
+                }
+            })?;
         Ok(Self {
             vault,
             clock: system_time,

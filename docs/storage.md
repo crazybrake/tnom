@@ -360,6 +360,20 @@ authenticated identity.
 
 ## server records
 
+### schema version of the server database
+
+the vault of `tnomd` keeps its schema version in `PRAGMA user_version`
+(`SERVER_SCHEMA`, `crates/im-server/src/schema.rs`). a database of before
+the version is version 0. at each start, `QueueService::new` runs each step
+after the stored version, in order, inside one savepoint, and writes the
+new version in it: a failed step changes nothing. step 1 makes each table
+of today and the column changes of the stages before it. a version above
+`SERVER_SCHEMA`: `tnomd` stops before any work with "The database was made
+by a newer version of tnomd" and exit code 78; nothing is written. each
+release keeps the data of each earlier 0.1.x release
+([release.md](release.md)); a new step comes with a test on the stored
+samples.
+
 the encrypted server store contains its TLS private key and certificate,
 the enrollment hash, logs with the hashes of their read, write, and manage
 tokens, the next number and the last append time of each log, records with

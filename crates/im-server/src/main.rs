@@ -14,6 +14,7 @@ use im_core::vault::{
 };
 use im_server::net::{self, NetCounters, NetSettings};
 use im_server::objects::StoreSettings;
+use im_server::schema::{NewerDatabase, SERVER_SCHEMA};
 use im_server::{
     access::{AccessSettings, DAY, MAX_BATCH, MAX_DAYS},
     stats,
@@ -756,6 +757,19 @@ fn rotate_token_keys(vault: Vault) -> Exit {
     Exit::Ok
 }
 
+/// The database has a schema version above this build.
+fn newer_database(vault: &mut Vault) -> bool {
+    vault
+        .transaction(|conn| {
+            let version: u32 =
+                conn.query_row("PRAGMA user_version", [], |row| {
+                    row.get(0)
+                })?;
+            Ok(version)
+        })
+        .is_ok_and(|version| version > SERVER_SCHEMA)
+}
+
 /// Prints the file that the running server wrote.
 fn show_stats(profile: &Path) -> Exit {
     match stats::read(profile) {
@@ -848,6 +862,10 @@ fn run() -> Exit {
             return fail(Exit::NoPermission, "The profile could not open");
         }
     };
+    // before any work: a newer database is never changed
+    if newer_database(&mut vault) {
+        return fail(Exit::Config, &NewerDatabase.to_string());
+    }
     let creates = cli.setup || cli.rotate_enrollment;
     let mut tls = match tls_record(&mut vault, creates) {
         Ok(record) => record,

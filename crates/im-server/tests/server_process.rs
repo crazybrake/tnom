@@ -396,6 +396,33 @@ mod operator {
         assert!(!text.contains("Listening"), "{text}");
     }
 
+    #[test]
+    fn a_newer_database_stops_tnomd() {
+        let (root, profile, _) = prepared();
+        let mut vault =
+            im_core::vault::Vault::open(&profile, PASSWORD.as_bytes())
+                .unwrap();
+        vault
+            .transaction(|conn| {
+                conn.pragma_update(None, "user_version", 99)?;
+                Ok(())
+            })
+            .unwrap();
+        drop(vault);
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        let mut child = command.spawn().unwrap();
+        let typed = format!("{PASSWORD}\n");
+        child.stdin.take().unwrap().write_all(typed.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(78));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            text.contains("made by a newer version of tnomd"),
+            "{text}"
+        );
+    }
+
     /// `tnomd` with no password fd and no terminal: stdin is empty.
     fn service(home: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tnomd"));

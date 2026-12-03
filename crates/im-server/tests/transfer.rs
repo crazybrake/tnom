@@ -259,7 +259,8 @@ fn an_old_database_opens_with_chat_logs() {
                 c.execute_batch(
                     "DROP INDEX logs_kind_created;
                      ALTER TABLE logs DROP COLUMN kind;
-                     ALTER TABLE logs DROP COLUMN created;",
+                     ALTER TABLE logs DROP COLUMN created;
+                     PRAGMA user_version = 0;",
                 )?;
                 Ok(())
             })

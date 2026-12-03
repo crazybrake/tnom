@@ -461,8 +461,11 @@ impl QueueService {
         if head.version > PROTOCOL_VERSION {
             return Ok(refuse(Code::Invalid));
         }
-        let request: Request = serde_json::from_slice(body)
-            .map_err(|_| anyhow!("invalid frame"))?;
+        // an operation of a newer client that this server does not know:
+        // a reply, not a closed connection (docs/protocol.md)
+        let Ok(request) = serde_json::from_slice::<Request>(body) else {
+            return Ok(refuse(Code::Invalid));
+        };
         Ok(self.handle(request))
     }
 

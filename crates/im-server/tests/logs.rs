@@ -1195,3 +1195,13 @@ fn a_log_full_of_records_still_takes_a_request_and_an_answer() {
     let big = post(&mut service, &join_box, &write, vec![2; 13]);
     assert!(matches!(big, Outcome::Error(Code::Quota)));
 }
+
+#[test]
+fn handle_frame_answers_an_unknown_operation() {
+    let (_dir, mut service) = service();
+    let frame =
+        br#"{"version":4,"request_id":7,"operation":{"kind":"no_such"}}"#;
+    let response = service.handle_frame(frame).unwrap();
+    assert_eq!(response.request_id, 7);
+    assert!(matches!(response.outcome, Outcome::Error(Code::Invalid)));
+}

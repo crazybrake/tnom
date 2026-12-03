@@ -1834,3 +1834,30 @@ the hard points:
   the old identity key kept in the archive).
 - where the archive lives (a file the person keeps, a cloud of the person,
   a server of the person) and how often it is made.
+
+## device events in each chat
+
+a link of a new device writes "you have a new device" into each chat of the
+person, and "X has a new device" into each chat of the peers
+(`GroupEvent::Device`, `crates/im-core/src/client/names.rs`). the chat list
+shows the last record, events too (`preview` in
+`crates/im-gui/src/model/chats.rs`), so after a link each chat shows the
+event and not its last message (seen on the iPhone on 2026-12-03).
+
+the events give the peers almost nothing: a device comes into a chat only
+by a signed link of an own device of the same person (`DeviceLink`), so the
+server cannot add one; a peer has no way to check a new device, and many
+equal events teach people to skip events. the case that matters is a device
+linked by someone who held the unlocked phone: the person must learn it, on
+the own devices.
+
+proposal:
+
+- no device events (new or removed, own or of a peer) in the chats.
+- one notice on each own device of the person: "Linked a new device: NAME,
+  TIME", with a way to Devices, where it can be removed.
+- the number of devices of a member in the chat Info, if wanted, not in the
+  feed.
+- the list line of a chat: the last message, not an event, unless the chat
+  has no message (GUI, iOS, terminal).
+- the events already in the history: hide them in the view, or keep them.

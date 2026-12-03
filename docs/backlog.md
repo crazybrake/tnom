@@ -1800,7 +1800,5 @@ part 1:
 - logs after the first 1024 of one gateway sync only at the heartbeat.
 - one revoked read token fails the whole `watch`; the gateway then polls
   each second and tries a new watcher after each pause.
-- the tick of `stats.json` waits for the lock of the service inside the
-  select loop of `run_async`; new connections wait for that time.
 - the test fixture (`Direct`) does not answer the first `watch` of a
   connection at once, as `tnomd` does.

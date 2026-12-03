@@ -281,8 +281,10 @@ fn run_async(
             std::future::pending(),
         );
         tokio::pin!(server);
-        let mut stats = tokio::time::interval(STATS_EVERY);
-        let mut stats_failing = false;
+        // stats.json in a task of its own: its wait for the lock of the
+        // service never holds up the accept loop or a signal
+        let stats =
+            tokio::spawn(publish_stats(service.clone(), data.to_owned()));
         tracing::info!("listening");
         loop {
             tokio::select! {
@@ -299,30 +301,35 @@ fn run_async(
                     active = counters.active.load(Ordering::Relaxed),
                     "counters"
                 ),
-                _ = stats.tick() => {
-                    let service = service.clone();
-                    let data = data.to_owned();
-                    let published = tokio::task::spawn_blocking(move || {
-                        service
-                            .lock()
-                            .ok()
-                            .map(|mut s| s.publish_stats(&data))
-                    })
-                    .await
-                    .ok()
-                    .flatten();
-                    let failed = !matches!(published, Some(Ok(())));
-                    // warn on the first failure only; a success re-arms it
-                    if failed && !stats_failing {
-                        tracing::warn!("statistics could not be written");
-                    }
-                    stats_failing = failed;
-                }
             }
         }
+        stats.abort();
         tracing::info!("stopping");
         Ok(())
     })
+}
+
+/// Writes `stats.json` each `STATS_EVERY`, until the runtime stops.
+async fn publish_stats(service: Arc<Mutex<QueueService>>, data: PathBuf) {
+    let mut every = tokio::time::interval(STATS_EVERY);
+    let mut failing = false;
+    loop {
+        every.tick().await;
+        let service = service.clone();
+        let data = data.clone();
+        let published = tokio::task::spawn_blocking(move || {
+            service.lock().ok().map(|mut s| s.publish_stats(&data))
+        })
+        .await
+        .ok()
+        .flatten();
+        let failed = !matches!(published, Some(Ok(())));
+        // warn on the first failure only; a success re-arms it
+        if failed && !failing {
+            tracing::warn!("statistics could not be written");
+        }
+        failing = failed;
+    }
 }
 
 /// The limits of large objects (the transfer log) and of all records.

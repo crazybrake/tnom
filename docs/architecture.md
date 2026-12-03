@@ -145,7 +145,8 @@ a pass with no new record decodes and writes no state
 I/O stage a pass ran each second, so a profile with N chats sent about N +
 1 requests each second, and three idle clients kept `tnomd` at about 2 % of
 a CPU core (measured on 2026-12-02). now an idle client sends one `watch` a
-minute to each server (`an_idle_client_sends_no_fetch`).
+minute to each server (`an_idle_client_sends_no_fetch`), and the idle CPU
+of `tnomd` with three clients is near zero (live check on 2026-12-03).
 
 ## the path of a message
 

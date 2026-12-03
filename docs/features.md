@@ -1193,14 +1193,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_dropped_watch_reconnects_and_gets_the_record`,
   `an_old_server_is_polled`, `a_down_server_is_down_not_polled`,
   `an_open_contact_code_is_watched`,
-  `a_down_server_does_not_make_a_pass_each_second`; the fixture in
-  `im-evidence/tests/common/mod.rs` and `im-evidence/tests/watch.rs`.
+  `a_down_server_does_not_make_a_pass_each_second`; in `im-evidence`
+  `a_new_device_that_waits_for_its_welcome_is_polled`,
+  `a_finished_link_leaves_no_device_polled` (`watch.rs`),
+  `a_moving_history_keeps_both_devices_polled` (`history_move.rs`); the
+  fixture in `im-evidence/tests/common/mod.rs` and
+  `im-evidence/tests/watch.rs`.
 - rules: a watched log is a ready chat log, a log whose code waits for a
   join, or the self log; a server that answers with no `watch-v1`, a join
-  of this profile that waits for its answer, and a watcher that waits to
-  connect again keep the pass each second; a server that does not answer
-  gets a pass after a pause of 1 s doubled up to 60 s. nothing is sent on a
-  watch connection while its `watch` waits.
+  of this profile that waits for its answer, own work over several passes
+  (a new device that waits for its welcome, a chat that moves to a new
+  device, a move of history), and a watcher that waits to connect again
+  keep the pass each second; a server that does not answer gets a pass
+  after a pause of 1 s doubled up to 60 s. nothing is sent on a watch
+  connection while its `watch` waits.
 
 ## server
 

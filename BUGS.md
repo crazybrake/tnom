@@ -351,8 +351,8 @@ found on 2026-11-28 in `tnom-gui`.
 
 what a person sees: in a wide window the chat list, the chat, and the chat
 Info (the settings of the chat) are visible at one time. when the person
-makes the window narrower, the window shows the Info over the chat, not
-the chat. the person expects the chat, as before the Info was open.
+makes the window narrower, the window shows the Info over the chat, not the
+chat. the person expects the chat, as before the Info was open.
 
 cause: the Info stays open when the window becomes narrower. `layout` in
 `crates/im-gui/src/model/layout.rs` shows an open Info as a column at the
@@ -363,5 +363,16 @@ a layer that hides the chat when the width goes under the limit.
 proposed fix: an Info that was open as a column closes (or waits hidden)
 when the window becomes too narrow for the column; only an Info that the
 person opens in a narrow window shows as a layer. add a test in
-`layout.rs`: open the Info at a wide width, then lay out at a narrow
-width, and the chat shows with no Info layer.
+`layout.rs`: open the Info at a wide width, then lay out at a narrow width,
+and the chat shows with no Info layer.
+
+## the link code shows no wait for the new device
+
+- what a person sees: `tnom-gui` shows the link code of a new device, its
+  QR code, "expires in N min", and Copy. nothing shows that the device
+  waits for the new one; the screen looks still until the step "They match"
+  comes.
+- cause: the code panel in `crates/im-gui/src/views/devices.rs` has no wait
+  line.
+- proposed fix: a line "Waiting for the new device…" with a small motion
+  under the code, until the request comes or the code expires.

@@ -50,3 +50,63 @@ fn a_fixture_watch_wakes_on_an_append() -> Result<()> {
     assert!(started.elapsed() < Duration::from_secs(5));
     Ok(())
 }
+
+// A new device waits for the welcome in a box of the first device: no
+// log of its own has news for it, so its server is polled.
+#[test]
+fn a_new_device_that_waits_for_its_welcome_is_polled() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    let code = first.link_device(common::PASSWORD)?;
+    let vault = im_core::vault::Vault::create(
+        &fixture.root.path().join("d2"),
+        common::PASSWORD,
+    )?;
+    let (mut phone, _) = im_core::client::Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    let plan = phone.watch_plan()?;
+    assert!(plan.polled, "the new device waits with no pass: {plan:?}");
+    Ok(())
+}
+
+// While a device links, both devices are polled; when the link and its
+// transfers end, neither one is, so no device polls for ever.
+#[test]
+fn a_finished_link_leaves_no_device_polled() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, _, _) = fixture.pair()?;
+    let code = alice.link_device(common::PASSWORD)?;
+    let vault = im_core::vault::Vault::create(
+        &fixture.root.path().join("a2"),
+        common::PASSWORD,
+    )?;
+    let (mut phone, _) = im_core::client::Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    assert!(phone.watch_plan()?.polled, "the phone waits for its welcome");
+    phone.sync()?;
+    alice.sync()?;
+    // the chats move one by one, with a pause after each add
+    assert!(alice.watch_plan()?.polled, "alice moves the chats");
+    for _ in 0..12 {
+        alice.sync()?;
+        phone.sync()?;
+        bob.sync()?;
+    }
+    assert!(!alice.watch_plan()?.polled, "alice polls after the link");
+    assert!(!phone.watch_plan()?.polled, "the phone polls after the link");
+    assert_eq!(
+        phone.snapshot()?.chats.len(),
+        alice.snapshot()?.chats.len()
+    );
+    Ok(())
+}

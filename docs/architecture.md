@@ -91,10 +91,12 @@ for each open profile:
 - the worker waits for a command with a timeout of 100 ms and runs a sync
   pass (`Client::sync`) at once when a watcher wakes it, one second after a
   command, each second while a server of the profile answers with no
-  `watch-v1` (or a join of this profile waits for its answer, or a watcher
-  waits to connect again), after a pause of 1 s doubled up to 60 s while a
-  server does not answer, and else each `HEARTBEAT` (300 s). a failed pass
-  runs again a second later, unless a server is down. a server that is down
+  `watch-v1` (or a join of this profile waits for its answer, or own work
+  goes on over several passes: a new device that waits for its welcome, a
+  chat that moves to a new device, a move of history, or a watcher waits to
+  connect again), after a pause of 1 s doubled up to 60 s while a server
+  does not answer, and else each `HEARTBEAT` (300 s). a failed pass runs
+  again a second later, unless a server is down. a server that is down
   never makes a pass each second: the pass would load each other server
   (measured on 2026-12-03: one client with a down second gateway kept
   `tnomd` at 1 % of a core). a send pushes its text at once

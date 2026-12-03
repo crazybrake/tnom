@@ -3,7 +3,7 @@
 //! its own for the wait. A server with no `watch-v1` is polled.
 
 use super::gateway::GatewayId;
-use super::state::{Stage, State};
+use super::state::{Stage, State, Step};
 use super::Client;
 use crate::mailbox::Mailbox;
 use anyhow::Result;
@@ -68,6 +68,27 @@ fn logs_by_gateway(state: &State) -> BTreeMap<GatewayId, Vec<WatchLog>> {
     by
 }
 
+// Own work that goes on over several passes, often with no news in a
+// watched log: a new device that waits for its welcome (it comes to a
+// box of the first device), the chats that move to a new device, the
+// adds of the primary, the self outbox and commit, and a move of
+// history, one share of parts each pass. Each is short; when it ends,
+// the watch alone wakes the device.
+fn busy(own: &super::state::OwnDevices) -> bool {
+    own.joining.is_some()
+        || own.pending.is_some()
+        || own.transfer.iter().any(|transfer| {
+            // an add waits for its pause (a timer, no news); a chat that
+            // waits for a person to update can wait for days: no poll
+            !matches!(transfer.step, Step::Done | Step::Waiting(_))
+        })
+        || !own.arrivals.is_empty()
+        || !own.adopts.is_empty()
+        || !own.outbox.is_empty()
+        || !own.history_out.is_empty()
+        || own.history_in.as_ref().is_some_and(|incoming| !incoming.failed)
+}
+
 impl Client {
     /// What to watch, and whether to poll: one `hello` at most for each
     /// server (its features are kept with its connection).
@@ -84,6 +105,15 @@ impl Client {
                 )
             })
             .map(|chat| chat.gateway)
+            // a new device that waits for its welcome: it comes to a box
+            // of the first device, not to a log of this one
+            .chain(
+                state
+                    .own
+                    .as_ref()
+                    .filter(|own| busy(own))
+                    .map(|own| own.gateway),
+            )
             .collect();
         let mut gateways = logs_by_gateway(&state);
         for gateway in &joining {

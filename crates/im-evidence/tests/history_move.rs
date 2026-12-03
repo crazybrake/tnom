@@ -400,3 +400,22 @@ fn a_device_that_missed_the_history_asks_once() -> Result<()> {
     assert_eq!(chat_texts(&phone, &p_chat)?, numbered(300));
     Ok(())
 }
+
+// A move of history goes by parts, one share each pass; no watched log
+// has news for the next share, so both devices are polled meanwhile.
+#[test]
+fn a_moving_history_keeps_both_devices_polled() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, _bob, _, _) = moved(&fixture, 3000)?;
+    phone.ask_history()?;
+    Client::set_parts_per_pass(2);
+    alice.sync()?;
+    assert_eq!(alice.history_outs()?, 1);
+    assert!(alice.watch_plan()?.polled, "the upload waits");
+    phone.sync()?;
+    let waiting = phone.history_ins()? == 1;
+    Client::set_parts_per_pass(32);
+    assert!(waiting);
+    assert!(phone.watch_plan()?.polled, "the download waits");
+    Ok(())
+}

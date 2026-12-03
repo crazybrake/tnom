@@ -24,15 +24,17 @@ fn build_id() -> String {
 }
 
 fn main() {
+    // Only the refs: the git calls of this script touch .git and its
+    // index, so a watch of those would build again at each run. A tree
+    // that becomes dirty with no new source keeps its old mark.
     // A worktree has a .git file; resolve its real metadata paths.
-    println!("cargo:rerun-if-changed=../../.git");
     let branch = Command::new("git")
         .args(["symbolic-ref", "--quiet", "HEAD"])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok());
-    let mut names = vec!["HEAD", "index"];
+    let mut names = vec!["HEAD", "packed-refs"];
     if let Some(branch) = &branch {
         names.push(branch.trim());
     }
@@ -43,7 +45,12 @@ fn main() {
         {
             if output.status.success() {
                 let path = String::from_utf8_lossy(&output.stdout);
-                println!("cargo:rerun-if-changed={}", path.trim());
+                let path = path.trim();
+                // a missing file (no packed-refs yet) would count as
+                // changed at each build
+                if std::path::Path::new(path).exists() {
+                    println!("cargo:rerun-if-changed={path}");
+                }
             }
         }
     }

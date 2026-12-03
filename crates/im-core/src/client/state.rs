@@ -1432,19 +1432,29 @@ pub(super) fn token() -> Result<Token> {
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
-    static SHIFT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SHIFT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 /// Moves the client clock of this thread forward.
 #[cfg(feature = "test-hooks")]
 pub(super) fn advance_clock(seconds: u64) {
-    SHIFT.with(|shift| shift.set(shift.get() + seconds));
+    SHIFT.with(|shift| shift.set(shift.get() + seconds as i64));
+}
+
+/// Sets the client clock of this thread to `unix` seconds, also into
+/// the past (a stored sample of an older release).
+#[cfg(feature = "test-hooks")]
+pub(super) fn set_clock_at(unix: u64) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    SHIFT.with(|shift| shift.set(unix as i64 - now as i64));
 }
 
 pub(super) fn now() -> Result<u64> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     #[cfg(feature = "test-hooks")]
-    let now = now + SHIFT.with(std::cell::Cell::get);
+    let now = now.saturating_add_signed(SHIFT.with(std::cell::Cell::get));
     Ok(now)
 }
 

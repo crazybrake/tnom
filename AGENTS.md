@@ -161,6 +161,7 @@ do not read whole directories. read only the lines that the task needs.
 | product name, paths | [`brand.rs`](crates/im-core/src/brand.rs), [`paths.rs`](crates/im-core/src/paths.rs) |
 | tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |
 | GUI check with live data | [`tools/gui-stand/README.md`](tools/gui-stand/README.md) |
+| schema versions, stored samples of releases | [`schema.rs`](crates/im-server/src/schema.rs), [`vault.rs`](crates/im-core/src/vault.rs), [`samples.rs`](crates/im-evidence/tests/samples.rs) |
 | open work, defects | [`docs/backlog.md`](docs/backlog.md), [`BUGS.md`](BUGS.md) |
 | terminal proof | [`scripts/prove_first_chat.py`](scripts/prove_first_chat.py) |
 | protocol, storage, threats | [`protocol.md`](docs/protocol.md), [`storage.md`](docs/storage.md), [`threat-model.md`](docs/threat-model.md) |

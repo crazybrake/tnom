@@ -16,6 +16,11 @@ independent trusted channel before marking a peer verified.
 
 ## current status
 
+each version of 0.1.x opens the data of each earlier 0.1.x version: the
+server database and the profiles have a schema version with steps, a newer
+one is refused unchanged, and `samples/` keeps data of each release that
+the tests open.
+
 an idle client sends no request but one `watch` a minute to each server:
 the server answers it when a watched log has a new record, and the client
 then reads it at once. `tnomd` runs on tokio, so thousands of waiting

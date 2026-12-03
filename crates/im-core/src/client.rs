@@ -1510,6 +1510,12 @@ impl Client {
         state::advance_clock(seconds);
     }
 
+    /// Sets the client clock of this thread to `unix` seconds.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_clock_at(unix: u64) {
+        state::set_clock_at(unix);
+    }
+
     /// Sets the longest pause after the add of a device to a chat.
     #[cfg(feature = "test-hooks")]
     pub fn set_link_pause(&mut self, max: std::time::Duration) {

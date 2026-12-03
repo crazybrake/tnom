@@ -77,9 +77,22 @@ values: yes, part (a part of the scenario is covered), no.
 | 9 | a new own device gets the saved messages and the history of each chat | 3c | yes (core: `history_move.rs`, `saved.rs` at `ac92cb8`, on `feat/devices-3c`) | no | merge of 3c; live check |
 | 10 | a profile opens again after a restart, with Touch ID on macOS; a crash loses no sent message | GUI, first chat | yes (core; Enter keys: GUI at `2d6095f`) | part: Enter in the login window, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 11 | the server is down for a time, and the clients go on when it comes back | first chat, B | yes (core, terminal; per-server state: app, GUI, terminal at `2d6095f`) | pass: one server off and on, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
-| 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | — | no | no | no rule and no test of an update |
+| 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | release data | yes (`samples.rs`, `schema.rs`, vault tests, on `feat/release-data`) | no | the sample of 0.1.0 at the release |
 | 13 | a new user learns that a profile has no backup, at the first start and in the documents | — | no | no | no text yet |
-| 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | — | part | no | no stored samples of released frames |
+| 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`, on `feat/release-data`) | no | the frames of 0.1.0 at the release |
+
+## release steps
+
+1. on the release commit, make the sample of the release:
+   `TNOM_SAMPLES_OUT=$PWD/samples/VERSION TNOM_SAMPLES_VERSION=VERSION TNOM_SAMPLES_COMMIT=$(git rev-parse --short HEAD) cargo test -q -p im-evidence --test samples make_samples -- --ignored`.
+2. commit `samples/VERSION/`; never change or delete a sample of a release:
+   each later build must open it.
+3. run `cargo test -q -p im-evidence --test samples`.
+
+a new schema step of the server or of a vault comes with its test on the
+samples ([storage.md](storage.md)). `samples/0.1.0-pre` is made from the
+code of 2026-12-03, before the release, so that the tests run from the
+start.
 
 ## audit findings
 

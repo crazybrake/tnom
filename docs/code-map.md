@@ -370,6 +370,12 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [handoff](handoff.md): the project before the code. not the current
   state.
 
+## stored samples
+
+- `samples/<version>/`: data of each release (a server vault, profiles, the
+  request frames) that `crates/im-evidence/tests/samples.rs` opens with
+  each build ([release.md](release.md), "release steps").
+
 ## links and references
 
 - [project instructions](../AGENTS.md)

@@ -1802,3 +1802,35 @@ part 1:
   each second and tries a new watcher after each pause.
 - the test fixture (`Direct`) does not answer the first `watch` of a
   connection at once, as `tnomd` does.
+
+## a backup of a profile and its restore
+
+request of 2026-12-03: a backup of all chats of a profile, and a restore
+from it later, for example when a person lost the phone and keeps the
+archive. out of release 0.1 ([release](release.md): 0.1 has no backup of a
+profile).
+
+what the archive holds and what a restore gives:
+
+- the history of each chat (texts, names, verified marks, saved messages):
+  a restore shows it again, read-only at first.
+- the MLS state cannot come back as it was: the groups went on to later
+  epochs, and old keys must not open new messages (forward secrecy). so a
+  restored profile joins each chat again as a new device: through an own
+  device that still works (the link of stage 3a), or by a new invitation of
+  a peer when no own device is left.
+- the server access (tokens, rights) of the archive can be spent or gone by
+  then; the restore needs a voucher or an invitation again.
+
+the hard points:
+
+- the archive is a secret: encrypted with a key from a password of its own
+  (not the vault password), and its threats go into the threat model (a
+  stolen archive gives the whole history).
+- the form of the archive must outlive versions of the client (as the rule
+  of release 0.1 for profiles and the server data).
+- a phone lost with no other own device: the peers must see that the
+  restored profile is the same person (verification again, or a sign from
+  the old identity key kept in the archive).
+- where the archive lives (a file the person keeps, a cloud of the person,
+  a server of the person) and how often it is made.

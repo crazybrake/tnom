@@ -463,7 +463,9 @@ pub(super) fn receive(
             Ok(())
         }
         SelfApp::Tokens { write, manage, .. } => {
-            took_tokens(state, write, manage);
+            if !older_than_rotation(state, seq) {
+                took_tokens(state, write, manage);
+            }
             Ok(())
         }
         SelfApp::Gateway { grant, .. } => {
@@ -1599,6 +1601,13 @@ pub(super) fn took_tokens(state: &mut State, write: Token, manage: Token) {
     own.outbox.retain(|app| !matches!(app, SelfApp::Tokens { .. }));
 }
 
+/// A record from before the own commit of a removal that rotated the
+/// tokens: its tokens are older than the tokens of this device.
+fn older_than_rotation(state: &State, seq: u64) -> bool {
+    let pending = state.own.as_ref().and_then(|own| own.pending.as_ref());
+    pending.is_some_and(|p| p.rotated && p.seq.is_none_or(|own| seq < own))
+}
+
 /// Tells the other own devices the leaf of this device in each chat,
 /// when the list changed since the last time.
 pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
@@ -1815,6 +1824,36 @@ pub(super) mod tests {
         assert!(accepts(&tokens, &other, &own, &primary));
         assert!(!accepts(&tokens, &own, &own, &primary));
         assert!(!accepts(&tokens, &primary, &primary, &primary));
+    }
+
+    #[test]
+    fn a_remover_skips_tokens_from_before_its_commit() {
+        let mut state = primary_state(&id(1));
+        assert!(!older_than_rotation(&state, 5));
+        let pending = PendingCommit {
+            commit: Blob::new(vec![1; 16]).unwrap(),
+            seq: None,
+            welcome: None,
+            replies: Vec::new(),
+            access: Vec::new(),
+            close: Vec::new(),
+            user: true,
+            rotated: true,
+            exclude: Vec::new(),
+            leaving: None,
+            device: None,
+            rekey: None,
+            title: None,
+        };
+        state.own.as_mut().unwrap().pending = Some(pending);
+        assert!(older_than_rotation(&state, 5));
+        let own = state.own.as_mut().unwrap();
+        own.pending.as_mut().unwrap().seq = Some(7);
+        assert!(older_than_rotation(&state, 6));
+        assert!(!older_than_rotation(&state, 8));
+        let own = state.own.as_mut().unwrap();
+        own.pending.as_mut().unwrap().rotated = false;
+        assert!(!older_than_rotation(&state, 6));
     }
 
     #[test]

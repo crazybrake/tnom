@@ -1278,6 +1278,7 @@ fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
     let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
     let laptop_leaf = leaf_of(&phone, "Laptop")?;
     let phone_leaf = leaf_of(&laptop, "Phone")?;
+    let kept = first.self_tokens()?;
     phone.remove_device(&laptop_leaf, PASSWORD)?;
     laptop.remove_device(&phone_leaf, PASSWORD)?;
     for _ in 0..3 {
@@ -1286,10 +1287,10 @@ fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
     let removed = [phone.snapshot()?.removed, laptop.snapshot()?.removed];
     assert_eq!(removed.iter().filter(|r| **r).count(), 1, "{removed:?}");
     assert_eq!(first.snapshot()?.devices.len(), 2);
-    // the staying devices hold one set of self log tokens
+    // the staying devices hold one set of new self log tokens, and the
+    // removed device's old ones are refused
     let staying = if removed[0] { &mut laptop } else { &mut phone };
-    assert_eq!(staying.self_tokens()?, first.self_tokens()?);
-    Ok(())
+    assert_rotated(&fixture, [staying, &mut first], kept)
 }
 
 #[test]
@@ -1572,5 +1573,35 @@ fn a_primary_with_a_link_code_takes_the_rotated_tokens() -> Result<()> {
     let tokens = first.self_tokens()?;
     assert_eq!(tokens, phone.self_tokens()?);
     assert_ne!(tokens.2, kept.2);
+    Ok(())
+}
+
+#[test]
+fn a_remover_keeps_its_tokens_over_an_older_tokens_record() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    // the tablet links while the primary holds its tokens record
+    first.hold_tokens(true);
+    let mut tablet = fixture.client("d4")?;
+    link(
+        &mut first,
+        &mut tablet,
+        &mut [&mut phone, &mut laptop],
+        "Tablet",
+    )?;
+    settle(&mut [&mut first, &mut tablet, &mut phone, &mut laptop])?;
+    let kept = first.self_tokens()?;
+    // the primary now appends a record with the old tokens, which the
+    // phone has not read when it removes the laptop
+    first.hold_tokens(false);
+    first.sync()?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut tablet, &mut laptop])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    assert_rotated(&fixture, [&mut phone, &mut first], kept)?;
+    assert_eq!(tablet.self_tokens()?, phone.self_tokens()?);
     Ok(())
 }

@@ -1057,13 +1057,7 @@ impl Client {
                 });
             // another device rotated the tokens: this pass skips the
             // box, the self log gives the new ones for the next pass
-            let unauthorized = fetched.as_ref().is_err_and(|error| {
-                matches!(
-                    error.downcast_ref::<ServiceError>(),
-                    Some(ServiceError(Code::Unauthorized))
-                )
-            });
-            if unauthorized {
+            if fetched.as_ref().is_err_and(unauthorized) {
                 return Ok(());
             }
             let Reply::Joins { requests } = fetched? else {
@@ -1172,8 +1166,10 @@ impl Client {
             if let Err(second) =
                 mailbox.request(operation(&rotation.manage))
             {
-                let refused = first.is::<ServiceError>()
-                    && second.is::<ServiceError>();
+                // only a refused manage token: a busy service is not
+                // the rotation of another device
+                let refused =
+                    unauthorized(&first) && unauthorized(&second);
                 if !refused {
                     return Err(second);
                 }
@@ -1199,6 +1195,10 @@ impl Client {
             );
             if let Some(own) = state.own.as_mut() {
                 own.rotation = None;
+                // a tokens record before the echo of the commit is older
+                if let Some(pending) = own.pending.as_mut() {
+                    pending.rotated = true;
+                }
                 // the record waits for the merge of the commit: only
                 // the staying devices can open it
                 own.outbox.push(transfer::SelfApp::Tokens {
@@ -1464,6 +1464,14 @@ fn remove_leaves(
         title: None,
     });
     Ok(())
+}
+
+/// The service refused the token of a request.
+fn unauthorized(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    )
 }
 
 /// The primary gives the write and manage tokens of the self log to

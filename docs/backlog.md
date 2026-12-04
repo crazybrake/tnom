@@ -1871,3 +1871,17 @@ proposal:
 - the list line of a chat: the last message, not an event, unless the chat
   has no message (GUI, iOS, terminal).
 - the events already in the history: hide them in the view, or keep them.
+
+## device removal residuals
+
+found while building the removal of a device (2026-12-04):
+
+- a direct chat has no rotation of its tokens: a removed device can still
+  append records that nobody can read to a direct log, at the rate limit. a
+  rotation needs a way to give the new write token to the peer.
+- the recovery key (scenario B of the multi-device design): a device that
+  removed the primary becomes the primary with no roots, and cannot link a
+  new device.
+- a removed device keeps its own server registration; the server cannot
+  tell it from others (anonymous tokens).
+

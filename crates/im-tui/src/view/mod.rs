@@ -160,6 +160,7 @@ pub fn draw(frame: &mut Frame, state: &AppState, ui: &mut UiState) {
                 state.view().panel,
                 im_app::state::Panel::Enroll
                     | im_app::state::Panel::LinkPassword
+                    | im_app::state::Panel::RemovePassword
             ) {
                 forms::draw(frame, area, state, ui);
             }

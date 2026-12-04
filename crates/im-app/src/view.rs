@@ -17,6 +17,8 @@ pub struct ViewState {
     pub active: Option<ChatId>,
     pub panel: Panel,
     pub link_pending: bool,
+    /// The own device that waits for the password of its removal.
+    pub remove: Option<im_core::group::MemberId>,
     pub link_error: Option<&'static str>,
     pub search: Option<Matches>,
     pub at_bottom: bool,
@@ -60,6 +62,7 @@ impl ViewState {
             active: None,
             panel: Panel::None,
             link_pending: false,
+            remove: None,
             link_error: None,
             search: None,
             at_bottom: true,

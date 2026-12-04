@@ -188,6 +188,8 @@ pub enum Command {
     AnswerAsk(ChatId, Token, bool),
     CancelAsk(ChatId, Token),
     LinkDevice(crate::view::ViewId, Zeroizing<String>),
+    /// Removes another own device; the password is checked again.
+    RemoveDevice(im_core::group::MemberId, Zeroizing<String>),
     JoinDevice(Zeroizing<String>, String),
     ConfirmLink(bool),
     AskHistory,
@@ -747,6 +749,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             let text =
                 Zeroizing::new(client.link_device(password.as_bytes())?);
             Event::LinkCode(view, text, client.snapshot()?)
+        }
+        Command::RemoveDevice(leaf, password) => {
+            client.remove_device(&leaf, password.as_bytes())?;
+            Event::Changed("Removed a device", client.snapshot()?)
         }
         Command::JoinDevice(code, name) => {
             let sas = client.join_device(&code, &name)?;

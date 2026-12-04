@@ -59,6 +59,11 @@ pub(crate) fn transfer_text(state: &TransferState) -> String {
     }
 }
 
+/// Which devices of the list show Remove: each but this one.
+fn removable(devices: &[im_core::client::DeviceView]) -> Vec<bool> {
+    devices.iter().map(|device| !device.this).collect()
+}
+
 /// The code to show: it waits for a request and is not expired.
 fn open_code(snapshot: &Snapshot, now: u64) -> Option<Zeroizing<String>> {
     let link = snapshot.link.as_ref()?;
@@ -364,9 +369,12 @@ impl DevicesSheet {
         let shown = matches!(panel, Panel::Devices)
             .then(|| open_code(&state.snapshot, (self.clock)()))
             .flatten();
-        let password = matches!(panel, Panel::LinkPassword);
+        let password =
+            matches!(panel, Panel::LinkPassword | Panel::RemovePassword);
         let entered = password && !self.password_open;
+        // biometrics authorize a link only, never a removal
         let biometric = entered
+            && matches!(panel, Panel::LinkPassword)
             && self.bridge.read(cx).platform.is_some()
             && crate::model::settings::GuiSettings::load(&state.path)
                 .touch_id;
@@ -505,6 +513,86 @@ impl DevicesSheet {
         layer(card, cx).into_any_element()
     }
 
+    // The removal of an own device: it names the device and asks for
+    // the profile password again.
+    fn remove_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let state = &self.bridge.read(cx).session.state;
+        let target = state.view_in(self.view).remove.clone();
+        let device = state
+            .snapshot
+            .devices
+            .iter()
+            .find(|device| Some(&device.leaf) == target.as_ref());
+        let named = device.map_or_else(String::new, |device| {
+            format!(
+                "{}, linked {}",
+                clean_text(&device.name),
+                im_app::time::day(device.added_at)
+            )
+        });
+        let card = sheet("Remove a device", cx)
+            .debug_selector(|| "remove-sheet".into())
+            .child(
+                div().font_weight(gpui::FontWeight::SEMIBOLD).child(named),
+            )
+            .child(div().text_sm().text_color(muted).child(
+                "It leaves each chat and reads no new message. Enter the \
+                 profile password.",
+            ))
+            .child(super::form_input(&self.password, cx))
+            .children(self.link_error.as_ref().map(|error| {
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(error.clone())
+            }))
+            .child(
+                buttons(cx)
+                    .child(
+                        super::form_button("remove-cancel", cx)
+                            .label("Cancel")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.close_panel(window, cx)
+                                },
+                            )),
+                    )
+                    .child(
+                        super::form_button("remove-send", cx)
+                            .primary()
+                            .label("Remove")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.send_remove(window, cx)
+                                },
+                            )),
+                    ),
+            );
+        layer(card, cx).into_any_element()
+    }
+
+    fn send_remove(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let password = Fields::take(&self.password, window, cx);
+        if password.is_empty() {
+            self.link_error = Some("Enter the profile password".into());
+            cx.notify();
+            return;
+        }
+        self.link_error = None;
+        perform_in(
+            &self.bridge,
+            self.view,
+            Action::RemovePassword(password),
+            cx,
+        );
+        cx.notify();
+    }
+
     fn join_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let card = sheet("Link to my other device", cx)
@@ -602,7 +690,19 @@ impl DevicesSheet {
                     .child("Devices"),
             );
         }
+        let removable = removable(&snapshot.devices);
         for (index, device) in snapshot.devices.iter().enumerate() {
+            let remove = removable[index].then(|| {
+                let name = device.name.clone();
+                let bridge = self.bridge.clone();
+                let view = self.view;
+                super::form_button(format!("device-remove-{index}"), cx)
+                    .label("Remove")
+                    .on_click(move |_, _, cx| {
+                        let action = Action::StartRemove(name.clone());
+                        perform_in(&bridge, view, action, cx);
+                    })
+            });
             let mut tags = Vec::new();
             if device.this {
                 tags.push("this device");
@@ -627,7 +727,8 @@ impl DevicesSheet {
                             .text_sm()
                             .text_color(muted)
                             .child(tags.join(", ")),
-                    ),
+                    )
+                    .children(remove),
             );
         }
         if let Some(sas) = &snapshot.link_sas {
@@ -855,7 +956,9 @@ impl Render for DevicesSheet {
             matches!(panel, Panel::LinkPassword),
             matches!(panel, Panel::Devices),
         );
-        if password {
+        if matches!(panel, Panel::RemovePassword) {
+            self.remove_sheet(cx)
+        } else if password {
             self.password_sheet(cx)
         } else if devices {
             self.devices_sheet(cx)
@@ -892,6 +995,15 @@ mod tests {
             transfers: Vec::new(),
             history: None,
         }
+    }
+
+    #[test]
+    fn remove_shows_on_other_devices_only() {
+        let devices = vec![
+            device("Laptop", true, true),
+            device("Phone", false, false),
+        ];
+        assert_eq!(removable(&devices), vec![false, true]);
     }
 
     fn device(name: &str, this: bool, primary: bool) -> DeviceView {

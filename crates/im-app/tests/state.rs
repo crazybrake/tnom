@@ -2344,3 +2344,53 @@ fn an_ask_for_a_gateway_with_a_registration_is_refused_at_once() {
         im_core::client::AccessProblem::HasAccess.description()
     );
 }
+
+fn two_devices() -> Vec<im_core::client::DeviceView> {
+    use im_core::client::DeviceView;
+    let device = |name: &str, this: bool, byte: u8| DeviceView {
+        name: name.into(),
+        this,
+        primary: this,
+        leaf: im_core::group::MemberId(im_wire::Fixed([byte; 32])),
+        added_at: 0,
+    };
+    vec![device("Laptop", true, 1), device("Phone", false, 2)]
+}
+
+#[test]
+fn a_remove_needs_the_password() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.devices = two_devices();
+    state.apply(Event::Update(shot, true));
+    assert!(state
+        .dispatch(Action::StartRemove("Phone".into()))
+        .is_empty());
+    assert!(matches!(state.view().panel, Panel::RemovePassword));
+    let commands = state
+        .dispatch(Action::RemovePassword(Zeroizing::new("pw".to_owned())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::RemoveDevice(leaf, password)]
+            if leaf.0 .0 == [2; 32] && password.as_str() == "pw"
+    ));
+    // an unknown name or this device asks nothing
+    assert!(state
+        .dispatch(Action::StartRemove("Laptop".into()))
+        .is_empty());
+    assert!(!matches!(state.view().panel, Panel::RemovePassword));
+}
+
+#[test]
+fn the_removed_notice_shows() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.removed = true;
+    state.apply(Event::Update(shot, true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert!(
+        notice.text.contains("This device was removed"),
+        "{}",
+        notice.text
+    );
+}

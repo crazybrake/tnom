@@ -108,6 +108,10 @@ pub enum Action {
     /// Opens a hidden input for the profile password of a link.
     StartLink,
     LinkPassword(Zeroizing<String>),
+    /// Opens a hidden input for the profile password of the removal of
+    /// the own device with this name.
+    StartRemove(String),
+    RemovePassword(Zeroizing<String>),
     /// The code is a secret; the name is for the new device.
     JoinDevice {
         code: Zeroizing<String>,

@@ -480,6 +480,11 @@ fn device_action(rest: &str) -> Option<Action> {
         "history" => return Some(Action::AskHistory),
         _ => {}
     }
+    if let Some(name) = trimmed.strip_prefix("remove ") {
+        let name = name.trim();
+        return (!name.is_empty())
+            .then(|| Action::StartRemove(name.into()));
+    }
     let tail = trimmed.strip_prefix("join")?;
     if !tail.starts_with(char::is_whitespace) {
         return None;

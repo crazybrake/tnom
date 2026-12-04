@@ -386,6 +386,28 @@ defines the selected architecture. no push implementation is present yet.
   `an_idle_connection_closes_at_the_idle_timeout`,
   `five_hundred_waiting_watches_run_no_request`.
 
+### s3: a lost or stolen own device
+
+- attack: a device of a person is lost or stolen; whoever holds it reads
+  the chats and appends to their logs.
+- control: any other own device removes it after the profile password
+  (`remove_device`): it leaves the self group and, at once and with no wait
+  for any device, each chat (each leaf of the own root that no staying
+  device named); the owner of each group rotates its write and manage
+  tokens. the removed device holds no key of a later epoch, so it reads no
+  new message, and its appends to a group are refused. the password keeps a
+  thief with an unlocked device from removing the other devices.
+- limit: the removed device keeps what it read before; it can still append
+  records that nobody can read to a direct log, at the rate limit (a direct
+  chat has no rotation); it keeps its own server registration, which the
+  server cannot tell from others (anonymous tokens). a thief who knows the
+  password can remove the owner's devices; a removed primary leaves the new
+  primary with no roots until the recovery key (backlog).
+- evidence: `the_removed_device_leaves_each_chat`,
+  `a_removed_device_cannot_append`,
+  `a_peer_manager_rotates_after_a_device_removal`,
+  `a_wrong_password_removes_nothing`.
+
 ### d4: a transfer log fills the server
 
 - attack: a person with access makes transfer logs, which drop nothing, to

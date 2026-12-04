@@ -737,6 +737,13 @@ pub(super) fn queue_left(state: &mut State, gid: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a commit that takes the own leaf from a chat makes it lost:
+/// this device stays an own device, and the chat is not departing (a
+/// leave can take the own leaves in parts).
+pub(super) fn detects_loss(state: &State, index: usize) -> bool {
+    state.listed() && !state.chats[index].departing
+}
+
 /// A commit took this device from a chat, and it stays an own device.
 /// The chat keeps its history and sends nothing, and the primary hears
 /// it one time by the self outbox, which a stop keeps.
@@ -2047,6 +2054,31 @@ pub(super) mod tests {
         })?;
         let own = state.own.as_ref().unwrap();
         assert!(own.arrivals.is_empty() && own.outbox.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_departing_or_removed_device_loses_no_chat() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let mut state = primary_state(&id(1));
+        state.chats.push(Chat::new(id(9), Stage::Ready, 0)?);
+        // no self group
+        assert!(!detects_loss(&state, 0));
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        assert!(detects_loss(&state, 0));
+        state.chats[0].departing = true;
+        assert!(!detects_loss(&state, 0));
+        state.chats[0].departing = false;
+        state.own.as_mut().unwrap().leaf = id(3);
+        assert!(!detects_loss(&state, 0));
         Ok(())
     }
 

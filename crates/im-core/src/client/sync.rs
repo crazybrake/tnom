@@ -1100,6 +1100,7 @@ fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
     chat.ready()
         && !chat.departing
+        && !chat.lost
         && chat.candidate.is_none()
         && chat.log.is_some()
         && (!group || (chat.writable && chat.group_state.is_some()))
@@ -1226,7 +1227,7 @@ fn receive(
         }
         Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
             // A removed device skips the commit, as any bad record.
-            if state.listed() {
+            if super::transfer::detects_loss(state, index) {
                 super::transfer::lost(state, index)?;
             }
             return Ok(());

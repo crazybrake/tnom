@@ -124,7 +124,15 @@ fn own_rights(chat: &Chat) -> Rights {
         .map_or(Rights(0), |state| state.rights_of(&chat.own))
 }
 
+/// A ready group that can take a change: a lost chat takes none.
 pub(super) fn group_chat(state: &State, id: &str) -> Result<usize> {
+    let index = ready_group(state, id)?;
+    ensure!(!state.chats[index].lost, super::ClientProblem(Problem::Lost));
+    Ok(index)
+}
+
+/// A ready group, also a lost one.
+pub(super) fn ready_group(state: &State, id: &str) -> Result<usize> {
     let index = state.chat_index(id)?;
     let chat = &state.chats[index];
     ensure!(
@@ -519,8 +527,10 @@ impl Client {
     /// and read the join boxes.
     pub(super) fn sync_group(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
-        if state.chats[state.chat_index(id)?].departing {
-            // A device that left only reads; `depart` proposes.
+        let chat = &state.chats[state.chat_index(id)?];
+        // A device that left only reads; `depart` proposes. A lost
+        // chat only reads until its return.
+        if chat.departing || chat.lost {
             return self.read_log(id);
         }
         self.rotate(id)?;
@@ -528,8 +538,8 @@ impl Client {
         self.read_log(id)?;
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
-        // A device that left commits nothing.
-        if !chat.ready() || chat.departing {
+        // A device that left or lost the chat commits nothing.
+        if !chat.ready() || chat.departing || chat.lost {
             return Ok(());
         }
         let gateway = chat.gateway;
@@ -940,8 +950,8 @@ pub(super) fn receive_group(
     record: &im_wire::Record,
 ) -> Result<()> {
     // Only a device that stays an own device can lose a chat; a removed
-    // device merges the commit.
-    let listed = state.listed();
+    // device and a departing chat merge the commit.
+    let detect_loss = super::transfer::detects_loss(state, index);
     let chat = &mut state.chats[index];
     chat.cursor = chat.cursor.max(record.seq);
     let Some(gid) = chat.group.clone() else {
@@ -975,7 +985,8 @@ pub(super) fn receive_group(
     let Some(payload) = &record.payload else {
         return Ok(());
     };
-    match chat_crypto::open_group(conn, &gid, payload.data(), listed) {
+    match chat_crypto::open_group(conn, &gid, payload.data(), detect_loss)
+    {
         Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
             chat.add_newer(from, record.seq, record.stored_at);
             Ok(())

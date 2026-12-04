@@ -136,7 +136,8 @@ fn advance(
         let index = chat_of(state, &adopt.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
         // A departing chat sends nothing; its adopt waits for the delete.
-        if chat.departing {
+        // A lost chat waits for its return.
+        if chat.departing || chat.lost {
             continue;
         }
         let pending = chat

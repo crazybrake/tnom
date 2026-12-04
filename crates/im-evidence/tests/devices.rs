@@ -1259,12 +1259,20 @@ fn a_device_taken_from_a_chat_marks_it_lost() -> Result<()> {
         "This device was taken from this chat. It comes back when your \
          main device is online."
     );
-    // a lost chat sends nothing
+    // a lost chat sends nothing, takes no change, and commits nothing
+    let lost = |error: anyhow::Error| {
+        error.downcast_ref::<ClientProblem>().map(|p| p.0)
+    };
     let error = laptop.send(group.clone(), "lost").unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<ClientProblem>().map(|p| p.0),
-        Some(Problem::Lost)
-    );
+    assert_eq!(lost(error), Some(Problem::Lost));
+    let logs = [laptop.log_write(&direct)?.0, laptop.log_write(&group)?.0];
+    let before = logs.clone().map(|log| fixture.appends_to(&log));
+    let error = laptop.set_title(group.clone(), "New").unwrap_err();
+    assert_eq!(lost(error), Some(Problem::Lost));
+    for _ in 0..4 {
+        laptop.sync()?;
+    }
+    assert_eq!(logs.map(|log| fixture.appends_to(&log)), before);
     Ok(())
 }
 

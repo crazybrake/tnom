@@ -1660,6 +1660,20 @@ impl Client {
         Ok(state.own.as_ref().map_or(0, |own| own.outbox.len()))
     }
 
+    /// The number of `lost` events that wait in the self outbox.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_outbox_lost(&self) -> Result<usize> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| {
+            own.outbox
+                .iter()
+                .filter(|app| {
+                    matches!(app, transfer::SelfApp::Lost { .. })
+                })
+                .count()
+        }))
+    }
+
     /// The root of a chat on this device.
     #[cfg(feature = "test-hooks")]
     pub fn root_of_chat(&self, id: &str) -> Result<MemberId> {
@@ -2141,7 +2155,9 @@ impl Client {
                     })
                     .collect(),
                 draft: chat.draft.clone(),
-                problem: if chat.lost {
+                // A removed device shows no lost chat: it does not
+                // come back.
+                problem: if chat.lost && !state.removed() {
                     Some(Problem::Lost)
                 } else if chat.chain_broken {
                     Some(Problem::MissedHistory)

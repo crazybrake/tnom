@@ -580,14 +580,14 @@ pub(super) fn process_error(
 }
 
 /// Opens one group record. A commit is merged only when it keeps the
-/// group rules; else the group stays in its epoch. With `lost`, a commit
-/// that takes the own leaf while the own person stays is not merged: it
-/// gives `SelfRemoved`.
+/// group rules; else the group stays in its epoch. With `detect_loss`, a
+/// commit that takes the own leaf while the own person stays is not
+/// merged: it gives `SelfRemoved`.
 pub(crate) fn open_group(
     conn: &Connection,
     gid: &[u8],
     ciphertext: &[u8],
-    lost: bool,
+    detect_loss: bool,
 ) -> Result<Opened> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
@@ -737,7 +737,7 @@ pub(crate) fn open_group(
                 })
                 .map_err(|_| invalid())?;
             }
-            if lost && staged.self_removed() {
+            if detect_loss && staged.self_removed() {
                 let own = group.own_leaf_index();
                 let own =
                     members.iter().find(|member| member.index == own);

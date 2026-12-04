@@ -1,7 +1,7 @@
 //! Own names, aliases, and group titles. An own name is in the own leaf
 //! of a group; an alias stays in this vault.
 
-use super::group::{group_chat, start_commit, GroupProblem};
+use super::group::{group_chat, ready_group, start_commit, GroupProblem};
 use super::own_data;
 use super::state::*;
 use super::{unsafe_display_char, ChatId, Client};
@@ -223,9 +223,10 @@ impl Client {
         if let Some(alias) = alias {
             ensure!(valid_own_name(alias), "invalid name");
         }
+        // An alias is local, so a lost chat takes it too.
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let index = group_chat(&state, &id)?;
+            let index = ready_group(&state, &id)?;
             let chat = &mut state.chats[index];
             let known = chat
                 .group_state

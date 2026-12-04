@@ -2394,3 +2394,28 @@ fn the_removed_notice_shows() {
         notice.text
     );
 }
+
+#[test]
+fn a_remove_by_a_name_of_two_devices_asks_nothing() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    let mut devices = two_devices();
+    let mut twin = devices[1].clone();
+    twin.leaf = im_core::group::MemberId(im_wire::Fixed([3; 32]));
+    devices.push(twin);
+    shot.devices = devices;
+    state.apply(Event::Update(shot, true));
+    assert!(state
+        .dispatch(Action::StartRemove("Phone".into()))
+        .is_empty());
+    assert!(!matches!(state.view().panel, Panel::RemovePassword));
+    // the screen names the device by its leaf
+    let leaf = im_core::group::MemberId(im_wire::Fixed([3; 32]));
+    state.dispatch(Action::StartRemoveLeaf(leaf));
+    let commands = state
+        .dispatch(Action::RemovePassword(Zeroizing::new("pw".to_owned())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::RemoveDevice(leaf, _)] if leaf.0 .0 == [3; 32]
+    ));
+}

@@ -693,13 +693,13 @@ impl DevicesSheet {
         let removable = removable(&snapshot.devices);
         for (index, device) in snapshot.devices.iter().enumerate() {
             let remove = removable[index].then(|| {
-                let name = device.name.clone();
+                let leaf = device.leaf.clone();
                 let bridge = self.bridge.clone();
                 let view = self.view;
                 super::form_button(format!("device-remove-{index}"), cx)
                     .label("Remove")
                     .on_click(move |_, _, cx| {
-                        let action = Action::StartRemove(name.clone());
+                        let action = Action::StartRemoveLeaf(leaf.clone());
                         perform_in(&bridge, view, action, cx);
                     })
             });

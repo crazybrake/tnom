@@ -1046,7 +1046,8 @@ stays.
   of the own root that no staying device named: by the group rules in a
   group, as a device change in a direct chat. it does not wait for any
   device; a live device that did not tell its leaves yet goes from that
-  chat and comes back by the move of chats.
+  chat; it does not come back by itself (backlog, "device removal
+  residuals"), so all own devices are updated together.
 - the owner of a group rotates the write and manage tokens when a commit
   takes a leaf of a person that stays. a direct chat has no rotation.
 - the removed device sees that it is not in the self group and stops its

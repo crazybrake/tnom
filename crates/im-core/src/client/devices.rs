@@ -801,6 +801,21 @@ impl Client {
             if own.pending.is_some() || own.sweep.is_empty() {
                 return state.save(conn);
             }
+            // a removal whose commit was refused or lost left the device
+            // in the list: nothing of it goes from the chats
+            let listed = own
+                .devices
+                .as_ref()
+                .map(SelfState::leaves)
+                .unwrap_or_default();
+            if let Some(own) = state.own.as_mut() {
+                own.removing.retain(|leaf| !listed.contains(leaf));
+                if own.removing.is_empty() {
+                    own.sweep.clear();
+                    return state.save(conn);
+                }
+            }
+            let own = state.own.clone().ok_or_else(invalid)?;
             let staying: BTreeSet<MemberId> = own
                 .devices
                 .as_ref()
@@ -844,9 +859,12 @@ impl Client {
                 if gone.is_empty() {
                     continue;
                 }
-                // a refused start stays in the list for the next pass
-                drop(remove_leaves(conn, chat, gone));
-                left.push(gid.clone());
+                // a start that fails here fails each time (no network
+                // runs yet): the chat goes from the list, so that the
+                // device does not poll for ever
+                if remove_leaves(conn, chat, gone).is_ok() {
+                    left.push(gid.clone());
+                }
             }
             if let Some(own) = state.own.as_mut() {
                 own.sweep = left;

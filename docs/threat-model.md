@@ -401,7 +401,12 @@ defines the selected architecture. no push implementation is present yet.
   records that nobody can read to a direct log, at the rate limit (a direct
   chat has no rotation); it keeps its own server registration, which the
   server cannot tell from others (anonymous tokens). a thief who knows the
-  password can remove the owner's devices; a removed primary leaves the new
+  password can remove the owner's devices; a removed primary keeps the
+  manage token of the self log, so a stolen primary can rotate it and lock
+  the other devices out of the self log; a removed device of a manager
+  keeps the manage token of a group until the owner rotates; a live own
+  device that did not tell its leaves before a removal goes from those
+  chats and does not come back by itself; a removed primary leaves the new
   primary with no roots until the recovery key (backlog).
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,

@@ -2083,18 +2083,34 @@ impl AppState {
                 return vec![Command::JoinDevice(code, name)];
             }
             Action::StartRemove(name) => {
-                let leaf = self
+                // a name of two devices names neither
+                let named: Vec<_> = self
                     .snapshot
                     .devices
                     .iter()
-                    .find(|device| device.name == name && !device.this)
-                    .map(|device| device.leaf.clone());
-                match leaf {
-                    Some(leaf) => {
-                        self.cur_mut().remove = Some(leaf);
+                    .filter(|device| device.name == name && !device.this)
+                    .map(|device| device.leaf.clone())
+                    .collect();
+                match named.as_slice() {
+                    [leaf] => {
+                        self.cur_mut().remove = Some(leaf.clone());
                         self.cur_mut().panel = Panel::RemovePassword;
                     }
-                    None => self.fail("No other own device has this name"),
+                    [] => self.fail("No other own device has this name"),
+                    _ => self.fail(
+                        "Two devices have this name; remove it in Devices",
+                    ),
+                }
+            }
+            Action::StartRemoveLeaf(leaf) => {
+                let known = self
+                    .snapshot
+                    .devices
+                    .iter()
+                    .any(|device| device.leaf == leaf && !device.this);
+                if known {
+                    self.cur_mut().remove = Some(leaf);
+                    self.cur_mut().panel = Panel::RemovePassword;
                 }
             }
             Action::RemovePassword(password) => {

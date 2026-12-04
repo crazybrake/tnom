@@ -1341,3 +1341,48 @@ fn a_peer_manager_rotates_after_a_device_removal() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn a_lost_removal_commit_takes_no_leaf() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, direct, _) =
+        chats_and_devices(&fixture)?;
+    let mut tablet = fixture.client("d4")?;
+    link(
+        &mut first,
+        &mut tablet,
+        &mut [&mut phone, &mut laptop, &mut bob],
+        "Tablet",
+    )?;
+    for _ in 0..3 {
+        settle(&mut [
+            &mut first,
+            &mut phone,
+            &mut laptop,
+            &mut tablet,
+            &mut bob,
+        ])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 5);
+    // the phone removes the laptop, the first removes the tablet; the
+    // first comes first, so the commit of the phone is lost
+    let laptop_leaf = leaf_of(&phone, "Laptop")?;
+    let tablet_leaf = leaf_of(&first, "Tablet")?;
+    phone.remove_device(&laptop_leaf, PASSWORD)?;
+    first.remove_device(&tablet_leaf, PASSWORD)?;
+    first.sync()?;
+    for _ in 0..4 {
+        settle(&mut [
+            &mut phone,
+            &mut first,
+            &mut laptop,
+            &mut tablet,
+            &mut bob,
+        ])?;
+    }
+    // the laptop stays in the profile and in each chat
+    assert!(first.snapshot()?.devices.iter().any(|d| d.name == "Laptop"));
+    assert!(!laptop.snapshot()?.removed);
+    assert_eq!(bob.leaf_count(&direct)?, 4);
+    Ok(())
+}

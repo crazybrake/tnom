@@ -1884,4 +1884,18 @@ found while building the removal of a device (2026-12-04):
   new device.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
+- a live own device that did not tell its leaves (`SelfApp::Leaves`) before
+  a removal goes from those chats and does not come back: no code adds a
+  listed device that has no leaf in a chat again (the transfers of that
+  chat are done). in a direct chat it cannot even read the commit that
+  removed it. fix: the primary adds such a device again by a move of that
+  chat, and the device learns it.
+- the manage token of the self log is on the primary only, and it never
+  rotates: a removed (stolen) primary can rotate the self log tokens and
+  lock the other devices out of it, or fill it at the rate limit. the other
+  devices need the manage token, and a removal must rotate it.
+- a removed device of a manager keeps the manage token of a group until the
+  owner, online, rotates it.
+- a self group commit can change the names and dates of the staying
+  devices: the check compares only the leaves and the primary.
 

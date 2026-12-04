@@ -85,7 +85,7 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 | the move of chats | `transfer.rs` | the primary adds a new device to each chat, one by one, with a pause of 5 to 60 s after each add; the two devices talk by self events (offer, leaf, link, key package, welcome) |
 | `ask_history` and the move of history | `history_move.rs` | the primary uploads the history of each chat to a transfer log, in parts; the new device downloads it |
 | `saved_chat` | `saved.rs` | the saved messages, kept on each own device |
-| `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`); the owner of a group then rotates its tokens |
+| `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`), at once; a live device that did not tell its leaves goes too and does not come back by itself; the owner of a group then rotates its tokens |
 
 in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
 removes, and a new group state), `leave` and `leave_all` (remove

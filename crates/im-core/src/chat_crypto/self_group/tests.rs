@@ -289,3 +289,108 @@ fn a_chat_welcome_does_not_join_as_a_self_group() -> Result<()> {
     assert!(refused.is_err());
     Ok(())
 }
+
+/// `from` removes `leaf` and merges its commit.
+fn remove(
+    from: &mut Device,
+    gid: &[u8],
+    leaf: &MemberId,
+) -> Result<Vec<u8>> {
+    let id = from.id.clone();
+    from.vault.transaction(|conn| {
+        let signer = load_signer(conn, &id)?;
+        let commit = remove_self_device(conn, gid, &signer, leaf)?;
+        merge_pending(conn, gid)?;
+        Ok(commit)
+    })
+}
+
+/// A primary and two more devices, each in the self group.
+fn three() -> Result<(Device, Device, Device, Vec<u8>, SelfState)> {
+    let (mut primary, gid, state) = first()?;
+    let (mut second, commit, welcome, next) =
+        add(&mut primary, &gid, &state)?;
+    join(&mut second, &welcome, &primary.id)?;
+    drop(commit);
+    let (mut third, package) = device()?;
+    let mut more = next.clone();
+    more.devices.push(entry(&third.id, "tablet"));
+    let (commit, welcome) =
+        commit_add(&mut primary, &gid, package, &more)?;
+    open(&mut second, &gid, &commit)?;
+    join(&mut third, &welcome, &primary.id)?;
+    Ok((primary, second, third, gid, more))
+}
+
+fn listed(opened: SelfOpened) -> SelfState {
+    match opened {
+        SelfOpened::Commit(state) => state,
+        SelfOpened::Event(..) => panic!("an event, not a commit"),
+    }
+}
+
+#[test]
+fn a_device_removes_another_in_the_self_group() -> Result<()> {
+    let (mut primary, mut second, third, gid, _) = three()?;
+    let commit = remove(&mut second, &gid, &third.id)?;
+    let new = listed(open(&mut primary, &gid, &commit)?);
+    assert!(new.leaves().iter().all(|leaf| *leaf != third.id));
+    assert_eq!(new.devices.len(), 2);
+    assert_eq!(new.primary, primary.id);
+    Ok(())
+}
+
+#[test]
+fn the_removal_of_the_primary_makes_the_remover_primary() -> Result<()> {
+    let (primary, mut second, mut third, gid, _) = three()?;
+    let commit = remove(&mut second, &gid, &primary.id)?;
+    let new = listed(open(&mut third, &gid, &commit)?);
+    assert_eq!(new.primary, second.id);
+    assert_eq!(new.devices.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_device_cannot_remove_itself() -> Result<()> {
+    let (_primary, mut second, _third, gid, _) = three()?;
+    let own = second.id.clone();
+    assert!(remove(&mut second, &gid, &own).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_removal_with_an_add_is_refused() -> Result<()> {
+    let (mut primary, mut second, third, gid, state) = three()?;
+    let (fourth, package) = device()?;
+    let mut next = state.clone();
+    next.devices.retain(|entry| entry.leaf != third.id);
+    next.devices.push(entry(&fourth.id, "watch"));
+    let id = second.id.clone();
+    let target = third.id.clone();
+    let commit = second.vault.transaction(|conn| {
+        let provider = crate::mls::Provider::new(conn);
+        let signer = load_signer(conn, &id)?;
+        let mut group = load(conn, &gid)?;
+        let index = group
+            .members()
+            .find(|member| member_id(member).ok() == Some(target.clone()))
+            .map(|member| member.index)
+            .expect("the leaf");
+        let bundle = group
+            .commit_builder()
+            .propose_adds(vec![package])
+            .propose_removals(vec![index])
+            .propose_group_context_extensions(self_context_extensions(
+                &next,
+            )?)?
+            .load_psks(provider.storage())?
+            .build(provider.rand(), provider.crypto(), &signer, |_| true)?
+            .stage_commit(&provider)?;
+        let (commit, _, _) = bundle.into_messages();
+        Ok(commit.to_bytes()?)
+    })?;
+    let before = epoch(&mut primary, &gid)?;
+    assert!(open(&mut primary, &gid, &commit).is_err());
+    assert_eq!(epoch(&mut primary, &gid)?, before);
+    Ok(())
+}

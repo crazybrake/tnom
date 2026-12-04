@@ -1,5 +1,6 @@
-//! MLS for the self group: the devices of one person. Only the primary
-//! commits, and the device list in the context equals the tree.
+//! MLS for the self group: the devices of one person. The primary adds
+//! devices; each device may remove another. The device list in the
+//! context equals the tree.
 
 use super::group::{member_id, package_id, process_error};
 use super::{
@@ -139,6 +140,51 @@ pub(crate) fn add_self_device(
     Ok((commit, welcome))
 }
 
+/// Removes the leaf of another own device. Each device of the list
+/// may do it; when the leaf is the primary, this device becomes the
+/// primary. The commit waits until the log takes it.
+pub(crate) fn remove_self_device(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    leaf: &MemberId,
+) -> Result<Vec<u8>> {
+    let provider = Provider::new(conn);
+    let mut group = load(conn, gid)?;
+    let old = self_state(&group)?;
+    let own = signer_id(signer)?;
+    ensure!(*leaf != own, "a device cannot remove itself");
+    let index = group
+        .members()
+        .find(|member| member_id(member).ok().as_ref() == Some(leaf))
+        .map(|member| member.index)
+        .ok_or_else(invalid)?;
+    let mut new = old.clone();
+    new.devices.retain(|entry| entry.leaf != *leaf);
+    if old.primary == *leaf {
+        new.primary = own;
+    }
+    new.validate()?;
+    let bundle = group
+        .commit_builder()
+        .propose_removals(vec![index])
+        .propose_group_context_extensions(self_context_extensions(&new)?)
+        .map_err(|_| invalid())?
+        .load_psks(provider.storage())
+        .map_err(|_| invalid())?
+        // Only the own proposals of this commit; none from the store.
+        .build(provider.rand(), provider.crypto(), signer, |queued| {
+            queued.proposal_or_ref_type() == ProposalOrRefType::Proposal
+        })
+        .map_err(|_| invalid())?
+        .stage_commit(&provider)
+        .map_err(|_| anyhow::anyhow!("commit staging failed"))?;
+    let (commit, _, _) = bundle.into_messages();
+    let commit = commit.to_bytes()?;
+    ensure!(commit.len() <= MAX_ENVELOPE, "commit exceeds envelope limit");
+    Ok(commit)
+}
+
 /// Joins the self group as `own_leaf`. The welcome must have the self
 /// state with `primary` and the own leaf, its device list must equal
 /// the tree, and it must not be a chat. A stored group with the same
@@ -221,20 +267,47 @@ pub(crate) fn open_self(
         ProcessedMessageContent::ApplicationMessage(message) => {
             Ok(SelfOpened::Event(message.into_bytes(), from))
         }
+        // The primary adds; each device of the list may remove one
+        // other leaf, and a removed primary hands its role to it.
         ProcessedMessageContent::StagedCommitMessage(staged) => {
-            ensure!(from == old.primary, invalid());
             let mut leaves = tree_leaves(&group)?;
             let mut contexts = 0;
+            let (mut adds, mut removed) = (0, Vec::new());
             for queued in staged.queued_proposals() {
                 match queued.proposal() {
                     Proposal::Add(add) => {
                         let id = package_id(add.key_package())?;
                         ensure!(leaves.insert(id), invalid());
+                        adds += 1;
+                    }
+                    Proposal::Remove(remove) => {
+                        let gone = members
+                            .iter()
+                            .find(|member| {
+                                member.index == remove.removed()
+                            })
+                            .ok_or_else(invalid)?;
+                        removed.push(member_id(gone)?);
                     }
                     Proposal::GroupContextExtensions(_) => contexts += 1,
                     _ => return Err(invalid()),
                 }
             }
+            let primary = match removed.as_slice() {
+                [] => {
+                    ensure!(from == old.primary, invalid());
+                    old.primary.clone()
+                }
+                [gone] if adds == 0 && *gone != from => {
+                    ensure!(leaves.remove(gone), invalid());
+                    if *gone == old.primary {
+                        from.clone()
+                    } else {
+                        old.primary.clone()
+                    }
+                }
+                _ => return Err(invalid()),
+            };
             // The path of the primary keeps its key and its leaf.
             if let Some(leaf) = staged.update_path_leaf_node() {
                 let old_leaf = group
@@ -254,7 +327,7 @@ pub(crate) fn open_self(
                 .map_err(|_| invalid())?;
             if contexts != 1
                 || *extensions != self_context_extensions(&new)?
-                || new.primary != old.primary
+                || new.primary != primary
                 || new.leaves() != leaves
             {
                 return Err(invalid());

@@ -1554,3 +1554,23 @@ fn a_device_with_no_manage_token_removes_with_no_rotation() -> Result<()> {
     assert_eq!(laptop.self_tokens()?.1, before.1);
     Ok(())
 }
+
+#[test]
+fn a_primary_with_a_link_code_takes_the_rotated_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let kept = first.self_tokens()?;
+    first.link_device(PASSWORD)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut laptop])?;
+    }
+    // the code is open, and its box refuses the old manage token
+    first.sync()?;
+    first.sync()?;
+    let tokens = first.self_tokens()?;
+    assert_eq!(tokens, phone.self_tokens()?);
+    assert_ne!(tokens.2, kept.2);
+    Ok(())
+}

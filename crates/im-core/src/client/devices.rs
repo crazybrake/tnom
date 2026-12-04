@@ -1048,14 +1048,25 @@ impl Client {
                 .clone()
                 .and_then(|own| own.offer)
                 .map_or(offer.after, |offer| offer.after);
-            let Reply::Joins { requests } =
+            let fetched =
                 self.first_mailbox()?.request(Operation::FetchJoins {
                     log: log.log.clone(),
                     manage: manage.clone(),
                     join_box: offer.join_box.clone(),
                     after,
-                })?
-            else {
+                });
+            // another device rotated the tokens: this pass skips the
+            // box, the self log gives the new ones for the next pass
+            let unauthorized = fetched.as_ref().is_err_and(|error| {
+                matches!(
+                    error.downcast_ref::<ServiceError>(),
+                    Some(ServiceError(Code::Unauthorized))
+                )
+            });
+            if unauthorized {
+                return Ok(());
+            }
+            let Reply::Joins { requests } = fetched? else {
                 return Err(anyhow!("unexpected service response"));
             };
             let found = self.vault.transaction(|conn| {

@@ -1210,7 +1210,12 @@ fn merged(
             left && by_leave(member) && old.holds_manage(member)
         })
     });
-    if departed_manager
+    // A device of a person that stays went: it keeps the tokens of its
+    // person, so the owner changes them too.
+    let device_gone = devices.iter().any(|change| {
+        !change.added && group.roles.contains_key(&change.root)
+    });
+    if (departed_manager || device_gone)
         && group.roles.get(&chat.own) == Some(&Role::Owner)
         && chat.rotation.is_none()
     {

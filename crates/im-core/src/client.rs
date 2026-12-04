@@ -1488,6 +1488,18 @@ impl Client {
         self.vault.transaction(|conn| state::chat_has(conn, chat, feature))
     }
 
+    /// The log of a chat and the write token that this device holds.
+    #[cfg(feature = "test-hooks")]
+    pub fn log_write(
+        &mut self,
+        id: &str,
+    ) -> Result<(im_wire::LogId, Token)> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let log = chat.log.clone().ok_or_else(|| anyhow!("no log"))?;
+        Ok((log.log, log.write))
+    }
+
     /// The number of leaves in the group of a chat.
     #[cfg(feature = "test-hooks")]
     pub fn leaf_count(&mut self, id: &str) -> Result<usize> {

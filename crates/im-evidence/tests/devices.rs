@@ -1281,3 +1281,63 @@ fn a_primary_with_no_roots_cannot_link() -> Result<()> {
     assert_eq!(problem(&error), Some(DeviceProblem::NoRoots));
     Ok(())
 }
+
+// The append of the removed device with the write token it kept.
+fn old_append(
+    fixture: &Fixture,
+    (log, write): (im_wire::LogId, im_wire::Token),
+) -> Result<Reply> {
+    fixture.mailbox().request(Operation::Append {
+        log,
+        write,
+        record: Blob::new(vec![1; 16])?,
+        record_hash: None,
+    })
+}
+
+#[test]
+fn a_removed_device_cannot_append() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    // the group of alice: alice is its owner
+    let team = only_chat_of(&laptop, "Team")?;
+    let kept = laptop.log_write(&team)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    let refused = old_append(&fixture, kept).unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_peer_manager_rotates_after_a_device_removal() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    // bob makes a group and invites alice: bob holds manage
+    let groups = group_of(&mut [&mut bob, &mut first])?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    let team = only_chat_of(&laptop, "Team")
+        .or_else(|_| only_chat_of(&laptop, &groups[1]))?;
+    let kept = laptop.log_write(&team)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    let refused = old_append(&fixture, kept).unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    ));
+    Ok(())
+}

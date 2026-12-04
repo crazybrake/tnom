@@ -105,6 +105,23 @@ dark phone palette. an older file without this key selects System. the
 setting does not contain message content or identifiers and does not sync
 to other devices.
 
+## format version of a vault
+
+each vault (a profile, and the vault of `tnomd`) keeps the version of its
+format, its records and its MLS storage, in the record `schema`
+(`PROFILE_SCHEMA`, `crates/im-core/src/vault.rs`). a vault of before the
+version has no such record: version 0. a new vault gets the current one.
+
+at each open the version is read first: a version above `PROFILE_SCHEMA` is
+refused with `NewerProfile` ("This profile was made by a newer version of
+tnom. Update the app."), before any write. a writable open then runs the
+migrations of the OpenMLS storage (they keep their own history and run in
+their own transactions, so they run on each open), and then the steps after
+the stored version and the new version in one transaction: a failed step
+keeps the old version, and the next open tries again. a read-only open runs
+no step. the server tables of `tnomd` have a version of their own (see
+"schema version of the server database").
+
 ## database requirements
 
 set the raw SQLCipher key before reading or creating schema. verify a
@@ -359,6 +376,20 @@ setup transition. do not trust a service envelope ID as the message's
 authenticated identity.
 
 ## server records
+
+### schema version of the server database
+
+the vault of `tnomd` keeps its schema version in `PRAGMA user_version`
+(`SERVER_SCHEMA`, `crates/im-server/src/schema.rs`). a database of before
+the version is version 0. at each start, `QueueService::new` runs each step
+after the stored version, in order, inside one savepoint, and writes the
+new version in it: a failed step changes nothing. step 1 makes each table
+of today and the column changes of the stages before it. a version above
+`SERVER_SCHEMA`: `tnomd` stops before any work with "The database was made
+by a newer version of tnomd" and exit code 78; nothing is written. each
+release keeps the data of each earlier 0.1.x release
+([release.md](release.md)); a new step comes with a test on the stored
+samples.
 
 the encrypted server store contains its TLS private key and certificate,
 the enrollment hash, logs with the hashes of their read, write, and manage

@@ -28,20 +28,36 @@ pub fn named(name: &str) -> NewDirect {
 
 // Each test runs in its own thread, so each test has its own clock.
 thread_local! {
-    static CLOCK: Cell<u64> = const { Cell::new(0) };
+    static CLOCK: Cell<i64> = const { Cell::new(0) };
+}
+
+fn system_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 fn clock() -> u64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    now + CLOCK.with(Cell::get)
+    system_now().saturating_add_signed(CLOCK.with(Cell::get))
+}
+
+/// The server clock of this test, in unix seconds.
+#[allow(dead_code)]
+pub fn server_now() -> u64 {
+    clock()
+}
+
+/// Sets the server clock of this test to `unix` seconds, also into the
+/// past (a stored sample of an older release).
+#[allow(dead_code)]
+pub fn set_server_clock_at(unix: u64) {
+    CLOCK.with(|clock| clock.set(unix as i64 - system_now() as i64));
 }
 
 /// Moves the server clock of this test forward.
 pub fn advance_server_clock(seconds: u64) {
-    CLOCK.with(|clock| clock.set(clock.get() + seconds));
+    CLOCK.with(|clock| clock.set(clock.get() + seconds as i64));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,13 +134,20 @@ struct Identity {
 
 impl Shared {
     // The service gets its own TLS identity from rcgen.
-    fn new(mut service: QueueService) -> Result<Self> {
+    fn new(service: QueueService) -> Result<Self> {
         let made =
             rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
         let identity = Identity {
             certificate: made.cert.der().to_vec(),
             private_key: Zeroizing::new(made.signing_key.serialize_der()),
         };
+        Self::with_identity(service, identity)
+    }
+
+    fn with_identity(
+        mut service: QueueService,
+        identity: Identity,
+    ) -> Result<Self> {
         service.set_identity(
             identity.certificate.clone(),
             identity.private_key.clone(),
@@ -638,6 +661,51 @@ impl Fixture {
 
     pub fn mailbox(&self) -> Box<dyn Mailbox> {
         Box::new(Direct(self.shared.clone()))
+    }
+
+    /// A fixture on a stored server: its vault and its TLS identity
+    /// (`identity.json` beside the vault), as a sample keeps them.
+    #[allow(dead_code)]
+    pub fn open_server(
+        root: TempDir,
+        server: &std::path::Path,
+    ) -> Result<Self> {
+        let vault = Vault::open(&server.join("vault"), PASSWORD)?;
+        let mut service = QueueService::new(vault, None)?;
+        service.set_clock(clock);
+        let text = std::fs::read(server.join("identity.json"))?;
+        let (certificate, private_key): (Vec<u8>, Vec<u8>) =
+            serde_json::from_slice(&text)?;
+        let identity = Identity {
+            certificate,
+            private_key: Zeroizing::new(private_key),
+        };
+        let shared = Shared::with_identity(service, identity)?;
+        Ok(Self {
+            root,
+            shared,
+            enrollment: Fixed([0; 32]),
+            others: Arc::default(),
+        })
+    }
+
+    /// Closes the services and gives the directory of the fixture. Each
+    /// client of it must be dropped first, so that the vaults close.
+    #[allow(dead_code)]
+    pub fn into_root(self) -> TempDir {
+        let Self { root, shared, others, .. } = self;
+        drop((shared, others));
+        root
+    }
+
+    /// Writes the TLS identity of the first service, for a sample.
+    #[allow(dead_code)]
+    pub fn write_identity(&self, path: &std::path::Path) -> Result<()> {
+        let identity = &self.shared.identity;
+        let pair =
+            (identity.certificate.clone(), identity.private_key.to_vec());
+        std::fs::write(path, serde_json::to_vec(&pair)?)?;
+        Ok(())
     }
 
     pub fn connection(&self) -> ConnectionInfo {

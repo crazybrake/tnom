@@ -63,6 +63,23 @@ limits are:
   bounds it).
 - maximum concurrent service connections: 64; request timeout: 10 seconds.
 
+## rules of protocol changes
+
+from release 0.1, an older client keeps working with a newer server:
+
+- an operation and a reply of a released version keep their form and their
+  meaning. a new field is optional and has a default.
+- a new operation comes with a named feature in `hello`; a client sends it
+  only to a server that names the feature (as `watch-v1` and
+  `transfer-v1`).
+- a server answers a frame whose head it reads but whose operation it does
+  not know with `invalid` and the request ID of the head; the connection
+  stays (`an_unknown_operation_gets_invalid_and_the_connection_stays`).
+- `MIN_VERSION` goes up only in a new release, with the code `upgrade`, and
+  the release notes say so.
+- the stored frames of each release (`samples/`) must parse and get a reply
+  from each later server.
+
 ## operations
 
 the server stores SHA-256 hashes of tokens and never the tokens. log and

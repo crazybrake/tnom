@@ -20,6 +20,38 @@ use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 8] = b"IMKEY001";
 
+/// The format version of a vault (a profile, and the vault of `tnomd`):
+/// its records and the MLS storage. A vault of before it is version 0.
+pub const PROFILE_SCHEMA: u32 = 1;
+/// The record that holds the format version.
+pub const SCHEMA_KEY: &str = "schema";
+
+/// The vault was made by a newer version; nothing was changed.
+#[derive(Debug)]
+pub struct NewerProfile;
+
+impl std::fmt::Display for NewerProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "This profile was made by a newer version of tnom. \
+             Update the app.",
+        )
+    }
+}
+
+impl std::error::Error for NewerProfile {}
+
+type Step = fn(&Connection) -> Result<()>;
+
+/// Step `n` takes a vault from version `n - 1` to `n`.
+const STEPS: [Step; PROFILE_SCHEMA as usize] = [step_1];
+
+/// From a vault of before the version: the MLS storage migrations ran
+/// just before it (as at each writable open); nothing more to do.
+fn step_1(_: &Connection) -> Result<()> {
+    Ok(())
+}
+
 pub struct Vault {
     connection: Connection,
     path: PathBuf,
@@ -211,6 +243,7 @@ impl Vault {
                 v BLOB NOT NULL
              );",
         )?;
+        record_put(&conn, SCHEMA_KEY, &PROFILE_SCHEMA)?;
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         drop(conn);
         File::open(path.join("vault.db"))?.sync_all()?;
@@ -256,7 +289,37 @@ impl Vault {
         } else {
             keyed_connection(&db, key)?
         };
-        Ok(Self { connection, path: path.to_path_buf(), _lock: lock })
+        let mut vault =
+            Self { connection, path: path.to_path_buf(), _lock: lock };
+        vault.upgrade(read_only)?;
+        Ok(vault)
+    }
+
+    // Refuses a newer vault before any write. A writable open runs the
+    // MLS storage migrations (they keep their own history, and run in
+    // their own transactions), then the steps and the new version in one
+    // transaction: a failed step leaves the old version, to retry.
+    fn upgrade(&mut self, read_only: bool) -> Result<()> {
+        let version: u32 =
+            record_get(&self.connection, SCHEMA_KEY)?.unwrap_or(0);
+        if version > PROFILE_SCHEMA {
+            return Err(NewerProfile.into());
+        }
+        if read_only {
+            return Ok(());
+        }
+        SqliteStorageProvider::<JsonCodec, _>::new(&mut self.connection)
+            .run_migrations()
+            .map_err(|_| anyhow!("MLS storage migration failed"))?;
+        if version < PROFILE_SCHEMA {
+            self.transaction(|conn| {
+                for step in &STEPS[version as usize..] {
+                    step(conn)?;
+                }
+                record_put(conn, SCHEMA_KEY, &PROFILE_SCHEMA)
+            })?;
+        }
+        Ok(())
     }
 
     /// Checks the profile password again, for an act that needs it.
@@ -724,6 +787,72 @@ mod tests {
     }
 
     const PASSWORD: &[u8] = b"synthetic test password";
+
+    fn schema_of(path: &Path) -> Option<u32> {
+        let mut vault = Vault::open_read_only(path, PASSWORD).unwrap();
+        vault.transaction(|conn| record_get(conn, SCHEMA_KEY)).unwrap()
+    }
+
+    // A profile of before the version: no record of it.
+    fn unversioned(path: &Path) {
+        let mut vault = Vault::create(path, PASSWORD).unwrap();
+        vault
+            .transaction(|conn| {
+                conn.execute(
+                    "DELETE FROM im_records WHERE k = ?1",
+                    [SCHEMA_KEY],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_new_profile_has_the_current_version() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        drop(Vault::create(&path, PASSWORD).unwrap());
+        assert_eq!(schema_of(&path), Some(PROFILE_SCHEMA));
+    }
+
+    #[test]
+    fn a_profile_with_no_version_steps_to_one() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        unversioned(&path);
+        assert_eq!(schema_of(&path), None);
+        drop(Vault::open(&path, PASSWORD).unwrap());
+        assert_eq!(schema_of(&path), Some(1));
+    }
+
+    #[test]
+    fn a_newer_profile_is_refused_and_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let mut vault = Vault::create(&path, PASSWORD).unwrap();
+        vault
+            .transaction(|conn| {
+                record_put(conn, SCHEMA_KEY, &(PROFILE_SCHEMA + 1))
+            })
+            .unwrap();
+        drop(vault);
+        let before = fs::read(path.join("vault.db")).unwrap();
+        let error = Vault::open(&path, PASSWORD).err().expect("it opened");
+        assert!(error.is::<NewerProfile>(), "{error:#}");
+        assert!(Vault::open_read_only(&path, PASSWORD)
+            .err()
+            .is_some_and(|error| error.is::<NewerProfile>()));
+        assert_eq!(fs::read(path.join("vault.db")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_read_only_open_does_not_migrate() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        unversioned(&path);
+        drop(Vault::open_read_only(&path, PASSWORD).unwrap());
+        assert_eq!(schema_of(&path), None);
+    }
 
     fn put(conn: &Connection, value: &str) -> Result<()> {
         let bytes = serde_json::to_vec(value)?;

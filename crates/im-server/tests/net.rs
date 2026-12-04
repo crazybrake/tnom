@@ -295,3 +295,36 @@ fn a_client_that_does_not_read_is_closed_at_the_idle_timeout() {
     assert_eq!(server.counters.active.load(Ordering::Acquire), 0);
     drop((channel, writer));
 }
+
+#[test]
+fn an_unknown_operation_gets_invalid_and_the_connection_stays() {
+    use std::io::Write;
+    let server = start(64, Duration::from_secs(60));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut channel = TlsConnector
+        .connect_deadline(&server.endpoint, server.pin.clone(), deadline)
+        .unwrap();
+    let unknown =
+        br#"{"version":4,"request_id":7,"operation":{"kind":"no_such"}}"#;
+    channel.write_all(&(unknown.len() as u32).to_be_bytes()).unwrap();
+    channel.write_all(unknown).unwrap();
+    let hello = im_wire::Request {
+        version: im_wire::PROTOCOL_VERSION,
+        request_id: 8,
+        operation: Operation::Hello {},
+    };
+    im_wire::write_frame(&mut channel, &hello).unwrap();
+    let first: im_wire::Response =
+        im_wire::read_frame(&mut channel).unwrap();
+    assert_eq!(first.request_id, 7);
+    assert!(matches!(
+        first.outcome,
+        im_wire::Outcome::Error(im_wire::Code::Invalid)
+    ));
+    let second: im_wire::Response =
+        im_wire::read_frame(&mut channel).unwrap();
+    assert!(matches!(
+        second.outcome,
+        im_wire::Outcome::Ok(Reply::Hello { .. })
+    ));
+}

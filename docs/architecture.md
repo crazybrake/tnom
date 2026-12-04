@@ -25,6 +25,9 @@ the modules in [code-map.md](code-map.md).
 
 ## the server
 
+at start, `tnomd` refuses a database of a newer schema version and takes an
+older one to its version (`schema::migrate`, [storage.md](storage.md)).
+
 one process on a multi-thread tokio runtime (`run_async` in
 `crates/im-server/src/main.rs`, the connection layer in
 `crates/im-server/src/net.rs`):
@@ -169,6 +172,8 @@ before `watch-v1`, within about one second plus the round trips.
 
 ## storage
 
+- a vault refuses a newer format and takes an older one to its version at
+  open (`Vault::open`, [storage.md](storage.md)).
 - each profile is one SQLCipher vault (`vault.db`, key wrapped by the
   password in `key.bin`); `profile.lock` lets one process open it. the
   vault holds the MLS storage, the client state record (`client-state-v2`,

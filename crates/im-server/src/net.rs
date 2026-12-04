@@ -262,9 +262,12 @@ fn parse(body: &[u8]) -> Result<Result<Request, Response>> {
     if head.version > PROTOCOL_VERSION {
         return Ok(Err(refuse(im_wire::Code::Invalid)));
     }
-    let request = serde_json::from_slice(body)
-        .map_err(|_| anyhow!("invalid frame"))?;
-    Ok(Ok(request))
+    // an operation that this server does not know gets `invalid`, and
+    // the connection stays (docs/protocol.md)
+    match serde_json::from_slice(body) {
+        Ok(request) => Ok(Ok(request)),
+        Err(_) => Ok(Err(refuse(im_wire::Code::Invalid))),
+    }
 }
 
 // Runs one request in the blocking pool, then wakes the waiters of the

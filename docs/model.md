@@ -93,8 +93,9 @@ proposals), `commit_proposals`, `join_group`, `seal_to_member`,
 
 ## what does not exist yet
 
-- a commit that removes one device leaf of a person: the rules allow it,
-  but `Plan::removes` takes a person and removes all its leaves.
+- a client operation that removes one device leaf of a person: the rules
+  allow it, and the crypto layer has it (`Plan::remove_leaves`, tested in
+  `chat_crypto/group/tests.rs`), but no `Client` operation uses it.
 - the removal of a device from the self group, and a handover of the
   primary role.
 - a rotation of the tokens of a chat when a device goes: the devices of one

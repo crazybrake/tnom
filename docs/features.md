@@ -1208,6 +1208,27 @@ change. the state is of 2026-11-21. the file of each module is in the
   after a pause of 1 s doubled up to 60 s. nothing is sent on a watch
   connection while its `watch` waits.
 
+## release data: schema versions and samples
+
+- the server: `SERVER_SCHEMA`, `migrate`, `NewerDatabase` in
+  `im-server/src/schema.rs`; the check at start in `main.rs`
+  (`newer_database`). a vault: `PROFILE_SCHEMA`, `SCHEMA_KEY`,
+  `NewerProfile`, `Vault::upgrade` in `im-core/src/vault.rs`;
+  `UnlockFailure::Newer` in `im-app/src/worker.rs`. an unknown operation:
+  `handle_frame` and `net.rs` `parse`.
+- the samples: `samples/<version>/` and `im-evidence/tests/samples.rs`
+  (`make_samples`, `samples_exist`, `each_sample_opens_and_syncs`,
+  `each_stored_frame_parses_and_gets_a_reply`); the fixture
+  `Fixture::open_server`, `set_server_clock_at`, `Client::set_clock_at`.
+- tests: `im-server/tests/schema.rs`, the unit tests of `schema.rs` and
+  `vault.rs`, `a_newer_database_stops_tnomd`,
+  `unlock_of_a_newer_profile_reports_newer`,
+  `handle_frame_answers_an_unknown_operation`,
+  `an_unknown_operation_gets_invalid_and_the_connection_stays`.
+- rules: [storage.md](storage.md) (the versions),
+  [protocol.md](protocol.md) ("rules of protocol changes"),
+  [release.md](release.md) ("release steps").
+
 ## server
 
 - transfer log (stage 3c, part 2): `im-server/src/objects.rs`

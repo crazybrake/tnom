@@ -17,12 +17,11 @@ last stages: async I/O part 1 (the server on tokio, watch), release data
 device removes another, with the password) are merged to `master`.
 
 device removal residuals (the rotation of the self log tokens, the return
-of a live own device to its chats) are done on `feat/removal-residuals`,
-with a clean final review; the branch waits for the merge.
+of a live own device to its chats) are merged to `master`.
 
-next: the other residuals of device removal (see [backlog](../backlog.md),
-"device removal residuals"), then the design of async I/O part 2 and the
-load tests; all are in release 0.1. see
+next: the design of async I/O part 2, then the load tests; both are in
+release 0.1. the other residuals of device removal wait in the
+[backlog](../backlog.md) ("device removal residuals"). see
 [the next stages](#the-next-stages).
 
 ## how a stage goes
@@ -76,7 +75,7 @@ state is in the table below.
 | async I/O, part 2: async client core | no design yet | no plan yet | after part 1 |
 | release data: schema versions, samples, no-backup text | [design](specs/2026-12-03-release-data-design.md) | [plan](plans/2026-12-03-release-data.md) | merged |
 | device removal: any own device, with the password | [design](specs/2026-12-03-device-removal-design.md) | [plan](plans/2026-12-04-device-removal.md) | merged |
-| device removal residuals: self log tokens, return to a chat | [design](specs/2026-12-04-removal-residuals-design.md) | [plan](plans/2026-12-04-removal-residuals.md) | done on its branch `feat/removal-residuals`; final review clean; not merged |
+| device removal residuals: self log tokens, return to a chat | [design](specs/2026-12-04-removal-residuals-design.md) | [plan](plans/2026-12-04-removal-residuals.md) | merged |
 | load tests | no design yet | no plan yet | after async I/O |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
@@ -98,8 +97,7 @@ state is in the table below.
 
 ## the next stages
 
-the order: the residuals of device removal, async I/O part 2, load tests.
-the iOS client comes later.
+the order: async I/O part 2, load tests. the iOS client comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

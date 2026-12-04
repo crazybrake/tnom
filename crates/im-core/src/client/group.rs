@@ -939,6 +939,9 @@ pub(super) fn receive_group(
     index: usize,
     record: &im_wire::Record,
 ) -> Result<()> {
+    // Only a device that stays an own device can lose a chat; a removed
+    // device merges the commit.
+    let listed = state.listed();
     let chat = &mut state.chats[index];
     chat.cursor = chat.cursor.max(record.seq);
     let Some(gid) = chat.group.clone() else {
@@ -972,7 +975,7 @@ pub(super) fn receive_group(
     let Some(payload) = &record.payload else {
         return Ok(());
     };
-    match chat_crypto::open_group(conn, &gid, payload.data()) {
+    match chat_crypto::open_group(conn, &gid, payload.data(), listed) {
         Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
             chat.add_newer(from, record.seq, record.stored_at);
             Ok(())
@@ -1121,6 +1124,9 @@ pub(super) fn receive_group(
         Ok(Opened::Leaving(_)) => {
             chat.leaving = true;
             Ok(())
+        }
+        Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
+            super::transfer::lost(state, index)
         }
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),

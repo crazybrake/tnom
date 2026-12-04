@@ -1234,14 +1234,16 @@ fn a_root_leaf_rekeys_to_a_bound_key_in_a_group() -> Result<()> {
     let gid = t.gid.clone();
     let (mut a2, added) = device_of(&mut t.a, &gid)?;
     for member in [&mut t.b, &mut t.c] {
-        member.vault.transaction(|conn| open_group(conn, &gid, &added))?;
+        member
+            .vault
+            .transaction(|conn| open_group(conn, &gid, &added, true))?;
     }
     let a_key = t.a.id.0.clone();
     let (commit, leaf) = rekey(&mut t.a.vault, &gid, &a_key, &a_key)?;
     for member in [&mut t.b, &mut t.c, &mut a2] {
         let opened = member
             .vault
-            .transaction(|conn| open_group(conn, &gid, &commit))?;
+            .transaction(|conn| open_group(conn, &gid, &commit, true))?;
         let Opened::Commit(info) = opened else {
             panic!("expected a commit");
         };
@@ -1257,7 +1259,8 @@ fn a_root_leaf_rekeys_to_a_bound_key_in_a_group() -> Result<()> {
     t.a.id = MemberId(leaf);
     let hello = text(&mut t.a, &gid, b"after the rekey")?;
     let opened =
-        t.b.vault.transaction(|conn| open_group(conn, &gid, &hello))?;
+        t.b.vault
+            .transaction(|conn| open_group(conn, &gid, &hello, true))?;
     let Opened::Text(body, from, _) = opened else {
         panic!("expected text");
     };
@@ -1294,7 +1297,8 @@ fn a_rekey_to_a_foreign_root_is_refused_in_a_group() -> Result<()> {
         forged_rekey(&mut t.a.vault, &gid, &a_key, &other, None, &[])?;
     let before = epoch(&mut t.b.vault, &gid)?;
     let opened =
-        t.b.vault.transaction(|conn| open_group(conn, &gid, &commit));
+        t.b.vault
+            .transaction(|conn| open_group(conn, &gid, &commit, true));
     assert!(opened.is_err());
     assert_eq!(epoch(&mut t.b.vault, &gid)?, before);
     Ok(())
@@ -1337,7 +1341,8 @@ fn a_rekey_that_changes_the_name_is_refused() -> Result<()> {
     )?;
     let before = epoch(&mut t.b.vault, &gid)?;
     let opened =
-        t.b.vault.transaction(|conn| open_group(conn, &gid, &commit));
+        t.b.vault
+            .transaction(|conn| open_group(conn, &gid, &commit, true));
     assert!(opened.is_err());
     assert_eq!(epoch(&mut t.b.vault, &gid)?, before);
     Ok(())
@@ -1403,14 +1408,17 @@ fn a_rekey_waits_for_a_pending_leave() -> Result<()> {
     let gid = t.gid.clone();
     let (mut a2, added) = group_tests::device_of(&mut t.a, &gid)?;
     for member in [&mut t.b, &mut t.c] {
-        member.vault.transaction(|conn| open_group(conn, &gid, &added))?;
+        member
+            .vault
+            .transaction(|conn| open_group(conn, &gid, &added, true))?;
     }
     let c_key = t.c.id.0.clone();
     let proposal = t.c.vault.transaction(|conn| {
         group::leave(conn, &gid, &signer_of(conn, &c_key))
     })?;
     for vault in [&mut t.a.vault, &mut a2.vault] {
-        vault.transaction(|conn| open_group(conn, &gid, &proposal))?;
+        vault
+            .transaction(|conn| open_group(conn, &gid, &proposal, true))?;
     }
     let a_key = t.a.id.0.clone();
     let before = epoch(&mut t.a.vault, &gid)?;

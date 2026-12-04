@@ -8,8 +8,8 @@ use common::devices::{
 };
 use common::{advance_server_clock, named, Fault, Fixture, PASSWORD};
 use im_core::client::{
-    Client, DeviceProblem, DeviceView, Setup, TransferState, TransferView,
-    Verification,
+    Client, ClientProblem, DeviceProblem, DeviceView, Problem, Setup,
+    TransferState, TransferView, Verification,
 };
 use im_core::group::link_code::{LinkCode, LINK_LIFETIME};
 use im_core::group::{MemberId, Role};
@@ -1216,6 +1216,55 @@ fn a_leaf_record_keeps_a_device_that_sent_no_leaves() -> Result<()> {
     }
     // the first device went; the laptop stays in the direct chat
     assert_eq!(bob.leaf_count(&direct)?, 3);
+    Ok(())
+}
+
+#[test]
+fn a_device_taken_from_a_chat_marks_it_lost() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut bob, _, b_direct) = fixture.pair()?;
+    first.set_link_pause(Duration::ZERO);
+    let groups = group_of(&mut [&mut first, &mut bob])?;
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [&mut bob], "Phone")?;
+    let mut laptop = fixture.client("d3")?;
+    laptop.hold_leaves(true);
+    link(&mut first, &mut laptop, &mut [&mut phone, &mut bob], "Laptop")?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    bob.send(b_direct.clone(), "to the direct chat")?;
+    bob.send(groups[1].clone(), "to the group")?;
+    settle(&mut [&mut bob, &mut first, &mut phone, &mut laptop])?;
+    let direct = only_chat_of(&laptop, "Chat")?;
+    let group = only_chat_of(&laptop, "Team")?;
+    // the first device knows no leaf of the laptop, so the removal of
+    // the phone takes the laptop from each chat too
+    first.forget_bindings()?;
+    let leaf = leaf_of(&first, "Phone")?;
+    first.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&b_direct)?, 2);
+    assert_eq!(bob.leaf_count(&groups[1])?, 2);
+    let chats = laptop.snapshot()?.chats;
+    for id in [&direct, &group] {
+        let chat = chats.iter().find(|chat| &chat.id == id).unwrap();
+        assert_eq!(chat.problem, Some(Problem::Lost), "{}", chat.label);
+        assert_eq!(texts(&laptop, id)?.len(), 1, "{}", chat.label);
+    }
+    assert_eq!(
+        Problem::Lost.description(),
+        "This device was taken from this chat. It comes back when your \
+         main device is online."
+    );
+    // a lost chat sends nothing
+    let error = laptop.send(group.clone(), "lost").unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<ClientProblem>().map(|p| p.0),
+        Some(Problem::Lost)
+    );
     Ok(())
 }
 

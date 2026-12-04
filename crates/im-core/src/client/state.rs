@@ -707,6 +707,10 @@ pub(super) struct Chat {
     /// are not appended yet. A failed append sends the same bytes again.
     #[serde(default)]
     pub departure_out: Option<DepartureOut>,
+    /// A commit took this device from the chat, and it stays an own
+    /// device: the chat keeps its history and sends nothing.
+    #[serde(default)]
+    pub lost: bool,
     #[serde(default)]
     pub rotation: Option<Rotation>,
     /// Local names of group members. They never leave this device.
@@ -1312,6 +1316,7 @@ impl Chat {
             leaving: false,
             departing: false,
             departure_out: None,
+            lost: false,
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),

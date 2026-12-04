@@ -107,6 +107,9 @@ pub(super) enum SelfApp {
     /// The current write and manage tokens of the self log, for each
     /// other own device. A newer record replaces an older one.
     Tokens { version: u16, write: Token, manage: Token },
+    /// A commit took this device from the chat while it stays an own
+    /// device: the primary can add it again.
+    Lost { version: u16, gid: Blob },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -233,7 +236,8 @@ impl SelfApp {
             | Self::Note { version, .. }
             | Self::NoteDeleted { version, .. }
             | Self::History { version, .. }
-            | Self::Tokens { version, .. } => *version,
+            | Self::Tokens { version, .. }
+            | Self::Lost { version, .. } => *version,
         }
     }
 }
@@ -278,14 +282,17 @@ fn accepts(
         SelfApp::History { to, .. } => {
             from == primary && to == own && own != primary
         }
+        // Only the primary can add a device to a chat again.
+        SelfApp::Lost { .. } => own == primary && from != own,
     }
 }
 
 /// A chat that a new device can join: a ready direct chat or group,
 /// on any gateway (the offer names a gateway that is not the first).
-/// A departing chat is hidden and goes to no device.
+/// A departing chat is hidden and goes to no device; a lost chat can
+/// add no device.
 pub(super) fn transferable(chat: &Chat) -> bool {
-    if chat.departing {
+    if chat.departing || chat.lost {
         return false;
     }
     let joinable = match chat.kind {
@@ -498,6 +505,9 @@ pub(super) fn receive(
             );
             Ok(())
         }
+        // The primary adds the device again in a later change; now it
+        // takes no action.
+        SelfApp::Lost { .. } => Ok(()),
     })
 }
 
@@ -723,6 +733,27 @@ pub(super) fn queue_left(state: &mut State, gid: &[u8]) -> Result<()> {
     own.outbox.push(SelfApp::Left {
         version: EVENT_VERSION,
         gid: Blob::new(gid.to_vec())?,
+    });
+    Ok(())
+}
+
+/// A commit took this device from a chat, and it stays an own device.
+/// The chat keeps its history and sends nothing, and the primary hears
+/// it one time by the self outbox, which a stop keeps.
+pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
+    let chat = &mut state.chats[index];
+    if chat.lost {
+        return Ok(());
+    }
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    chat.lost = true;
+    chat.pending_commit = None;
+    let id = chat.id.clone();
+    state.outbox.retain(|item| item.chat != id);
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    own.outbox.push(SelfApp::Lost {
+        version: EVENT_VERSION,
+        gid: Blob::new(gid)?,
     });
     Ok(())
 }
@@ -2016,6 +2047,50 @@ pub(super) mod tests {
         })?;
         let own = state.own.as_ref().unwrap();
         assert!(own.arrivals.is_empty() && own.outbox.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_primary_takes_a_lost_chat() {
+        let (primary, device) = (id(1), id(2));
+        let lost = SelfApp::Lost { version: EVENT_VERSION, gid: gid() };
+        assert!(accepts(&lost, &device, &primary, &primary));
+        assert!(!accepts(&lost, &primary, &primary, &primary));
+        assert!(!accepts(&lost, &primary, &device, &primary));
+    }
+
+    #[test]
+    fn a_lost_chat_tells_the_primary_one_time() -> Result<()> {
+        let mut state = primary_state(&id(1));
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.pending_commit = Some(PendingCommit {
+            commit: Blob::new(vec![1; 16])?,
+            seq: None,
+            welcome: None,
+            replies: Vec::new(),
+            access: Vec::new(),
+            close: Vec::new(),
+            user: true,
+            rotated: false,
+            exclude: Vec::new(),
+            leaving: None,
+            device: None,
+            rekey: None,
+            title: None,
+        });
+        state.chats.push(chat);
+        lost(&mut state, 0)?;
+        lost(&mut state, 0)?;
+        let chat = &state.chats[0];
+        assert!(chat.lost && chat.pending_commit.is_none());
+        assert!(!transferable(chat));
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.outbox.len(), 1);
+        assert!(matches!(
+            &own.outbox[0],
+            SelfApp::Lost { gid: lost, .. } if *lost == gid()
+        ));
         Ok(())
     }
 

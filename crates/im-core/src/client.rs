@@ -140,7 +140,14 @@ pub enum Problem {
     /// The welcome of an add is above `MAX_ANSWER`: a group this large
     /// cannot add a person by a link.
     GroupTooLarge,
+    /// A commit took this device from the chat by mistake; the primary
+    /// adds it again.
+    Lost,
 }
+
+/// The line of a chat that a commit took this device from.
+pub const LOST_TEXT: &str = "This device was taken from this chat. It \
+    comes back when your main device is online.";
 
 impl Problem {
     pub fn description(self) -> &'static str {
@@ -173,6 +180,7 @@ impl Problem {
             Self::GroupTooLarge => {
                 "This group is too large to add a person by a link"
             }
+            Self::Lost => LOST_TEXT,
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }
@@ -1730,6 +1738,7 @@ impl Client {
             );
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
+            ensure!(!chat.lost, ClientProblem(Problem::Lost));
             ensure!(
                 chat.ready()
                     && chat.candidate.is_none()
@@ -2132,7 +2141,9 @@ impl Client {
                     })
                     .collect(),
                 draft: chat.draft.clone(),
-                problem: if chat.chain_broken {
+                problem: if chat.lost {
+                    Some(Problem::Lost)
+                } else if chat.chain_broken {
                     Some(Problem::MissedHistory)
                 } else {
                     chat.problem

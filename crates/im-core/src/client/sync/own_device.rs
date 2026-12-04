@@ -312,7 +312,7 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
     let mut t = trio::trio()?;
     let (_b2, bc) = trio::device_of(&mut t.b, &t.gid)?;
     t.a.vault.transaction(|conn| {
-        crate::chat_crypto::open_group(conn, &t.gid, &bc)
+        crate::chat_crypto::open_group(conn, &t.gid, &bc, true)
     })?;
     let home = tempfile::tempdir()?;
     let mut d = Vault::create(&home.path().join("d"), b"synthetic pw 4")?;

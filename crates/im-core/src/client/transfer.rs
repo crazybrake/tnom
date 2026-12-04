@@ -1536,6 +1536,47 @@ impl Client {
     }
 }
 
+/// Keeps the leaves that the own device `from` named, in place of the
+/// ones it named before.
+fn told_leaves(
+    state: &mut State,
+    from: &MemberId,
+    leaves: Vec<(Blob, MemberId)>,
+) {
+    let Some(own) = state.own.as_mut() else { return };
+    own.bindings.retain(|binding| binding.device != *from);
+    own.bindings.extend(leaves.into_iter().map(|(gid, leaf)| Binding {
+        device: from.clone(),
+        gid: gid.data().to_vec(),
+        leaf,
+    }));
+}
+
+/// Tells the other own devices the leaf of this device in each chat,
+/// when the list changed since the last time.
+pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
+    let mut list: Vec<(Vec<u8>, MemberId)> = state
+        .chats
+        .iter()
+        .filter_map(|chat| {
+            let gid = chat.group.clone()?;
+            Some((gid, chat.own_leaf().clone()))
+        })
+        .collect();
+    list.sort();
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    if own.gid.is_none() || own.leaves_sent == list {
+        return Ok(());
+    }
+    let leaves = list
+        .iter()
+        .map(|(gid, leaf)| Ok((Blob::new(gid.clone())?, leaf.clone())))
+        .collect::<Result<Vec<_>>>()?;
+    own.outbox.push(SelfApp::Leaves { version: EVENT_VERSION, leaves });
+    own.leaves_sent = list;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1851,45 +1892,4 @@ mod tests {
         }
         assert_eq!(pause(MIN_PAUSE, Duration::ZERO).unwrap(), 0);
     }
-}
-
-/// Keeps the leaves that the own device `from` named, in place of the
-/// ones it named before.
-fn told_leaves(
-    state: &mut State,
-    from: &MemberId,
-    leaves: Vec<(Blob, MemberId)>,
-) {
-    let Some(own) = state.own.as_mut() else { return };
-    own.bindings.retain(|binding| binding.device != *from);
-    own.bindings.extend(leaves.into_iter().map(|(gid, leaf)| Binding {
-        device: from.clone(),
-        gid: gid.data().to_vec(),
-        leaf,
-    }));
-}
-
-/// Tells the other own devices the leaf of this device in each chat,
-/// when the list changed since the last time.
-pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
-    let mut list: Vec<(Vec<u8>, MemberId)> = state
-        .chats
-        .iter()
-        .filter_map(|chat| {
-            let gid = chat.group.clone()?;
-            Some((gid, chat.own_leaf().clone()))
-        })
-        .collect();
-    list.sort();
-    let Some(own) = state.own.as_mut() else { return Ok(()) };
-    if own.gid.is_none() || own.leaves_sent == list {
-        return Ok(());
-    }
-    let leaves = list
-        .iter()
-        .map(|(gid, leaf)| Ok((Blob::new(gid.clone())?, leaf.clone())))
-        .collect::<Result<Vec<_>>>()?;
-    own.outbox.push(SelfApp::Leaves { version: EVENT_VERSION, leaves });
-    own.leaves_sent = list;
-    Ok(())
 }

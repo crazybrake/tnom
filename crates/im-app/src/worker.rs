@@ -797,6 +797,7 @@ fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
         DeviceProblem::RemoveSelf => {
             DeviceProblem::RemoveSelf.description()
         }
+        DeviceProblem::NoRoots => DeviceProblem::NoRoots.description(),
     })
 }
 

@@ -60,6 +60,9 @@ pub enum DeviceProblem {
     Older,
     /// A device removes another device, never itself.
     RemoveSelf,
+    /// This primary took the role from a removed primary and holds no
+    /// roots of the chats: it cannot bring a new device in.
+    NoRoots,
 }
 
 impl DeviceProblem {
@@ -81,6 +84,10 @@ impl DeviceProblem {
                 "This device is not linked. Use a new link code."
             }
             Self::NotPrimary => "Link a new device on your primary device",
+            Self::NoRoots => {
+                "This device cannot link a new one: the roots of the \
+                 chats were on the removed primary"
+            }
             Self::RemoveSelf => {
                 "A device cannot remove itself; \
                  remove it from another device"
@@ -265,6 +272,16 @@ impl Client {
                 devices.primary == own.leaf,
                 DeviceProblem::NotPrimary
             );
+            // the root of each chat signs the leaf of a new device
+            let state = self.state()?;
+            let rootless = self.vault.transaction(|conn| {
+                Ok(state
+                    .chats
+                    .iter()
+                    .filter(|chat| chat.group.is_some())
+                    .any(|chat| load_signer(conn, &chat.own).is_err()))
+            })?;
+            ensure!(!rootless, DeviceProblem::NoRoots);
             ensure!(
                 devices.devices.len() < MAX_DEVICES,
                 DeviceProblem::Limit

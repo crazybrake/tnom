@@ -1229,3 +1229,55 @@ fn only_chat_of(client: &Client, label: &str) -> Result<String> {
         .expect("the chat")
         .id)
 }
+
+#[test]
+fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let laptop_leaf = leaf_of(&phone, "Laptop")?;
+    let phone_leaf = leaf_of(&laptop, "Phone")?;
+    phone.remove_device(&laptop_leaf, PASSWORD)?;
+    laptop.remove_device(&phone_leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    }
+    let removed = [phone.snapshot()?.removed, laptop.snapshot()?.removed];
+    assert_eq!(removed.iter().filter(|r| **r).count(), 1, "{removed:?}");
+    assert_eq!(first.snapshot()?.devices.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_removed_slot_takes_a_new_link() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&first, "Laptop")?;
+    first.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    let mut tablet = fixture.client("d4")?;
+    link(&mut first, &mut tablet, &mut [&mut phone], "Tablet")?;
+    assert_eq!(first.snapshot()?.devices.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_primary_with_no_roots_cannot_link() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, _, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    let leaf = phone
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.primary)
+        .expect("a primary")
+        .leaf;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut bob])?;
+    }
+    assert!(phone.snapshot()?.devices.iter().any(|d| d.this && d.primary));
+    let error = phone.link_device(PASSWORD).unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::NoRoots));
+    Ok(())
+}

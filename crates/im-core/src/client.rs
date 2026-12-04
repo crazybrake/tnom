@@ -473,6 +473,15 @@ pub struct GatewayView {
     pub home: bool,
 }
 
+/// An own device that the primary brought back into a chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnView {
+    pub device: String,
+    pub chat: String,
+    /// When the primary brought it back, in unix seconds.
+    pub at: u64,
+}
+
 #[derive(Clone)]
 pub struct Snapshot {
     pub chats: Vec<ChatView>,
@@ -497,6 +506,9 @@ pub struct Snapshot {
     pub link_sas: Option<String>,
     /// Another own device removed this one: its sync stopped.
     pub removed: bool,
+    /// The last returns of own devices into chats, the oldest first
+    /// (the primary only).
+    pub returns: Vec<ReturnView>,
     /// The chats that a new device did not join yet.
     pub transfers: Vec<TransferView>,
     /// The move of the older history to this device, while it runs.
@@ -2242,6 +2254,7 @@ impl Client {
             link,
             link_sas,
             removed: state.removed(),
+            returns: transfer::return_views(&state),
             transfers: transfer::views(&state),
             history: history_move::view(&state),
             own_label: "no name".to_owned(),

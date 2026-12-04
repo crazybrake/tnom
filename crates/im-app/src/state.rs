@@ -43,6 +43,14 @@ const MAX_DEBUG_ERRORS: usize = 8;
 /// The notice on a device that another own device removed.
 const REMOVED_TEXT: &str =
     "This device was removed from the profile; it no longer syncs";
+/// The notice of a return: the primary brought an own device back into
+/// a chat that a removal took it from.
+fn returned_text(device: &str, chat: &str) -> String {
+    format!(
+        "{device} is back in {chat}: a removal took it from the chat by \
+         mistake."
+    )
+}
 const BUSY_TEXT: &str =
     "The profile is open in another client; close it first";
 
@@ -143,6 +151,8 @@ pub struct AppState {
     saved_appearance: Appearance,
     pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
+    /// The largest time of a return that a notice showed.
+    returns_seen: u64,
     pub path: PathBuf,
     pub notice: Option<Notice>,
     notice_chat: Option<ChatId>,
@@ -224,9 +234,11 @@ impl AppState {
                 link: None,
                 link_sas: None,
                 removed: false,
+                returns: Vec::new(),
                 transfers: Vec::new(),
                 history: None,
             },
+            returns_seen: 0,
             online: None,
             path,
             notice: None,
@@ -1178,15 +1190,36 @@ impl AppState {
             }
             Event::Ready(snapshot) => {
                 self.phase = Phase::Open;
+                // a return of before the open shows no notice
+                self.returns_seen = snapshot
+                    .returns
+                    .iter()
+                    .map(|r| r.at)
+                    .max()
+                    .unwrap_or(0);
                 self.adopt(snapshot);
                 self.notice = None;
             }
             Event::Update(snapshot, online) => {
                 let removed = snapshot.removed && !self.snapshot.removed;
+                let seen = self.returns_seen;
+                let back: Vec<String> = snapshot
+                    .returns
+                    .iter()
+                    .filter(|r| r.at > seen)
+                    .map(|r| returned_text(&r.device, &r.chat))
+                    .collect();
+                if let Some(at) =
+                    snapshot.returns.iter().map(|r| r.at).max()
+                {
+                    self.returns_seen = seen.max(at);
+                }
                 self.adopt(snapshot);
                 self.online = Some(online);
                 if removed {
                     self.fail(REMOVED_TEXT);
+                } else if !back.is_empty() {
+                    self.fail(back.join(" "));
                 }
             }
             Event::Invitation(text, snapshot) => {

@@ -5,7 +5,7 @@
 use super::gateway::{Gateway, GatewayId};
 use super::state::*;
 use super::sync::valid_package;
-use super::{Client, ConnectionInfo};
+use super::{Client, ConnectionInfo, ReturnView};
 use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
@@ -809,6 +809,10 @@ fn brought_back(
     }
     let at = now()?;
     let own = state.own.as_mut().ok_or_else(invalid)?;
+    // a repeat of the loss, while the transfer is open, is no new return
+    let open = own.transfer.iter().any(|t| {
+        t.gid == gid && t.device == *from && t.step != Step::Done
+    });
     own.transfer.retain(|t| !(t.gid == gid && t.device == *from));
     // the old leaf of the device is not in the chat now
     own.bindings.retain(|b| !(b.gid == gid && b.device == *from));
@@ -820,11 +824,13 @@ fn brought_back(
         package: None,
         late: Vec::new(),
     });
-    own.returned.push(Returned {
-        device: from.clone(),
-        gid: gid.to_vec(),
-        at,
-    });
+    if !open {
+        own.returned.push(Returned {
+            device: from.clone(),
+            gid: gid.to_vec(),
+            at,
+        });
+    }
     let extra = own.returned.len().saturating_sub(MAX_RETURNED);
     own.returned.drain(..extra);
     Ok(())
@@ -1304,6 +1310,26 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
                 _ => TransferState::Soon,
             };
             Some(TransferView { chat: chat.id.clone(), state })
+        })
+        .collect()
+}
+
+/// The returns of own devices that the list still has, with the names
+/// of the device and of the chat. A removed device shows none.
+pub(super) fn return_views(state: &State) -> Vec<ReturnView> {
+    let Some(own) = &state.own else { return Vec::new() };
+    let Some(list) = &own.devices else { return Vec::new() };
+    own.returned
+        .iter()
+        .filter_map(|r| {
+            let entry =
+                list.devices.iter().find(|d| d.leaf == r.device)?;
+            let chat = &state.chats[chat_of(state, &r.gid)?];
+            Some(ReturnView {
+                device: entry.name.clone(),
+                chat: shown_label(chat),
+                at: r.at,
+            })
         })
         .collect()
 }
@@ -2302,13 +2328,13 @@ pub(super) mod tests {
         let own = state.own.as_ref().unwrap();
         assert_eq!(own.transfer.len(), 1);
         assert_eq!(own.transfer[0].device, device);
-        assert_eq!(own.returned.len(), 2);
+        assert_eq!(own.returned.len(), 1);
         // a chat whose root is not on this device gets nothing
         state.chats[0].own = id(7);
         vault.transaction(|conn| {
             brought_back(conn, &mut state, &device, &gid)
         })?;
-        assert_eq!(state.own.as_ref().unwrap().returned.len(), 2);
+        assert_eq!(state.own.as_ref().unwrap().returned.len(), 1);
         Ok(())
     }
 

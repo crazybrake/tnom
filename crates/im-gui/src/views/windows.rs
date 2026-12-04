@@ -130,6 +130,7 @@ mod tests {
     fn snapshot(ids: &[&str]) -> Snapshot {
         Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: ids.iter().map(|id| chat(id, id)).collect(),

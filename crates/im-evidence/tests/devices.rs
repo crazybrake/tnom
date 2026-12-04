@@ -1349,6 +1349,9 @@ fn a_lost_chat_comes_back(direct: bool) -> Result<()> {
     let moved = "Earlier messages are on your other devices";
     assert!(!events(&lost.laptop, &id)?.iter().any(|e| e == moved));
     assert_eq!(lost.first.returned_count()?, 2);
+    let returns = lost.first.snapshot()?.returns;
+    assert_eq!(returns.len(), 2);
+    assert!(returns.iter().all(|r| r.device == "Laptop"));
     lost.laptop.send(id.clone(), "back again")?;
     lost.settle()?;
     let got = texts(&lost.bob, &b_id)?;

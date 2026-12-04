@@ -1433,6 +1433,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `self_group`, `a_remove_needs_the_password`, `the_removed_notice_shows`,
   `the_remove_form_sends_the_password_of_a_removal`,
   `remove_shows_on_other_devices_only`.
+- return notice: the primary shows each return of an own device into a chat
+  (`Snapshot::returns`, `transfer::return_views`; only a device that the
+  list still has); `im-app` shows one notice for each new entry and none
+  for the entries of before the open (`the_return_notice_shows`,
+  `a_lost_device_gets_the_group_back_with_its_history`).
 
 - stages 1 to 3a of more devices for one person: the leaf binding, the link
   flow, the self group, the transfer of chats, chats made after a link, and

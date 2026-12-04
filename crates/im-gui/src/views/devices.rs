@@ -992,6 +992,7 @@ mod tests {
             link: None,
             link_sas: None,
             removed: false,
+            returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
         }

@@ -400,6 +400,7 @@ impl Client {
                 sweep: Vec::new(),
                 tokens_told: Vec::new(),
                 rotation: None,
+                returned: Vec::new(),
             });
             state.save(conn)
         })
@@ -576,6 +577,7 @@ impl Client {
                 sweep: Vec::new(),
                 tokens_told: Vec::new(),
                 rotation: None,
+                returned: Vec::new(),
             });
             state.save(conn)
         })?;
@@ -1287,7 +1289,11 @@ impl Client {
                 return Err(anyhow!("unexpected service response"));
             };
             let count = records.len();
-            self.vault.transaction(|conn| {
+            #[cfg(feature = "test-hooks")]
+            let hold = self.hold_returns;
+            #[cfg(not(feature = "test-hooks"))]
+            let hold = false;
+            let taken = self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let own = state.own.as_mut().ok_or_else(invalid)?;
                 let mut joined = Vec::new();
@@ -1333,14 +1339,31 @@ impl Client {
                     }
                 }
                 transfer::start(&mut state, &joined);
+                let mut taken = 0;
                 for (bytes, from, seq) in &events {
+                    // a test counts the `lost` records, and can hold them
+                    if cfg!(feature = "test-hooks")
+                        && transfer::takes_lost(&state, bytes, from)
+                    {
+                        taken += 1;
+                        if hold {
+                            continue;
+                        }
+                    }
                     transfer::receive(
                         conn, &mut state, bytes, from, *seq,
                     )?;
                 }
                 super::own_data::apply_waiting(&mut state);
-                state.save(conn)
+                state.save(conn)?;
+                Ok(taken)
             })?;
+            #[cfg(feature = "test-hooks")]
+            {
+                self.lost_taken += taken;
+            }
+            #[cfg(not(feature = "test-hooks"))]
+            let _ = taken;
             if count < MAX_FETCH as usize {
                 return Ok(());
             }

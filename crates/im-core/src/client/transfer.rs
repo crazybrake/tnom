@@ -411,6 +411,23 @@ pub(super) fn start(state: &mut State, devices: &[MemberId]) {
     }
 }
 
+/// Whether this device takes the event as a `lost` record: a test
+/// counts these records.
+pub(super) fn takes_lost(
+    state: &State,
+    bytes: &[u8],
+    from: &MemberId,
+) -> bool {
+    let Ok(app @ SelfApp::Lost { .. }) =
+        serde_json::from_slice::<SelfApp>(bytes)
+    else {
+        return false;
+    };
+    let Some(own) = &state.own else { return false };
+    let Some(devices) = &own.devices else { return false };
+    accepts(&app, from, &own.leaf, &devices.primary)
+}
+
 /// Handles one self group event from the own leaf `from`.
 pub(super) fn receive(
     conn: &Connection,
@@ -505,9 +522,9 @@ pub(super) fn receive(
             );
             Ok(())
         }
-        // The primary adds the device again in a later change; now it
-        // takes no action.
-        SelfApp::Lost { .. } => Ok(()),
+        SelfApp::Lost { gid, .. } => {
+            brought_back(conn, state, from, gid.data())
+        }
     })
 }
 
@@ -765,6 +782,63 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     Ok(())
 }
 
+/// The most returns that the primary keeps for the notices.
+pub(super) const MAX_RETURNED: usize = 20;
+
+/// The primary adds an own device again to a chat that a removal took
+/// it from, by a new transfer. A device that is not listed, or a chat
+/// where this device holds no root, gets nothing.
+fn brought_back(
+    conn: &Connection,
+    state: &mut State,
+    from: &MemberId,
+    gid: &[u8],
+) -> Result<()> {
+    let own = state.own.as_ref().ok_or_else(invalid)?;
+    let listed = own
+        .devices
+        .as_ref()
+        .is_some_and(|list| list.leaves().contains(from));
+    let Some(index) = chat_of(state, gid) else { return Ok(()) };
+    let chat = &state.chats[index];
+    if !listed
+        || !transferable(chat)
+        || load_signer(conn, &chat.own).is_err()
+    {
+        return Ok(());
+    }
+    let at = now()?;
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    own.transfer.retain(|t| !(t.gid == gid && t.device == *from));
+    // the old leaf of the device is not in the chat now
+    own.bindings.retain(|b| !(b.gid == gid && b.device == *from));
+    own.transfer.push(Transfer {
+        gid: gid.to_vec(),
+        device: from.clone(),
+        step: Step::Waiting(WaitReason::OldPeer),
+        not_before: 0,
+        package: None,
+        late: Vec::new(),
+    });
+    own.returned.push(Returned {
+        device: from.clone(),
+        gid: gid.to_vec(),
+        at,
+    });
+    let extra = own.returned.len().saturating_sub(MAX_RETURNED);
+    own.returned.drain(..extra);
+    Ok(())
+}
+
+/// Whether an offer of the chat `gid` can go here: a new chat, or a
+/// lost chat of the same root that comes back.
+fn takes_offer(state: &State, gid: &[u8], root: &MemberId) -> bool {
+    chat_of(state, gid).is_none_or(|index| {
+        let chat = &state.chats[index];
+        chat.lost && chat.own == *root
+    })
+}
+
 /// A new device makes its leaf for an offered chat.
 fn offered(
     conn: &Connection,
@@ -773,7 +847,7 @@ fn offered(
 ) -> Result<()> {
     let gid = offer.gid.data().to_vec();
     let peerless = offer.kind == GroupKind::Direct && offer.peer.is_none();
-    if peerless || chat_of(state, &gid).is_some() {
+    if peerless || !takes_offer(state, &gid, &offer.root) {
         return Ok(());
     }
     let own = state.own.as_mut().ok_or_else(invalid)?;
@@ -917,7 +991,10 @@ fn welcomed(
     }) else {
         return Ok(());
     };
-    if state.chats.len() >= MAX_CHATS || chat_of(state, gid).is_some() {
+    let back = chat_of(state, gid);
+    let full = back.is_none() && state.chats.len() >= MAX_CHATS;
+    if full || !takes_offer(state, gid, &own.arrivals[position].offer.root)
+    {
         return Ok(());
     }
     let mut arrival = own.arrivals[position].clone();
@@ -932,24 +1009,44 @@ fn welcomed(
         Some(connection) => find_or_add(state, connection)?,
         None => state.home()?.id,
     };
-    let mut chat = match arrival.offer.kind {
+    // The group of a lost chat has the same ID: it goes first, and it
+    // comes back if the join fails.
+    if back.is_some() {
+        conn.execute_batch("SAVEPOINT lost_chat")?;
+        chat_crypto::forget(conn, gid)?;
+    }
+    let joined = match arrival.offer.kind {
         GroupKind::Direct => {
-            join_direct(conn, arrival, gid, payload, gateway)?
+            join_direct(conn, arrival, gid, payload, gateway)
         }
         GroupKind::Group => {
-            join_group_chat(conn, state, arrival, gid, payload, gateway)?
+            join_group_chat(conn, state, arrival, gid, payload, gateway)
         }
     };
+    if back.is_some() {
+        if joined.is_err() {
+            conn.execute_batch("ROLLBACK TO lost_chat")?;
+        }
+        conn.execute_batch("RELEASE lost_chat")?;
+    }
+    let mut chat = joined?;
     if maker.is_some() || !told.is_empty() {
         known_caps(&mut chat, told);
     }
-    // a chat that the primary moved here has older messages on the
-    // other devices; a chat that an own device made after the link
-    // (a maker) has none.
-    if maker.is_none() {
-        chat.add_moved_line(now()?);
+    if let Some(index) = back {
+        came_back(conn, &mut state.chats[index], chat)?;
+        // nothing of the old epoch goes out
+        let id = state.chats[index].id.clone();
+        state.outbox.retain(|item| item.chat != id);
+    } else {
+        // a chat that the primary moved here has older messages on the
+        // other devices; a chat that an own device made after the link
+        // (a maker) has none.
+        if maker.is_none() {
+            chat.add_moved_line(now()?);
+        }
+        state.chats.push(chat);
     }
-    state.chats.push(chat);
     if let Some(own) = state.own.as_mut() {
         own.arrivals.remove(position);
         if let Some(maker) = maker {
@@ -959,6 +1056,48 @@ fn welcomed(
                 gid: Blob::new(gid.to_vec())?,
             });
         }
+    }
+    Ok(())
+}
+
+/// A lost chat takes the group of its new leaf from `new`, the chat
+/// that the join made. It keeps its ID, history, own data, place, and
+/// verification; the old leaf key goes.
+fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
+    let old_leaf = chat.leaf.clone().filter(|leaf| *leaf != chat.own);
+    chat.leaf = new.leaf;
+    chat.creator = new.creator;
+    chat.peer = new.peer;
+    chat.log = new.log;
+    chat.manage = new.manage;
+    chat.cursor = new.cursor;
+    chat.stage = new.stage;
+    chat.writable = new.writable;
+    chat.group_state = new.group_state;
+    chat.candidate = None;
+    chat.pending_commit = None;
+    chat.requests = new.requests;
+    chat.box_cursors = new.box_cursors;
+    chat.closing = new.closing;
+    chat.refused_joiners = new.refused_joiners;
+    chat.leaving = false;
+    chat.departure_out = None;
+    chat.rotation = None;
+    chat.chain = new.chain;
+    chat.chain_points = new.chain_points;
+    chat.chain_broken = new.chain_broken;
+    chat.history_differs = new.history_differs;
+    chat.unexplained = new.unexplained;
+    chat.own_names = new.own_names;
+    chat.device_counts = new.device_counts;
+    chat.pending_join = None;
+    if !new.caps.is_empty() {
+        chat.caps = new.caps;
+    }
+    chat.lost = false;
+    chat.name_members()?;
+    if let Some(leaf) = old_leaf {
+        forget_signer(conn, &leaf)?;
     }
     Ok(())
 }
@@ -1042,11 +1181,13 @@ fn join_group_chat(
     gateway: GatewayId,
 ) -> Result<Chat> {
     let offer = arrival.offer;
+    // a lost chat of this group ID is not active: it comes back
     let active: Vec<Vec<u8>> = state
         .chats
         .iter()
         .filter(|chat| !matches!(chat.stage, Stage::Closed))
         .filter_map(|chat| chat.group.clone())
+        .filter(|group| group != gid)
         .collect();
     let expected: Token = Fixed(gid.try_into()?);
     let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
@@ -1954,6 +2095,7 @@ pub(super) mod tests {
             sweep: Vec::new(),
             tokens_told: Vec::new(),
             rotation: None,
+            returned: Vec::new(),
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(
@@ -2123,6 +2265,87 @@ pub(super) mod tests {
             &own.outbox[0],
             SelfApp::Lost { gid: lost, .. } if *lost == gid()
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_chat_comes_back_only_to_a_listed_device() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let (_dir, mut vault) = vault();
+        let (device, stranger) = (id(2), id(3));
+        let entry = |leaf: &MemberId| DeviceEntry {
+            leaf: leaf.clone(),
+            name: "d".into(),
+            added_at: 0,
+        };
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(&id(1)), entry(&device)],
+            primary: id(1),
+        });
+        let root = vault.transaction(|conn| Ok(new_identity(conn)?.2))?;
+        let mut chat = Chat::new(root, Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.peer = Some(id(6));
+        chat.log = Some(LogRef {
+            log: Fixed([1; 32]),
+            read: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+        });
+        state.chats.push(chat);
+        let gid = gid().data().to_vec();
+        vault.transaction(|conn| {
+            brought_back(conn, &mut state, &stranger, &gid)?;
+            brought_back(conn, &mut state, &device, &gid)?;
+            brought_back(conn, &mut state, &device, &gid)
+        })?;
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.transfer.len(), 1);
+        assert_eq!(own.transfer[0].device, device);
+        assert_eq!(own.returned.len(), 2);
+        // a chat whose root is not on this device gets nothing
+        state.chats[0].own = id(7);
+        vault.transaction(|conn| {
+            brought_back(conn, &mut state, &device, &gid)
+        })?;
+        assert_eq!(state.own.as_ref().unwrap().returned.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn the_returns_keep_the_last_twenty() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let (_dir, mut vault) = vault();
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![DeviceEntry {
+                leaf: id(2),
+                name: "d".into(),
+                added_at: 0,
+            }],
+            primary: id(1),
+        });
+        let root = vault.transaction(|conn| Ok(new_identity(conn)?.2))?;
+        for byte in 0..25u8 {
+            let mut chat = Chat::new(root.clone(), Stage::Ready, 0)?;
+            chat.group = Some(vec![byte; 32]);
+            chat.peer = Some(id(6));
+            chat.log = Some(LogRef {
+                log: Fixed([1; 32]),
+                read: Fixed([2; 32]),
+                write: Fixed([3; 32]),
+            });
+            state.chats.push(chat);
+        }
+        vault.transaction(|conn| {
+            for byte in 0..25u8 {
+                brought_back(conn, &mut state, &id(2), &[byte; 32])?;
+            }
+            Ok(())
+        })?;
+        let returned = &state.own.as_ref().unwrap().returned;
+        assert_eq!(returned.len(), MAX_RETURNED);
+        assert_eq!(returned[0].gid, vec![5; 32]);
         Ok(())
     }
 

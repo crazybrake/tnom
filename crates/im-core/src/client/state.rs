@@ -187,6 +187,20 @@ pub(super) struct OwnDevices {
     /// its commit; set on the service before the commit goes.
     #[serde(default)]
     pub rotation: Option<Rotation>,
+    /// The primary: the last returns of own devices into chats that a
+    /// removal took them from, the oldest first.
+    #[serde(default)]
+    pub returned: Vec<Returned>,
+}
+
+/// The primary brought an own device back into a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Returned {
+    /// The leaf of the device in the self group.
+    pub device: MemberId,
+    pub gid: Vec<u8>,
+    pub at: u64,
 }
 
 /// The leaf of an own device in one chat.
@@ -1938,6 +1952,7 @@ mod tests {
             sweep: Vec::new(),
             tokens_told: Vec::new(),
             rotation: None,
+            returned: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

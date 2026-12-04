@@ -1564,6 +1564,12 @@ impl Client {
         let chat = state.chats[index].clone();
         // Saved messages are no chat to leave; this keeps the notes.
         ensure!(!chat.saved, "saved messages stay");
+        // A lost chat can send nothing in its old epoch: the own devices
+        // that stay in it leave for the person.
+        if chat.lost {
+            owner_may_go(&chat)?;
+            return self.delete_and_tell(&chat);
+        }
         if chat.kind == GroupKind::Direct {
             return self.leave_direct(&chat);
         }
@@ -1660,7 +1666,10 @@ impl Client {
             state.save(conn)
         })?;
         let _ = self.flush_self();
-        let _ = self.refund(chat);
+        // A lost chat knows its devices of before: its log may live on.
+        if !chat.lost {
+            let _ = self.refund(chat);
+        }
         Ok(())
     }
 

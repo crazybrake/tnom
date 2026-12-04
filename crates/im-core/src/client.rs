@@ -681,6 +681,12 @@ pub struct Client {
     /// chat fails. With true, the server keeps the record.
     #[cfg(feature = "test-hooks")]
     fail_departure: Option<bool>,
+    /// A test switch: the primary takes no `lost` record.
+    #[cfg(feature = "test-hooks")]
+    hold_returns: bool,
+    /// The `lost` records that this primary took, in this process.
+    #[cfg(feature = "test-hooks")]
+    lost_taken: usize,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -775,6 +781,10 @@ impl Client {
             stop_after_self_rotation: false,
             #[cfg(feature = "test-hooks")]
             fail_departure: None,
+            #[cfg(feature = "test-hooks")]
+            hold_returns: false,
+            #[cfg(feature = "test-hooks")]
+            lost_taken: 0,
         }
     }
 
@@ -1530,6 +1540,26 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn stop_after_self_rotation(&mut self, stop: bool) {
         self.stop_after_self_rotation = stop;
+    }
+
+    /// While set, the primary skips each `lost` record, but counts it.
+    /// The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_returns(&mut self, hold: bool) {
+        self.hold_returns = hold;
+    }
+
+    /// The number of `lost` records that this primary took.
+    #[cfg(feature = "test-hooks")]
+    pub fn lost_taken(&mut self) -> Result<usize> {
+        Ok(self.lost_taken)
+    }
+
+    /// The number of returns of own devices that the primary keeps.
+    #[cfg(feature = "test-hooks")]
+    pub fn returned_count(&mut self) -> Result<usize> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| own.returned.len()))
     }
 
     /// Clears the leaves that the other own devices named.

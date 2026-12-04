@@ -617,6 +617,7 @@ mod tests {
                 sweep: Vec::new(),
                 tokens_told: Vec::new(),
                 rotation: None,
+                returned: Vec::new(),
             }),
         }
     }

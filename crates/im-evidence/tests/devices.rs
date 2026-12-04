@@ -1219,12 +1219,40 @@ fn a_leaf_record_keeps_a_device_that_sent_no_leaves() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn a_device_taken_from_a_chat_marks_it_lost() -> Result<()> {
-    let fixture = Fixture::new()?;
+/// The clients and the chats of a laptop that a removal took from its
+/// chats: `direct` and `group` are the IDs on the laptop, `b_direct`
+/// and `b_group` the IDs on bob.
+struct LostLaptop {
+    first: Client,
+    phone: Client,
+    laptop: Client,
+    bob: Client,
+    b_direct: String,
+    b_group: String,
+    direct: String,
+    group: String,
+}
+
+impl LostLaptop {
+    fn settle(&mut self) -> Result<()> {
+        settle(&mut [
+            &mut self.first,
+            &mut self.phone,
+            &mut self.laptop,
+            &mut self.bob,
+        ])
+    }
+}
+
+/// alice with a direct chat and a group with bob, a message in each,
+/// and two more own devices. The first device knows no leaf of the
+/// laptop, so its removal of the phone takes the laptop from each chat
+/// too. With `hold`, the first device takes no `lost` record.
+fn a_lost_laptop(fixture: &Fixture, hold: bool) -> Result<LostLaptop> {
     let (mut first, mut bob, _, b_direct) = fixture.pair()?;
     first.set_link_pause(Duration::ZERO);
-    let groups = group_of(&mut [&mut first, &mut bob])?;
+    // bob owns the group, so that alice can leave it
+    let groups = group_of(&mut [&mut bob, &mut first])?;
     let mut phone = fixture.client("d2")?;
     link(&mut first, &mut phone, &mut [&mut bob], "Phone")?;
     let mut laptop = fixture.client("d3")?;
@@ -1234,20 +1262,44 @@ fn a_device_taken_from_a_chat_marks_it_lost() -> Result<()> {
         settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
     }
     bob.send(b_direct.clone(), "to the direct chat")?;
-    bob.send(groups[1].clone(), "to the group")?;
+    bob.send(groups[0].clone(), "to the group")?;
     settle(&mut [&mut bob, &mut first, &mut phone, &mut laptop])?;
     let direct = only_chat_of(&laptop, "Chat")?;
     let group = only_chat_of(&laptop, "Team")?;
-    // the first device knows no leaf of the laptop, so the removal of
-    // the phone takes the laptop from each chat too
+    first.hold_returns(hold);
     first.forget_bindings()?;
     let leaf = leaf_of(&first, "Phone")?;
     first.remove_device(&leaf, PASSWORD)?;
+    let mut lost = LostLaptop {
+        first,
+        phone,
+        laptop,
+        bob,
+        b_direct,
+        b_group: groups[0].clone(),
+        direct,
+        group,
+    };
     for _ in 0..4 {
-        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+        lost.settle()?;
     }
+    Ok(lost)
+}
+
+#[test]
+fn a_device_taken_from_a_chat_marks_it_lost() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let LostLaptop {
+        mut bob,
+        mut laptop,
+        b_direct,
+        b_group,
+        direct,
+        group,
+        ..
+    } = a_lost_laptop(&fixture, true)?;
     assert_eq!(bob.leaf_count(&b_direct)?, 2);
-    assert_eq!(bob.leaf_count(&groups[1])?, 2);
+    assert_eq!(bob.leaf_count(&b_group)?, 2);
     let chats = laptop.snapshot()?.chats;
     for id in [&direct, &group] {
         let chat = chats.iter().find(|chat| &chat.id == id).unwrap();
@@ -1273,6 +1325,100 @@ fn a_device_taken_from_a_chat_marks_it_lost() -> Result<()> {
         laptop.sync()?;
     }
     assert_eq!(logs.map(|log| fixture.appends_to(&log)), before);
+    Ok(())
+}
+
+/// The laptop gets one chat of a lost laptop back: the chat has no
+/// problem, keeps the message of before, shows no moved line, and
+/// sends to bob again.
+fn a_lost_chat_comes_back(direct: bool) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut lost = a_lost_laptop(&fixture, false)?;
+    for _ in 0..6 {
+        lost.settle()?;
+    }
+    let (id, b_id, old) = if direct {
+        (lost.direct.clone(), lost.b_direct.clone(), "to the direct chat")
+    } else {
+        (lost.group.clone(), lost.b_group.clone(), "to the group")
+    };
+    let chats = lost.laptop.snapshot()?.chats;
+    let chat = chats.iter().find(|chat| chat.id == id).unwrap();
+    assert_eq!(chat.problem, None);
+    assert!(texts(&lost.laptop, &id)?.contains(&(old.to_owned(), false)));
+    let moved = "Earlier messages are on your other devices";
+    assert!(!events(&lost.laptop, &id)?.iter().any(|e| e == moved));
+    assert_eq!(lost.first.returned_count()?, 2);
+    lost.laptop.send(id.clone(), "back again")?;
+    lost.settle()?;
+    let got = texts(&lost.bob, &b_id)?;
+    assert!(got.contains(&("back again".to_owned(), false)));
+    Ok(())
+}
+
+#[test]
+fn a_lost_device_gets_the_group_back_with_its_history() -> Result<()> {
+    a_lost_chat_comes_back(false)
+}
+
+#[test]
+fn a_lost_device_gets_the_direct_chat_back_with_its_history() -> Result<()>
+{
+    a_lost_chat_comes_back(true)
+}
+
+#[test]
+fn a_removed_device_is_not_brought_back() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..6 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    assert_eq!(first.returned_count()?, 0);
+    assert_eq!(first.lost_taken()?, 0);
+    assert!(first.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_person_leaves_a_lost_group() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut lost = a_lost_laptop(&fixture, true)?;
+    let log = lost.laptop.log_write(&lost.group)?.0;
+    let before = fixture.appends_to(&log);
+    // the leave sends no proposal from the old epoch
+    lost.laptop.leave(lost.group.clone())?;
+    assert_eq!(fixture.appends_to(&log), before);
+    assert!(lost
+        .laptop
+        .snapshot()?
+        .chats
+        .iter()
+        .all(|c| c.id != lost.group));
+    // the first device leaves for the person
+    lost.settle()?;
+    lost.settle()?;
+    assert_eq!(
+        lost.bob
+            .snapshot()?
+            .chats
+            .iter()
+            .find(|c| c.id == lost.b_group)
+            .unwrap()
+            .members
+            .len(),
+        1
+    );
+    assert!(lost
+        .first
+        .snapshot()?
+        .chats
+        .iter()
+        .all(|c| c.label != "Team"));
     Ok(())
 }
 

@@ -537,6 +537,8 @@ fn a_partial_leave_commit_marks_no_chat_lost() -> Result<()> {
         }
     }
     Client::commit_only_first_leave(false);
+    // no `lost` record reached the primary
+    assert_eq!(alice.lost_taken()?, 0);
     assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
     for client in [&alice, &phone, &laptop] {
         assert!(client.snapshot()?.chats.is_empty());

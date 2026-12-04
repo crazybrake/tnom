@@ -73,6 +73,7 @@ state is in the table below.
 | async I/O, part 2: async client core | no design yet | no plan yet | after part 1 |
 | release data: schema versions, samples, no-backup text | [design](specs/2026-12-03-release-data-design.md) | [plan](plans/2026-12-03-release-data.md) | merged |
 | device removal: any own device, with the password | [design](specs/2026-12-03-device-removal-design.md) | [plan](plans/2026-12-04-device-removal.md) | merged |
+| device removal residuals: self log tokens, return to a chat | [design](specs/2026-12-04-removal-residuals-design.md) | [plan](plans/2026-12-04-removal-residuals.md) | plan written; implementation not started |
 | load tests | no design yet | no plan yet | after async I/O |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |

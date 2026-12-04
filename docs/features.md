@@ -1433,6 +1433,24 @@ change. the state is of 2026-11-21. the file of each module is in the
   `self_group`, `a_remove_needs_the_password`, `the_removed_notice_shows`,
   `the_remove_form_sends_the_password_of_a_removal`,
   `remove_shows_on_other_devices_only`.
+- self log tokens and the return to a chat: each own device takes the leaf
+  records of another own device as bindings; the primary gives the self log
+  tokens to each listed device (`SelfApp::Tokens`); a removal rotates them
+  (`rotate_self`); a device that a removal took from a chat marks it lost
+  (`Chat.lost`) and the primary brings it back (`SelfApp::Lost`, a new
+  transfer). tests: `im-evidence/tests/devices.rs`
+  (`each_device_gets_the_manage_token_of_the_self_log`,
+  `a_leaf_record_keeps_a_device_that_sent_no_leaves`,
+  `a_removal_rotates_the_self_log_tokens`,
+  `a_staying_device_appends_after_the_rotation`,
+  `a_rotation_goes_on_after_a_restart`,
+  `a_device_with_no_manage_token_removes_with_no_rotation`,
+  `a_primary_with_a_link_code_takes_the_rotated_tokens`,
+  `a_remover_keeps_its_tokens_over_an_older_tokens_record`,
+  `a_device_taken_from_a_chat_marks_it_lost`,
+  `a_partial_leave_commit_marks_no_chat_lost`,
+  `a_lost_device_gets_the_direct_chat_back_with_its_history`,
+  `a_removed_device_is_not_brought_back`, `a_person_leaves_a_lost_group`).
 - return notice: the primary shows each return of an own device into a chat
   (`Snapshot::returns`, `transfer::return_views`; only a device that the
   list still has); `im-app` shows one notice for each new entry and none

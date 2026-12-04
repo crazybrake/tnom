@@ -132,7 +132,11 @@ for each open profile:
 1. make the self group when the profile has access and none (`retry_self`);
    refresh the tokens and the key lists that are due.
 2. read the self log (`sync_self`): own devices, transfers of chats, own
-   data (3b), the move of the history (3c), notes.
+   data (3b), the move of the history (3c), notes. the primary gives the
+   self log tokens once to each listed device (`give_tokens`, the event
+   `SelfApp::Tokens`); a device that takes them sets them. a device that a
+   removal took from a chat sends `SelfApp::Lost` once, and the primary
+   starts a new transfer of that chat to it.
 3. send the outbox (`flush`).
 4. fetch the first page of each ready log, one batch for each gateway
    (`fetch_ready_logs`).
@@ -141,8 +145,17 @@ for each open profile:
    departure.
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
-7. send the self outbox (`flush_self`), then the outbox again; the asks for
+7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
+   stays and waits for new tokens), then the outbox again; the asks for
    access (`sync_asks`).
+
+a removal of a device (`remove_device`) runs the rotation of the self log
+tokens (`rotate_self`) when the remover holds the manage token: the new
+tokens go to the server (old manage token, then new; both refused means
+another device rotated first), then the commit is appended, then
+`SelfApp::Tokens` goes out in the new epoch. the rotation is saved with the
+commit, so a restart goes on with it. a read of an older `Tokens` record
+does not overwrite the tokens of the remover.
 
 a pass with no new record decodes and writes no state
 (`a_quiet_pass_decodes_and_writes_no_state`), but it still sends one

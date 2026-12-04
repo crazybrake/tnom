@@ -1286,6 +1286,9 @@ fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
     let removed = [phone.snapshot()?.removed, laptop.snapshot()?.removed];
     assert_eq!(removed.iter().filter(|r| **r).count(), 1, "{removed:?}");
     assert_eq!(first.snapshot()?.devices.len(), 2);
+    // the staying devices hold one set of self log tokens
+    let staying = if removed[0] { &mut laptop } else { &mut phone };
+    assert_eq!(staying.self_tokens()?, first.self_tokens()?);
     Ok(())
 }
 
@@ -1426,5 +1429,128 @@ fn a_lost_removal_commit_takes_no_leaf() -> Result<()> {
     assert!(first.snapshot()?.devices.iter().any(|d| d.name == "Laptop"));
     assert!(!laptop.snapshot()?.removed);
     assert_eq!(bob.leaf_count(&direct)?, 4);
+    Ok(())
+}
+
+fn unauthorized(result: Result<Reply>) -> bool {
+    matches!(
+        result.unwrap_err().downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    )
+}
+
+type SelfTokens = (im_wire::LogId, im_wire::Token, Option<im_wire::Token>);
+
+/// The kept tokens of the removed device do not work any more, and the
+/// staying devices hold the same new tokens.
+fn assert_rotated(
+    fixture: &Fixture,
+    staying: [&mut Client; 2],
+    (log, write, manage): SelfTokens,
+) -> Result<()> {
+    let manage = manage.expect("the manage token");
+    assert!(unauthorized(old_append(
+        fixture,
+        (log.clone(), write.clone())
+    )));
+    let rotate = fixture.mailbox().request(Operation::RotateTokens {
+        log,
+        manage: manage.clone(),
+        read_hash: Fixed([1; 32]),
+        write_hash: Fixed([2; 32]),
+        manage_hash: Fixed([3; 32]),
+    });
+    assert!(unauthorized(rotate));
+    let [one, two] = staying;
+    let tokens = one.self_tokens()?;
+    assert_eq!(tokens, two.self_tokens()?);
+    assert_ne!(tokens.1, write);
+    assert_ne!(tokens.2, Some(manage));
+    Ok(())
+}
+
+#[test]
+fn a_removal_rotates_the_self_log_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let kept = first.self_tokens()?;
+    let leaf = primary_leaf(&phone)?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    }
+    assert!(first.snapshot()?.removed);
+    assert_rotated(&fixture, [&mut phone, &mut laptop], kept)
+}
+
+fn notes(client: &Client) -> Result<Vec<String>> {
+    let snapshot = client.snapshot()?;
+    let Some(chat) = snapshot.chats.iter().find(|chat| chat.saved) else {
+        return Ok(Vec::new());
+    };
+    let texts = chat.messages.iter().map(|m| m.text.clone());
+    Ok(texts.filter(|text| !text.is_empty()).collect())
+}
+
+#[test]
+fn a_staying_device_appends_after_the_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = primary_leaf(&phone)?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first])?;
+    }
+    // the laptop still holds the old tokens and the old epoch
+    let chat = laptop.saved_chat()?;
+    laptop.send(chat, "after the removal")?;
+    for _ in 0..4 {
+        settle(&mut [&mut laptop, &mut phone])?;
+    }
+    assert_eq!(notes(&phone)?, vec!["after the removal".to_owned()]);
+    assert_eq!(laptop.self_tokens()?, phone.self_tokens()?);
+    Ok(())
+}
+
+#[test]
+fn a_rotation_goes_on_after_a_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let kept = first.self_tokens()?;
+    let leaf = primary_leaf(&phone)?;
+    phone.stop_after_self_rotation(true);
+    phone.remove_device(&leaf, PASSWORD)?;
+    assert!(phone.sync().is_err());
+    drop(phone);
+    let mut phone = fixture.reopen("d2")?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    }
+    assert!(first.snapshot()?.removed);
+    assert_rotated(&fixture, [&mut phone, &mut laptop], kept)
+}
+
+#[test]
+fn a_device_with_no_manage_token_removes_with_no_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut first = fixture.client("d1")?;
+    first.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [], "Phone")?;
+    // the laptop links, and the primary gives it no tokens
+    first.hold_tokens(true);
+    let mut laptop = fixture.client("d3")?;
+    link(&mut first, &mut laptop, &mut [&mut phone], "Laptop")?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    assert_eq!(laptop.self_tokens()?.2, None);
+    let before = first.self_tokens()?;
+    let leaf = leaf_of(&laptop, "Phone")?;
+    laptop.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut laptop, &mut first, &mut phone])?;
+    }
+    assert!(phone.snapshot()?.removed);
+    assert_eq!(first.self_tokens()?, before);
+    assert_eq!(laptop.self_tokens()?.1, before.1);
     Ok(())
 }

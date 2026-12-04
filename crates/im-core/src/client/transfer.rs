@@ -1392,7 +1392,8 @@ impl Client {
     }
 
     /// Sends the waiting self group events in order. A network failure
-    /// stops the flush and leaves the rest for the next call.
+    /// or a refused write token stops the flush and leaves the rest for
+    /// the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
         loop {
             let state = self.state()?;
@@ -1452,13 +1453,17 @@ impl Client {
                 }
                 Err(error) => {
                     // Only a final refusal drops the event.
-                    let retry = match error.downcast_ref::<ServiceError>()
-                    {
-                        Some(ServiceError(code)) => {
-                            matches!(code, Code::Unavailable | Code::Quota)
-                        }
-                        None => true,
-                    };
+                    let code = error
+                        .downcast_ref::<ServiceError>()
+                        .map(|ServiceError(code)| code);
+                    // another device rotated the tokens: the event waits
+                    // for the new ones, which come with the self log
+                    if code == Some(&Code::Unauthorized) {
+                        return Ok(());
+                    }
+                    let retry = code.is_none_or(|code| {
+                        matches!(code, Code::Unavailable | Code::Quota)
+                    });
                     if retry {
                         return Err(error);
                     }
@@ -1620,7 +1625,7 @@ pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use im_wire::Fixed;
 
@@ -1798,6 +1803,21 @@ mod tests {
     }
 
     #[test]
+    fn a_device_takes_tokens_only_from_another_device() {
+        let (primary, own, other) = (id(1), id(2), id(3));
+        let tokens = SelfApp::Tokens {
+            version: EVENT_VERSION,
+            write: Fixed([5; 32]),
+            manage: Fixed([6; 32]),
+        };
+        assert!(accepts(&tokens, &primary, &own, &primary));
+        // a device that removed another sends them too
+        assert!(accepts(&tokens, &other, &own, &primary));
+        assert!(!accepts(&tokens, &own, &own, &primary));
+        assert!(!accepts(&tokens, &primary, &primary, &primary));
+    }
+
+    #[test]
     fn a_newer_tokens_record_drops_a_waiting_one() {
         let me = id(1);
         let mut state = primary_state(&me);
@@ -1826,7 +1846,7 @@ mod tests {
         assert_eq!(log.read, Fixed([4; 32]));
     }
 
-    fn primary_state(primary: &MemberId) -> State {
+    pub(in crate::client) fn primary_state(primary: &MemberId) -> State {
         let own = OwnDevices {
             gid: Some(vec![1; 16]),
             leaf: primary.clone(),
@@ -1856,6 +1876,7 @@ mod tests {
             removing: Vec::new(),
             sweep: Vec::new(),
             tokens_told: Vec::new(),
+            rotation: None,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

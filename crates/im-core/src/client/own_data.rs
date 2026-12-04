@@ -616,6 +616,7 @@ mod tests {
                 removing: Vec::new(),
                 sweep: Vec::new(),
                 tokens_told: Vec::new(),
+                rotation: None,
             }),
         }
     }

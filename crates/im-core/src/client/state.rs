@@ -183,6 +183,10 @@ pub(super) struct OwnDevices {
     /// tokens of the self log (`SelfApp::Tokens`).
     #[serde(default)]
     pub tokens_told: Vec<MemberId>,
+    /// The new self log tokens of a removal by this device, saved with
+    /// its commit; set on the service before the commit goes.
+    #[serde(default)]
+    pub rotation: Option<Rotation>,
 }
 
 /// The leaf of an own device in one chat.
@@ -1928,6 +1932,7 @@ mod tests {
             removing: Vec::new(),
             sweep: Vec::new(),
             tokens_told: Vec::new(),
+            rotation: None,
         };
         serde_json::to_value(own).unwrap()
     }

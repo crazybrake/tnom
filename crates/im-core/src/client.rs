@@ -663,6 +663,12 @@ pub struct Client {
     /// A test switch: stop after the append of the rekey commit.
     #[cfg(feature = "test-hooks")]
     stop_after_rekey: bool,
+    /// A test switch: the primary gives no self log tokens.
+    #[cfg(feature = "test-hooks")]
+    hold_tokens: bool,
+    /// A test switch: stop after the rotation of the self log tokens.
+    #[cfg(feature = "test-hooks")]
+    stop_after_self_rotation: bool,
     /// A test switch: the next leave proposal append of a departing
     /// chat fails. With true, the server keeps the record.
     #[cfg(feature = "test-hooks")]
@@ -755,6 +761,10 @@ impl Client {
             hold_leaves: false,
             #[cfg(feature = "test-hooks")]
             stop_after_rekey: false,
+            #[cfg(feature = "test-hooks")]
+            hold_tokens: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_self_rotation: false,
             #[cfg(feature = "test-hooks")]
             fail_departure: None,
         }
@@ -1498,6 +1508,20 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn hold_leaves(&mut self, hold: bool) {
         self.hold_leaves = hold;
+    }
+
+    /// While set, the primary gives no self log tokens to the other
+    /// own devices. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_tokens(&mut self, hold: bool) {
+        self.hold_tokens = hold;
+    }
+
+    /// Makes sync fail right after the rotation of the self log tokens
+    /// at a removal. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_self_rotation(&mut self, stop: bool) {
+        self.stop_after_self_rotation = stop;
     }
 
     /// Clears the leaves that the other own devices named.

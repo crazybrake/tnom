@@ -9,7 +9,7 @@ use super::state::*;
 use super::sync::{member, valid_package, Given};
 use super::tokens;
 use super::Problem;
-use super::{state, transfer, Client, ConnectionInfo, Connector};
+use super::{hash, state, transfer, Client, ConnectionInfo, Connector};
 use crate::group::{AnswerRef, MemberId};
 use crate::{
     chat_crypto::{
@@ -31,7 +31,7 @@ use crate::{
     vault::{Vault, WrongPassword},
 };
 use anyhow::{anyhow, ensure, Result};
-use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, Token, MAX_FETCH};
 use std::collections::BTreeSet;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
@@ -399,6 +399,7 @@ impl Client {
                 removing: Vec::new(),
                 sweep: Vec::new(),
                 tokens_told: Vec::new(),
+                rotation: None,
             });
             state.save(conn)
         })
@@ -574,6 +575,7 @@ impl Client {
                 removing: Vec::new(),
                 sweep: Vec::new(),
                 tokens_told: Vec::new(),
+                rotation: None,
             });
             state.save(conn)
         })?;
@@ -770,6 +772,16 @@ impl Client {
                 .filter_map(|chat| chat.group.clone())
                 .collect();
             let own = state.own.as_mut().ok_or_else(invalid)?;
+            // a device with the manage token takes the self log tokens
+            // from the removed device; a device with none cannot
+            own.rotation = match own.manage.clone() {
+                Some(old_manage) => Some(Rotation {
+                    write: token()?,
+                    manage: token()?,
+                    old_manage,
+                }),
+                None => None,
+            };
             own.pending = Some(PendingCommit {
                 commit: Blob::new(commit)?,
                 seq: None,
@@ -798,12 +810,18 @@ impl Client {
         let tell = !self.hold_leaves;
         #[cfg(not(feature = "test-hooks"))]
         let tell = true;
+        #[cfg(feature = "test-hooks")]
+        let give = !self.hold_tokens;
+        #[cfg(not(feature = "test-hooks"))]
+        let give = true;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             if tell {
                 transfer::tell_leaves(&mut state)?;
             }
-            give_tokens(&mut state);
+            if give {
+                give_tokens(&mut state);
+            }
             let Some(own) = state.own.clone() else {
                 return state.save(conn);
             };
@@ -891,6 +909,17 @@ impl Client {
         }
         self.await_link_welcome()?;
         self.read_offer()?;
+        #[cfg(feature = "test-hooks")]
+        let rotating = self
+            .state()?
+            .own
+            .as_ref()
+            .is_some_and(|own| own.rotation.is_some());
+        self.rotate_self()?;
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_self_rotation && rotating {
+            return Err(anyhow!("stopped after the self rotation"));
+        }
         self.append_self_commit()?;
         self.read_self_log()?;
         self.sweep_removed()?;
@@ -1099,6 +1128,76 @@ impl Client {
                 return Ok(());
             }
         }
+    }
+
+    /// Sets the new self log tokens of a removal on the service, before
+    /// its commit goes. The old manage token goes first; a refusal tries
+    /// the new one, which a lost reply set. When the service refuses
+    /// both, another device rotated first: the commit of this device
+    /// goes, and the tokens come from the other removal.
+    fn rotate_self(&mut self) -> Result<()> {
+        let Some(own) = self.state()?.own.clone() else {
+            return Ok(());
+        };
+        let (Some(rotation), Some(pending), Some(log), Some(gid)) =
+            (own.rotation, own.pending, own.log, own.gid)
+        else {
+            return Ok(());
+        };
+        if pending.seq.is_some() {
+            return Ok(());
+        }
+        let operation = |manage: &Token| Operation::RotateTokens {
+            log: log.log.clone(),
+            manage: manage.clone(),
+            read_hash: hash(&log.read),
+            write_hash: hash(&rotation.write),
+            manage_hash: hash(&rotation.manage),
+        };
+        let mailbox = self.first_mailbox()?;
+        if let Err(first) =
+            mailbox.request(operation(&rotation.old_manage))
+        {
+            if let Err(second) =
+                mailbox.request(operation(&rotation.manage))
+            {
+                let refused = first.is::<ServiceError>()
+                    && second.is::<ServiceError>();
+                if !refused {
+                    return Err(second);
+                }
+                return self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    chat_crypto::clear_pending(conn, &gid)?;
+                    // the device stays in the list, so the sweep
+                    // drops it from `removing`, as after a lost commit
+                    if let Some(own) = state.own.as_mut() {
+                        own.pending = None;
+                        own.rotation = None;
+                    }
+                    state.save(conn)
+                });
+            }
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            transfer::took_tokens(
+                &mut state,
+                rotation.write.clone(),
+                rotation.manage.clone(),
+            );
+            if let Some(own) = state.own.as_mut() {
+                own.rotation = None;
+                // the record waits for the merge of the commit: only
+                // the staying devices can open it
+                own.outbox.push(transfer::SelfApp::Tokens {
+                    version: transfer::EVENT_VERSION,
+                    write: rotation.write.clone(),
+                    manage: rotation.manage.clone(),
+                });
+            }
+            state.save(conn)
+        })
     }
 
     fn append_self_commit(&mut self) -> Result<()> {
@@ -1382,4 +1481,79 @@ fn give_tokens(state: &mut State) {
         manage: manage.clone(),
     });
     own.tokens_told = listed.into_iter().collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::LogRef;
+
+    fn id(byte: u8) -> MemberId {
+        MemberId(Fixed([byte; 32]))
+    }
+
+    /// A primary with one more device, its self log and manage token.
+    fn two_devices() -> State {
+        let primary = id(1);
+        let mut state = transfer::tests::primary_state(&primary);
+        let own = state.own.as_mut().unwrap();
+        let entry = |leaf: MemberId| DeviceEntry {
+            leaf,
+            name: "device".to_owned(),
+            added_at: 0,
+        };
+        own.devices = Some(SelfState {
+            devices: vec![entry(id(1)), entry(id(2))],
+            primary,
+        });
+        own.log = Some(LogRef {
+            log: Fixed([3; 32]),
+            read: Fixed([4; 32]),
+            write: Fixed([5; 32]),
+        });
+        own.manage = Some(Fixed([6; 32]));
+        state
+    }
+
+    fn tokens(state: &State) -> usize {
+        let own = state.own.as_ref().unwrap();
+        let is_tokens = |app: &&transfer::SelfApp| {
+            matches!(app, transfer::SelfApp::Tokens { .. })
+        };
+        own.outbox.iter().filter(is_tokens).count()
+    }
+
+    #[test]
+    fn the_primary_gives_the_tokens_once() {
+        let mut state = two_devices();
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 1);
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 1);
+    }
+
+    #[test]
+    fn the_primary_gives_no_tokens_while_a_commit_waits() {
+        let mut state = two_devices();
+        state.own.as_mut().unwrap().pending = Some(PendingCommit {
+            commit: Blob::new(vec![1; 16]).unwrap(),
+            seq: None,
+            welcome: None,
+            replies: Vec::new(),
+            access: Vec::new(),
+            close: Vec::new(),
+            user: true,
+            rotated: false,
+            exclude: Vec::new(),
+            leaving: None,
+            device: None,
+            rekey: None,
+            title: None,
+        });
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 0);
+        state.own.as_mut().unwrap().pending = None;
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 1);
+    }
 }

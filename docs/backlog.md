@@ -1935,3 +1935,12 @@ a chat (2026-12-04):
   the returned device (MLS joins at the new epoch): a known limit; the
   history move of stage 3c could fill it later.
 
+- an own `Tokens` record that the server refuses for good (a code other
+  than `Unauthorized`, `Unavailable`, or `Quota`) leaves `tokens_unsent`
+  set for good: the device then skips each `Tokens` record of another
+  device and is locked out of the self log. unlikely for a small record.
+- `im-evidence` takes `im-core` with the feature `test-hooks` as a normal
+  dependency, so `cargo build --workspace` builds the test hooks into the
+  executables (feature unification). a build of one package (`-p im-gui`)
+  has no hooks. move the feature to a dev-dependency or check that release
+  builds never use `--workspace`.

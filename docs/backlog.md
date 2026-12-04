@@ -1909,14 +1909,22 @@ a chat (2026-12-04):
 - after another device rotated the self log tokens, a link commit sent with
   the old write token is refused once and dropped, and a link welcome in
   the same window is lost: the link times out.
-- an append of the removal commit finally refused after a successful
-  rotation drops the `rotated` mark; an older `Tokens` record read later
-  can then overwrite the new tokens (rare: server fault).
 - no binding from `SelfApp::Root`: a chat that an own device made and did
   not yet tell in `Leaves` can still be lost by a removal; the return
   covers it when the primary holds the root.
 - `bound` takes any gid and leaf from an own device with no limit on the
   number of bindings.
+- a primary that a removal took from a chat (a remover that is not the
+  primary swept a leaf that the primary had not told in `Leaves` yet, after
+  a rekey of the leaf or a new chat) gets no return: the chat says to leave
+  it and ask a member for a new add (`LOST_PRIMARY_TEXT`). the better fix:
+  the primary adds itself again by a transfer from another own device, or
+  re-joins with its own root.
+- a waiting erase of a record in a lost chat stays in the outbox; when the
+  chat never comes back (a primary, or a failed return), it waits for ever
+  and counts against the outbox limit.
+- a lost chat marks each waiting text failed, also a text whose append was
+  sent with no reply (`attempted`), which can be in the log.
 - a failed join at a return leaves the chat lost for good, with a phantom
   leaf of the device in the group; the person can only leave the chat.
 - a leave of a lost chat while a return is in flight can leave an orphan

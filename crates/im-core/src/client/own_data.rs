@@ -618,6 +618,8 @@ mod tests {
                 tokens_told: Vec::new(),
                 rotation: None,
                 returned: Vec::new(),
+                tokens_unsent: false,
+                tokens_seq: 0,
             }),
         }
     }

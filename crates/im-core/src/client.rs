@@ -143,11 +143,18 @@ pub enum Problem {
     /// A commit took this device from the chat by mistake; the primary
     /// adds it again.
     Lost,
+    /// A commit took the primary from the chat by mistake; no device
+    /// adds it again.
+    LostPrimary,
 }
 
 /// The line of a chat that a commit took this device from.
 pub const LOST_TEXT: &str = "This device was taken from this chat. It \
     comes back when your main device is online.";
+
+/// The line of a chat that a commit took the primary from.
+pub const LOST_PRIMARY_TEXT: &str = "This device was taken from this \
+    chat by mistake. Leave the chat and ask a member to add you again.";
 
 impl Problem {
     pub fn description(self) -> &'static str {
@@ -181,6 +188,7 @@ impl Problem {
                 "This group is too large to add a person by a link"
             }
             Self::Lost => LOST_TEXT,
+            Self::LostPrimary => LOST_PRIMARY_TEXT,
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }
@@ -1794,7 +1802,10 @@ impl Client {
             );
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
-            ensure!(!chat.lost, ClientProblem(Problem::Lost));
+            ensure!(
+                !chat.lost,
+                ClientProblem(transfer::lost_problem(&state))
+            );
             ensure!(
                 chat.ready()
                     && chat.candidate.is_none()
@@ -2200,7 +2211,7 @@ impl Client {
                 // A removed device shows no lost chat: it does not
                 // come back.
                 problem: if chat.lost && !state.removed() {
-                    Some(Problem::Lost)
+                    Some(transfer::lost_problem(&state))
                 } else if chat.chain_broken {
                     Some(Problem::MissedHistory)
                 } else {

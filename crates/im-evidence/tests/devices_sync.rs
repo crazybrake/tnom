@@ -530,9 +530,10 @@ fn a_partial_leave_commit_marks_no_chat_lost() -> Result<()> {
         for client in [&mut alice, &mut phone, &mut laptop, &mut bob] {
             client.sync()?;
             let chats = client.snapshot()?.chats;
-            assert!(chats
-                .iter()
-                .all(|c| c.problem != Some(Problem::Lost)));
+            assert!(chats.iter().all(|c| !matches!(
+                c.problem,
+                Some(Problem::Lost | Problem::LostPrimary)
+            )));
             assert_eq!(client.self_outbox_lost()?, 0);
         }
     }

@@ -397,8 +397,9 @@ defines the selected architecture. no push implementation is present yet.
   tokens; the remover rotates the write and manage tokens of the self log
   (the read token stays) and gives the new ones to the staying devices
   inside the self group. a device that a removal took from a chat by
-  mistake marks it lost and the primary brings it back. the removed device
-  holds no key of a later epoch, so it reads no new message, and its
+  mistake marks it lost and the primary brings it back; a primary that
+  loses a chat this way leaves it and asks for a new add. the removed
+  device holds no key of a later epoch, so it reads no new message, and its
   appends to a group are refused. the password keeps a thief with an
   unlocked device from removing the other devices.
 - limit: the removed device keeps what it read before; it can still append
@@ -409,11 +410,13 @@ defines the selected architecture. no push implementation is present yet.
   token of the self log, so a stolen device can rotate it first and lock
   the other devices out of the self log: the person then needs a new self
   log (backlog); the race of two rotations ends with one winner, and the
-  other commit is dropped; a removed device of a manager keeps the manage
-  token of a group until the owner rotates; a message sent in a chat
-  between the loss and the return of a device is not readable by it; a
-  removed primary leaves the new primary with no roots until the recovery
-  key (backlog).
+  other commit is dropped; a removal by a device with no manage token does
+  no rotation, so the removed device keeps the self log write token, and
+  the manage token if it had one (a stolen primary of before the self log
+  token change); a removed device of a manager keeps the manage token of a
+  group until the owner rotates; a message sent in a chat between the loss
+  and the return of a device is not readable by it; a removed primary
+  leaves the new primary with no roots until the recovery key (backlog).
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,

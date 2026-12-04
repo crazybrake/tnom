@@ -191,6 +191,15 @@ pub(super) struct OwnDevices {
     /// removal took them from, the oldest first.
     #[serde(default)]
     pub returned: Vec<Returned>,
+    /// The tokens of a rotation by this device are not in the self log
+    /// yet: no other device holds newer ones, so each `tokens` record
+    /// that comes is older and is skipped.
+    #[serde(default)]
+    pub tokens_unsent: bool,
+    /// The seq of the last `tokens` record of this device: each
+    /// `tokens` record before it is older.
+    #[serde(default)]
+    pub tokens_seq: u64,
 }
 
 /// The primary brought an own device back into a chat.
@@ -1953,6 +1962,8 @@ mod tests {
             tokens_told: Vec::new(),
             rotation: None,
             returned: Vec::new(),
+            tokens_unsent: false,
+            tokens_seq: 0,
         };
         serde_json::to_value(own).unwrap()
     }

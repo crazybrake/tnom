@@ -401,6 +401,8 @@ impl Client {
                 tokens_told: Vec::new(),
                 rotation: None,
                 returned: Vec::new(),
+                tokens_unsent: false,
+                tokens_seq: 0,
             });
             state.save(conn)
         })
@@ -578,6 +580,8 @@ impl Client {
                 tokens_told: Vec::new(),
                 rotation: None,
                 returned: Vec::new(),
+                tokens_unsent: false,
+                tokens_seq: 0,
             });
             state.save(conn)
         })?;
@@ -1197,10 +1201,9 @@ impl Client {
             );
             if let Some(own) = state.own.as_mut() {
                 own.rotation = None;
-                // a tokens record before the echo of the commit is older
-                if let Some(pending) = own.pending.as_mut() {
-                    pending.rotated = true;
-                }
+                // each tokens record before this one is older, also
+                // when the service refuses the commit
+                own.tokens_unsent = true;
                 // the record waits for the merge of the commit: only
                 // the staying devices can open it
                 own.outbox.push(transfer::SelfApp::Tokens {

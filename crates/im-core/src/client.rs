@@ -657,6 +657,9 @@ pub struct Client {
     /// A test switch: the rekey of the own leaf does not start.
     #[cfg(feature = "test-hooks")]
     hold_rekey: bool,
+    /// A test switch: this device tells no own leaves (`Leaves`).
+    #[cfg(feature = "test-hooks")]
+    hold_leaves: bool,
     /// A test switch: stop after the append of the rekey commit.
     #[cfg(feature = "test-hooks")]
     stop_after_rekey: bool,
@@ -748,6 +751,8 @@ impl Client {
             refuse_append: None,
             #[cfg(feature = "test-hooks")]
             hold_rekey: false,
+            #[cfg(feature = "test-hooks")]
+            hold_leaves: false,
             #[cfg(feature = "test-hooks")]
             stop_after_rekey: false,
             #[cfg(feature = "test-hooks")]
@@ -1486,6 +1491,25 @@ impl Client {
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
         self.vault.transaction(|conn| state::chat_has(conn, chat, feature))
+    }
+
+    /// While set, this device tells no own leaves to the other own
+    /// devices. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_leaves(&mut self, hold: bool) {
+        self.hold_leaves = hold;
+    }
+
+    /// Clears the leaves that the other own devices named.
+    #[cfg(feature = "test-hooks")]
+    pub fn forget_bindings(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.bindings.clear();
+            }
+            state.save(conn)
+        })
     }
 
     /// The log of a chat and the write token that this device holds.

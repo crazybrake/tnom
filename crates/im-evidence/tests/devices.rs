@@ -1089,6 +1089,16 @@ fn leaf_of(client: &Client, name: &str) -> Result<MemberId> {
         .leaf)
 }
 
+fn primary_leaf(client: &Client) -> Result<MemberId> {
+    Ok(client
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.primary)
+        .expect("a primary")
+        .leaf)
+}
+
 #[test]
 fn a_wrong_password_removes_nothing() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -1131,13 +1141,7 @@ fn a_device_removes_another_device() -> Result<()> {
 fn a_device_removes_the_primary_and_becomes_primary() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
-    let leaf = phone
-        .snapshot()?
-        .devices
-        .into_iter()
-        .find(|device| device.primary)
-        .expect("a primary")
-        .leaf;
+    let leaf = primary_leaf(&phone)?;
     phone.remove_device(&leaf, PASSWORD)?;
     settle(&mut [&mut phone, &mut laptop, &mut first])?;
     let devices = laptop.snapshot()?.devices;
@@ -1175,6 +1179,30 @@ fn chats_and_devices(
         settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
     }
     Ok((first, phone, laptop, bob, b_direct, groups[1].clone()))
+}
+
+#[test]
+fn a_leaf_record_keeps_a_device_that_sent_no_leaves() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut bob, _, direct) = fixture.pair()?;
+    first.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [&mut bob], "Phone")?;
+    let mut laptop = fixture.client("d3")?;
+    laptop.hold_leaves(true);
+    link(&mut first, &mut laptop, &mut [&mut phone, &mut bob], "Laptop")?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 4);
+    let leaf = primary_leaf(&phone)?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    // the first device went; the laptop stays in the direct chat
+    assert_eq!(bob.leaf_count(&direct)?, 3);
+    Ok(())
 }
 
 #[test]

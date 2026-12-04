@@ -254,9 +254,10 @@ fn accepts(
         SelfApp::Welcome { to, .. } => {
             to == own && ((from == primary) != (own == primary))
         }
-        SelfApp::Leaf { .. } | SelfApp::Package { .. } => {
-            own == primary && from != primary
-        }
+        // Each device keeps the leaf of a new device as a binding, and
+        // only the primary goes on with the transfer.
+        SelfApp::Leaf { .. } => from != own,
+        SelfApp::Package { .. } => own == primary && from != primary,
         SelfApp::Root { .. } => own == primary && from != primary,
         SelfApp::Adopt { to, .. } | SelfApp::Rooted { to, .. } => {
             from == primary && to == own && own != primary
@@ -420,7 +421,12 @@ pub(super) fn receive(
     skip_bad(match app {
         SelfApp::Offer { chat, .. } => offered(conn, state, *chat),
         SelfApp::Leaf { gid, leaf, .. } => {
-            leaf_made(conn, state, gid.data(), from, &leaf)
+            bound(state, from, gid.data(), &leaf);
+            if is_primary {
+                leaf_made(conn, state, gid.data(), from, &leaf)
+            } else {
+                Ok(())
+            }
         }
         SelfApp::Link { gid, link, .. } => {
             linked(conn, state, gid.data(), &link)
@@ -737,6 +743,20 @@ fn offered(
         maker: None,
     });
     Ok(())
+}
+
+/// Keeps the leaf that the own device `from` made in a chat, when no
+/// binding of it is there yet.
+fn bound(state: &mut State, from: &MemberId, gid: &[u8], leaf: &MemberId) {
+    let Some(own) = state.own.as_mut() else { return };
+    let binding = Binding {
+        device: from.clone(),
+        gid: gid.to_vec(),
+        leaf: leaf.clone(),
+    };
+    if !own.bindings.contains(&binding) {
+        own.bindings.push(binding);
+    }
 }
 
 /// The primary signs the new leaf with the root of the chat.
@@ -1619,6 +1639,9 @@ mod tests {
     fn only_the_primary_takes_device_events() {
         let (primary, device) = (id(1), id(2));
         assert!(accepts(&leaf(1), &device, &primary, &primary));
+        // each device keeps the leaf of another device
+        let other = id(3);
+        assert!(accepts(&leaf(1), &device, &other, &primary));
         assert!(!accepts(&leaf(1), &device, &device, &primary));
         assert!(!accepts(&leaf(1), &primary, &primary, &primary));
         assert!(!accepts(&leaf(2), &device, &primary, &primary));

@@ -792,9 +792,15 @@ impl Client {
     /// leaves of the removed device, and old leaves with no owner. It
     /// starts when the self group commit is in.
     fn sweep_removed(&mut self) -> Result<()> {
+        #[cfg(feature = "test-hooks")]
+        let tell = !self.hold_leaves;
+        #[cfg(not(feature = "test-hooks"))]
+        let tell = true;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            transfer::tell_leaves(&mut state)?;
+            if tell {
+                transfer::tell_leaves(&mut state)?;
+            }
             let Some(own) = state.own.clone() else {
                 return state.save(conn);
             };

@@ -615,6 +615,12 @@ mod tests {
                 leaves_sent: Vec::new(),
                 removing: Vec::new(),
                 sweep: Vec::new(),
+                tokens_told: Vec::new(),
+                rotation: None,
+                returned: Vec::new(),
+                tokens_unsent: false,
+                tokens_seq: 0,
+                skipped_tokens: None,
             }),
         }
     }

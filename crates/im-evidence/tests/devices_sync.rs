@@ -6,7 +6,7 @@ use common::devices::{
     stock_of, sync_all, texts,
 };
 use common::{named, Fixture, PASSWORD};
-use im_core::client::{Client, Verification};
+use im_core::client::{Client, Problem, Verification};
 use im_core::group::Role;
 use std::time::Duration;
 
@@ -508,6 +508,42 @@ fn a_partial_leave_commit_ends_with_the_person_gone() -> Result<()> {
     assert_eq!(lines_with(&bob, &group, "left")?, 1);
     assert!(alice.snapshot()?.chats.is_empty());
     assert!(phone.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_partial_leave_commit_marks_no_chat_lost() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut phone, group, _, p_group) =
+        shared_group(&fixture)?;
+    let mut laptop = fixture.client("a3")?;
+    link(&mut alice, &mut laptop, &mut [&mut phone, &mut bob], "Laptop")?;
+    for _ in 0..2 {
+        settle(&mut [&mut alice, &mut phone, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&group)?, 4);
+    // each commit takes one leaf, so a departing device sees its leaf
+    // go while another own leaf keeps the person in the group
+    Client::commit_only_first_leave(true);
+    phone.leave(p_group)?;
+    for _ in 0..24 {
+        for client in [&mut alice, &mut phone, &mut laptop, &mut bob] {
+            client.sync()?;
+            let chats = client.snapshot()?.chats;
+            assert!(chats.iter().all(|c| !matches!(
+                c.problem,
+                Some(Problem::Lost | Problem::LostPrimary)
+            )));
+            assert_eq!(client.self_outbox_lost()?, 0);
+        }
+    }
+    Client::commit_only_first_leave(false);
+    // no `lost` record reached the primary
+    assert_eq!(alice.lost_taken()?, 0);
+    assert_eq!(bob.snapshot()?.chats[0].members.len(), 1);
+    for client in [&alice, &phone, &laptop] {
+        assert!(client.snapshot()?.chats.is_empty());
+    }
     Ok(())
 }
 

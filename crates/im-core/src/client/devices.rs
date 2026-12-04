@@ -9,7 +9,7 @@ use super::state::*;
 use super::sync::{member, valid_package, Given};
 use super::tokens;
 use super::Problem;
-use super::{state, transfer, Client, ConnectionInfo, Connector};
+use super::{hash, state, transfer, Client, ConnectionInfo, Connector};
 use crate::group::{AnswerRef, MemberId};
 use crate::{
     chat_crypto::{
@@ -31,7 +31,7 @@ use crate::{
     vault::{Vault, WrongPassword},
 };
 use anyhow::{anyhow, ensure, Result};
-use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use im_wire::{Blob, Code, Fixed, Operation, Reply, Token, MAX_FETCH};
 use std::collections::BTreeSet;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
@@ -398,6 +398,12 @@ impl Client {
                 leaves_sent: Vec::new(),
                 removing: Vec::new(),
                 sweep: Vec::new(),
+                tokens_told: Vec::new(),
+                rotation: None,
+                returned: Vec::new(),
+                tokens_unsent: false,
+                tokens_seq: 0,
+                skipped_tokens: None,
             });
             state.save(conn)
         })
@@ -572,6 +578,12 @@ impl Client {
                 leaves_sent: Vec::new(),
                 removing: Vec::new(),
                 sweep: Vec::new(),
+                tokens_told: Vec::new(),
+                rotation: None,
+                returned: Vec::new(),
+                tokens_unsent: false,
+                tokens_seq: 0,
+                skipped_tokens: None,
             });
             state.save(conn)
         })?;
@@ -768,6 +780,16 @@ impl Client {
                 .filter_map(|chat| chat.group.clone())
                 .collect();
             let own = state.own.as_mut().ok_or_else(invalid)?;
+            // a device with the manage token takes the self log tokens
+            // from the removed device; a device with none cannot
+            own.rotation = match own.manage.clone() {
+                Some(old_manage) => Some(Rotation {
+                    write: token()?,
+                    manage: token()?,
+                    old_manage,
+                }),
+                None => None,
+            };
             own.pending = Some(PendingCommit {
                 commit: Blob::new(commit)?,
                 seq: None,
@@ -792,9 +814,22 @@ impl Client {
     /// leaves of the removed device, and old leaves with no owner. It
     /// starts when the self group commit is in.
     fn sweep_removed(&mut self) -> Result<()> {
+        #[cfg(feature = "test-hooks")]
+        let tell = !self.hold_leaves;
+        #[cfg(not(feature = "test-hooks"))]
+        let tell = true;
+        #[cfg(feature = "test-hooks")]
+        let give = !self.hold_tokens;
+        #[cfg(not(feature = "test-hooks"))]
+        let give = true;
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            transfer::tell_leaves(&mut state)?;
+            if tell {
+                transfer::tell_leaves(&mut state)?;
+            }
+            if give {
+                give_tokens(&mut state);
+            }
             let Some(own) = state.own.clone() else {
                 return state.save(conn);
             };
@@ -882,6 +917,17 @@ impl Client {
         }
         self.await_link_welcome()?;
         self.read_offer()?;
+        #[cfg(feature = "test-hooks")]
+        let rotating = self
+            .state()?
+            .own
+            .as_ref()
+            .is_some_and(|own| own.rotation.is_some());
+        self.rotate_self()?;
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_self_rotation && rotating {
+            return Err(anyhow!("stopped after the self rotation"));
+        }
         self.append_self_commit()?;
         self.read_self_log()?;
         self.sweep_removed()?;
@@ -1010,14 +1056,19 @@ impl Client {
                 .clone()
                 .and_then(|own| own.offer)
                 .map_or(offer.after, |offer| offer.after);
-            let Reply::Joins { requests } =
+            let fetched =
                 self.first_mailbox()?.request(Operation::FetchJoins {
                     log: log.log.clone(),
                     manage: manage.clone(),
                     join_box: offer.join_box.clone(),
                     after,
-                })?
-            else {
+                });
+            // another device rotated the tokens: this pass skips the
+            // box, the self log gives the new ones for the next pass
+            if fetched.as_ref().is_err_and(unauthorized) {
+                return Ok(());
+            }
+            let Reply::Joins { requests } = fetched? else {
                 return Err(anyhow!("unexpected service response"));
             };
             let found = self.vault.transaction(|conn| {
@@ -1090,6 +1141,82 @@ impl Client {
                 return Ok(());
             }
         }
+    }
+
+    /// Sets the new self log tokens of a removal on the service, before
+    /// its commit goes. The old manage token goes first; a refusal tries
+    /// the new one, which a lost reply set. When the service refuses
+    /// both, another device rotated first: the commit of this device
+    /// goes, and the tokens come from the other removal.
+    fn rotate_self(&mut self) -> Result<()> {
+        let Some(own) = self.state()?.own.clone() else {
+            return Ok(());
+        };
+        let (Some(rotation), Some(pending), Some(log), Some(gid)) =
+            (own.rotation, own.pending, own.log, own.gid)
+        else {
+            return Ok(());
+        };
+        if pending.seq.is_some() {
+            return Ok(());
+        }
+        let operation = |manage: &Token| Operation::RotateTokens {
+            log: log.log.clone(),
+            manage: manage.clone(),
+            read_hash: hash(&log.read),
+            write_hash: hash(&rotation.write),
+            manage_hash: hash(&rotation.manage),
+        };
+        let mailbox = self.first_mailbox()?;
+        if let Err(first) =
+            mailbox.request(operation(&rotation.old_manage))
+        {
+            if let Err(second) =
+                mailbox.request(operation(&rotation.manage))
+            {
+                // only a refused manage token: a busy service is not
+                // the rotation of another device
+                let refused =
+                    unauthorized(&first) && unauthorized(&second);
+                if !refused {
+                    return Err(second);
+                }
+                return self.vault.transaction(|conn| {
+                    let mut state = State::load(conn)?;
+                    chat_crypto::clear_pending(conn, &gid)?;
+                    // the device stays in the list, so the sweep
+                    // drops it from `removing`, as after a lost commit
+                    if let Some(own) = state.own.as_mut() {
+                        own.pending = None;
+                        own.rotation = None;
+                    }
+                    state.save(conn)
+                });
+            }
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            transfer::took_tokens(
+                &mut state,
+                rotation.write.clone(),
+                rotation.manage.clone(),
+            );
+            if let Some(own) = state.own.as_mut() {
+                own.rotation = None;
+                // each tokens record before this one is older, also
+                // when the service refuses the commit
+                own.tokens_unsent = true;
+                own.skipped_tokens = None;
+                // the record waits for the merge of the commit: only
+                // the staying devices can open it
+                own.outbox.push(transfer::SelfApp::Tokens {
+                    version: transfer::EVENT_VERSION,
+                    write: rotation.write.clone(),
+                    manage: rotation.manage.clone(),
+                });
+            }
+            state.save(conn)
+        })
     }
 
     fn append_self_commit(&mut self) -> Result<()> {
@@ -1168,7 +1295,11 @@ impl Client {
                 return Err(anyhow!("unexpected service response"));
             };
             let count = records.len();
-            self.vault.transaction(|conn| {
+            #[cfg(feature = "test-hooks")]
+            let hold = self.hold_returns;
+            #[cfg(not(feature = "test-hooks"))]
+            let hold = false;
+            let taken = self.vault.transaction(|conn| {
                 let mut state = State::load(conn)?;
                 let own = state.own.as_mut().ok_or_else(invalid)?;
                 let mut joined = Vec::new();
@@ -1214,14 +1345,31 @@ impl Client {
                     }
                 }
                 transfer::start(&mut state, &joined);
+                let mut taken = 0;
                 for (bytes, from, seq) in &events {
+                    // a test counts the `lost` records, and can hold them
+                    if cfg!(feature = "test-hooks")
+                        && transfer::takes_lost(&state, bytes, from)
+                    {
+                        taken += 1;
+                        if hold {
+                            continue;
+                        }
+                    }
                     transfer::receive(
                         conn, &mut state, bytes, from, *seq,
                     )?;
                 }
                 super::own_data::apply_waiting(&mut state);
-                state.save(conn)
+                state.save(conn)?;
+                Ok(taken)
             })?;
+            #[cfg(feature = "test-hooks")]
+            {
+                self.lost_taken += taken;
+            }
+            #[cfg(not(feature = "test-hooks"))]
+            let _ = taken;
             if count < MAX_FETCH as usize {
                 return Ok(());
             }
@@ -1345,4 +1493,115 @@ fn remove_leaves(
         title: None,
     });
     Ok(())
+}
+
+/// The service refused the token of a request.
+fn unauthorized(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    )
+}
+
+/// The primary gives the write and manage tokens of the self log to
+/// each listed own device once. It waits for a settled epoch: no self
+/// commit is pending, so each listed device can read the record.
+fn give_tokens(state: &mut State) {
+    let Some(own) = state.own.as_mut() else { return };
+    let (Some(list), Some(log), Some(manage)) =
+        (own.devices.as_ref(), own.log.as_ref(), own.manage.as_ref())
+    else {
+        return;
+    };
+    if list.primary != own.leaf || own.pending.is_some() {
+        return;
+    }
+    let listed = list.leaves();
+    let missing = listed
+        .iter()
+        .any(|leaf| *leaf != own.leaf && !own.tokens_told.contains(leaf));
+    if !missing {
+        return;
+    }
+    own.outbox.push(transfer::SelfApp::Tokens {
+        version: transfer::EVENT_VERSION,
+        write: log.write.clone(),
+        manage: manage.clone(),
+    });
+    own.tokens_told = listed.into_iter().collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::LogRef;
+
+    fn id(byte: u8) -> MemberId {
+        MemberId(Fixed([byte; 32]))
+    }
+
+    /// A primary with one more device, its self log and manage token.
+    fn two_devices() -> State {
+        let primary = id(1);
+        let mut state = transfer::tests::primary_state(&primary);
+        let own = state.own.as_mut().unwrap();
+        let entry = |leaf: MemberId| DeviceEntry {
+            leaf,
+            name: "device".to_owned(),
+            added_at: 0,
+        };
+        own.devices = Some(SelfState {
+            devices: vec![entry(id(1)), entry(id(2))],
+            primary,
+        });
+        own.log = Some(LogRef {
+            log: Fixed([3; 32]),
+            read: Fixed([4; 32]),
+            write: Fixed([5; 32]),
+        });
+        own.manage = Some(Fixed([6; 32]));
+        state
+    }
+
+    fn tokens(state: &State) -> usize {
+        let own = state.own.as_ref().unwrap();
+        let is_tokens = |app: &&transfer::SelfApp| {
+            matches!(app, transfer::SelfApp::Tokens { .. })
+        };
+        own.outbox.iter().filter(is_tokens).count()
+    }
+
+    #[test]
+    fn the_primary_gives_the_tokens_once() {
+        let mut state = two_devices();
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 1);
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 1);
+    }
+
+    #[test]
+    fn the_primary_gives_no_tokens_while_a_commit_waits() {
+        let mut state = two_devices();
+        state.own.as_mut().unwrap().pending = Some(PendingCommit {
+            commit: Blob::new(vec![1; 16]).unwrap(),
+            seq: None,
+            welcome: None,
+            replies: Vec::new(),
+            access: Vec::new(),
+            close: Vec::new(),
+            user: true,
+            rotated: false,
+            exclude: Vec::new(),
+            leaving: None,
+            device: None,
+            rekey: None,
+            title: None,
+        });
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 0);
+        state.own.as_mut().unwrap().pending = None;
+        give_tokens(&mut state);
+        assert_eq!(tokens(&state), 1);
+    }
 }

@@ -654,6 +654,18 @@ impl Fixture {
         *self.shared.rotations.lock().unwrap()
     }
 
+    /// The number of appends to a log that the server took.
+    #[allow(dead_code)]
+    pub fn appends_to(&self, log: &im_wire::LogId) -> usize {
+        let appends = self.shared.appends.lock().unwrap();
+        appends
+            .iter()
+            .filter(|op| {
+                matches!(op, Operation::Append { log: l, .. } if l == log)
+            })
+            .count()
+    }
+
     #[allow(dead_code)]
     pub fn unauthorized_appends(&self) -> usize {
         *self.shared.refused.lock().unwrap()

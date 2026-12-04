@@ -28,9 +28,11 @@ so.
 each own device can remove another own device of the profile, after the
 password: Remove in Devices of `tnom-gui`, or `/device remove NAME` in
 `tnom`. the removed device leaves the profile and each chat, and the groups
-rotate their tokens. a direct chat does not rotate its tokens yet, and the
-manage token of the own log stays on the first device (see
-[backlog](docs/backlog.md), "device removal residuals").
+rotate their tokens, and so does the own log, so a removed device cannot
+lock the others out of it. a direct chat does not rotate its tokens yet
+(see [backlog](docs/backlog.md), "device removal residuals"). a device that
+a removal took from a chat by mistake shows the chat as lost, and your main
+device brings it back with its history.
 
 an idle client sends no request but one `watch` a minute to each server:
 the server answers it when a watched log has a new record, and the client

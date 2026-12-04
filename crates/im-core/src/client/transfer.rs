@@ -5,7 +5,7 @@
 use super::gateway::{Gateway, GatewayId};
 use super::state::*;
 use super::sync::valid_package;
-use super::{Client, ConnectionInfo};
+use super::{Client, ConnectionInfo, ReturnView};
 use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
@@ -104,6 +104,12 @@ pub(super) enum SelfApp {
         key: Secret,
         chats: Vec<(Blob, u32)>,
     },
+    /// The current write and manage tokens of the self log, for each
+    /// other own device. A newer record replaces an older one.
+    Tokens { version: u16, write: Token, manage: Token },
+    /// A commit took this device from the chat while it stays an own
+    /// device: the primary can add it again.
+    Lost { version: u16, gid: Blob },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -229,7 +235,9 @@ impl SelfApp {
             | Self::HistoryAsk { version, .. }
             | Self::Note { version, .. }
             | Self::NoteDeleted { version, .. }
-            | Self::History { version, .. } => *version,
+            | Self::History { version, .. }
+            | Self::Tokens { version, .. }
+            | Self::Lost { version, .. } => *version,
         }
     }
 }
@@ -254,9 +262,10 @@ fn accepts(
         SelfApp::Welcome { to, .. } => {
             to == own && ((from == primary) != (own == primary))
         }
-        SelfApp::Leaf { .. } | SelfApp::Package { .. } => {
-            own == primary && from != primary
-        }
+        // Each device keeps the leaf of a new device as a binding, and
+        // only the primary goes on with the transfer.
+        SelfApp::Leaf { .. } => from != own,
+        SelfApp::Package { .. } => own == primary && from != primary,
         SelfApp::Root { .. } => own == primary && from != primary,
         SelfApp::Adopt { to, .. } | SelfApp::Rooted { to, .. } => {
             from == primary && to == own && own != primary
@@ -267,18 +276,23 @@ fn accepts(
         | SelfApp::Data { .. }
         | SelfApp::Note { .. }
         | SelfApp::NoteDeleted { .. } => from != own,
+        // The primary sends it; a device that removed another may too.
+        SelfApp::Tokens { .. } => from != own,
         SelfApp::HistoryAsk { .. } => own == primary && from != own,
         SelfApp::History { to, .. } => {
             from == primary && to == own && own != primary
         }
+        // Only the primary can add a device to a chat again.
+        SelfApp::Lost { .. } => own == primary && from != own,
     }
 }
 
 /// A chat that a new device can join: a ready direct chat or group,
 /// on any gateway (the offer names a gateway that is not the first).
-/// A departing chat is hidden and goes to no device.
+/// A departing chat is hidden and goes to no device; a lost chat can
+/// add no device.
 pub(super) fn transferable(chat: &Chat) -> bool {
-    if chat.departing {
+    if chat.departing || chat.lost {
         return false;
     }
     let joinable = match chat.kind {
@@ -397,6 +411,23 @@ pub(super) fn start(state: &mut State, devices: &[MemberId]) {
     }
 }
 
+/// Whether this device takes the event as a `lost` record: a test
+/// counts these records.
+pub(super) fn takes_lost(
+    state: &State,
+    bytes: &[u8],
+    from: &MemberId,
+) -> bool {
+    let Ok(app @ SelfApp::Lost { .. }) =
+        serde_json::from_slice::<SelfApp>(bytes)
+    else {
+        return false;
+    };
+    let Some(own) = &state.own else { return false };
+    let Some(devices) = &own.devices else { return false };
+    accepts(&app, from, &own.leaf, &devices.primary)
+}
+
 /// Handles one self group event from the own leaf `from`.
 pub(super) fn receive(
     conn: &Connection,
@@ -420,7 +451,12 @@ pub(super) fn receive(
     skip_bad(match app {
         SelfApp::Offer { chat, .. } => offered(conn, state, *chat),
         SelfApp::Leaf { gid, leaf, .. } => {
-            leaf_made(conn, state, gid.data(), from, &leaf)
+            bound(state, from, gid.data(), &leaf);
+            if is_primary {
+                leaf_made(conn, state, gid.data(), from, &leaf)
+            } else {
+                Ok(())
+            }
         }
         SelfApp::Link { gid, link, .. } => {
             linked(conn, state, gid.data(), &link)
@@ -448,6 +484,16 @@ pub(super) fn receive(
         SelfApp::Left { gid, .. } => left(conn, state, gid.data()),
         SelfApp::Leaves { leaves, .. } => {
             told_leaves(state, from, leaves);
+            Ok(())
+        }
+        SelfApp::Tokens { write, manage, .. } => {
+            // the tokens of an own rotation that did not go yet are the
+            // newest, and so are the own tokens of a later seq
+            if !own.tokens_unsent && seq >= own.tokens_seq {
+                took_tokens(state, write, manage);
+            } else if own.tokens_unsent {
+                skipped_tokens(state, seq, write, manage);
+            }
             Ok(())
         }
         SelfApp::Gateway { grant, .. } => {
@@ -479,6 +525,9 @@ pub(super) fn receive(
                 chats,
             );
             Ok(())
+        }
+        SelfApp::Lost { gid, .. } => {
+            brought_back(conn, state, from, gid.data())
         }
     })
 }
@@ -709,6 +758,140 @@ pub(super) fn queue_left(state: &mut State, gid: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a commit that takes the own leaf from a chat makes it lost:
+/// this device stays an own device, and the chat is not departing (a
+/// leave can take the own leaves in parts).
+pub(super) fn detects_loss(state: &State, index: usize) -> bool {
+    state.listed() && !state.chats[index].departing
+}
+
+/// A commit took this device from a chat, and it stays an own device.
+/// The chat keeps its history and sends nothing, and the primary hears
+/// it one time by the self outbox, which a stop keeps.
+pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
+    let chat = &mut state.chats[index];
+    if chat.lost {
+        return Ok(());
+    }
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    chat.lost = true;
+    chat.pending_commit = None;
+    drop_sealed(state, index);
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    // no device adds the primary again
+    if own.devices.as_ref().is_some_and(|list| list.primary == own.leaf) {
+        return Ok(());
+    }
+    own.outbox.push(SelfApp::Lost {
+        version: EVENT_VERSION,
+        gid: Blob::new(gid)?,
+    });
+    Ok(())
+}
+
+/// The problem of a lost chat: the primary does not come back.
+pub(super) fn lost_problem(state: &State) -> super::Problem {
+    let own = state.own.as_ref();
+    let primary = own.is_some_and(|own| {
+        own.devices.as_ref().is_some_and(|list| list.primary == own.leaf)
+    });
+    if primary {
+        super::Problem::LostPrimary
+    } else {
+        super::Problem::Lost
+    }
+}
+
+/// Drops the waiting records of a chat that are sealed to an epoch
+/// that this device left. A text among them shows as failed; a
+/// deletion stays, because it is not sealed.
+fn drop_sealed(state: &mut State, index: usize) {
+    let chat = &mut state.chats[index];
+    state.outbox.retain(|item| {
+        if item.chat != chat.id {
+            return true;
+        }
+        match &item.purpose {
+            Purpose::Erase { .. } => true,
+            Purpose::Text { message } => {
+                let at = chat.messages.iter().position(|entry| {
+                    entry.id == *message
+                        && entry.delivery == super::Delivery::Queued
+                });
+                if let Some(at) = at {
+                    chat.messages.entry_mut(at).delivery =
+                        super::Delivery::Failed;
+                }
+                false
+            }
+            _ => false,
+        }
+    });
+}
+
+/// The most returns that the primary keeps for the notices.
+pub(super) const MAX_RETURNED: usize = 20;
+
+/// The primary adds an own device again to a chat that a removal took
+/// it from, by a new transfer. A device that is not listed, or a chat
+/// where this device holds no root, gets nothing.
+fn brought_back(
+    conn: &Connection,
+    state: &mut State,
+    from: &MemberId,
+    gid: &[u8],
+) -> Result<()> {
+    let own = state.own.as_ref().ok_or_else(invalid)?;
+    let listed = own
+        .devices
+        .as_ref()
+        .is_some_and(|list| list.leaves().contains(from));
+    let Some(index) = chat_of(state, gid) else { return Ok(()) };
+    let chat = &state.chats[index];
+    if !listed
+        || !transferable(chat)
+        || load_signer(conn, &chat.own).is_err()
+    {
+        return Ok(());
+    }
+    let at = now()?;
+    let own = state.own.as_mut().ok_or_else(invalid)?;
+    // a repeat of the loss, while the transfer is open, is no new return
+    let open = own.transfer.iter().any(|t| {
+        t.gid == gid && t.device == *from && t.step != Step::Done
+    });
+    own.transfer.retain(|t| !(t.gid == gid && t.device == *from));
+    // the old leaf of the device is not in the chat now
+    own.bindings.retain(|b| !(b.gid == gid && b.device == *from));
+    own.transfer.push(Transfer {
+        gid: gid.to_vec(),
+        device: from.clone(),
+        step: Step::Waiting(WaitReason::OldPeer),
+        not_before: 0,
+        package: None,
+        late: Vec::new(),
+    });
+    if !open {
+        own.returned.push(Returned {
+            device: from.clone(),
+            gid: gid.to_vec(),
+            at,
+        });
+    }
+    let extra = own.returned.len().saturating_sub(MAX_RETURNED);
+    own.returned.drain(..extra);
+    Ok(())
+}
+
+/// Whether an offer of the chat `gid` can go here: a new chat, or a
+/// lost chat of the same root that comes back.
+fn takes_offer(state: &State, gid: &[u8], root: &MemberId) -> bool {
+    chat_of(state, gid).is_none_or(|index| {
+        let chat = &state.chats[index];
+        chat.lost && chat.own == *root
+    })
+}
+
 /// A new device makes its leaf for an offered chat.
 fn offered(
     conn: &Connection,
@@ -717,7 +900,7 @@ fn offered(
 ) -> Result<()> {
     let gid = offer.gid.data().to_vec();
     let peerless = offer.kind == GroupKind::Direct && offer.peer.is_none();
-    if peerless || chat_of(state, &gid).is_some() {
+    if peerless || !takes_offer(state, &gid, &offer.root) {
         return Ok(());
     }
     let own = state.own.as_mut().ok_or_else(invalid)?;
@@ -737,6 +920,20 @@ fn offered(
         maker: None,
     });
     Ok(())
+}
+
+/// Keeps the leaf that the own device `from` made in a chat, when no
+/// binding of it is there yet.
+fn bound(state: &mut State, from: &MemberId, gid: &[u8], leaf: &MemberId) {
+    let Some(own) = state.own.as_mut() else { return };
+    let binding = Binding {
+        device: from.clone(),
+        gid: gid.to_vec(),
+        leaf: leaf.clone(),
+    };
+    if !own.bindings.contains(&binding) {
+        own.bindings.push(binding);
+    }
 }
 
 /// The primary signs the new leaf with the root of the chat.
@@ -847,7 +1044,10 @@ fn welcomed(
     }) else {
         return Ok(());
     };
-    if state.chats.len() >= MAX_CHATS || chat_of(state, gid).is_some() {
+    let back = chat_of(state, gid);
+    let full = back.is_none() && state.chats.len() >= MAX_CHATS;
+    if full || !takes_offer(state, gid, &own.arrivals[position].offer.root)
+    {
         return Ok(());
     }
     let mut arrival = own.arrivals[position].clone();
@@ -862,24 +1062,43 @@ fn welcomed(
         Some(connection) => find_or_add(state, connection)?,
         None => state.home()?.id,
     };
-    let mut chat = match arrival.offer.kind {
+    // The group of a lost chat has the same ID: it goes first, and it
+    // comes back if the join fails.
+    if back.is_some() {
+        conn.execute_batch("SAVEPOINT lost_chat")?;
+        chat_crypto::forget(conn, gid)?;
+    }
+    let joined = match arrival.offer.kind {
         GroupKind::Direct => {
-            join_direct(conn, arrival, gid, payload, gateway)?
+            join_direct(conn, arrival, gid, payload, gateway)
         }
         GroupKind::Group => {
-            join_group_chat(conn, state, arrival, gid, payload, gateway)?
+            join_group_chat(conn, state, arrival, gid, payload, gateway)
         }
     };
+    if back.is_some() {
+        if joined.is_err() {
+            conn.execute_batch("ROLLBACK TO lost_chat")?;
+        }
+        conn.execute_batch("RELEASE lost_chat")?;
+    }
+    let mut chat = joined?;
     if maker.is_some() || !told.is_empty() {
         known_caps(&mut chat, told);
     }
-    // a chat that the primary moved here has older messages on the
-    // other devices; a chat that an own device made after the link
-    // (a maker) has none.
-    if maker.is_none() {
-        chat.add_moved_line(now()?);
+    if let Some(index) = back {
+        came_back(conn, &mut state.chats[index], chat)?;
+        // nothing of the old epoch goes out
+        drop_sealed(state, index);
+    } else {
+        // a chat that the primary moved here has older messages on the
+        // other devices; a chat that an own device made after the link
+        // (a maker) has none.
+        if maker.is_none() {
+            chat.add_moved_line(now()?);
+        }
+        state.chats.push(chat);
     }
-    state.chats.push(chat);
     if let Some(own) = state.own.as_mut() {
         own.arrivals.remove(position);
         if let Some(maker) = maker {
@@ -889,6 +1108,53 @@ fn welcomed(
                 gid: Blob::new(gid.to_vec())?,
             });
         }
+    }
+    Ok(())
+}
+
+/// A lost chat takes the group of its new leaf from `new`, the chat
+/// that the join made. It keeps its ID, history, own data, place, and
+/// verification of the same peer; the old leaf key goes.
+fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
+    let old_leaf = chat.leaf.clone().filter(|leaf| *leaf != chat.own);
+    chat.leaf = new.leaf;
+    chat.creator = new.creator;
+    // a check of another key is no check of this one
+    if chat.peer != new.peer {
+        chat.verified = None;
+    }
+    chat.peer = new.peer;
+    chat.log = new.log;
+    chat.manage = new.manage;
+    chat.cursor = new.cursor;
+    chat.stage = new.stage;
+    chat.writable = new.writable;
+    chat.group_state = new.group_state;
+    chat.candidate = None;
+    chat.pending_commit = None;
+    chat.requests = new.requests;
+    chat.box_cursors = new.box_cursors;
+    chat.closing = new.closing;
+    chat.refused_joiners = new.refused_joiners;
+    chat.leaving = false;
+    chat.departure_out = None;
+    chat.rotation = None;
+    chat.chain = new.chain;
+    chat.chain_points = new.chain_points;
+    chat.chain_broken = new.chain_broken;
+    // the old epochs keep what they showed
+    chat.history_differs |= new.history_differs;
+    chat.unexplained = new.unexplained;
+    chat.own_names = new.own_names;
+    chat.device_counts = new.device_counts;
+    chat.pending_join = None;
+    if !new.caps.is_empty() {
+        chat.caps = new.caps;
+    }
+    chat.name_members()?;
+    chat.lost = false;
+    if let Some(leaf) = old_leaf {
+        forget_signer(conn, &leaf)?;
     }
     Ok(())
 }
@@ -972,11 +1238,13 @@ fn join_group_chat(
     gateway: GatewayId,
 ) -> Result<Chat> {
     let offer = arrival.offer;
+    // a lost chat of this group ID is not active: it comes back
     let active: Vec<Vec<u8>> = state
         .chats
         .iter()
         .filter(|chat| !matches!(chat.stage, Stage::Closed))
         .filter_map(|chat| chat.group.clone())
+        .filter(|group| group != gid)
         .collect();
     let expected: Token = Fixed(gid.try_into()?);
     let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
@@ -1093,6 +1361,26 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
                 _ => TransferState::Soon,
             };
             Some(TransferView { chat: chat.id.clone(), state })
+        })
+        .collect()
+}
+
+/// The returns of own devices that the list still has, with the names
+/// of the device and of the chat. A removed device shows none.
+pub(super) fn return_views(state: &State) -> Vec<ReturnView> {
+    let Some(own) = &state.own else { return Vec::new() };
+    let Some(list) = &own.devices else { return Vec::new() };
+    own.returned
+        .iter()
+        .filter_map(|r| {
+            let entry =
+                list.devices.iter().find(|d| d.leaf == r.device)?;
+            let chat = &state.chats[chat_of(state, &r.gid)?];
+            Some(ReturnView {
+                device: entry.name.clone(),
+                chat: shown_label(chat),
+                at: r.at,
+            })
         })
         .collect()
 }
@@ -1362,8 +1650,13 @@ impl Client {
     }
 
     /// Sends the waiting self group events in order. A network failure
-    /// stops the flush and leaves the rest for the next call.
+    /// or a refused write token stops the flush and leaves the rest for
+    /// the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
+        #[cfg(feature = "test-hooks")]
+        if self.self_offline {
+            return Err(anyhow!("the self log cannot be reached"));
+        }
         loop {
             let state = self.state()?;
             let Some(own) = state.own.clone() else { return Ok(()) };
@@ -1415,6 +1708,14 @@ impl Client {
             );
             match appended {
                 Ok(Reply::Appended { seq }) => {
+                    #[cfg(feature = "test-hooks")]
+                    if self.lose_tokens_reply
+                        && matches!(next, SelfApp::Tokens { .. })
+                    {
+                        self.lose_tokens_reply = false;
+                        self.self_offline = true;
+                        return Err(anyhow!("the reply is lost"));
+                    }
                     self.drop_self_event(Some(seq))?;
                 }
                 Ok(_) => {
@@ -1422,13 +1723,20 @@ impl Client {
                 }
                 Err(error) => {
                     // Only a final refusal drops the event.
-                    let retry = match error.downcast_ref::<ServiceError>()
-                    {
-                        Some(ServiceError(code)) => {
-                            matches!(code, Code::Unavailable | Code::Quota)
+                    let code = error
+                        .downcast_ref::<ServiceError>()
+                        .map(|ServiceError(code)| code);
+                    // another device rotated the tokens: the event waits
+                    // for the new ones, which come with the self log
+                    if code == Some(&Code::Unauthorized) {
+                        if self.take_skipped_tokens()? {
+                            continue;
                         }
-                        None => true,
-                    };
+                        return Ok(());
+                    }
+                    let retry = code.is_none_or(|code| {
+                        matches!(code, Code::Unavailable | Code::Quota)
+                    });
                     if retry {
                         return Err(error);
                     }
@@ -1438,32 +1746,60 @@ impl Client {
         }
     }
 
+    /// After a refused own `tokens` record, takes the kept tokens of
+    /// another device; true when it took them.
+    fn take_skipped_tokens(&mut self) -> Result<bool> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if !took_skipped_tokens(&mut state) {
+                return Ok(false);
+            }
+            state.save(conn)?;
+            Ok(true)
+        })
+    }
+
     /// Removes the first waiting event: appended at `seq`, or dropped
     /// for good (`None`).
     fn drop_self_event(&mut self, seq: Option<u64>) -> Result<()> {
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
-            let Some(own) = state.own.as_mut() else {
-                return Ok(());
-            };
-            if own.outbox.is_empty() {
-                return Ok(());
-            }
-            match own.outbox.remove(0) {
-                SelfApp::Data { data, .. } => match seq {
-                    Some(seq) => {
-                        super::own_data::sent(&mut state, &data, seq)
-                    }
-                    None => super::own_data::dropped(&mut state, &data),
-                },
-                SelfApp::Note { id, .. } if seq.is_some() => {
-                    super::saved::note_sent(&mut state, &id);
-                }
-                _ => {}
-            }
+            sent_self_event(&mut state, seq)?;
             state.save(conn)
         })
     }
+}
+
+/// Removes the first waiting self event from the state: appended at
+/// `seq`, or dropped for good (`None`).
+fn sent_self_event(state: &mut State, seq: Option<u64>) -> Result<()> {
+    let Some(own) = state.own.as_mut() else {
+        return Ok(());
+    };
+    if own.outbox.is_empty() {
+        return Ok(());
+    }
+    match own.outbox.remove(0) {
+        SelfApp::Data { data, .. } => match seq {
+            Some(seq) => super::own_data::sent(state, &data, seq),
+            None => super::own_data::dropped(state, &data),
+        },
+        SelfApp::Note { id, .. } if seq.is_some() => {
+            super::saved::note_sent(state, &id);
+        }
+        // the other devices can read the tokens of this device now; a
+        // dropped record keeps them on this device only
+        SelfApp::Tokens { .. } => {
+            if let Some(seq) = seq {
+                own.tokens_unsent = false;
+                own.tokens_seq = seq;
+                // a skipped record came before the own one
+                own.skipped_tokens = None;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 #[cfg(feature = "test-hooks")]
@@ -1552,6 +1888,53 @@ fn told_leaves(
     }));
 }
 
+/// Takes the write and manage tokens of the self log from another own
+/// device. A `Tokens` record that waits in the outbox is stale now: it
+/// must not send older tokens over these.
+pub(super) fn took_tokens(state: &mut State, write: Token, manage: Token) {
+    let Some(own) = state.own.as_mut() else { return };
+    if let Some(log) = own.log.as_mut() {
+        log.write = write;
+    }
+    own.manage = Some(manage);
+    own.outbox.retain(|app| !matches!(app, SelfApp::Tokens { .. }));
+}
+
+/// Keeps a `tokens` record of another device that came while the own
+/// tokens were not sent: the newest one by seq.
+fn skipped_tokens(
+    state: &mut State,
+    seq: u64,
+    write: Token,
+    manage: Token,
+) {
+    let Some(own) = state.own.as_mut() else { return };
+    if own.skipped_tokens.as_ref().is_none_or(|(kept, ..)| *kept < seq) {
+        own.skipped_tokens = Some((seq, write, manage));
+    }
+}
+
+/// The service refused the own waiting `tokens` record: the record
+/// went in before, but its reply was lost, and another device rotated
+/// the tokens after it. Takes the newest tokens record of another
+/// device that was kept. False when no record is kept: the event then
+/// waits for the tokens.
+fn took_skipped_tokens(state: &mut State) -> bool {
+    let Some(own) = state.own.as_mut() else { return false };
+    if !own.tokens_unsent
+        || !matches!(own.outbox.first(), Some(SelfApp::Tokens { .. }))
+    {
+        return false;
+    }
+    let Some((seq, write, manage)) = own.skipped_tokens.take() else {
+        return false;
+    };
+    own.tokens_unsent = false;
+    own.tokens_seq = seq;
+    took_tokens(state, write, manage);
+    true
+}
+
 /// Tells the other own devices the leaf of this device in each chat,
 /// when the list changed since the last time.
 pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
@@ -1578,7 +1961,7 @@ pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use im_wire::Fixed;
 
@@ -1619,6 +2002,9 @@ mod tests {
     fn only_the_primary_takes_device_events() {
         let (primary, device) = (id(1), id(2));
         assert!(accepts(&leaf(1), &device, &primary, &primary));
+        // each device keeps the leaf of another device
+        let other = id(3);
+        assert!(accepts(&leaf(1), &device, &other, &primary));
         assert!(!accepts(&leaf(1), &device, &device, &primary));
         assert!(!accepts(&leaf(1), &primary, &primary, &primary));
         assert!(!accepts(&leaf(2), &device, &primary, &primary));
@@ -1752,7 +2138,167 @@ mod tests {
         assert!(!accepts(&welcome_for(other), &primary, &own, &primary));
     }
 
-    fn primary_state(primary: &MemberId) -> State {
+    #[test]
+    fn a_device_takes_tokens_only_from_another_device() {
+        let (primary, own, other) = (id(1), id(2), id(3));
+        let tokens = SelfApp::Tokens {
+            version: EVENT_VERSION,
+            write: Fixed([5; 32]),
+            manage: Fixed([6; 32]),
+        };
+        assert!(accepts(&tokens, &primary, &own, &primary));
+        // a device that removed another sends them too
+        assert!(accepts(&tokens, &other, &own, &primary));
+        assert!(!accepts(&tokens, &own, &own, &primary));
+        assert!(!accepts(&tokens, &primary, &primary, &primary));
+    }
+
+    /// The state of device 2, which removed a device and rotated: its
+    /// tokens record waits, and no commit is pending.
+    fn remover_state() -> State {
+        use crate::group::{DeviceEntry, SelfState};
+        let mut state = primary_state(&id(2));
+        let own = state.own.as_mut().unwrap();
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        own.devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        own.log = Some(LogRef {
+            log: Fixed([3; 32]),
+            read: Fixed([4; 32]),
+            write: Fixed([7; 32]),
+        });
+        own.manage = Some(Fixed([8; 32]));
+        // the rotation of this device: its record waits, and the
+        // commit append was refused, so no commit is pending
+        own.tokens_unsent = true;
+        own.outbox.push(SelfApp::Tokens {
+            version: EVENT_VERSION,
+            write: Fixed([7; 32]),
+            manage: Fixed([8; 32]),
+        });
+        state
+    }
+
+    fn tokens_record(byte: u8) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&SelfApp::Tokens {
+            version: EVENT_VERSION,
+            write: Fixed([byte; 32]),
+            manage: Fixed([byte + 1; 32]),
+        })?)
+    }
+
+    #[test]
+    fn a_remover_keeps_its_unsent_tokens() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let mut state = remover_state();
+        let old = tokens_record(5)?;
+        vault.transaction(|conn| {
+            receive(conn, &mut state, &old, &id(1), 9)
+        })?;
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
+        assert_eq!(own.log.as_ref().unwrap().write, Fixed([7; 32]));
+        assert_eq!(own.outbox.len(), 1);
+        // another record keeps the mark; the appended tokens clear it
+        state.own.as_mut().unwrap().outbox.insert(0, leaf(EVENT_VERSION));
+        sent_self_event(&mut state, None)?;
+        assert!(state.own.as_ref().unwrap().tokens_unsent);
+        sent_self_event(&mut state, Some(10))?;
+        assert!(!state.own.as_ref().unwrap().tokens_unsent);
+        // a record before the own one is older, also when it is read
+        // after the own append
+        vault.transaction(|conn| {
+            receive(conn, &mut state, &old, &id(1), 9)
+        })?;
+        assert_eq!(
+            state.own.as_ref().unwrap().manage,
+            Some(Fixed([8; 32]))
+        );
+        vault.transaction(|conn| {
+            receive(conn, &mut state, &old, &id(1), 11)
+        })?;
+        assert_eq!(
+            state.own.as_ref().unwrap().manage,
+            Some(Fixed([6; 32]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_remover_with_a_lost_reply_takes_the_kept_tokens() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let mut state = remover_state();
+        // no record is kept: the refused own record waits
+        assert!(!took_skipped_tokens(&mut state));
+        assert_eq!(state.own.as_ref().unwrap().outbox.len(), 1);
+        // the newest skipped record is kept
+        for (byte, seq) in [(20, 12), (30, 13), (40, 11)] {
+            let record = tokens_record(byte)?;
+            vault.transaction(|conn| {
+                receive(conn, &mut state, &record, &id(1), seq)
+            })?;
+        }
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
+        assert_eq!(own.skipped_tokens.as_ref().unwrap().0, 13);
+        // the refusal of the own record takes the kept tokens
+        assert!(took_skipped_tokens(&mut state));
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.manage, Some(Fixed([31; 32])));
+        assert_eq!(own.log.as_ref().unwrap().write, Fixed([30; 32]));
+        assert!(own.outbox.is_empty());
+        assert!(!own.tokens_unsent);
+        assert_eq!(own.tokens_seq, 13);
+        assert_eq!(own.skipped_tokens, None);
+        // an appended own record clears the kept one: it was older
+        let mut state = remover_state();
+        let record = tokens_record(20)?;
+        vault.transaction(|conn| {
+            receive(conn, &mut state, &record, &id(1), 12)
+        })?;
+        sent_self_event(&mut state, Some(14))?;
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.skipped_tokens, None);
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
+        Ok(())
+    }
+
+    #[test]
+    fn a_newer_tokens_record_drops_a_waiting_one() {
+        let me = id(1);
+        let mut state = primary_state(&me);
+        let own = state.own.as_mut().unwrap();
+        own.log = Some(LogRef {
+            log: Fixed([3; 32]),
+            read: Fixed([4; 32]),
+            write: Fixed([5; 32]),
+        });
+        own.outbox.push(SelfApp::Tokens {
+            version: EVENT_VERSION,
+            write: Fixed([5; 32]),
+            manage: Fixed([6; 32]),
+        });
+        own.outbox.push(leaf(EVENT_VERSION));
+        took_tokens(&mut state, Fixed([7; 32]), Fixed([8; 32]));
+        let own = state.own.as_ref().unwrap();
+        assert!(!own
+            .outbox
+            .iter()
+            .any(|app| matches!(app, SelfApp::Tokens { .. })));
+        assert_eq!(own.outbox.len(), 1);
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
+        let log = own.log.as_ref().unwrap();
+        assert_eq!(log.write, Fixed([7; 32]));
+        assert_eq!(log.read, Fixed([4; 32]));
+    }
+
+    pub(in crate::client) fn primary_state(primary: &MemberId) -> State {
         let own = OwnDevices {
             gid: Some(vec![1; 16]),
             leaf: primary.clone(),
@@ -1781,6 +2327,12 @@ mod tests {
             leaves_sent: Vec::new(),
             removing: Vec::new(),
             sweep: Vec::new(),
+            tokens_told: Vec::new(),
+            rotation: None,
+            returned: Vec::new(),
+            tokens_unsent: false,
+            tokens_seq: 0,
+            skipped_tokens: None,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(
@@ -1881,6 +2433,262 @@ mod tests {
         })?;
         let own = state.own.as_ref().unwrap();
         assert!(own.arrivals.is_empty() && own.outbox.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_departing_or_removed_device_loses_no_chat() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let mut state = primary_state(&id(1));
+        state.chats.push(Chat::new(id(9), Stage::Ready, 0)?);
+        // no self group
+        assert!(!detects_loss(&state, 0));
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        assert!(detects_loss(&state, 0));
+        state.chats[0].departing = true;
+        assert!(!detects_loss(&state, 0));
+        state.chats[0].departing = false;
+        state.own.as_mut().unwrap().leaf = id(3);
+        assert!(!detects_loss(&state, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_primary_takes_a_lost_chat() {
+        let (primary, device) = (id(1), id(2));
+        let lost = SelfApp::Lost { version: EVENT_VERSION, gid: gid() };
+        assert!(accepts(&lost, &device, &primary, &primary));
+        assert!(!accepts(&lost, &primary, &primary, &primary));
+        assert!(!accepts(&lost, &primary, &device, &primary));
+    }
+
+    #[test]
+    fn a_lost_chat_tells_the_primary_one_time() -> Result<()> {
+        let mut state = primary_state(&id(1));
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.pending_commit = Some(PendingCommit {
+            commit: Blob::new(vec![1; 16])?,
+            seq: None,
+            welcome: None,
+            replies: Vec::new(),
+            access: Vec::new(),
+            close: Vec::new(),
+            user: true,
+            rotated: false,
+            exclude: Vec::new(),
+            leaving: None,
+            device: None,
+            rekey: None,
+            title: None,
+        });
+        state.chats.push(chat);
+        lost(&mut state, 0)?;
+        lost(&mut state, 0)?;
+        let chat = &state.chats[0];
+        assert!(chat.lost && chat.pending_commit.is_none());
+        assert!(!transferable(chat));
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.outbox.len(), 1);
+        assert!(matches!(
+            &own.outbox[0],
+            SelfApp::Lost { gid: lost, .. } if *lost == gid()
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_queued_text_of_a_lost_chat_fails() -> Result<()> {
+        let mut state = primary_state(&id(1));
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.messages.push(History {
+            id: "m".to_owned(),
+            outgoing: true,
+            text: "hi".to_owned(),
+            timestamp: 0,
+            delivery: super::super::Delivery::Queued,
+            sender: None,
+            seq: None,
+            record_token: None,
+            deleted: false,
+            event: None,
+        });
+        let id = chat.id.clone();
+        state.chats.push(chat);
+        let item = |purpose| Outgoing {
+            chat: id.clone(),
+            payload: Blob::new(vec![1; 8]).unwrap(),
+            purpose,
+            to: None,
+            record_hash: None,
+            attempted: false,
+            joiner: None,
+        };
+        state.outbox.push(item(Purpose::Text { message: "m".into() }));
+        state
+            .outbox
+            .push(item(Purpose::Erase { seq: 4, token: Fixed([2; 32]) }));
+        state.outbox.push(item(Purpose::Receipt));
+        lost(&mut state, 0)?;
+        let delivery = state.chats[0].messages[0].delivery;
+        assert_eq!(delivery, super::super::Delivery::Failed);
+        // a deletion is not sealed to an epoch: it waits
+        assert_eq!(state.outbox.len(), 1);
+        assert!(matches!(state.outbox[0].purpose, Purpose::Erase { .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn a_chat_that_comes_back_keeps_its_marks_of_the_old_epochs(
+    ) -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.lost = true;
+        chat.history_differs = true;
+        chat.peer = Some(id(6));
+        chat.verified = Some(Compared { own: id(9), peer: id(6), at: 1 });
+        let mut new = Chat::new(id(9), Stage::Ready, 0)?;
+        new.peer = Some(id(6));
+        vault.transaction(|conn| came_back(conn, &mut chat, new))?;
+        assert!(!chat.lost && chat.history_differs);
+        assert!(chat.verified.is_some());
+        // another peer key: the check was of the old key
+        chat.lost = true;
+        let mut new = Chat::new(id(9), Stage::Ready, 0)?;
+        new.peer = Some(id(7));
+        vault.transaction(|conn| came_back(conn, &mut chat, new))?;
+        assert!(chat.verified.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_chat_of_the_primary_tells_nobody() -> Result<()> {
+        use super::super::{Problem, LOST_PRIMARY_TEXT};
+        use crate::group::{DeviceEntry, SelfState};
+        let mut state = primary_state(&id(1));
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.kind = crate::group::GroupKind::Group;
+        let chat_id = chat.id.clone();
+        state.chats.push(chat);
+        lost(&mut state, 0)?;
+        assert!(state.chats[0].lost);
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        let problem = lost_problem(&state);
+        assert_eq!(problem, Problem::LostPrimary);
+        assert_eq!(problem.description(), LOST_PRIMARY_TEXT);
+        // a change of the group gets the same problem
+        let refused = |state: &State| {
+            let error = super::super::group::group_chat(state, &chat_id)
+                .expect_err("a lost chat takes no change");
+            error
+                .downcast_ref::<super::super::ClientProblem>()
+                .map(|p| p.0)
+        };
+        assert_eq!(refused(&state), Some(Problem::LostPrimary));
+        // another device waits for the primary
+        state.own.as_mut().unwrap().leaf = id(2);
+        assert_eq!(lost_problem(&state), Problem::Lost);
+        assert_eq!(refused(&state), Some(Problem::Lost));
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_chat_comes_back_only_to_a_listed_device() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let (_dir, mut vault) = vault();
+        let (device, stranger) = (id(2), id(3));
+        let entry = |leaf: &MemberId| DeviceEntry {
+            leaf: leaf.clone(),
+            name: "d".into(),
+            added_at: 0,
+        };
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(&id(1)), entry(&device)],
+            primary: id(1),
+        });
+        let root = vault.transaction(|conn| Ok(new_identity(conn)?.2))?;
+        let mut chat = Chat::new(root, Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.peer = Some(id(6));
+        chat.log = Some(LogRef {
+            log: Fixed([1; 32]),
+            read: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+        });
+        state.chats.push(chat);
+        let gid = gid().data().to_vec();
+        vault.transaction(|conn| {
+            brought_back(conn, &mut state, &stranger, &gid)?;
+            brought_back(conn, &mut state, &device, &gid)?;
+            brought_back(conn, &mut state, &device, &gid)
+        })?;
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.transfer.len(), 1);
+        assert_eq!(own.transfer[0].device, device);
+        assert_eq!(own.returned.len(), 1);
+        // a chat whose root is not on this device gets nothing
+        state.chats[0].own = id(7);
+        vault.transaction(|conn| {
+            brought_back(conn, &mut state, &device, &gid)
+        })?;
+        assert_eq!(state.own.as_ref().unwrap().returned.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_returns_keep_the_last_twenty() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let (_dir, mut vault) = vault();
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![DeviceEntry {
+                leaf: id(2),
+                name: "d".into(),
+                added_at: 0,
+            }],
+            primary: id(1),
+        });
+        let root = vault.transaction(|conn| Ok(new_identity(conn)?.2))?;
+        for byte in 0..25u8 {
+            let mut chat = Chat::new(root.clone(), Stage::Ready, 0)?;
+            chat.group = Some(vec![byte; 32]);
+            chat.peer = Some(id(6));
+            chat.log = Some(LogRef {
+                log: Fixed([1; 32]),
+                read: Fixed([2; 32]),
+                write: Fixed([3; 32]),
+            });
+            state.chats.push(chat);
+        }
+        vault.transaction(|conn| {
+            for byte in 0..25u8 {
+                brought_back(conn, &mut state, &id(2), &[byte; 32])?;
+            }
+            Ok(())
+        })?;
+        let returned = &state.own.as_ref().unwrap().returned;
+        assert_eq!(returned.len(), MAX_RETURNED);
+        assert_eq!(returned[0].gid, vec![5; 32]);
         Ok(())
     }
 

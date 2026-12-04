@@ -1063,8 +1063,45 @@ stays.
   of the own root that no staying device named: by the group rules in a
   group, as a device change in a direct chat. it does not wait for any
   device; a live device that did not tell its leaves yet goes from that
-  chat; it does not come back by itself (backlog, "device removal
-  residuals"), so all own devices are updated together.
+  chat. a device that sees such a commit marks the chat lost, commits and
+  sends nothing in it, and sends the self event `lost` with the group ID
+  once. its waiting records of that chat go, because they are sealed to an
+  epoch that it left: a waiting text shows as failed; a waiting erase of a
+  record stays, because it is not sealed. the primary, when it holds the
+  root of that chat, starts a new transfer of it to that device (a new join
+  at the current epoch); the device replaces the MLS group and keeps the
+  chat record, history, own data, the mark that the history differs, and
+  the verification when the peer key is the same. a message of the epochs
+  between the loss and the return is not readable by the returned device.
+- the primary itself can lose a chat: a remover that is not the primary
+  takes a leaf of the primary that the primary did not tell yet. no device
+  adds the primary again, so it sends no `lost`, and its chat line says to
+  leave the chat and ask a member for a new add.
+- each own device takes a `leaf` self event from another own device as a
+  binding of a leaf to a group, not only from the primary.
+- the remover rotates the self log tokens when it holds the manage token:
+  `rotate_tokens` with new write and manage tokens and the same read token,
+  before the append of the commit (the old manage token first, then the new
+  one; both refused means another device rotated first, and the commit is
+  dropped). it then sends the self event `tokens` with the write and manage
+  tokens in the new epoch. the primary gives a `tokens` event once to each
+  listed device that has not had it, in a settled epoch (also to devices
+  linked before this change). a device that takes `tokens` sets them and
+  drops its own waiting `tokens`. a remover marks its rotation as unsent
+  (stored) until its own `tokens` record is in the log; while the mark is
+  set, it skips each `tokens` record of another device, also after a final
+  refusal of its commit, and keeps the newest of them (by seq, stored). a
+  rotation needs the manage token of the remover, so another device can
+  hold newer tokens only when the own `tokens` record went in but its reply
+  was lost: that device read the record and rotated after it. then the
+  service refuses the next append of the own `tokens` with `Unauthorized`,
+  and the remover takes the kept tokens, drops its own waiting `tokens`,
+  and takes the seq of the kept record as its own; the other waiting events
+  go with the new write token. an own `tokens` record that the service
+  takes drops the kept record, which is older. after an own `tokens` record
+  is in the log, a device skips each `tokens` record of a lower seq. an
+  append that gets `Unauthorized` with no kept record stays in the self
+  outbox and waits for the new tokens.
 - the owner of a group rotates the write and manage tokens when a commit
   takes a leaf of a person that stays. a direct chat has no rotation.
 - the removed device sees that it is not in the self group and stops its

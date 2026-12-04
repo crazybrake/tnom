@@ -1554,6 +1554,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         let shot = || Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: Vec::new(),
@@ -1596,6 +1597,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: Vec::new(),

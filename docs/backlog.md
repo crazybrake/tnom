@@ -1884,18 +1884,63 @@ found while building the removal of a device (2026-12-04):
   new device.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
-- a live own device that did not tell its leaves (`SelfApp::Leaves`) before
-  a removal goes from those chats and does not come back: no code adds a
-  listed device that has no leaf in a chat again (the transfers of that
-  chat are done). in a direct chat it cannot even read the commit that
-  removed it. fix: the primary adds such a device again by a move of that
-  chat, and the device learns it.
-- the manage token of the self log is on the primary only, and it never
-  rotates: a removed (stolen) primary can rotate the self log tokens and
-  lock the other devices out of it, or fill it at the rate limit. the other
-  devices need the manage token, and a removal must rotate it.
 - a removed device of a manager keeps the manage token of a group until the
   owner, online, rotates it.
 - a self group commit can change the names and dates of the staying
   devices: the check compares only the leaves and the primary.
 
+## device removal residuals, stage 2 follow-ups
+
+found while building the rotation of the self log tokens and the return to
+a chat (2026-12-04):
+
+- a self log that a removed (stolen) device took first (it rotated the self
+  log tokens before the person removed it) needs a new self log; today the
+  other devices only see their appends refused.
+- when appends to the self log keep getting `Unauthorized` (tokens really
+  lost), the outbox waits for ever with no problem shown to the person:
+  show a problem after some passes.
+- a removal whose rotation lost the race (both manage tokens refused) is
+  dropped with no problem shown; the person sees the device still listed.
+- `rotate` in `client/group.rs` drops a group change when both RotateTokens
+  requests fail with any server error (Unavailable, Quota too), as
+  `rotate_self` did before this stage; it should drop only on
+  `Unauthorized`.
+- after another device rotated the self log tokens, a link commit sent with
+  the old write token is refused once and dropped, and a link welcome in
+  the same window is lost: the link times out.
+- no binding from `SelfApp::Root`: a chat that an own device made and did
+  not yet tell in `Leaves` can still be lost by a removal; the return
+  covers it when the primary holds the root.
+- `bound` takes any gid and leaf from an own device with no limit on the
+  number of bindings.
+- a primary that a removal took from a chat (a remover that is not the
+  primary swept a leaf that the primary had not told in `Leaves` yet, after
+  a rekey of the leaf or a new chat) gets no return: the chat says to leave
+  it and ask a member for a new add (`LOST_PRIMARY_TEXT`). the better fix:
+  the primary adds itself again by a transfer from another own device, or
+  re-joins with its own root.
+- a waiting erase of a record in a lost chat stays in the outbox; when the
+  chat never comes back (a primary, or a failed return), it waits for ever
+  and counts against the outbox limit.
+- a lost chat marks each waiting text failed, also a text whose append was
+  sent with no reply (`attempted`), which can be in the log.
+- a failed join at a return leaves the chat lost for good, with a phantom
+  leaf of the device in the group; the person can only leave the chat.
+- a leave of a lost chat while a return is in flight can leave an orphan
+  arrival on the device.
+- the primary keeps the `Transfer` entries of devices that are no longer
+  listed.
+- messages sent in a chat between the loss and the return cannot be read by
+  the returned device (MLS joins at the new epoch): a known limit; the
+  history move of stage 3c could fill it later.
+
+- an own `Tokens` record that the server refuses for good (a code other
+  than `Unauthorized`, `Unavailable`, or `Quota`) leaves `tokens_unsent`
+  set for good: the device then skips each `Tokens` record of another
+  device and is locked out of the self log. unlikely for a small record.
+- `im-evidence` takes `im-core` with the feature `test-hooks` as a normal
+  dependency, so `cargo build --workspace` builds the test hooks into the
+  executables (feature unification). a build of one package (`-p im-gui`)
+  has no hooks. move the feature to a dev-dependency or check that release
+  builds never use `--workspace`.

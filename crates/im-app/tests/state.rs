@@ -4,8 +4,8 @@ use im_app::view::ViewId;
 use im_app::worker::{Command, Event, UnlockFailure};
 use im_core::client::{AskView, ConnectionInfo, PeerAccess};
 use im_core::client::{
-    ChatView, Delivery, LinkView, MemberView, MessageView, Setup,
-    Snapshot, Verification,
+    ChatView, Delivery, LinkView, MemberView, MessageView, ReturnView,
+    Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, MemberId, Rights, Role};
 use im_core::identity::SYMBOLS;
@@ -76,6 +76,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         link: None,
         link_sas: None,
         removed: false,
+        returns: Vec::new(),
         transfers: Vec::new(),
         history: None,
     }
@@ -1224,6 +1225,7 @@ fn only_a_new_snapshot_changes_the_generation() {
         link: None,
         link_sas: None,
         removed: false,
+        returns: Vec::new(),
         transfers: Vec::new(),
         history: None,
     }));
@@ -2393,6 +2395,35 @@ fn the_removed_notice_shows() {
         "{}",
         notice.text
     );
+}
+
+#[test]
+fn the_return_notice_shows() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let back = |at| ReturnView {
+        device: "Laptop".into(),
+        chat: "Team".into(),
+        at,
+    };
+    // a return of before the open shows nothing
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.returns = vec![back(3)];
+    state.apply(Event::Ready(shot.clone()));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
+    state.apply(Event::Update(shot.clone(), true));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
+    shot.returns.push(back(5));
+    state.apply(Event::Update(shot.clone(), true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert!(
+        notice.text.contains("Laptop is back in Team"),
+        "{}",
+        notice.text
+    );
+    // the same entry shows no second notice
+    state.dispatch(Action::DismissNotice);
+    state.apply(Event::Update(shot, true));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
 }
 
 #[test]

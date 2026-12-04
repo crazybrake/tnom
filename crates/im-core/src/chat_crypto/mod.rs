@@ -67,6 +67,19 @@ impl fmt::Display for PendingEpoch {
 
 impl std::error::Error for PendingEpoch {}
 
+/// A valid commit takes the own leaf from the chat, and the own person
+/// stays. The group stays in its epoch.
+#[derive(Debug)]
+pub(crate) struct SelfRemoved;
+
+impl fmt::Display for SelfRemoved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("own leaf removed")
+    }
+}
+
+impl std::error::Error for SelfRemoved {}
+
 #[derive(Debug)]
 pub(crate) struct InvalidPacket;
 
@@ -576,7 +589,9 @@ pub(crate) fn open_devices(
             Ok((Some((message.into_bytes(), from, leaf)), Vec::new()))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
-            if staged.self_removed() {
+            // Only an own device can take the own leaf: it removes a
+            // device of the own person.
+            if staged.self_removed() && from.0 != *own {
                 return Err(invalid());
             }
             let updates = staged.queued_proposals().all(|proposal| {
@@ -609,6 +624,9 @@ pub(crate) fn open_devices(
             for update in staged.update_proposals() {
                 let member = pinned(&members, update.sender())?;
                 changed(update.update_proposal().leaf_node(), member)?;
+            }
+            if staged.self_removed() {
+                return Err(SelfRemoved.into());
             }
             group.merge_staged_commit(&provider, *staged)?;
             Ok((None, devices))

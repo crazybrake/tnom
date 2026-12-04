@@ -124,7 +124,18 @@ fn own_rights(chat: &Chat) -> Rights {
         .map_or(Rights(0), |state| state.rights_of(&chat.own))
 }
 
+/// A ready group that can take a change: a lost chat takes none.
 pub(super) fn group_chat(state: &State, id: &str) -> Result<usize> {
+    let index = ready_group(state, id)?;
+    if state.chats[index].lost {
+        let problem = super::transfer::lost_problem(state);
+        return Err(super::ClientProblem(problem).into());
+    }
+    Ok(index)
+}
+
+/// A ready group, also a lost one.
+pub(super) fn ready_group(state: &State, id: &str) -> Result<usize> {
     let index = state.chat_index(id)?;
     let chat = &state.chats[index];
     ensure!(
@@ -519,8 +530,10 @@ impl Client {
     /// and read the join boxes.
     pub(super) fn sync_group(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
-        if state.chats[state.chat_index(id)?].departing {
-            // A device that left only reads; `depart` proposes.
+        let chat = &state.chats[state.chat_index(id)?];
+        // A device that left only reads; `depart` proposes. A lost
+        // chat only reads until its return.
+        if chat.departing || chat.lost {
             return self.read_log(id);
         }
         self.rotate(id)?;
@@ -528,8 +541,8 @@ impl Client {
         self.read_log(id)?;
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
-        // A device that left commits nothing.
-        if !chat.ready() || chat.departing {
+        // A device that left or lost the chat commits nothing.
+        if !chat.ready() || chat.departing || chat.lost {
             return Ok(());
         }
         let gateway = chat.gateway;
@@ -939,6 +952,9 @@ pub(super) fn receive_group(
     index: usize,
     record: &im_wire::Record,
 ) -> Result<()> {
+    // Only a device that stays an own device can lose a chat; a removed
+    // device and a departing chat merge the commit.
+    let detect_loss = super::transfer::detects_loss(state, index);
     let chat = &mut state.chats[index];
     chat.cursor = chat.cursor.max(record.seq);
     let Some(gid) = chat.group.clone() else {
@@ -972,7 +988,8 @@ pub(super) fn receive_group(
     let Some(payload) = &record.payload else {
         return Ok(());
     };
-    match chat_crypto::open_group(conn, &gid, payload.data()) {
+    match chat_crypto::open_group(conn, &gid, payload.data(), detect_loss)
+    {
         Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
             chat.add_newer(from, record.seq, record.stored_at);
             Ok(())
@@ -1121,6 +1138,9 @@ pub(super) fn receive_group(
         Ok(Opened::Leaving(_)) => {
             chat.leaving = true;
             Ok(())
+        }
+        Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
+            super::transfer::lost(state, index)
         }
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),
@@ -1547,6 +1567,12 @@ impl Client {
         let chat = state.chats[index].clone();
         // Saved messages are no chat to leave; this keeps the notes.
         ensure!(!chat.saved, "saved messages stay");
+        // A lost chat can send nothing in its old epoch: the own devices
+        // that stay in it leave for the person.
+        if chat.lost {
+            owner_may_go(&chat)?;
+            return self.delete_and_tell(&chat);
+        }
         if chat.kind == GroupKind::Direct {
             return self.leave_direct(&chat);
         }
@@ -1643,7 +1669,10 @@ impl Client {
             state.save(conn)
         })?;
         let _ = self.flush_self();
-        let _ = self.refund(chat);
+        // A lost chat knows its devices of before: its log may live on.
+        if !chat.lost {
+            let _ = self.refund(chat);
+        }
         Ok(())
     }
 

@@ -831,6 +831,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![chat("a", "Ann")],
@@ -885,6 +886,7 @@ mod tests {
         ann.gateway = "two".into();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![ann],
@@ -1050,6 +1052,7 @@ mod tests {
         waiting.setup = Setup::Pending;
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![chat("a", "Ann"), waiting],
@@ -1098,6 +1101,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![group("g", "Team", 1)],
@@ -1147,6 +1151,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![group("g", "Team", 63)],
@@ -1202,6 +1207,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![group("g", "Team", 63)],

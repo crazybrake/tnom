@@ -80,6 +80,7 @@ pub fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         link: None,
         link_sas: None,
         removed: false,
+        returns: Vec::new(),
         transfers: Vec::new(),
         history: None,
     }

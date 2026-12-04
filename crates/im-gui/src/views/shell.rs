@@ -1227,6 +1227,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![
@@ -2230,6 +2231,7 @@ mod tests {
             vec![message("m1", "one", false), message("m2", "two", true)];
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![b],
@@ -2287,6 +2289,7 @@ mod tests {
         ];
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![b],
@@ -3093,6 +3096,7 @@ mod tests {
             b.session.state.apply(Event::Update(
                 Snapshot {
                     removed: false,
+                    returns: Vec::new(),
                     has_self: true,
                     has_access: true,
                     chats: vec![
@@ -3204,6 +3208,7 @@ mod tests {
         b.messages = vec![message("m1", &long, false)];
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![b],
@@ -3344,6 +3349,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![
@@ -3381,6 +3387,7 @@ mod tests {
         team.role = Some(im_core::group::Role::Owner);
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![team],
@@ -3608,6 +3615,7 @@ mod tests {
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
             removed: false,
+            returns: Vec::new(),
             has_self: true,
             has_access: true,
             chats: vec![team],

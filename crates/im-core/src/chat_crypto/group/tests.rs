@@ -123,7 +123,7 @@ pub(crate) fn text(
 }
 
 fn open(to: &mut Member, gid: &[u8], bytes: &[u8]) -> Result<Opened> {
-    to.vault.transaction(|conn| open_group(conn, gid, bytes))
+    to.vault.transaction(|conn| open_group(conn, gid, bytes, true))
 }
 
 fn epoch(member: &mut Member, gid: &[u8]) -> Result<u64> {

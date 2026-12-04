@@ -140,7 +140,21 @@ pub enum Problem {
     /// The welcome of an add is above `MAX_ANSWER`: a group this large
     /// cannot add a person by a link.
     GroupTooLarge,
+    /// A commit took this device from the chat by mistake; the primary
+    /// adds it again.
+    Lost,
+    /// A commit took the primary from the chat by mistake; no device
+    /// adds it again.
+    LostPrimary,
 }
+
+/// The line of a chat that a commit took this device from.
+pub const LOST_TEXT: &str = "This device was taken from this chat. It \
+    comes back when your main device is online.";
+
+/// The line of a chat that a commit took the primary from.
+pub const LOST_PRIMARY_TEXT: &str = "This device was taken from this \
+    chat by mistake. Leave the chat and ask a member to add you again.";
 
 impl Problem {
     pub fn description(self) -> &'static str {
@@ -173,6 +187,8 @@ impl Problem {
             Self::GroupTooLarge => {
                 "This group is too large to add a person by a link"
             }
+            Self::Lost => LOST_TEXT,
+            Self::LostPrimary => LOST_PRIMARY_TEXT,
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }
@@ -465,6 +481,15 @@ pub struct GatewayView {
     pub home: bool,
 }
 
+/// An own device that the primary brought back into a chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnView {
+    pub device: String,
+    pub chat: String,
+    /// When the primary brought it back, in unix seconds.
+    pub at: u64,
+}
+
 #[derive(Clone)]
 pub struct Snapshot {
     pub chats: Vec<ChatView>,
@@ -489,6 +514,9 @@ pub struct Snapshot {
     pub link_sas: Option<String>,
     /// Another own device removed this one: its sync stopped.
     pub removed: bool,
+    /// The last returns of own devices into chats, the oldest first
+    /// (the primary only).
+    pub returns: Vec<ReturnView>,
     /// The chats that a new device did not join yet.
     pub transfers: Vec<TransferView>,
     /// The move of the older history to this device, while it runs.
@@ -657,13 +685,36 @@ pub struct Client {
     /// A test switch: the rekey of the own leaf does not start.
     #[cfg(feature = "test-hooks")]
     hold_rekey: bool,
+    /// A test switch: this device tells no own leaves (`Leaves`).
+    #[cfg(feature = "test-hooks")]
+    hold_leaves: bool,
     /// A test switch: stop after the append of the rekey commit.
     #[cfg(feature = "test-hooks")]
     stop_after_rekey: bool,
+    /// A test switch: the primary gives no self log tokens.
+    #[cfg(feature = "test-hooks")]
+    hold_tokens: bool,
+    /// A test switch: stop after the rotation of the self log tokens.
+    #[cfg(feature = "test-hooks")]
+    stop_after_self_rotation: bool,
+    /// A test switch: the reply to the next append of an own `tokens`
+    /// record is lost after the service keeps the record.
+    #[cfg(feature = "test-hooks")]
+    lose_tokens_reply: bool,
+    /// A test switch: after the lost reply, the self log cannot be
+    /// reached until the next sync.
+    #[cfg(feature = "test-hooks")]
+    self_offline: bool,
     /// A test switch: the next leave proposal append of a departing
     /// chat fails. With true, the server keeps the record.
     #[cfg(feature = "test-hooks")]
     fail_departure: Option<bool>,
+    /// A test switch: the primary takes no `lost` record.
+    #[cfg(feature = "test-hooks")]
+    hold_returns: bool,
+    /// The `lost` records that this primary took, in this process.
+    #[cfg(feature = "test-hooks")]
+    lost_taken: usize,
 }
 
 fn hash(token: &Token) -> Hash {
@@ -749,9 +800,23 @@ impl Client {
             #[cfg(feature = "test-hooks")]
             hold_rekey: false,
             #[cfg(feature = "test-hooks")]
+            hold_leaves: false,
+            #[cfg(feature = "test-hooks")]
             stop_after_rekey: false,
             #[cfg(feature = "test-hooks")]
+            hold_tokens: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_self_rotation: false,
+            #[cfg(feature = "test-hooks")]
+            lose_tokens_reply: false,
+            #[cfg(feature = "test-hooks")]
+            self_offline: false,
+            #[cfg(feature = "test-hooks")]
             fail_departure: None,
+            #[cfg(feature = "test-hooks")]
+            hold_returns: false,
+            #[cfg(feature = "test-hooks")]
+            lost_taken: 0,
         }
     }
 
@@ -1488,6 +1553,79 @@ impl Client {
         self.vault.transaction(|conn| state::chat_has(conn, chat, feature))
     }
 
+    /// While set, this device tells no own leaves to the other own
+    /// devices. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_leaves(&mut self, hold: bool) {
+        self.hold_leaves = hold;
+    }
+
+    /// While set, the primary gives no self log tokens to the other
+    /// own devices. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_tokens(&mut self, hold: bool) {
+        self.hold_tokens = hold;
+    }
+
+    /// Makes sync fail right after the rotation of the self log tokens
+    /// at a removal. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_self_rotation(&mut self, stop: bool) {
+        self.stop_after_self_rotation = stop;
+    }
+
+    /// Makes the next append of an own `tokens` record fail with a
+    /// network error after the service keeps the record. The self log
+    /// then cannot be reached until the next sync. The switch lives in
+    /// memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn lose_next_tokens_reply(&mut self) {
+        self.lose_tokens_reply = true;
+    }
+
+    /// While set, the primary skips each `lost` record, but counts it.
+    /// The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn hold_returns(&mut self, hold: bool) {
+        self.hold_returns = hold;
+    }
+
+    /// The number of `lost` records that this primary took.
+    #[cfg(feature = "test-hooks")]
+    pub fn lost_taken(&mut self) -> Result<usize> {
+        Ok(self.lost_taken)
+    }
+
+    /// The number of returns of own devices that the primary keeps.
+    #[cfg(feature = "test-hooks")]
+    pub fn returned_count(&mut self) -> Result<usize> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| own.returned.len()))
+    }
+
+    /// Clears the leaves that the other own devices named.
+    #[cfg(feature = "test-hooks")]
+    pub fn forget_bindings(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.bindings.clear();
+            }
+            state.save(conn)
+        })
+    }
+
+    /// The self log, its write token, and the manage token.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_tokens(
+        &mut self,
+    ) -> Result<(im_wire::LogId, Token, Option<Token>)> {
+        let state = self.state()?;
+        let own = state.own.clone().ok_or_else(|| anyhow!("no own"))?;
+        let log = own.log.ok_or_else(|| anyhow!("no self log"))?;
+        Ok((log.log, log.write, own.manage))
+    }
+
     /// The log of a chat and the write token that this device holds.
     #[cfg(feature = "test-hooks")]
     pub fn log_write(
@@ -1593,6 +1731,20 @@ impl Client {
         Ok(state.own.as_ref().map_or(0, |own| own.outbox.len()))
     }
 
+    /// The number of `lost` events that wait in the self outbox.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_outbox_lost(&self) -> Result<usize> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| {
+            own.outbox
+                .iter()
+                .filter(|app| {
+                    matches!(app, transfer::SelfApp::Lost { .. })
+                })
+                .count()
+        }))
+    }
+
     /// The root of a chat on this device.
     #[cfg(feature = "test-hooks")]
     pub fn root_of_chat(&self, id: &str) -> Result<MemberId> {
@@ -1671,6 +1823,10 @@ impl Client {
             );
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
+            ensure!(
+                !chat.lost,
+                ClientProblem(transfer::lost_problem(&state))
+            );
             ensure!(
                 chat.ready()
                     && chat.candidate.is_none()
@@ -2073,7 +2229,11 @@ impl Client {
                     })
                     .collect(),
                 draft: chat.draft.clone(),
-                problem: if chat.chain_broken {
+                // A removed device shows no lost chat: it does not
+                // come back.
+                problem: if chat.lost && !state.removed() {
+                    Some(transfer::lost_problem(&state))
+                } else if chat.chain_broken {
                     Some(Problem::MissedHistory)
                 } else {
                     chat.problem
@@ -2126,6 +2286,7 @@ impl Client {
             link,
             link_sas,
             removed: state.removed(),
+            returns: transfer::return_views(&state),
             transfers: transfer::views(&state),
             history: history_move::view(&state),
             own_label: "no name".to_owned(),

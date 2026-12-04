@@ -179,6 +179,44 @@ pub(super) struct OwnDevices {
     /// The chats (group IDs) where a leaf of a removed device may stay.
     #[serde(default)]
     pub sweep: Vec<Vec<u8>>,
+    /// The primary: the own devices that got the write and manage
+    /// tokens of the self log (`SelfApp::Tokens`).
+    #[serde(default)]
+    pub tokens_told: Vec<MemberId>,
+    /// The new self log tokens of a removal by this device, saved with
+    /// its commit; set on the service before the commit goes.
+    #[serde(default)]
+    pub rotation: Option<Rotation>,
+    /// The primary: the last returns of own devices into chats that a
+    /// removal took them from, the oldest first.
+    #[serde(default)]
+    pub returned: Vec<Returned>,
+    /// The tokens of a rotation by this device are not in the self log
+    /// yet: no other device holds newer ones, so each `tokens` record
+    /// that comes is older and is skipped.
+    #[serde(default)]
+    pub tokens_unsent: bool,
+    /// The seq of the last `tokens` record of this device: each
+    /// `tokens` record before it is older.
+    #[serde(default)]
+    pub tokens_seq: u64,
+    /// The newest `tokens` record of another device (seq, write,
+    /// manage) that came while `tokens_unsent` was set. If the reply to
+    /// the own record was lost, that record can be newer than the own
+    /// one: the service then refuses the own tokens, and this device
+    /// takes these.
+    #[serde(default)]
+    pub skipped_tokens: Option<(u64, Token, Token)>,
+}
+
+/// The primary brought an own device back into a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Returned {
+    /// The leaf of the device in the self group.
+    pub device: MemberId,
+    pub gid: Vec<u8>,
+    pub at: u64,
 }
 
 /// The leaf of an own device in one chat.
@@ -699,6 +737,10 @@ pub(super) struct Chat {
     /// are not appended yet. A failed append sends the same bytes again.
     #[serde(default)]
     pub departure_out: Option<DepartureOut>,
+    /// A commit took this device from the chat, and it stays an own
+    /// device: the chat keeps its history and sends nothing.
+    #[serde(default)]
+    pub lost: bool,
     #[serde(default)]
     pub rotation: Option<Rotation>,
     /// Local names of group members. They never leave this device.
@@ -1304,6 +1346,7 @@ impl Chat {
             leaving: false,
             departing: false,
             departure_out: None,
+            lost: false,
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),
@@ -1923,6 +1966,12 @@ mod tests {
             leaves_sent: Vec::new(),
             removing: Vec::new(),
             sweep: Vec::new(),
+            tokens_told: Vec::new(),
+            rotation: None,
+            returned: Vec::new(),
+            tokens_unsent: false,
+            tokens_seq: 0,
+            skipped_tokens: None,
         };
         serde_json::to_value(own).unwrap()
     }

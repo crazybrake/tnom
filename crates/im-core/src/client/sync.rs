@@ -56,7 +56,8 @@ impl Client {
         let mut held: Vec<Token> = Vec::new();
         loop {
             let state = self.state()?;
-            // A chat with a changed peer key sends nothing.
+            // A chat with a changed peer key or a lost chat sends
+            // nothing.
             let position = state.outbox.iter().position(|item| {
                 let waits = matches!(&item.purpose,
                     Purpose::AccessGrant { ask, .. } if held.contains(ask));
@@ -65,6 +66,7 @@ impl Client {
                     && state.chat_index(&item.chat).is_ok_and(|index| {
                         let chat = &state.chats[index];
                         chat.candidate.is_none()
+                            && !chat.lost
                             && !down.contains(&chat.gateway)
                     })
             });
@@ -586,6 +588,10 @@ impl Client {
     }
 
     fn pass(&mut self) -> Result<()> {
+        #[cfg(feature = "test-hooks")]
+        {
+            self.self_offline = false;
+        }
         // A self group that fails stops no chat. A profile that has
         // access and no self group makes it now (a failed first try
         // gets another).
@@ -1098,6 +1104,7 @@ fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
     chat.ready()
         && !chat.departing
+        && !chat.lost
         && chat.candidate.is_none()
         && chat.log.is_some()
         && (!group || (chat.writable && chat.group_state.is_some()))
@@ -1220,6 +1227,13 @@ fn receive(
             chat.pending_commit = None;
             chat.note_devices(&devices, (record.seq, record.stored_at), 0);
             chat.refresh_devices(conn)?;
+            return Ok(());
+        }
+        Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
+            // A removed device skips the commit, as any bad record.
+            if super::transfer::detects_loss(state, index) {
+                super::transfer::lost(state, index)?;
+            }
             return Ok(());
         }
         Err(error) => {

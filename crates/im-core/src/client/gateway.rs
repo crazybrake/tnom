@@ -260,6 +260,15 @@ impl State {
         })
     }
 
+    /// This device is in the list of the own devices of a self group.
+    pub fn listed(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| {
+            own.devices
+                .as_ref()
+                .is_some_and(|list| list.leaves().contains(&own.leaf))
+        })
+    }
+
     /// The gateway where a new self group is made: the lowest ID that
     /// has a registration or an enrollment. Once the group exists, its
     /// gateway is stored in `own.gateway` and never moves; `home` reads

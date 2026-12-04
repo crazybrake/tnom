@@ -179,6 +179,10 @@ pub(super) struct OwnDevices {
     /// The chats (group IDs) where a leaf of a removed device may stay.
     #[serde(default)]
     pub sweep: Vec<Vec<u8>>,
+    /// The primary: the own devices that got the write and manage
+    /// tokens of the self log (`SelfApp::Tokens`).
+    #[serde(default)]
+    pub tokens_told: Vec<MemberId>,
 }
 
 /// The leaf of an own device in one chat.
@@ -1923,6 +1927,7 @@ mod tests {
             leaves_sent: Vec::new(),
             removing: Vec::new(),
             sweep: Vec::new(),
+            tokens_told: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

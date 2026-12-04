@@ -398,6 +398,7 @@ impl Client {
                 leaves_sent: Vec::new(),
                 removing: Vec::new(),
                 sweep: Vec::new(),
+                tokens_told: Vec::new(),
             });
             state.save(conn)
         })
@@ -572,6 +573,7 @@ impl Client {
                 leaves_sent: Vec::new(),
                 removing: Vec::new(),
                 sweep: Vec::new(),
+                tokens_told: Vec::new(),
             });
             state.save(conn)
         })?;
@@ -801,6 +803,7 @@ impl Client {
             if tell {
                 transfer::tell_leaves(&mut state)?;
             }
+            give_tokens(&mut state);
             let Some(own) = state.own.clone() else {
                 return state.save(conn);
             };
@@ -1351,4 +1354,32 @@ fn remove_leaves(
         title: None,
     });
     Ok(())
+}
+
+/// The primary gives the write and manage tokens of the self log to
+/// each listed own device once. It waits for a settled epoch: no self
+/// commit is pending, so each listed device can read the record.
+fn give_tokens(state: &mut State) {
+    let Some(own) = state.own.as_mut() else { return };
+    let (Some(list), Some(log), Some(manage)) =
+        (own.devices.as_ref(), own.log.as_ref(), own.manage.as_ref())
+    else {
+        return;
+    };
+    if list.primary != own.leaf || own.pending.is_some() {
+        return;
+    }
+    let listed = list.leaves();
+    let missing = listed
+        .iter()
+        .any(|leaf| *leaf != own.leaf && !own.tokens_told.contains(leaf));
+    if !missing {
+        return;
+    }
+    own.outbox.push(transfer::SelfApp::Tokens {
+        version: transfer::EVENT_VERSION,
+        write: log.write.clone(),
+        manage: manage.clone(),
+    });
+    own.tokens_told = listed.into_iter().collect();
 }

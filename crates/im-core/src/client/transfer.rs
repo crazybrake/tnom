@@ -104,6 +104,9 @@ pub(super) enum SelfApp {
         key: Secret,
         chats: Vec<(Blob, u32)>,
     },
+    /// The current write and manage tokens of the self log, for each
+    /// other own device. A newer record replaces an older one.
+    Tokens { version: u16, write: Token, manage: Token },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -229,7 +232,8 @@ impl SelfApp {
             | Self::HistoryAsk { version, .. }
             | Self::Note { version, .. }
             | Self::NoteDeleted { version, .. }
-            | Self::History { version, .. } => *version,
+            | Self::History { version, .. }
+            | Self::Tokens { version, .. } => *version,
         }
     }
 }
@@ -268,6 +272,8 @@ fn accepts(
         | SelfApp::Data { .. }
         | SelfApp::Note { .. }
         | SelfApp::NoteDeleted { .. } => from != own,
+        // The primary sends it; a device that removed another may too.
+        SelfApp::Tokens { .. } => from != own,
         SelfApp::HistoryAsk { .. } => own == primary && from != own,
         SelfApp::History { to, .. } => {
             from == primary && to == own && own != primary
@@ -454,6 +460,10 @@ pub(super) fn receive(
         SelfApp::Left { gid, .. } => left(conn, state, gid.data()),
         SelfApp::Leaves { leaves, .. } => {
             told_leaves(state, from, leaves);
+            Ok(())
+        }
+        SelfApp::Tokens { write, manage, .. } => {
+            took_tokens(state, write, manage);
             Ok(())
         }
         SelfApp::Gateway { grant, .. } => {
@@ -1572,6 +1582,18 @@ fn told_leaves(
     }));
 }
 
+/// Takes the write and manage tokens of the self log from another own
+/// device. A `Tokens` record that waits in the outbox is stale now: it
+/// must not send older tokens over these.
+pub(super) fn took_tokens(state: &mut State, write: Token, manage: Token) {
+    let Some(own) = state.own.as_mut() else { return };
+    if let Some(log) = own.log.as_mut() {
+        log.write = write;
+    }
+    own.manage = Some(manage);
+    own.outbox.retain(|app| !matches!(app, SelfApp::Tokens { .. }));
+}
+
 /// Tells the other own devices the leaf of this device in each chat,
 /// when the list changed since the last time.
 pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
@@ -1775,6 +1797,35 @@ mod tests {
         assert!(!accepts(&welcome_for(other), &primary, &own, &primary));
     }
 
+    #[test]
+    fn a_newer_tokens_record_drops_a_waiting_one() {
+        let me = id(1);
+        let mut state = primary_state(&me);
+        let own = state.own.as_mut().unwrap();
+        own.log = Some(LogRef {
+            log: Fixed([3; 32]),
+            read: Fixed([4; 32]),
+            write: Fixed([5; 32]),
+        });
+        own.outbox.push(SelfApp::Tokens {
+            version: EVENT_VERSION,
+            write: Fixed([5; 32]),
+            manage: Fixed([6; 32]),
+        });
+        own.outbox.push(leaf(EVENT_VERSION));
+        took_tokens(&mut state, Fixed([7; 32]), Fixed([8; 32]));
+        let own = state.own.as_ref().unwrap();
+        assert!(!own
+            .outbox
+            .iter()
+            .any(|app| matches!(app, SelfApp::Tokens { .. })));
+        assert_eq!(own.outbox.len(), 1);
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
+        let log = own.log.as_ref().unwrap();
+        assert_eq!(log.write, Fixed([7; 32]));
+        assert_eq!(log.read, Fixed([4; 32]));
+    }
+
     fn primary_state(primary: &MemberId) -> State {
         let own = OwnDevices {
             gid: Some(vec![1; 16]),
@@ -1804,6 +1855,7 @@ mod tests {
             leaves_sent: Vec::new(),
             removing: Vec::new(),
             sweep: Vec::new(),
+            tokens_told: Vec::new(),
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

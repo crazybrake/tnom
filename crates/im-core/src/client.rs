@@ -1512,6 +1512,17 @@ impl Client {
         })
     }
 
+    /// The self log, its write token, and the manage token.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_tokens(
+        &mut self,
+    ) -> Result<(im_wire::LogId, Token, Option<Token>)> {
+        let state = self.state()?;
+        let own = state.own.clone().ok_or_else(|| anyhow!("no own"))?;
+        let log = own.log.ok_or_else(|| anyhow!("no self log"))?;
+        Ok((log.log, log.write, own.manage))
+    }
+
     /// The log of a chat and the write token that this device holds.
     #[cfg(feature = "test-hooks")]
     pub fn log_write(

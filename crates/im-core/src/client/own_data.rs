@@ -615,6 +615,7 @@ mod tests {
                 leaves_sent: Vec::new(),
                 removing: Vec::new(),
                 sweep: Vec::new(),
+                tokens_told: Vec::new(),
             }),
         }
     }

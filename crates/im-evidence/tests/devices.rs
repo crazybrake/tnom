@@ -1079,6 +1079,20 @@ fn three_devices(fixture: &Fixture) -> Result<(Client, Client, Client)> {
     Ok((first, phone, laptop))
 }
 
+#[test]
+fn each_device_gets_the_manage_token_of_the_self_log() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    let (_, write, manage) = first.self_tokens()?;
+    assert!(manage.is_some());
+    for device in [&mut phone, &mut laptop] {
+        assert_eq!(device.self_tokens()?.1, write);
+        assert_eq!(device.self_tokens()?.2, manage);
+    }
+    Ok(())
+}
+
 fn leaf_of(client: &Client, name: &str) -> Result<MemberId> {
     Ok(client
         .snapshot()?

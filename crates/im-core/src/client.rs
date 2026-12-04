@@ -1488,6 +1488,17 @@ impl Client {
         self.vault.transaction(|conn| state::chat_has(conn, chat, feature))
     }
 
+    /// The number of leaves in the group of a chat.
+    #[cfg(feature = "test-hooks")]
+    pub fn leaf_count(&mut self, id: &str) -> Result<usize> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let gid = chat.group.clone().ok_or_else(|| anyhow!("no group"))?;
+        self.vault.transaction(|conn| {
+            Ok(crate::chat_crypto::leaf_map(conn, &gid)?.len())
+        })
+    }
+
     /// Whether each leaf of a chat lists `im.device.v1`.
     #[cfg(feature = "test-hooks")]
     pub fn leaves_ready(&mut self, id: &str) -> Result<bool> {

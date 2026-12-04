@@ -32,6 +32,7 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Result};
 use im_wire::{Blob, Code, Fixed, Operation, Reply, MAX_FETCH};
+use std::collections::BTreeSet;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
@@ -81,7 +82,8 @@ impl DeviceProblem {
             }
             Self::NotPrimary => "Link a new device on your primary device",
             Self::RemoveSelf => {
-                "A device cannot remove itself; remove it from another device"
+                "A device cannot remove itself; \
+                 remove it from another device"
             }
             Self::Newer => {
                 "This code is from a newer version; update the app"
@@ -375,6 +377,10 @@ impl Client {
                 history_done: Vec::new(),
                 history_in: None,
                 history_asked: false,
+                bindings: Vec::new(),
+                leaves_sent: Vec::new(),
+                removing: Vec::new(),
+                sweep: Vec::new(),
             });
             state.save(conn)
         })
@@ -545,6 +551,10 @@ impl Client {
                 history_done: Vec::new(),
                 history_in: None,
                 history_asked: false,
+                bindings: Vec::new(),
+                leaves_sent: Vec::new(),
+                removing: Vec::new(),
+                sweep: Vec::new(),
             });
             state.save(conn)
         })?;
@@ -734,6 +744,13 @@ impl Client {
             let signer = load_signer(conn, &own.leaf)?;
             let commit =
                 self_group::remove_self_device(conn, &gid, &signer, leaf)?;
+            own.removing.push(leaf.clone());
+            own.sweep = state
+                .chats
+                .iter()
+                .filter_map(|chat| chat.group.clone())
+                .collect();
+            let own = state.own.as_mut().ok_or_else(invalid)?;
             own.pending = Some(PendingCommit {
                 commit: Blob::new(commit)?,
                 seq: None,
@@ -753,6 +770,74 @@ impl Client {
         })
     }
 
+    /// Tells the own leaves, and after a removal takes from each chat
+    /// each leaf of the own root that no staying own device named: the
+    /// leaves of the removed device, and old leaves with no owner. It
+    /// starts when the self group commit is in.
+    fn sweep_removed(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            transfer::tell_leaves(&mut state)?;
+            let Some(own) = state.own.clone() else {
+                return state.save(conn);
+            };
+            if own.pending.is_some() || own.sweep.is_empty() {
+                return state.save(conn);
+            }
+            let staying: BTreeSet<MemberId> = own
+                .devices
+                .as_ref()
+                .map(SelfState::leaves)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|leaf| !own.removing.contains(leaf))
+                .collect();
+            let mut left = Vec::new();
+            for gid in &own.sweep {
+                let Some(index) = state
+                    .chats
+                    .iter()
+                    .position(|chat| chat.group.as_ref() == Some(gid))
+                else {
+                    continue;
+                };
+                let chat = &mut state.chats[index];
+                if chat.pending_commit.is_some() {
+                    left.push(gid.clone());
+                    continue;
+                }
+                let named: BTreeSet<&MemberId> = own
+                    .bindings
+                    .iter()
+                    .filter(|b| {
+                        b.gid == *gid && staying.contains(&b.device)
+                    })
+                    .map(|b| &b.leaf)
+                    .collect();
+                let gone: Vec<MemberId> =
+                    chat_crypto::leaf_map(conn, gid)?
+                        .into_iter()
+                        .filter(|(leaf, root)| {
+                            *root == chat.own
+                                && leaf != chat.own_leaf()
+                                && !named.contains(leaf)
+                        })
+                        .map(|(leaf, _)| leaf)
+                        .collect();
+                if gone.is_empty() {
+                    continue;
+                }
+                // a refused start stays in the list for the next pass
+                drop(remove_leaves(conn, chat, gone));
+                left.push(gid.clone());
+            }
+            if let Some(own) = state.own.as_mut() {
+                own.sweep = left;
+            }
+            state.save(conn)
+        })
+    }
+
     /// The self group part of sync. A new device waits for its
     /// welcome; the primary reads its link box, appends its commit,
     /// reads the self log, and sends the welcome.
@@ -764,6 +849,7 @@ impl Client {
         self.read_offer()?;
         self.append_self_commit()?;
         self.read_self_log()?;
+        self.sweep_removed()?;
         self.send_link_welcome()?;
         self.advance_transfers()?;
         self.advance_adopts()?;
@@ -1071,6 +1157,8 @@ impl Client {
                                 new.leaves().difference(&old).cloned(),
                             );
                             own.devices = Some(new);
+                            // a new list of devices: tell the leaves again
+                            own.leaves_sent.clear();
                         }
                         continue;
                     }
@@ -1081,6 +1169,7 @@ impl Client {
                     {
                         Ok(SelfOpened::Commit(new)) => {
                             own.devices = Some(new);
+                            own.leaves_sent.clear();
                         }
                         Ok(SelfOpened::Event(bytes, from)) => {
                             let bytes = Zeroizing::new(bytes);
@@ -1166,4 +1255,59 @@ impl Client {
             state.save(conn)
         })
     }
+}
+
+/// Starts a commit that takes the `gone` leaves of the own root from a
+/// chat: by the group rules in a group, as a device change in a direct
+/// chat.
+fn remove_leaves(
+    conn: &rusqlite::Connection,
+    chat: &mut Chat,
+    gone: Vec<MemberId>,
+) -> Result<()> {
+    if chat.kind == crate::group::GroupKind::Group {
+        let plan = chat_crypto::Plan {
+            adds: Vec::new(),
+            removes: Vec::new(),
+            remove_leaves: gone,
+            state: None,
+            own_name: None,
+        };
+        return super::group::start_commit(
+            conn,
+            chat,
+            plan,
+            Vec::new(),
+            Vec::new(),
+            false,
+        );
+    }
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    let peer = chat.peer.clone().ok_or_else(invalid)?;
+    let signer = load_signer(conn, chat.own_leaf())?;
+    let (commit, _) = chat_crypto::change_devices(
+        conn,
+        &gid,
+        &signer,
+        &chat.own.0,
+        &peer.0,
+        &[],
+        &gone,
+    )?;
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit)?,
+        seq: None,
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+        device: None,
+        rekey: None,
+        title: None,
+    });
+    Ok(())
 }

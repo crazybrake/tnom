@@ -1158,3 +1158,74 @@ fn the_removed_device_sees_it() -> Result<()> {
     assert!(!phone.snapshot()?.removed);
     Ok(())
 }
+
+/// alice with a direct chat and a group with bob, then two more own
+/// devices that take both chats.
+fn chats_and_devices(
+    fixture: &Fixture,
+) -> Result<(Client, Client, Client, Client, String, String)> {
+    let (mut first, mut bob, _, b_direct) = fixture.pair()?;
+    first.set_link_pause(Duration::ZERO);
+    let groups = group_of(&mut [&mut first, &mut bob])?;
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [&mut bob], "Phone")?;
+    let mut laptop = fixture.client("d3")?;
+    link(&mut first, &mut laptop, &mut [&mut phone, &mut bob], "Laptop")?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    Ok((first, phone, laptop, bob, b_direct, groups[1].clone()))
+}
+
+#[test]
+fn the_removed_device_leaves_each_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, direct, group) =
+        chats_and_devices(&fixture)?;
+    // bob and three devices of alice
+    assert_eq!(bob.leaf_count(&direct)?, 4);
+    assert_eq!(bob.leaf_count(&group)?, 4);
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 3);
+    assert_eq!(bob.leaf_count(&group)?, 3);
+    // the devices that stay still talk with bob
+    let a_direct = first.snapshot()?.chats[0].id.clone();
+    phone.send(only_chat_of(&phone, "Chat")?, "from the phone")?;
+    first.send(a_direct, "from the first")?;
+    settle(&mut [&mut phone, &mut first, &mut bob])?;
+    let got = texts(&bob, &direct)?;
+    assert!(got.iter().any(|(text, _)| text == "from the phone"));
+    assert!(got.iter().any(|(text, _)| text == "from the first"));
+    Ok(())
+}
+
+#[test]
+fn a_removal_goes_on_after_a_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, direct, _) =
+        chats_and_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    phone.sync()?;
+    drop(phone);
+    let mut phone = fixture.reopen("d2")?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 3);
+    Ok(())
+}
+
+fn only_chat_of(client: &Client, label: &str) -> Result<String> {
+    Ok(client
+        .snapshot()?
+        .chats
+        .into_iter()
+        .find(|chat| chat.label == label)
+        .expect("the chat")
+        .id)
+}

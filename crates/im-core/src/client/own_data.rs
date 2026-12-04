@@ -611,6 +611,10 @@ mod tests {
                 history_done: Vec::new(),
                 history_in: None,
                 history_asked: false,
+                bindings: Vec::new(),
+                leaves_sent: Vec::new(),
+                removing: Vec::new(),
+                sweep: Vec::new(),
             }),
         }
     }

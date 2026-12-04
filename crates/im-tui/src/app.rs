@@ -835,6 +835,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            removed: false,
             transfers: Vec::new(),
             history: None,
         }));
@@ -1065,6 +1066,7 @@ mod tests {
                 devices: Vec::new(),
                 link: None,
                 link_sas: None,
+                removed: false,
                 transfers: Vec::new(),
                 history: None,
             },

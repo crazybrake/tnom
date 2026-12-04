@@ -794,6 +794,9 @@ fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
         DeviceProblem::NotPrimary => {
             DeviceProblem::NotPrimary.description()
         }
+        DeviceProblem::RemoveSelf => {
+            DeviceProblem::RemoveSelf.description()
+        }
     })
 }
 

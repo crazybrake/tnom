@@ -1101,8 +1101,20 @@ fn an_event_is_a_dim_line() {
 fn devices_state() -> (im_app::state::AppState, UiState) {
     let (mut state, ui) = open(vec![chat("a", "bob")]);
     state.snapshot.devices = vec![
-        DeviceView { name: "Laptop".into(), this: true, primary: true },
-        DeviceView { name: "Phone".into(), this: false, primary: false },
+        DeviceView {
+            name: "Laptop".into(),
+            this: true,
+            primary: true,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        },
+        DeviceView {
+            name: "Phone".into(),
+            this: false,
+            primary: false,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        },
     ];
     state.dispatch(im_app::action::Action::ShowDevices);
     (state, ui)

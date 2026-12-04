@@ -1066,3 +1066,95 @@ fn a_linked_device_holds_both_secrets_of_a_gateway() -> Result<()> {
     assert!(!phone.create_invite(chat, once())?.is_empty());
     Ok(())
 }
+
+/// A primary with two more linked devices.
+fn three_devices(fixture: &Fixture) -> Result<(Client, Client, Client)> {
+    let mut first = fixture.client("d1")?;
+    first.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [], "Phone")?;
+    let mut laptop = fixture.client("d3")?;
+    link(&mut first, &mut laptop, &mut [&mut phone], "Laptop")?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    Ok((first, phone, laptop))
+}
+
+fn leaf_of(client: &Client, name: &str) -> Result<MemberId> {
+    Ok(client
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.name == name)
+        .expect("the device")
+        .leaf)
+}
+
+#[test]
+fn a_wrong_password_removes_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    let error =
+        phone.remove_device(&leaf, b"not the password").unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::WrongPassword));
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    assert_eq!(first.snapshot()?.devices.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_device_cannot_remove_itself() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_first, mut phone, _laptop) = three_devices(&fixture)?;
+    let own = leaf_of(&phone, "Phone")?;
+    let error = phone.remove_device(&own, PASSWORD).unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::RemoveSelf));
+    Ok(())
+}
+
+#[test]
+fn a_device_removes_another_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    for client in [&first, &phone] {
+        let devices = client.snapshot()?.devices;
+        assert_eq!(devices.len(), 2);
+        assert!(devices.iter().all(|device| device.name != "Laptop"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_device_removes_the_primary_and_becomes_primary() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = phone
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.primary)
+        .expect("a primary")
+        .leaf;
+    phone.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    let devices = laptop.snapshot()?.devices;
+    assert_eq!(devices.len(), 2);
+    let primary = devices.iter().find(|device| device.primary).unwrap();
+    assert_eq!(primary.name, "Phone");
+    Ok(())
+}
+
+#[test]
+fn the_removed_device_sees_it() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    assert!(laptop.snapshot()?.removed);
+    assert!(!phone.snapshot()?.removed);
+    Ok(())
+}

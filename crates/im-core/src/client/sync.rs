@@ -575,6 +575,10 @@ impl Client {
     }
 
     pub fn sync(&mut self) -> Result<()> {
+        // a removed device stops: it may read only what it has
+        if self.state()?.removed() {
+            return Ok(());
+        }
         self.mailboxes.start_pass();
         let result = self.pass();
         self.status = self.mailboxes.end_pass();

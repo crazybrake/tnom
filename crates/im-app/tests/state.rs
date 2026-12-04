@@ -75,6 +75,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        removed: false,
         transfers: Vec::new(),
         history: None,
     }
@@ -328,8 +329,20 @@ fn the_leave_question_names_all_devices_with_many() {
     let mut state = open(vec![chat("a", "ann")]);
     let mut shot = snapshot(vec![chat("a", "ann")]);
     shot.devices = vec![
-        DeviceView { name: "Laptop".into(), this: true, primary: true },
-        DeviceView { name: "Phone".into(), this: false, primary: false },
+        DeviceView {
+            name: "Laptop".into(),
+            this: true,
+            primary: true,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        },
+        DeviceView {
+            name: "Phone".into(),
+            this: false,
+            primary: false,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        },
     ];
     state.apply(Event::Update(shot, true));
     assert!(state.dispatch(Action::Leave { confirmed: false }).is_empty());
@@ -1210,6 +1223,7 @@ fn only_a_new_snapshot_changes_the_generation() {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        removed: false,
         transfers: Vec::new(),
         history: None,
     }));

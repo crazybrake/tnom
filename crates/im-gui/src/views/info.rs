@@ -830,6 +830,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![chat("a", "Ann")],
@@ -883,6 +884,7 @@ mod tests {
         let mut ann = chat("a", "Ann");
         ann.gateway = "two".into();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![ann],
@@ -1047,6 +1049,7 @@ mod tests {
         let mut waiting = chat("w", "Wes");
         waiting.setup = Setup::Pending;
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![chat("a", "Ann"), waiting],
@@ -1094,6 +1097,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![group("g", "Team", 1)],
@@ -1142,6 +1146,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![group("g", "Team", 63)],
@@ -1196,6 +1201,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![group("g", "Team", 63)],

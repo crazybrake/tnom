@@ -92,7 +92,13 @@ mod tests {
     use super::*;
 
     fn device(name: &str, this: bool, primary: bool) -> DeviceView {
-        DeviceView { name: name.into(), this, primary }
+        DeviceView {
+            name: name.into(),
+            this,
+            primary,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        }
     }
 
     #[test]

@@ -487,6 +487,8 @@ pub struct Snapshot {
     pub link: Option<LinkView>,
     /// The SAS of a new device while it waits for the primary.
     pub link_sas: Option<String>,
+    /// Another own device removed this one: its sync stopped.
+    pub removed: bool,
     /// The chats that a new device did not join yet.
     pub transfers: Vec<TransferView>,
     /// The move of the older history to this device, while it runs.
@@ -2094,6 +2096,7 @@ impl Client {
             devices,
             link,
             link_sas,
+            removed: state.removed(),
             transfers: transfer::views(&state),
             history: history_move::view(&state),
             own_label: "no name".to_owned(),

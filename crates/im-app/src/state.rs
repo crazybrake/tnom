@@ -218,6 +218,7 @@ impl AppState {
                 has_access: false,
                 link: None,
                 link_sas: None,
+                removed: false,
                 transfers: Vec::new(),
                 history: None,
             },

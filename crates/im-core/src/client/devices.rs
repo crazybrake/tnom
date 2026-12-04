@@ -10,7 +10,7 @@ use super::sync::{member, valid_package, Given};
 use super::tokens;
 use super::Problem;
 use super::{state, transfer, Client, ConnectionInfo, Connector};
-use crate::group::AnswerRef;
+use crate::group::{AnswerRef, MemberId};
 use crate::{
     chat_crypto::{
         self,
@@ -57,6 +57,8 @@ pub enum DeviceProblem {
     Newer,
     /// The link code is from an older version.
     Older,
+    /// A device removes another device, never itself.
+    RemoveSelf,
 }
 
 impl DeviceProblem {
@@ -78,6 +80,9 @@ impl DeviceProblem {
                 "This device is not linked. Use a new link code."
             }
             Self::NotPrimary => "Link a new device on your primary device",
+            Self::RemoveSelf => {
+                "A device cannot remove itself; remove it from another device"
+            }
             Self::Newer => {
                 "This code is from a newer version; update the app"
             }
@@ -103,6 +108,10 @@ pub struct DeviceView {
     /// This device.
     pub this: bool,
     pub primary: bool,
+    /// Its leaf in the self group: what a removal names.
+    pub leaf: MemberId,
+    /// When it was linked, in unix seconds.
+    pub added_at: u64,
 }
 
 /// The open link of the primary.
@@ -183,6 +192,8 @@ pub(super) fn views(
                     name: entry.name.clone(),
                     this: entry.leaf == own.leaf,
                     primary: entry.leaf == list.primary,
+                    leaf: entry.leaf.clone(),
+                    added_at: entry.added_at,
                 })
                 .collect()
         })
@@ -688,6 +699,46 @@ impl Client {
                 seq: None,
                 welcome: Some(Blob::new(reply)?),
                 replies: vec![slot],
+                access: Vec::new(),
+                close: Vec::new(),
+                user: true,
+                rotated: false,
+                exclude: Vec::new(),
+                leaving: None,
+                device: None,
+                rekey: None,
+                title: None,
+            });
+            state.save(conn)
+        })
+    }
+
+    /// Removes another own device, also the primary, after the profile
+    /// password: a commit in the self group now; the chats follow.
+    pub fn remove_device(
+        &mut self,
+        leaf: &MemberId,
+        password: &[u8],
+    ) -> Result<()> {
+        self.vault
+            .check_password(password)
+            .map_err(|_| DeviceProblem::WrongPassword)?;
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let own = state.own.as_mut().ok_or_else(invalid)?;
+            ensure!(own.leaf != *leaf, DeviceProblem::RemoveSelf);
+            ensure!(own.pending.is_none(), DeviceProblem::Busy);
+            let list = own.devices.as_ref().ok_or_else(invalid)?;
+            ensure!(list.leaves().contains(leaf), invalid());
+            let gid = own.gid.clone().ok_or_else(invalid)?;
+            let signer = load_signer(conn, &own.leaf)?;
+            let commit =
+                self_group::remove_self_device(conn, &gid, &signer, leaf)?;
+            own.pending = Some(PendingCommit {
+                commit: Blob::new(commit)?,
+                seq: None,
+                welcome: None,
+                replies: Vec::new(),
                 access: Vec::new(),
                 close: Vec::new(),
                 user: true,

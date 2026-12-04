@@ -491,6 +491,8 @@ pub(super) fn receive(
             // newest, and so are the own tokens of a later seq
             if !own.tokens_unsent && seq >= own.tokens_seq {
                 took_tokens(state, write, manage);
+            } else if own.tokens_unsent {
+                skipped_tokens(state, seq, write, manage);
             }
             Ok(())
         }
@@ -1651,6 +1653,10 @@ impl Client {
     /// or a refused write token stops the flush and leaves the rest for
     /// the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
+        #[cfg(feature = "test-hooks")]
+        if self.self_offline {
+            return Err(anyhow!("the self log cannot be reached"));
+        }
         loop {
             let state = self.state()?;
             let Some(own) = state.own.clone() else { return Ok(()) };
@@ -1702,6 +1708,14 @@ impl Client {
             );
             match appended {
                 Ok(Reply::Appended { seq }) => {
+                    #[cfg(feature = "test-hooks")]
+                    if self.lose_tokens_reply
+                        && matches!(next, SelfApp::Tokens { .. })
+                    {
+                        self.lose_tokens_reply = false;
+                        self.self_offline = true;
+                        return Err(anyhow!("the reply is lost"));
+                    }
                     self.drop_self_event(Some(seq))?;
                 }
                 Ok(_) => {
@@ -1715,6 +1729,9 @@ impl Client {
                     // another device rotated the tokens: the event waits
                     // for the new ones, which come with the self log
                     if code == Some(&Code::Unauthorized) {
+                        if self.take_skipped_tokens()? {
+                            continue;
+                        }
                         return Ok(());
                     }
                     let retry = code.is_none_or(|code| {
@@ -1727,6 +1744,19 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// After a refused own `tokens` record, takes the kept tokens of
+    /// another device; true when it took them.
+    fn take_skipped_tokens(&mut self) -> Result<bool> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if !took_skipped_tokens(&mut state) {
+                return Ok(false);
+            }
+            state.save(conn)?;
+            Ok(true)
+        })
     }
 
     /// Removes the first waiting event: appended at `seq`, or dropped
@@ -1763,6 +1793,8 @@ fn sent_self_event(state: &mut State, seq: Option<u64>) -> Result<()> {
             if let Some(seq) = seq {
                 own.tokens_unsent = false;
                 own.tokens_seq = seq;
+                // a skipped record came before the own one
+                own.skipped_tokens = None;
             }
         }
         _ => {}
@@ -1866,6 +1898,41 @@ pub(super) fn took_tokens(state: &mut State, write: Token, manage: Token) {
     }
     own.manage = Some(manage);
     own.outbox.retain(|app| !matches!(app, SelfApp::Tokens { .. }));
+}
+
+/// Keeps a `tokens` record of another device that came while the own
+/// tokens were not sent: the newest one by seq.
+fn skipped_tokens(
+    state: &mut State,
+    seq: u64,
+    write: Token,
+    manage: Token,
+) {
+    let Some(own) = state.own.as_mut() else { return };
+    if own.skipped_tokens.as_ref().is_none_or(|(kept, ..)| *kept < seq) {
+        own.skipped_tokens = Some((seq, write, manage));
+    }
+}
+
+/// The service refused the own waiting `tokens` record: the record
+/// went in before, but its reply was lost, and another device rotated
+/// the tokens after it. Takes the newest tokens record of another
+/// device that was kept. False when no record is kept: the event then
+/// waits for the tokens.
+fn took_skipped_tokens(state: &mut State) -> bool {
+    let Some(own) = state.own.as_mut() else { return false };
+    if !own.tokens_unsent
+        || !matches!(own.outbox.first(), Some(SelfApp::Tokens { .. }))
+    {
+        return false;
+    }
+    let Some((seq, write, manage)) = own.skipped_tokens.take() else {
+        return false;
+    };
+    own.tokens_unsent = false;
+    own.tokens_seq = seq;
+    took_tokens(state, write, manage);
+    true
 }
 
 /// Tells the other own devices the leaf of this device in each chat,
@@ -2086,10 +2153,10 @@ pub(super) mod tests {
         assert!(!accepts(&tokens, &primary, &primary, &primary));
     }
 
-    #[test]
-    fn a_remover_keeps_its_unsent_tokens() -> Result<()> {
+    /// The state of device 2, which removed a device and rotated: its
+    /// tokens record waits, and no commit is pending.
+    fn remover_state() -> State {
         use crate::group::{DeviceEntry, SelfState};
-        let (_dir, mut vault) = vault();
         let mut state = primary_state(&id(2));
         let own = state.own.as_mut().unwrap();
         let entry = |byte| DeviceEntry {
@@ -2115,11 +2182,22 @@ pub(super) mod tests {
             write: Fixed([7; 32]),
             manage: Fixed([8; 32]),
         });
-        let old = serde_json::to_vec(&SelfApp::Tokens {
+        state
+    }
+
+    fn tokens_record(byte: u8) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&SelfApp::Tokens {
             version: EVENT_VERSION,
-            write: Fixed([5; 32]),
-            manage: Fixed([6; 32]),
-        })?;
+            write: Fixed([byte; 32]),
+            manage: Fixed([byte + 1; 32]),
+        })?)
+    }
+
+    #[test]
+    fn a_remover_keeps_its_unsent_tokens() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let mut state = remover_state();
+        let old = tokens_record(5)?;
         vault.transaction(|conn| {
             receive(conn, &mut state, &old, &id(1), 9)
         })?;
@@ -2149,6 +2227,45 @@ pub(super) mod tests {
             state.own.as_ref().unwrap().manage,
             Some(Fixed([6; 32]))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_remover_with_a_lost_reply_takes_the_kept_tokens() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let mut state = remover_state();
+        // no record is kept: the refused own record waits
+        assert!(!took_skipped_tokens(&mut state));
+        assert_eq!(state.own.as_ref().unwrap().outbox.len(), 1);
+        // the newest skipped record is kept
+        for (byte, seq) in [(20, 12), (30, 13), (40, 11)] {
+            let record = tokens_record(byte)?;
+            vault.transaction(|conn| {
+                receive(conn, &mut state, &record, &id(1), seq)
+            })?;
+        }
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
+        assert_eq!(own.skipped_tokens.as_ref().unwrap().0, 13);
+        // the refusal of the own record takes the kept tokens
+        assert!(took_skipped_tokens(&mut state));
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.manage, Some(Fixed([31; 32])));
+        assert_eq!(own.log.as_ref().unwrap().write, Fixed([30; 32]));
+        assert!(own.outbox.is_empty());
+        assert!(!own.tokens_unsent);
+        assert_eq!(own.tokens_seq, 13);
+        assert_eq!(own.skipped_tokens, None);
+        // an appended own record clears the kept one: it was older
+        let mut state = remover_state();
+        let record = tokens_record(20)?;
+        vault.transaction(|conn| {
+            receive(conn, &mut state, &record, &id(1), 12)
+        })?;
+        sent_self_event(&mut state, Some(14))?;
+        let own = state.own.as_ref().unwrap();
+        assert_eq!(own.skipped_tokens, None);
+        assert_eq!(own.manage, Some(Fixed([8; 32])));
         Ok(())
     }
 
@@ -2215,6 +2332,7 @@ pub(super) mod tests {
             returned: Vec::new(),
             tokens_unsent: false,
             tokens_seq: 0,
+            skipped_tokens: None,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(
@@ -2468,6 +2586,8 @@ pub(super) mod tests {
         });
         let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
         chat.group = Some(gid().data().to_vec());
+        chat.kind = crate::group::GroupKind::Group;
+        let chat_id = chat.id.clone();
         state.chats.push(chat);
         lost(&mut state, 0)?;
         assert!(state.chats[0].lost);
@@ -2475,9 +2595,19 @@ pub(super) mod tests {
         let problem = lost_problem(&state);
         assert_eq!(problem, Problem::LostPrimary);
         assert_eq!(problem.description(), LOST_PRIMARY_TEXT);
+        // a change of the group gets the same problem
+        let refused = |state: &State| {
+            let error = super::super::group::group_chat(state, &chat_id)
+                .expect_err("a lost chat takes no change");
+            error
+                .downcast_ref::<super::super::ClientProblem>()
+                .map(|p| p.0)
+        };
+        assert_eq!(refused(&state), Some(Problem::LostPrimary));
         // another device waits for the primary
         state.own.as_mut().unwrap().leaf = id(2);
         assert_eq!(lost_problem(&state), Problem::Lost);
+        assert_eq!(refused(&state), Some(Problem::Lost));
         Ok(())
     }
 

@@ -403,6 +403,7 @@ impl Client {
                 returned: Vec::new(),
                 tokens_unsent: false,
                 tokens_seq: 0,
+                skipped_tokens: None,
             });
             state.save(conn)
         })
@@ -582,6 +583,7 @@ impl Client {
                 returned: Vec::new(),
                 tokens_unsent: false,
                 tokens_seq: 0,
+                skipped_tokens: None,
             });
             state.save(conn)
         })?;
@@ -1204,6 +1206,7 @@ impl Client {
                 // each tokens record before this one is older, also
                 // when the service refuses the commit
                 own.tokens_unsent = true;
+                own.skipped_tokens = None;
                 // the record waits for the merge of the commit: only
                 // the staying devices can open it
                 own.outbox.push(transfer::SelfApp::Tokens {

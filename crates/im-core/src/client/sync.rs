@@ -588,6 +588,10 @@ impl Client {
     }
 
     fn pass(&mut self) -> Result<()> {
+        #[cfg(feature = "test-hooks")]
+        {
+            self.self_offline = false;
+        }
         // A self group that fails stops no chat. A profile that has
         // access and no self group makes it now (a failed first try
         // gets another).

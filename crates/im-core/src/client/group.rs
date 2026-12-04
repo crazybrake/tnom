@@ -127,7 +127,10 @@ fn own_rights(chat: &Chat) -> Rights {
 /// A ready group that can take a change: a lost chat takes none.
 pub(super) fn group_chat(state: &State, id: &str) -> Result<usize> {
     let index = ready_group(state, id)?;
-    ensure!(!state.chats[index].lost, super::ClientProblem(Problem::Lost));
+    if state.chats[index].lost {
+        let problem = super::transfer::lost_problem(state);
+        return Err(super::ClientProblem(problem).into());
+    }
     Ok(index)
 }
 

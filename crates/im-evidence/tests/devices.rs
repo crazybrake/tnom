@@ -1811,3 +1811,47 @@ fn a_remover_keeps_its_tokens_over_an_older_tokens_record() -> Result<()> {
     assert_eq!(tablet.self_tokens()?, phone.self_tokens()?);
     Ok(())
 }
+
+#[test]
+fn a_lost_tokens_reply_takes_a_later_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let mut tablet = fixture.client("d4")?;
+    link(
+        &mut first,
+        &mut tablet,
+        &mut [&mut phone, &mut laptop],
+        "Tablet",
+    )?;
+    settle(&mut [&mut first, &mut tablet, &mut phone, &mut laptop])?;
+    // the phone removes the laptop; the service keeps its tokens record,
+    // but the reply does not come
+    phone.lose_next_tokens_reply();
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    let mut lost = false;
+    for _ in 0..6 {
+        if phone.sync().is_err() {
+            lost = true;
+            break;
+        }
+    }
+    assert!(lost, "the tokens record of the phone went");
+    // the primary takes the new tokens, removes the tablet, and rotates
+    for _ in 0..4 {
+        first.sync()?;
+    }
+    let leaf = leaf_of(&first, "Tablet")?;
+    first.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        first.sync()?;
+    }
+    settle(&mut [&mut phone, &mut first])?;
+    assert_eq!(phone.self_tokens()?, first.self_tokens()?);
+    // the phone can append again
+    let chat = phone.saved_chat()?;
+    phone.send(chat, "after the lost reply")?;
+    settle(&mut [&mut phone, &mut first])?;
+    assert_eq!(notes(&first)?, vec!["after the lost reply".to_owned()]);
+    Ok(())
+}

@@ -620,6 +620,7 @@ mod tests {
                 returned: Vec::new(),
                 tokens_unsent: false,
                 tokens_seq: 0,
+                skipped_tokens: None,
             }),
         }
     }

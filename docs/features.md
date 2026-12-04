@@ -1447,19 +1447,24 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_device_with_no_manage_token_removes_with_no_rotation`,
   `a_primary_with_a_link_code_takes_the_rotated_tokens`,
   `a_remover_keeps_its_tokens_over_an_older_tokens_record`,
+  `a_lost_tokens_reply_takes_a_later_rotation`,
   `a_device_taken_from_a_chat_marks_it_lost`,
   `a_partial_leave_commit_marks_no_chat_lost`,
   `a_lost_device_gets_the_direct_chat_back_with_its_history`,
   `a_removed_device_is_not_brought_back`, `a_person_leaves_a_lost_group`),
   the unit tests of `client/transfer.rs`
   (`a_remover_keeps_its_unsent_tokens`,
+  `a_remover_with_a_lost_reply_takes_the_kept_tokens`,
   `a_queued_text_of_a_lost_chat_fails`,
   `a_chat_that_comes_back_keeps_its_marks_of_the_old_epochs`,
   `a_lost_chat_of_the_primary_tells_nobody`). a remover skips each tokens
   record of another device while its own rotated tokens are not in the self
-  log (`OwnDevices::tokens_unsent`, `tokens_seq`). a primary that a removal
-  took from a chat sends no `lost` and shows `LOST_PRIMARY_TEXT`
-  (`Problem::LostPrimary`).
+  log (`OwnDevices::tokens_unsent`, `tokens_seq`), and keeps the newest of
+  them (`OwnDevices::skipped_tokens`): a refused own record (a lost reply,
+  then a later rotation) takes it. a primary that a removal took from a
+  chat sends no `lost` and shows `LOST_PRIMARY_TEXT`
+  (`Problem::LostPrimary`), also for a change of a lost group
+  (`group_chat`).
 - return notice: the primary shows each return of an own device into a chat
   (`Snapshot::returns`, `transfer::return_views`; only a device that the
   list still has); `im-app` shows one notice for each new entry and none

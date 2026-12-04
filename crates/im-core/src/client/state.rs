@@ -200,6 +200,13 @@ pub(super) struct OwnDevices {
     /// `tokens` record before it is older.
     #[serde(default)]
     pub tokens_seq: u64,
+    /// The newest `tokens` record of another device (seq, write,
+    /// manage) that came while `tokens_unsent` was set. If the reply to
+    /// the own record was lost, that record can be newer than the own
+    /// one: the service then refuses the own tokens, and this device
+    /// takes these.
+    #[serde(default)]
+    pub skipped_tokens: Option<(u64, Token, Token)>,
 }
 
 /// The primary brought an own device back into a chat.
@@ -1964,6 +1971,7 @@ mod tests {
             returned: Vec::new(),
             tokens_unsent: false,
             tokens_seq: 0,
+            skipped_tokens: None,
         };
         serde_json::to_value(own).unwrap()
     }

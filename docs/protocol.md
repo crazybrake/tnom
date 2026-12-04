@@ -1090,11 +1090,18 @@ stays.
   drops its own waiting `tokens`. a remover marks its rotation as unsent
   (stored) until its own `tokens` record is in the log; while the mark is
   set, it skips each `tokens` record of another device, also after a final
-  refusal of its commit. no other device can hold newer tokens then: a
-  rotation needs the manage token of the remover. after an own `tokens`
-  record is in the log, a device skips each `tokens` record of a lower seq.
-  an append that gets `Unauthorized` stays in the self outbox and waits for
-  the new tokens.
+  refusal of its commit, and keeps the newest of them (by seq, stored). a
+  rotation needs the manage token of the remover, so another device can
+  hold newer tokens only when the own `tokens` record went in but its reply
+  was lost: that device read the record and rotated after it. then the
+  service refuses the next append of the own `tokens` with `Unauthorized`,
+  and the remover takes the kept tokens, drops its own waiting `tokens`,
+  and takes the seq of the kept record as its own; the other waiting events
+  go with the new write token. an own `tokens` record that the service
+  takes drops the kept record, which is older. after an own `tokens` record
+  is in the log, a device skips each `tokens` record of a lower seq. an
+  append that gets `Unauthorized` with no kept record stays in the self
+  outbox and waits for the new tokens.
 - the owner of a group rotates the write and manage tokens when a commit
   takes a leaf of a person that stays. a direct chat has no rotation.
 - the removed device sees that it is not in the self group and stops its

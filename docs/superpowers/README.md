@@ -5,18 +5,20 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-12-02.
+of 2026-12-04.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
 voucher of the operator or with an invitation of a person who is already
 in. it has five stages, A to E.
 
-last stages: devices 3b (own data on each own device) and devices 3c
-(history records, the transfer log of the server, the move of the history,
-saved messages) are merged to `master`.
+last stages: async I/O part 1 (the server on tokio, watch), release data
+(schema versions, samples, the no-backup text), and device removal (any own
+device removes another, with the password) are merged to `master`.
 
-next: the merge of async I/O part 1 and a live check of idle CPU, then
+next: the residuals of device removal that weaken it (the manage token of
+the self log, the return of a live own device to its chats; see
+[backlog](../backlog.md), "device removal residuals"), then the design of
 async I/O part 2 and the load tests; all are in release 0.1. see
 [the next stages](#the-next-stages).
 
@@ -92,8 +94,8 @@ state is in the table below.
 
 ## the next stages
 
-the order: devices 3b, devices 3c, async I/O, load tests. the iOS client
-comes later.
+the order: the residuals of device removal, async I/O part 2, load tests.
+the iOS client comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

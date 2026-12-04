@@ -73,13 +73,13 @@ values: yes, part (a part of the scenario is covered), no.
 | 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal) | part (2026-11-21) | join note of a one-time code |
 | 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core; notice and texts: app at `2d6095f`; access line and delay at `09e66b0`) | fail (2026-11-21); the new notice is not checked yet | step 1 of `/access accept` not proven |
 | 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core; moved-chat line at `09e66b0`) | none recorded | — |
-| 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | yes (core: `devices_sync.rs` at `8e2a2c7`, on `feat/devices-3b`) | no | merge of 3b; live check on two own devices |
-| 9 | a new own device gets the saved messages and the history of each chat | 3c | yes (core: `history_move.rs`, `saved.rs` at `ac92cb8`, on `feat/devices-3c`) | no | merge of 3c; live check |
+| 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | yes (core: `devices_sync.rs` at `8e2a2c7`) | no | live check on two own devices |
+| 9 | a new own device gets the saved messages and the history of each chat | 3c | yes (core: `history_move.rs`, `saved.rs` at `ac92cb8`) | no | live check |
 | 10 | a profile opens again after a restart, with Touch ID on macOS; a crash loses no sent message | GUI, first chat | yes (core; Enter keys: GUI at `2d6095f`) | part: Enter in the login window, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 11 | the server is down for a time, and the clients go on when it comes back | first chat, B | yes (core, terminal; per-server state: app, GUI, terminal at `2d6095f`) | pass: one server off and on, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
-| 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | release data | yes (`samples.rs`, `schema.rs`, vault tests, on `feat/release-data`) | no | the sample of 0.1.0 at the release |
-| 13 | a new user learns that a profile has no backup, at the first start and in the documents | release data | yes (`the_first_start_says_there_is_no_backup` in `im-gui` and `im-tui`; README.md; on `feat/release-data`) | no | the owner's look at the first start |
-| 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`, on `feat/release-data`) | no | the frames of 0.1.0 at the release |
+| 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | release data | yes (`samples.rs`, `schema.rs`, vault tests) | no | the sample of 0.1.0 at the release |
+| 13 | a new user learns that a profile has no backup, at the first start and in the documents | release data | yes (`the_first_start_says_there_is_no_backup` in `im-gui` and `im-tui`; README.md) | no | the owner's look at the first start |
+| 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`) | no | the frames of 0.1.0 at the release |
 
 ## release steps
 
@@ -131,8 +131,9 @@ found on 2026-11-21:
 ## blockers
 
 the defects of [BUGS.md](../BUGS.md) that block a scenario are in part 0 of
-stage E ([plans](superpowers/README.md), "the next stages"). the stages
-that are still open: E, 3b, 3c.
+stage E ([plans](superpowers/README.md), "the next stages"). stages E, 3b,
+and 3c are merged. the stages that are still open: async I/O part 2 and the
+load tests.
 
 ## links and references
 

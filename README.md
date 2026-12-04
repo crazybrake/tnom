@@ -25,6 +25,13 @@ a profile has no backup: if you lose all your devices, the profile and its
 chats are gone. the first start of `tnom`, `tnom-gui`, and the iOS app says
 so.
 
+each own device can remove another own device of the profile, after the
+password: Remove in Devices of `tnom-gui`, or `/device remove NAME` in
+`tnom`. the removed device leaves the profile and each chat, and the groups
+rotate their tokens. a direct chat does not rotate its tokens yet, and the
+manage token of the own log stays on the first device (see
+[backlog](docs/backlog.md), "device removal residuals").
+
 an idle client sends no request but one `watch` a minute to each server:
 the server answers it when a watched log has a new record, and the client
 then reads it at once. `tnomd` runs on tokio, so thousands of waiting

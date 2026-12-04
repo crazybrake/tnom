@@ -1590,6 +1590,7 @@ mod tests {
 
     fn snapshot(chat: ChatView) -> Snapshot {
         Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: vec![chat],
@@ -2006,6 +2007,8 @@ mod tests {
                 name: name.into(),
                 this: name == "Laptop",
                 primary: name == "Laptop",
+                leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+                added_at: 0,
             })
             .to_vec();
         cx.update(|_, cx| {

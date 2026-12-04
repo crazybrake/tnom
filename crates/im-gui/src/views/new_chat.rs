@@ -1553,6 +1553,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         let shot = || Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: Vec::new(),
@@ -1594,6 +1595,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
             has_self: true,
             has_access: true,
             chats: Vec::new(),

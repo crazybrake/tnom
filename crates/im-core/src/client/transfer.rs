@@ -72,6 +72,9 @@ pub(super) enum SelfApp {
     Rooted { version: u16, to: MemberId, gid: Blob },
     /// An own device left the chat as a person.
     Left { version: u16, gid: Blob },
+    /// The leaf of the sender in each of its chats, the whole list. A
+    /// removal of a device keeps the leaves that an own device names.
+    Leaves { version: u16, leaves: Vec<(Blob, MemberId)> },
     /// An own device redeemed a voucher or added a gateway: the other
     /// devices add it and take the secrets that they do not hold.
     Gateway { version: u16, grant: GatewayGrant },
@@ -220,6 +223,7 @@ impl SelfApp {
             | Self::Adopt { version, .. }
             | Self::Rooted { version, .. }
             | Self::Left { version, .. }
+            | Self::Leaves { version, .. }
             | Self::Gateway { version, .. }
             | Self::Data { version, .. }
             | Self::HistoryAsk { version, .. }
@@ -258,6 +262,7 @@ fn accepts(
             from == primary && to == own && own != primary
         }
         SelfApp::Left { .. }
+        | SelfApp::Leaves { .. }
         | SelfApp::Gateway { .. }
         | SelfApp::Data { .. }
         | SelfApp::Note { .. }
@@ -441,6 +446,10 @@ pub(super) fn receive(
         }
         SelfApp::Rooted { gid, .. } => confirmed(state, gid.data()),
         SelfApp::Left { gid, .. } => left(conn, state, gid.data()),
+        SelfApp::Leaves { leaves, .. } => {
+            told_leaves(state, from, leaves);
+            Ok(())
+        }
         SelfApp::Gateway { grant, .. } => {
             take_grant(state, &grant).map(|_| ())
         }
@@ -1527,6 +1536,47 @@ impl Client {
     }
 }
 
+/// Keeps the leaves that the own device `from` named, in place of the
+/// ones it named before.
+fn told_leaves(
+    state: &mut State,
+    from: &MemberId,
+    leaves: Vec<(Blob, MemberId)>,
+) {
+    let Some(own) = state.own.as_mut() else { return };
+    own.bindings.retain(|binding| binding.device != *from);
+    own.bindings.extend(leaves.into_iter().map(|(gid, leaf)| Binding {
+        device: from.clone(),
+        gid: gid.data().to_vec(),
+        leaf,
+    }));
+}
+
+/// Tells the other own devices the leaf of this device in each chat,
+/// when the list changed since the last time.
+pub(super) fn tell_leaves(state: &mut State) -> Result<()> {
+    let mut list: Vec<(Vec<u8>, MemberId)> = state
+        .chats
+        .iter()
+        .filter_map(|chat| {
+            let gid = chat.group.clone()?;
+            Some((gid, chat.own_leaf().clone()))
+        })
+        .collect();
+    list.sort();
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    if own.gid.is_none() || own.leaves_sent == list {
+        return Ok(());
+    }
+    let leaves = list
+        .iter()
+        .map(|(gid, leaf)| Ok((Blob::new(gid.clone())?, leaf.clone())))
+        .collect::<Result<Vec<_>>>()?;
+    own.outbox.push(SelfApp::Leaves { version: EVENT_VERSION, leaves });
+    own.leaves_sent = list;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1727,6 +1777,10 @@ mod tests {
             history_done: Vec::new(),
             history_in: None,
             history_asked: false,
+            bindings: Vec::new(),
+            leaves_sent: Vec::new(),
+            removing: Vec::new(),
+            sweep: Vec::new(),
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

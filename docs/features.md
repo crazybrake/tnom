@@ -1416,6 +1416,24 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## devices
 
+- removal (any own device removes another, after the password):
+  `Client::remove_device` in `im-core/src/client/devices.rs` (the sweep
+  `sweep_removed`, `remove_leaves`), `remove_self_device` and the rule of
+  `open_self` in `chat_crypto/self_group.rs`, `SelfApp::Leaves` and
+  `tell_leaves` in `client/transfer.rs`, the rotation in `merged`
+  (`client/group.rs`); `Action::StartRemove`, `RemovePassword`,
+  `Command::RemoveDevice` in `im-app`; Remove and its sheet in
+  `im-gui/src/views/devices.rs`; `/device remove NAME` and its form in
+  `tnom`. tests: `im-evidence/tests/devices.rs` (`a_device_removes_*`,
+  `the_removed_device_*`, `a_removal_goes_on_after_a_restart`,
+  `two_removals_at_the_same_time_end_with_one`,
+  `a_removed_slot_takes_a_new_link`, `a_primary_with_no_roots_cannot_link`,
+  `a_removed_device_cannot_append`,
+  `a_peer_manager_rotates_after_a_device_removal`), the unit tests of
+  `self_group`, `a_remove_needs_the_password`, `the_removed_notice_shows`,
+  `the_remove_form_sends_the_password_of_a_removal`,
+  `remove_shows_on_other_devices_only`.
+
 - stages 1 to 3a of more devices for one person: the leaf binding, the link
   flow, the self group, the transfer of chats, chats made after a link, and
   the leave as a person. names, saved messages, the recovery key, and

@@ -40,6 +40,9 @@ const SELECT_FIRST: &str = "Open a chat first";
 pub const VERIFY_WAITS: &str = "Verify needs the other person in the chat";
 const NO_LINK_REQUEST: &str = "No device waits to link";
 const MAX_DEBUG_ERRORS: usize = 8;
+/// The notice on a device that another own device removed.
+const REMOVED_TEXT: &str =
+    "This device was removed from the profile; it no longer syncs";
 const BUSY_TEXT: &str =
     "The profile is open in another client; close it first";
 
@@ -73,6 +76,8 @@ pub enum Panel {
     Devices,
     /// A hidden input for the profile password of a device link.
     LinkPassword,
+    /// A hidden input for the profile password of a device removal.
+    RemovePassword,
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
@@ -218,6 +223,7 @@ impl AppState {
                 has_access: false,
                 link: None,
                 link_sas: None,
+                removed: false,
                 transfers: Vec::new(),
                 history: None,
             },
@@ -1176,8 +1182,12 @@ impl AppState {
                 self.notice = None;
             }
             Event::Update(snapshot, online) => {
+                let removed = snapshot.removed && !self.snapshot.removed;
                 self.adopt(snapshot);
                 self.online = Some(online);
+                if removed {
+                    self.fail(REMOVED_TEXT);
+                }
             }
             Event::Invitation(text, snapshot) => {
                 self.adopt(snapshot);
@@ -2071,6 +2081,45 @@ impl AppState {
             Action::JoinDevice { code, name } => {
                 self.action_pending = true;
                 return vec![Command::JoinDevice(code, name)];
+            }
+            Action::StartRemove(name) => {
+                // a name of two devices names neither
+                let named: Vec<_> = self
+                    .snapshot
+                    .devices
+                    .iter()
+                    .filter(|device| device.name == name && !device.this)
+                    .map(|device| device.leaf.clone())
+                    .collect();
+                match named.as_slice() {
+                    [leaf] => {
+                        self.cur_mut().remove = Some(leaf.clone());
+                        self.cur_mut().panel = Panel::RemovePassword;
+                    }
+                    [] => self.fail("No other own device has this name"),
+                    _ => self.fail(
+                        "Two devices have this name; remove it in Devices",
+                    ),
+                }
+            }
+            Action::StartRemoveLeaf(leaf) => {
+                let known = self
+                    .snapshot
+                    .devices
+                    .iter()
+                    .any(|device| device.leaf == leaf && !device.this);
+                if known {
+                    self.cur_mut().remove = Some(leaf);
+                    self.cur_mut().panel = Panel::RemovePassword;
+                }
+            }
+            Action::RemovePassword(password) => {
+                let Some(leaf) = self.cur_mut().remove.take() else {
+                    return Vec::new();
+                };
+                self.cur_mut().panel = Panel::Devices;
+                self.action_pending = true;
+                return vec![Command::RemoveDevice(leaf, password)];
             }
             Action::ConfirmLink(accept) => {
                 let waiting = self

@@ -165,6 +165,30 @@ pub(super) struct OwnDevices {
     /// This device asked the primary for the history by itself once.
     #[serde(default)]
     pub history_asked: bool,
+    /// The leaf of each other own device in each chat, as that device
+    /// told it in the self group (`SelfApp::Leaves`).
+    #[serde(default)]
+    pub bindings: Vec<Binding>,
+    /// The leaves of this device that it told the others last.
+    #[serde(default)]
+    pub leaves_sent: Vec<(Vec<u8>, MemberId)>,
+    /// The own devices that this device removed: their leaves go from
+    /// each chat.
+    #[serde(default)]
+    pub removing: Vec<MemberId>,
+    /// The chats (group IDs) where a leaf of a removed device may stay.
+    #[serde(default)]
+    pub sweep: Vec<Vec<u8>>,
+}
+
+/// The leaf of an own device in one chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Binding {
+    /// The leaf of the device in the self group.
+    pub device: MemberId,
+    pub gid: Vec<u8>,
+    pub leaf: MemberId,
 }
 
 /// The maker brings the primary into one chat that it made.
@@ -1895,6 +1919,10 @@ mod tests {
             history_done: Vec::new(),
             history_in: None,
             history_asked: false,
+            bindings: Vec::new(),
+            leaves_sent: Vec::new(),
+            removing: Vec::new(),
+            sweep: Vec::new(),
         };
         serde_json::to_value(own).unwrap()
     }

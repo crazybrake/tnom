@@ -75,6 +75,7 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        removed: false,
         transfers: Vec::new(),
         history: None,
     }
@@ -328,8 +329,20 @@ fn the_leave_question_names_all_devices_with_many() {
     let mut state = open(vec![chat("a", "ann")]);
     let mut shot = snapshot(vec![chat("a", "ann")]);
     shot.devices = vec![
-        DeviceView { name: "Laptop".into(), this: true, primary: true },
-        DeviceView { name: "Phone".into(), this: false, primary: false },
+        DeviceView {
+            name: "Laptop".into(),
+            this: true,
+            primary: true,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        },
+        DeviceView {
+            name: "Phone".into(),
+            this: false,
+            primary: false,
+            leaf: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            added_at: 0,
+        },
     ];
     state.apply(Event::Update(shot, true));
     assert!(state.dispatch(Action::Leave { confirmed: false }).is_empty());
@@ -1210,6 +1223,7 @@ fn only_a_new_snapshot_changes_the_generation() {
         devices: Vec::new(),
         link: None,
         link_sas: None,
+        removed: false,
         transfers: Vec::new(),
         history: None,
     }));
@@ -2329,4 +2343,79 @@ fn an_ask_for_a_gateway_with_a_registration_is_refused_at_once() {
         notice(&state),
         im_core::client::AccessProblem::HasAccess.description()
     );
+}
+
+fn two_devices() -> Vec<im_core::client::DeviceView> {
+    use im_core::client::DeviceView;
+    let device = |name: &str, this: bool, byte: u8| DeviceView {
+        name: name.into(),
+        this,
+        primary: this,
+        leaf: im_core::group::MemberId(im_wire::Fixed([byte; 32])),
+        added_at: 0,
+    };
+    vec![device("Laptop", true, 1), device("Phone", false, 2)]
+}
+
+#[test]
+fn a_remove_needs_the_password() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.devices = two_devices();
+    state.apply(Event::Update(shot, true));
+    assert!(state
+        .dispatch(Action::StartRemove("Phone".into()))
+        .is_empty());
+    assert!(matches!(state.view().panel, Panel::RemovePassword));
+    let commands = state
+        .dispatch(Action::RemovePassword(Zeroizing::new("pw".to_owned())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::RemoveDevice(leaf, password)]
+            if leaf.0 .0 == [2; 32] && password.as_str() == "pw"
+    ));
+    // an unknown name or this device asks nothing
+    assert!(state
+        .dispatch(Action::StartRemove("Laptop".into()))
+        .is_empty());
+    assert!(!matches!(state.view().panel, Panel::RemovePassword));
+}
+
+#[test]
+fn the_removed_notice_shows() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.removed = true;
+    state.apply(Event::Update(shot, true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert!(
+        notice.text.contains("This device was removed"),
+        "{}",
+        notice.text
+    );
+}
+
+#[test]
+fn a_remove_by_a_name_of_two_devices_asks_nothing() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    let mut devices = two_devices();
+    let mut twin = devices[1].clone();
+    twin.leaf = im_core::group::MemberId(im_wire::Fixed([3; 32]));
+    devices.push(twin);
+    shot.devices = devices;
+    state.apply(Event::Update(shot, true));
+    assert!(state
+        .dispatch(Action::StartRemove("Phone".into()))
+        .is_empty());
+    assert!(!matches!(state.view().panel, Panel::RemovePassword));
+    // the screen names the device by its leaf
+    let leaf = im_core::group::MemberId(im_wire::Fixed([3; 32]));
+    state.dispatch(Action::StartRemoveLeaf(leaf));
+    let commands = state
+        .dispatch(Action::RemovePassword(Zeroizing::new("pw".to_owned())));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::RemoveDevice(leaf, _)] if leaf.0 .0 == [3; 32]
+    ));
 }

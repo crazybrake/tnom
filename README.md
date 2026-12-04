@@ -703,6 +703,7 @@ owner role to another member before it leaves.
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
 | `/devices` | show the devices of this person |
 | `/device link` | ask for the password, show a link code |
+| `/device remove NAME` | ask for the password, remove that own device from the profile and each chat |
 | `/device join CODE NAME` | link this new profile to another device |
 | `/device confirm`, `/device reject` | decide a link after the compare |
 | `/device history` | ask the primary again for the older messages |

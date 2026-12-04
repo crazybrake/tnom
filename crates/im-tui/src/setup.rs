@@ -35,6 +35,8 @@ pub struct Wizard {
     incomplete: bool,
     enroll: bool,
     link: bool,
+    /// The password of a device removal, not of a link.
+    remove: bool,
     pub input: Zeroizing<String>,
     password: Zeroizing<String>,
     endpoint: String,
@@ -53,6 +55,7 @@ impl Wizard {
             incomplete: false,
             enroll: false,
             link: false,
+            remove: false,
             input: Zeroizing::new(String::new()),
             password: Zeroizing::new(String::new()),
             endpoint: String::new(),
@@ -83,6 +86,17 @@ impl Wizard {
         wizard.link = true;
         wizard.stage = Stage::LinkPassword;
         wizard
+    }
+
+    /// The hidden password input of `/device remove NAME`.
+    pub fn remove_password() -> Self {
+        let mut wizard = Self::link_password();
+        wizard.remove = true;
+        wizard
+    }
+
+    pub fn is_remove(&self) -> bool {
+        self.remove
     }
 
     /// Fills the endpoint, pin, and enrollment steps from the presets,
@@ -159,7 +173,9 @@ impl Wizard {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.link {
+        if self.remove {
+            "Remove a device"
+        } else if self.link {
             "Link a device"
         } else if self.enroll {
             "New enrollment secret"
@@ -273,6 +289,9 @@ impl Wizard {
                 }
                 let password =
                     Zeroizing::new(std::mem::take(&mut *self.input));
+                if self.remove {
+                    return Ok(Some(Action::RemovePassword(password)));
+                }
                 return Ok(Some(Action::LinkPassword(password)));
             }
             Stage::Confirmation => {
@@ -425,6 +444,19 @@ mod tests {
         assert_eq!(wizard.note(), Some(im_app::onboard::NO_BACKUP));
         // an unlock of an existing profile says nothing of it
         assert_eq!(Wizard::new(false).note(), None);
+    }
+
+    #[test]
+    fn the_remove_form_sends_the_password_of_a_removal() {
+        let mut wizard = Wizard::remove_password();
+        assert!(wizard.is_remove());
+        assert_eq!(wizard.title(), "Remove a device");
+        wizard.paste("the password");
+        assert!(matches!(
+            wizard.submit(),
+            Ok(Some(Action::RemovePassword(password)))
+                if password.as_str() == "the password"
+        ));
     }
 
     #[test]

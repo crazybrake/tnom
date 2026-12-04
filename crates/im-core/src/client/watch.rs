@@ -86,6 +86,7 @@ fn busy(own: &super::state::OwnDevices) -> bool {
         || !own.adopts.is_empty()
         || !own.outbox.is_empty()
         || !own.history_out.is_empty()
+        || !own.sweep.is_empty()
         || own.history_in.as_ref().is_some_and(|incoming| !incoming.failed)
 }
 

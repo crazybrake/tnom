@@ -26,8 +26,9 @@ is in [architecture.md](architecture.md); the frames are in
 
 - the devices of one person form the self group: an MLS group with a log of
   its own (the self log) (`crates/im-core/src/chat_crypto/self_group.rs`).
-- one device is the primary. only the primary commits in the self group;
-  the device list in the group context equals the tree.
+- one device is the primary. only the primary adds a device; each device of
+  the list may remove one other device; the device list in the group
+  context equals the tree.
 - the self log carries the events between own devices: the link of a new
   device, the moves of chats to it, own data (names, aliases, verified
   marks, read markers; stage 3b), notes (saved messages), and the move of
@@ -84,6 +85,7 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 | the move of chats | `transfer.rs` | the primary adds a new device to each chat, one by one, with a pause of 5 to 60 s after each add; the two devices talk by self events (offer, leaf, link, key package, welcome) |
 | `ask_history` and the move of history | `history_move.rs` | the primary uploads the history of each chat to a transfer log, in parts; the new device downloads it |
 | `saved_chat` | `saved.rs` | the saved messages, kept on each own device |
+| `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`), at once; a live device that did not tell its leaves goes too and does not come back by itself; the owner of a group then rotates its tokens |
 
 in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
 removes, and a new group state), `leave` and `leave_all` (remove
@@ -93,14 +95,12 @@ proposals), `commit_proposals`, `join_group`, `seal_to_member`,
 
 ## what does not exist yet
 
-- a client operation that removes one device leaf of a person: the rules
-  allow it, and the crypto layer has it (`Plan::remove_leaves`, tested in
-  `chat_crypto/group/tests.rs`), but no `Client` operation uses it.
-- the removal of a device from the self group, and a handover of the
-  primary role.
-- a rotation of the tokens of a chat when a device goes: the devices of one
-  person share the tokens, so today a rotation runs only when a person
-  loses write or manage.
+- a rotation of the tokens of a direct chat: there is none; a removed
+  device can append records that nobody can read to a direct log, at its
+  rate limit.
+- the recovery key: a primary that took the role from a removed primary
+  holds no roots, so it cannot link a new device
+  (`DeviceProblem::NoRoots`).
 - a join of a new device to a chat with no work of the primary (for example
   an MLS external commit): today the primary must run each step of the
   move.

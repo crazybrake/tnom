@@ -487,6 +487,8 @@ pub struct Snapshot {
     pub link: Option<LinkView>,
     /// The SAS of a new device while it waits for the primary.
     pub link_sas: Option<String>,
+    /// Another own device removed this one: its sync stopped.
+    pub removed: bool,
     /// The chats that a new device did not join yet.
     pub transfers: Vec<TransferView>,
     /// The move of the older history to this device, while it runs.
@@ -1486,6 +1488,29 @@ impl Client {
         self.vault.transaction(|conn| state::chat_has(conn, chat, feature))
     }
 
+    /// The log of a chat and the write token that this device holds.
+    #[cfg(feature = "test-hooks")]
+    pub fn log_write(
+        &mut self,
+        id: &str,
+    ) -> Result<(im_wire::LogId, Token)> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let log = chat.log.clone().ok_or_else(|| anyhow!("no log"))?;
+        Ok((log.log, log.write))
+    }
+
+    /// The number of leaves in the group of a chat.
+    #[cfg(feature = "test-hooks")]
+    pub fn leaf_count(&mut self, id: &str) -> Result<usize> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let gid = chat.group.clone().ok_or_else(|| anyhow!("no group"))?;
+        self.vault.transaction(|conn| {
+            Ok(crate::chat_crypto::leaf_map(conn, &gid)?.len())
+        })
+    }
+
     /// Whether each leaf of a chat lists `im.device.v1`.
     #[cfg(feature = "test-hooks")]
     pub fn leaves_ready(&mut self, id: &str) -> Result<bool> {
@@ -2100,6 +2125,7 @@ impl Client {
             devices,
             link,
             link_sas,
+            removed: state.removed(),
             transfers: transfer::views(&state),
             history: history_move::view(&state),
             own_label: "no name".to_owned(),

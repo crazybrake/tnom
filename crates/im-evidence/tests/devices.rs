@@ -1066,3 +1066,323 @@ fn a_linked_device_holds_both_secrets_of_a_gateway() -> Result<()> {
     assert!(!phone.create_invite(chat, once())?.is_empty());
     Ok(())
 }
+
+/// A primary with two more linked devices.
+fn three_devices(fixture: &Fixture) -> Result<(Client, Client, Client)> {
+    let mut first = fixture.client("d1")?;
+    first.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [], "Phone")?;
+    let mut laptop = fixture.client("d3")?;
+    link(&mut first, &mut laptop, &mut [&mut phone], "Laptop")?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    Ok((first, phone, laptop))
+}
+
+fn leaf_of(client: &Client, name: &str) -> Result<MemberId> {
+    Ok(client
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.name == name)
+        .expect("the device")
+        .leaf)
+}
+
+#[test]
+fn a_wrong_password_removes_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    let error =
+        phone.remove_device(&leaf, b"not the password").unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::WrongPassword));
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    assert_eq!(first.snapshot()?.devices.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_device_cannot_remove_itself() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_first, mut phone, _laptop) = three_devices(&fixture)?;
+    let own = leaf_of(&phone, "Phone")?;
+    let error = phone.remove_device(&own, PASSWORD).unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::RemoveSelf));
+    Ok(())
+}
+
+#[test]
+fn a_device_removes_another_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    for client in [&first, &phone] {
+        let devices = client.snapshot()?.devices;
+        assert_eq!(devices.len(), 2);
+        assert!(devices.iter().all(|device| device.name != "Laptop"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_device_removes_the_primary_and_becomes_primary() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = phone
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.primary)
+        .expect("a primary")
+        .leaf;
+    phone.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    let devices = laptop.snapshot()?.devices;
+    assert_eq!(devices.len(), 2);
+    let primary = devices.iter().find(|device| device.primary).unwrap();
+    assert_eq!(primary.name, "Phone");
+    Ok(())
+}
+
+#[test]
+fn the_removed_device_sees_it() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    assert!(laptop.snapshot()?.removed);
+    assert!(!phone.snapshot()?.removed);
+    Ok(())
+}
+
+/// alice with a direct chat and a group with bob, then two more own
+/// devices that take both chats.
+fn chats_and_devices(
+    fixture: &Fixture,
+) -> Result<(Client, Client, Client, Client, String, String)> {
+    let (mut first, mut bob, _, b_direct) = fixture.pair()?;
+    first.set_link_pause(Duration::ZERO);
+    let groups = group_of(&mut [&mut first, &mut bob])?;
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [&mut bob], "Phone")?;
+    let mut laptop = fixture.client("d3")?;
+    link(&mut first, &mut laptop, &mut [&mut phone, &mut bob], "Laptop")?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    Ok((first, phone, laptop, bob, b_direct, groups[1].clone()))
+}
+
+#[test]
+fn the_removed_device_leaves_each_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, direct, group) =
+        chats_and_devices(&fixture)?;
+    // bob and three devices of alice
+    assert_eq!(bob.leaf_count(&direct)?, 4);
+    assert_eq!(bob.leaf_count(&group)?, 4);
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 3);
+    assert_eq!(bob.leaf_count(&group)?, 3);
+    // the devices that stay still talk with bob
+    let a_direct = first.snapshot()?.chats[0].id.clone();
+    phone.send(only_chat_of(&phone, "Chat")?, "from the phone")?;
+    first.send(a_direct, "from the first")?;
+    settle(&mut [&mut phone, &mut first, &mut bob])?;
+    let got = texts(&bob, &direct)?;
+    assert!(got.iter().any(|(text, _)| text == "from the phone"));
+    assert!(got.iter().any(|(text, _)| text == "from the first"));
+    Ok(())
+}
+
+#[test]
+fn a_removal_goes_on_after_a_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, direct, _) =
+        chats_and_devices(&fixture)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    phone.sync()?;
+    drop(phone);
+    let mut phone = fixture.reopen("d2")?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 3);
+    Ok(())
+}
+
+fn only_chat_of(client: &Client, label: &str) -> Result<String> {
+    Ok(client
+        .snapshot()?
+        .chats
+        .into_iter()
+        .find(|chat| chat.label == label)
+        .expect("the chat")
+        .id)
+}
+
+#[test]
+fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let laptop_leaf = leaf_of(&phone, "Laptop")?;
+    let phone_leaf = leaf_of(&laptop, "Phone")?;
+    phone.remove_device(&laptop_leaf, PASSWORD)?;
+    laptop.remove_device(&phone_leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    }
+    let removed = [phone.snapshot()?.removed, laptop.snapshot()?.removed];
+    assert_eq!(removed.iter().filter(|r| **r).count(), 1, "{removed:?}");
+    assert_eq!(first.snapshot()?.devices.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_removed_slot_takes_a_new_link() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let leaf = leaf_of(&first, "Laptop")?;
+    first.remove_device(&leaf, PASSWORD)?;
+    settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    let mut tablet = fixture.client("d4")?;
+    link(&mut first, &mut tablet, &mut [&mut phone], "Tablet")?;
+    assert_eq!(first.snapshot()?.devices.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_primary_with_no_roots_cannot_link() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, _, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    let leaf = phone
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|device| device.primary)
+        .expect("a primary")
+        .leaf;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut bob])?;
+    }
+    assert!(phone.snapshot()?.devices.iter().any(|d| d.this && d.primary));
+    let error = phone.link_device(PASSWORD).unwrap_err();
+    assert_eq!(problem(&error), Some(DeviceProblem::NoRoots));
+    Ok(())
+}
+
+// The append of the removed device with the write token it kept.
+fn old_append(
+    fixture: &Fixture,
+    (log, write): (im_wire::LogId, im_wire::Token),
+) -> Result<Reply> {
+    fixture.mailbox().request(Operation::Append {
+        log,
+        write,
+        record: Blob::new(vec![1; 16])?,
+        record_hash: None,
+    })
+}
+
+#[test]
+fn a_removed_device_cannot_append() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    // the group of alice: alice is its owner
+    let team = only_chat_of(&laptop, "Team")?;
+    let kept = laptop.log_write(&team)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    let refused = old_append(&fixture, kept).unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_peer_manager_rotates_after_a_device_removal() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, _, _) =
+        chats_and_devices(&fixture)?;
+    // bob makes a group and invites alice: bob holds manage
+    let groups = group_of(&mut [&mut bob, &mut first])?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    }
+    let team = only_chat_of(&laptop, "Team")
+        .or_else(|_| only_chat_of(&laptop, &groups[1]))?;
+    let kept = laptop.log_write(&team)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    let refused = old_append(&fixture, kept).unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unauthorized))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_lost_removal_commit_takes_no_leaf() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, direct, _) =
+        chats_and_devices(&fixture)?;
+    let mut tablet = fixture.client("d4")?;
+    link(
+        &mut first,
+        &mut tablet,
+        &mut [&mut phone, &mut laptop, &mut bob],
+        "Tablet",
+    )?;
+    for _ in 0..3 {
+        settle(&mut [
+            &mut first,
+            &mut phone,
+            &mut laptop,
+            &mut tablet,
+            &mut bob,
+        ])?;
+    }
+    assert_eq!(bob.leaf_count(&direct)?, 5);
+    // the phone removes the laptop, the first removes the tablet; the
+    // first comes first, so the commit of the phone is lost
+    let laptop_leaf = leaf_of(&phone, "Laptop")?;
+    let tablet_leaf = leaf_of(&first, "Tablet")?;
+    phone.remove_device(&laptop_leaf, PASSWORD)?;
+    first.remove_device(&tablet_leaf, PASSWORD)?;
+    first.sync()?;
+    for _ in 0..4 {
+        settle(&mut [
+            &mut phone,
+            &mut first,
+            &mut laptop,
+            &mut tablet,
+            &mut bob,
+        ])?;
+    }
+    // the laptop stays in the profile and in each chat
+    assert!(first.snapshot()?.devices.iter().any(|d| d.name == "Laptop"));
+    assert!(!laptop.snapshot()?.removed);
+    assert_eq!(bob.leaf_count(&direct)?, 4);
+    Ok(())
+}

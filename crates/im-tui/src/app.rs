@@ -82,11 +82,15 @@ impl App {
             form: !matches!(state.phase, Phase::Open)
                 || matches!(
                     state.view().panel,
-                    Panel::Enroll | Panel::LinkPassword
+                    Panel::Enroll
+                        | Panel::LinkPassword
+                        | Panel::RemovePassword
                 ),
             enroll: matches!(
                 state.view().panel,
-                Panel::Enroll | Panel::LinkPassword
+                Panel::Enroll
+                    | Panel::LinkPassword
+                    | Panel::RemovePassword
             ),
             panel: !matches!(state.view().panel, Panel::None),
             picker: matches!(state.view().panel, Panel::Chats { .. }),
@@ -655,10 +659,20 @@ impl App {
                 }
             }
             Phase::Open
-                if matches!(state.view().panel, Panel::LinkPassword) =>
+                if matches!(state.view().panel, Panel::RemovePassword) =>
             {
                 let open =
-                    self.ui.form.as_ref().is_some_and(Wizard::is_link);
+                    self.ui.form.as_ref().is_some_and(Wizard::is_remove);
+                if !open {
+                    self.ui.form = Some(Wizard::remove_password());
+                }
+            }
+            Phase::Open
+                if matches!(state.view().panel, Panel::LinkPassword) =>
+            {
+                let open = self.ui.form.as_ref().is_some_and(|form| {
+                    form.is_link() && !form.is_remove()
+                });
                 if !open {
                     self.ui.form = Some(Wizard::link_password());
                 }
@@ -835,6 +849,7 @@ mod tests {
             devices: Vec::new(),
             link: None,
             link_sas: None,
+            removed: false,
             transfers: Vec::new(),
             history: None,
         }));
@@ -1065,6 +1080,7 @@ mod tests {
                 devices: Vec::new(),
                 link: None,
                 link_sas: None,
+                removed: false,
                 transfers: Vec::new(),
                 history: None,
             },

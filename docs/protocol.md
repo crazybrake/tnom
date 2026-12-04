@@ -1050,6 +1050,26 @@ two first leaves.
 a record is sealed to a root also when the root leaf has gone and a device
 stays.
 
+### removal of a device
+
+- any own device removes another own device, also the primary, after the
+  profile password. in the self group it commits one Remove of that leaf
+  and the new device list; nothing else, and never its own leaf. when the
+  removed leaf is the primary, the committer becomes the primary. only the
+  primary adds a device.
+- each own device tells the others its leaf in each chat by the self event
+  `leaves` (the whole list), again when the device list changes.
+- after its self group commit, the remover takes from each chat each leaf
+  of the own root that no staying device named: by the group rules in a
+  group, as a device change in a direct chat. it does not wait for any
+  device; a live device that did not tell its leaves yet goes from that
+  chat; it does not come back by itself (backlog, "device removal
+  residuals"), so all own devices are updated together.
+- the owner of a group rotates the write and manage tokens when a commit
+  takes a leaf of a person that stays. a direct chat has no rotation.
+- the removed device sees that it is not in the self group and stops its
+  sync.
+
 ### link code
 
 the text code of a link is `tnom:` and the [code envelope](#code-envelope)

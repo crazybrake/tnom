@@ -1392,8 +1392,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`an_im_voucher_is_no_chat_code_and_no_link_code`).
 - statistics, `stats.json` each minute, `tnomd --stats`, warnings of the
   ceiling and the storage: `im-server/src/stats.rs`,
-  `QueueService::{stats, publish_stats}`. tests: `tests/access.rs`
-  (`a_full_ceiling_logs_a_warning`), `tests/server_process.rs`
+  `QueueService::{stats, publish_stats}`; dates, new logs, appends, and the
+  totals of logs and records; schema step 2 (`im-server/src/schema.rs`).
+  tests: `stats.rs` (`an_old_stats_file_reads`, `the_print_has_labels`),
+  `tests/schema.rs` (`version_1_gets_the_traffic_columns`),
+  `tests/transfer.rs` (`stats_count_logs_records_and_activity`),
+  `tests/access.rs` (`a_full_ceiling_logs_a_warning`), `samples.rs`
+  (`has_traffic_columns`), `tests/server_process.rs`
   (`stats_file_has_mode_0600_and_no_person_data`,
   `stats_command_needs_no_password`).
 - password sources of `tnomd`: `--password-fd`, `--password-file` or
@@ -1448,7 +1453,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_primary_with_a_link_code_takes_the_rotated_tokens`,
   `a_remover_keeps_its_tokens_over_an_older_tokens_record`,
   `a_lost_tokens_reply_takes_a_later_rotation`,
-  `a_refused_tokens_record_goes_again`,
+  `a_refused_tokens_record_goes_again`, `the_self_log_notice_shows`,
+  `a_self_log_closed_by_a_send_shows_its_notice`,
+  `the_lost_removal_notice_shows`,
   `a_device_taken_from_a_chat_marks_it_lost`,
   `a_partial_leave_commit_marks_no_chat_lost`,
   `a_lost_device_gets_the_direct_chat_back_with_its_history`,
@@ -1460,6 +1467,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_queued_text_of_a_lost_chat_fails`,
   `a_chat_lost_for_good_drops_its_erases`,
   `a_failed_return_drops_the_erases`, `a_removed_device_gets_no_welcome`,
+  `three_refusals_show_the_self_log_problem`,
+  `one_refusal_shows_no_self_log_problem`,
+  `a_self_flush_with_no_read_adds_no_refusal`,
+  `a_lost_removal_race_shows_its_name`,
+  `a_lost_removal_of_a_gone_device_shows_nothing`,
   `a_chat_that_comes_back_keeps_its_marks_of_the_old_epochs`,
   `a_lost_chat_of_the_primary_tells_nobody`). a remover skips each tokens
   record of another device while its own rotated tokens are not in the self
@@ -1471,8 +1483,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`group_chat`). a chat lost for good (on the primary, or a failed join at
   a return) drops each outbox item of it, the deletions too; the primary
   drops each transfer to a device that the list does not have and sends it
-  no welcome. a lost chat refuses a deletion (`delete`), as it refuses a
-  send.
+  no welcome. the self log notice counts at most once for each read of a
+  closed self log, 3 in a row; a good append or new tokens reset it. a lost
+  chat refuses a deletion (`delete`), as it refuses a send.
 - return notice: the primary shows each return of an own device into a chat
   (`Snapshot::returns`, `transfer::return_views`; only a device that the
   list still has); `im-app` shows one notice for each new entry and none

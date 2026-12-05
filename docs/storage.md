@@ -386,10 +386,11 @@ after the stored version, in order, inside one savepoint, and writes the
 new version in it: a failed step changes nothing. step 1 makes each table
 of today and the column changes of the stages before it. a version above
 `SERVER_SCHEMA`: `tnomd` stops before any work with "The database was made
-by a newer version of tnomd" and exit code 78; nothing is written. each
-release keeps the data of each earlier 0.1.x release
-([release.md](release.md)); a new step comes with a test on the stored
-samples.
+by a newer version of tnomd" and exit code 78; nothing is written. step 2
+adds the columns `new_logs` and `appends` to `daily` (the statistics of
+traffic), tested on the stored samples. each release keeps the data of each
+earlier 0.1.x release ([release.md](release.md)); a new step comes with a
+test on the stored samples.
 
 the encrypted server store contains its TLS private key and certificate,
 the enrollment hash, logs with the hashes of their read, write, and manage
@@ -458,11 +459,17 @@ the running server writes `stats.json` in the profile folder, next to
 `vault.db`, at start and each minute: a temporary file with mode 0600, then
 a rename. it is plain JSON, not encrypted, so it holds counts only and no
 per-person data. the fields are `written_at` (UTC seconds), `live_logs`,
+`chat_logs` (chats, own device logs, and saved messages: the server cannot
+tell them apart), `transfer_logs`, `stored_records` (records kept now),
+`active_logs_7d` and `active_logs_30d` (logs read or written in the last 7
+and 30 days, from `touched`, which moves at most once a day),
 `stored_bytes` (record bytes), `total_limit`, and `daily`, a list of the
-last 30 days. a row has `day` (days from 1970-01-01), `registrations`,
-`issued_chat`, `issued_invite`, `spent_chat`, `spent_invite`, `exchanged`,
-`refunds`, and `quota_refusals`. `tnomd --stats` prints it with no
-password, for example `tnomd --stats -p ~/.local/share/tnomd/default`.
+last 30 days. a row has `date` (`YYYY-MM-DD`; a file of before has `day`,
+days from 1970-01-01, and still reads), `registrations`, `issued_chat`,
+`issued_invite`, `spent_chat`, `spent_invite`, `exchanged`, `refunds`,
+`quota_refusals`, `new_logs` (logs made that day), and `appends` (records
+appended that day). `tnomd --stats` prints it with no password, for example
+`tnomd --stats -p ~/.local/share/tnomd/default`.
 
 token checks happen before each change. a failed check does not show if
 another log or box exists. records leave after 14 days, and the oldest

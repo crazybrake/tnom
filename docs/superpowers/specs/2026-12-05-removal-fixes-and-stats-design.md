@@ -59,8 +59,8 @@ part 2, statistics (`stats.json`, `tnomd --stats`):
      chat, the log of the own devices of a profile, or saved messages; the
      server cannot tell them apart.
    - `stored_records`: records kept now.
-   - `active_logs_7d`, `active_logs_30d`: logs written in the last 7 and 30
-     days (from `touched`, which moves at most once a day).
+   - `active_logs_7d`, `active_logs_30d`: logs read or written in the last
+     7 and 30 days (from `touched`, which moves at most once a day).
 1. `tnomd --stats` names each number for a person, for example "records
    (messages, receipts, group events)", "chat logs (chats, own device logs,
    saved messages)", and shows dates.

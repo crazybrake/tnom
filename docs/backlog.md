@@ -1897,15 +1897,6 @@ a chat (2026-12-04):
 - a self log that a removed (stolen) device took first (it rotated the self
   log tokens before the person removed it) needs a new self log; today the
   other devices only see their appends refused.
-- when appends to the self log keep getting `Unauthorized` (tokens really
-  lost), the outbox waits for ever with no problem shown to the person:
-  show a problem after some passes.
-- a removal whose rotation lost the race (both manage tokens refused) is
-  dropped with no problem shown; the person sees the device still listed.
-- `rotate` in `client/group.rs` drops a group change when both RotateTokens
-  requests fail with any server error (Unavailable, Quota too), as
-  `rotate_self` did before this stage; it should drop only on
-  `Unauthorized`.
 - after another device rotated the self log tokens, a link commit sent with
   the old write token is refused once and dropped, and a link welcome in
   the same window is lost: the link times out.
@@ -1930,12 +1921,8 @@ a chat (2026-12-04):
   the returned device (MLS joins at the new epoch): a known limit; the
   history move of stage 3c could fill it later.
 
-- an own `Tokens` record that the server refuses for good (a code other
-  than `Unauthorized`, `Unavailable`, or `Quota`) leaves `tokens_unsent`
-  set for good: the device then skips each `Tokens` record of another
-  device and is locked out of the self log. unlikely for a small record.
-- `im-evidence` takes `im-core` with the feature `test-hooks` as a normal
-  dependency, so `cargo build --workspace` builds the test hooks into the
-  executables (feature unification). a build of one package (`-p im-gui`)
-  has no hooks. move the feature to a dev-dependency or check that release
-  builds never use `--workspace`.
+- a `Sealed::Bad` or an oversize record still drops an own `Tokens` record.
+- a permanent final refusal of an own `Tokens` record blocks the self
+  outbox (the self log notice shows).
+- a pending add commit to a device that was removed can still land and give
+  it a phantom leaf (no welcome goes).

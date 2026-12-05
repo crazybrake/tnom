@@ -153,6 +153,38 @@ after installation.
 
 this native-only change needs no Rust or repeated workspace test run.
 
+## real notification delivery investigation
+
+owner report on 2026-12-05: no iPhone banner after allowing notifications.
+the saved opt-in on the connected phone is true, and its app process was
+present during inspection. neither check proves that a refresh task ran.
+
+- a separate disposable simulator app uses the production UIKit host and
+  background controller, a copied Rust bridge with fixture unlock/status
+  exports, and a real paired peer with pinned TLS.
+- the owner allowed the actual system notification prompt. system settings
+  report authorized alerts, banner style, and Notification Center enabled.
+- the harness provides a finite background runtime and invokes the real
+  refresh handler. Simulator rejects the real scheduler request with
+  BGTaskScheduler error 1; automatic scheduling is not covered.
+- two real peer sends produced unread messages and delivered system
+  notifications. a repeat run captured a visible "New messages" banner. the
+  actual notification has no custom payload keys and no badge.
+- evidence is local and ignored, under `.superpowers/notification-e2e/`:
+  `banner-trial.log`, `delivery-result2.json`, and `banner-04.png`.
+  personal profiles and production source were not changed for this test.
+
+result: the granted-runtime message-to-banner path works. the phone's
+missing banner is still an open defect. scheduling registration,
+submission, and notification errors are currently discarded, so the next
+phone diagnostic needs coarse local status for those boundaries and task
+entry/exit. do not infer that iOS refused or delayed a task without that
+record. the existing backlog tracks this diagnostic gap.
+
+no Rust tests or full workspace run were repeated for this investigation;
+the disposable build and actual TLS-to-banner check ran. this report
+changes no release 0.1 scenario marks: iOS remains outside that release.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

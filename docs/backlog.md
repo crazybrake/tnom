@@ -434,6 +434,14 @@ no entry conditions or login method have been selected.
 
 ## iOS push notifications
 
+test infrastructure finding on 2026-12-05: the existing
+[iOS peer stand](../tools/gui-stand/demo/src/ios.rs) and
+[demo entry point](../tools/gui-stand/demo/src/main.rs) do not compile
+against the current Action API. Contact now needs NewDirect and Join needs
+a note argument. update the helpers and verify the documented stand
+command. the notification investigation uses an adapted disposable copy,
+not a claim that the checked-in helper works.
+
 local background follow-up, source inspection on 2026-12-05: the
 [controller](../apps/ios/native/Background.m) ignores task-registration and
 submission failures and local notification submission errors. expose a

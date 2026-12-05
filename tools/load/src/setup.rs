@@ -18,9 +18,10 @@ use im_core::client::{
     Client, ConnectionInfo, Connector, InviteOptions, NewDirect, Setup,
 };
 use im_core::group::InviteKind;
-use im_core::mailbox::Mailbox;
+use im_core::mailbox::{Mailbox, ServiceError};
 use im_core::vault::Vault;
 use im_net::RemoteMailbox;
+use im_wire::Code;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,11 @@ const MANIFEST: &str = "manifest.json";
 /// more for each member, because each round syncs each member.
 const SETTLE_BASE: Duration = Duration::from_secs(60);
 const SETTLE_PER_MEMBER: Duration = Duration::from_secs(3);
+/// A group log takes at most 300 appends a minute. A refused step
+/// waits for the next window: the pause between tries, and the time
+/// that each wait of a step may take at most.
+const QUOTA_PAUSE: Duration = Duration::from_secs(2);
+const QUOTA_WINDOW: Duration = Duration::from_secs(70);
 const MAX_CHATS_OF_PERSON: usize = 6;
 const MIN_CHATS_OF_PERSON: usize = 3;
 
@@ -188,6 +194,9 @@ pub struct Manifest {
     pub seed: u64,
     pub people: Vec<Person>,
     pub chats: Vec<ChatPlan>,
+    /// Pauses of setup for the rate of a group log.
+    #[serde(default)]
+    pub waits: u32,
 }
 
 impl Manifest {
@@ -232,6 +241,39 @@ fn once() -> InviteOptions {
     }
 }
 
+/// True when the server refused for the rate of a log: a real client
+/// tries again at a later pass.
+fn is_quota(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Quota))
+    )
+}
+
+/// Runs `step`; a `Quota` refusal counts in `waits`, pauses, and tries
+/// again until `limit` after the start. Another error ends it.
+fn patient<T>(
+    waits: &mut u32,
+    limit: Duration,
+    mut step: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match step() {
+            Err(error) if is_quota(&error) => {
+                ensure!(
+                    Instant::now() < deadline,
+                    "still refused for the log rate after {} s: {error}",
+                    limit.as_secs()
+                );
+                *waits += 1;
+                std::thread::sleep(QUOTA_PAUSE);
+            }
+            other => return other,
+        }
+    }
+}
+
 fn chat_ids(client: &Client) -> Result<BTreeSet<String>> {
     Ok(client.snapshot()?.chats.into_iter().map(|chat| chat.id).collect())
 }
@@ -242,12 +284,21 @@ fn settle(
     clients: &mut [Client],
     chats: &[(usize, String)],
     size: Option<usize>,
+    waits: &mut u32,
 ) -> Result<()> {
-    let wait = SETTLE_BASE + SETTLE_PER_MEMBER * chats.len() as u32;
+    let wait = SETTLE_BASE
+        + QUOTA_WINDOW
+        + SETTLE_PER_MEMBER * chats.len() as u32;
     let deadline = Instant::now() + wait;
     loop {
         for (person, _) in chats {
-            clients[*person].sync()?;
+            match clients[*person].sync() {
+                Err(error) if is_quota(&error) => {
+                    *waits += 1;
+                    std::thread::sleep(QUOTA_PAUSE);
+                }
+                other => other?,
+            }
         }
         let mut done = true;
         for (person, id) in chats {
@@ -356,10 +407,11 @@ pub fn make(
             chats: Vec::new(),
         });
     }
+    let mut waits = 0;
     for chat in &plan.chats {
         let ids = match chat.kind {
-            Kind::Group => make_group(&mut clients, chat),
-            Kind::Direct => make_direct(&mut clients, chat),
+            Kind::Group => make_group(&mut clients, chat, &mut waits),
+            Kind::Direct => make_direct(&mut clients, chat, &mut waits),
         }
         .with_context(|| format!("chat {} not made", chat.number))?;
         ensure!(
@@ -373,9 +425,14 @@ pub fn make(
             people[person].chats.push(Own { chat: chat.number, id });
         }
     }
-    let manifest =
-        Manifest { seed: plan.seed, people, chats: plan.chats.clone() };
+    let manifest = Manifest {
+        seed: plan.seed,
+        people,
+        chats: plan.chats.clone(),
+        waits,
+    };
     manifest.save(dir)?;
+    println!("setup: {waits} waits on the log rate");
     drop(clients);
     Ok(manifest)
 }
@@ -384,36 +441,44 @@ pub fn make(
 fn make_group(
     clients: &mut [Client],
     chat: &ChatPlan,
+    waits: &mut u32,
 ) -> Result<Vec<String>> {
+    // a step may wait for one rate window, and more in a large group
+    let limit =
+        QUOTA_WINDOW + SETTLE_PER_MEMBER * chat.members.len() as u32;
     let owner = chat.members[0];
     let title = format!("Group {}", chat.number);
     let group = clients[owner].create_group(&title)?;
     let mut ids = vec![group];
     for &member in &chat.members[1..] {
-        let code = clients[owner].create_invite(ids[0].clone(), once())?;
-        ids.push(clients[member].join(&code)?);
+        let code = patient(waits, limit, || {
+            clients[owner].create_invite(ids[0].clone(), once())
+        })?;
+        ids.push(patient(waits, limit, || clients[member].join(&code))?);
         // the owner adds one member at a time: a new invitation waits
         // for the commit of the last one
         for _ in 0..2 {
-            clients[member].sync()?;
-            clients[owner].sync()?;
+            patient(waits, limit, || clients[member].sync())?;
+            patient(waits, limit, || clients[owner].sync())?;
         }
     }
     let all: Vec<(usize, String)> =
         chat.members.iter().copied().zip(ids.iter().cloned()).collect();
-    settle(clients, &all, Some(chat.members.len()))?;
+    settle(clients, &all, Some(chat.members.len()), waits)?;
     Ok(ids)
 }
 
 fn make_direct(
     clients: &mut [Client],
     chat: &ChatPlan,
+    waits: &mut u32,
 ) -> Result<Vec<String>> {
+    let limit = QUOTA_WINDOW;
     let (first, second) = (chat.members[0], chat.members[1]);
     let before = chat_ids(&clients[first])?;
     let name = NewDirect { name: format!("c{}", chat.number), note: None };
     let code = clients[first].create_contact(&name)?;
-    let second_id = clients[second].join(&code)?;
+    let second_id = patient(waits, limit, || clients[second].join(&code))?;
     let first_id = chat_ids(&clients[first])?
         .difference(&before)
         .next()
@@ -423,6 +488,7 @@ fn make_direct(
         clients,
         &[(first, first_id.clone()), (second, second_id.clone())],
         None,
+        waits,
     )?;
     Ok(vec![first_id, second_id])
 }
@@ -440,6 +506,32 @@ mod tests {
             .collect();
         sizes.sort();
         sizes
+    }
+
+    #[test]
+    fn only_the_log_rate_is_a_wait() {
+        let quota =
+            anyhow::Error::new(ServiceError(Code::Quota)).context("sync");
+        assert!(is_quota(&quota));
+        let other = anyhow::Error::new(ServiceError(Code::Unauthorized));
+        assert!(!is_quota(&other));
+        assert!(!is_quota(&anyhow::anyhow!("quota")));
+        let mut waits = 0;
+        let mut tries = 0;
+        let done = patient(&mut waits, Duration::from_secs(30), || {
+            tries += 1;
+            if tries < 2 {
+                Err(anyhow::Error::new(ServiceError(Code::Quota)))
+            } else {
+                Ok(tries)
+            }
+        });
+        assert_eq!((done.unwrap(), waits), (2, 1));
+        let failed: Result<()> = patient(&mut waits, QUOTA_WINDOW, || {
+            Err(anyhow::Error::new(ServiceError(Code::Unauthorized)))
+        });
+        assert!(failed.is_err());
+        assert_eq!(waits, 1);
     }
 
     #[test]

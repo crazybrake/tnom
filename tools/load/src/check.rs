@@ -394,6 +394,7 @@ mod tests {
                 .collect(),
         };
         Manifest {
+            waits: 0,
             seed: 1,
             people: vec![
                 person(0, vec![0, 1]),

@@ -480,6 +480,7 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
     let manifest = setup::make(&plan, &people_dir, &vouchers)
         .context("setup failed")?;
     found.setup_seconds = Some(began.elapsed().as_secs_f64());
+    found.setup_waits = manifest.waits;
 
     let steps = timetable(args.people, args.minutes, args.seed);
     let sampler = Sampler::start(tnomd.profile());

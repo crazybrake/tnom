@@ -3,6 +3,27 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS startup failure leaves no clear recovery action
+
+owner report on 2026-12-05: after an in-place update, opening the app
+showed a text-only screen about an unavailable or locked profile. there
+were no buttons. the owner inferred that they had to force-close the app.
+the exact displayed text has not been confirmed. this is separate from a
+normal profile password or retained-screen authentication prompt.
+
+source candidates: the UIKit startup-failure screen says "im could not open
+its protected profile. Restart the app." with no controls. it combines
+storage-protection failure, Rust startup failure, and a missing root
+controller into the same message. the shared stopped-client screen also has
+restart text and no controls. the responsible path and underlying error are
+not yet known.
+
+proposed fix: distinguish startup failures from ordinary authentication.
+explain what happened and provide a safe retry for recoverable startup
+steps. where restart is required, explain the actual action on iOS. do not
+retry partially initialized GPUI state as if it were a storage retry.
+retain privacy-safe failure categories so the cause can be checked.
+
 ## iOS shows no new-message banner after notification permission
 
 owner report on 2026-12-05: after allowing notifications and checking the

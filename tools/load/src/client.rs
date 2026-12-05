@@ -1018,6 +1018,8 @@ mod tests {
         let histories = crate::check::read(&manifest).unwrap();
         let verdict = crate::check::verify(&manifest, &histories);
         assert!(verdict.passed(), "{}", verdict.summary());
-        assert!(crate::check::integrity(&run).unwrap().is_empty());
+        assert!(crate::check::integrity(&run, &tnomd.profile())
+            .unwrap()
+            .is_empty());
     }
 }

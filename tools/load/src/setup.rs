@@ -356,6 +356,13 @@ pub fn make(
             Kind::Direct => make_direct(&mut clients, chat),
         }
         .with_context(|| format!("chat {} not made", chat.number))?;
+        ensure!(
+            ids.len() == chat.members.len(),
+            "chat {}: {} ids for {} members",
+            chat.number,
+            ids.len(),
+            chat.members.len()
+        );
         for (&person, id) in chat.members.iter().zip(ids) {
             people[person].chats.push(Own { chat: chat.number, id });
         }

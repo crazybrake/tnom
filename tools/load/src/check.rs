@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use im_core::client::{Client, ConnectionInfo, Delivery, MessageView};
 use im_core::mailbox::Mailbox;
 use im_core::vault::Vault;
@@ -67,6 +67,8 @@ pub struct Verdict {
     pub unreadable: Vec<usize>,
     /// An own text that is still queued or failed at the end.
     pub queued: Vec<Finding>,
+    /// A member that is readable but has no history of the chat.
+    pub missing_chat: Vec<(usize, usize)>,
     /// A chat where the server showed another history.
     pub history_differs: Vec<(usize, usize)>,
 }
@@ -79,6 +81,7 @@ impl Verdict {
             && self.ghosts.is_empty()
             && self.unreadable.is_empty()
             && self.queued.is_empty()
+            && self.missing_chat.is_empty()
             && self.history_differs.is_empty()
     }
 
@@ -91,6 +94,7 @@ impl Verdict {
             ("ghosts", self.ghosts.len()),
             ("unreadable", self.unreadable.len()),
             ("queued", self.queued.len()),
+            ("missing chat", self.missing_chat.len()),
             ("history differs", self.history_differs.len()),
         ];
         let bad: Vec<String> = counts
@@ -193,13 +197,21 @@ pub fn verify(manifest: &Manifest, histories: &Histories) -> Verdict {
         // the texts that each sender has sent in this chat
         let mut sent: HashMap<usize, HashSet<&str>> = HashMap::new();
         for &sender in &chat.members {
-            let Some(history) =
-                readable(sender).and_then(|p| p.chats.get(&chat.number))
-            else {
+            let Some(person) = readable(sender) else { continue };
+            let Some(history) = person.chats.get(&chat.number) else {
+                verdict.missing_chat.push((sender, chat.number));
                 continue;
             };
             let set = sent.entry(sender).or_default();
+            let mut own_seen: HashSet<&str> = HashSet::new();
             for (text, delivery) in &history.own {
+                if !own_seen.insert(text) {
+                    verdict.doubled.push(Finding {
+                        person: sender,
+                        chat: chat.number,
+                        text: text.clone(),
+                    });
+                }
                 match delivery {
                     Delivery::Queued | Delivery::Failed => {
                         verdict.queued.push(Finding {
@@ -215,9 +227,13 @@ pub fn verify(manifest: &Manifest, histories: &Histories) -> Verdict {
             }
         }
         for &receiver in &chat.members {
-            let Some(history) =
-                readable(receiver).and_then(|p| p.chats.get(&chat.number))
-            else {
+            let Some(person) = readable(receiver) else { continue };
+            let Some(history) = person.chats.get(&chat.number) else {
+                // the sender loop has listed it
+                if !verdict.missing_chat.contains(&(receiver, chat.number))
+                {
+                    verdict.missing_chat.push((receiver, chat.number));
+                }
                 continue;
             };
             let finding = |text: &str| Finding {
@@ -231,17 +247,18 @@ pub fn verify(manifest: &Manifest, histories: &Histories) -> Verdict {
             let mut seen: HashMap<&str, usize> = HashMap::new();
             let mut last: HashMap<usize, u64> = HashMap::new();
             for text in &history.received {
-                *seen.entry(text).or_default() += 1;
-                let parsed = parse(text)
-                    .filter(|(_, number, _)| *number == chat.number)
-                    .filter(|(author, _, _)| {
-                        *author != receiver
-                            && chat.members.contains(author)
-                    });
-                let Some((author, _, counter)) = parsed else {
-                    verdict.ghosts.push(finding(text));
+                // a text of another form is not a text of the run
+                let Some((author, number, counter)) = parse(text) else {
                     continue;
                 };
+                *seen.entry(text).or_default() += 1;
+                if number != chat.number
+                    || author == receiver
+                    || !chat.members.contains(&author)
+                {
+                    verdict.ghosts.push(finding(text));
+                    continue;
+                }
                 // the author is unreadable: only the verdict says so
                 if readable(author).is_some()
                     && !sent
@@ -282,19 +299,18 @@ fn key(finding: &Finding) -> (usize, usize, &str) {
 }
 
 /// Runs `PRAGMA integrity_check` on the vault of each person and on the
-/// server vault in `dir/server`. Returns one line for each vault that
-/// is not `ok`.
-pub fn integrity(dir: &Path) -> Result<Vec<String>> {
+/// server vault `server`. Returns one line for each vault that
+/// is not `ok`. `tnomd` must be stopped: its vault is then at rest. A
+/// missing server directory is an error.
+pub fn integrity(dir: &Path, server: &Path) -> Result<Vec<String>> {
     let manifest = Manifest::load(dir)?;
     let mut bad = Vec::new();
     for person in &manifest.people {
         let name = format!("person {}", person.index);
         check_vault(&name, &person.profile, &person.password, &mut bad);
     }
-    let server = dir.join("server");
-    if server.exists() {
-        check_vault("server", &server, crate::server::PASSWORD, &mut bad);
-    }
+    ensure!(server.is_dir(), "no server profile {}", server.display());
+    check_vault("server", server, crate::server::PASSWORD, &mut bad);
     Ok(bad)
 }
 
@@ -615,5 +631,48 @@ mod tests {
         assert!(bad.is_empty(), "{bad:?}");
         check_vault("two", &path, "wrong password!!", &mut bad);
         assert_eq!(bad.len(), 1);
+    }
+
+    #[test]
+    fn a_text_of_another_form_is_not_a_ghost() {
+        let mut histories = clean();
+        let chat = histories.people[1]
+            .as_mut()
+            .unwrap()
+            .chats
+            .get_mut(&0)
+            .unwrap();
+        chat.received.push("hello".into());
+        let verdict = verify(&manifest(), &histories);
+        assert!(verdict.passed(), "{}", verdict.summary());
+    }
+
+    #[test]
+    fn a_member_without_the_chat_fails() {
+        let mut histories = clean();
+        histories.people[2].as_mut().unwrap().chats.remove(&0);
+        let verdict = verify(&manifest(), &histories);
+        assert!(!verdict.passed());
+        assert_eq!(verdict.missing_chat, [(2, 0)]);
+        // a sender without the chat fails too
+        let mut histories = clean();
+        histories.people[0].as_mut().unwrap().chats.remove(&1);
+        let verdict = verify(&manifest(), &histories);
+        assert_eq!(verdict.missing_chat, [(0, 1)]);
+    }
+
+    #[test]
+    fn a_doubled_own_text_fails() {
+        let mut histories = clean();
+        let chat = histories.people[0]
+            .as_mut()
+            .unwrap()
+            .chats
+            .get_mut(&0)
+            .unwrap();
+        chat.own.push((text(0, 0, 3), Delivery::ServerAccepted));
+        let verdict = verify(&manifest(), &histories);
+        assert_eq!(verdict.doubled.len(), 1);
+        assert_eq!(verdict.doubled[0].person, 0);
     }
 }

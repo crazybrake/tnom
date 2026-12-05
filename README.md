@@ -44,6 +44,15 @@ then reads it at once. `tnomd` runs on tokio, so thousands of waiting
 connections use no CPU. a server of before this change is polled each
 second, as before.
 
+the load tool `tnom-load` ([tools/load/README.md](tools/load/README.md))
+runs real clients and a protocol driver against `tnomd` on one machine. run
+1 (100 clients, 20 minutes, kills of the server and of clients, a cut of
+the network) passed: no text lost, doubled, or out of order, and no damaged
+vault. run 2 found the limit of one server process: with 1000 watching
+connections, 50 appends a second have a p99 under 0.2 s, and 100 a second
+do not. [docs/load.md](docs/load.md) gives the numbers, the bottlenecks,
+and what is not measured yet.
+
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
 messenger. GPUI is selected for the iOS client, now in development. APNs is

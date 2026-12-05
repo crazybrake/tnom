@@ -1853,28 +1853,59 @@ a problem of the snapshot, not as a failed send.
 found by the load tests of 2026-12-05 ([load.md](load.md)); each item has
 its numbers there.
 
-- server throughput: about 50 appends a second with 1000 watching
-  connections, less with 10 000; `tnomd` is at one core with 100 real
-  people at 5.4 texts a second. check and fix in this order: the one lock
-  of `QueueService`; `stored_total()`, a full scan of `records` and
-  `join_requests` on each append and quota check (keep a running total or a
-  table of sizes); the work of each append for each waiting `watch` and the
-  fetches that follow; one fsync for each append.
+- server latency under load: with 1000 watching connections, 50 appends a
+  second have a p99 of 147 ms, and 100 a second a p99 of 20.6 s while the
+  server still completes 99.4 a second; 8 append connections instead of 256
+  gave a much lower p99 at 200 a second. so the time is probably a wait in
+  the queue for the one lock. with 100 real people at 5.4 texts a second
+  `tnomd` used a mean of 0.7 core, with peaks at one core. measure the time
+  in the lock and in the queue first; then check and fix in this order: the
+  one lock of `QueueService`; `stored_total()`, a full scan of `records`
+  and `join_requests` on each append and quota check (keep a running total
+  or a table of sizes); the work of each append for each waiting `watch`
+  and the fetches that follow; one fsync for each append.
 - a long request (a full read of a large log, the write of `stats.json`)
-  holds the lock and delays each other request by seconds under load.
+  probably holds the lock and delays the other requests under load. run 2
+  did not show it: its long step at 1000 connections ran on a saturated
+  server. measure it at a rate that the server holds.
 - after a `tnomd` restart the last client receives again after about 40 s:
   the pause of a watcher that reconnects grows to 60 s; a reconnect after a
   server restart should try again sooner.
 - a group that grows fast reaches the rate of its log (300 records a
   minute), because each join makes records of each member (caps, keys).
-- group size: a join by a code stops at 344 members (the welcome is over
-  `MAX_ANSWER`), any add at 491 (over `MAX_ENVELOPE`); `MAX_MEMBERS` is
-  1000. the joiner past 344 stays waiting with no reason shown, and the
-  owner sees no problem. decide the real limit, show it, and make the
-  welcome smaller or send it in parts.
+- group size: `MAX_MEMBERS` is 1000, but a join by a code stops at 344
+  members (the welcome is over `MAX_ANSWER`), and any add at 491 (over
+  `MAX_ENVELOPE`). the joiner past 344 stays waiting with no reason shown,
+  and the owner sees no problem. decide the real limit, show it, and make
+  the welcome smaller or send it in parts. README.md still says that groups
+  have up to 1000 members.
 - a profile of 100 chats with 10 000 texts each takes about 1 GiB of memory
   and 2 s to open (the history in the state record).
-- the median time from a send to a receipt is 0.76 s on one machine.
-- the load tool: its CPU and memory sampler gave zeros in the run with 10
-  000 connections.
+- the median time from a send to a receipt is 0.76 s on one machine; the
+  append median at low rates is 3 to 7 ms. measure where the time goes: the
+  `watch` and fetch path, or the client.
+- run 2 needs a warm-up step: its first step comes right after all the
+  `watch` requests, and with 10 000 connections it was the only step that
+  was over (p99 1.9 s; the next step at the same rate had 85 ms). until
+  then the first step of a run is not a capacity number.
+- run 1: only 1 of the 5 client kills "at a send" came while the send was
+  in the worker (a "sent" line in the 200 ms before the kill). put the kill
+  after the "sent" line of the client, not after the planned time.
+- `tnomd --setup` with no terminal ends with "Server failed" (it cannot ask
+  for the enrollment secret), but it leaves the profile that it made. a
+  failed setup should leave no profile, or say what it made.
 
+### load tests: not measured yet
+
+- the peak memory of `tnomd` with concurrent fetches of records of the
+  largest size.
+- 100 000 logs, and one full log of 64 MiB.
+- what a client sees past the connection limit of the server.
+- the retention sweep under load.
+- the hash chains of the members of a group agree after the run (no public
+  API to read them).
+- 1000 or 10 000 real clients with crashes.
+- the memory of `tnomd` with 10 000 connections (the sampler failed in that
+  run).
+- the limit of the server with 10 000 connections (the run stopped at its
+  first step).

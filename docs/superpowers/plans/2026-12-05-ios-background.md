@@ -102,6 +102,28 @@ superpowers/README.md.
   checks. no physical app was installed or launched. iOS is outside release
   0.1, so no release scenario marks changed.
 
+## startup regression follow-up
+
+owner report on 2026-12-05: the installed app opens to white. reproduced
+with the matching simulator build before changing the host. the GPUI
+controller existed, but activate rejected sceneDidBecomeActive because
+UIApplication still reported Inactive while the window scene was active.
+
+- [x] record the live regression in BUGS.md, then remove it in the fixing
+  commit after verification.
+- [x] change the activation guard to the active window scene; keep the
+  protected-data and retained-profile authentication gates.
+- [x] add [rendered-frame checks](../../../apps/ios/test-launch.py) and
+      [pixel validation](../../../apps/ios/tests/FirstFrame.swift). the
+      recorded white screen fails the pixel check. three fixed cold
+      launches pass and visually show the password screen; foreground
+      return is also checked.
+- [ ] commit and update the installed phone app after simulator checks.
+
+this follow-up changes native startup only. no Rust tests or another full
+workspace run are needed for the native lifecycle fix. no release 0.1
+scenario marks change because iOS remains outside that release.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

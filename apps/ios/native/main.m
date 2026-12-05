@@ -428,9 +428,10 @@ static void wakeFrame(void *context) {
     [self activate];
 }
 - (void)activate {
-    if (!self.gpuiWindow || self.active
-        || UIApplication.sharedApplication.applicationState
-            != UIApplicationStateActive) return;
+    UIWindowScene *scene = self.window.windowScene;
+    if (!self.gpuiWindow || self.active || !scene
+        || scene.activationState
+            != UISceneActivationStateForegroundActive) return;
     if (!im_native_biometry_active(true)) return;
     [self.background foreground];
     self.active = YES;

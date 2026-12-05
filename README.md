@@ -72,6 +72,11 @@ its [planned relay](docs/ios.md#planned-push-notification-boundary) remain
 future work. with notifications off, backgrounding still closes the
 profile, cancels network waits, and saves pending drafts.
 
+iOS starts rendering after asynchronous storage preparation as soon as its
+scene becomes active. it does not wait for the later application-wide state
+change. startup regression checks cover cold launches and returning from
+another app in the simulator.
+
 iOS Settings offers System (default), Light, and Dark themes. System
 follows the device appearance; the explicit choices also set the keyboard
 appearance. the choice is local to this device and survives restart.

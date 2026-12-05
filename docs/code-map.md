@@ -327,6 +327,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   landscape geometry for the phone views.
 - [iOS UIKit host][ios-native]: embeds GPUI and handles window,
   lifecycle, and native text input.
+- [iOS launch runner](../apps/ios/test-launch.py): cold launches and
+  foreground return without resetting the simulator profile.
+- [iOS first-frame check](../apps/ios/tests/FirstFrame.swift): tests for
+  nonblank rendered app content outside the system bars.
 - [iOS background controller](../apps/ios/native/Background.m): opt-in,
   local alerts, bounded background runtime, and retained-screen
   authentication.

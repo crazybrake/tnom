@@ -796,6 +796,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   lifecycle, and known limits are in [iOS client](ios.md). current
   unfinished work and checks: [iOS handover][ios-handover]. the iOS Home
   Screen shows Trust No One with [AppIcon][ios-launcher-icon].
+- iOS startup activation: [UIKit host](../apps/ios/native/main.m) follows
+  the window scene after asynchronous storage preparation. it accepts
+  sceneDidBecomeActive before the application-wide state changes, while
+  still rejecting inactive scenes and unavailable protected data. the
+  [rendered-frame regression](../apps/ios/test-launch.py) checks cold
+  launches and foreground return in a real simulator app.
 - iOS local background notifications:
   [native controller](../apps/ios/native/Background.m) and
   [notice policy](../crates/im-gui/src/model/background.rs). Settings >

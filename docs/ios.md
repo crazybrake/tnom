@@ -423,6 +423,25 @@ suspend it before acknowledgement; the UI stays empty until closure
 completes on resume. the cover is not a guarantee against screenshots while
 active, third-party keyboards, debugging, or residual toolkit allocations.
 
+startup prepares file protection asynchronously, then creates the GPUI
+controller. the scene activation state controls when rendering can start:
+UIKit can call sceneDidBecomeActive while the application-wide state is
+still Inactive. waiting for the latter loses this event and leaves an empty
+screen. protected-data and retained-profile authentication gates remain in
+force.
+
+[the launch check](../apps/ios/test-launch.py) installs the built simulator
+app in place, runs three cold launches, then returns from Settings. it
+requires nonblank content across at least three screenshots spanning two
+seconds, so an initial launch snapshot cannot pass on its own. it checks
+actual app-region screenshot pixels with
+[FirstFrame.swift](../apps/ios/tests/FirstFrame.swift), excluding the
+system bars. run `python3 apps/ios/test-launch.py SIMULATOR-UUID`. default:
+`--cycles 3`; example: `python3 apps/ios/test-launch.py booted --cycles 1`.
+this detects a blank rendered region; it does not prove password unlock,
+message delivery, or usability of every control. it leaves the final app
+running and keeps its container.
+
 ## background notifications
 
 Settings > Notifications is off by default. for example, tap Notifications,

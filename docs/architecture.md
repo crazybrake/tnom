@@ -140,12 +140,15 @@ so a queued resume cannot reset a newer pause.
 `Session::set_interface_active(false)` prevents read acknowledgements from
 hidden GUI observers. desktop and terminal defaults remain active.
 
-UIKit covers the interface while inactive. with the option off, it closes
-the vault as before. with the option on, it pauses network work until
-BGAppRefreshTask grants runtime. a 20-second timer and OS expiry pause it
-again. foreground authentication releases the cover and resumes ordinary
-sync. the cold-launch task has no vault and completes without networking.
-there is no persistent background service or fixed polling interval.
+UIKit covers the interface while inactive. after asynchronous startup,
+rendering follows the active window scene; UIKit's application-wide state
+can still be Inactive inside sceneDidBecomeActive. with the option off, it
+closes the vault as before. with the option on, it pauses network work
+until BGAppRefreshTask grants runtime. a 20-second timer and OS expiry
+pause it again. foreground authentication releases the cover and resumes
+ordinary sync. the cold-launch task has no vault and completes without
+networking. there is no persistent background service or fixed polling
+interval.
 
 ## one sync pass
 

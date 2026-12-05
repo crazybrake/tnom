@@ -250,6 +250,10 @@ read-marker synchronization across own devices is unchanged; no release
 scenario marks change from these phone-only checks. actual phone
 notification scheduling remains unverified and is a separate defect.
 
+delivery: signed build `b78b3a3` passed signature verification and was
+installed in place on the connected iPhone without launch. the profile was
+not reset. physical unread behavior still needs the owner's check.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

@@ -3,6 +3,19 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## the iOS chat-list circle color cannot be changed
+
+owner report on 2026-12-05: it is not possible to change the color of a
+chat's circle in the chat list. the existing color controls do not provide
+the expected result. the cause has not been confirmed.
+
+proposed fix: reproduce the action through chat Settings and check the
+saved color and the list rendering. restore the ability to change the
+circle color. the requested color picker and chat-circle picture are in
+[the appearance backlog](docs/backlog.md#colors-of-the-chats-in-the-gui).
+
+status: recorded; no fix or live recheck yet.
+
 ## the moving iOS screen has square corners during a swipe
 
 owner report on 2026-12-05: while a screen moves during a swipe, its

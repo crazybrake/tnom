@@ -1333,6 +1333,18 @@ devices; the defects are in [BUGS.md](../BUGS.md).
 
 ## colors of the chats in the GUI
 
+owner follow-up on 2026-12-05:
+
+- defect: the chat-list circle color cannot be changed. see the
+  [live-device report](../BUGS.md#the-ios-chat-list-circle-color-cannot-be-changed).
+- choose the circle color with a color picker from chat Settings.
+- allow a picture to be set for the chat circle from chat Settings.
+- keep the behavior across own devices and any sharing with other people
+  undecided; this request does not select a synchronization policy.
+
+these are backlog requirements, not an implementation in the current
+background-notification build.
+
 the owner asked on 2026-11-21: a person sets and picks the color of a chat
 in the GUI, and the GUI has more default colors. the owner has two chats,
 and both have the same color.
@@ -1351,8 +1363,10 @@ to do:
   each one readable with white letters in the light and the dark theme.
 - iOS stores a least-used default circle color per chat. the remaining work
   here is a larger palette and support in the desktop GUI.
-- add color settings to desktop GUI. iOS Settings already supports app and
-  per-chat colors with a reset to the default.
+- add color settings to desktop GUI. iOS has app and per-chat color
+  controls with a reset to the default, but the owner reports that the
+  chat-list circle color cannot be changed; check that path before calling
+  it complete.
 - decide whether devices stage 3b should sync the local color choices to
   the own devices.
 - the same rule for the colors of members in a group, if they also repeat.

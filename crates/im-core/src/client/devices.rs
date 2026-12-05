@@ -1496,7 +1496,7 @@ fn remove_leaves(
 }
 
 /// The service refused the token of a request.
-fn unauthorized(error: &anyhow::Error) -> bool {
+pub(super) fn unauthorized(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<ServiceError>(),
         Some(ServiceError(Code::Unauthorized))

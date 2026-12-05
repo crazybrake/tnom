@@ -682,6 +682,9 @@ pub struct Client {
     /// A test code that the next device add append fails with.
     #[cfg(feature = "test-hooks")]
     refuse_append: Option<im_wire::Code>,
+    /// A test code and a count: the next `RotateTokens` requests fail.
+    #[cfg(feature = "test-hooks")]
+    refuse_rotate: Option<(im_wire::Code, u8)>,
     /// A test switch: the rekey of the own leaf does not start.
     #[cfg(feature = "test-hooks")]
     hold_rekey: bool,
@@ -797,6 +800,8 @@ impl Client {
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
             refuse_append: None,
+            #[cfg(feature = "test-hooks")]
+            refuse_rotate: None,
             #[cfg(feature = "test-hooks")]
             hold_rekey: false,
             #[cfg(feature = "test-hooks")]
@@ -1690,6 +1695,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn refuse_next_append(&mut self, code: im_wire::Code) {
         self.refuse_append = Some(code);
+    }
+
+    /// Makes the next `count` `RotateTokens` requests of this client
+    /// fail with `code`, without a call to the service.
+    #[cfg(feature = "test-hooks")]
+    pub fn refuse_next_rotate(&mut self, code: im_wire::Code, count: u8) {
+        self.refuse_rotate = Some((code, count));
     }
 
     /// Makes the next leave proposal append of a departing chat fail.

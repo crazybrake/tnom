@@ -791,6 +791,10 @@ pub(super) struct Chat {
     /// This client told the chat that it supports devices.
     #[serde(default)]
     pub caps_sent: bool,
+    /// The names of the last caps record that this client sent. A
+    /// state of an older build has none, so the record goes again.
+    #[serde(default)]
+    pub caps_names: BTreeSet<String>,
     /// The counter of the key list that this client told the chat
     /// last. Zero: none.
     #[serde(default)]
@@ -990,6 +994,9 @@ pub(super) const ACCESS_V1: &str = "access-v1";
 /// The name that says that a client takes the new tokens of a direct
 /// chat in a `DirectAccess` record.
 pub(super) const DIRECT_ACCESS_V1: &str = "direct-access-v1";
+/// The names of the caps record of this build.
+pub(super) const OWN_CAPS: [&str; 3] =
+    [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1];
 
 /// The stored form of `Chat.caps`: a list of pairs, because a JSON map
 /// needs text keys. The old form, a list of persons, loads as
@@ -1382,6 +1389,7 @@ impl Chat {
             aliases: Vec::new(),
             pending_join: None,
             caps_sent: false,
+            caps_names: BTreeSet::new(),
             keys_sent: 0,
             caps: BTreeMap::new(),
             device_counts: Vec::new(),

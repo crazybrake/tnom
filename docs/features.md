@@ -1479,6 +1479,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_peer_removal_in_a_direct_chat_rotates_its_tokens`,
   `both_persons_name_the_direct_access_cap`,
   `a_peer_without_the_direct_access_cap_gets_no_rotation`,
+  `an_old_caps_record_goes_again_with_the_direct_access_cap` (a chat sends
+  caps again when this build has a new name, `Chat.caps_names`),
   `a_new_peer_device_joins_after_a_direct_rotation`,
   `a_direct_rotation_goes_on_after_a_restart` in
   `im-evidence/tests/devices.rs`;

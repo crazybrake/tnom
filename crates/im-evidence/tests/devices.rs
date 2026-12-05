@@ -1978,6 +1978,47 @@ fn a_peer_without_the_direct_access_cap_gets_no_rotation() -> Result<()> {
 }
 
 #[test]
+fn an_old_caps_record_goes_again_with_the_direct_access_cap() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_direct, b_direct) = fixture.pair()?;
+    settle(&mut [&mut alice, &mut bob])?;
+    drop(alice);
+    drop(bob);
+    // both sent caps before `direct-access-v1`, as an older build
+    for name in ["a", "b"] {
+        fixture.edit_state(name, |state| {
+            let chat = &mut state["chats"][0];
+            chat.as_object_mut().unwrap().remove("caps_names");
+            for pair in chat["caps"].as_array_mut().unwrap() {
+                pair[1] = serde_json::json!(["devices-v1", "access-v1"]);
+            }
+        })?;
+    }
+    let mut alice = fixture.reopen("a")?;
+    let mut bob = fixture.reopen("b")?;
+    assert!(!alice.chat_has(&a_direct, "direct-access-v1")?);
+    settle(&mut [&mut alice, &mut bob])?;
+    assert!(alice.chat_has(&a_direct, "direct-access-v1")?);
+    assert!(bob.chat_has(&b_direct, "direct-access-v1")?);
+    bob.set_link_pause(Duration::ZERO);
+    let mut bob_phone = fixture.client("b2")?;
+    link(&mut bob, &mut bob_phone, &mut [&mut alice], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut bob, &mut bob_phone])?;
+    }
+    let manage = alice.chat_manage(&a_direct)?;
+    let write = bob.log_write(&b_direct)?;
+    bob.remove_device(&leaf_of(&bob, "Phone")?, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut bob, &mut alice, &mut bob_phone])?;
+    }
+    assert_ne!(alice.chat_manage(&a_direct)?, manage);
+    assert_ne!(bob.log_write(&b_direct)?, write);
+    direct_talk((&mut alice, &a_direct), (&mut bob, &b_direct), &mut [])
+}
+
+#[test]
 fn a_new_peer_device_joins_after_a_direct_rotation() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, a_direct, _) = fixture.pair()?;

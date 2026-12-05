@@ -1803,11 +1803,6 @@ found while building the removal of a device (2026-12-04):
 - a device added in the gap between a read of a rotation and the record of
   the new tokens can get the old write token from the transfer of its
   primary and wait for ever (a group and a direct chat).
-- a direct chat with a person on a client with no `direct-access-v1` does
-  not rotate after a removal: the removed device keeps the write token.
-  also a direct chat whose caps record went before this version never sends
-  it again (`caps_sent`), so it does not rotate either: send the caps again
-  when the own set of names grows.
 - the self group check does not constrain the order of the device list or
   the fields of a new entry.
 

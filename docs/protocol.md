@@ -1482,9 +1482,12 @@ feature that needs more (`devices-v1` also needs the leaf capability below)
 states it.
 
 the record goes again after a commit adds a new person to a group, because
-a new member cannot read older epochs. a chat is ready for devices when
-each other writer of it sent caps with `devices-v1` and each leaf lists
-`0xF0A4` in its MLS capabilities.
+a new member cannot read older epochs. it also goes again when this build
+has a name that the last record of the chat did not have (`caps_names`,
+empty in a state of an older build), so an existing chat learns
+`direct-access-v1` after an update. a chat is ready for devices when each
+other writer of it sent caps with `devices-v1` and each leaf lists `0xF0A4`
+in its MLS capabilities.
 
 a leaf made before stage 1 lists no `0xF0A4`, so MLS refuses the first
 device add. a writer with such a leaf sends a commit next to its caps

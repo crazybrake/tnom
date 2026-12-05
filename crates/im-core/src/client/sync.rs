@@ -474,11 +474,10 @@ impl Client {
             }
             let caps = App::Caps {
                 version: 1,
-                caps: vec![
-                    DEVICES_V1.to_owned(),
-                    ACCESS_V1.to_owned(),
-                    DIRECT_ACCESS_V1.to_owned(),
-                ],
+                caps: OWN_CAPS
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
             };
             // A stored proposal stops a seal until its commit; a later
             // sync tries again.
@@ -498,7 +497,10 @@ impl Client {
                 attempted: false,
                 joiner: None,
             });
-            state.chats[index].caps_sent = true;
+            let chat = &mut state.chats[index];
+            chat.caps_sent = true;
+            chat.caps_names =
+                OWN_CAPS.iter().map(|name| (*name).to_owned()).collect();
             state.save(conn)
         })
     }
@@ -1140,10 +1142,13 @@ fn may_send(chat: &Chat) -> bool {
         && (!group || (chat.writable && chat.group_state.is_some()))
 }
 
-// Whether a chat is ready for its caps record and has sent none.
+// Whether a chat is ready for its caps record and has sent none, or
+// sent one that does not name each cap of this build.
 fn wants_caps(state: &State, index: usize) -> bool {
     let chat = &state.chats[index];
-    may_send(chat) && !chat.caps_sent && state.outbox.len() < MAX_OUTBOX
+    let sent = chat.caps_sent
+        && OWN_CAPS.iter().all(|name| chat.caps_names.contains(*name));
+    may_send(chat) && !sent && state.outbox.len() < MAX_OUTBOX
 }
 
 // Whether a chat can take an own commit now. A reader makes none.

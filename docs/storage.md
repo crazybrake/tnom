@@ -249,6 +249,10 @@ application tables, all inside the encrypted database, represent:
   no record has no entry. it is stored as a list of pairs. a state with the
   older `peer_caps` (a list of persons) loads as `devices-v1` for each
   listed person, so no profile loses its devices state.
+- `caps_names` of a chat: the names of the last caps record that this
+  client sent to it (default empty). when this build has a name that is not
+  in it, the caps record goes again; a state of an older build has none, so
+  each of its chats sends caps one more time.
 - `keys_sent` of a chat: the counter of the key list that this client told
   the chat last (default 0).
 - chats: a local chat ID, the MLS group ID, the own signature key of this

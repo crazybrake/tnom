@@ -20,7 +20,7 @@ use im_wire::{
     MAX_FETCH, MAX_FRAME,
 };
 use rand::RngCore;
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{watch, Notify};
 use tokio_rustls::TlsConnector;
 
 use crate::conn::{self, Conn, LogKeys, REQUEST_LIMIT};
@@ -992,7 +992,46 @@ struct Job {
     planned: Instant,
 }
 
-type Jobs = Arc<tokio::sync::Mutex<mpsc::Receiver<Job>>>;
+/// The queue of the pool of appends. No task holds its lock across an
+/// `.await`: a task with no job waits for `ready`, not in the lock.
+#[derive(Default)]
+struct JobQueue {
+    jobs: Mutex<VecDeque<Job>>,
+    ready: Notify,
+    closed: AtomicBool,
+}
+
+impl JobQueue {
+    fn push(&self, job: Job) {
+        lock(&self.jobs).push_back(job);
+        self.ready.notify_one();
+    }
+
+    /// The next job; none when the queue is closed and empty.
+    async fn take(&self) -> Option<Job> {
+        loop {
+            let ready = self.ready.notified();
+            tokio::pin!(ready);
+            // in place before the check, so that a push between the
+            // check and the wait wakes it
+            ready.as_mut().enable();
+            if let Some(job) = lock(&self.jobs).pop_front() {
+                return Some(job);
+            }
+            if self.closed.load(Ordering::SeqCst) {
+                return None;
+            }
+            ready.await;
+        }
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.ready.notify_waiters();
+    }
+}
+
+type Jobs = Arc<JobQueue>;
 
 /// One connection of the pool: it takes the next job and appends it.
 async fn appender(
@@ -1003,8 +1042,7 @@ async fn appender(
 ) {
     let mut conn = Some(conn);
     loop {
-        // the async lock is the queue of the pool: one task waits in it
-        let job = { jobs.lock().await.recv().await };
+        let job = jobs.take().await;
         let Some(job) = job else { return };
         let mut bytes = vec![0u8; job.size];
         rand::thread_rng().fill_bytes(&mut bytes);
@@ -1263,9 +1301,7 @@ fn parse_active(text: &str) -> Option<u64> {
 /// What the steps need besides the shared state.
 struct Context {
     shared: Arc<Shared>,
-    jobs: mpsc::Sender<Job>,
-    /// The receiving end of `jobs`, for the jobs that a step drops.
-    queue: Jobs,
+    jobs: Jobs,
     plan: Plan,
     seconds: u64,
     profile: PathBuf,
@@ -1331,10 +1367,7 @@ async fn step(
         let job =
             Job { step: index, log: (n % logs) as usize, size, planned };
         shared.outstanding.fetch_add(1, Ordering::SeqCst);
-        if context.jobs.send(job).await.is_err() {
-            shared.finish_job();
-            bail!("the pool of appends ended");
-        }
+        context.jobs.push(job);
     }
     // the share of the busiest thread is of the planned time only
     let window = begin.elapsed();
@@ -1367,7 +1400,8 @@ async fn step(
         tokio::select! {
             () = drained => {}
             () = tokio::time::sleep_until(deadline) => {
-                dropped = drop_queued(&shared, &context.queue).await;
+                dropped =
+                    drop_queued(&context.jobs, || shared.finish_job());
                 break;
             }
         }
@@ -1393,15 +1427,13 @@ async fn step(
 
 /// Takes each job that still waits in the queue, so that the next step
 /// does not send it. The jobs in flight end by themselves.
-async fn drop_queued(shared: &Shared, queue: &Jobs) -> u64 {
-    // the lock waits only for the tasks that take a job at this time
-    let mut queue = queue.lock().await;
-    let mut dropped = 0;
-    while queue.try_recv().is_ok() {
-        dropped += 1;
-        shared.finish_job();
+/// `finish` runs once for each dropped job.
+fn drop_queued(queue: &JobQueue, finish: impl Fn()) -> u64 {
+    let dropped = std::mem::take(&mut *lock(&queue.jobs));
+    for _ in &dropped {
+        finish();
     }
-    dropped
+    dropped.len() as u64
 }
 
 /// The open of many connections, `OPENING` at a time. Gives the
@@ -1546,8 +1578,7 @@ async fn drive_async(
             .entry(format!("append pool: {error}"))
             .or_default() += count;
     }
-    let (jobs, queue) = mpsc::channel(100_000);
-    let queue: Jobs = Arc::new(tokio::sync::Mutex::new(queue));
+    let queue: Jobs = Arc::new(JobQueue::default());
     let mut appenders = 0;
     for conn in pool.into_iter().flatten() {
         appenders += 1;
@@ -1567,8 +1598,7 @@ async fn drive_async(
     ];
     let mut context = Context {
         shared: shared.clone(),
-        jobs,
-        queue: queue.clone(),
+        jobs: queue.clone(),
         plan: plan.clone(),
         seconds: args.seconds,
         profile: server.profile.clone(),
@@ -1578,6 +1608,7 @@ async fn drive_async(
     };
     let result = steps(args, &mut context, found).await;
     let _ = stop.send(true);
+    queue.close();
     for probe in probes {
         probe.abort();
     }
@@ -1941,6 +1972,55 @@ mod tests {
             Run2 { open_files: 1000, ..Run2 { opened: 10, ..part } };
         let why = files.partial().expect("too few open files");
         assert!(why.contains("1000"), "{why}");
+    }
+
+    fn job(step: usize) -> Job {
+        Job { step, log: 0, size: 1, planned: Instant::now() }
+    }
+
+    #[tokio::test]
+    async fn a_drop_with_an_idle_appender_ends() {
+        let queue: Jobs = Arc::new(JobQueue::default());
+        // an idle appender waits for a job on an empty queue
+        let idle = {
+            let queue = queue.clone();
+            tokio::spawn(async move { queue.take().await.map(|j| j.step) })
+        };
+        tokio::task::yield_now().await;
+        let limit = Duration::from_secs(5);
+        let finished = AtomicU64::new(0);
+        let count = tokio::time::timeout(limit, async {
+            drop_queued(&queue, || {
+                finished.fetch_add(1, Ordering::SeqCst);
+            })
+        })
+        .await
+        .expect("the drop ends with an idle appender");
+        assert_eq!((count, finished.load(Ordering::SeqCst)), (0, 0));
+        // the queued jobs of a step are dropped and counted
+        queue.push(job(1));
+        queue.push(job(1));
+        let idle_step = tokio::time::timeout(limit, idle).await.unwrap();
+        assert_eq!(idle_step.unwrap(), Some(1));
+        queue.push(job(1));
+        queue.push(job(1));
+        let count = drop_queued(&queue, || {
+            finished.fetch_add(1, Ordering::SeqCst);
+        });
+        // one left from before and two more
+        assert_eq!(count, 3);
+        assert_eq!(finished.load(Ordering::SeqCst), count);
+        // the next step's job goes to a waiting appender; close ends it
+        let waiting = {
+            let queue = queue.clone();
+            tokio::spawn(async move { queue.take().await.map(|j| j.step) })
+        };
+        queue.push(job(2));
+        let next = tokio::time::timeout(limit, waiting).await.unwrap();
+        assert_eq!(next.unwrap(), Some(2));
+        queue.close();
+        let after = tokio::time::timeout(limit, queue.take()).await;
+        assert!(after.unwrap().is_none());
     }
 
     #[test]

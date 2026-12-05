@@ -1905,7 +1905,5 @@ its numbers there.
 - the hash chains of the members of a group agree after the run (no public
   API to read them).
 - 1000 or 10 000 real clients with crashes.
-- the memory of `tnomd` with 10 000 connections (the sampler failed in that
-  run).
 - the limit of the server with 10 000 connections (the run stopped at its
   first step).

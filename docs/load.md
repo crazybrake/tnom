@@ -113,6 +113,14 @@ of this run are zero: the sampler of the tool failed with 10 000 open
 connections (`ps` did not start). the tool now reads the numbers with no
 child process.
 
+a second run with the new sampler (same steps, same result: the first step
+of 10 a second over with an append p99 of 2.2 s, the step with long reads
+ok with a p99 of 108 ms) gave the numbers of the server with 10 000
+connections: `tnomd` used 224 MiB of resident memory at most (154 MiB in
+the second step), and a mean CPU of 0.35 core in the first step and 1.0
+core in the step with long reads (from `proc_pidinfo`, not comparable with
+the `ps` numbers of run 1). the driver used 228 MiB.
+
 ## measurements
 
 group welcome and commit size (join by a one-time code, in-process

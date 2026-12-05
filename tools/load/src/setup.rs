@@ -9,10 +9,11 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use im_core::client::{
     Client, ConnectionInfo, Connector, InviteOptions, NewDirect, Setup,
 };
@@ -20,11 +21,12 @@ use im_core::group::InviteKind;
 use im_core::mailbox::Mailbox;
 use im_core::vault::Vault;
 use im_net::RemoteMailbox;
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 const MANIFEST: &str = "manifest.json";
-/// Rounds of sync before a chat counts as stuck.
-const SETTLE_ROUNDS: usize = 12;
+/// Time for one chat to settle before it counts as stuck.
+const SETTLE_WAIT: Duration = Duration::from_secs(60);
 const MAX_CHATS_OF_PERSON: usize = 6;
 const MIN_CHATS_OF_PERSON: usize = 3;
 
@@ -201,6 +203,8 @@ impl Manifest {
             .truncate(true)
             .mode(0o600)
             .open(dir.join(MANIFEST))?;
+        // `mode` counts only for a new file
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
         Ok(())
     }
@@ -237,7 +241,8 @@ fn settle(
     chats: &[(usize, String)],
     size: Option<usize>,
 ) -> Result<()> {
-    for _ in 0..SETTLE_ROUNDS {
+    let deadline = Instant::now() + SETTLE_WAIT;
+    loop {
         for (person, _) in chats {
             clients[*person].sync()?;
         }
@@ -253,26 +258,83 @@ fn settle(
         if done {
             return Ok(());
         }
+        ensure!(
+            Instant::now() < deadline,
+            "a chat did not settle in {} s",
+            SETTLE_WAIT.as_secs()
+        );
     }
-    bail!("a chat did not settle after {SETTLE_ROUNDS} rounds")
+}
+
+/// The voucher codes of a run, by the relay that they name. Each person
+/// behind the cut relay takes the next code of `cut`; each other person
+/// takes the next code of `open`, both in person order.
+pub struct Vouchers {
+    pub open: Vec<String>,
+    pub cut: Vec<String>,
+}
+
+/// The codes in a text file: one for each line, no blank lines.
+pub fn read_codes(path: &Path) -> Result<Vec<String>> {
+    Ok(std::fs::read_to_string(path)?
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn random_password() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.try_fill_bytes(&mut bytes)?;
+    Ok(hex::encode(bytes))
+}
+
+fn private_dir(path: &Path) -> Result<()> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    std::fs::set_permissions(
+        path,
+        std::fs::Permissions::from_mode(0o700),
+    )?;
+    Ok(())
 }
 
 /// Makes the profiles under `dir` (`p0`, `p1`, ...), redeems one voucher
-/// for each person (in person order), makes the chats of the plan, and
+/// for each person, makes the chats of the plan, and
 /// writes the manifest. Each profile is closed at the end.
 pub fn make(
     plan: &Plan,
     dir: &Path,
-    vouchers: &[String],
+    vouchers: &Vouchers,
 ) -> Result<Manifest> {
-    ensure!(vouchers.len() >= plan.people, "too few vouchers");
-    std::fs::create_dir_all(dir)?;
+    ensure!(
+        vouchers.cut.len() == plan.cut.len()
+            && vouchers.open.len() == plan.people - plan.cut.len(),
+        "need {} cut and {} open vouchers",
+        plan.cut.len(),
+        plan.people - plan.cut.len()
+    );
+    // no resume: a failed setup is deleted and made again
+    if dir.exists() {
+        ensure!(
+            std::fs::read_dir(dir)?.next().is_none(),
+            "{} is not empty: delete it and run setup again",
+            dir.display()
+        );
+    }
+    private_dir(dir)?;
+    let (mut open, mut cut) = (vouchers.open.iter(), vouchers.cut.iter());
     let mut people = Vec::new();
     let mut clients = Vec::new();
-    for (index, voucher) in vouchers.iter().enumerate().take(plan.people) {
+    for index in 0..plan.people {
+        let voucher =
+            if plan.is_cut(index) { &mut cut } else { &mut open }
+                .next()
+                .context("too few vouchers")?;
         let profile = dir.join(format!("p{index}"));
-        let password = format!("synthetic load test password {index}");
+        let password = random_password()?;
         let vault = Vault::create(&profile, password.as_bytes())?;
+        private_dir(&profile)?;
         let client = Client::initialize_with_voucher(
             vault,
             connector(),
@@ -428,22 +490,28 @@ mod tests {
         let relay_b = Relay::start(any, tnomd.listen()).unwrap();
         let plan = Plan::new(5, 3);
         let cut = plan.cut.len();
-        let from_a =
-            tnomd.vouchers((5 - cut) as u32, relay_a.addr()).unwrap();
-        let from_b = tnomd.vouchers(cut as u32, relay_b.addr()).unwrap();
-        let (mut a, mut b) = (from_a.into_iter(), from_b.into_iter());
-        let vouchers: Vec<String> = (0..5)
-            .map(|p| {
-                if plan.is_cut(p) { b.next() } else { a.next() }.unwrap()
-            })
-            .collect();
-        let manifest = make(&plan, dir.path(), &vouchers).unwrap();
+        let vouchers = Vouchers {
+            open: tnomd
+                .vouchers((5 - cut) as u32, relay_a.addr())
+                .unwrap(),
+            cut: tnomd.vouchers(cut as u32, relay_b.addr()).unwrap(),
+        };
+        let run = dir.path().join("run");
+        let manifest = make(&plan, &run, &vouchers).unwrap();
+        // no resume: a second setup in the same directory is refused
+        make(&plan, &run, &vouchers).unwrap_err();
+        let mode = |path: &Path| {
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode(&run), 0o700);
+        assert_eq!(mode(&run.join("manifest.json")), 0o600);
         assert_eq!(manifest.people.len(), 5);
-        let loaded = Manifest::load(dir.path()).unwrap();
+        let loaded = Manifest::load(&run).unwrap();
         for person in &loaded.people {
             let vault =
                 Vault::open(&person.profile, person.password.as_bytes())
                     .unwrap();
+            assert_eq!(mode(&person.profile), 0o700);
             let client = Client::open(vault, connector()).unwrap();
             let snapshot = client.snapshot().unwrap();
             // one gateway for each profile, on its own relay

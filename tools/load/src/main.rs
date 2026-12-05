@@ -34,9 +34,14 @@ enum Command {
         /// Seed of the plan
         #[arg(long, default_value_t = 1, value_name = "NUMBER")]
         seed: u64,
-        /// File with one voucher code for each person, in person order
+        /// File with the vouchers of the people on the open relay A,
+        /// one for each line, for each person that is not cut
         #[arg(long, value_name = "FILE")]
         vouchers: PathBuf,
+        /// File with the vouchers of the people on the cut relay B
+        /// (20 of 100); the plan says who they are
+        #[arg(long, value_name = "FILE")]
+        cut_vouchers: PathBuf,
     },
     /// Run a raw TCP relay until the process stops
     Relay {
@@ -51,10 +56,11 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Setup { dir, people, seed, vouchers } => {
-            let text = std::fs::read_to_string(vouchers)?;
-            let codes: Vec<String> =
-                text.lines().map(str::trim).map(str::to_owned).collect();
+        Command::Setup { dir, people, seed, vouchers, cut_vouchers } => {
+            let codes = setup::Vouchers {
+                open: setup::read_codes(&vouchers)?,
+                cut: setup::read_codes(&cut_vouchers)?,
+            };
             let plan = setup::Plan::new(people, seed);
             let manifest = setup::make(&plan, &dir, &codes)?;
             println!(

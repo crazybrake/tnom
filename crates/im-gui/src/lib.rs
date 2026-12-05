@@ -5,5 +5,6 @@ pub mod assets;
 pub mod bridge;
 pub mod mobile;
 pub mod model;
+pub mod phone_mask;
 pub mod platform;
 pub mod views;

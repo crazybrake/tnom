@@ -160,6 +160,15 @@ zero after reading; generic alerts carry the same count. no extra timer or
 network loop is added. a closed profile retains the last known badge until
 unlock; disabling notifications clears it.
 
+on iOS, the existing geometry update caches a blank continuous-corner
+contour when the window size, scale, or radius changes. moving chat and
+Info surfaces extend to the full window, while padding keeps their contents
+inside the safe area. the synchronous GPUI draw callback clips only the
+moving surface's primitives to a shared physical-pixel stencil. it leaves
+underlying screens and unrelated overlays available. idle draws use the
+original scene. there is no app-content snapshot, file write, network
+operation, or added timer in this rendering path.
+
 ## one sync pass
 
 `Client::pass` in `crates/im-core/src/client/sync.rs`, in this order:

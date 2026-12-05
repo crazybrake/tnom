@@ -246,6 +246,11 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [`bridge.rs`](../crates/im-gui/src/bridge.rs): `Bridge`, the app session
   for the views.
 - [`assets.rs`](../crates/im-gui/src/assets.rs): the icons.
+- [phone scene mask](../crates/im-gui/src/phone_mask.rs): clips moving iOS
+  surfaces and their children to the cached screen contour.
+- [native screen contour](../apps/ios/native/ScreenMask.m): resolves public
+  UIKit corner geometry and samples a blank continuous CALayer.
+
 - [background notice model](../crates/im-gui/src/model/background.rs):
   in-memory baselines and generic alert decisions for unread incoming IDs.
 - [`platform/`](../crates/im-gui/src/platform/): the Keychain with Touch ID

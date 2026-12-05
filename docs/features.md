@@ -568,6 +568,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   `phone_chat_rows_separate_compact_titles_and_previews` checks sizes 17,
   34 and 40; existing virtual-row and touch tests retain scrolling and hold
   behavior.
+- iOS rounded swipe surfaces: [shell](../crates/im-gui/src/views/shell.rs)
+  moves full-window chat and Info surfaces while preserving content safe
+  areas. the [scene mask](../crates/im-gui/src/phone_mask.rs) clips
+  backgrounds and descendants to a cached public UIKit contour from
+  [ScreenMask](../apps/ios/native/ScreenMask.m). tests: the three
+  `phone_mask::tests`, shell `phone_swipe_mask_` tests for portrait,
+  landscape, and keyboard geometry, the three
+  [native mask tests](../apps/ios/tests/mask/MaskTests.m), and the
+  simulator [corner pixel check](../apps/ios/tests/MaskPixels.swift). the
+  mask affects moving phone surfaces only; existing desktop navigation
+  stays unchanged.
 - centered iOS overlays:
   [shared presentation](../crates/im-gui/src/views/mod.rs) centers
   app-owned dialogs and context menus, caps their height, and lets the menu

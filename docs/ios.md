@@ -22,24 +22,25 @@ from the left 90 percent of the screen also goes back one step. drags that
 start in the message input or on a focused field's selection handles stay
 with text editing. the swipe closes the top sheet, menu, or search before
 leaving Info or a chat. the chat list is visible under the moving chat, and
-the chat is visible under Info. cancelling restores the current screen.
-sheets, menus, and search close on release. with Reduce Motion on, all back
-steps take place immediately on release. tap the chat header to slide into
-Info from the right. the ellipsis highlights while pressed and opens a
-centered sheet for available chat actions. hold a message for its
-copy/delete menu. background colors extend under the status and home
-indicator areas. Settings in the `+` sheet shows device and app
-information. Return inserts a line; the adjacent Send button submits the
-message. on an external keyboard, Esc closes the top menu, sheet, or
-search, or animates back to the previous screen. in the message field,
-Enter inserts a line break and Cmd-Enter sends. in text fields, use the
-arrow keys to move, Option-Left or Option-Right to move by word, and
-Command with an arrow to reach a line or text boundary. hold Shift with a
-movement key to select text. Cmd-A selects all. hold the software keyboard
-space bar and slide to move the cursor, including between lines in the
-message field. tap the chat feed, including empty space, or go back to
-dismiss the keyboard. the draft stays available when you tap the input
-again. sheets scroll in the usable area.
+the chat is visible under Info. both moving screens keep a continuous
+rounded display outline across the status and home indicator areas.
+cancelling restores the current screen. sheets, menus, and search close on
+release. with Reduce Motion on, all back steps take place immediately on
+release. tap the chat header to slide into Info from the right. the
+ellipsis highlights while pressed and opens a centered sheet for available
+chat actions. hold a message for its copy/delete menu. background colors
+extend under the status and home indicator areas. Settings in the `+` sheet
+shows device and app information. Return inserts a line; the adjacent Send
+button submits the message. on an external keyboard, Esc closes the top
+menu, sheet, or search, or animates back to the previous screen. in the
+message field, Enter inserts a line break and Cmd-Enter sends. in text
+fields, use the arrow keys to move, Option-Left or Option-Right to move by
+word, and Command with an arrow to reach a line or text boundary. hold
+Shift with a movement key to select text. Cmd-A selects all. hold the
+software keyboard space bar and slide to move the cursor, including between
+lines in the message field. tap the chat feed, including empty space, or go
+back to dismiss the keyboard. the draft stays available when you tap the
+input again. sheets scroll in the usable area.
 
 pull down on the chat rows at the top of the list, or tap Chats, to reveal
 the list search. it expands without focusing the field. tap the field to
@@ -379,6 +380,20 @@ clearing the secure flag on the old object alone left the password
 suggestion above ordinary text input in the UIKit reproducer. repeated
 typing does not replace the input.
 
+moving chat and Info surfaces cover the full window, with their contents
+kept in the safe area, including when the keyboard is visible. UIKit
+supplies a cached blank contour through
+[ScreenMask](../apps/ios/native/ScreenMask.m). on iOS 26 and later, public
+concentric-corner APIs resolve the window radius. older versions use a
+safe-area estimate; that fallback is not an exact display measurement. the
+contour samples a continuous CALayer at physical-pixel precision.
+[the scene adapter](../crates/im-gui/src/phone_mask.rs) clips the moving
+background and all child primitives to the same coverage stencil without
+changing their opacity. this avoids seams between overlapping children.
+preparation adds an optional scene-filter callback to the pinned backend;
+the Rust bridge registers it. idle frames keep the original scene. the
+adapter does not capture app content, save images, or add a timer.
+
 the backend checkout, Cargo outputs, generated Xcode project, and app
 bundles are ignored by git. no upstream input logger is installed.
 
@@ -615,6 +630,20 @@ and [push capability][apns-register].
 [apns-register]: https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns
 
 ## checks and known limits
+
+the rounded-swipe checks include three scene tests and three shell geometry
+tests for portrait, landscape safe areas, and a visible keyboard. the
+[native mask tests](../apps/ios/tests/mask/MaskTests.m) check continuous
+corner coverage, square geometry, and cache reuse. the isolated simulator
+fixture uses disposable data and contrasting list/chat colors. its scene
+callback, chat and Info previews, cancellation, and completion were
+checked. [the pixel check](../apps/ios/tests/MaskPixels.swift) verifies
+that the top and bottom moving corners reveal the underlay. a missing
+background mask failed that check before the correction. light and dark
+simulator appearances passed. physical-device confirmation and older-iOS
+fallback confirmation remain pending. the optional `ui-probe` Cargo feature
+is off by default and exposes fixture navigation only.
+
 
 on 2026-11-30 the owner repeated `--` on the installed phone and still saw
 `-—`. previous algorithm tests had not tested the keyboard's incoming

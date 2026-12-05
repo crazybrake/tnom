@@ -124,6 +124,16 @@ fn bind_text_keys(cx: &mut App) {
     ]);
 }
 
+extern "C" {
+    fn gpui_ios_set_scene_filter(
+        filter: Option<
+            unsafe extern "C" fn(
+                *const std::ffi::c_void,
+            ) -> *const std::ffi::c_void,
+        >,
+    );
+}
+
 /// UIKit passes a non-null UTF-8 path valid for this call.
 #[no_mangle]
 pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
@@ -133,6 +143,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
     let Ok(path) = (unsafe { CStr::from_ptr(profile) }).to_str() else {
         return 1;
     };
+    unsafe { gpui_ios_set_scene_filter(Some(im_ios_mask_scene)) };
     let Ok(bridge) = Bridge::new(PathBuf::from(path), false) else {
         return 1;
     };
@@ -336,6 +347,9 @@ pub extern "C" fn im_ios_poll() -> bool {
 
 #[no_mangle]
 pub extern "C" fn im_ios_active(active: bool) {
+    if !active {
+        im_gui::phone_mask::clear();
+    }
     update(|cx| {
         if let Some(shared) = cx.try_global::<Shared>() {
             let (screen, bridge) =
@@ -490,4 +504,35 @@ pub extern "C" fn im_ios_text_sizes(
             cx.refresh_windows();
         }
     });
+}
+
+// Native code supplies only a blank layer's cached geometric contour.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_mask_profile(
+    bands: *const im_gui::phone_mask::Band,
+    count: usize,
+    width: f32,
+    height: f32,
+) {
+    if count > 65536 || (count > 0 && bands.is_null()) {
+        return;
+    }
+    let bands = if count == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(bands, count) }.to_vec()
+    };
+    im_gui::phone_mask::set_profile(width, height, bands);
+}
+
+// The pinned backend lends its Scene only for this synchronous draw.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_mask_scene(
+    scene: *const std::ffi::c_void,
+) -> *const std::ffi::c_void {
+    if scene.is_null() {
+        return scene;
+    }
+    im_gui::phone_mask::render(unsafe { &*scene.cast::<gpui::Scene>() })
+        .cast()
 }

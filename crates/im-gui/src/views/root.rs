@@ -55,6 +55,38 @@ pub struct Root {
 }
 
 impl Root {
+    /// Navigation control for the isolated simulator visual probe only.
+    #[cfg(feature = "ui-probe")]
+    pub fn probe_navigation(
+        &mut self,
+        target: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(shell) = self.chats.clone() else { return false };
+        let chat = self
+            .bridge
+            .read(cx)
+            .session
+            .state
+            .snapshot
+            .chats
+            .iter()
+            .find(|chat| !chat.saved)
+            .map(|chat| chat.id.clone());
+        shell.update(cx, |shell, cx| {
+            match target {
+                0 => shell.back(cx),
+                1 => {
+                    let Some(chat) = chat else { return false };
+                    shell.open_chat(chat, window, cx);
+                }
+                2 => shell.show_info(window, cx),
+                _ => {}
+            }
+            true
+        })
+    }
     /// The surface that continues under the system bars on iOS.
     pub fn phone_background(&self, window: &Window, cx: &App) -> Hsla {
         let theme = cx.theme();

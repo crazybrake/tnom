@@ -310,6 +310,37 @@ if 'include!("native_document.rs");' not in text:
     text += '\ninclude!("native_document.rs");\n'
 for name in ['native_document.rs', 'text_edit.rs']:
     (source / 'src/ios' / name).write_bytes((ROOT / name).read_bytes())
+# Keep scene filtering optional so the backend can still link standalone.
+if "gpui_ios_set_scene_filter" not in text:
+    marker = "impl PlatformWindow for IosWindow {"
+    hook = """type SceneFilter = unsafe extern "C" fn(*const std::ffi::c_void)
+    -> *const std::ffi::c_void;
+std::thread_local! {
+    static SCENE_FILTER: std::cell::Cell<Option<SceneFilter>> =
+        const { std::cell::Cell::new(None) };
+}
+#[no_mangle]
+pub extern "C" fn gpui_ios_set_scene_filter(filter: Option<SceneFilter>) {
+    SCENE_FILTER.with(|slot| slot.set(filter));
+}
+
+"""
+    if text.count(marker) != 1:
+        raise RuntimeError("pinned iOS scene-filter anchor changed")
+    text = text.replace(marker, hook + marker)
+if "let original = scene as *const Scene;" not in text:
+    old = "            renderer.draw(scene);"
+    new = """            SCENE_FILTER.with(|slot| {
+                let original = scene as *const Scene;
+                let filtered = slot.get().map_or(original, |filter| {
+                    unsafe { filter(original.cast()).cast::<Scene>() }
+                });
+                // The application owns the scene until the next draw.
+                renderer.draw(unsafe { &*filtered });
+            });"""
+    if text.count(old) != 1:
+        raise RuntimeError("pinned iOS scene submission changed")
+    text = text.replace(old, new)
 window.write_text(text)
 (source / "src/ios/floating_cursor.rs").write_bytes(
     (ROOT / "floating_cursor.rs").read_bytes())

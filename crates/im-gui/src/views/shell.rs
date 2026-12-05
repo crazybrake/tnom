@@ -822,6 +822,46 @@ impl Shell {
         }
     }
 
+    fn moving_surface(
+        kind: usize,
+        offset: Pixels,
+        background: gpui::Hsla,
+        content: impl IntoElement,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Div {
+        let mut surface = div()
+            .absolute()
+            .top_0()
+            .left(offset)
+            .size_full()
+            .flex()
+            .bg(background)
+            .occlude();
+        if crate::mobile::is_phone(cx) {
+            let safe = crate::mobile::content_bounds(window, cx);
+            let size = window.viewport_size();
+            let selector = if kind == crate::phone_mask::CHAT {
+                "phone-chat-mask"
+            } else {
+                "phone-info-mask"
+            };
+            surface = surface
+                .debug_selector(move || selector.into())
+                .top(-safe.origin.y)
+                .left(offset - safe.origin.x)
+                .w(size.width)
+                .h(size.height)
+                .pl(safe.origin.x)
+                .pt(safe.origin.y)
+                .pr(size.width - safe.origin.x - safe.size.width)
+                .pb(size.height - safe.origin.y - safe.size.height)
+                .overflow_hidden()
+                .child(crate::phone_mask::marker(kind));
+        }
+        surface.child(content)
+    }
+
     fn chat_column(
         &self,
         shown: &Layout,
@@ -901,38 +941,46 @@ impl Shell {
             let panel = div()
                 .id("info-over")
                 .debug_selector(|| "info-over".into())
-                .absolute()
-                .top_0()
-                .left(info_offset)
                 .size_full()
-                .occlude()
                 .flex()
                 .flex_col()
                 .bg(background)
                 .child(bar)
                 .child(div().flex_1().min_h_0().child(self.info.clone()));
+            let panel = Self::moving_surface(
+                crate::phone_mask::INFO,
+                info_offset,
+                background,
+                panel,
+                window,
+                cx,
+            );
+            let left = if crate::mobile::is_phone(cx) {
+                -crate::mobile::content_bounds(window, cx).origin.x
+            } else {
+                px(0.)
+            };
             column = if self.phone_info_close.is_some() {
-                let width =
-                    crate::mobile::content_bounds(window, cx).size.width;
+                let width = window.viewport_size().width;
                 column.child(panel.with_animation(
                     "phone-info-close",
                     Animation::new(PHONE_NAV_CLOSE),
                     move |panel, progress| {
                         let progress = 1. - (1. - progress).powi(3);
                         panel.left(
-                            info_offset + (width - info_offset) * progress,
+                            left + info_offset
+                                + (width - info_offset) * progress,
                         )
                     },
                 ))
             } else if self.phone_info_open.is_some() && !cx.reduce_motion()
             {
-                let width =
-                    crate::mobile::content_bounds(window, cx).size.width;
+                let width = window.viewport_size().width;
                 column.child(panel.with_animation(
                     "phone-info-open",
                     Animation::new(CHAT_OPEN),
                     move |panel, progress| {
-                        panel.left(width * (1. - progress).powi(3))
+                        panel.left(left + width * (1. - progress).powi(3))
                     },
                 ))
             } else {
@@ -1004,6 +1052,19 @@ impl Render for Shell {
         } else {
             (px(0.), px(0.))
         };
+        let phone = crate::mobile::is_phone(cx);
+        crate::phone_mask::active(
+            crate::phone_mask::CHAT,
+            phone && (opening || closing || chat_offset > px(0.)),
+        );
+        crate::phone_mask::active(
+            crate::phone_mask::INFO,
+            phone
+                && shown.info == Info::Over
+                && (self.phone_info_open.is_some()
+                    || self.phone_info_close.is_some()
+                    || info_offset > px(0.)),
+        );
         // a closed menu or a chat that moved away leaves no focus, and
         // with no focus no key reaches the window.
         if window.focused(cx).is_none() {
@@ -1018,17 +1079,30 @@ impl Render for Shell {
             theme.background,
             cx,
         );
+        let chat_background = super::appearance::surface(
+            &self.bridge.read(cx).session.state.appearance,
+            self.bridge
+                .read(cx)
+                .session
+                .state
+                .view_in(self.view)
+                .active
+                .as_deref(),
+            theme.background,
+            cx,
+        );
         let border = theme.border;
         let mut screen = self
             .key_handlers(div(), cx)
             .relative()
             .size_full()
             .when(
-                opening
-                    || closing
-                    || offset > px(0.)
-                    || self.phone_info_open.is_some()
-                    || self.phone_info_close.is_some(),
+                !phone
+                    && (opening
+                        || closing
+                        || offset > px(0.)
+                        || self.phone_info_open.is_some()
+                        || self.phone_info_close.is_some()),
                 |screen| screen.overflow_hidden(),
             )
             .flex()
@@ -1040,6 +1114,30 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drop_border()),
             );
+        if phone
+            && (opening
+                || closing
+                || offset > px(0.)
+                || self.phone_info_open.is_some()
+                || self.phone_info_close.is_some())
+        {
+            let safe = crate::mobile::content_bounds(window, cx);
+            let viewport = window.viewport_size();
+            let underlay = if opening || closing || chat_offset > px(0.) {
+                background
+            } else {
+                chat_background
+            };
+            screen = screen.child(
+                div()
+                    .absolute()
+                    .left(-safe.origin.x)
+                    .top(-safe.origin.y)
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .bg(underlay),
+            );
+        }
         if shown.list || opening || closing || chat_offset > px(0.) {
             let list = div()
                 .debug_selector(|| "back-preview-list".into())
@@ -1073,37 +1171,40 @@ impl Render for Shell {
         if shown.chat {
             let chat = self.chat_column(&shown, info_offset, window, cx);
             if opening || closing || chat_offset > px(0.) {
-                let chat = div()
-                    .absolute()
-                    .top_0()
-                    .left(chat_offset)
-                    .size_full()
-                    .flex()
-                    .bg(background)
-                    .occlude()
-                    .child(chat);
+                let chat = Self::moving_surface(
+                    crate::phone_mask::CHAT,
+                    chat_offset,
+                    chat_background,
+                    chat,
+                    window,
+                    cx,
+                );
+                let left = if phone {
+                    -crate::mobile::content_bounds(window, cx).origin.x
+                } else {
+                    px(0.)
+                };
                 if opening {
-                    let width = crate::mobile::content_bounds(window, cx)
-                        .size
-                        .width;
+                    let width = window.viewport_size().width;
                     screen = screen.child(chat.with_animation(
                         ("phone-open-chat", self.phone_open_sequence),
                         Animation::new(CHAT_OPEN),
                         move |chat, progress| {
-                            chat.left(width * (1. - progress).powi(3))
+                            chat.left(
+                                left + width * (1. - progress).powi(3),
+                            )
                         },
                     ));
                 } else if closing {
-                    let width = crate::mobile::content_bounds(window, cx)
-                        .size
-                        .width;
+                    let width = window.viewport_size().width;
                     screen = screen.child(chat.with_animation(
                         ("phone-close-chat", self.phone_open_sequence),
                         Animation::new(PHONE_NAV_CLOSE),
                         move |chat, progress| {
                             let remaining = (1. - progress).powi(3);
                             chat.left(
-                                width - (width - chat_offset) * remaining,
+                                left + width
+                                    - (width - chat_offset) * remaining,
                             )
                         },
                     ));
@@ -2150,6 +2251,147 @@ mod tests {
                 .dispatch(Action::MarkRead)
                 .is_empty());
         });
+    }
+
+    struct SafeShell {
+        shell: gpui::Entity<Shell>,
+    }
+    impl gpui::Render for SafeShell {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{ParentElement, Styled};
+            let content = crate::mobile::content_bounds(window, cx);
+            gpui::div().size_full().child(
+                gpui::div()
+                    .absolute()
+                    .left(content.origin.x)
+                    .top(content.origin.y)
+                    .w(content.size.width)
+                    .h(content.size.height)
+                    .child(self.shell.clone()),
+            )
+        }
+    }
+    fn check_swipe_mask_geometry(
+        cx: &mut TestAppContext,
+        viewport: gpui::Size<gpui::Pixels>,
+        insets: crate::model::mobile::Insets,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile { insets }));
+        let (fixture, cx) = cx.add_window_view(|window, cx| SafeShell {
+            shell: cx.new(|cx| {
+                Shell::new(bridge, ViewId::MAIN, false, window, cx)
+            }),
+        });
+        cx.simulate_resize(viewport);
+        cx.run_until_parked();
+        let before = cx.debug_bounds("message-feed").unwrap();
+        let shell = fixture.read_with(cx, |root, _| root.shell.clone());
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                assert!(shell.phone_back(window, cx, false, 80.));
+            });
+        });
+        cx.run_until_parked();
+        let mask = cx.debug_bounds("phone-chat-mask").unwrap();
+        assert_eq!(mask.origin, gpui::point(px(80.), px(0.)));
+        assert_eq!(mask.size, viewport);
+        assert_eq!(
+            crate::phone_mask::recorded(crate::phone_mask::CHAT),
+            Some(mask)
+        );
+        let after = cx.debug_bounds("message-feed").unwrap();
+        assert_eq!(
+            after.origin,
+            before.origin + gpui::point(px(80.), px(0.))
+        );
+        assert_eq!(after.size, before.size);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.phone_back(window, cx, false, 0.);
+                shell.show_info(window, cx);
+            });
+        });
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        let before = cx.debug_bounds("info-over").unwrap();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                assert!(shell.phone_back(window, cx, false, 80.));
+            });
+        });
+        cx.run_until_parked();
+        let mask = cx.debug_bounds("phone-info-mask").unwrap();
+        assert_eq!(mask.origin, gpui::point(px(80.), px(0.)));
+        assert_eq!(mask.size, viewport);
+        assert_eq!(
+            crate::phone_mask::recorded(crate::phone_mask::INFO),
+            Some(mask)
+        );
+        let after = cx.debug_bounds("info-over").unwrap();
+        assert_eq!(
+            after.origin,
+            before.origin + gpui::point(px(80.), px(0.))
+        );
+        assert_eq!(after.size, before.size);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.phone_back(window, cx, false, 0.);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            crate::phone_mask::recorded(crate::phone_mask::INFO).is_none()
+        );
+    }
+    #[gpui::test]
+    fn phone_swipe_mask_covers_safe_areas_without_moving_content(
+        cx: &mut TestAppContext,
+    ) {
+        check_swipe_mask_geometry(
+            cx,
+            gpui::size(px(393.), px(852.)),
+            crate::model::mobile::Insets {
+                top: 59.,
+                bottom: 34.,
+                ..Default::default()
+            },
+        );
+    }
+    #[gpui::test]
+    fn phone_swipe_mask_keeps_landscape_safe_areas(
+        cx: &mut TestAppContext,
+    ) {
+        check_swipe_mask_geometry(
+            cx,
+            gpui::size(px(852.), px(393.)),
+            crate::model::mobile::Insets {
+                left: 59.,
+                right: 59.,
+                bottom: 21.,
+                ..Default::default()
+            },
+        );
+    }
+    #[gpui::test]
+    fn phone_swipe_mask_keeps_keyboard_content_height(
+        cx: &mut TestAppContext,
+    ) {
+        check_swipe_mask_geometry(
+            cx,
+            gpui::size(px(393.), px(852.)),
+            crate::model::mobile::Insets {
+                top: 59.,
+                bottom: 34.,
+                keyboard: 320.,
+                ..Default::default()
+            },
+        );
     }
 
     #[gpui::test]

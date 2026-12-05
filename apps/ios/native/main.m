@@ -1,11 +1,13 @@
 #import "Bridge.h"
 #import "Background.h"
+#import "ScreenMask.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
 @interface ImApp : UIResponder <UIApplicationDelegate,
                               UIGestureRecognizerDelegate>
 @property(nonatomic, strong) ImBackground *background;
+@property(nonatomic, strong) ImScreenMask *screenMask;
 @property(nonatomic, strong) CADisplayLink *frames;
 @property(nonatomic, strong) NSTimer *pump;
 @property(nonatomic, strong) UIView *cover;
@@ -144,6 +146,7 @@ static void wakeFrame(void *context) {
 - (BOOL)application:(UIApplication *)app
     didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.closing = UIBackgroundTaskInvalid;
+    self.screenMask = [ImScreenMask new];
     self.background = [ImBackground new];
     [self.background registerTasks];
     return YES;
@@ -311,6 +314,7 @@ static void wakeFrame(void *context) {
 - (void)geometry {
     UIWindow *window = self.window;
     if (!window) return;
+    [self.screenMask updateInWindow:window];
     UIEdgeInsets safe = window.safeAreaInsets;
     id<UICoordinateSpace> space = window.screen.coordinateSpace;
     CGRect keyboard = [window convertRect:self.keyboard

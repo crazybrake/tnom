@@ -37,25 +37,6 @@ circle color. the requested color picker and chat-circle picture are in
 
 status: recorded; no fix or live recheck yet.
 
-## the moving iOS screen has square corners during a swipe
-
-owner report on 2026-12-05: while a screen moves during a swipe, its
-visible edge is rectangular. it must keep rounded corners that follow the
-display shape, as native iOS navigation does.
-
-source finding: the chat and Info transition containers in
-[shell](crates/im-gui/src/views/shell.rs) move with a horizontal offset.
-the parent clips overflow, but the moving surfaces have no rounded screen
-mask. the physical display clips only the stationary window boundary.
-
-proposed fix: clip each moving full-screen surface to a continuous rounded
-shape during interactive and animated transitions. use consistent phone
-geometry for opening, swipe-back, cancellation, and closing. check light
-and dark themes and representative phone shapes on a simulator and device;
-do not clip desktop windows or round unrelated sheet content.
-
-status: recorded and source inspected; no fix or live recheck yet.
-
 ## Reachability hides the iOS chat action sheet
 
 what a person sees: with the iPhone screen lowered by Reachability, tapping

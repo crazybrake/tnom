@@ -1388,6 +1388,42 @@ fn a_removed_device_is_not_brought_back() -> Result<()> {
 }
 
 #[test]
+fn the_primary_drops_transfers_of_a_removed_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut bob, _, _) = fixture.pair()?;
+    let (mut carol, _) = contact(&fixture, &mut first, "c")?;
+    first.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut bob, &mut carol])?;
+    }
+    assert!(first.snapshot()?.transfers.is_empty());
+    // the pause after the first add keeps the second transfer open
+    first.set_link_pause_fixed(Duration::from_secs(60));
+    let mut laptop = fixture.client("d3")?;
+    let others = &mut [&mut phone, &mut bob, &mut carol];
+    link(&mut first, &mut laptop, others, "Laptop")?;
+    settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    assert_eq!(laptop.snapshot()?.chats.len(), 1);
+    assert_eq!(first.snapshot()?.transfers.len(), 1);
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [
+            &mut phone,
+            &mut first,
+            &mut laptop,
+            &mut bob,
+            &mut carol,
+        ])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    assert!(first.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_person_leaves_a_lost_group() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut lost = a_lost_laptop(&fixture, true)?;

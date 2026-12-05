@@ -783,6 +783,7 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     let Some(own) = state.own.as_mut() else { return Ok(()) };
     // no device adds the primary again
     if own.devices.as_ref().is_some_and(|list| list.primary == own.leaf) {
+        drop_queued(state, index);
         return Ok(());
     }
     own.outbox.push(SelfApp::Lost {
@@ -830,6 +831,13 @@ fn drop_sealed(state: &mut State, index: usize) {
             _ => false,
         }
     });
+}
+
+/// Drops each waiting record of a chat that is lost for good, the
+/// deletions too: no return comes, and they fill the outbox.
+fn drop_queued(state: &mut State, index: usize) {
+    let id = &state.chats[index].id;
+    state.outbox.retain(|item| item.chat != *id);
 }
 
 /// The most returns that the primary keeps for the notices.
@@ -1079,9 +1087,11 @@ fn welcomed(
             join_group_chat(conn, state, arrival, gid, payload, gateway)
         }
     };
-    if back.is_some() {
+    if let Some(index) = back {
         if joined.is_err() {
             conn.execute_batch("ROLLBACK TO lost_chat")?;
+            // the chat stays lost, and no other return comes
+            drop_queued(state, index);
         }
         conn.execute_batch("RELEASE lost_chat")?;
     }
@@ -1530,11 +1540,14 @@ fn advance(
     }
     let now = now()?;
     let mut transfers = own.transfer;
-    // A deleted or closed chat ends its transfers.
+    // A deleted or closed chat ends its transfers, and so does a
+    // removed device.
+    let listed = own.devices.as_ref().map(|d| d.leaves());
     transfers.retain(|t| {
-        chat_of(state, &t.gid).is_some_and(|i| {
-            !matches!(state.chats[i].stage, Stage::Closed)
-        })
+        listed.as_ref().is_some_and(|l| l.contains(&t.device))
+            && chat_of(state, &t.gid).is_some_and(|i| {
+                !matches!(state.chats[i].stage, Stage::Closed)
+            })
     });
     let mut outbox = Vec::new();
     let mut busy = transfers.iter().any(|t| t.step == Step::Committing);
@@ -2603,6 +2616,78 @@ pub(super) mod tests {
         // a deletion is not sealed to an epoch: it waits
         assert_eq!(state.outbox.len(), 1);
         assert!(matches!(state.outbox[0].purpose, Purpose::Erase { .. }));
+        Ok(())
+    }
+
+    fn erase_of(chat: &Chat) -> Outgoing {
+        Outgoing {
+            chat: chat.id.clone(),
+            payload: Blob::new(vec![1; 8]).unwrap(),
+            purpose: Purpose::Erase { seq: 4, token: Fixed([2; 32]) },
+            to: None,
+            record_hash: None,
+            attempted: false,
+            joiner: None,
+        }
+    }
+
+    #[test]
+    fn a_chat_lost_for_good_drops_its_erases() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        state.outbox.push(erase_of(&chat));
+        state.chats.push(chat.clone());
+        lost(&mut state, 0)?;
+        // no return comes to the primary
+        assert!(state.outbox.is_empty());
+        // another device waits for a return: the erase stays
+        state.own.as_mut().unwrap().leaf = id(2);
+        state.chats[0] = chat.clone();
+        state.outbox.push(erase_of(&chat));
+        lost(&mut state, 0)?;
+        assert_eq!(state.outbox.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_return_drops_the_erases() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, _) = root_case(&mut vault, false)?;
+        let mut chat = Chat::new(offer.root.clone(), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.lost = true;
+        state.outbox.push(erase_of(&chat));
+        state.chats.push(chat);
+        state.own.as_mut().unwrap().arrivals.push(Arrival {
+            offer,
+            leaf: id(2),
+            step: Step::Linked,
+            maker: None,
+        });
+        // a welcome that does not join
+        let result = vault.transaction(|conn| {
+            welcomed(
+                conn,
+                &mut state,
+                (gid().data(), None),
+                &[7; 32],
+                (None, &[]),
+            )
+        });
+        assert!(result.is_err());
+        assert!(state.chats[0].lost);
+        assert!(state.outbox.is_empty());
         Ok(())
     }
 

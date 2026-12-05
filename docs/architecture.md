@@ -137,10 +137,12 @@ for each open profile:
    `SelfApp::Tokens`); a device that takes them sets them. a device that a
    removal took from a chat sends `SelfApp::Lost` once, and the primary
    starts a new transfer of that chat to it; a primary that lost a chat
-   sends nothing. a remover skips each `SelfApp::Tokens` of another device
-   while its own rotated tokens are not in the self log
-   (`OwnDevices::tokens_unsent`) and keeps the newest; when its own
-   `tokens` append is refused, it takes that one
+   sends nothing. a chat lost for good (on the primary, or a failed join at
+   a return) drops each outbox item of it, the deletions too. the primary
+   drops each transfer to a device that the list does not have. a remover
+   skips each `SelfApp::Tokens` of another device while its own rotated
+   tokens are not in the self log (`OwnDevices::tokens_unsent`) and keeps
+   the newest; when its own `tokens` append is refused, it takes that one
    (`OwnDevices::skipped_tokens`).
 3. send the outbox (`flush`).
 4. fetch the first page of each ready log, one batch for each gateway

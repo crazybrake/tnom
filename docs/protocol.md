@@ -1077,6 +1077,12 @@ stays.
   takes a leaf of the primary that the primary did not tell yet. no device
   adds the primary again, so it sends no `lost`, and its chat line says to
   leave the chat and ask a member for a new add.
+- a chat that is lost for good (lost on the primary, or a return whose join
+  fails, so that the chat stays lost) drops each waiting record of the chat
+  from the outbox, the deletions too: they cannot go, and they count
+  against the outbox limit.
+- the primary drops each transfer to a device that is not in the device
+  list: a removed device gets no add.
 - each own device takes a `leaf` self event from another own device as a
   binding of a leaf to a group, not only from the primary.
 - the remover rotates the self log tokens when it holds the manage token:

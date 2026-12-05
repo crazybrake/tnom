@@ -1920,17 +1920,12 @@ a chat (2026-12-04):
   it and ask a member for a new add (`LOST_PRIMARY_TEXT`). the better fix:
   the primary adds itself again by a transfer from another own device, or
   re-joins with its own root.
-- a waiting erase of a record in a lost chat stays in the outbox; when the
-  chat never comes back (a primary, or a failed return), it waits for ever
-  and counts against the outbox limit.
 - a lost chat marks each waiting text failed, also a text whose append was
   sent with no reply (`attempted`), which can be in the log.
 - a failed join at a return leaves the chat lost for good, with a phantom
   leaf of the device in the group; the person can only leave the chat.
 - a leave of a lost chat while a return is in flight can leave an orphan
   arrival on the device.
-- the primary keeps the `Transfer` entries of devices that are no longer
-  listed.
 - messages sent in a chat between the loss and the return cannot be read by
   the returned device (MLS joins at the new epoch): a known limit; the
   history move of stage 3c could fill it later.

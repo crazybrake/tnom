@@ -1649,9 +1649,9 @@ impl Client {
         })
     }
 
-    /// Sends the waiting self group events in order. A network failure
-    /// or a refused write token stops the flush and leaves the rest for
-    /// the next call.
+    /// Sends the waiting self group events in order. A network failure,
+    /// a refused write token, or a final refusal of an own tokens record
+    /// stops the flush and leaves the rest for the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
         #[cfg(feature = "test-hooks")]
         if self.self_offline {
@@ -1698,14 +1698,20 @@ impl Client {
                 },
             };
             let gateway = state.home()?.id;
-            let appended = self.mailboxes.get(&state, gateway)?.request(
-                Operation::Append {
-                    log: log.log,
-                    write: log.write,
-                    record,
-                    record_hash: None,
-                },
-            );
+            let mailbox = self.mailboxes.get(&state, gateway)?;
+            let append = Operation::Append {
+                log: log.log,
+                write: log.write,
+                record,
+                record_hash: None,
+            };
+            #[cfg(feature = "test-hooks")]
+            let appended = match self.refuse_self_append.take() {
+                Some(code) => Err(ServiceError(code).into()),
+                None => mailbox.request(append),
+            };
+            #[cfg(not(feature = "test-hooks"))]
+            let appended = mailbox.request(append);
             match appended {
                 Ok(Reply::Appended { seq }) => {
                     #[cfg(feature = "test-hooks")]
@@ -1722,7 +1728,8 @@ impl Client {
                     return Err(anyhow!("unexpected service response"))
                 }
                 Err(error) => {
-                    // Only a final refusal drops the event.
+                    // Only a final refusal drops the event, and never an
+                    // own tokens record.
                     let code = error
                         .downcast_ref::<ServiceError>()
                         .map(|ServiceError(code)| code);
@@ -1739,6 +1746,12 @@ impl Client {
                     });
                     if retry {
                         return Err(error);
+                    }
+                    // without the own tokens record, the other devices
+                    // lose the self log: it stays first and is sealed
+                    // again at the next pass
+                    if matches!(next, SelfApp::Tokens { .. }) {
+                        return Ok(());
                     }
                     self.drop_self_event(None)?;
                 }

@@ -151,8 +151,9 @@ for each open profile:
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
-   stays and waits for new tokens), then the outbox again; the asks for
-   access (`sync_asks`).
+   stays and waits for new tokens; an own tokens record refused for good
+   also stays and is sealed again at the next pass), then the outbox again;
+   the asks for access (`sync_asks`).
 
 a removal of a device (`remove_device`) runs the rotation of the self log
 tokens (`rotate_self`) when the remover holds the manage token: the new

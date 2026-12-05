@@ -1448,6 +1448,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_primary_with_a_link_code_takes_the_rotated_tokens`,
   `a_remover_keeps_its_tokens_over_an_older_tokens_record`,
   `a_lost_tokens_reply_takes_a_later_rotation`,
+  `a_refused_tokens_record_goes_again`,
   `a_device_taken_from_a_chat_marks_it_lost`,
   `a_partial_leave_commit_marks_no_chat_lost`,
   `a_lost_device_gets_the_direct_chat_back_with_its_history`,

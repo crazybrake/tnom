@@ -1738,6 +1738,26 @@ fn a_rotation_goes_on_after_a_restart() -> Result<()> {
 }
 
 #[test]
+fn a_refused_tokens_record_goes_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let kept = first.self_tokens()?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    // the service refuses the tokens record of the phone for good
+    phone.refuse_next_self_append(Code::Invalid);
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    let tokens = first.self_tokens()?;
+    assert_eq!(tokens, phone.self_tokens()?);
+    assert_ne!(tokens.1, kept.1);
+    assert_ne!(tokens.2, kept.2);
+    Ok(())
+}
+
+#[test]
 fn a_device_with_no_manage_token_removes_with_no_rotation() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut first = fixture.client("d1")?;

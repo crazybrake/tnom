@@ -4,16 +4,20 @@
 //! and `tnomd.log`), `people/` (the profiles, the manifest, and for each
 //! person `p{N}.jsonl` and the stderr in `p{N}.log`), and `report.md`.
 
+use std::collections::HashMap;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 
 use crate::check;
+use crate::client::Schedule;
 use crate::relay::Relay;
-use crate::report::{self, Recovery};
+use crate::report::{self, Kill, Recovery, Window};
 use crate::sample::Sampler;
 use crate::server::Tnomd;
 use crate::setup::{self, Plan, Rng};
@@ -23,6 +27,8 @@ const SERVER_DOWN_MS: u64 = 10_000;
 /// A client is down 5 to 30 s after a kill.
 const CLIENT_DOWN_MIN_MS: u64 = 5_000;
 const CLIENT_DOWN_MAX_MS: u64 = 30_000;
+/// A kill at a send comes up to this many ms after the send time.
+const SEND_JITTER_MS: u64 = 50;
 /// The longest cut of the network.
 const CUT_MS: u64 = 60_000;
 /// No new texts for this time at the end, so each pass ends.
@@ -50,7 +56,9 @@ pub struct Args {
 pub enum Action {
     KillServer,
     StartServer,
-    KillClient(usize),
+    /// SIGKILL to a person; true when the timetable put it 0 to 50 ms
+    /// after a send of the person, so that it can hit the vault write.
+    KillClient(usize, bool),
     StartClient(usize),
     /// Cut the network of the people behind relay B for this many ms.
     Cut(u64),
@@ -94,10 +102,28 @@ pub fn timetable(people: usize, minutes: u64, seed: u64) -> Vec<Step> {
     steps.push(Step { at, action: Action::Cut(cut) });
     let mut order = Rng(seed ^ 0x7A11_7AB1_E000_0002).shuffled(people);
     order.truncate((people / 10).clamp(1, people));
-    for person in order {
-        let at = pick(begin, end);
+    for (index, person) in order.into_iter().enumerate() {
+        // each second kill comes just after a send of the person: the
+        // client has the same schedule (seed, person, people; the times
+        // do not depend on the chats)
+        let ticks = if index % 2 == 0 {
+            let schedule =
+                Schedule { seed, person, people, chats: 1, start: 0 };
+            schedule.ticks(begin, end)
+        } else {
+            Vec::new()
+        };
+        let (at, at_send) = if ticks.is_empty() {
+            (pick(begin, end), false)
+        } else {
+            let tick = ticks[pick(0, ticks.len() as u64) as usize];
+            (tick.at + pick(0, SEND_JITTER_MS + 1), true)
+        };
         let down = pick(CLIENT_DOWN_MIN_MS, CLIENT_DOWN_MAX_MS + 1);
-        steps.push(Step { at, action: Action::KillClient(person) });
+        steps.push(Step {
+            at,
+            action: Action::KillClient(person, at_send),
+        });
         steps.push(Step {
             at: at + down,
             action: Action::StartClient(person),
@@ -166,6 +192,23 @@ fn prepare(dir: &Path) -> Result<PathBuf> {
     Ok(dir.canonicalize()?)
 }
 
+/// SIGTERM or SIGINT to the tool: the run stops, and each child stops
+/// with it (the clients, then `tnomd`).
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_stop(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+fn catch_stop() {
+    let handler = on_stop as extern "C" fn(libc::c_int);
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+    }
+}
+
 /// Runs run 1 and writes `D/report.md`. Returns true on a pass. Only a
 /// directory that is not empty, or a report that cannot be written,
 /// gives an error.
@@ -174,6 +217,7 @@ pub fn run(args: &Args) -> Result<bool> {
     ensure!(args.minutes >= 1, "a run needs at least 1 minute");
     let dir = prepare(&args.dir)?;
     raise_open_files();
+    catch_stop();
     let mut found = report::Run1 {
         people: args.people,
         minutes: args.minutes,
@@ -181,8 +225,22 @@ pub fn run(args: &Args) -> Result<bool> {
         load_seconds: args.minutes * 60,
         ..report::Run1::default()
     };
-    if let Err(error) = drive(args, &dir, &mut found) {
-        found.error = Some(format!("{error:#}"));
+    // a panic still gives a report; the children stop in the unwind
+    let result =
+        catch_unwind(AssertUnwindSafe(|| drive(args, &dir, &mut found)));
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => found.error = Some(format!("{error:#}")),
+        Err(panic) => {
+            let text = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| {
+                    panic.downcast_ref::<&str>().map(|s| s.to_string())
+                })
+                .unwrap_or_default();
+            found.error = Some(format!("panic: {text}"));
+        }
     }
     let path = dir.join("report.md");
     let mut file = std::fs::OpenOptions::new()
@@ -261,13 +319,21 @@ impl Clients {
     }
 
     /// Waits until the planned time `at` (UNIX ms) and watches the
-    /// clients on the way.
-    fn wait_until(&mut self, at: u64, problems: &mut Vec<String>) {
+    /// clients on the way. A SIGTERM or SIGINT to the tool ends the wait
+    /// with an error.
+    fn wait_until(
+        &mut self,
+        at: u64,
+        problems: &mut Vec<String>,
+    ) -> Result<()> {
         loop {
             self.ended(self.start, problems);
+            if STOP.load(Ordering::SeqCst) {
+                bail!("the run was stopped by a signal");
+            }
             let now = now_ms();
             if now >= at {
-                return;
+                return Ok(());
             }
             let left = Duration::from_millis(at - now);
             std::thread::sleep(left.min(WATCH_EVERY));
@@ -336,8 +402,9 @@ fn describe(action: Action, cut_people: usize) -> String {
     match action {
         Action::KillServer => "kill tnomd (SIGKILL)".to_owned(),
         Action::StartServer => "start tnomd".to_owned(),
-        Action::KillClient(person) => {
-            format!("kill client p{person} (SIGKILL)")
+        Action::KillClient(person, at_send) => {
+            let when = if at_send { " at a send" } else { "" };
+            format!("kill client p{person} (SIGKILL){when}")
         }
         Action::StartClient(person) => format!("start client p{person}"),
         Action::Cut(ms) => format!(
@@ -393,7 +460,7 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
     let killed: Vec<usize> = steps
         .iter()
         .filter_map(|step| match step.action {
-            Action::KillClient(person) => Some(person),
+            Action::KillClient(person, _) => Some(person),
             _ => None,
         })
         .collect();
@@ -406,37 +473,54 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
             sampled += 1;
         }
     }
-    // (what, UNIX ms of the restart, the person or none for tnomd)
-    let mut restarts: Vec<(String, u64, Option<usize>)> = Vec::new();
+    // UNIX ms of the last kill of a person, or of tnomd (`None`)
+    let mut killed_at: HashMap<Option<usize>, u64> = HashMap::new();
+    // (the person or none for tnomd, UNIX ms of the kill and restart)
+    let mut restarts: Vec<(Option<usize>, u64, u64)> = Vec::new();
+    // (person, UNIX ms, at a send) of each client kill
+    let mut kills: Vec<(usize, u64, bool)> = Vec::new();
+    // UNIX ms of the start and the end of each cut
+    let mut cuts: Vec<(u64, u64)> = Vec::new();
     let problems = &mut found.client_problems;
     for step in &steps {
-        clients.wait_until(start + step.at, problems);
+        clients.wait_until(start + step.at, problems)?;
         match step.action {
-            Action::KillServer => tnomd.kill(),
+            Action::KillServer => {
+                killed_at.insert(None, now_ms());
+                tnomd.kill();
+            }
             Action::StartServer => {
                 tnomd.restart()?;
                 sampler.watch("tnomd", tnomd.pid());
-                restarts.push(("tnomd".to_owned(), now_ms(), None));
+                let kill = killed_at.get(&None).copied().unwrap_or(0);
+                restarts.push((None, kill, now_ms()));
             }
-            Action::KillClient(person) => {
-                clients.kill(person);
+            Action::KillClient(person, at_send) => {
+                let now = now_ms();
+                if clients.kill(person) {
+                    killed_at.insert(Some(person), now);
+                    kills.push((person, now, at_send));
+                }
             }
             Action::StartClient(person) => {
-                clients.spawn(person)?;
-                restarts.push((
-                    format!("client p{person}"),
-                    now_ms(),
-                    Some(person),
-                ));
+                // a client that ended by itself stays down
+                if let Some(kill) = killed_at.get(&Some(person)).copied() {
+                    clients.spawn(person)?;
+                    restarts.push((Some(person), kill, now_ms()));
+                }
             }
-            Action::Cut(ms) => relay_b.cut_all(Duration::from_millis(ms)),
+            Action::Cut(ms) => {
+                relay_b.cut_all(Duration::from_millis(ms));
+                let now = now_ms();
+                cuts.push((now, now + ms));
+            }
         }
         let at = now_ms().saturating_sub(start);
         found.events.push((at, describe(step.action, plan.cut.len())));
     }
-    clients.wait_until(until, problems);
+    clients.wait_until(until, problems)?;
     found.events.push((until - start, "end of the sends".to_owned()));
-    clients.wait_until(until + QUIET_MS, problems);
+    clients.wait_until(until + QUIET_MS, problems)?;
     clients.stop_all(problems);
     found
         .events
@@ -447,12 +531,47 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
     relay_b.stop();
 
     let lines = report::read_lines(&people_dir, args.people);
-    found.latencies = report::latencies(&lines);
-    for (what, at, person) in restarts {
+    let receipts = report::receipts(&lines);
+    found.latencies = receipts.iter().map(|r| r.latency()).collect();
+    let mut windows = Vec::new();
+    for (person, kill, restart) in restarts {
+        let (what, after) = match person {
+            Some(person) => (
+                format!("client p{person}"),
+                report::recovery(&lines, restart, person),
+            ),
+            None => (
+                "tnomd".to_owned(),
+                report::server_recovery(&lines, restart),
+            ),
+        };
+        // with no recovery the window lasts to the end of the run
+        let to = after.map_or(u64::MAX, |after| restart + after);
+        windows.push(Window { from: kill, to, person });
         found.recoveries.push(Recovery {
             what,
+            at: restart.saturating_sub(start),
+            after,
+        });
+    }
+    for (from, to) in cuts {
+        for &person in &plan.cut {
+            windows.push(Window { from, to, person: Some(person) });
+        }
+    }
+    found.calm_latencies = report::outside(&receipts, &windows);
+    for (person, at, at_send) in kills {
+        let sent_before = lines.iter().any(|line| {
+            line.sent
+                && line.person == person
+                && line.at <= at
+                && at - line.at <= report::SENT_BEFORE_MS
+        });
+        found.kills.push(Kill {
+            person,
             at: at.saturating_sub(start),
-            after: report::recovery(&lines, at, person),
+            at_send,
+            sent_before,
         });
     }
     let log = dir.join("tnomd").join("tnomd.log");
@@ -541,7 +660,7 @@ mod tests {
         let load = 20 * 60_000;
         assert_eq!(count(&a, |x| *x == Action::KillServer), 2);
         assert_eq!(count(&a, |x| *x == Action::StartServer), 2);
-        assert_eq!(count(&a, |x| matches!(x, Action::KillClient(_))), 10);
+        assert_eq!(count(&a, |x| matches!(x, Action::KillClient(..))), 10);
         assert_eq!(count(&a, |x| matches!(x, Action::Cut(60_000))), 1);
         assert!(a.windows(2).all(|w| w[0].at <= w[1].at));
         for step in &a {
@@ -553,7 +672,7 @@ mod tests {
                         action: Action::StartServer,
                     }));
                 }
-                Action::KillClient(person) => {
+                Action::KillClient(person, _) => {
                     assert!(step.at < load && person < 100);
                     let start = a
                         .iter()
@@ -574,7 +693,7 @@ mod tests {
         let mut killed: Vec<usize> = a
             .iter()
             .filter_map(|s| match s.action {
-                Action::KillClient(p) => Some(p),
+                Action::KillClient(p, _) => Some(p),
                 _ => None,
             })
             .collect();
@@ -585,11 +704,40 @@ mod tests {
         let short = timetable(5, 2, 1);
         assert_eq!(count(&short, |x| *x == Action::KillServer), 1);
         assert_eq!(
-            count(&short, |x| matches!(x, Action::KillClient(_))),
+            count(&short, |x| matches!(x, Action::KillClient(..))),
             1
         );
         assert_eq!(count(&short, |x| matches!(x, Action::Cut(_))), 1);
         assert!(short.iter().all(|s| s.at < 2 * 60_000 + QUIET_MS));
+    }
+
+    #[test]
+    fn half_the_client_kills_come_just_after_a_send() {
+        let (people, minutes, seed) = (100, 20, 7);
+        let steps = timetable(people, minutes, seed);
+        let load = minutes * 60_000;
+        let mut at_send = 0;
+        for step in &steps {
+            let Action::KillClient(person, true) = step.action else {
+                continue;
+            };
+            at_send += 1;
+            let schedule =
+                Schedule { seed, person, people, chats: 1, start: 0 };
+            let ticks = schedule.ticks(0, load);
+            assert!(
+                ticks.iter().any(|tick| tick.at <= step.at
+                    && step.at - tick.at <= SEND_JITTER_MS),
+                "p{person} at {}",
+                step.at
+            );
+        }
+        assert_eq!(at_send, 5);
+        // the one kill of the short run is at a send
+        let short = timetable(5, 2, 1);
+        assert!(short
+            .iter()
+            .any(|s| matches!(s.action, Action::KillClient(_, true))));
     }
 
     #[test]

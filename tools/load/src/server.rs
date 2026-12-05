@@ -211,6 +211,7 @@ impl Tnomd {
         let log = File::options()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(self.dir.join("tnomd.log"))?;
         let mut child = self
             .command(self.public)

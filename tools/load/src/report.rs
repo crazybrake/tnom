@@ -54,10 +54,25 @@ pub fn read_lines(dir: &Path, people: usize) -> Vec<Line> {
     lines
 }
 
-/// The time in ms from the send of a text to each receipt of it at
-/// another member. The send is the first "sent" line of the text; a
-/// receipt with no "sent" line (a kill before the line) is not counted.
-pub fn latencies(lines: &[Line]) -> Vec<u64> {
+/// One receipt of a text at another member, in UNIX ms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub sender: usize,
+    pub receiver: usize,
+    pub sent: u64,
+    pub got: u64,
+}
+
+impl Receipt {
+    pub fn latency(&self) -> u64 {
+        self.got.saturating_sub(self.sent)
+    }
+}
+
+/// Each receipt of a text at another member. The send is the first
+/// "sent" line of the text; a receipt with no "sent" line (a kill before
+/// the line) is not counted.
+pub fn receipts(lines: &[Line]) -> Vec<Receipt> {
     let mut sent: HashMap<&str, (usize, u64)> = HashMap::new();
     for line in lines.iter().filter(|line| line.sent) {
         let entry = sent
@@ -69,29 +84,67 @@ pub fn latencies(lines: &[Line]) -> Vec<u64> {
         .iter()
         .filter(|line| !line.sent)
         .filter_map(|line| {
-            let (sender, at) = sent.get(line.text.as_str())?;
-            (*sender != line.person).then(|| line.at.saturating_sub(*at))
+            let &(sender, at) = sent.get(line.text.as_str())?;
+            (sender != line.person).then_some(Receipt {
+                sender,
+                receiver: line.person,
+                sent: at,
+                got: line.at,
+            })
         })
         .collect()
 }
 
-/// The time in ms from `after` to the first line after it: of `person`
-/// ("sent" or "got"), or with no person, the first "got" line of any
-/// client.
-pub fn recovery(
-    lines: &[Line],
-    after: u64,
-    person: Option<usize>,
-) -> Option<u64> {
+/// A time of a crash, in UNIX ms: from the kill or the cut to its end
+/// (the restart and the recovery after it). `person` is `None` for a
+/// crash of `tnomd`, which touches each person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub from: u64,
+    pub to: u64,
+    pub person: Option<usize>,
+}
+
+/// The latencies of the receipts that no crash touched: a receipt is
+/// out when the time from its send to its receipt overlaps a window of
+/// `tnomd`, of its sender, or of its receiver.
+pub fn outside(receipts: &[Receipt], windows: &[Window]) -> Vec<u64> {
+    receipts
+        .iter()
+        .filter(|receipt| {
+            !windows.iter().any(|window| {
+                let touches = window.person.is_none_or(|person| {
+                    person == receipt.sender || person == receipt.receiver
+                });
+                touches
+                    && receipt.sent <= window.to
+                    && window.from <= receipt.got
+            })
+        })
+        .map(Receipt::latency)
+        .collect()
+}
+
+/// The time in ms from `after` to the first line after it of `person`
+/// ("sent" or "got").
+pub fn recovery(lines: &[Line], after: u64, person: usize) -> Option<u64> {
     lines
         .iter()
-        .filter(|line| line.at > after)
-        .filter(|line| match person {
-            Some(person) => line.person == person,
-            None => !line.sent,
-        })
+        .filter(|line| line.at > after && line.person == person)
         .map(|line| line.at - after)
         .min()
+}
+
+/// The time in ms from a restart of `tnomd` at `after` until each client
+/// has a "got" line again: the max over the clients of the first "got"
+/// line after it. A client with no "got" line after it is not counted.
+pub fn server_recovery(lines: &[Line], after: u64) -> Option<u64> {
+    let mut first: HashMap<usize, u64> = HashMap::new();
+    for line in lines.iter().filter(|line| !line.sent && line.at > after) {
+        let entry = first.entry(line.person).or_insert(line.at);
+        *entry = (*entry).min(line.at);
+    }
+    first.values().map(|at| at - after).max()
 }
 
 /// Median, p99, and max of a set of values (nearest rank).
@@ -152,6 +205,22 @@ pub struct Recovery {
     pub after: Option<u64>,
 }
 
+/// One kill of a client.
+#[derive(Clone, Debug)]
+pub struct Kill {
+    pub person: usize,
+    /// ms from the start of the sends.
+    pub at: u64,
+    /// The timetable put the kill 0 to 50 ms after a send of the person.
+    pub at_send: bool,
+    /// The client wrote a "sent" line in the `SENT_BEFORE_MS` before the
+    /// kill: the send was in the worker when the kill came.
+    pub sent_before: bool,
+}
+
+/// The time before a kill in which a "sent" line counts as "just sent".
+pub const SENT_BEFORE_MS: u64 = 200;
+
 /// What run 1 found. A field that is `None` was not reached: the run
 /// ended with `error` before it.
 #[derive(Debug, Default)]
@@ -172,6 +241,9 @@ pub struct Run1 {
     pub integrity: Option<Vec<String>>,
     pub logs_with_text: Option<Vec<String>>,
     pub latencies: Vec<u64>,
+    /// The latencies of the receipts that no crash touched.
+    pub calm_latencies: Vec<u64>,
+    pub kills: Vec<Kill>,
     /// The own texts in the histories of the senders.
     pub texts: Option<u64>,
     pub load_seconds: u64,
@@ -253,18 +325,30 @@ pub fn run1(run: &Run1) -> String {
     }
 
     let _ = writeln!(out, "\n## latency, from a send to each receipt\n");
-    match spread(&run.latencies) {
-        Some(s) => {
-            let _ = writeln!(
-                out,
-                "| receipts | median (ms) | p99 (ms) | max (ms) |\n\
-                 | ---: | ---: | ---: | ---: |\n\
-                 | {} | {} | {} | {} |",
-                s.count, s.median, s.p99, s.max
-            );
-        }
-        None => {
-            let _ = writeln!(out, "no receipts");
+    let _ = writeln!(
+        out,
+        "\"outside crash windows\" leaves out each receipt whose time \
+         from send to receipt overlaps a crash of `tnomd`, of its sender, \
+         or of its receiver (from the kill to the restart and the \
+         recovery), or a cut of its sender or receiver.\n\n\
+         | receipts | count | median (ms) | p99 (ms) | max (ms) |\n\
+         | --- | ---: | ---: | ---: | ---: |"
+    );
+    for (name, values) in [
+        ("all, with crash delays", &run.latencies),
+        ("outside crash windows", &run.calm_latencies),
+    ] {
+        match spread(values) {
+            Some(s) => {
+                let _ = writeln!(
+                    out,
+                    "| {name} | {} | {} | {} | {} |",
+                    s.count, s.median, s.p99, s.max
+                );
+            }
+            None => {
+                let _ = writeln!(out, "| {name} | 0 | | | |");
+            }
         }
     }
 
@@ -289,7 +373,9 @@ pub fn run1(run: &Run1) -> String {
             let _ = writeln!(
                 out,
                 "CPU is the `%cpu` of `ps` (100 is one core), sampled \
-                 each second.\n\n\
+                 each second. On macOS it is a decaying average, not \
+                 the CPU of the last second, so a short peak shows \
+                 low.\n\n\
                  | process | samples | CPU peak | CPU mean | RSS peak \
                  (MiB) | RSS mean (MiB) |\n\
                  | --- | ---: | ---: | ---: | ---: | ---: |"
@@ -338,8 +424,9 @@ pub fn run1(run: &Run1) -> String {
     let _ = writeln!(
         out,
         "The time from a restart to the first new line of the restarted \
-         client (\"sent\" or \"got\"), or for `tnomd`, to the first \
-         \"got\" line of any client: a \"sent\" line needs no server.\n"
+         client (\"sent\" or \"got\"). For `tnomd`: the max over the \
+         clients of the time to the first \"got\" line of each client; a \
+         \"sent\" line needs no server.\n"
     );
     if run.recoveries.is_empty() {
         let _ = writeln!(out, "no restarts");
@@ -357,6 +444,30 @@ pub fn run1(run: &Run1) -> String {
                 "| {} | {} | {after} |",
                 recovery.what,
                 seconds(recovery.at)
+            );
+        }
+    }
+    let _ = writeln!(out, "\n## client kills\n");
+    if run.kills.is_empty() {
+        let _ = writeln!(out, "no kills");
+    } else {
+        let _ = writeln!(
+            out,
+            "\"at a send\": the timetable put the kill 0 to 50 ms after a \
+             send of the person. \"sent line before\": the client wrote a \
+             \"sent\" line in the {SENT_BEFORE_MS} ms before the kill.\n\n\
+             | client | at (s) | at a send | sent line before |\n\
+             | --- | ---: | --- | --- |"
+        );
+        let yes = |value: bool| if value { "yes" } else { "no" };
+        for kill in &run.kills {
+            let _ = writeln!(
+                out,
+                "| p{} | {} | {} | {} |",
+                kill.person,
+                seconds(kill.at),
+                yes(kill.at_send),
+                yes(kill.sent_before)
             );
         }
     }
@@ -386,7 +497,8 @@ mod tests {
             // no "sent" line: the sender was killed before it
             line(2, "p0-c0-n9", 5000, false),
         ]);
-        let mut found = latencies(&lines);
+        let mut found: Vec<u64> =
+            receipts(&lines).iter().map(Receipt::latency).collect();
         found.sort();
         assert_eq!(found, [100, 250, 900]);
         let s = spread(&found).unwrap();
@@ -400,11 +512,46 @@ mod tests {
             line(1, "p0-c0-n1", 300, false),
             line(0, "p0-c0-n2", 500, true),
             line(2, "p0-c0-n2", 700, false),
+            line(1, "p0-c0-n2", 800, false),
         ];
-        assert_eq!(recovery(&lines, 200, Some(0)), Some(300));
-        // a server restart counts only a receipt
-        assert_eq!(recovery(&lines, 400, None), Some(300));
-        assert_eq!(recovery(&lines, 700, None), None);
+        assert_eq!(recovery(&lines, 200, 0), Some(300));
+        // a server restart: the slowest client to get a text again
+        assert_eq!(server_recovery(&lines, 200), Some(500));
+        assert_eq!(server_recovery(&lines, 800), None);
+    }
+
+    #[test]
+    fn latency_outside_crash_windows_leaves_out_crashed_receipts() {
+        let receipt = |sender, receiver, sent, got| Receipt {
+            sender,
+            receiver,
+            sent,
+            got,
+        };
+        let all = [
+            receipt(0, 1, 100, 150),
+            // the receiver 2 is down from 1000 to 5000
+            receipt(0, 2, 900, 5100),
+            // the sender 3 is down; the send is in the window
+            receipt(3, 1, 2000, 2050),
+            // person 4 is not touched by the window of 2 or 3
+            receipt(4, 1, 2000, 2060),
+            // tnomd is down from 8000 to 9000: each receipt is out
+            receipt(4, 1, 8500, 9500),
+            receipt(1, 4, 10_000, 10_070),
+        ];
+        let windows = [
+            Window { from: 1000, to: 5000, person: Some(2) },
+            Window { from: 1500, to: 3000, person: Some(3) },
+            Window { from: 8000, to: 9000, person: None },
+        ];
+        assert_eq!(outside(&all, &windows), [50, 60, 70]);
+        let mut lines = vec![
+            line(0, "p0-c0-n1", 100, true),
+            line(1, "p0-c0-n1", 150, false),
+        ];
+        lines.push(line(0, "p0-c0-n1", 120, false));
+        assert_eq!(receipts(&lines), [receipt(0, 1, 100, 150)]);
     }
 
     #[test]

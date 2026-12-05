@@ -1013,5 +1013,11 @@ mod tests {
             }
         }
         assert_eq!(codes, [Some(0), Some(0)], "the bounded quit");
+        // the check of the histories, after the clients ended
+        let manifest = Manifest::load(&run).unwrap();
+        let histories = crate::check::read(&manifest).unwrap();
+        let verdict = crate::check::verify(&manifest, &histories);
+        assert!(verdict.passed(), "{}", verdict.summary());
+        assert!(crate::check::integrity(&run).unwrap().is_empty());
     }
 }

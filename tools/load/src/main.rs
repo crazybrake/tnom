@@ -4,6 +4,7 @@
 // the runs of later tasks use the modules; until then parts are unused
 #![allow(dead_code)]
 
+mod check;
 mod client;
 mod relay;
 mod server;

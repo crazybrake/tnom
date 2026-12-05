@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 
-const PASSWORD: &str = "synthetic load test password";
+pub(crate) const PASSWORD: &str = "synthetic load test password";
 const START_WAIT: Duration = Duration::from_secs(60);
 const STOP_WAIT: Duration = Duration::from_secs(20);
 

@@ -290,6 +290,25 @@ lengths, and the diff; do not repeat Rust or workspace runs. release 0.1
 still excludes iOS, so its scenario marks do not change. the owner
 requested commit and push of this branch, with no merge to master.
 
+## rebase onto master
+
+owner request on 2026-12-05: rebase the published feature branch onto local
+master. replayed all 16 commits onto `0aff801`, without conflicts. the
+range comparison changes only README hunk context; feature-owned iOS,
+im-app, and GUI files are byte-identical to the original branch tip.
+
+the recovery ref is `backup/ios-background-before-rebase-20261205-22107ce`.
+master remains unchanged. the remote branch update uses an explicit lease
+against the previously published `22107ce` to preserve concurrent changes.
+
+targeted post-rebase verification passed: 69 im-app unit tests, 141 state
+tests, the phone hidden-chat regression, and four notice-policy tests.
+formatting and the iOS simulator build also pass. a full workspace run is
+not repeated: it already ran once for this branch. no release scenario
+marks change from this integration. physical acceptance still refers to the
+installed pre-rebase `b78b3a3`; the phone app is not updated or relaunched
+for this operation.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

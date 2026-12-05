@@ -8,8 +8,10 @@ person sees, the cause if it is known, and the fix that is proposed.
 owner report on 2026-12-05: after allowing notifications and checking the
 notification settings, a backgrounded iPhone shows no new-message banner.
 the saved in-app opt-in was read from the connected phone and is true. no
-badge is expected from the current implementation, which does not set one.
-the missing banner is still under investigation.
+badge was expected from the reported build, which did not set one. the
+owner has since requested an unread badge; that follow-up is separate from
+the missing background banner. the missing banner is still under
+investigation.
 
 checked on 2026-12-05: a disposable simulator app received a real TLS
 message through the production sync path. it stayed unread, and the real

@@ -23,6 +23,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
 @property(nonatomic, assign) BOOL authenticated;
 @property(nonatomic, assign) NSUInteger generation;
 @property(nonatomic, assign) BOOL changing;
+@property(nonatomic, strong) NSNumber *lastBadge;
 @end
 
 @implementation ImBackground
@@ -36,6 +37,14 @@ static void removeNotice(UNUserNotificationCenter *center) {
     return self;
 }
 - (void)registerTasks {
+    // Existing opt-ins also gain badge authorization after an update.
+    if (self.enabled) {
+        [UNUserNotificationCenter.currentNotificationCenter
+            requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+                | UNAuthorizationOptionSound | UNAuthorizationOptionBadge
+            completionHandler:^(__unused BOOL granted,
+                                __unused NSError *error) {}];
+    }
     [BGTaskScheduler.sharedScheduler
         registerForTaskWithIdentifier:refreshID
         usingQueue:dispatch_get_main_queue()
@@ -98,6 +107,8 @@ static void removeNotice(UNUserNotificationCenter *center) {
     [self schedule];
 }
 - (void)foreground {
+    // Retry after notification permissions may have changed in Settings.
+    self.lastBadge = nil;
     self.generation += 1;
     [self finish:NO];
     if (self.enabled) {
@@ -106,6 +117,18 @@ static void removeNotice(UNUserNotificationCenter *center) {
     }
 }
 - (void)poll {
+    if (self.enabled && im_ios_session_open()) {
+        NSNumber *count = @(im_ios_unread_count());
+        if (![count isEqual:self.lastBadge]) {
+            self.lastBadge = count;
+            [UNUserNotificationCenter.currentNotificationCenter
+                setBadgeCount:count.integerValue
+                withCompletionHandler:^(NSError *error) {
+                    if (error) NSLog(@"Badge update failed (%ld)",
+                        (long)error.code);
+                }];
+        }
+    }
     if (!self.enabled || !self.retained || !self.task
         || !im_ios_take_notice()) return;
     NSUInteger generation = self.generation;
@@ -123,6 +146,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
                 UNMutableNotificationContent *content =
                     [UNMutableNotificationContent new];
                 content.body = @"New messages";
+                content.badge = @(im_ios_unread_count());
                 content.sound = UNNotificationSound.defaultSound;
                 UNNotificationRequest *request = [UNNotificationRequest
                     requestWithIdentifier:noticeID content:content
@@ -131,9 +155,20 @@ static void removeNotice(UNUserNotificationCenter *center) {
                 [center addNotificationRequest:request
                     withCompletionHandler:^(__unused NSError *error) {
                         dispatch_async(dispatch_get_main_queue(), ^{
-                            if (!self.enabled
-                                || self.generation != generation) {
-                                removeNotice(weakCenter);
+                            BOOL stale = !self.enabled
+                                || self.generation != generation;
+                            if (stale) removeNotice(weakCenter);
+                            NSNumber *latest = self.enabled
+                                ? self.lastBadge : @0;
+                            if (stale || ![latest isEqual:content.badge]) {
+                                // Delivery can finish after a newer count,
+                                // foreground return, or disablement.
+                                [weakCenter setBadgeCount:latest.integerValue
+                                    withCompletionHandler:^(NSError *error) {
+                                        if (error) NSLog(
+                                            @"Badge cleanup failed (%ld)",
+                                            (long)error.code);
+                                    }];
                             }
                         });
                     }];
@@ -275,6 +310,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
         UNUserNotificationCenter.currentNotificationCenter;
     [center requestAuthorizationWithOptions:
         UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+            | UNAuthorizationOptionBadge
         completionHandler:^(BOOL granted, __unused NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!granted) {
@@ -316,6 +352,10 @@ static void removeNotice(UNUserNotificationCenter *center) {
     UNUserNotificationCenter *center =
         UNUserNotificationCenter.currentNotificationCenter;
     removeNotice(center);
+    self.lastBadge = nil;
+    [center setBadgeCount:0 withCompletionHandler:^(NSError *error) {
+        if (error) NSLog(@"Badge reset failed (%ld)", (long)error.code);
+    }];
     // The settings sheet is foreground-only; normal sync may resume.
     im_ios_network(true);
     __weak ImBackground *weakSelf = self;

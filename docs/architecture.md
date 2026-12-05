@@ -149,7 +149,12 @@ pause it again. foreground authentication releases the cover and resumes
 ordinary sync. the cold-launch task has no vault and completes without
 networking. earliestBeginDate is nil, so there is no app-imposed start
 delay. the 20-second cap and cancellation remain; iOS decides each grant.
-there is no persistent background service or fixed polling interval.
+there is no persistent background service or fixed polling interval. the
+existing host poll exports the notice policy's distinct unread incoming
+count to UserNotifications. count changes update the icon badge, including
+zero after reading; generic alerts carry the same count. no extra timer or
+network loop is added. a closed profile retains the last known badge until
+unlock; disabling notifications clears it.
 
 ## one sync pass
 

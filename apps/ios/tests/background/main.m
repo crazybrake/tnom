@@ -4,6 +4,8 @@ BOOL probeOpen;
 BOOL probeNotice;
 BOOL probeNetwork;
 NSUInteger probeCloses;
+int64_t probeUnread;
+int64_t im_ios_unread_count(void) { return probeUnread; }
 
 bool im_ios_session_open(void) { return probeOpen; }
 bool im_ios_take_notice(void) {

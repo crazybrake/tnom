@@ -809,7 +809,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   memory, gates the interface with device authentication, and allows
   BGAppRefreshTask sync with generic local alerts and no app-imposed start
   delay. iOS decides the launch time; runtime stays limited to 20 seconds.
-  no APNs. pause/resume uses [session](../crates/im-app/src/session.rs) and
+  the icon badge counts unread incoming messages and decreases on reading;
+  disable clears it. badge updates reuse the existing poll, with no new
+  timer or networking. native tests cover count changes, zero, off/locked
+  gates, badge permission on enabled launch, and disablement cleanup. no
+  APNs. pause/resume uses [session](../crates/im-app/src/session.rs) and
   [worker](../crates/im-app/src/worker.rs); a hidden interface cannot mark
   messages read. tests: `network_pause_keeps_the_profile_open`,
   `paused_worker_keeps_the_vault_and_fetches_after_resume`,

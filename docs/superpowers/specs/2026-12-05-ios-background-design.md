@@ -33,6 +33,13 @@ means no request, scheduling, or notification delivery. alerts contain only
 observed unread incoming text, suppress repeats and outgoing messages, and
 do not mark messages read while the interface is hidden.
 
+owner follow-up on 2026-12-05: also show an icon badge. it counts distinct
+unread incoming messages, with the same exclusions as alerts. update after
+sync and reading, clear at zero and on disable, and keep the last known
+value while the profile is closed. request badge permission only with the
+notification opt-in. the badge exposes the unread count to iOS and people
+who see the icon. updates reuse the existing host poll.
+
 the retained screen uses device authentication (Face ID or device
 passcode). cancel leaves the cover in place, with retry and close-profile
 actions. closing returns to the existing profile password flow. this screen

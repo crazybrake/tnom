@@ -7,6 +7,12 @@
 
 extern BOOL probeOpen, probeNotice, probeNetwork;
 extern NSUInteger probeCloses;
+extern int64_t probeUnread;
+static NSNumber *sentBadge;
+static NSUInteger badgeWrites;
+static UNAuthorizationOptions requestedOptions;
+static BOOL deferNotice;
+static void (^noticeReply)(NSError *);
 static void (^authenticationReply)(BOOL, NSError *);
 static UNNotificationRequest *sentNotice;
 static BGTaskRequest *submittedRefresh;
@@ -67,6 +73,17 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 @interface ProbeCenter : NSObject
 @end
 @implementation ProbeCenter
+- (void)setBadgeCount:(NSInteger)count
+    withCompletionHandler:(void (^)(NSError *))completion {
+    sentBadge = @(count);
+    badgeWrites++;
+    if (completion) completion(nil);
+}
+- (void)requestAuthorizationWithOptions:(UNAuthorizationOptions)options
+    completionHandler:(void (^)(BOOL, NSError *))completion {
+    requestedOptions = options;
+    completion(YES, nil);
+}
 - (void)getNotificationSettingsWithCompletionHandler:
     (void (^)(UNNotificationSettings *))completion {
     completion((id)[ProbeSettings new]);
@@ -74,7 +91,8 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 - (void)addNotificationRequest:(UNNotificationRequest *)request
         withCompletionHandler:(void (^)(NSError *))completion {
     sentNotice = request;
-    completion(nil);
+    if (deferNotice) noticeReply = [completion copy];
+    else completion(nil);
 }
 - (void)removePendingNotificationRequestsWithIdentifiers:(NSArray *)ids {}
 - (void)removeDeliveredNotificationsWithIdentifiers:(NSArray *)ids {}
@@ -84,12 +102,22 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 + (instancetype)probeCenter;
 @end
 @implementation UNUserNotificationCenter (BackgroundProbe)
-+ (instancetype)probeCenter { return (id)[ProbeCenter new]; }
++ (instancetype)probeCenter {
+    // Match the real notification center singleton's lifetime.
+    static ProbeCenter *center;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ center = [ProbeCenter new]; });
+    return (id)center;
+}
 @end
 
 @interface ProbeScheduler : NSObject
 @end
 @implementation ProbeScheduler
+- (BOOL)registerForTaskWithIdentifier:(NSString *)identifier
+    usingQueue:(dispatch_queue_t)queue launchHandler:(void (^)(BGTask *))handler {
+    return YES;
+}
 - (BOOL)submitTaskRequest:(BGTaskRequest *)request
                     error:(NSError **)error {
     submittedRefresh = request;
@@ -149,6 +177,12 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
     probeNotice = NO;
     probeNetwork = NO;
     probeCloses = 0;
+    probeUnread = 0;
+    sentBadge = nil;
+    badgeWrites = 0;
+    requestedOptions = 0;
+    deferNotice = NO;
+    noticeReply = nil;
     authenticationReply = nil;
     sentNotice = nil;
     submittedRefresh = nil;
@@ -273,13 +307,101 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
     owner.retained = YES;
     [owner setValue:[ProbeTask new] forKey:@"task"];
     probeNotice = YES;
+    probeUnread = 3;
     [owner poll];
     [self drainMainQueue];
     XCTAssertEqualObjects(sentNotice.identifier, @"tnom.new-messages");
     XCTAssertEqualObjects(sentNotice.content.body, @"New messages");
     XCTAssertEqual(sentNotice.content.title.length, 0u);
     XCTAssertEqual(sentNotice.content.userInfo.count, 0u);
-    XCTAssertNil(sentNotice.content.badge);
+    XCTAssertEqualObjects(sentNotice.content.badge, @3);
+}
+- (void)testBadgeTracksReadingWithoutABackgroundTask {
+    ImBackground *owner = [ImBackground new];
+    [owner setValue:@YES forKey:@"enabled"];
+    probeOpen = YES;
+    probeUnread = 4;
+    [owner poll];
+    XCTAssertEqualObjects(sentBadge, @4);
+    [owner poll];
+    XCTAssertEqual(badgeWrites, 1u);
+    [owner foreground];
+    [owner poll];
+    XCTAssertEqual(badgeWrites, 2u);
+    probeUnread = 1;
+    [owner poll];
+    XCTAssertEqualObjects(sentBadge, @1);
+    probeUnread = 0;
+    [owner poll];
+    XCTAssertEqualObjects(sentBadge, @0);
+    XCTAssertNil(sentNotice);
+}
+- (void)testDisabledAndLockedProfilesDoNotUpdateBadge {
+    ImBackground *owner = [ImBackground new];
+    probeOpen = YES;
+    probeUnread = 4;
+    [owner poll];
+    XCTAssertNil(sentBadge);
+    [owner setValue:@YES forKey:@"enabled"];
+    probeOpen = NO;
+    [owner poll];
+    XCTAssertNil(sentBadge);
+}
+- (void)testEnabledLaunchRequestsBadgePermission {
+    [NSUserDefaults.standardUserDefaults setBool:YES
+        forKey:@"background-notifications"];
+    ImBackground *owner = [ImBackground new];
+    [owner registerTasks];
+    XCTAssertTrue((requestedOptions & UNAuthorizationOptionBadge) != 0);
+}
+- (void)testOffLaunchDoesNotRequestNotificationPermission {
+    ImBackground *owner = [ImBackground new];
+    [owner registerTasks];
+    XCTAssertEqual(requestedOptions, 0u);
+}
+- (void)testDisablingClearsBadge {
+    ImBackground *owner = [ImBackground new];
+    [owner setValue:@YES forKey:@"enabled"];
+    [owner performSelector:NSSelectorFromString(@"disable")];
+    XCTAssertEqualObjects(sentBadge, @0);
+}
+- (void)testDelayedDeliveryCannotRestoreAnOlderUnreadCount {
+    ImBackground *owner = [ImBackground new];
+    [owner setValue:@YES forKey:@"enabled"];
+    owner.retained = YES;
+    [owner setValue:[ProbeTask new] forKey:@"task"];
+    probeOpen = YES;
+    probeNotice = YES;
+    probeUnread = 3;
+    deferNotice = YES;
+    [owner poll];
+    [self drainMainQueue];
+    probeUnread = 1;
+    [owner poll];
+    XCTAssertEqualObjects(sentBadge, @1);
+    sentBadge = sentNotice.content.badge;
+    noticeReply(nil);
+    [self drainMainQueue];
+    XCTAssertEqualObjects(sentBadge, @1);
+}
+- (void)testDelayedDeliveryCannotRestoreBadgeAfterDisable {
+    ImBackground *owner = [ImBackground new];
+    [owner setValue:@YES forKey:@"enabled"];
+    owner.retained = YES;
+    [owner setValue:[ProbeTask new] forKey:@"task"];
+    probeOpen = YES;
+    probeNotice = YES;
+    probeUnread = 3;
+    deferNotice = YES;
+    [owner poll];
+    [self drainMainQueue];
+    XCTAssertNotNil(sentNotice);
+    [owner performSelector:NSSelectorFromString(@"disable")];
+    // The OS can finish applying the old notification after disable.
+    sentBadge = sentNotice.content.badge;
+    noticeReply(nil);
+    [self drainMainQueue];
+    XCTAssertEqualObjects(sentBadge, @0);
 }
 - (void)testDisablementDropsAnAlreadyQueuedAlert {
     ImBackground *owner = [ImBackground new];

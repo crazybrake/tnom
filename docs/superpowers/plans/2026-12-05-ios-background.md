@@ -185,6 +185,40 @@ no Rust tests or full workspace run were repeated for this investigation;
 the disposable build and actual TLS-to-banner check ran. this report
 changes no release 0.1 scenario marks: iOS remains outside that release.
 
+## unread badge follow-up
+
+owner request on 2026-12-05: add an icon badge. use the existing notice
+policy's distinct incoming-message IDs as the count. apply the existing
+exclusions: saved messages, outgoing/deleted messages, and group events.
+reuse the host poll and request badge authorization with the opt-in.
+
+- native controller: include the count in generic alerts, update the icon
+  after count changes without requiring a background task, clear zero and
+  disablement, and retry on foreground return after Settings changes.
+- Rust bridge: export only the count; add no network work, timers, or
+  persistent message metadata. retain the last known icon value while the
+  profile is closed.
+- tests: notice-policy module tests; native tests for reading/count
+  changes, zero, off/locked gates, enabled launch permission, and disable
+  cleanup; production simulator build and startup; real TLS and
+  UserNotifications delivery in the isolated fixture app.
+
+verification: the old native code fails seven badge assertions. the pure
+policy count test initially fails because the method is absent. the Cargo
+notice-policy module now passes four tests. the first Cargo run hit the
+sandbox Metal compiler restriction; the host run passed. sixteen native
+tests pass, including a reproduced stale-delivery race: an old alert cannot
+restore the badge after disablement. the actual system icon badge changes
+from 1 to 2 after one real TLS incoming message; unread count and delivered
+notification badge are both 2. the harness supplies only the background
+runtime grant. its first assertion incorrectly expected 1 despite the
+fixture's existing unread message; validation against the real count
+passes.
+
+full workspace tests are not repeated: they already ran once on this
+branch. automatic phone scheduling and physical badge display remain
+unverified. release 0.1 excludes iOS, so no scenario marks change.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

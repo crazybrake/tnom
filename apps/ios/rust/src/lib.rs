@@ -369,6 +369,16 @@ pub extern "C" fn im_ios_session_open() -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn im_ios_unread_count() -> i64 {
+    update(|cx| {
+        cx.try_global::<Shared>().map_or(0, |shared| {
+            i64::try_from(shared.notice.unread_count()).unwrap_or(i64::MAX)
+        })
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
 pub extern "C" fn im_ios_take_notice() -> bool {
     update(|cx| {
         if cx.try_global::<Shared>().is_none() {

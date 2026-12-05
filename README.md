@@ -63,10 +63,11 @@ GPUI text entry on a phone. it is a throwaway experiment, not an iOS
 messenger. GPUI is selected for the iOS client, now in development. iOS
 Settings > Notifications offers background checks without APNs, off by
 default. for example, choose Enable to permit a generic "New messages"
-alert when iOS gives the app runtime. the unlocked profile stays in memory;
-Face ID or the device passcode protects the returning screen. checks stop
-after process termination until the next normal unlock. there is no
-app-imposed start delay or fixed delivery interval. iOS chooses each
+alert and an unread incoming-message badge when iOS gives the app runtime.
+the badge also updates as messages are read. the unlocked profile stays in
+memory; Face ID or the device passcode protects the returning screen.
+checks stop after process termination until the next normal unlock. there
+is no app-imposed start delay or fixed delivery interval. iOS chooses each
 background window, limited to 20 seconds by the app. actual battery use has
 not been measured. see
 [background notifications](docs/ios.md#background-notifications). APNs and

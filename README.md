@@ -65,8 +65,10 @@ Settings > Notifications offers background checks without APNs, off by
 default. for example, choose Enable to permit a generic "New messages"
 alert when iOS gives the app runtime. the unlocked profile stays in memory;
 Face ID or the device passcode protects the returning screen. checks stop
-after process termination until the next normal unlock. there is no fixed
-delivery interval. see
+after process termination until the next normal unlock. there is no
+app-imposed start delay or fixed delivery interval. iOS chooses each
+background window, limited to 20 seconds by the app. actual battery use has
+not been measured. see
 [background notifications](docs/ios.md#background-notifications). APNs and
 its [planned relay](docs/ios.md#planned-push-notification-boundary) remain
 future work. with notifications off, backgrounding still closes the

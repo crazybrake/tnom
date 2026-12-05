@@ -461,11 +461,18 @@ normal cold unlock.
 
 outside foreground runtime, the worker pauses networking and stops its
 watchers. BGAppRefreshTask resumes it in an iOS-granted window, with a
-20-second local limit and cancellation on OS expiry. a new request asks for
-a start no earlier than 15 minutes later. this is not a polling interval:
-iOS may delay or skip a task. Background App Refresh must be allowed in iOS
-Settings; power and system policy can further limit it. notifications do
-not hold the app running indefinitely.
+20-second local limit and cancellation on OS expiry. each request leaves
+earliestBeginDate unset, so there is no app-imposed start delay. iOS still
+chooses whether and when to run it; there is no fixed polling interval.
+Background App Refresh must be allowed in iOS Settings; power and system
+policy can further limit it. notifications do not hold the app running
+indefinitely.
+
+removing the old 15-minute delay can increase the number of checks that iOS
+permits and thus energy use. it does not start a polling loop. the app
+requests one next task when it goes into background or a granted task
+starts. the 20-second cap and cancellation remain. actual battery impact
+has not been measured on a phone.
 
 a background check shows only "New messages" for newly observed unread
 incoming text, with no sender, chat, message ID, text, or badge. it uses

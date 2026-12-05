@@ -147,8 +147,9 @@ closes the vault as before. with the option on, it pauses network work
 until BGAppRefreshTask grants runtime. a 20-second timer and OS expiry
 pause it again. foreground authentication releases the cover and resumes
 ordinary sync. the cold-launch task has no vault and completes without
-networking. there is no persistent background service or fixed polling
-interval.
+networking. earliestBeginDate is nil, so there is no app-imposed start
+delay. the 20-second cap and cancellation remain; iOS decides each grant.
+there is no persistent background service or fixed polling interval.
 
 ## one sync pass
 

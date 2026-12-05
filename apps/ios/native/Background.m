@@ -48,7 +48,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
         || !im_ios_session_open()) return;
     BGAppRefreshTaskRequest *request = [[BGAppRefreshTaskRequest alloc]
         initWithIdentifier:refreshID];
-    request.earliestBeginDate = [NSDate dateWithTimeIntervalSinceNow:900];
+    request.earliestBeginDate = nil;
     [BGTaskScheduler.sharedScheduler submitTaskRequest:request
                                                error:nil];
 }

@@ -132,6 +132,27 @@ this follow-up changes native startup only. no Rust tests or another full
 workspace run are needed for the native lifecycle fix. no release 0.1
 scenario marks change because iOS remains outside that release.
 
+## background-delay follow-up
+
+owner request on 2026-12-05: remove the app-imposed 15-minute delay and
+check the effect on energy use. use earliestBeginDate = nil; iOS keeps
+control of scheduling. preserve the existing 20-second runtime cap and
+expiry cancellation. no battery-consumption claim is made without a
+physical measurement.
+
+- [x] add the scheduler-boundary regression. the old request fails the nil
+  earliest-date assertion; disabled notifications schedule no request.
+- [x] remove the explicit date and update the matching documentation.
+- [x] run the 10 native controller tests, including expiry cancellation;
+  rebuild and cold-launch the simulator before updating the phone.
+
+result: 10 native tests pass; three cold launches and foreground return
+pass with stable rendered frames. Rust and workspace tests were not
+repeated for this native-only scheduling change. phone delivery is recorded
+after installation.
+
+this native-only change needs no Rust or repeated workspace test run.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

@@ -14,9 +14,11 @@ profile or show authentication.
 use BGAppRefreshTask and the existing worker. pause networking between
 permitted runtime windows and cancel it when a window expires. keep the
 vault open only when the option is enabled. the existing
-close-on-background path remains the default. a refresh request has an
-earliest start of 15 minutes; iOS chooses whether and when to run it.
-foreground return resumes normal sync.
+close-on-background path remains the default. a refresh request has no
+app-imposed start delay (`earliestBeginDate = nil`); iOS chooses whether
+and when to run it. the owner requested removal of the initial 15-minute
+delay on 2026-12-05. the 20-second runtime limit remains. foreground return
+resumes normal sync.
 
 an alternative that closes the vault would need separate background
 credentials. APNs would need a relay and Apple provider credentials.

@@ -9,6 +9,7 @@ extern BOOL probeOpen, probeNotice, probeNetwork;
 extern NSUInteger probeCloses;
 static void (^authenticationReply)(BOOL, NSError *);
 static UNNotificationRequest *sentNotice;
+static BGTaskRequest *submittedRefresh;
 static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 
 // The simulator omits NSFileProtectionKey on reads. Record requests,
@@ -86,7 +87,26 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 + (instancetype)probeCenter { return (id)[ProbeCenter new]; }
 @end
 
+@interface ProbeScheduler : NSObject
+@end
+@implementation ProbeScheduler
+- (BOOL)submitTaskRequest:(BGTaskRequest *)request
+                    error:(NSError **)error {
+    submittedRefresh = request;
+    return YES;
+}
+- (void)cancelTaskRequestWithIdentifier:(NSString *)identifier {}
+@end
+
+@interface BGTaskScheduler (RefreshProbe)
++ (instancetype)probeScheduler;
+@end
+@implementation BGTaskScheduler (RefreshProbe)
++ (instancetype)probeScheduler { return (id)[ProbeScheduler new]; }
+@end
+
 @interface ImBackground (TestBoundary)
+- (void)schedule;
 - (void)refresh:(BGAppRefreshTask *)task;
 - (void)finish:(BOOL)success;
 - (void)prepareStorage:(void (^)(BOOL))completion;
@@ -96,6 +116,11 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 @end
 @implementation BackgroundTests
 + (void)setUp {
+    method_exchangeImplementations(
+        class_getClassMethod(BGTaskScheduler.class,
+            @selector(sharedScheduler)),
+        class_getClassMethod(BGTaskScheduler.class,
+            @selector(probeScheduler)));
     method_exchangeImplementations(
         class_getInstanceMethod(NSFileManager.class,
             @selector(setAttributes:ofItemAtPath:error:)),
@@ -126,6 +151,7 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
     probeCloses = 0;
     authenticationReply = nil;
     sentNotice = nil;
+    submittedRefresh = nil;
     protectionRequests = [NSMutableDictionary new];
 }
 - (void)drainMainQueue {
@@ -165,6 +191,20 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
     }];
     [self waitForExpectations:@[ready] timeout:3];
     [files removeItemAtURL:root error:nil];
+}
+
+- (void)testRefreshHasNoArtificialDelayAndOffSchedulesNothing {
+    ImBackground *owner = [ImBackground new];
+    owner.retained = YES;
+    probeOpen = YES;
+    [owner schedule];
+    XCTAssertNil(submittedRefresh);
+    [owner setValue:@YES forKey:@"enabled"];
+    [owner schedule];
+    XCTAssertNotNil(submittedRefresh);
+    XCTAssertTrue([submittedRefresh
+        isKindOfClass:BGAppRefreshTaskRequest.class]);
+    XCTAssertNil(submittedRefresh.earliestBeginDate);
 }
 
 - (void)testDefaultOffAndColdRefreshDoesNoNetworkWork {

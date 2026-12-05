@@ -434,6 +434,14 @@ no entry conditions or login method have been selected.
 
 ## iOS push notifications
 
+local background follow-up, source inspection on 2026-12-05: the
+[controller](../apps/ios/native/Background.m) ignores task-registration and
+submission failures and local notification submission errors. expose a
+coarse local status so a refused background request can be distinguished
+from an accepted request that iOS has not run yet. do not log message data,
+chat IDs, delivery routing, or secrets. this is separate from removal of
+the app-imposed scheduling delay.
+
 owner decision on 2026-11-30: use a separate notification relay with a
 different public IP, between the message server and Apple APNs. only the
 relay connects to APNs. the message server must not connect directly,

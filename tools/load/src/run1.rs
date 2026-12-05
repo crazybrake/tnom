@@ -481,6 +481,7 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
         .context("setup failed")?;
     found.setup_seconds = Some(began.elapsed().as_secs_f64());
     found.setup_waits = manifest.waits;
+    found.setup_reconnects = manifest.reconnects;
 
     let steps = timetable(args.people, args.minutes, args.seed);
     let sampler = Sampler::start(tnomd.profile());

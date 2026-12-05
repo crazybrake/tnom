@@ -232,6 +232,8 @@ pub struct Run1 {
     pub setup_seconds: Option<f64>,
     /// Pauses of setup for the rate of a group log.
     pub setup_waits: u32,
+    /// Pauses of setup after a lost connection.
+    pub setup_reconnects: u32,
     /// ms from the start of the sends, and what was done.
     pub events: Vec<(u64, String)>,
     /// A client that ended when it should not, or quit late.
@@ -293,8 +295,9 @@ pub fn run1(run: &Run1) -> String {
     if let Some(setup) = run.setup_seconds {
         let _ = writeln!(
             out,
-            "- setup: {setup:.1} s, {} waits on the log rate",
-            run.setup_waits
+            "- setup: {setup:.1} s, {} waits on the log rate, \
+             {} reconnects",
+            run.setup_waits, run.setup_reconnects
         );
     }
     if let Some(error) = &run.error {

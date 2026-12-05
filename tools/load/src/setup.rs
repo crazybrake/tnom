@@ -21,7 +21,7 @@ use im_core::group::InviteKind;
 use im_core::mailbox::{Mailbox, ServiceError};
 use im_core::vault::Vault;
 use im_net::RemoteMailbox;
-use im_wire::Code;
+use im_wire::{Code, Operation, Reply};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
@@ -197,6 +197,19 @@ pub struct Manifest {
     /// Pauses of setup for the rate of a group log.
     #[serde(default)]
     pub waits: u32,
+    /// Pauses of setup after a lost connection: the server closes one
+    /// with no frame for `--idle-timeout`.
+    #[serde(default)]
+    pub reconnects: u32,
+}
+
+/// The pauses of setup, by the reason.
+#[derive(Debug, Default)]
+pub struct Waits {
+    /// The server refused for the rate of a group log.
+    pub quota: u32,
+    /// A connection was lost: the next try makes a new one.
+    pub reconnects: u32,
 }
 
 impl Manifest {
@@ -221,13 +234,54 @@ impl Manifest {
     }
 }
 
+/// A TLS connection with the pin of the code that makes a new one after
+/// a transport error, as the worker of `tnom` does. `RemoteMailbox`
+/// alone gives no connection after it: the failed request took it.
+struct Redial {
+    connection: ConnectionInfo,
+    remote: Option<RemoteMailbox>,
+    deadline: Option<Instant>,
+}
+
+impl Redial {
+    fn remote(&mut self) -> Result<&mut RemoteMailbox> {
+        if self.remote.is_none() {
+            self.remote = Some(RemoteMailbox::connect_with_deadline(
+                &self.connection.endpoint,
+                self.connection.pin.clone(),
+                self.deadline,
+            )?);
+        }
+        let deadline = self.deadline;
+        let remote = self.remote.as_mut().context("no connection")?;
+        remote.set_deadline(deadline);
+        Ok(remote)
+    }
+}
+
+impl Mailbox for Redial {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let result = self.remote()?.request(operation);
+        if result.as_ref().is_err_and(|e| !e.is::<ServiceError>()) {
+            self.remote = None;
+        }
+        result
+    }
+
+    fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+    }
+}
+
 /// The connector of `tnom`: a TLS connection with the pin of the code.
 fn connector() -> Box<dyn Connector> {
     Box::new(|connection: &ConnectionInfo| {
-        let mailbox = RemoteMailbox::connect(
-            &connection.endpoint,
-            connection.pin.clone(),
-        )?;
+        let mut mailbox = Redial {
+            connection: connection.clone(),
+            remote: None,
+            deadline: None,
+        };
+        mailbox.remote()?;
         Ok(Box::new(mailbox) as Box<dyn Mailbox>)
     })
 }
@@ -250,23 +304,48 @@ fn is_quota(error: &anyhow::Error) -> bool {
     )
 }
 
-/// Runs `step`; a `Quota` refusal counts in `waits`, pauses, and tries
-/// again until `limit` after the start. Another error ends it.
+/// True when a connection failed (read, write, closed, or none): the
+/// server closes an idle connection, and the next try makes a new one.
+fn is_transport(error: &anyhow::Error) -> bool {
+    if error.downcast_ref::<ServiceError>().is_some() {
+        return false;
+    }
+    error.chain().any(|cause| {
+        cause.is::<std::io::Error>() || {
+            let text = cause.to_string();
+            [
+                "could not read service response",
+                "request write failed",
+                "connection unavailable",
+            ]
+            .iter()
+            .any(|known| text.contains(known))
+        }
+    })
+}
+
+/// Runs `step`; a `Quota` refusal or a lost connection counts in
+/// `waits`, pauses, and tries again until `limit` after the start.
+/// Another error ends it.
 fn patient<T>(
-    waits: &mut u32,
+    waits: &mut Waits,
     limit: Duration,
     mut step: impl FnMut() -> Result<T>,
 ) -> Result<T> {
     let deadline = Instant::now() + limit;
     loop {
         match step() {
-            Err(error) if is_quota(&error) => {
+            Err(error) if is_quota(&error) || is_transport(&error) => {
                 ensure!(
                     Instant::now() < deadline,
-                    "still refused for the log rate after {} s: {error}",
+                    "still failing after {} s: {error:#}",
                     limit.as_secs()
                 );
-                *waits += 1;
+                if is_quota(&error) {
+                    waits.quota += 1;
+                } else {
+                    waits.reconnects += 1;
+                }
                 std::thread::sleep(QUOTA_PAUSE);
             }
             other => return other,
@@ -284,7 +363,7 @@ fn settle(
     clients: &mut [Client],
     chats: &[(usize, String)],
     size: Option<usize>,
-    waits: &mut u32,
+    waits: &mut Waits,
 ) -> Result<()> {
     let wait = SETTLE_BASE
         + QUOTA_WINDOW
@@ -294,7 +373,11 @@ fn settle(
         for (person, _) in chats {
             match clients[*person].sync() {
                 Err(error) if is_quota(&error) => {
-                    *waits += 1;
+                    waits.quota += 1;
+                    std::thread::sleep(QUOTA_PAUSE);
+                }
+                Err(error) if is_transport(&error) => {
+                    waits.reconnects += 1;
                     std::thread::sleep(QUOTA_PAUSE);
                 }
                 other => other?,
@@ -407,7 +490,7 @@ pub fn make(
             chats: Vec::new(),
         });
     }
-    let mut waits = 0;
+    let mut waits = Waits::default();
     for chat in &plan.chats {
         let ids = match chat.kind {
             Kind::Group => make_group(&mut clients, chat, &mut waits),
@@ -429,10 +512,14 @@ pub fn make(
         seed: plan.seed,
         people,
         chats: plan.chats.clone(),
-        waits,
+        waits: waits.quota,
+        reconnects: waits.reconnects,
     };
     manifest.save(dir)?;
-    println!("setup: {waits} waits on the log rate");
+    println!(
+        "setup: {} waits on the log rate, {} reconnects",
+        waits.quota, waits.reconnects
+    );
     drop(clients);
     Ok(manifest)
 }
@@ -441,7 +528,7 @@ pub fn make(
 fn make_group(
     clients: &mut [Client],
     chat: &ChatPlan,
-    waits: &mut u32,
+    waits: &mut Waits,
 ) -> Result<Vec<String>> {
     // a step may wait for one rate window, and more in a large group
     let limit =
@@ -471,7 +558,7 @@ fn make_group(
 fn make_direct(
     clients: &mut [Client],
     chat: &ChatPlan,
-    waits: &mut u32,
+    waits: &mut Waits,
 ) -> Result<Vec<String>> {
     let limit = QUOTA_WINDOW;
     let (first, second) = (chat.members[0], chat.members[1]);
@@ -516,7 +603,7 @@ mod tests {
         let other = anyhow::Error::new(ServiceError(Code::Unauthorized));
         assert!(!is_quota(&other));
         assert!(!is_quota(&anyhow::anyhow!("quota")));
-        let mut waits = 0;
+        let mut waits = Waits::default();
         let mut tries = 0;
         let done = patient(&mut waits, Duration::from_secs(30), || {
             tries += 1;
@@ -526,12 +613,41 @@ mod tests {
                 Ok(tries)
             }
         });
-        assert_eq!((done.unwrap(), waits), (2, 1));
+        assert_eq!((done.unwrap(), waits.quota), (2, 1));
         let failed: Result<()> = patient(&mut waits, QUOTA_WINDOW, || {
             Err(anyhow::Error::new(ServiceError(Code::Unauthorized)))
         });
         assert!(failed.is_err());
-        assert_eq!(waits, 1);
+        assert_eq!(waits.quota, 1);
+        assert_eq!(waits.reconnects, 0);
+    }
+
+    #[test]
+    fn a_lost_connection_is_a_reconnect() {
+        let lost = anyhow::anyhow!("peer closed")
+            .context("could not read service response");
+        assert!(is_transport(&lost));
+        assert!(is_transport(&anyhow::Error::new(std::io::Error::from(
+            std::io::ErrorKind::BrokenPipe
+        ))));
+        let code = anyhow::Error::new(ServiceError(Code::Unauthorized))
+            .context("could not read service response");
+        assert!(!is_transport(&code));
+        assert!(!is_transport(&anyhow::anyhow!("bad invite code")));
+        let mut waits = Waits::default();
+        let mut tries = 0;
+        let done = patient(&mut waits, Duration::from_secs(30), || {
+            tries += 1;
+            if tries < 3 {
+                Err(anyhow::anyhow!("connection unavailable"))
+            } else {
+                Ok(tries)
+            }
+        });
+        assert_eq!(
+            (done.unwrap(), waits.reconnects, waits.quota),
+            (3, 2, 0)
+        );
     }
 
     #[test]
@@ -645,6 +761,46 @@ mod tests {
                 .count();
             assert_eq!(person.chats.len(), expected);
         }
+        tnomd.stop();
+    }
+
+    #[test]
+    #[ignore = "starts a real tnomd and relays; needs the release build"]
+    fn an_idle_connection_is_closed_and_the_client_reconnects() {
+        use crate::relay::Relay;
+        use crate::server::Tnomd;
+        let dir = tempfile::tempdir().unwrap();
+        let any: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let flags: Vec<String> =
+            ["--daily-registrations", "1000", "--idle-timeout", "10"]
+                .map(String::from)
+                .to_vec();
+        let mut tnomd =
+            Tnomd::start(&dir.path().join("s"), any, any, &flags).unwrap();
+        let relay = Relay::start(any, tnomd.listen()).unwrap();
+        let plan = Plan::new(2, 3);
+        let cut = plan.cut.len();
+        let vouchers = Vouchers {
+            open: tnomd.vouchers((2 - cut) as u32, relay.addr()).unwrap(),
+            cut: tnomd.vouchers(cut as u32, relay.addr()).unwrap(),
+        };
+        let run = dir.path().join("run");
+        let manifest = make(&plan, &run, &vouchers).unwrap();
+        let person = &manifest.people[0];
+        let vault =
+            Vault::open(&person.profile, person.password.as_bytes())
+                .unwrap();
+        let mut client = Client::open(vault, connector()).unwrap();
+        client.sync().unwrap();
+        std::thread::sleep(Duration::from_secs(12));
+        let second = client.sync();
+        let third = client.sync();
+        eprintln!("second sync: {second:?}");
+        eprintln!("third sync: {third:?}");
+        // the tool must reach a working sync after a lost connection
+        let mut waits = Waits::default();
+        patient(&mut waits, Duration::from_secs(10), || client.sync())
+            .unwrap();
         tnomd.stop();
     }
 }

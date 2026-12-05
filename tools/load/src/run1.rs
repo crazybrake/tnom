@@ -572,6 +572,8 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
     relay_b.stop();
 
     let lines = report::read_lines(&people_dir, args.people);
+    found.skips = report::read_skips(&people_dir, args.people);
+    found.planned = planned(args.people, args.seed, start, until);
     let receipts = report::receipts(&lines);
     found.latencies = receipts.iter().map(|r| r.latency()).collect();
     let mut windows = Vec::new();
@@ -635,6 +637,18 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
             .collect(),
     );
     Ok(())
+}
+
+/// The sends of the schedules of all people from `start` to `until`.
+/// A client that is down misses its sends, so the run sends fewer.
+fn planned(people: usize, seed: u64, start: u64, until: u64) -> u64 {
+    (0..people)
+        .map(|person| {
+            let schedule =
+                Schedule { seed, person, people, chats: 1, start };
+            schedule.ticks(start, until).len() as u64
+        })
+        .sum()
 }
 
 /// The own texts that left their sender (not queued, not failed).
@@ -779,6 +793,23 @@ mod tests {
         assert!(short
             .iter()
             .any(|s| matches!(s.action, Action::KillClient(_, true))));
+    }
+
+    #[test]
+    fn the_plan_has_the_texts_of_each_schedule() {
+        let start = 1_800_000_000_000;
+        let found = planned(100, 1, start, start + 20 * 60_000);
+        // about one text each 20 s for each person, and the bursts
+        assert!((5_000..9_000).contains(&found), "{found}");
+        assert_eq!(planned(100, 1, start, start), 0);
+    }
+
+    #[test]
+    fn a_client_lives_past_the_end_of_a_whole_run() {
+        // the run stops its clients after the quiet time; a client
+        // must not end by itself before that
+        let stop = QUIET_MS + CLIENT_QUIT_WAIT.as_millis() as u64;
+        assert!(crate::client::LIFE_AFTER_UNTIL_MS > 2 * stop);
     }
 
     #[test]

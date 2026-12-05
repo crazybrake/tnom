@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::sample::Samples;
+use crate::sample::{mib_of_kib, one_decimal, Samples};
 
 /// One line of a client file that the numbers use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +52,29 @@ pub fn read_lines(dir: &Path, people: usize) -> Vec<Line> {
         }
     }
     lines
+}
+
+/// The "skip" lines of one client file: texts that failed more than 5
+/// times. A line that a kill cut does not count.
+pub fn count_skips(content: &str) -> u64 {
+    content
+        .lines()
+        .filter_map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).ok()
+        })
+        .filter(|value| value["skip"].is_string())
+        .count() as u64
+}
+
+/// The "skip" lines of each client file `p{N}.jsonl` in `dir`.
+pub fn read_skips(dir: &Path, people: usize) -> u64 {
+    (0..people)
+        .filter_map(|person| {
+            let path = dir.join(format!("p{person}.jsonl"));
+            std::fs::read_to_string(path).ok()
+        })
+        .map(|content| count_skips(&content))
+        .sum()
 }
 
 /// One receipt of a text at another member, in UNIX ms.
@@ -253,6 +276,10 @@ pub struct Run1 {
     pub kills: Vec<Kill>,
     /// The own texts in the histories of the senders.
     pub texts: Option<u64>,
+    /// The sends of the schedules of all people in the run.
+    pub planned: u64,
+    /// The "skip" lines of the clients: a skipped text fails the run.
+    pub skips: u64,
     pub load_seconds: u64,
     pub samples: Option<Samples>,
     pub refusals: BTreeMap<(String, String), u64>,
@@ -267,6 +294,15 @@ impl Run1 {
             && self.client_problems.is_empty()
             && self.integrity.as_ref().is_some_and(Vec::is_empty)
             && self.logs_with_text.as_ref().is_some_and(Vec::is_empty)
+            && self.skips == 0
+            && self.enough_texts()
+    }
+
+    /// At least half of the planned texts were sent: a run with little
+    /// or no traffic is not a pass.
+    pub fn enough_texts(&self) -> bool {
+        self.planned > 0
+            && self.texts.is_some_and(|texts| texts * 2 >= self.planned)
     }
 }
 
@@ -333,6 +369,11 @@ pub fn run1(run: &Run1) -> String {
         run.client_problems.join("; ")
     };
     let _ = writeln!(out, "- clients: {clients}");
+    let skips = match run.skips {
+        0 => "none".to_owned(),
+        n => format!("{n} (a send failed 6 times)"),
+    };
+    let _ = writeln!(out, "- skipped texts: {skips}");
 
     let _ = writeln!(out, "\n## timetable\n");
     let _ = writeln!(out, "| at (s) | event |\n| ---: | --- |");
@@ -375,8 +416,17 @@ pub fn run1(run: &Run1) -> String {
             let _ = writeln!(
                 out,
                 "- texts sent (in the histories of the senders): \
-                 {texts}\n- texts a second: {rate:.2}"
+                 {texts}\n- texts planned: {}\n- texts a second: \
+                 {rate:.2}",
+                run.planned
             );
+            if !run.enough_texts() {
+                let _ = writeln!(
+                    out,
+                    "- under half of the planned texts were sent: \
+                     the run fails"
+                );
+            }
         }
         None => {
             let _ = writeln!(out, "not reached");
@@ -388,10 +438,9 @@ pub fn run1(run: &Run1) -> String {
         Some(samples) if !samples.usage.is_empty() => {
             let _ = writeln!(
                 out,
-                "CPU is the `%cpu` of `ps` (100 is one core), sampled \
-                 each second. On macOS it is a decaying average, not \
-                 the CPU of the last second, so a short peak shows \
-                 low.\n\n\
+                "CPU is the CPU time of the process (user and system, \
+                 from `proc_pidinfo`) in each second between two \
+                 samples (100 is one core). \"n/a\": no sample.\n\n\
                  | process | samples | CPU peak | CPU mean | RSS peak \
                  (MiB) | RSS mean (MiB) |\n\
                  | --- | ---: | ---: | ---: | ---: | ---: |"
@@ -399,12 +448,12 @@ pub fn run1(run: &Run1) -> String {
             for (name, usage) in &samples.usage {
                 let _ = writeln!(
                     out,
-                    "| {name} | {} | {:.1} | {:.1} | {} | {} |",
+                    "| {name} | {} | {} | {} | {} | {} |",
                     usage.count,
-                    usage.cpu_peak,
-                    usage.cpu_mean(),
-                    mib(usage.rss_peak_kib),
-                    mib(usage.rss_mean_kib()),
+                    one_decimal(usage.cpu_peak()),
+                    one_decimal(usage.cpu_mean()),
+                    mib_of_kib(usage.rss_peak_kib()),
+                    mib_of_kib(usage.rss_mean_kib()),
                 );
             }
             let _ = writeln!(
@@ -417,8 +466,20 @@ pub fn run1(run: &Run1) -> String {
                 mib(samples.wal_peak / 1024),
                 mib(samples.wal_last / 1024),
             );
+            let _ = writeln!(
+                out,
+                "\n- sampler errors: {}",
+                samples.errors_text()
+            );
         }
-        _ => {
+        Some(samples) => {
+            let _ = writeln!(
+                out,
+                "no samples; sampler errors: {}",
+                samples.errors_text()
+            );
+        }
+        None => {
             let _ = writeln!(out, "no samples");
         }
     }
@@ -587,14 +648,62 @@ mod tests {
         assert_eq!(counts.len(), 2);
     }
 
-    #[test]
-    fn a_run_with_an_error_fails() {
-        let mut run = Run1 {
+    fn good_run() -> Run1 {
+        Run1 {
             check_passed: true,
             integrity: Some(Vec::new()),
             logs_with_text: Some(Vec::new()),
+            texts: Some(90),
+            planned: 100,
             ..Run1::default()
-        };
+        }
+    }
+
+    #[test]
+    fn skip_lines_are_counted() {
+        let content = "{\"sent\":\"p0-c0-n1\",\"chat\":0,\"at\":1}\n\
+            {\"skip\":\"p0-c0-n2\",\"chat\":0,\"reason\":\"x\",\"at\":2}\n\
+            {\"skip\":\"p0-c0-n3\",\"chat\":0,\"reason\":\"x\",\"at\":3}\n\
+            {\"skip\":\"p0-c0-n4\",\"chat\":0,\"rea";
+        // a line that a kill cut does not count
+        assert_eq!(count_skips(content), 2);
+        assert_eq!(count_skips(""), 0);
+    }
+
+    #[test]
+    fn a_skipped_text_fails_the_run() {
+        let mut run = good_run();
+        assert!(run.passed());
+        assert!(run1(&run).contains("- skipped texts: none"));
+        run.skips = 1;
+        assert!(!run.passed());
+        let text = run1(&run);
+        assert!(text.contains("- verdict: fail"), "{text}");
+        assert!(text.contains("- skipped texts: 1"), "{text}");
+    }
+
+    #[test]
+    fn under_half_the_planned_texts_fails_the_run() {
+        let mut run = good_run();
+        run.texts = Some(50);
+        assert!(run.passed());
+        assert!(run1(&run).contains("- texts planned: 100"));
+        run.texts = Some(49);
+        assert!(!run.passed());
+        let text = run1(&run);
+        assert!(text.contains("- verdict: fail"), "{text}");
+        assert!(text.contains("under half of the planned"), "{text}");
+        // no traffic is not a pass
+        run.texts = Some(0);
+        run.planned = 0;
+        assert!(!run.passed());
+        run.texts = None;
+        assert!(!run.passed());
+    }
+
+    #[test]
+    fn a_run_with_an_error_fails() {
+        let mut run = good_run();
         assert!(run.passed());
         assert!(run1(&run).contains("- verdict: pass"));
         run.sleeps.push("the machine slept for 10 s at 5.0 s".into());

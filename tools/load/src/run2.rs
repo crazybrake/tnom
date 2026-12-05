@@ -26,7 +26,7 @@ use tokio_rustls::TlsConnector;
 use crate::conn::{self, Conn, LogKeys, REQUEST_LIMIT};
 use crate::report::spread;
 use crate::run1::{self, STOP};
-use crate::sample::{Sampler, Samples};
+use crate::sample::{mib_of_kib, one_decimal, Sampler, Samples};
 use crate::server::Tnomd;
 
 /// The connection limit of `tnomd` in the run: 10 000 watch
@@ -394,8 +394,9 @@ pub fn report(run: &Run2) -> String {
     let _ = writeln!(out, "\n## processes and files\n");
     let _ = writeln!(
         out,
-        "CPU is the `%cpu` of `ps` (100 is one core), sampled each \
-         second; on macOS it is a decaying average. \"busiest thread\" \
+        "CPU is the CPU time of the process (user and system, from \
+         `proc_pidinfo`) in each second between two samples (100 is \
+         one core); \"n/a\": no sample. \"busiest thread\" \
          is the busy time of the busiest tokio worker of the driver. \
          \"connections\": open in the driver at the end of the step, \
          and active in `tnomd` (its SIGUSR1 counters).\n\n\
@@ -411,25 +412,39 @@ pub fn report(run: &Run2) -> String {
         let usage = |name: &str| samples.usage.get(name).cloned();
         let tnomd = usage("tnomd").unwrap_or_default();
         let driver = usage("driver").unwrap_or_default();
+        let rss = |usage: &crate::sample::Usage| {
+            mib_of_kib(usage.rss_peak_kib())
+        };
         let server = row
             .server_active
             .map_or_else(|| "?".to_owned(), |n| n.to_string());
         let _ = writeln!(
             out,
-            "| {}/s | {:.1} | {:.1} | {} | {:.1} | {} | {:.0} | {} | {} | \
-             {} | {} / {server} |",
+            "| {}/s | {} | {} | {} | {} | {} | {:.0} | {} | {} | {} | \
+             {} / {server} |",
             row.label(),
-            tnomd.cpu_mean(),
-            tnomd.cpu_peak,
-            mib(tnomd.rss_peak_kib * 1024),
-            driver.cpu_mean(),
-            mib(driver.rss_peak_kib * 1024),
+            one_decimal(tnomd.cpu_mean()),
+            one_decimal(tnomd.cpu_peak()),
+            rss(&tnomd),
+            one_decimal(driver.cpu_mean()),
+            rss(&driver),
             row.busiest * 100.0,
             ms(row.lag_us),
             mib(samples.db_last),
             mib(samples.wal_peak),
             row.open,
         );
+    }
+    for row in &run.rows {
+        let Some(samples) = &row.samples else { continue };
+        if samples.errors > 0 {
+            let _ = writeln!(
+                out,
+                "\n- sampler errors in the step of {}/s: {}",
+                row.label(),
+                samples.errors_text()
+            );
+        }
     }
 
     let _ = writeln!(out, "\n## refusals and lost answers\n");
@@ -1946,6 +1961,21 @@ mod tests {
         let text = report(&run);
         assert!(text.contains("sent in window (/s)"), "{text}");
         assert!(text.contains("| 100 | 6000 | 83.3 |"), "{text}");
+    }
+
+    #[test]
+    fn a_step_with_no_process_samples_shows_n_a() {
+        let run = Run2 { rows: vec![row(&[5], 1, 0)], ..Run2::default() };
+        let text = report(&run);
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("| 100/s |"))
+            .expect("a row of processes");
+        // CPU mean, CPU peak, RSS of tnomd; CPU, RSS of the driver
+        assert!(
+            line.starts_with("| 100/s | n/a | n/a | n/a | n/a | n/a |")
+        );
+        assert!(!text.contains("sampler errors"), "{text}");
     }
 
     #[test]

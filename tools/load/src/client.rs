@@ -48,6 +48,9 @@ const MAX_RETRIES: u32 = 5;
 const CHECK_WAIT: Duration = Duration::from_secs(10);
 /// The exit code when the worker did not stop in `QUIT_LIMIT`.
 pub const QUIT_LATE: i32 = 2;
+/// A client ends by itself this long after the end of the sends, so
+/// that a run that died leaves no client that runs.
+pub const LIFE_AFTER_UNTIL_MS: u64 = 600_000;
 
 /// The text of a run: `p{person}-c{chat}-n{n}`.
 pub fn text(person: usize, chat: usize, n: u64) -> String {
@@ -555,9 +558,31 @@ fn quit(
     Ok(false)
 }
 
-/// Runs one person until SIGTERM. Returns the exit code.
+/// Why a client must end by itself, if it must: the run that started
+/// it is gone (the parent pid changed from `parent`), or the time is
+/// `LIFE_AFTER_UNTIL_MS` past `until`.
+fn orphaned(
+    parent: u32,
+    now_parent: u32,
+    now: u64,
+    until: u64,
+) -> Option<String> {
+    if now_parent != parent {
+        return Some(format!("the parent {parent} is gone"));
+    }
+    (now >= until.saturating_add(LIFE_AFTER_UNTIL_MS)).then(|| {
+        format!(
+            "{} s past the end of the sends",
+            LIFE_AFTER_UNTIL_MS / 1000
+        )
+    })
+}
+
+/// Runs one person until SIGTERM, or until its run is gone. Returns the
+/// exit code.
 pub fn run(args: &Args) -> Result<i32> {
     catch_term();
+    let parent = std::os::unix::process::parent_id();
     let manifest = Manifest::load(&args.dir)?;
     let people = manifest.people.len();
     let me = manifest
@@ -605,6 +630,11 @@ pub fn run(args: &Args) -> Result<i32> {
     };
     while !STOP.load(Ordering::SeqCst) {
         let now = now_ms();
+        let now_parent = std::os::unix::process::parent_id();
+        if let Some(why) = orphaned(parent, now_parent, now, args.until) {
+            eprintln!("p{}: ends by itself: {why}", args.person);
+            break;
+        }
         if now >= args.until {
             // no new texts after the end of the sends
             ticks.clear();
@@ -806,6 +836,19 @@ mod tests {
         assert!(sender.retry.is_none());
         sender.push(&commands).unwrap();
         assert!(incoming.try_recv().is_err(), "no retry");
+    }
+
+    #[test]
+    fn a_client_ends_when_its_run_is_gone() {
+        let until = START + 60_000;
+        assert_eq!(orphaned(40, 40, until, until), None);
+        let late = until + LIFE_AFTER_UNTIL_MS;
+        assert_eq!(orphaned(40, 40, late - 1, until), None);
+        // the parent died: the client now has another parent
+        let gone = orphaned(40, 1, START, until).expect("parent gone");
+        assert!(gone.contains("parent"), "{gone}");
+        let old = orphaned(40, 40, late, until).expect("too late");
+        assert!(old.contains("end of the sends"), "{old}");
     }
 
     #[test]

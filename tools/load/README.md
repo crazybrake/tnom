@@ -64,7 +64,9 @@ tnom-load run1 --people 100 --minutes 20 --seed 1 --dir /tmp/load1
 the timetable has kills of `tnomd` (restart after 10 s), kills of half of
 the clients at a send (restart after 5 to 30 s), and a cut of relay B for
 the people of the cut group (20 of 100). the same seed gives the same plan.
-exit code 0 is a pass, 1 a fail.
+exit code 0 is a pass, 1 a fail. a run fails also when a client skipped a
+text (a send that failed 6 times), or when the texts sent are under half of
+the texts that the schedules plan: no traffic is not a pass.
 
 ### setup
 
@@ -93,7 +95,10 @@ tnom-load client --dir /tmp/people --person 3 --seed 1 \
 ```
 
 `--start` and `--until` are UNIX ms. there is no default for them. a
-restart with the same values goes on with the rest of the same plan.
+restart with the same values goes on with the rest of the same plan. a
+client ends by itself when the process that started it is gone (its parent
+pid changes) or 10 minutes after `--until`, so a run that was killed leaves
+no client that runs.
 
 ### run2
 
@@ -140,14 +145,17 @@ out of order, or in no history; `PRAGMA integrity_check` of each vault; no
 text of the run in a log); the timetable as it ran; two rows of latency
 from a send to each receipt: "all, with crash delays" (a text that waited
 for a restart shows the restart time) and "outside crash windows" (the same
-without the receipts that a crash, a restart, or the cut touched);
-throughput; CPU and memory of `tnomd` and of three clients that are never
-killed; the size of the database and WAL; refusals of the server by code
-and operation; the recovery time after each restart.
+without the receipts that a crash, a restart, or the cut touched); the
+skipped texts; throughput and the planned texts; CPU and memory of `tnomd`
+and of three clients that are never killed, and the errors of the sampler;
+the size of the database and WAL; refusals of the server by code and
+operation; the recovery time after each restart.
 
 read the first row as the experience of a person during crashes, and the
-second row as the speed of the system when it is whole. `%cpu` of macOS is
-a decaying average, so a peak is lower than the real peak.
+second row as the speed of the system when it is whole. the CPU is the CPU
+time of the process in each second between two samples (100 is one core),
+read with `proc_pidinfo` with no child process; "n/a" means no sample.
+other systems than macOS have no reader yet: each sample is an error.
 
 ### run 2
 
@@ -160,10 +168,12 @@ memory, and files of `tnomd` and of the driver. each step has a mark:
 - `over`: the append p99 is over 1 s, or over 1 % of the appends are
   refused. this is the limit of the server. the run stops here.
 - `pool limit`: the appends fell behind the plan (over 1 % of them started
-  over 100 ms late, or under 99 % of the plan was sent). the pool of append
-  connections is too small for the rate, so the step does not measure the
-  server. raise `--appenders`. the append time also depends on the size of
-  the pool: a larger pool puts more appends in the server at one time.
+  over 100 ms late, or under 99 % of the plan was sent). the step does not
+  count. each append connection waits for its answer, so the cause is a
+  pool that is too small for the rate or a server that answers slowly;
+  raise `--appenders` to tell them apart. the append time also depends on
+  the size of the pool: a larger pool puts more appends in the server at
+  one time.
 - `driver limit`: a worker thread of the driver was busy over 80 % of the
   step, or its event loop was late over 100 ms. the driver is the limit,
   not the server. raise `--threads` or run less. the run stops here.

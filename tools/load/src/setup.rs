@@ -535,7 +535,21 @@ fn make_group(
         QUOTA_WINDOW + SETTLE_PER_MEMBER * chat.members.len() as u32;
     let owner = chat.members[0];
     let title = format!("Group {}", chat.number);
-    let group = clients[owner].create_group(&title)?;
+    // a lost request may have made the group: take the chat that the
+    // lost call made instead of a second one
+    let group = patient(waits, limit, || {
+        let before = chat_ids(&clients[owner])?;
+        match clients[owner].create_group(&title) {
+            Err(error) if is_transport(&error) => {
+                let made = chat_ids(&clients[owner])?
+                    .difference(&before)
+                    .next()
+                    .cloned();
+                made.ok_or(error)
+            }
+            other => other,
+        }
+    })?;
     let mut ids = vec![group];
     for &member in &chat.members[1..] {
         let code = patient(waits, limit, || {
@@ -562,9 +576,15 @@ fn make_direct(
 ) -> Result<Vec<String>> {
     let limit = QUOTA_WINDOW;
     let (first, second) = (chat.members[0], chat.members[1]);
-    let before = chat_ids(&clients[first])?;
     let name = NewDirect { name: format!("c{}", chat.number), note: None };
-    let code = clients[first].create_contact(&name)?;
+    // the code of a lost call is lost too, so a retry makes a second
+    // chat (the first stays unused); `before` is taken at each try, so
+    // the new chat is the one of the call that worked
+    let mut before = BTreeSet::new();
+    let code = patient(waits, limit, || {
+        before = chat_ids(&clients[first])?;
+        clients[first].create_contact(&name)
+    })?;
     let second_id = patient(waits, limit, || clients[second].join(&code))?;
     let first_id = chat_ids(&clients[first])?
         .difference(&before)

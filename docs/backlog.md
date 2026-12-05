@@ -1930,3 +1930,23 @@ a chat (2026-12-04):
   outbox (the self log notice shows).
 - a pending add commit to a device that was removed can still land and give
   it a phantom leaf (no welcome goes).
+
+## Devices only in the app menu of the GUI
+
+the owner found (2026-12-05): `tnom-gui` opens Devices only from the macOS
+app menu ("Devices…", `crates/im-gui/src/platform/macos.rs`), not from a
+place inside the window. a person looks for the own devices in the window
+(next to the profile, the Status sheet, or the chat list menu) and does not
+find them; the removal of a lost device, which is urgent, is hidden there
+too. proposal: an entry to Devices inside the window (for example in the
+profile or Status area, and in the "+" menu), and keep the app menu item.
+
+## a send can show as failed while it is queued
+
+found by the load tests (2026-12-05): the `Command::Send` arm of the worker
+(`crates/im-app/src/worker.rs`) ignores a failed `push()` and then calls
+`client.snapshot()?`; when that fails, the worker sends `SendFailed` with
+the text, although `send_text` already wrote it to the vault as queued, and
+it goes out later. a screen shows "not sent"; a person who sends it again
+makes a duplicate. fix: after a good `send_text`, report a later failure as
+a problem of the snapshot, not as a failed send.

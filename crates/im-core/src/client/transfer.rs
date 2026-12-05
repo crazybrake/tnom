@@ -28,8 +28,8 @@ use std::time::Duration;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
-/// The self flushes in a row with a refused own append after which
-/// `Snapshot::self_log_closed` is set.
+/// The self log reads in a row, each followed by a refused own append,
+/// after which `Snapshot::self_log_closed` is set.
 pub(super) const SELF_CLOSED_AFTER: u8 = 3;
 pub(super) const EVENT_VERSION: u16 = 1;
 /// The start of the welcome payload: the log number and the chain
@@ -1709,7 +1709,11 @@ impl Client {
                 record_hash: None,
             };
             #[cfg(feature = "test-hooks")]
-            let appended = match self.refuse_self_append.take() {
+            let appended = match self
+                .refuse_self_append
+                .take()
+                .or(self.refuse_self_appends)
+            {
                 Some(code) => Err(ServiceError(code).into()),
                 None => mailbox.request(append),
             };
@@ -1763,8 +1767,12 @@ impl Client {
     }
 
     /// Counts a flush that ends with the self outbox closed: the
-    /// first event waits for a log that refuses this device.
+    /// first event waits for a log that refuses this device. Only one
+    /// flush after each read of the self log counts.
     fn self_refused(&mut self) -> Result<()> {
+        if !std::mem::take(&mut self.self_read) {
+            return Ok(());
+        }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             if let Some(own) = state.own.as_mut() {
@@ -1931,6 +1939,8 @@ pub(super) fn took_tokens(state: &mut State, write: Token, manage: Token) {
     }
     own.manage = Some(manage);
     own.outbox.retain(|app| !matches!(app, SelfApp::Tokens { .. }));
+    // the refusals were for the old tokens
+    own.self_refusals = 0;
 }
 
 /// Keeps a `tokens` record of another device that came while the own
@@ -2299,6 +2309,20 @@ pub(super) mod tests {
         let own = state.own.as_ref().unwrap();
         assert_eq!(own.skipped_tokens, None);
         assert_eq!(own.manage, Some(Fixed([8; 32])));
+        Ok(())
+    }
+
+    #[test]
+    fn new_tokens_and_a_good_append_clear_the_refusals() -> Result<()> {
+        let mut state = remover_state();
+        state.own.as_mut().unwrap().self_refusals = 2;
+        took_tokens(&mut state, Fixed([1; 32]), Fixed([2; 32]));
+        assert_eq!(state.own.as_ref().unwrap().self_refusals, 0);
+        let own = state.own.as_mut().unwrap();
+        own.self_refusals = 2;
+        own.outbox.push(leaf(EVENT_VERSION));
+        sent_self_event(&mut state, Some(3))?;
+        assert_eq!(state.own.as_ref().unwrap().self_refusals, 0);
         Ok(())
     }
 

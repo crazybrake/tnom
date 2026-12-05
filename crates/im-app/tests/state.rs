@@ -2421,6 +2421,24 @@ fn the_self_log_notice_shows() {
 }
 
 #[test]
+fn a_self_log_closed_by_a_send_shows_its_notice() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.self_log_closed = true;
+    shot.removal_lost = Some("Laptop".into());
+    // the flush of a send makes the third count
+    state.apply(Event::Sent(
+        "a".into(),
+        Zeroizing::new("hi".to_owned()),
+        shot.clone(),
+    ));
+    state.apply(Event::Update(shot, true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert!(notice.text.contains("cannot write"), "{}", notice.text);
+    assert!(notice.text.contains("of Laptop"), "{}", notice.text);
+}
+
+#[test]
 fn the_lost_removal_notice_shows() {
     let mut state = open(vec![chat("a", "ann")]);
     let mut shot = snapshot(vec![chat("a", "ann")]);

@@ -163,6 +163,10 @@ pub struct AppState {
     pub online: Option<bool>,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
+    /// The self log notice showed while `self_log_closed` is on.
+    self_log_shown: bool,
+    /// The lost removal whose notice showed.
+    removal_shown: Option<String>,
     pub path: PathBuf,
     pub notice: Option<Notice>,
     notice_chat: Option<ChatId>,
@@ -251,6 +255,8 @@ impl AppState {
                 history: None,
             },
             returns_seen: 0,
+            self_log_shown: false,
+            removal_shown: None,
             online: None,
             path,
             notice: None,
@@ -1125,7 +1131,32 @@ impl AppState {
             .map(|chat| chat.id.clone())
     }
 
+    /// The notices of the self log and of a lost removal that did not
+    /// show yet. A snapshot of another event can turn a field on first,
+    /// so the shown marks are kept apart from the snapshot.
+    fn profile_notes(&mut self, snapshot: &Snapshot) -> Vec<String> {
+        let mut notes = Vec::new();
+        if let Some(device) = &snapshot.removal_lost {
+            if self.removal_shown.as_ref() != Some(device) {
+                notes.push(removal_lost_text(device));
+                self.removal_shown = Some(device.clone());
+            }
+        }
+        if snapshot.self_log_closed && !self.self_log_shown {
+            notes.push(SELF_LOG_CLOSED_TEXT.to_owned());
+            self.self_log_shown = true;
+        }
+        notes
+    }
+
     fn adopt(&mut self, snapshot: Snapshot) {
+        // a field that is off again shows its notice when it turns on
+        if !snapshot.self_log_closed {
+            self.self_log_shown = false;
+        }
+        if snapshot.removal_lost.is_none() {
+            self.removal_shown = None;
+        }
         self.generation = self.generation.wrapping_add(1);
         self.note_link_request(&snapshot);
         self.note_asks(&snapshot);
@@ -1211,13 +1242,9 @@ impl AppState {
                     .unwrap_or(0);
                 // a self log that stays closed shows at each open, and
                 // a lost removal that showed no notice yet
-                let mut notes: Vec<String> = Vec::new();
-                if let Some(device) = &snapshot.removal_lost {
-                    notes.push(removal_lost_text(device));
-                }
-                if snapshot.self_log_closed {
-                    notes.push(SELF_LOG_CLOSED_TEXT.to_owned());
-                }
+                self.self_log_shown = false;
+                self.removal_shown = None;
+                let notes = self.profile_notes(&snapshot);
                 self.adopt(snapshot);
                 self.notice = None;
                 if !notes.is_empty() {
@@ -1227,19 +1254,7 @@ impl AppState {
             Event::Update(snapshot, online) => {
                 let removed = snapshot.removed && !self.snapshot.removed;
                 let seen = self.returns_seen;
-                // each notice shows when its field turns on
-                let mut notes: Vec<String> = Vec::new();
-                if let Some(device) = &snapshot.removal_lost {
-                    if self.snapshot.removal_lost.as_ref() != Some(device)
-                    {
-                        notes.push(removal_lost_text(device));
-                    }
-                }
-                if snapshot.self_log_closed
-                    && !self.snapshot.self_log_closed
-                {
-                    notes.push(SELF_LOG_CLOSED_TEXT.to_owned());
-                }
+                let mut notes = self.profile_notes(&snapshot);
                 notes.extend(
                     snapshot
                         .returns

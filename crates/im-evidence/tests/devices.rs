@@ -1524,6 +1524,22 @@ fn a_lost_removal_race_shows_its_name() -> Result<()> {
 }
 
 #[test]
+fn a_lost_removal_of_a_gone_device_shows_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    first.remove_device(&leaf_of(&first, "Laptop")?, PASSWORD)?;
+    phone.remove_device(&leaf_of(&phone, "Laptop")?, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    // the laptop went by the other removal: no notice is needed
+    assert_eq!(first.snapshot()?.removal_lost, None);
+    assert_eq!(phone.snapshot()?.removal_lost, None);
+    Ok(())
+}
+
+#[test]
 fn a_removed_slot_takes_a_new_link() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
@@ -1743,28 +1759,34 @@ fn a_staying_device_appends_after_the_rotation() -> Result<()> {
     Ok(())
 }
 
-// A device with one own data record that waits in the self outbox.
-fn one_waiting_event(fixture: &Fixture) -> Result<Client> {
-    let (_, mut phone, _) = three_devices(fixture)?;
+// Three devices; the phone has one own data record that waits in the
+// self outbox.
+fn one_waiting_event(
+    fixture: &Fixture,
+) -> Result<(Client, Client, Client)> {
+    let (first, mut phone, laptop) = three_devices(fixture)?;
     let chat = phone.create_group("Club")?;
     phone.sync()?;
     phone.clear_label(chat)?;
     assert_eq!(phone.self_outbox_len()?, 1);
-    Ok(phone)
+    Ok((first, phone, laptop))
 }
 
 #[test]
 fn three_refusals_show_the_self_log_problem() -> Result<()> {
     let fixture = Fixture::new()?;
-    let mut phone = one_waiting_event(&fixture)?;
-    for pass in 0..3 {
+    let (_, mut phone, _) = one_waiting_event(&fixture)?;
+    phone.refuse_self_appends(Some(Code::Unauthorized));
+    // each pass reads the self log and flushes two times: one count
+    for pass in 1..=3 {
         assert!(!phone.snapshot()?.self_log_closed, "pass {pass}");
-        phone.refuse_next_self_append(Code::Unauthorized);
-        phone.flush_reads()?;
+        phone.sync()?;
+        assert_eq!(phone.self_refusals()?, pass);
         assert_eq!(phone.self_outbox_len()?, 1);
     }
     assert!(phone.snapshot()?.self_log_closed);
     // one good append opens it again
+    phone.refuse_self_appends(None);
     phone.flush_reads()?;
     assert_eq!(phone.self_outbox_len()?, 0);
     assert!(!phone.snapshot()?.self_log_closed);
@@ -1774,14 +1796,50 @@ fn three_refusals_show_the_self_log_problem() -> Result<()> {
 #[test]
 fn one_refusal_shows_no_self_log_problem() -> Result<()> {
     let fixture = Fixture::new()?;
-    let mut phone = one_waiting_event(&fixture)?;
+    let (_, mut phone, _) = one_waiting_event(&fixture)?;
     phone.refuse_next_self_append(Code::Unauthorized);
-    phone.flush_reads()?;
+    phone.sync()?;
     assert!(!phone.snapshot()?.self_log_closed);
     for _ in 0..3 {
-        phone.flush_reads()?;
+        phone.sync()?;
         assert!(!phone.snapshot()?.self_log_closed);
     }
+    assert_eq!(phone.self_refusals()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_self_flush_with_no_read_adds_no_refusal() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_, mut phone, _) = one_waiting_event(&fixture)?;
+    phone.refuse_self_appends(Some(Code::Unauthorized));
+    phone.sync()?;
+    for _ in 0..3 {
+        phone.flush_reads()?;
+    }
+    assert_eq!(phone.self_refusals()?, 1);
+    assert!(!phone.snapshot()?.self_log_closed);
+    Ok(())
+}
+
+#[test]
+fn new_self_log_tokens_clear_the_refusals() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = one_waiting_event(&fixture)?;
+    phone.refuse_self_appends(Some(Code::Unauthorized));
+    phone.sync()?;
+    phone.sync()?;
+    assert_eq!(phone.self_refusals()?, 2);
+    // the primary removes the laptop and rotates the self log tokens
+    let leaf = leaf_of(&first, "Laptop")?;
+    first.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut laptop])?;
+    }
+    // the phone takes the new tokens: the old refusals do not count
+    phone.sync()?;
+    assert_eq!(phone.self_refusals()?, 1);
+    assert!(!phone.snapshot()?.self_log_closed);
     Ok(())
 }
 

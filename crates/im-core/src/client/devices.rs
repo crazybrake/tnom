@@ -227,11 +227,20 @@ pub(super) fn views(
 
 /// The shown name of the device that the last removal of this device
 /// takes, from the device list.
-fn removing_name(own: &OwnDevices) -> Option<String> {
+fn removing_name(own: &OwnDevices) -> Option<(MemberId, String)> {
     let leaf = own.removing.last()?;
     let list = own.devices.as_ref()?;
     let entry = list.devices.iter().find(|entry| &entry.leaf == leaf)?;
-    Some(entry.name.clone())
+    Some((leaf.clone(), entry.name.clone()))
+}
+
+/// The name of a lost removal while its device is still in the list:
+/// a removal of the same device by the other device shows nothing.
+pub(super) fn removal_lost(state: &State) -> Option<String> {
+    let own = state.own.as_ref()?;
+    let (leaf, name) = own.removal_lost.as_ref()?;
+    let list = own.devices.as_ref()?;
+    list.leaves().contains(leaf).then(|| name.clone())
 }
 
 /// A profile can join as a device if it has no chats and is in no
@@ -1308,6 +1317,8 @@ impl Client {
             else {
                 return Err(anyhow!("unexpected service response"));
             };
+            // a refused self append after this read may count
+            self.self_read = true;
             let count = records.len();
             #[cfg(feature = "test-hooks")]
             let hold = self.hold_returns;

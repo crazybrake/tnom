@@ -694,6 +694,13 @@ pub struct Client {
     /// A test code that the next self log event append fails with.
     #[cfg(feature = "test-hooks")]
     refuse_self_append: Option<im_wire::Code>,
+    /// A test code that each self log event append fails with, until
+    /// a test clears it.
+    #[cfg(feature = "test-hooks")]
+    refuse_self_appends: Option<im_wire::Code>,
+    /// The self log was read after the last counted refusal, so a
+    /// refused self append may count (`OwnDevices::self_refusals`).
+    self_read: bool,
     /// A test switch: the rekey of the own leaf does not start.
     #[cfg(feature = "test-hooks")]
     hold_rekey: bool,
@@ -813,6 +820,9 @@ impl Client {
             refuse_rotate: None,
             #[cfg(feature = "test-hooks")]
             refuse_self_append: None,
+            #[cfg(feature = "test-hooks")]
+            refuse_self_appends: None,
+            self_read: false,
             #[cfg(feature = "test-hooks")]
             hold_rekey: false,
             #[cfg(feature = "test-hooks")]
@@ -1722,6 +1732,20 @@ impl Client {
         self.refuse_self_append = Some(code);
     }
 
+    /// Makes each self log event append of this client fail with
+    /// `code` until a call with `None`, without a call to the service.
+    #[cfg(feature = "test-hooks")]
+    pub fn refuse_self_appends(&mut self, code: Option<im_wire::Code>) {
+        self.refuse_self_appends = code;
+    }
+
+    /// The self flushes in a row that the self log refused.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_refusals(&mut self) -> Result<u8> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| own.self_refusals))
+    }
+
     /// Makes the next leave proposal append of a departing chat fail.
     /// With `lost`, the append is done and only the reply is lost.
     #[cfg(feature = "test-hooks")]
@@ -2334,10 +2358,7 @@ impl Client {
             self_log_closed: state.own.as_ref().is_some_and(|own| {
                 own.self_refusals >= transfer::SELF_CLOSED_AFTER
             }),
-            removal_lost: state
-                .own
-                .as_ref()
-                .and_then(|own| own.removal_lost.clone()),
+            removal_lost: devices::removal_lost(&state),
             returns: transfer::return_views(&state),
             transfers: transfer::views(&state),
             history: history_move::view(&state),

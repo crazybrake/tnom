@@ -203,11 +203,9 @@ impl Client {
                         first.get_or_insert(error);
                         continue;
                     };
-                    // In a group, new tokens can come in an access record
-                    // after a rotation, so a refusal waits for them.
+                    // New tokens can come in an access record after a
+                    // rotation, so a refusal waits for them.
                     let waits = next.to.is_none()
-                        && state.chats[index].kind
-                            == crate::group::GroupKind::Group
                         && matches!(
                             error.downcast_ref::<ServiceError>(),
                             Some(ServiceError(Code::Unauthorized))
@@ -626,9 +624,7 @@ impl Client {
                 {
                     self.sync_group(&id)
                 }
-                Stage::Ready => self
-                    .append_commit(&id)
-                    .and_then(|()| self.read_log(&id)),
+                Stage::Ready => self.sync_direct(&id),
                 Stage::Closed => Ok(()),
             };
             if let Err(error) = result {
@@ -678,6 +674,22 @@ impl Client {
             first.get_or_insert(error);
         }
         first.map_or(Ok(()), Err)
+    }
+
+    /// The direct chat part of sync: a saved rotation, the waiting
+    /// commit, and the log. A commit refused with an old write token
+    /// waits for the new one, which comes in the log.
+    fn sync_direct(&mut self, id: &str) -> Result<()> {
+        self.rotate(id)?;
+        match self.append_commit(id) {
+            Err(error) if !super::devices::unauthorized(&error) => {
+                return Err(error);
+            }
+            _ => {}
+        }
+        self.read_log(id)?;
+        // A commit that merged in this read can start a rotation.
+        self.rotate(id)
     }
 
     fn accept_join(&mut self, id: &str) -> Result<()> {
@@ -1192,9 +1204,14 @@ fn receive(
             .as_ref()
             .is_some_and(|pending| pending.seq == Some(record.seq));
         if own && chat_crypto::pending_commit(conn, &gid)? {
+            let before = super::direct_tokens::leaves(conn, chat)?;
             chat_crypto::merge_pending(conn, &gid)?;
             let pending = chat.pending_commit.take();
             chat.refresh_devices(conn)?;
+            let after = super::direct_tokens::leaves(conn, chat)?;
+            if !before.is_subset(&after) {
+                super::direct_tokens::start(chat)?;
+            }
             // The log accepted the add, so the welcome can go.
             if let Some(pending) = pending {
                 super::transfer::added(
@@ -1228,6 +1245,11 @@ fn receive(
             chat.pending_commit = None;
             chat.note_devices(&devices, (record.seq, record.stored_at), 0);
             chat.refresh_devices(conn)?;
+            // A removed device kept the tokens: the holder of the
+            // manage token rotates them.
+            if devices.iter().any(|change| !change.added) {
+                super::direct_tokens::start(chat)?;
+            }
             return Ok(());
         }
         Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
@@ -1380,8 +1402,20 @@ fn receive(
                 super::asks::drop_unsent(state, index, &ended);
             }
         }
+        Ok(App::DirectAccess { version, to, sealed })
+            if to == *chat.own_leaf() =>
+        {
+            super::direct_tokens::receive(
+                conn,
+                chat,
+                &sender,
+                version,
+                sealed.data(),
+            )?;
+        }
         Ok(
             App::Access { .. }
+            | App::DirectAccess { .. }
             | App::Left { .. }
             | App::Receipt { .. }
             | App::Keys { .. },

@@ -102,10 +102,10 @@ pub struct InviteOptions {
 /// The tokens that the rights of one member need.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Access {
-    read: Token,
-    write: Option<Token>,
-    manage: Option<Token>,
+pub(super) struct Access {
+    pub read: Token,
+    pub write: Option<Token>,
+    pub manage: Option<Token>,
 }
 
 /// The join secret of an invitation. Each member can compute it, but
@@ -1430,6 +1430,9 @@ pub(super) fn seal_access(
     chat: &Chat,
     leaf: &MemberId,
 ) -> Result<Option<Blob>> {
+    if chat.kind != crate::group::GroupKind::Group {
+        return super::direct_tokens::seal(conn, own, chat, leaf);
+    }
     // A removed own device can stay in the tree until the removal
     // merges: it gets no tokens.
     if super::devices::removed_leaves(conn, own, chat)?.contains(leaf) {
@@ -1929,7 +1932,8 @@ impl Client {
     /// commit also sends the new tokens to each member that needs them.
     /// When the service refuses both the old and the new manage token,
     /// another manager rotated first (both are `Unauthorized`): this
-    /// change is dropped, and the tokens come in an access record.
+    /// change is dropped, and the tokens come in an access record. A
+    /// direct chat sends `DirectAccess` records (`direct_tokens`).
     pub(super) fn rotate(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;
@@ -1939,6 +1943,7 @@ impl Client {
         else {
             return Ok(());
         };
+        let group = chat.kind == crate::group::GroupKind::Group;
         let operation = |manage: &Token| Operation::RotateTokens {
             log: log.log.clone(),
             manage: manage.clone(),
@@ -1992,6 +1997,10 @@ impl Client {
                 });
             }
         }
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_direct_rotation && !group {
+            return Err(anyhow!("stopped after the direct rotation"));
+        }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let chat = &mut state.chats[index];
@@ -2000,7 +2009,13 @@ impl Client {
             }
             chat.manage = Some(rotation.manage.clone());
             chat.rotation = None;
-            if !chat.pending_commit.as_ref().is_some_and(|p| p.rotated) {
+            if !group {
+                super::direct_tokens::queue(conn, &mut state, index)?;
+            } else if !chat
+                .pending_commit
+                .as_ref()
+                .is_some_and(|p| p.rotated)
+            {
                 queue_access(conn, &mut state, index, None, &[])?;
             }
             state.save(conn)

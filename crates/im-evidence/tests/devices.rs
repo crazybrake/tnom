@@ -1853,6 +1853,127 @@ fn a_stop_after_the_group_rotation_goes_on() -> Result<()> {
     assert_kept_old(&mut laptop, &team, kept, manage)
 }
 
+/// Each side of a direct chat sends a text that the other side reads.
+fn direct_talk(
+    a: (&mut Client, &str),
+    b: (&mut Client, &str),
+    others: &mut [&mut Client],
+) -> Result<()> {
+    let (alice, a_chat) = a;
+    let (bob, b_chat) = b;
+    alice.send(a_chat.to_owned(), "from alice after")?;
+    bob.send(b_chat.to_owned(), "from bob after")?;
+    let mut all: Vec<&mut Client> = vec![&mut *alice, &mut *bob];
+    all.extend(others.iter_mut().map(|client| &mut **client));
+    settle(&mut all)?;
+    let got = texts(bob, b_chat)?;
+    assert!(got.iter().any(|(text, _)| text == "from alice after"));
+    let got = texts(alice, a_chat)?;
+    assert!(got.iter().any(|(text, _)| text == "from bob after"));
+    Ok(())
+}
+
+#[test]
+fn a_removal_in_a_direct_chat_rotates_its_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, b_direct, _) =
+        chats_and_devices(&fixture)?;
+    // alice made the direct chat: the laptop holds write and manage
+    let direct = only_chat_of(&laptop, "Chat")?;
+    let kept = laptop.log_write(&direct)?;
+    let manage = laptop.chat_manage(&direct)?.expect("the manage token");
+    let bob_kept = bob.log_write(&b_direct)?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut first, &mut laptop, &mut bob])?;
+    }
+    assert_group_refused(&fixture, kept.clone(), manage.clone())?;
+    // bob holds the new write token: not the old one
+    assert_ne!(bob.log_write(&b_direct)?, bob_kept);
+    let p_direct = only_chat_of(&phone, "Chat")?;
+    direct_talk(
+        (&mut phone, &p_direct),
+        (&mut bob, &b_direct),
+        &mut [&mut first],
+    )?;
+    let f_direct = only_chat_of(&first, "Chat")?;
+    direct_talk(
+        (&mut first, &f_direct),
+        (&mut bob, &b_direct),
+        &mut [&mut phone],
+    )?;
+    assert_kept_old(&mut laptop, &direct, kept, manage)
+}
+
+#[test]
+fn a_peer_removal_in_a_direct_chat_rotates_its_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_direct, b_direct) = fixture.pair()?;
+    bob.set_link_pause(Duration::ZERO);
+    let mut bob_phone = fixture.client("b2")?;
+    link(&mut bob, &mut bob_phone, &mut [&mut alice], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut bob, &mut bob_phone])?;
+    }
+    // bob joined: only alice holds the manage token
+    assert_eq!(bob.chat_manage(&b_direct)?, None);
+    let phone_direct = only_chat(&bob_phone)?;
+    let kept = bob_phone.log_write(&phone_direct)?;
+    let manage = alice.chat_manage(&a_direct)?;
+    bob.remove_device(&leaf_of(&bob, "Phone")?, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut bob, &mut alice, &mut bob_phone])?;
+    }
+    assert!(unauthorized(old_append(&fixture, kept.clone())));
+    assert_ne!(alice.chat_manage(&a_direct)?, manage);
+    direct_talk((&mut alice, &a_direct), (&mut bob, &b_direct), &mut [])?;
+    for _ in 0..3 {
+        let _ = bob_phone.sync();
+    }
+    assert_eq!(bob_phone.log_write(&phone_direct)?, kept);
+    Ok(())
+}
+
+#[test]
+fn a_direct_rotation_goes_on_after_a_restart() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, b_direct, _) =
+        chats_and_devices(&fixture)?;
+    let direct = only_chat_of(&laptop, "Chat")?;
+    let kept = laptop.log_write(&direct)?;
+    let manage = laptop.chat_manage(&direct)?.expect("the manage token");
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.stop_after_direct_rotation(true);
+    phone.remove_device(&leaf, PASSWORD)?;
+    // only the phone runs: it rotates and stops before it saves
+    let mut stopped = false;
+    for _ in 0..8 {
+        if let Err(error) = phone.sync() {
+            assert_eq!(
+                error.to_string(),
+                "stopped after the direct rotation"
+            );
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped, "no direct rotation");
+    drop(phone);
+    let mut phone = fixture.reopen("d2")?;
+    for _ in 0..8 {
+        phone.sync()?;
+    }
+    assert_group_refused(&fixture, kept.clone(), manage.clone())?;
+    let p_direct = only_chat_of(&phone, "Chat")?;
+    direct_talk(
+        (&mut phone, &p_direct),
+        (&mut bob, &b_direct),
+        &mut [&mut first],
+    )?;
+    assert_kept_old(&mut laptop, &direct, kept, manage)
+}
+
 #[test]
 fn a_lost_removal_commit_takes_no_leaf() -> Result<()> {
     let fixture = Fixture::new()?;

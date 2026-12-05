@@ -137,6 +137,9 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   list of a gateway against the peers.
 - [`client/devices.rs`](../crates/im-core/src/client/devices.rs): link of a
   new device to the self group.
+- [`client/direct_tokens.rs`](../crates/im-core/src/client/direct_tokens.rs):
+  the rotation of the tokens of a direct chat after a device removal, and
+  the `DirectAccess` record that gives them to the other leaves.
 - [`client/transfer.rs`](../crates/im-core/src/client/transfer.rs): the
   primary brings a new device into each chat.
 - [`client/adopt.rs`](../crates/im-core/src/client/adopt.rs): a device

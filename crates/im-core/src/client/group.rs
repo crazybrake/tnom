@@ -1388,6 +1388,8 @@ fn queue_access(
     let all: Vec<MemberId> = group.roles.keys().cloned().collect();
     let own_leaf = chat.own_leaf().clone();
     let chat_id = chat.id.clone();
+    let removed =
+        super::devices::removed_leaves(conn, state.own.as_ref(), chat)?;
     // One tree walk checks all device links.
     let mut leaves: BTreeMap<MemberId, Vec<MemberId>> = BTreeMap::new();
     for (leaf, root) in chat_crypto::leaf_map(conn, &gid)? {
@@ -1398,7 +1400,10 @@ fn queue_access(
             continue;
         }
         for leaf in leaves.get(member).into_iter().flatten() {
-            if *leaf == own_leaf || state.outbox.len() >= MAX_OUTBOX {
+            if *leaf == own_leaf
+                || removed.contains(leaf)
+                || state.outbox.len() >= MAX_OUTBOX
+            {
                 continue;
             }
             // The record is sealed when it is sent, so it carries the
@@ -1421,9 +1426,15 @@ fn queue_access(
 /// gives `None` when the leaf is gone or its person needs no token now.
 pub(super) fn seal_access(
     conn: &Connection,
+    own: Option<&OwnDevices>,
     chat: &Chat,
     leaf: &MemberId,
 ) -> Result<Option<Blob>> {
+    // A removed own device can stay in the tree until the removal
+    // merges: it gets no tokens.
+    if super::devices::removed_leaves(conn, own, chat)?.contains(leaf) {
+        return Ok(None);
+    }
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat.group_state.clone().ok_or_else(invalid)?;
     let log = chat.log.clone().ok_or_else(invalid)?;
@@ -1964,16 +1975,18 @@ impl Client {
                     let mut state = State::load(conn)?;
                     let chat = &mut state.chats[index];
                     chat.rotation = None;
-                    if chat
+                    if let Some(lost) = chat
                         .pending_commit
-                        .as_ref()
-                        .is_some_and(|p| p.rotated)
+                        .take_if(|pending| pending.rotated)
                     {
                         let gid =
                             chat.group.clone().ok_or_else(invalid)?;
                         chat_crypto::clear_pending(conn, &gid)?;
-                        chat.pending_commit = None;
-                        chat.problem = Some(Problem::Changed);
+                        // Only a change that a person asked for shows
+                        // a notice; a sweep starts again.
+                        if lost.user {
+                            chat.problem = Some(Problem::Changed);
+                        }
                     }
                     state.save(conn)
                 });

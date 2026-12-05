@@ -79,6 +79,7 @@ impl Client {
                 let sealed = self.vault.transaction(|conn| {
                     super::group::seal_access(
                         conn,
+                        state.own.as_ref(),
                         &state.chats[index],
                         to,
                     )

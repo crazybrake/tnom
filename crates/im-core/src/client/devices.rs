@@ -873,14 +873,7 @@ impl Client {
                 }
             }
             let own = state.own.clone().ok_or_else(invalid)?;
-            let staying: BTreeSet<MemberId> = own
-                .devices
-                .as_ref()
-                .map(SelfState::leaves)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|leaf| !own.removing.contains(leaf))
-                .collect();
+            let staying = staying(&own);
             let mut left = Vec::new();
             for gid in &own.sweep {
                 let Some(index) = state
@@ -898,24 +891,7 @@ impl Client {
                     left.push(gid.clone());
                     continue;
                 }
-                let named: BTreeSet<&MemberId> = own
-                    .bindings
-                    .iter()
-                    .filter(|b| {
-                        b.gid == *gid && staying.contains(&b.device)
-                    })
-                    .map(|b| &b.leaf)
-                    .collect();
-                let gone: Vec<MemberId> =
-                    chat_crypto::leaf_map(conn, gid)?
-                        .into_iter()
-                        .filter(|(leaf, root)| {
-                            *root == chat.own
-                                && leaf != chat.own_leaf()
-                                && !named.contains(leaf)
-                        })
-                        .map(|(leaf, _)| leaf)
-                        .collect();
+                let gone = unnamed_leaves(conn, &own, &staying, chat)?;
                 if gone.is_empty() {
                     continue;
                 }
@@ -1468,12 +1444,86 @@ impl Client {
     }
 }
 
+/// The listed own devices that this device does not remove.
+fn staying(own: &OwnDevices) -> BTreeSet<MemberId> {
+    own.devices
+        .as_ref()
+        .map(SelfState::leaves)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|leaf| !own.removing.contains(leaf))
+        .collect()
+}
+
+/// The leaves of the own root in a chat that no `staying` own device
+/// named: the sweep of a removal takes them from the chat.
+fn unnamed_leaves(
+    conn: &rusqlite::Connection,
+    own: &OwnDevices,
+    staying: &BTreeSet<MemberId>,
+    chat: &Chat,
+) -> Result<Vec<MemberId>> {
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    let named: BTreeSet<&MemberId> = own
+        .bindings
+        .iter()
+        .filter(|b| b.gid == gid && staying.contains(&b.device))
+        .map(|b| &b.leaf)
+        .collect();
+    Ok(chat_crypto::leaf_map(conn, &gid)?
+        .into_iter()
+        .filter(|(leaf, root)| {
+            *root == chat.own
+                && leaf != chat.own_leaf()
+                && !named.contains(leaf)
+        })
+        .map(|(leaf, _)| leaf)
+        .collect())
+}
+
+/// The leaves of a chat that get no tokens: each leaf that a removed
+/// own device named, and while the sweep of a removal waits in the
+/// chat, each leaf that it takes. Until the removal commit merges,
+/// such a leaf stays in the tree; an access record to it would give
+/// the new tokens of a rotation to the removed device.
+pub(super) fn removed_leaves(
+    conn: &rusqlite::Connection,
+    own: Option<&OwnDevices>,
+    chat: &Chat,
+) -> Result<BTreeSet<MemberId>> {
+    let Some(own) = own else {
+        return Ok(BTreeSet::new());
+    };
+    let Some(gid) = chat.group.as_ref() else {
+        return Ok(BTreeSet::new());
+    };
+    let listed = own.devices.as_ref().map(SelfState::leaves);
+    let mut removed: BTreeSet<MemberId> = own
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.gid == *gid
+                && (own.removing.contains(&b.device)
+                    || listed
+                        .as_ref()
+                        .is_some_and(|list| !list.contains(&b.device)))
+        })
+        .map(|b| b.leaf.clone())
+        .collect();
+    if !own.removing.is_empty() && own.sweep.contains(gid) {
+        removed.extend(unnamed_leaves(conn, own, &staying(own), chat)?);
+    }
+    Ok(removed)
+}
+
 /// Starts a commit that takes the `gone` leaves of the own root from a
 /// chat: by the group rules in a group, as a device change in a direct
 /// chat. In a group where the own person holds the manage token, the
 /// removed device held it too: the commit then rotates the write and
 /// manage tokens, so that the service refuses the old ones before the
-/// append, with no other member online.
+/// append, with no other member online. A person with the write token
+/// but no manage token cannot rotate: its removed device keeps the
+/// write token until a device of an owner rotates after the commit.
 fn remove_leaves(
     conn: &rusqlite::Connection,
     chat: &mut Chat,

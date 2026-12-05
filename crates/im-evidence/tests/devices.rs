@@ -1760,8 +1760,64 @@ fn a_manager_removal_rotates_the_group_at_once() -> Result<()> {
     for _ in 0..8 {
         phone.sync()?;
     }
-    assert_group_refused(&fixture, kept, manage)?;
-    bob_sends_after_rotation(&mut phone, &mut bob, &b_group)
+    assert_group_refused(&fixture, kept.clone(), manage.clone())?;
+    bob_sends_after_rotation(&mut phone, &mut bob, &b_group)?;
+    assert_kept_old(&mut laptop, &team, kept, manage)
+}
+
+/// The removed laptop syncs and still holds only its old tokens: no
+/// access record gave it the new ones.
+fn assert_kept_old(
+    laptop: &mut Client,
+    team: &str,
+    kept: (im_wire::LogId, im_wire::Token),
+    manage: im_wire::Token,
+) -> Result<()> {
+    for _ in 0..3 {
+        let _ = laptop.sync();
+    }
+    assert_eq!(laptop.log_write(team)?, kept);
+    assert_eq!(laptop.chat_manage(team)?, Some(manage));
+    Ok(())
+}
+
+#[test]
+fn a_lost_removal_race_gives_no_tokens_to_the_removed() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop, mut bob, _, b_group) =
+        chats_and_devices(&fixture)?;
+    let team = only_chat_of(&laptop, "Team")?;
+    let kept = laptop.log_write(&team)?;
+    let manage = laptop.chat_manage(&team)?.expect("the manage token");
+    let leaf = leaf_of(&phone, "Laptop")?;
+    // the phone makes its removal commit, but cannot rotate yet
+    phone.refuse_next_rotate(Code::Unavailable, u8::MAX);
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        let _ = phone.sync();
+    }
+    // the first appends a commit at the same epoch: the removal of the
+    // phone loses the race after its rotation
+    let f_team = only_chat_of(&first, "Team")?;
+    first.set_title(f_team, "Team 2")?;
+    first.sync()?;
+    phone.refuse_next_rotate(Code::Unavailable, 0);
+    phone.sync()?;
+    assert_kept_old(&mut laptop, &team, kept.clone(), manage.clone())?;
+    for _ in 0..8 {
+        phone.sync()?;
+    }
+    assert_group_refused(&fixture, kept.clone(), manage.clone())?;
+    let team_label = "Team 2";
+    let p_team = only_chat_of(&phone, team_label)?;
+    for _ in 0..3 {
+        settle(&mut [&mut bob, &mut phone])?;
+    }
+    bob.send(b_group, "after the race")?;
+    settle(&mut [&mut bob, &mut phone])?;
+    let texts = texts(&phone, &p_team)?;
+    assert!(texts.iter().any(|(text, _)| text == "after the race"));
+    assert_kept_old(&mut laptop, &team, kept, manage)
 }
 
 #[test]
@@ -1777,7 +1833,11 @@ fn a_stop_after_the_group_rotation_goes_on() -> Result<()> {
     phone.remove_device(&leaf, PASSWORD)?;
     let mut stopped = false;
     for _ in 0..8 {
-        if phone.sync().is_err() {
+        if let Err(error) = phone.sync() {
+            assert_eq!(
+                error.to_string(),
+                "stopped after the group rotation"
+            );
             stopped = true;
             break;
         }
@@ -1788,8 +1848,9 @@ fn a_stop_after_the_group_rotation_goes_on() -> Result<()> {
     for _ in 0..8 {
         phone.sync()?;
     }
-    assert_group_refused(&fixture, kept, manage)?;
-    bob_sends_after_rotation(&mut phone, &mut bob, &b_group)
+    assert_group_refused(&fixture, kept.clone(), manage.clone())?;
+    bob_sends_after_rotation(&mut phone, &mut bob, &b_group)?;
+    assert_kept_old(&mut laptop, &team, kept, manage)
 }
 
 #[test]

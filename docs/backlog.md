@@ -356,6 +356,32 @@ section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
+## iOS message menu keeps the selected message and actions visible
+
+owner request on 2026-12-05, with Telegram and WhatsApp as visual examples:
+a long press on a message should lift that message above the chat and move
+it into a visible position. place its context menu next to the selected
+message so actions such as Copy and Delete are immediately visible and
+reachable. adjust the presentation position when there is not enough space;
+do not leave the person to scroll or guess where the menu opened. keep the
+selected message visible together with its actions.
+
+the screenshots are visual references for movement and placement. this
+request does not add their other actions or reactions to the current scope.
+status: backlog only; no implementation in the swipe-mask task.
+
+## iOS chat menu opens message-list editing and chat clearing
+
+owner request on 2026-12-06: the chat's ellipsis menu should also open a
+mode for editing the message list, including an action to clear the chat.
+provide this entry point in addition to message actions reached by a long
+press.
+
+open design point: what Clear chat removes, and whether its effect is only
+local or also applies to other participants. the owner has not selected
+these semantics. status: backlog only; do not implement it as part of the
+swipe-mask fix.
+
 ## native iOS input test loses keyboard focus
 
 found during verification on 2026-11-28 in

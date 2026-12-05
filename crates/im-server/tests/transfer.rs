@@ -361,3 +361,22 @@ fn the_transfer_reserve_defaults_to_half_of_the_total() {
     assert_eq!(settings.transfer_total_bytes, 4 << 30);
     assert_eq!(settings.total_bytes, 8 << 30);
 }
+
+#[test]
+fn stats_count_logs_records_and_activity() {
+    let (_dir, mut service) = service(StoreSettings::default());
+    let chat_a = log(&mut service, None);
+    let _chat_b = log(&mut service, Some(LogKind::Chat));
+    let transfer = log(&mut service, Some(LogKind::Transfer));
+    assert!(appended(append(&mut service, &chat_a, 10)));
+    assert!(appended(append(&mut service, &chat_a, 10)));
+    assert!(appended(append(&mut service, &transfer, 10)));
+    let stats = service.stats().unwrap();
+    assert_eq!((stats.chat_logs, stats.transfer_logs), (2, 1));
+    assert_eq!(stats.stored_records, 3);
+    // each log was touched when it was made, so all 3 are active
+    assert_eq!((stats.active_logs_7d, stats.active_logs_30d), (3, 3));
+    let today = stats.daily.last().unwrap();
+    assert_eq!((today.new_logs, today.appends), (3, 3));
+    println!("{}", im_server::stats::render(&stats));
+}

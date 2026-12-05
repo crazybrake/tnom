@@ -251,7 +251,7 @@ impl QueueService {
             let mut rows = conn.prepare(
                 "SELECT day, registrations, issued_chat, issued_invite,
                         spent_chat, spent_invite, exchanged, refunds,
-                        quota_refusals
+                        quota_refusals, new_logs, appends
                  FROM daily WHERE day > ?1 - ?2 AND day <= ?1
                  ORDER BY day",
             )?;
@@ -261,7 +261,7 @@ impl QueueService {
                     |row| {
                         let n = |i| row.get::<_, i64>(i).map(|v| v as u64);
                         Ok(stats::DayRow {
-                            day: n(0)?,
+                            date: stats::date(n(0)?),
                             registrations: n(1)?,
                             issued_chat: n(2)?,
                             issued_invite: n(3)?,
@@ -270,6 +270,8 @@ impl QueueService {
                             exchanged: n(6)?,
                             refunds: n(7)?,
                             quota_refusals: n(8)?,
+                            new_logs: n(9)?,
+                            appends: n(10)?,
                         })
                     },
                 )?
@@ -278,9 +280,29 @@ impl QueueService {
                 conn.query_row("SELECT count(*) FROM logs", [], |row| {
                     row.get(0)
                 })?;
+            let total = |sql: &str| -> Result<u64> {
+                Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?
+                    as u64)
+            };
+            let kind_logs = |kind: i64| {
+                total(&format!(
+                    "SELECT count(*) FROM logs WHERE kind = {kind}"
+                ))
+            };
+            let active = |days: u64| {
+                total(&format!(
+                    "SELECT count(*) FROM logs WHERE touched > {}",
+                    now.saturating_sub(days * access::DAY)
+                ))
+            };
             let stored = stored_total(conn)? as i64;
             Ok(stats::Stats {
                 written_at: now,
+                chat_logs: kind_logs(0)?,
+                transfer_logs: kind_logs(objects::TRANSFER)?,
+                stored_records: total("SELECT count(*) FROM records")?,
+                active_logs_7d: active(7)?,
+                active_logs_30d: active(30)?,
                 live_logs: live_logs as u64,
                 stored_bytes: stored as u64,
                 total_limit,
@@ -299,10 +321,10 @@ impl QueueService {
         let today = stats.written_at / access::DAY;
         let ceiling = u64::from(self.access.daily_registrations);
         let full = |day: u64| {
-            stats
-                .daily
-                .iter()
-                .any(|row| row.day == day && row.registrations >= ceiling)
+            let date = stats::date(day);
+            stats.daily.iter().any(|row| {
+                row.date == date && row.registrations >= ceiling
+            })
         };
         if full(today) && self.warned.ceiling_day != Some(today) {
             self.warned.ceiling_day = Some(today);
@@ -696,6 +718,7 @@ fn append(
         "UPDATE logs SET next_seq=next_seq+1 WHERE id=?1",
         [log.0.as_slice()],
     )?;
+    access::count(conn, limits.now, access::Counter::Appends, 1)?;
     trim(conn, log, limits)?;
     Ok(Reply::Appended { seq: seq as u64 })
 }
@@ -1035,6 +1058,7 @@ fn dispatch(
                     kind
                 ],
             )?;
+            access::count(conn, now, access::Counter::NewLogs, 1)?;
             Ok(Reply::Log { log })
         }
         Operation::Append { log, write, record, record_hash } => {

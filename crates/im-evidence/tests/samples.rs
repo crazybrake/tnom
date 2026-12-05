@@ -102,6 +102,23 @@ fn table_rows(server: &Path) -> Result<BTreeMap<String, i64>> {
     })
 }
 
+// After its steps, the server vault is at version 2 and the table
+// `daily` has the traffic columns.
+fn has_traffic_columns(server: &Path) -> Result<()> {
+    let mut vault = Vault::open(server, PASSWORD)?;
+    vault.transaction(|conn| {
+        let version: i64 =
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        ensure!(version == 2, "server schema {version}");
+        conn.query_row(
+            "SELECT coalesce(sum(new_logs + appends), 0) FROM daily",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        Ok(())
+    })
+}
+
 fn has_text(client: &Client, chat: &str, text: &str) -> Result<bool> {
     Ok(texts(client, chat)?.iter().any(|(t, _)| t == text))
 }
@@ -208,6 +225,7 @@ fn each_sample_opens_and_syncs() -> Result<()> {
                 rows.get(table)
             );
         }
+        has_traffic_columns(&path.join("server/vault"))?;
         let fixture = Fixture::open_server(root, &path.join("server"))
             .with_context(|| format!("server of {}", sample.display()))?;
         let mut alice = open(&fixture, &path, "alice")?;

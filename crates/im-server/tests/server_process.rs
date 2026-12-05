@@ -175,7 +175,7 @@ fn stats_command_needs_no_password() {
         ..Default::default()
     };
     stats.daily.push(im_server::stats::DayRow {
-        day: 20_000,
+        date: "2024-10-04".into(),
         registrations: 12,
         exchanged: 5,
         ..Default::default()
@@ -692,16 +692,24 @@ mod operator {
         assert_eq!(
             keys,
             [
+                "active_logs_30d",
+                "active_logs_7d",
+                "chat_logs",
                 "daily",
                 "live_logs",
                 "stored_bytes",
+                "stored_records",
                 "total_limit",
+                "transfer_logs",
                 "written_at"
             ]
         );
-        // each value is a number or a list of rows of numbers
+        // each value is a number or a list of rows of numbers; the
+        // date of a row is the one text
         for row in value["daily"].as_array().unwrap() {
-            assert!(row.as_object().unwrap().values().all(|v| v.is_u64()));
+            assert!(row.as_object().unwrap().iter().all(|(key, v)| {
+                v.is_u64() || (key == "date" && v.is_string())
+            }));
         }
         assert!(!file.with_extension("json.tmp").exists());
     }

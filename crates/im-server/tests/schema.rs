@@ -56,7 +56,7 @@ fn a_new_database_gets_the_current_version() {
 // A database of before the version: the tables of an older tnomd, with
 // the column `epoch` and with no `digest`.
 #[test]
-fn a_database_with_no_version_steps_to_one() {
+fn a_database_with_no_version_steps_to_the_schema() {
     let (_dir, path) = fresh();
     let mut vault = Vault::open(&path, PASSWORD).unwrap();
     vault
@@ -86,7 +86,7 @@ fn a_database_with_no_version_steps_to_one() {
         .unwrap();
     drop(vault);
     drop(start(&path).unwrap());
-    assert_eq!(version(&path), 1);
+    assert_eq!(version(&path), SERVER_SCHEMA);
     let logs = columns(&path, "logs");
     assert!(!logs.contains(&"epoch".to_owned()), "{logs:?}");
     assert!(logs.contains(&"kind".to_owned()), "{logs:?}");

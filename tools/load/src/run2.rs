@@ -43,6 +43,10 @@ pub const STOP_REFUSED: f64 = 0.01;
 pub const DRIVER_BUSY: f64 = 0.8;
 /// An event loop of the driver that lags more than this limits a step.
 pub const DRIVER_LAG_US: u64 = 100_000;
+/// A step whose appends start late more often than this, or send less
+/// than `POOL_SENT` of the plan in the step, is a pool limit.
+pub const POOL_LATE: f64 = 0.01;
+pub const POOL_SENT: f64 = 0.99;
 
 /// The counts of one step.
 #[derive(Clone, Debug, Default)]
@@ -59,6 +63,11 @@ pub struct Tally {
     pub wake_us: Vec<u64>,
     /// `watch` answers that came before the driver had the append reply.
     pub early: u64,
+    /// `watch` answers whose record had left the ring of replies: no
+    /// wake time.
+    pub skipped: u64,
+    /// The appends that started in the planned time of the step.
+    pub sent: u64,
     /// The appends that started over 100 ms after their planned time.
     pub late: u64,
     pub late_max_ms: u64,
@@ -139,9 +148,23 @@ pub struct Row {
     pub slept: bool,
     /// Only for the step with long requests.
     pub long: Option<Long>,
+    /// Jobs still queued when the wait after the step ended: dropped,
+    /// not sent in the next step.
+    pub dropped: u64,
 }
 
 impl Row {
+    /// The pool of appends fell behind the plan: over 1 % of the appends
+    /// started late, or under 99 % of the planned appends left in the
+    /// step. The append times then do not show the planned rate.
+    pub fn pool_limit(&self) -> bool {
+        let planned = u64::from(self.rate) * self.seconds;
+        let late = self.tally.late as f64
+            > POOL_LATE * self.tally.appends.max(planned) as f64;
+        let short = (self.tally.sent as f64) < POOL_SENT * planned as f64;
+        late || short
+    }
+
     /// A driver thread over 80 % or a lag over 100 ms: the numbers show
     /// the driver, not the server.
     pub fn driver_limit(&self) -> bool {
@@ -174,6 +197,13 @@ impl Row {
         }
         if self.driver_limit() {
             marks.push("driver limit".to_owned());
+        }
+        if self.pool_limit() {
+            marks.push(if self.dropped > 0 {
+                format!("pool limit ({} dropped)", self.dropped)
+            } else {
+                "pool limit".to_owned()
+            });
         }
         if let Some(over) = self.over() {
             marks.push(format!("over: {over}"));
@@ -229,6 +259,8 @@ pub struct Run2 {
     pub error: Option<String>,
     pub plan: Option<String>,
     pub open_files: u64,
+    /// The limit of open files that the run asked for.
+    pub want_files: u64,
     pub setup_seconds: Option<f64>,
     /// Watch connections that opened, and the errors of the others.
     pub opened: usize,
@@ -244,6 +276,12 @@ pub struct Run2 {
 pub fn report(run: &Run2) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# run 2\n");
+    if let Some(partial) = run.partial() {
+        let _ = writeln!(
+            out,
+            "- partial run: {partial}; the capacity numbers are not valid"
+        );
+    }
     for sleep in &run.sleeps {
         let _ = writeln!(out, "- invalid run: {sleep}");
     }
@@ -304,19 +342,29 @@ pub fn report(run: &Run2) -> String {
          no answer is a refusal). \"driver limit\": a worker thread of \
          the driver busy over {:.0} % of the step, or its event loop \
          late over {} ms. \"late\": appends that started over 100 ms \
-         after their planned time.\n",
+         after their planned time. \"pool limit\": over {:.0} % of the \
+         appends late, or under {:.0} % of the planned appends sent in \
+         the step: the pool of append connections fell behind, so the \
+         step does not count. \"sent in window\" counts the appends \
+         that started in the planned time; \"done\" counts each taken \
+         append, also the ones that ended after it. A wake time uses the \
+         last new record of a `watch` answer; \"skipped\": its reply \
+         had left the ring of the last {RING} replies of the log.\n",
         ms(STOP_P99_US),
         STOP_REFUSED * 100.0,
         DRIVER_BUSY * 100.0,
         ms(DRIVER_LAG_US),
+        POOL_LATE * 100.0,
+        POOL_SENT * 100.0,
     );
     let _ = writeln!(
         out,
-        "| rate (/s) | appends | done (/s) | append median (ms) | \
+        "| rate (/s) | appends | sent in window (/s) | done (/s) | \
+         append median (ms) | \
          append p99 (ms) | append max (ms) | wakes | wake median (ms) | \
          wake p99 (ms) | refused (%) | late | mark |\n\
          | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: \
-         | ---: | ---: | --- |"
+         | ---: | ---: | ---: | --- |"
     );
     for row in &run.rows {
         let tally = &row.tally;
@@ -324,10 +372,11 @@ pub fn report(run: &Run2) -> String {
         let wakes = spread(&tally.wake_us);
         let field = |value: Option<u64>| value.map_or(String::new(), ms);
         let done = tally.appended as f64 / row.seconds.max(1) as f64;
+        let sent = tally.sent as f64 / row.seconds.max(1) as f64;
         let _ = writeln!(
             out,
-            "| {} | {} | {done:.1} | {} | {} | {} | {} | {} | {} | \
-             {:.2} | {} | {} |",
+            "| {} | {} | {sent:.1} | {done:.1} | {} | {} | {} | {} | {} | \
+             {} | {:.2} | {} | {} |",
             row.label(),
             tally.appends,
             field(appends.map(|s| s.median)),
@@ -523,9 +572,16 @@ fn long_section(out: &mut String, row: &Row, long: &Long) {
 
 /// The wakes, and of them the ones before the append reply.
 fn wake_count(tally: &Tally) -> String {
-    match tally.early {
-        0 => tally.wake_us.len().to_string(),
-        early => format!("{} ({early} first)", tally.wake_us.len()),
+    let mut notes = Vec::new();
+    if tally.early > 0 {
+        notes.push(format!("{} first", tally.early));
+    }
+    if tally.skipped > 0 {
+        notes.push(format!("{} skipped", tally.skipped));
+    }
+    match notes.is_empty() {
+        true => tally.wake_us.len().to_string(),
+        false => format!("{} ({})", tally.wake_us.len(), notes.join(", ")),
     }
 }
 
@@ -550,7 +606,40 @@ impl Run2 {
     /// A run is valid when it ended with no error and the machine did
     /// not sleep. The verdict on the server is in the numbers.
     pub fn valid(&self) -> bool {
-        self.error.is_none() && self.sleeps.is_empty()
+        self.error.is_none()
+            && self.sleeps.is_empty()
+            && self.partial().is_none()
+    }
+
+    /// Why the run has fewer connections than planned, or may get
+    /// fewer: some did not open, or the limit of open files is lower
+    /// than the run asked for.
+    pub fn partial(&self) -> Option<String> {
+        let mut why = Vec::new();
+        if self.opened < self.connections {
+            let errors: Vec<String> = self
+                .open_errors
+                .iter()
+                .map(|(error, count)| format!("{count}: {error}"))
+                .collect();
+            why.push(format!(
+                "{} of {} connections opened ({})",
+                self.opened,
+                self.connections,
+                if errors.is_empty() {
+                    "no error noted".to_owned()
+                } else {
+                    errors.join("; ")
+                }
+            ));
+        }
+        if self.open_files < self.want_files {
+            why.push(format!(
+                "the limit of open files is {}, the run asked for {}",
+                self.open_files, self.want_files
+            ));
+        }
+        (!why.is_empty()).then(|| why.join("; "))
     }
 }
 
@@ -685,6 +774,8 @@ struct Shared {
     /// The index of the step that is measured, or `NONE`.
     step: AtomicUsize,
     begin: Mutex<Instant>,
+    /// The planned time of the measured step, ms from its start.
+    window_ms: AtomicU64,
     open: AtomicUsize,
     outstanding: AtomicU64,
     drained: Notify,
@@ -735,15 +826,23 @@ impl Shared {
         }
     }
 
+    /// The wake time of `seq`, the last new record of a `watch` answer
+    /// at `woke`. A reply that left the ring gives no time.
     fn wake(&self, step: usize, log: usize, seq: u64, woke: Instant) {
-        let reply = lock(&self.logs[log].replies)
+        let replies = lock(&self.logs[log].replies);
+        let reply = replies
             .iter()
             .find(|(known, _)| *known == seq)
             .map(|(_, at)| *at);
+        let gone = reply.is_none()
+            && replies.len() == RING
+            && replies.iter().all(|(known, _)| *known > seq);
+        drop(replies);
         self.record(step, |tally| match reply {
             Some(at) if woke >= at => {
                 tally.wake_us.push((woke - at).as_micros() as u64);
             }
+            None if gone => tally.skipped += 1,
             // the reader woke before the driver had the append reply
             _ => {
                 tally.early += 1;
@@ -849,7 +948,7 @@ fn more_pages(records: &[im_wire::Record]) -> bool {
 }
 
 /// Fetches the records of `log` after `after` and moves `after` to the
-/// last one. Gives the first new `seq`. An error is a lost connection.
+/// last one. Gives the last new `seq`. An error is a lost connection.
 async fn fetch_new(
     conn: &mut Conn,
     shared: &Shared,
@@ -857,7 +956,7 @@ async fn fetch_new(
     after: &mut u64,
     step: usize,
 ) -> Result<Option<u64>> {
-    let mut first = None;
+    let mut last = None;
     loop {
         let keys = &shared.logs[log].keys;
         let operation = Operation::Fetch {
@@ -873,14 +972,14 @@ async fn fetch_new(
                     tally.lost("fetch", "unexpected reply");
                 }
             });
-            return Ok(first);
+            return Ok(last);
         };
         for record in &records {
-            first.get_or_insert(record.seq);
+            last = Some(record.seq);
             *after = (*after).max(record.seq);
         }
         if !more_pages(&records) {
-            return Ok(first);
+            return Ok(last);
         }
     }
 }
@@ -907,12 +1006,13 @@ async fn appender(
         // the async lock is the queue of the pool: one task waits in it
         let job = { jobs.lock().await.recv().await };
         let Some(job) = job else { return };
-        let started = Instant::now();
-        let late = started.saturating_duration_since(job.planned);
         let mut bytes = vec![0u8; job.size];
         rand::thread_rng().fill_bytes(&mut bytes);
         let track = &shared.logs[job.log];
-        let result = match (conn.as_mut(), Blob::new(bytes)) {
+        let record = Blob::new(bytes);
+        let started = Instant::now();
+        let late = started.saturating_duration_since(job.planned);
+        let result = match (conn.as_mut(), record) {
             (Some(current), Ok(record)) => {
                 let operation = Operation::Append {
                     log: track.keys.id.clone(),
@@ -939,8 +1039,10 @@ async fn appender(
             track.appended.fetch_add(1, Ordering::Relaxed);
         }
         let at = shared.offset_ms(started);
+        let in_window = at <= shared.window_ms.load(Ordering::SeqCst);
         let spent = (replied - started).as_micros() as u64;
         shared.record(job.step, |tally| {
+            tally.sent += u64::from(in_window);
             let late = late.as_millis() as u64;
             if late > LATE_MS {
                 tally.late += 1;
@@ -1162,6 +1264,8 @@ fn parse_active(text: &str) -> Option<u64> {
 struct Context {
     shared: Arc<Shared>,
     jobs: mpsc::Sender<Job>,
+    /// The receiving end of `jobs`, for the jobs that a step drops.
+    queue: Jobs,
     plan: Plan,
     seconds: u64,
     profile: PathBuf,
@@ -1195,6 +1299,7 @@ async fn step(
     *lock(&shared.begin) = begin;
     shared.lag_us.store(0, Ordering::SeqCst);
     shared.slept.store(false, Ordering::SeqCst);
+    shared.window_ms.store(context.seconds * 1000, Ordering::SeqCst);
     let busy = busy_times();
     shared.step.store(index, Ordering::SeqCst);
 
@@ -1231,6 +1336,15 @@ async fn step(
             bail!("the pool of appends ended");
         }
     }
+    // the share of the busiest thread is of the planned time only
+    let window = begin.elapsed();
+    let busiest = busy_times()
+        .iter()
+        .zip(busy.iter().chain(std::iter::repeat(&Duration::ZERO)))
+        .map(|(now, before)| {
+            (*now - *before).as_secs_f64() / window.as_secs_f64()
+        })
+        .fold(0.0, f64::max);
     let _ = stop_long.send(true);
     let long = match extra {
         Some((filled, reads, writes)) => Some(Long {
@@ -1242,6 +1356,7 @@ async fn step(
     };
     // the answers of the last appends
     let deadline = tokio::time::Instant::now() + DRAIN;
+    let mut dropped = 0;
     loop {
         let drained = shared.drained.notified();
         tokio::pin!(drained);
@@ -1251,18 +1366,13 @@ async fn step(
         }
         tokio::select! {
             () = drained => {}
-            () = tokio::time::sleep_until(deadline) => break,
+            () = tokio::time::sleep_until(deadline) => {
+                dropped = drop_queued(&shared, &context.queue).await;
+                break;
+            }
         }
     }
     shared.step.store(NONE, Ordering::SeqCst);
-    let wall = begin.elapsed();
-    let busiest = busy_times()
-        .iter()
-        .zip(busy.iter().chain(std::iter::repeat(&Duration::ZERO)))
-        .map(|(now, before)| {
-            (*now - *before).as_secs_f64() / wall.as_secs_f64()
-        })
-        .fold(0.0, f64::max);
     let tally = std::mem::take(&mut *lock(&shared.tally));
     let samples =
         tokio::task::spawn_blocking(move || sampler.stop()).await.ok();
@@ -1277,7 +1387,21 @@ async fn step(
         server_active: server_active(&context.log, context.pid).await,
         slept: shared.slept.load(Ordering::SeqCst),
         long,
+        dropped,
     })
+}
+
+/// Takes each job that still waits in the queue, so that the next step
+/// does not send it. The jobs in flight end by themselves.
+async fn drop_queued(shared: &Shared, queue: &Jobs) -> u64 {
+    // the lock waits only for the tasks that take a job at this time
+    let mut queue = queue.lock().await;
+    let mut dropped = 0;
+    while queue.try_recv().is_ok() {
+        dropped += 1;
+        shared.finish_job();
+    }
+    dropped
 }
 
 /// The open of many connections, `OPENING` at a time. Gives the
@@ -1388,6 +1512,7 @@ async fn drive_async(
         tally: Mutex::new(Tally::default()),
         step: AtomicUsize::new(NONE),
         begin: Mutex::new(Instant::now()),
+        window_ms: AtomicU64::new(0),
         open: AtomicUsize::new(0),
         outstanding: AtomicU64::new(0),
         drained: Notify::new(),
@@ -1443,6 +1568,7 @@ async fn drive_async(
     let mut context = Context {
         shared: shared.clone(),
         jobs,
+        queue: queue.clone(),
         plan: plan.clone(),
         seconds: args.seconds,
         profile: server.profile.clone(),
@@ -1486,6 +1612,8 @@ async fn steps(
             Some("the machine slept".to_owned())
         } else if row.driver_limit() {
             Some("driver limit".to_owned())
+        } else if row.pool_limit() {
+            Some("pool limit: the appends fell behind the plan".to_owned())
         } else {
             row.over()
         };
@@ -1502,7 +1630,10 @@ async fn steps(
         .iter()
         .rev()
         .find(|row| {
-            !row.slept && !row.driver_limit() && row.over().is_none()
+            !row.slept
+                && !row.driver_limit()
+                && !row.pool_limit()
+                && row.over().is_none()
         })
         .map(|row| row.rate);
     let first =
@@ -1601,6 +1732,7 @@ pub fn run(args: &Args) -> Result<Run2> {
     };
     // the driver and tnomd each hold one descriptor for each connection
     let want = (args.connections + args.appenders + 1024) as u64;
+    found.want_files = want;
     found.open_files = run1::raise_open_files(want);
     run1::catch_stop();
     let result =
@@ -1749,6 +1881,69 @@ mod tests {
     }
 
     #[test]
+    fn a_step_whose_pool_falls_behind_is_a_pool_limit() {
+        // 100 a second for 60 s: 6000 planned, each sent in the window
+        let mut good = row(&[5; 100], 6000, 0);
+        good.tally.sent = 6000;
+        assert!(!good.pool_limit());
+        assert!(good.mark().starts_with("ok"), "{}", good.mark());
+        // 1 % late is not over, 61 of 6000 is
+        let late = |count| {
+            let mut row = good.clone();
+            row.tally.late = count;
+            row
+        };
+        assert!(!late(60).pool_limit());
+        assert!(late(61).pool_limit());
+        // fewer than 99 % of the planned appends left in the window
+        let mut short = good.clone();
+        short.tally.sent = 5939;
+        assert!(short.pool_limit());
+        short.tally.sent = 5940;
+        assert!(!short.pool_limit());
+        // jobs dropped after the drain are short too
+        let mut dropped = good.clone();
+        dropped.tally.sent = 5000;
+        dropped.dropped = 1000;
+        assert!(dropped.pool_limit());
+        assert!(
+            dropped.mark().contains("pool limit"),
+            "{}",
+            dropped.mark()
+        );
+        let run = Run2 { rows: vec![dropped], ..Run2::default() };
+        let text = report(&run);
+        assert!(text.contains("sent in window (/s)"), "{text}");
+        assert!(text.contains("| 100 | 6000 | 83.3 |"), "{text}");
+    }
+
+    #[test]
+    fn a_partial_open_is_warned_and_not_valid() {
+        let full = Run2 {
+            connections: 10,
+            opened: 10,
+            open_files: 2000,
+            want_files: 2000,
+            ..Run2::default()
+        };
+        assert_eq!(full.partial(), None);
+        assert!(full.valid());
+        let mut part = Run2 { opened: 7, ..full };
+        part.open_errors.insert("connect: no answer".into(), 3);
+        let why = part.partial().expect("a partial run");
+        assert!(why.contains("7 of 10"), "{why}");
+        assert!(why.contains("connect: no answer"), "{why}");
+        assert!(!part.valid());
+        let text = report(&part);
+        let warning = text.lines().nth(2).unwrap_or_default();
+        assert!(warning.starts_with("- partial run: 7 of 10"), "{text}");
+        let files =
+            Run2 { open_files: 1000, ..Run2 { opened: 10, ..part } };
+        let why = files.partial().expect("too few open files");
+        assert!(why.contains("1000"), "{why}");
+    }
+
+    #[test]
     fn the_plan_has_own_and_group_logs() {
         let plan = Plan::new(1000);
         assert_eq!(plan.groups, [(10, 100), (100, 10), (1000, 1)]);
@@ -1816,6 +2011,8 @@ mod tests {
         let first = &found.rows[0];
         assert_eq!(first.tally.appends, 200, "{text}");
         assert!(first.over().is_none(), "{text}");
+        assert!(!first.pool_limit(), "{text}");
+        assert_eq!(first.tally.sent, 200, "{text}");
         assert!(!first.tally.wake_us.is_empty(), "{text}");
         let long = found.rows[1].long.as_ref().expect("long requests");
         assert!(!long.fetches.is_empty(), "{text}");

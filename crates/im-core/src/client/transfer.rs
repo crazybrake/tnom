@@ -1341,6 +1341,14 @@ pub(super) fn added(
             adopt.package = None;
         }
     }
+    // a device that a removal took from the list gets no welcome
+    let listed = own
+        .devices
+        .as_ref()
+        .is_some_and(|list| list.leaves().contains(&device));
+    if !listed {
+        return Ok(());
+    }
     own.outbox.push(SelfApp::Welcome {
         version: EVENT_VERSION,
         to: device,
@@ -2657,6 +2665,47 @@ pub(super) mod tests {
         state.outbox.push(erase_of(&chat));
         lost(&mut state, 0)?;
         assert_eq!(state.outbox.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_device_gets_no_welcome() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        state.chats.push(chat);
+        let pending = |device: MemberId| -> Result<PendingCommit> {
+            Ok(PendingCommit {
+                commit: Blob::new(vec![1; 16])?,
+                seq: None,
+                welcome: Some(Blob::new(vec![2; 16])?),
+                replies: Vec::new(),
+                access: Vec::new(),
+                close: Vec::new(),
+                user: true,
+                rotated: false,
+                exclude: Vec::new(),
+                leaving: None,
+                device: Some(device),
+                rekey: None,
+                title: None,
+            })
+        };
+        added(&mut state, 0, &pending(id(3))?, (5, 0))?;
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        added(&mut state, 0, &pending(id(2))?, (6, 0))?;
+        let own = state.own.as_ref().unwrap();
+        assert!(matches!(&own.outbox[..], [SelfApp::Welcome { .. }]));
         Ok(())
     }
 

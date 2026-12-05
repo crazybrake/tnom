@@ -3,7 +3,7 @@
 
 use super::group::GroupProblem;
 use super::state::*;
-use super::{ChatId, Client};
+use super::{transfer, ChatId, Client, ClientProblem};
 use crate::group::{GroupKind, MemberId, Rights};
 use crate::mailbox::ServiceError;
 use anyhow::{anyhow, ensure, Result};
@@ -105,6 +105,11 @@ impl Client {
             let mut state = State::load(conn)?;
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
+            // a lost chat sends nothing, so a deletion would wait for ever
+            ensure!(
+                !chat.lost,
+                ClientProblem(transfer::lost_problem(&state))
+            );
             ensure!(chat.ready(), "chat is not ready");
             let position = chat
                 .messages

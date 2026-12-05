@@ -1388,6 +1388,45 @@ fn a_removed_device_is_not_brought_back() -> Result<()> {
 }
 
 #[test]
+fn a_delete_in_a_lost_chat_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut lost = a_lost_laptop(&fixture, true)?;
+    let chats = [
+        (lost.direct.clone(), "to the direct chat"),
+        (lost.group.clone(), "to the group"),
+    ];
+    for (id, text) in chats {
+        let message = lost
+            .laptop
+            .snapshot()?
+            .chats
+            .into_iter()
+            .find(|chat| chat.id == id)
+            .unwrap()
+            .messages
+            .into_iter()
+            .find(|m| m.text == text)
+            .unwrap();
+        let log = lost.laptop.log_write(&id)?.0;
+        let before = fixture.appends_to(&log);
+        let error = lost
+            .laptop
+            .delete_message_unchecked(id.clone(), &message.id)
+            .unwrap_err();
+        let problem = error.downcast_ref::<ClientProblem>().map(|p| p.0);
+        assert_eq!(problem, Some(Problem::Lost));
+        // nothing waits: the text stays, and no append goes
+        for _ in 0..2 {
+            lost.laptop.sync()?;
+        }
+        assert_eq!(fixture.appends_to(&log), before);
+        let kept = (text.to_owned(), false);
+        assert!(texts(&lost.laptop, &id)?.contains(&kept));
+    }
+    Ok(())
+}
+
+#[test]
 fn the_primary_drops_transfers_of_a_removed_device() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut first, mut bob, _, _) = fixture.pair()?;

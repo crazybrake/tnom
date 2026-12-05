@@ -1453,12 +1453,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_partial_leave_commit_marks_no_chat_lost`,
   `a_lost_device_gets_the_direct_chat_back_with_its_history`,
   `a_removed_device_is_not_brought_back`, `a_person_leaves_a_lost_group`,
-  `the_primary_drops_transfers_of_a_removed_device`), the unit tests of
+  `the_primary_drops_transfers_of_a_removed_device`,
+  `a_delete_in_a_lost_chat_is_refused`), the unit tests of
   `client/transfer.rs` (`a_remover_keeps_its_unsent_tokens`,
   `a_remover_with_a_lost_reply_takes_the_kept_tokens`,
   `a_queued_text_of_a_lost_chat_fails`,
   `a_chat_lost_for_good_drops_its_erases`,
-  `a_failed_return_drops_the_erases`,
+  `a_failed_return_drops_the_erases`, `a_removed_device_gets_no_welcome`,
   `a_chat_that_comes_back_keeps_its_marks_of_the_old_epochs`,
   `a_lost_chat_of_the_primary_tells_nobody`). a remover skips each tokens
   record of another device while its own rotated tokens are not in the self
@@ -1469,7 +1470,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`Problem::LostPrimary`), also for a change of a lost group
   (`group_chat`). a chat lost for good (on the primary, or a failed join at
   a return) drops each outbox item of it, the deletions too; the primary
-  drops each transfer to a device that the list does not have.
+  drops each transfer to a device that the list does not have and sends it
+  no welcome. a lost chat refuses a deletion (`delete`), as it refuses a
+  send.
 - return notice: the primary shows each return of an own device into a chat
   (`Snapshot::returns`, `transfer::return_views`; only a device that the
   list still has); `im-app` shows one notice for each new entry and none

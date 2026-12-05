@@ -137,19 +137,24 @@ for each open profile:
    `SelfApp::Tokens`); a device that takes them sets them. a device that a
    removal took from a chat sends `SelfApp::Lost` once, and the primary
    starts a new transfer of that chat to it; a primary that lost a chat
-   sends nothing. a chat lost for good (on the primary, or a failed join at
-   a return) drops each outbox item of it, the deletions too. the primary
-   drops each transfer to a device that the list does not have. a remover
-   skips each `SelfApp::Tokens` of another device while its own rotated
-   tokens are not in the self log (`OwnDevices::tokens_unsent`) and keeps
-   the newest; when its own `tokens` append is refused, it takes that one
+   sends nothing. a return whose join fails keeps the chat lost for good
+   and drops each outbox item of it, the deletions too (`welcomed`). the
+   primary drops each transfer to a device that the list does not have
+   (`advance`). a remover skips each `SelfApp::Tokens` of another device
+   while its own rotated tokens are not in the self log
+   (`OwnDevices::tokens_unsent`) and keeps the newest; when its own
+   `tokens` append is refused, it takes that one
    (`OwnDevices::skipped_tokens`).
 3. send the outbox (`flush`).
 4. fetch the first page of each ready log, one batch for each gateway
    (`fetch_ready_logs`).
 5. for each chat by its stage: the join steps, or the read of its log and
    the commits of a group (`sync_group`, `read_log`); caps, key lists, a
-   departure.
+   departure. a commit that takes this device from a chat marks it lost
+   (`transfer::lost`); on the primary no return comes, so each outbox item
+   of the chat goes, the deletions too. a lost chat takes no send and no
+   deletion. the add of an own device that the list does not have now sends
+   it no welcome (`added`).
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`

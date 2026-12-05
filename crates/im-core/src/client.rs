@@ -514,6 +514,12 @@ pub struct Snapshot {
     pub link_sas: Option<String>,
     /// Another own device removed this one: its sync stopped.
     pub removed: bool,
+    /// The self log refused the appends of this device in 3 passes in
+    /// a row: another device may have taken it.
+    pub self_log_closed: bool,
+    /// The shown name of a device that this device tried to remove:
+    /// another device rotated the tokens first, and the removal went.
+    pub removal_lost: Option<String>,
     /// The last returns of own devices into chats, the oldest first
     /// (the primary only).
     pub returns: Vec<ReturnView>,
@@ -2021,6 +2027,21 @@ impl Client {
         })
     }
 
+    /// Forgets the lost removal of `Snapshot::removal_lost` after the
+    /// app showed its notice.
+    pub fn clear_removal_lost(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            match state.own.as_mut() {
+                Some(own) if own.removal_lost.is_some() => {
+                    own.removal_lost = None;
+                    state.save(conn)
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
     /// Removes the local name, so that the chat shows its group title
     /// or the peer again.
     pub fn clear_label(&mut self, id: ChatId) -> Result<()> {
@@ -2310,6 +2331,13 @@ impl Client {
             link,
             link_sas,
             removed: state.removed(),
+            self_log_closed: state.own.as_ref().is_some_and(|own| {
+                own.self_refusals >= transfer::SELF_CLOSED_AFTER
+            }),
+            removal_lost: state
+                .own
+                .as_ref()
+                .and_then(|own| own.removal_lost.clone()),
             returns: transfer::return_views(&state),
             transfers: transfer::views(&state),
             history: history_move::view(&state),

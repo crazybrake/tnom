@@ -1500,6 +1500,30 @@ fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
 }
 
 #[test]
+fn a_lost_removal_race_shows_its_name() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let laptop_leaf = leaf_of(&phone, "Laptop")?;
+    let phone_leaf = leaf_of(&laptop, "Phone")?;
+    phone.remove_device(&laptop_leaf, PASSWORD)?;
+    laptop.remove_device(&phone_leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    }
+    // the device that rotated second lost the race, and was removed
+    let (lost, won, name) = if phone.snapshot()?.removed {
+        (&mut phone, &mut laptop, "Laptop")
+    } else {
+        (&mut laptop, &mut phone, "Phone")
+    };
+    assert_eq!(lost.snapshot()?.removal_lost.as_deref(), Some(name));
+    assert_eq!(won.snapshot()?.removal_lost, None);
+    lost.clear_removal_lost()?;
+    assert_eq!(lost.snapshot()?.removal_lost, None);
+    Ok(())
+}
+
+#[test]
 fn a_removed_slot_takes_a_new_link() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
@@ -1716,6 +1740,48 @@ fn a_staying_device_appends_after_the_rotation() -> Result<()> {
     }
     assert_eq!(notes(&phone)?, vec!["after the removal".to_owned()]);
     assert_eq!(laptop.self_tokens()?, phone.self_tokens()?);
+    Ok(())
+}
+
+// A device with one own data record that waits in the self outbox.
+fn one_waiting_event(fixture: &Fixture) -> Result<Client> {
+    let (_, mut phone, _) = three_devices(fixture)?;
+    let chat = phone.create_group("Club")?;
+    phone.sync()?;
+    phone.clear_label(chat)?;
+    assert_eq!(phone.self_outbox_len()?, 1);
+    Ok(phone)
+}
+
+#[test]
+fn three_refusals_show_the_self_log_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut phone = one_waiting_event(&fixture)?;
+    for pass in 0..3 {
+        assert!(!phone.snapshot()?.self_log_closed, "pass {pass}");
+        phone.refuse_next_self_append(Code::Unauthorized);
+        phone.flush_reads()?;
+        assert_eq!(phone.self_outbox_len()?, 1);
+    }
+    assert!(phone.snapshot()?.self_log_closed);
+    // one good append opens it again
+    phone.flush_reads()?;
+    assert_eq!(phone.self_outbox_len()?, 0);
+    assert!(!phone.snapshot()?.self_log_closed);
+    Ok(())
+}
+
+#[test]
+fn one_refusal_shows_no_self_log_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut phone = one_waiting_event(&fixture)?;
+    phone.refuse_next_self_append(Code::Unauthorized);
+    phone.flush_reads()?;
+    assert!(!phone.snapshot()?.self_log_closed);
+    for _ in 0..3 {
+        phone.flush_reads()?;
+        assert!(!phone.snapshot()?.self_log_closed);
+    }
     Ok(())
 }
 

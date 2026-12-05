@@ -28,6 +28,9 @@ use std::time::Duration;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
+/// The self flushes in a row with a refused own append after which
+/// `Snapshot::self_log_closed` is set.
+pub(super) const SELF_CLOSED_AFTER: u8 = 3;
 pub(super) const EVENT_VERSION: u16 = 1;
 /// The start of the welcome payload: the log number and the chain
 /// hash of the add commit follow, then the MLS welcome.
@@ -1739,7 +1742,7 @@ impl Client {
                         if self.take_skipped_tokens()? {
                             continue;
                         }
-                        return Ok(());
+                        return self.self_refused();
                     }
                     let retry = code.is_none_or(|code| {
                         matches!(code, Code::Unavailable | Code::Quota)
@@ -1751,12 +1754,25 @@ impl Client {
                     // lose the self log: it stays first and is sealed
                     // again at the next pass
                     if matches!(next, SelfApp::Tokens { .. }) {
-                        return Ok(());
+                        return self.self_refused();
                     }
                     self.drop_self_event(None)?;
                 }
             }
         }
+    }
+
+    /// Counts a flush that ends with the self outbox closed: the
+    /// first event waits for a log that refuses this device.
+    fn self_refused(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.self_refusals =
+                    (own.self_refusals + 1).min(SELF_CLOSED_AFTER);
+            }
+            state.save(conn)
+        })
     }
 
     /// After a refused own `tokens` record, takes the kept tokens of
@@ -1791,6 +1807,10 @@ fn sent_self_event(state: &mut State, seq: Option<u64>) -> Result<()> {
     };
     if own.outbox.is_empty() {
         return Ok(());
+    }
+    // a good append shows that the self log is open
+    if seq.is_some() {
+        own.self_refusals = 0;
     }
     match own.outbox.remove(0) {
         SelfApp::Data { data, .. } => match seq {
@@ -2346,6 +2366,8 @@ pub(super) mod tests {
             tokens_unsent: false,
             tokens_seq: 0,
             skipped_tokens: None,
+            self_refusals: 0,
+            removal_lost: None,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(

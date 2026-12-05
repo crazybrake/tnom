@@ -1192,11 +1192,16 @@ fn run(
                     }
                 }
                 if let Ok(snapshot) = snapshot {
+                    let lost = snapshot.removal_lost.is_some();
                     if events
                         .send(Event::Update(snapshot, online))
                         .is_err()
                     {
                         return;
+                    }
+                    // the app shows the lost removal once
+                    if lost {
+                        let _ = client.clear_removal_lost();
                     }
                 }
                 if online

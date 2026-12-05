@@ -992,6 +992,8 @@ mod tests {
             link: None,
             link_sas: None,
             removed: false,
+            self_log_closed: false,
+            removal_lost: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,

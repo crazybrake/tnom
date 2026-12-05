@@ -8612,7 +8612,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "im-core",
+ "im-net",
  "libc",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

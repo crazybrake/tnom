@@ -27,7 +27,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 | `im-tui` | terminal client | `tnom` |
 | `im-gui` | macOS GUI client (GPUI) | `tnom-gui` |
 | `im-evidence` | tests across crates, with a real server | none |
-| `tnom-load` (`tools/load`) | load and crash tests: `tnomd` control, TCP relay | `tnom-load` |
+| `tnom-load` (`tools/load`) | load and crash tests: `tnomd` control, TCP relay, setup of people and chats | `tnom-load` |
 
 ## im-wire
 

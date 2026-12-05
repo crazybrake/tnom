@@ -16,6 +16,19 @@ same worker can unlock the profile again. this supports the iOS background
 lifecycle; an already running operation can finish first. it is not a
 guarantee of zeroized GUI or allocator memory.
 
+the opt-in [iOS background mode](ios.md#background-notifications) retains
+the unlocked vault in RAM and pauses its network work instead of closing
+it. an authentication cover is not a vault lock. process termination loses
+this state; no key or password is added to disk. a device-local Boolean
+`background-notifications` in NSUserDefaults defaults to false. Enable
+changes the support directory and existing files to
+NSFileProtectionCompleteUntilFirstUserAuthentication; new files inherit
+that protection. Disable restores NSFileProtectionComplete. SQLCipher and
+the encrypted key wrapper remain in use. the OS protection change also
+covers non-secret GUI preferences and file metadata. every cold start
+reconciles the entire tree to the saved mode before creating the session; a
+partial failure blocks profile opening and a restart retries it.
+
 a failed first device-link request can leave a connection record without an
 enrollment secret or own-device state. if chats and outbox are also empty,
 `Client::connection` returns no configured connection. unlock resumes setup

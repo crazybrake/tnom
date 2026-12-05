@@ -1,0 +1,45 @@
+name: BackgroundTests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  BackgroundHost:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - ../../native/Background.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.background-tests
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        OTHER_LDFLAGS: >-
+          -framework LocalAuthentication -framework BackgroundTasks
+          -framework UserNotifications
+  BackgroundTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - BackgroundTests.m
+    dependencies:
+      - target: BackgroundHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.background-tests.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/BackgroundHost.app/BackgroundHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  BackgroundTests:
+    build:
+      targets:
+        BackgroundHost: all
+    test:
+      targets:
+        - BackgroundTests

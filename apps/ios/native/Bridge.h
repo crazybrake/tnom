@@ -8,7 +8,11 @@ bool im_ios_pull_search(float y, bool upward, bool finish);
 bool im_ios_can_paste(void);
 void im_ios_paste(void);
 void im_ios_active(bool active);
-void im_ios_background(void);
+bool im_ios_background(void);
+bool im_ios_session_open(void);
+bool im_ios_take_notice(void);
+void im_ios_network(bool active);
+void im_ios_close_profile(void);
 void im_ios_metrics(float top, float bottom, float left, float right,
                     float keyboard, bool reduce_motion);
 void im_ios_text_sizes(float body, float footnote, float subheadline,

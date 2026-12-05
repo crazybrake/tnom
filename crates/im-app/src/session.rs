@@ -18,6 +18,7 @@ pub struct Session {
     outbox: VecDeque<Command>,
     worker_lost: bool,
     locking: bool,
+    interface_active: bool,
 }
 
 impl Session {
@@ -34,6 +35,7 @@ impl Session {
             outbox: VecDeque::new(),
             worker_lost: false,
             locking: false,
+            interface_active: true,
         })
     }
 
@@ -43,7 +45,10 @@ impl Session {
 
     /// Performs an action in the view of one window.
     pub fn perform_in(&mut self, view: ViewId, action: Action) {
-        if self.locking {
+        if self.locking
+            || (!self.interface_active
+                && matches!(action, Action::MarkRead))
+        {
             return;
         }
         self.outbox.extend(self.state.dispatch_in(view, action));
@@ -116,6 +121,27 @@ impl Session {
         self.flush();
     }
 
+    /// A hidden retained interface must not acknowledge incoming text.
+    pub fn set_interface_active(&mut self, active: bool) {
+        self.interface_active = active;
+    }
+
+    /// Pause network waits without erasing the open profile. Resets
+    /// happen on this thread, so a newer pause wins over queued resumes.
+    pub fn set_network_active(&mut self, active: bool) {
+        if self.locking || self.worker_lost {
+            return;
+        }
+        if active {
+            self.cancellation.reset();
+        } else {
+            self.cancellation.cancel();
+        }
+        self.collect_writes();
+        self.outbox.push_back(Command::NetworkActive(active));
+        self.flush();
+    }
+
     pub fn is_locking(&self) -> bool {
         self.locking
     }
@@ -169,8 +195,30 @@ mod tests {
             outbox: VecDeque::new(),
             worker_lost: false,
             locking: false,
+            interface_active: true,
         };
         (session, incoming)
+    }
+
+    #[test]
+    fn network_pause_keeps_the_profile_open() {
+        let (_sender, events) = mpsc::sync_channel(4);
+        let (mut session, incoming) = with_channels(events);
+        session.state.phase = Phase::Open;
+        session.set_network_active(false);
+        assert!(session.cancellation.is_cancelled());
+        assert!(matches!(session.state.phase, Phase::Open));
+        assert!(!session.is_locking());
+        assert!(matches!(
+            incoming.try_recv().unwrap(),
+            Command::NetworkActive(false)
+        ));
+        session.set_network_active(true);
+        assert!(matches!(
+            incoming.try_recv().unwrap(),
+            Command::NetworkActive(true)
+        ));
+        assert!(matches!(session.state.phase, Phase::Open));
     }
 
     #[test]

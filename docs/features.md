@@ -796,6 +796,21 @@ change. the state is of 2026-11-21. the file of each module is in the
   lifecycle, and known limits are in [iOS client](ios.md). current
   unfinished work and checks: [iOS handover][ios-handover]. the iOS Home
   Screen shows Trust No One with [AppIcon][ios-launcher-icon].
+- iOS local background notifications:
+  [native controller](../apps/ios/native/Background.m) and
+  [notice policy](../crates/im-gui/src/model/background.rs). Settings >
+  Notifications is off by default. Enable keeps the unlocked profile in
+  memory, gates the interface with device authentication, and allows
+  BGAppRefreshTask sync with generic local alerts. no APNs. pause/resume
+  uses [session](../crates/im-app/src/session.rs) and
+  [worker](../crates/im-app/src/worker.rs); a hidden interface cannot mark
+  messages read. tests: `network_pause_keeps_the_profile_open`,
+  `paused_worker_keeps_the_vault_and_fetches_after_resume`,
+  `hidden_retained_interface_does_not_mark_messages_read`, notice policy
+  tests, and
+  [native tests](../apps/ios/tests/background/BackgroundTests.m).
+  scheduling and locked physical-device delivery are pending. usage and
+  exposure: [background notifications](ios.md#background-notifications).
 - iOS text size: UIKit supplies the Dynamic Type sizes of body text,
   footnotes, subheadlines and headlines. [the Rust bridge][ios-host]
   updates the GPUI theme and phone layout sizes when they change. the chat
@@ -1782,10 +1797,10 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## open work
 
-- planned iOS notifications use a separate relay with a different public
-  IP; only it contacts APNs. notifications are off by default and carry
-  only a generic signal plus required delivery/authentication fields. this
-  is an approved architecture, not an implemented feature. see
+- future iOS remote notifications use a separate relay with a different
+  public IP; only it contacts APNs. notifications are off by default and
+  carry only a generic signal plus required delivery/authentication fields.
+  this is an approved architecture, not an implemented feature. see
   [the iOS boundary](ios.md#planned-push-notification-boundary) and
   [backlog](backlog.md#ios-push-notifications).
 

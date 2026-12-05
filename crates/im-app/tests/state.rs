@@ -2508,3 +2508,27 @@ fn a_remove_by_a_name_of_two_devices_asks_nothing() {
         [Command::RemoveDevice(leaf, _)] if leaf.0 .0 == [3; 32]
     ));
 }
+
+#[test]
+fn hidden_retained_interface_does_not_mark_messages_read() {
+    let mut chat = chat("a", "ann");
+    chat.unread = 1;
+    chat.first_unread = Some(0);
+    chat.messages.push(message("hidden", false));
+    let dir = tempfile::tempdir().unwrap();
+    let mut session =
+        im_app::session::Session::new(dir.path().join("profile"), false)
+            .unwrap();
+    session.state = open(vec![chat.clone()]);
+    session.state.view_mut().at_bottom = true;
+    session.set_interface_active(false);
+    session.perform(Action::MarkRead);
+    assert!(matches!(
+        session.state.dispatch(Action::MarkRead).as_slice(),
+        [Command::MarkRead(_)]
+    ));
+    session.state.apply(Event::Read(snapshot(vec![chat])));
+    session.set_interface_active(true);
+    session.perform(Action::MarkRead);
+    assert!(session.state.dispatch(Action::MarkRead).is_empty());
+}

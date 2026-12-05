@@ -131,6 +131,22 @@ for each open profile:
 - at quit, a client waits at most a bounded time (`QUIT_LIMIT`) for the
   worker, so that the drafts and the read markers go out.
 
+on iOS, optional
+[background notifications](ios.md#background-notifications) retain the open
+worker and vault in memory. `Session::set_network_active` cancels network
+waits immediately on pause; ordered `NetworkActive` commands stop watchers
+or force a fresh sync on resume. cancellation resets on the session thread,
+so a queued resume cannot reset a newer pause.
+`Session::set_interface_active(false)` prevents read acknowledgements from
+hidden GUI observers. desktop and terminal defaults remain active.
+
+UIKit covers the interface while inactive. with the option off, it closes
+the vault as before. with the option on, it pauses network work until
+BGAppRefreshTask grants runtime. a 20-second timer and OS expiry pause it
+again. foreground authentication releases the cover and resumes ordinary
+sync. the cold-launch task has no vault and completes without networking.
+there is no persistent background service or fixed polling interval.
+
 ## one sync pass
 
 `Client::pass` in `crates/im-core/src/client/sync.rs`, in this order:

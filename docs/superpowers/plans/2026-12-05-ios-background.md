@@ -1,0 +1,108 @@
+# iOS background checks implementation plan
+
+> **For agentic workers:** use superpowers:executing-plans to implement
+> this approved owner request inline.
+
+**Goal:** optional background checks and generic local alerts, without
+APNs.
+
+**Architecture:** retain the worker and encrypted vault in memory. UIKit
+grants bounded runtime and protects the interface with device
+authentication. network cancellation and worker commands pause and resume
+sync without closing the vault.
+
+**Tech Stack:** Rust, UIKit, BackgroundTasks, UserNotifications,
+LocalAuthentication.
+
+**Spec:** [agreed design](../specs/2026-12-05-ios-background-design.md).
+
+## global constraints
+
+- notifications default off; no APNs or relay work.
+- no content or identifiers in local alerts.
+- never wait for network, disk, or authentication on the UI thread.
+- restart requires normal unlock; no key persistence change.
+- owner merges and pushes; keep work on its branch.
+
+## review focus
+
+- a cancelled authentication must keep the screen covered.
+- a background launch without a live session must do no sync.
+- expiry and disablement must stop work and pending alerts.
+- incoming messages must stay unread behind the cover.
+- file protection must allow encrypted sync writes while locked.
+
+## task 1: retained session and notification policy
+
+**Files:** session.rs and worker.rs in im-app; model/background.rs in
+im-gui.
+
+**Interfaces:** Session::set_network_active(bool) queues
+Command::NetworkActive(bool), cancellation is immediate on pause.
+BackgroundNotice::observe tracks unread incoming IDs and returns a generic
+alert decision only.
+
+- [x] add and run failing tests for pause/resume keeping Phase::Open and
+      for baseline, repeat, off, and foreground suppression.
+- [x] implement the methods and worker pause/resume; run session and worker
+      module tests and notification policy tests.
+
+## task 2: UIKit runtime and settings
+
+**Files:** apps/ios/native/Background.h and Background.m, main.m, Bridge.h,
+Info.plist, project.yml; apps/ios/rust/src/lib.rs; im-gui mobile.rs and
+views/devices.rs.
+
+**Interfaces:** native controller owns the opt-in, scheduler, runtime
+timer, notification permissions and screen authentication. Rust exposes
+open-session status, network pause/resume, and generic alert readiness. the
+phone Settings button opens a native notification choice with disclosure.
+
+- [x] connect the off-by-default setting and disclosure, persist no
+      secrets.
+- [x] retain only an open opted-in session, hide content, clear
+      visibility/read marking, and pause network work.
+- [x] implement BGAppRefreshTask with expiry, bounded runtime and no cold
+      unlock.
+- [x] implement cancellable device authentication and a close-profile
+      fallback; compile all native sources and build the simulator app.
+
+## task 3: documentation and final checks
+
+**Files:** README.md, docs/features.md, ios.md, architecture.md,
+storage.md, threat-model.md, backlog.md, code-map.md,
+superpowers/README.md.
+
+- [x] describe usage, default, exposure, restart and scheduling limits;
+      mark the stage started and then checked accurately.
+- [x] run the changed tests and their callers, fmt and scoped clippy; run
+      the full workspace once before final review.
+- [x] check Markdown and links; review the final diff and commit the
+      implementation. do not merge or push.
+
+## verification record
+
+- full workspace: 1982 passed, 6 ignored, 0 failures; one run before final
+  review. after the review fix, im-app unit tests: 69 passed; state tests:
+  139 passed. a named reopen regression failed before the fix and passed
+  after it. the whole workspace was not repeated after that local fix.
+- simulator build passed. native controller suite: 9 tests, including
+  cancelled/stale authentication, generic payloads, expiry, close fallback,
+  and recursive protection requests. the simulator omits the protection
+  class on file reads; the test records real file-manager requests.
+- review: two important findings fixed (network resume after profile close,
+  and protection reconciliation on launch); targeted re-review has no new
+  critical or important findings.
+- strict Clippy is blocked by the existing `items_after_test_module` in
+  unchanged [composer](../../../crates/im-gui/src/views/composer.rs). the
+  same check with only that lint allowed passed. Markdown checks have no
+  new diagnostics compared with master, and all relative file links exist.
+- real background scheduling, locked physical-device writes/delivery,
+  actual system Face ID/passcode UI and keyboard navigation remain live
+  checks. no physical app was installed or launched. iOS is outside release
+  0.1, so no release scenario marks changed.
+
+## links and references
+
+- [design](../specs/2026-12-05-ios-background-design.md)
+- [test rules](../../../AGENTS.md#tests)

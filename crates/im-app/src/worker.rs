@@ -132,6 +132,8 @@ impl Start {
 }
 
 pub enum Command {
+    /// Retain the vault, but pause network work outside iOS runtime.
+    NetworkActive(bool),
     Unlock {
         path: PathBuf,
         password: Zeroizing<String>,
@@ -785,7 +787,10 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             Event::Changed("Older messages asked for", client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
-        Command::Unlock { .. } | Command::Setup(_) | Command::Lock => {
+        Command::Unlock { .. }
+        | Command::Setup(_)
+        | Command::Lock
+        | Command::NetworkActive(_) => {
             return Err(anyhow!("already open"));
         }
     };
@@ -936,6 +941,7 @@ fn run(
     // HEARTBEAT.
     let mut watchers = Watchers::new(WATCH_WAIT);
     let mut polling = true;
+    let mut network_active = true;
     // a server that does not answer: the next pass after a pause, so
     // that it does not make a pass each second on the other servers
     let mut down = Backoff::default();
@@ -1046,7 +1052,17 @@ fn run(
                     }
                 }
             }
+            Ok(Command::NetworkActive(active)) => {
+                network_active = active;
+                if !active {
+                    watchers.stop();
+                } else {
+                    last_sync = Instant::now() - HEARTBEAT;
+                    asked = true;
+                }
+            }
             Ok(Command::Lock) => {
+                network_active = true;
                 watchers.stop();
                 polling = true;
                 down.reset();
@@ -1156,7 +1172,8 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         let since = last_sync.elapsed();
-        if !cancellation.is_cancelled()
+        if network_active
+            && !cancellation.is_cancelled()
             && ((idle && send_waiting_for_sync)
                 || woken
                 || ((asked || polling) && since >= POLL_EVERY)
@@ -1595,6 +1612,94 @@ mod tests {
         let plan = alice.watch_plan().unwrap();
         assert_eq!(plan.targets[0].logs.len(), before + 1);
         assert!(!plan.polled);
+    }
+
+    #[test]
+    fn lock_after_a_network_pause_restores_sync_on_password_unlock() {
+        let served = Served::new();
+        let (commands, events) = served.alice();
+        commands.send(Command::NetworkActive(false)).unwrap();
+        commands.send(Command::Lock).unwrap();
+        let limit = Duration::from_secs(4);
+        while !matches!(events.recv_timeout(limit).unwrap(), Event::Locked)
+        {
+        }
+        commands
+            .send(Command::Unlock {
+                path: served.root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let deadline = Instant::now() + limit;
+        while !matches!(
+            events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now())
+                )
+                .unwrap(),
+            Event::Update(..)
+        ) {}
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn paused_worker_keeps_the_vault_and_fetches_after_resume() {
+        let served = Served::new();
+        let (commands, events) = served.alice();
+        commands.send(Command::NetworkActive(false)).unwrap();
+        commands.send(Command::SetCodeWarning(false)).unwrap();
+        let limit = Duration::from_secs(4);
+        while !matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Changed(..)
+        ) {}
+        assert!(Vault::open(&served.root.path().join("a"), PASSWORD)
+            .err()
+            .unwrap()
+            .downcast_ref::<ProfileBusy>()
+            .is_some());
+        let mut bob = served.bob();
+        let text = "background pause keeps this unread שלום";
+        bob.send(served.chat.clone(), text).unwrap();
+        bob.push().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(1200);
+        loop {
+            match events.recv_timeout(
+                deadline.saturating_duration_since(Instant::now()),
+            ) {
+                Err(RecvTimeoutError::Timeout) => break,
+                Ok(Event::Synced(_) | Event::Update(..)) => {
+                    panic!("paused worker ran a sync pass")
+                }
+                Ok(_) => {}
+                Err(error) => panic!("worker stopped: {error}"),
+            }
+        }
+        commands.send(Command::NetworkActive(true)).unwrap();
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Event::Update(snapshot, _) = events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .unwrap()
+            {
+                if snapshot.chats.iter().any(|chat| {
+                    chat.unread > 0
+                        && chat.messages.iter().any(|message| {
+                            !message.outgoing
+                                && message.text.as_bytes()
+                                    == text.as_bytes()
+                        })
+                }) {
+                    break;
+                }
+            }
+        }
+        commands.send(Command::Quit).unwrap();
     }
 
     #[test]

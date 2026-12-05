@@ -415,18 +415,75 @@ events; the app delegate retains protected-data handling. this adopts the
 [scene lifecycle required by iOS 27][scene]. reconnecting the scene reuses
 the same GPUI session.
 
-the app covers its window immediately when it becomes inactive. entering
-background clears the visible session, cancels network waits, and queues
-draft writes before the vault close. the app requires unlock on return. a
-finite UIKit background task lets closure finish. the OS may suspend it
-before acknowledgement. in that case the UI stays empty until closure
-completes on resume. the cover is not a guarantee against screenshots taken
-while active, third-party keyboards, debugging, or residual toolkit
-allocations.
+the app covers its window immediately when it becomes inactive. by default,
+entering background clears the visible session, cancels network waits, and
+queues draft writes before the vault close. the app requires unlock on
+return. a finite UIKit background task lets closure finish. the OS may
+suspend it before acknowledgement; the UI stays empty until closure
+completes on resume. the cover is not a guarantee against screenshots while
+active, third-party keyboards, debugging, or residual toolkit allocations.
 
-there are no background delivery modes or APNs entitlements. sync works
-while open and resumes after unlock. suspended or terminated apps do not
-give timely new-message notifications; APNs remains a later integration.
+## background notifications
+
+Settings > Notifications is off by default. for example, tap Notifications,
+read the explanation, and choose Enable. only then does the app request
+local alert and sound permission. a device passcode must be available for
+screen authentication. if permission or storage preparation fails, the
+option stays off. there is no APNs registration, delivery token, relay, or
+Apple push entitlement in this mode.
+
+when on, the unlocked vault and the GUI session stay in process memory. the
+UI is covered and cannot mark incoming text read while hidden. after
+return, Face ID or the device passcode opens the screen. cancellation keeps
+the cover with Unlock and Close profile buttons; Close profile returns to
+the existing profile-password flow. this protects the screen, not the keys
+in memory. it does not change the profile-password or Keychain rules for a
+normal cold unlock.
+
+outside foreground runtime, the worker pauses networking and stops its
+watchers. BGAppRefreshTask resumes it in an iOS-granted window, with a
+20-second local limit and cancellation on OS expiry. a new request asks for
+a start no earlier than 15 minutes later. this is not a polling interval:
+iOS may delay or skip a task. Background App Refresh must be allowed in iOS
+Settings; power and system policy can further limit it. notifications do
+not hold the app running indefinitely.
+
+a background check shows only "New messages" for newly observed unread
+incoming text, with no sender, chat, message ID, text, or badge. it uses
+one fixed local notification identifier and suppresses repeated snapshots.
+outgoing text, saved messages, deleted text, and group event lines do not
+produce an alert. notification state contains only in-memory IDs and is not
+sent to Apple. no alert is produced for the initial baseline after opening
+a profile. notification permission never controls ordinary sync.
+
+enabling changes the app-support directory and existing profile files to
+NSFileProtectionCompleteUntilFirstUserAuthentication, so encrypted sync
+writes can finish while the phone is locked after its first unlock. vault
+encryption remains; no new password or key is stored. this also weakens OS
+file protection for the non-secret settings and file metadata. Disable
+cancels future refresh requests, stops notification work, removes the fixed
+pending/delivered alert, and restores complete file protection. ordinary
+foreground sync continues. the next background transition closes the
+profile as before.
+
+a killed process or device restart loses the retained vault. cold
+background launches never unlock a profile, display authentication, or
+check messages; open and unlock the app to resume. this mode cannot promise
+notifications after a force quit or timely delivery.
+
+verification:
+[native controller tests](../apps/ios/tests/background/BackgroundTests.m)
+cover default-off, cold launch, authentication refusal and stale success,
+expiry cancellation, close-profile fallback, recursive protection
+reconciliation requests, and generic payloads. the simulator does not
+report actual kernel file-protection classes; those need a physical check.
+[notice policy tests](../crates/im-gui/src/model/background.rs) cover
+baselines and repeated/foreground/off suppression.
+[session tests](../crates/im-app/src/session.rs) cover pause without
+closure. [worker tests](../crates/im-app/src/worker.rs) cover retained
+vault ownership and byte-equal incoming text after resume. real background
+scheduling and locked physical-device delivery remain pending; simulator
+and controlled API tests cannot establish either.
 
 ## planned push notification boundary
 
@@ -439,11 +496,13 @@ message server -> notification relay -> Apple APNs -> iPhone
 ```
 
 this is the selected architecture, not an implemented feature. the project
-has no APNs provider, push entitlements, or notification setting yet.
-implementation requires Apple Developer Program membership, an App ID with
-Push Notifications enabled, signing with that capability, provider
-credentials, and deployment of the separate relay. a third-party provider
-subscription is not required; the relay can be operated by the owner.
+has no APNs provider or push entitlements. the implemented notification
+setting currently controls only
+[background checks](#background-notifications). implementation requires
+Apple Developer Program membership, an App ID with Push Notifications
+enabled, signing with that capability, provider credentials, and deployment
+of the separate relay. a third-party provider subscription is not required;
+the relay can be operated by the owner.
 
 ### separation and payload
 
@@ -470,11 +529,11 @@ sync.
 
 ### consent and disabled state
 
-notifications are a separate setting, off by default. before enabling,
-explain the relay and Apple metadata exposure. while off, do not request
-notification permission, register with APNs, send a token to the relay or
-message server, or start notification-related network work. ordinary
-message sync remains independent.
+future remote notifications are a separate opt-in, off by default. before
+enabling, explain the relay and Apple metadata exposure. while off, do not
+request notification permission, register with APNs, send a token to the
+relay or message server, or start notification-related network work.
+ordinary message sync remains independent.
 
 disablement must stop new notification work, cancel notification retries,
 and remove earlier relay registrations. the implementation design must

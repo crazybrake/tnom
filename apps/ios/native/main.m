@@ -1,9 +1,11 @@
 #import "Bridge.h"
+#import "Background.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
 @interface ImApp : UIResponder <UIApplicationDelegate,
                               UIGestureRecognizerDelegate>
+@property(nonatomic, strong) ImBackground *background;
 @property(nonatomic, strong) CADisplayLink *frames;
 @property(nonatomic, strong) NSTimer *pump;
 @property(nonatomic, strong) UIView *cover;
@@ -20,10 +22,12 @@
 @property(nonatomic, assign) BOOL active;
 @property(nonatomic, assign) BOOL closingProfile;
 - (void)connectScene:(UIWindowScene *)scene;
+- (void)startProfile;
 - (void)resignActive;
 - (void)enterBackground;
 - (void)enterForeground;
 - (void)becomeActive;
+- (void)activate;
 - (void)textSizeChanged:(NSNotification *)notification;
 @end
 
@@ -140,6 +144,8 @@ static void wakeFrame(void *context) {
 - (BOOL)application:(UIApplication *)app
     didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.closing = UIBackgroundTaskInvalid;
+    self.background = [ImBackground new];
+    [self.background registerTasks];
     return YES;
 }
 - (void)connectScene:(UIWindowScene *)scene {
@@ -151,25 +157,26 @@ static void wakeFrame(void *context) {
     }
     self.window = [[ImWindow alloc] initWithWindowScene:scene];
     gpui_ios_set_embedded();
-    NSFileManager *files = NSFileManager.defaultManager;
-    NSURL *support = [files URLForDirectory:NSApplicationSupportDirectory
-                                 inDomain:NSUserDomainMask
-                        appropriateForURL:nil create:YES error:nil];
-    NSURL *parent = [support URLByAppendingPathComponent:@"im"
-                                           isDirectory:YES];
-    NSError *error = nil;
-    BOOL made = [files createDirectoryAtURL:parent
-               withIntermediateDirectories:YES attributes:@{
-                   NSFileProtectionKey: NSFileProtectionComplete
-               } error:&error];
-    BOOL protected = made && [files setAttributes:@{
-        NSFileProtectionKey: NSFileProtectionComplete
-    } ofItemAtPath:parent.path error:&error];
-    BOOL excluded = protected && [parent setResourceValue:@YES
-        forKey:NSURLIsExcludedFromBackupKey error:&error];
-    NSURL *profileURL = [parent URLByAppendingPathComponent:@"default"];
-    NSString *profile = profileURL.path;
-    if (!excluded || im_ios_start(profile.UTF8String) != 0) {
+    self.window.rootViewController = [UIViewController new];
+    [self.window makeKeyAndVisible];
+    NSURL *support = [NSFileManager.defaultManager
+        URLsForDirectory:NSApplicationSupportDirectory
+        inDomains:NSUserDomainMask].firstObject;
+    self.background.profileRoot = [support
+        URLByAppendingPathComponent:@"im" isDirectory:YES];
+    __weak ImApp *weakSelf = self;
+    [self.background prepareStorage:^(BOOL ok) {
+        if (!ok) {
+            [weakSelf showFailure];
+            return;
+        }
+        [weakSelf startProfile];
+    }];
+}
+- (void)startProfile {
+    NSURL *profile = [self.background.profileRoot
+        URLByAppendingPathComponent:@"default"];
+    if (im_ios_start(profile.path.UTF8String) != 0) {
         [self showFailure];
         return;
     }
@@ -181,6 +188,7 @@ static void wakeFrame(void *context) {
         return;
     }
     self.window.rootViewController = controller;
+    self.background.presenter = controller;
     self.window.backgroundColor = UIColor.systemBackgroundColor;
     self.editMenu = [[ImEditMenu alloc] initWithView:controller.view
                                              window:self.gpuiWindow];
@@ -217,6 +225,8 @@ static void wakeFrame(void *context) {
         selector:@selector(textSizeChanged:)
         name:UIContentSizeCategoryDidChangeNotification object:nil];
     [self textSizeChanged:nil];
+    if (self.window.windowScene.activationState
+        == UISceneActivationStateForegroundActive) [self becomeActive];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
        shouldReceiveTouch:(UITouch *)touch {
@@ -346,7 +356,9 @@ static void wakeFrame(void *context) {
 - (void)poll {
     if (!self.gpuiWindow) return;
     if (self.active) [self geometry];
-    if (!im_ios_poll() && (self.closingProfile || self.active)) {
+    BOOL locking = im_ios_poll();
+    [self.background poll];
+    if (!locking && (self.closingProfile || self.active)) {
         self.closingProfile = NO;
         [self endClosing];
     }
@@ -388,8 +400,10 @@ static void wakeFrame(void *context) {
 - (void)enterBackground {
     if (!self.gpuiWindow) return;
     im_native_cancel_biometry();
-    self.closingProfile = YES;
-    im_ios_background();
+    self.background.retained = im_ios_background();
+    self.closingProfile = !self.background.retained;
+    [self.background suspend];
+    if (self.background.retained) [self endClosing];
     gpui_ios_request_frame(self.gpuiWindow);
     gpui_ios_hide_keyboard(self.gpuiWindow);
     gpui_ios_did_enter_background(NULL);
@@ -402,10 +416,27 @@ static void wakeFrame(void *context) {
 }
 - (void)becomeActive {
     if (!self.gpuiWindow || self.active) return;
+    if (self.background.retained) {
+        [self hideContents];
+        __weak ImApp *weakSelf = self;
+        void (^activate)(void) = ^{ [weakSelf activate]; };
+        [self.background showUnlockButtonIn:self.cover
+            completion:activate close:activate];
+        [self.background authenticate:activate];
+        return;
+    }
+    [self activate];
+}
+- (void)activate {
+    if (!self.gpuiWindow || self.active
+        || UIApplication.sharedApplication.applicationState
+            != UIApplicationStateActive) return;
     if (!im_native_biometry_active(true)) return;
+    [self.background foreground];
     self.active = YES;
     [self textSizeChanged:nil];
     im_ios_active(true);
+    im_ios_network(true);
     gpui_ios_did_become_active(NULL);
     self.frames.paused = NO;
     [self poll];
@@ -421,8 +452,9 @@ static void wakeFrame(void *context) {
     [self.editMenu dismiss];
     self.backSettling = 0;
     [self hideContents];
-    self.closingProfile = YES;
-    im_ios_background();
+    self.background.retained = im_ios_background();
+    self.closingProfile = !self.background.retained;
+    [self.background suspend];
     [self poll];
 }
 - (void)applicationProtectedDataDidBecomeAvailable:(UIApplication *)app {

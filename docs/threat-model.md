@@ -249,6 +249,30 @@ authenticity in that case.
   `a_mark_for_other_keys_is_dropped`, and
   `a_check_of_a_member_not_seen_yet_is_kept`.
 
+### iOS retained background session
+
+- attack: a person or process with access to a locked phone reads retained
+  keys or weaker-protected files, or opens the returning chat screen.
+- accepted trade-off (owner, 2026-12-05): optional local background checks
+  keep the vault and decrypted GUI data in memory. encrypted files and
+  non-secret settings remain accessible to the app after the device's first
+  unlock. device authentication protects the returning interface; it does
+  not remove keys from memory or provide a cryptographic vault lock.
+  Disable restores complete OS file protection and close-on-background.
+- controls: default off, explicit disclosure before enabling, no new key
+  persistence, screen cover, cancellable authentication with stale-result
+  rejection, and no read acknowledgements behind the cover. failed or
+  cancelled authentication does not reveal content. Close profile returns
+  to the normal cryptographic unlock flow.
+- metadata: local alerts say only "New messages", with no userInfo, badge,
+  chat, sender, or message identifiers. no APNs traffic is sent. the own
+  server still observes the check's source address and timing.
+- evidence:
+  [native controller tests](../apps/ios/tests/background/BackgroundTests.m),
+  [session tests](../crates/im-app/src/session.rs), and
+  [notice policy tests](../crates/im-gui/src/model/background.rs). real
+  locked-device scheduling and file writes are not yet verified.
+
 ### i4: planned push relay metadata
 
 owner decision on 2026-11-30: the planned notification path is message

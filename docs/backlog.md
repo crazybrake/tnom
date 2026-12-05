@@ -454,11 +454,16 @@ timing, and the source address of a direct message-server connection. this
 hides the message server address from direct APNs requests; it does not
 prevent traffic correlation or give metadata-free push.
 
-status: architecture selected; implementation and deployment are pending.
-there is no provider, entitlement, or implemented notification setting.
-prerequisites are Apple Developer Program membership, push capability and
-signing, provider credentials, and a relay deployment. the owner can run
-the relay; no third-party notification subscription is required.
+status: the relay architecture is selected; APNs implementation and
+deployment remain pending. the first implemented option is
+[local background checks](ios.md#background-notifications), approved on
+2026-12-05. it retains the open profile in memory, uses system-granted
+runtime, and sends no APNs requests. it does not replace timely remote
+delivery. there is no APNs provider or push entitlement. the current
+notification setting controls local background checks only. prerequisites
+are Apple Developer Program membership, push capability and signing,
+provider credentials, and a relay deployment. the owner can run the relay;
+no third-party notification subscription is required.
 
 remaining design: authenticated relay routing, token registration and
 rotation, storage and log retention, rate limits, revocation, and offline
@@ -469,9 +474,9 @@ down. no local-only alert is a substitute for background remote delivery.
 see [the planned iOS boundary](ios.md#planned-push-notification-boundary)
 and
 [the disclosure threat](threat-model.md#i4-planned-push-relay-metadata).
-the earlier no-APNs implementation remains the current state: sync runs
-while active and resumes after unlock. no timely delivery while suspended
-or terminated has been implemented.
+the local background option provides best-effort checks only while the
+process retains an open profile. termination requires another normal
+unlock. no timely delivery while suspended or terminated is promised.
 
 ## slow tests
 

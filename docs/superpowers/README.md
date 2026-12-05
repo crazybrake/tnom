@@ -44,6 +44,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| iOS background checks | [design](specs/2026-12-05-ios-background-design.md) | [plan](plans/2026-12-05-ios-background.md) | implemented and checked on `feat/ios-background-notifications`; not merged; physical background delivery pending |
 | device lifecycle and verifiable state | [draft ADR](../adr/0005-device-lifecycle-and-verifiable-state.md) | no plan | draft for owner discussion on `docs/keybase-architecture-adr`; no implementation |
 | iOS local rebase onto master | owner request, 2026-12-02 | [record](plans/2026-12-02-ios-local-rebase.md) | local rebase and integration checks complete; not merged |
 | access Accept diagnostics | design in plan; owner report | [plan](plans/2026-12-02-access-accept-diagnostics.md) | Accept confirmed on granting iPhone; recipient access check pending |

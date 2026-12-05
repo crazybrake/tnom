@@ -678,6 +678,13 @@ impl DevicesSheet {
             );
             card =
                 card.child(super::phone_theme::controls(&self.bridge, cx));
+            card = card.child(
+                super::form_button("notification-settings", cx)
+                    .label("Notifications…")
+                    .on_click(|_, _, _| {
+                        crate::mobile::notification_settings();
+                    }),
+            );
             card = card.child(super::appearance::controls(
                 &self.bridge,
                 view,

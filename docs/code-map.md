@@ -246,6 +246,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [`bridge.rs`](../crates/im-gui/src/bridge.rs): `Bridge`, the app session
   for the views.
 - [`assets.rs`](../crates/im-gui/src/assets.rs): the icons.
+- [background notice model](../crates/im-gui/src/model/background.rs):
+  in-memory baselines and generic alert decisions for unread incoming IDs.
 - [`platform/`](../crates/im-gui/src/platform/): the Keychain with Touch ID
   (`macos.rs`, `fake.rs`).
 - [phone theme](../crates/im-gui/src/views/phone_theme.rs): applies the
@@ -325,6 +327,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   landscape geometry for the phone views.
 - [iOS UIKit host][ios-native]: embeds GPUI and handles window,
   lifecycle, and native text input.
+- [iOS background controller](../apps/ios/native/Background.m): opt-in,
+  local alerts, bounded background runtime, and retained-screen
+  authentication.
+- [iOS background native tests](../apps/ios/tests/background/BackgroundTests.m):
+  controlled OS replies with the production controller, in an isolated
+  [host](../apps/ios/tests/background/main.m), through the
+  [runner](../apps/ios/test-background.sh).
 - [iOS input probe][ios-probe]: the initial keyboard experiment.
 - [iOS input handoff](../apps/ios/input_handoff.rs): Objective-C reference
   ownership and window backpointers, shared by the backend and host tests.

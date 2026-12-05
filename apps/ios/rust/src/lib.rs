@@ -15,8 +15,10 @@ use gpui_component::input::{
     SelectToStartOfLine,
 };
 use gpui_component::ActiveTheme;
+use im_app::state::Phase;
 use im_gui::bridge::Bridge;
 use im_gui::mobile::{MenuFeedback, Mobile, TextSizes};
+use im_gui::model::background::BackgroundNotice;
 use im_gui::model::mobile::Insets;
 use im_gui::views::Root;
 use std::cell::RefCell;
@@ -35,6 +37,9 @@ struct Shared {
     bridge: Entity<Bridge>,
     screen: Entity<PhoneRoot>,
     window: AnyWindowHandle,
+    notice: BackgroundNotice,
+    pending_notice: bool,
+    notice_context: Option<(bool, bool)>,
 }
 impl Global for Shared {}
 
@@ -159,6 +164,9 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     bridge,
                     screen: screen.clone(),
                     window: window.window_handle(),
+                    notice: BackgroundNotice::default(),
+                    pending_notice: false,
+                    notice_context: None,
                 });
                 cx.new(|cx| gpui_component::Root::new(screen, window, cx))
             });
@@ -284,6 +292,43 @@ pub extern "C" fn im_ios_poll() -> bool {
         if changed {
             screen.update(cx, |_, cx| cx.notify());
         }
+        let enabled = unsafe { im_native_background_enabled() };
+        let background = !screen.read(cx).active;
+        let context = Some((enabled, background));
+        if !changed && cx.global::<Shared>().notice_context == context {
+            return locking;
+        }
+        let session = &bridge.read(cx).session;
+        let open = matches!(session.state.phase, Phase::Open);
+        let ids: Vec<String> = session
+            .state
+            .snapshot
+            .chats
+            .iter()
+            .filter(|chat| !chat.saved && chat.unread > 0)
+            .flat_map(|chat| {
+                chat.messages
+                    .iter()
+                    .skip(chat.first_unread.unwrap_or(chat.messages.len()))
+                    .filter(|message| {
+                        !message.outgoing
+                            && !message.deleted
+                            && message.event.is_none()
+                    })
+                    .map(|message| format!("{}:{}", chat.id, message.id))
+            })
+            .collect();
+        let shared = cx.global_mut::<Shared>();
+        shared.notice_context = context;
+        let alert = shared.notice.observe(
+            enabled && open,
+            background,
+            ids.iter().map(String::as_str),
+        );
+        shared.pending_notice = enabled
+            && open
+            && background
+            && (shared.pending_notice || alert);
         locking
     })
     .unwrap_or(false)
@@ -293,7 +338,11 @@ pub extern "C" fn im_ios_poll() -> bool {
 pub extern "C" fn im_ios_active(active: bool) {
     update(|cx| {
         if let Some(shared) = cx.try_global::<Shared>() {
-            let screen = shared.screen.clone();
+            let (screen, bridge) =
+                (shared.screen.clone(), shared.bridge.clone());
+            bridge.update(cx, |bridge, _| {
+                bridge.session.set_interface_active(active);
+            });
             screen.update(cx, |screen, cx| {
                 screen.active = active;
                 cx.notify();
@@ -302,26 +351,90 @@ pub extern "C" fn im_ios_active(active: bool) {
     });
 }
 
+extern "C" {
+    fn im_native_background_enabled() -> bool;
+}
+
 #[no_mangle]
-pub extern "C" fn im_ios_background() {
+pub extern "C" fn im_ios_session_open() -> bool {
+    update(|cx| {
+        cx.try_global::<Shared>().is_some_and(|shared| {
+            matches!(
+                shared.bridge.read(cx).session.state.phase,
+                Phase::Open
+            )
+        })
+    })
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_take_notice() -> bool {
+    update(|cx| {
+        if cx.try_global::<Shared>().is_none() {
+            return false;
+        }
+        std::mem::take(&mut cx.global_mut::<Shared>().pending_notice)
+    })
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_network(active: bool) {
     update(|cx| {
         let Some(shared) = cx.try_global::<Shared>() else { return };
-        let (bridge, screen) =
-            (shared.bridge.clone(), shared.screen.clone());
-        screen.update(cx, |screen, cx| {
-            screen.active = false;
-            screen.content = None;
-            cx.notify();
+        let bridge = shared.bridge.clone();
+        bridge.update(cx, |bridge, _| {
+            bridge.session.set_network_active(active);
         });
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_close_profile() {
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else { return };
+        let bridge = shared.bridge.clone();
         bridge.update(cx, |bridge, cx| {
             bridge.session.lock();
-            bridge
-                .session
-                .state
-                .set_auto_select(im_app::view::ViewId::MAIN, false);
             cx.notify();
         });
     });
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_background() -> bool {
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else {
+            return false;
+        };
+        let (bridge, screen) =
+            (shared.bridge.clone(), shared.screen.clone());
+        let keep = unsafe { im_native_background_enabled() }
+            && matches!(bridge.read(cx).session.state.phase, Phase::Open);
+        screen.update(cx, |screen, cx| {
+            screen.active = false;
+            if !keep {
+                screen.content = None;
+            }
+            cx.notify();
+        });
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.set_interface_active(false);
+            if keep {
+                bridge.session.set_network_active(false);
+            } else {
+                bridge.session.lock();
+                bridge
+                    .session
+                    .state
+                    .set_auto_select(im_app::view::ViewId::MAIN, false);
+            }
+            cx.notify();
+        });
+        keep
+    })
+    .unwrap_or(false)
 }
 
 #[no_mangle]

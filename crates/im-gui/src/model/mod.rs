@@ -1,5 +1,6 @@
 //! Pure view models. No GPUI and no macOS types here.
 pub mod avatar;
+pub mod background;
 pub mod banners;
 pub mod chat_menu;
 pub mod chats;

@@ -47,6 +47,16 @@ pub fn content_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
+pub fn notification_settings() {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        extern "C" {
+            fn im_native_notification_settings();
+        }
+        im_native_notification_settings();
+    }
+}
+
 pub fn password_input(secure: bool) {
     #[cfg(target_os = "ios")]
     unsafe {

@@ -59,3 +59,5 @@ targets:
           - "-framework AudioToolbox"
           - "-ObjC"
           - "-framework LocalAuthentication"
+          - "-framework BackgroundTasks"
+          - "-framework UserNotifications"

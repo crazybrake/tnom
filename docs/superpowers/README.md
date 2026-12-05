@@ -76,7 +76,7 @@ state is in the table below.
 | device removal: any own device, with the password | [design](specs/2026-12-03-device-removal-design.md) | [plan](plans/2026-12-04-device-removal.md) | merged |
 | device removal residuals: self log tokens, return to a chat | [design](specs/2026-12-04-removal-residuals-design.md) | [plan](plans/2026-12-04-removal-residuals.md) | merged |
 | removal fixes and server statistics | [design](specs/2026-12-05-removal-fixes-and-stats-design.md) | [plan](plans/2026-12-05-removal-fixes-and-stats.md) | merged |
-| device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | done on its branch `feat/removal-security`; final review clean; not merged |
+| device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | merged |
 | load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | merged; run 1 passed, report in `docs/load.md` |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |

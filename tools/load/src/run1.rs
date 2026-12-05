@@ -136,7 +136,7 @@ pub fn timetable(people: usize, minutes: u64, seed: u64) -> Vec<Step> {
     steps
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
@@ -160,28 +160,38 @@ fn tool_binary() -> Result<PathBuf> {
         .context("tnom-load not found: build it with --release")
 }
 
-/// Raises the soft limit of open files: `tnomd` and the relays hold a
-/// descriptor for each connection. The children get the same limit.
-fn raise_open_files() {
-    // the macOS kernel refuses a soft limit over OPEN_MAX
-    const WANT: libc::rlim_t = 10_240;
+/// Raises the soft limit of open files to `want` if it is lower:
+/// `tnomd` and the relays hold a descriptor for each connection. The
+/// children get the same limit. Gives the soft limit after the change.
+/// When the kernel refuses `want` (over `kern.maxfilesperproc`), the
+/// next try is `OPEN_MAX`, 10 240.
+pub(crate) fn raise_open_files(want: u64) -> u64 {
+    const OPEN_MAX: libc::rlim_t = 10_240;
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: the calls only read and write this struct.
     unsafe {
         if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
-            return;
+            return 0;
         }
-        let want = WANT.min(limit.rlim_max);
+        let want = (want as libc::rlim_t).min(limit.rlim_max);
         if limit.rlim_cur < want {
+            let old = limit.rlim_cur;
             limit.rlim_cur = want;
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                limit.rlim_cur = OPEN_MAX.min(want).max(old);
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+            }
+        }
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return 0;
         }
     }
+    limit.rlim_cur
 }
 
 /// Makes the run directory with mode 0700. A directory with files in it
 /// is refused: a run starts clean.
-fn prepare(dir: &Path) -> Result<PathBuf> {
+pub(crate) fn prepare(dir: &Path) -> Result<PathBuf> {
     if dir.exists() {
         ensure!(
             std::fs::read_dir(dir)?.next().is_none(),
@@ -197,13 +207,13 @@ fn prepare(dir: &Path) -> Result<PathBuf> {
 
 /// SIGTERM or SIGINT to the tool: the run stops, and each child stops
 /// with it (the clients, then `tnomd`).
-static STOP: AtomicBool = AtomicBool::new(false);
+pub(crate) static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_stop(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-fn catch_stop() {
+pub(crate) fn catch_stop() {
     let handler = on_stop as extern "C" fn(libc::c_int);
     // SAFETY: the handler only stores to an atomic.
     unsafe {
@@ -219,7 +229,7 @@ pub fn run(args: &Args) -> Result<bool> {
     ensure!(args.people >= 2, "a run needs at least 2 people");
     ensure!(args.minutes >= 1, "a run needs at least 1 minute");
     let dir = prepare(&args.dir)?;
-    raise_open_files();
+    raise_open_files(10_240);
     catch_stop();
     let mut found = report::Run1 {
         people: args.people,
@@ -275,7 +285,7 @@ struct Clients {
 /// The ms that the machine slept between two checks: the wall clock
 /// ran `wall_ms` and the monotonic clock `mono` (which stops in a sleep
 /// on macOS). A difference of `SLEEP_GAP_MS` or less is jitter.
-fn slept(wall_ms: u64, mono: Duration) -> Option<u64> {
+pub(crate) fn slept(wall_ms: u64, mono: Duration) -> Option<u64> {
     let gap = wall_ms.saturating_sub(mono.as_millis() as u64);
     (gap > SLEEP_GAP_MS).then_some(gap)
 }

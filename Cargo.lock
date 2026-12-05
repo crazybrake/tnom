@@ -8616,12 +8616,16 @@ dependencies = [
  "im-app",
  "im-core",
  "im-net",
+ "im-token",
+ "im-wire",
  "libc",
  "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "zeroize",
 ]
 

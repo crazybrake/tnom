@@ -1,11 +1,12 @@
 //! Load and crash tests with real `tnom` code and a real `tnomd`.
-//! A later task adds the subcommand `run2`.
 
 mod check;
 mod client;
+mod conn;
 mod relay;
 mod report;
 mod run1;
+mod run2;
 mod sample;
 mod server;
 mod setup;
@@ -82,6 +83,36 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         dir: PathBuf,
     },
+    /// Run 2: tnomd and a protocol driver. Each connection holds a
+    /// `watch`; a pool of other connections appends at the rate of
+    /// each step until the append p99 is over 1 s or over 1 % of the
+    /// appends are refused; then one step with long requests. Writes
+    /// DIR/report.md; exit 0 when the run is valid, 1 when not
+    Run2 {
+        /// Connections with a `watch`: one for each simulated person
+        #[arg(long, default_value_t = 1000, value_name = "COUNT")]
+        connections: usize,
+        /// Appends a second of each step, in order
+        #[arg(
+            long,
+            value_delimiter = ',',
+            default_value = "50,100,200,500,1000,2000",
+            value_name = "RATES"
+        )]
+        steps: Vec<u32>,
+        /// Seconds of each step
+        #[arg(long, default_value_t = 60, value_name = "SECONDS")]
+        seconds: u64,
+        /// Connections that append, apart from the `watch` ones
+        #[arg(long, default_value_t = 256, value_name = "COUNT")]
+        appenders: usize,
+        /// Worker threads of the driver
+        #[arg(long, default_value_t = 4, value_name = "COUNT")]
+        threads: usize,
+        /// Directory of the run: empty or not there
+        #[arg(long, value_name = "DIR")]
+        dir: PathBuf,
+    },
     /// Run a raw TCP relay until the process stops
     Relay {
         /// Address to listen on, for example 127.0.0.1:7500
@@ -118,6 +149,25 @@ fn main() -> Result<()> {
             let args = run1::Args { people, minutes, seed, dir };
             let passed = run1::run(&args)?;
             std::process::exit(if passed { 0 } else { 1 });
+        }
+        Command::Run2 {
+            connections,
+            steps,
+            seconds,
+            appenders,
+            threads,
+            dir,
+        } => {
+            let args = run2::Args {
+                connections,
+                steps,
+                seconds,
+                dir,
+                appenders,
+                threads,
+            };
+            let found = run2::run(&args)?;
+            std::process::exit(if found.valid() { 0 } else { 1 });
         }
         Command::Relay { listen, to } => {
             let relay = relay::Relay::start(listen, to)?;

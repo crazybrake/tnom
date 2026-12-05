@@ -424,9 +424,14 @@ defines the selected architecture. no push implementation is present yet.
   after the removal, so until then the removed device keeps write; a direct
   chat in which the creator or the peer runs a client with no
   `direct-access-v1` never rotates, so the removed device keeps the write
-  token of that chat; an older own device of the creator cannot write in a
-  direct chat after a rotation until it updates; a message sent in a chat
-  between the loss and the return of a device is not readable by it; a
+  token of that chat; an older own device of the creator loses write in a
+  direct chat until the next rotation (nothing sends a missed
+  `direct_access` record again, and its cursor has moved past it); the caps
+  of a chat are kept per person and the last caps record of a person wins,
+  so with own devices on mixed builds an updated device can name
+  `direct-access-v1` for the person, and then an older device of that
+  person (on either side) loses write when it rotates; a message sent in a
+  chat between the loss and the return of a device is not readable by it; a
   removed primary leaves the new primary with no roots until the recovery
   key (backlog).
 - evidence: `the_removed_device_leaves_each_chat`,
@@ -436,6 +441,8 @@ defines the selected architecture. no push implementation is present yet.
   `a_removal_rotates_the_self_log_tokens`,
   `a_manager_removal_rotates_the_group_at_once`,
   `a_removal_in_a_direct_chat_rotates_its_tokens`,
+  `a_peer_without_the_direct_access_cap_gets_no_rotation`,
+  `the_rekey_of_an_adopt_keeps_the_direct_tokens`,
   `an_add_that_renames_a_staying_device_is_refused`,
   `a_remover_keeps_its_tokens_over_an_older_tokens_record`,
   `a_lost_device_gets_the_group_back_with_its_history`.

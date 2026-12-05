@@ -928,7 +928,8 @@ older client of the peer names no `direct-access-v1`, so the chat does not
 rotate and no record goes to it: it keeps write, and so does the removed
 device. an older own device of the holder skips the kind and shows "NAME
 sent a message from a newer version; update the app"; it reads the chat and
-cannot write after a rotation until it updates.
+loses write in that chat until the next rotation: nothing sends a missed
+`direct_access` record again, and its cursor has moved past it.
 
 ### removal, demotion, and leaving
 
@@ -1476,10 +1477,13 @@ from the own root are ignored.
 one rule serves each chat feature: a feature is on in a chat when each
 other writer of the chat named it in its caps record (`chat_has`). a client
 keeps the names of each person and does not drop a name that it does not
-know. the names of this version are `devices-v1`, `access-v1`, and
-`direct-access-v1` (the [direct chat tokens](#direct-chat-tokens)). a
-feature that needs more (`devices-v1` also needs the leaf capability below)
-states it.
+know. the caps of a chat are kept per person, and the last caps record of a
+person wins: with own devices on mixed builds, an updated device can name
+`direct-access-v1` for the person, and then an older device of that person
+(on either side) loses write in the chat when it rotates. the names of this
+version are `devices-v1`, `access-v1`, and `direct-access-v1` (the
+[direct chat tokens](#direct-chat-tokens)). a feature that needs more
+(`devices-v1` also needs the leaf capability below) states it.
 
 the record goes again after a commit adds a new person to a group, because
 a new member cannot read older epochs. it also goes again when this build

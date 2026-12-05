@@ -1805,6 +1805,11 @@ found while building the removal of a device (2026-12-04):
   primary and wait for ever (a group and a direct chat).
 - the self group check does not constrain the order of the device list or
   the fields of a new entry.
+- caps per leaf (a feature is on only when each leaf of each person named
+  it), or send the `direct_access` record again to a leaf whose append is
+  refused.
+- `lost_leaf` counts leaves per person: one commit that removes and adds a
+  device of the same person gives no rotation (no such commit today).
 
 ## device removal residuals, stage 2 follow-ups
 

@@ -57,7 +57,8 @@ a removed device must lose each power that it had. three powers stay today:
   it would lose write in the chat for good. so with an older peer the chat
   keeps its tokens, and the removed device keeps write (a known residual).
   an older own device of the holder skips the record: it reads the chat and
-  cannot write until it updates.
+  loses write in that chat until the next rotation: nothing sends a missed
+  `direct_access` record again, and its cursor has moved past it.
 - a commit removes a device when a person has fewer leaves after it. the
   rekey of an adopt changes the leaf of the maker and removes none: no
   rotation.

@@ -891,7 +891,10 @@ impl Client {
                     continue;
                 };
                 let chat = &mut state.chats[index];
-                if chat.pending_commit.is_some() {
+                // a saved rotation goes to the service first: a new one
+                // in its place could lose its tokens
+                if chat.pending_commit.is_some() || chat.rotation.is_some()
+                {
                     left.push(gid.clone());
                     continue;
                 }
@@ -1467,13 +1470,28 @@ impl Client {
 
 /// Starts a commit that takes the `gone` leaves of the own root from a
 /// chat: by the group rules in a group, as a device change in a direct
-/// chat.
+/// chat. In a group where the own person holds the manage token, the
+/// removed device held it too: the commit then rotates the write and
+/// manage tokens, so that the service refuses the old ones before the
+/// append, with no other member online.
 fn remove_leaves(
     conn: &rusqlite::Connection,
     chat: &mut Chat,
     gone: Vec<MemberId>,
 ) -> Result<()> {
     if chat.kind == crate::group::GroupKind::Group {
+        let manager = chat
+            .group_state
+            .as_ref()
+            .is_some_and(|group| group.holds_manage(&chat.own));
+        let rotation = match (manager, chat.manage.clone()) {
+            (true, Some(old_manage)) => Some(Rotation {
+                write: token()?,
+                manage: token()?,
+                old_manage,
+            }),
+            _ => None,
+        };
         let plan = chat_crypto::Plan {
             adds: Vec::new(),
             removes: Vec::new(),
@@ -1481,14 +1499,24 @@ fn remove_leaves(
             state: None,
             own_name: None,
         };
-        return super::group::start_commit(
+        super::group::start_commit(
             conn,
             chat,
             plan,
             Vec::new(),
             Vec::new(),
             false,
-        );
+        )?;
+        // The commit holds no token, so it is saved with the rotation;
+        // a stop between the steps loses nothing. After the merge each
+        // member that holds a token gets the new ones.
+        if rotation.is_some() {
+            chat.rotation = rotation;
+            if let Some(pending) = chat.pending_commit.as_mut() {
+                pending.rotated = true;
+            }
+        }
+        return Ok(());
     }
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let peer = chat.peer.clone().ok_or_else(invalid)?;

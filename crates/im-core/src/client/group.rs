@@ -537,6 +537,16 @@ impl Client {
             return self.read_log(id);
         }
         self.rotate(id)?;
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_group_rotation {
+            let state = self.state()?;
+            let chat = &state.chats[state.chat_index(id)?];
+            if chat.pending_commit.as_ref().is_some_and(|pending| {
+                pending.rotated && pending.seq.is_none()
+            }) {
+                return Err(anyhow!("stopped after the group rotation"));
+            }
+        }
         self.append_commit(id)?;
         self.read_log(id)?;
         let state = self.state()?;

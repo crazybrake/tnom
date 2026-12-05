@@ -1709,6 +1709,89 @@ fn a_peer_manager_rotates_after_a_device_removal() -> Result<()> {
     Ok(())
 }
 
+/// The old write and manage tokens of a group chat are refused.
+fn assert_group_refused(
+    fixture: &Fixture,
+    (log, write): (im_wire::LogId, im_wire::Token),
+    manage: im_wire::Token,
+) -> Result<()> {
+    assert!(unauthorized(old_append(fixture, (log.clone(), write))));
+    let rotate = fixture.mailbox().request(Operation::RotateTokens {
+        log,
+        manage,
+        read_hash: Fixed([1; 32]),
+        write_hash: Fixed([2; 32]),
+        manage_hash: Fixed([3; 32]),
+    });
+    assert!(unauthorized(rotate));
+    Ok(())
+}
+
+/// After the removal, bob takes the new tokens and sends a text that
+/// the phone reads.
+fn bob_sends_after_rotation(
+    phone: &mut Client,
+    bob: &mut Client,
+    b_group: &str,
+) -> Result<()> {
+    let team = only_chat_of(phone, "Team")?;
+    for _ in 0..3 {
+        settle(&mut [&mut *bob, &mut *phone])?;
+    }
+    bob.send(b_group.to_owned(), "after the rotation")?;
+    settle(&mut [&mut *bob, &mut *phone])?;
+    let texts = texts(phone, &team)?;
+    assert!(texts.iter().any(|(text, _)| text == "after the rotation"));
+    Ok(())
+}
+
+#[test]
+fn a_manager_removal_rotates_the_group_at_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_first, mut phone, mut laptop, mut bob, _, b_group) =
+        chats_and_devices(&fixture)?;
+    // alice owns the group: the laptop holds write and manage
+    let team = only_chat_of(&laptop, "Team")?;
+    let kept = laptop.log_write(&team)?;
+    let manage = laptop.chat_manage(&team)?.expect("the manage token");
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    // only the phone runs: no other member rotates for it
+    for _ in 0..8 {
+        phone.sync()?;
+    }
+    assert_group_refused(&fixture, kept, manage)?;
+    bob_sends_after_rotation(&mut phone, &mut bob, &b_group)
+}
+
+#[test]
+fn a_stop_after_the_group_rotation_goes_on() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_first, mut phone, mut laptop, mut bob, _, b_group) =
+        chats_and_devices(&fixture)?;
+    let team = only_chat_of(&laptop, "Team")?;
+    let kept = laptop.log_write(&team)?;
+    let manage = laptop.chat_manage(&team)?.expect("the manage token");
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.stop_after_group_rotation(true);
+    phone.remove_device(&leaf, PASSWORD)?;
+    let mut stopped = false;
+    for _ in 0..8 {
+        if phone.sync().is_err() {
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped, "no rotating removal commit");
+    drop(phone);
+    let mut phone = fixture.reopen("d2")?;
+    for _ in 0..8 {
+        phone.sync()?;
+    }
+    assert_group_refused(&fixture, kept, manage)?;
+    bob_sends_after_rotation(&mut phone, &mut bob, &b_group)
+}
+
 #[test]
 fn a_lost_removal_commit_takes_no_leaf() -> Result<()> {
     let fixture = Fixture::new()?;

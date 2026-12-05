@@ -20,10 +20,13 @@ the owner decided on 2026-11-21:
   iOS client waits for a later release.
 - stages: gateways E, devices 3b, devices 3c, async I/O part 1 (the server
   on tokio, `watch`), the residuals of device removal, and the load tests
-  are in 0.1. an async client core (async I/O part 2) is out of 0.1
-  (2026-12-05): the clients keep a synchronous core on a worker thread, and
-  the screen never waits ([coding style](rules/code.md), "waits and
-  locks").
+  are in 0.1. the load tests of 0.1 are 100 real clients with crashes and
+  the capacity of the server with 1000 and 10 000 connections of a protocol
+  driver (2026-12-05, [load.md](load.md)); a run of 1000 or more real
+  clients comes after 0.1. an async client core (async I/O part 2) is out
+  of 0.1 (2026-12-05): the clients keep a synchronous core on a worker
+  thread, and the screen never waits ([coding style](rules/code.md), "waits
+  and locks").
 - name: the product is `tnom`, "Trust No One Messenger" (2026-11-24). the
   executables are `tnom`, `tnom-gui`, and `tnomd`, and each code starts
   with `tnom:`.
@@ -139,8 +142,8 @@ and 3c are merged. the order of the work up to the release:
 1. removal fixes and server statistics: the cheap residuals of device
    removal, the test hooks out of the executables, and new totals and dates
    in `stats.json`.
-2. the load tests with 1000 and 10 000 people and with crashes: before the
-   other work, so that what they find is found early.
+2. the load tests: 100 real clients with crashes, and the server with 1000
+   and 10 000 connections; done, see [load.md](load.md).
 3. the security residuals of device removal: tokens of a direct chat, the
    manage token of a removed device of a manager, the names in a self group
    commit. each with a short design.

@@ -8607,6 +8607,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tnom-load"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "tokio"
 version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

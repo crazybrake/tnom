@@ -19,10 +19,9 @@ device removes another, with the password) are merged to `master`.
 device removal residuals (the rotation of the self log tokens, the return
 of a live own device to its chats) are merged to `master`.
 
-next: the other residuals of device removal ([backlog](../backlog.md),
-"device removal residuals"), then the load tests; both are in release 0.1.
-an async client core is out of 0.1. see
-[the next stages](#the-next-stages).
+next: removal fixes and server statistics, then the load tests; the order
+up to the release is in [release 0.1](../release.md), "blockers". an async
+client core is out of 0.1. see [the next stages](#the-next-stages).
 
 ## how a stage goes
 
@@ -97,8 +96,9 @@ state is in the table below.
 
 ## the next stages
 
-the order: the residuals of device removal, load tests. the iOS client
-comes later.
+the order: removal fixes and server statistics, load tests, the security
+residuals of device removal, the fixes from the load tests, live checks,
+the release ([release 0.1](../release.md)). the iOS client comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

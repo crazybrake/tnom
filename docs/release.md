@@ -134,8 +134,20 @@ found on 2026-11-21:
 
 the defects of [BUGS.md](../BUGS.md) that block a scenario are in part 0 of
 stage E ([plans](superpowers/README.md), "the next stages"). stages E, 3b,
-and 3c are merged. the stages that are still open: the residuals of device
-removal and the load tests.
+and 3c are merged. the order of the work up to the release:
+
+1. removal fixes and server statistics: the cheap residuals of device
+   removal, the test hooks out of the executables, and new totals and dates
+   in `stats.json`.
+2. the load tests with 1000 and 10 000 people and with crashes: before the
+   other work, so that what they find is found early.
+3. the security residuals of device removal: tokens of a direct chat, the
+   manage token of a removed device of a manager, the names in a self group
+   commit. each with a short design.
+4. the fixes that the load tests ask for.
+5. the live checks of the owner, scenario by scenario (a list of steps for
+   each).
+6. the release steps below.
 
 ## links and references
 

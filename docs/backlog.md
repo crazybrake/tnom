@@ -1777,18 +1777,29 @@ proposal:
 
 found while building the removal of a device (2026-12-04):
 
-- a direct chat has no rotation of its tokens: a removed device can still
-  append records that nobody can read to a direct log, at the rate limit. a
-  rotation needs a way to give the new write token to the peer.
 - the recovery key (scenario B of the multi-device design): a device that
   removed the primary becomes the primary with no roots, and cannot link a
   new device.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
-- a removed device of a manager keeps the manage token of a group until the
-  owner, online, rotates it.
-- a self group commit can change the names and dates of the staying
-  devices: the check compares only the leaves and the primary.
+- a removed device of a member with write but no manage keeps the write
+  token of a group until an owner device rotates.
+- after a lost commit, `queue_access` runs while `own.removing` still holds
+  the device; if the removal is then abandoned after a rotation, a staying
+  device may miss its access record (nothing queues it again).
+- a group device add refused with `Unauthorized` is final
+  (`drop_refused_add`): after a rotation of the group, a new device of a
+  member can lose the group (a direct chat waits for the token).
+- the outbox at `MAX_OUTBOX` skips an access or `direct_access` record with
+  no trace, and nothing queues it again: the peer waits for ever.
+- `sync_group` appends before it reads the log: a member with an old write
+  token may not read the access record in that pass.
+- no test of two creator devices that race to rotate a direct chat.
+- in a direct chat, a device add refused with `Unauthorized` that is not a
+  rotation (a really wrong token) waits with no end and shows no problem;
+  cap it by tries or age, then drop it and show a problem.
+- the self group check does not constrain the order of the device list or
+  the fields of a new entry.
 
 ## device removal residuals, stage 2 follow-ups
 

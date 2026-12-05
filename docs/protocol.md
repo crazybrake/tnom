@@ -897,6 +897,33 @@ holds the manage token, only when the record names the current read token,
 and only for its own rights. a record is sealed when it is sent, not when
 it is queued, so it carries the tokens of that moment.
 
+### direct chat tokens
+
+a direct chat has a write token for both persons and a manage token that
+the creator holds, on each of its devices. when a commit of the chat
+removes a leaf (a device of the creator or of the peer), the device that
+holds the manage token rotates: `rotate_tokens` with new write and manage
+tokens and the same read token (old manage token first, then the new one;
+two refusals mean that another device rotated first). the rotation is saved
+before the call. after the commit merged, that device sends one
+`direct_access` record to each leaf of the chat but itself and the removed
+leaves, in the epoch after the removal. it is an MLS application message:
+`{"kind":"direct_access","version":1,"to":<member id>,"sealed":<bytes>}`.
+`sealed` is an access record (HPKE as in the access records above) over
+`{read, write, manage}`: `write` always, `manage` only for a leaf of the
+holder's own root. a receiver takes it only when `to` is its own leaf, the
+sender is the creator of the chat, the version is 1, and `read` is the
+current read token; it then sets its write token, and the manage token only
+when the sender is its own person. a removed leaf holds no key of the new
+epoch and gets no record, so it keeps only its old tokens, which the
+service refuses.
+
+an append of a text or of a device add that the service refuses with
+`Unauthorized` waits for the new token and goes again after the record. an
+older client skips the kind and shows "NAME sent a message from a newer
+version; update the app"; it reads the chat and cannot write after a
+rotation until it updates.
+
 ### removal, demotion, and leaving
 
 when a member loses the write or manage token, the committer first calls

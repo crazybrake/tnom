@@ -1464,6 +1464,22 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_removed_notice_shows`,
   `the_remove_form_sends_the_password_of_a_removal`,
   `remove_shows_on_other_devices_only`.
+- security residuals of a removal: the self group check keeps the name and
+  date of each staying device (`open_self`, tests
+  `an_add_that_renames_a_staying_device_is_refused`,
+  `a_removal_that_changes_a_staying_device_is_refused`); a removal by a
+  manager rotates the group tokens in the same commit (`remove_leaves`,
+  `removed_leaves` filter of the access records; tests
+  `a_manager_removal_rotates_the_group_at_once`,
+  `a_lost_removal_race_gives_no_tokens_to_the_removed`,
+  `a_stop_after_the_group_rotation_goes_on`); a direct chat rotates its
+  tokens (`client/direct_tokens.rs`, `App::DirectAccess`, `sync_direct`;
+  tests `a_removal_in_a_direct_chat_rotates_its_tokens`,
+  `a_peer_removal_in_a_direct_chat_rotates_its_tokens`,
+  `a_new_peer_device_joins_after_a_direct_rotation`,
+  `a_direct_rotation_goes_on_after_a_restart` in
+  `im-evidence/tests/devices.rs`; unit `an_old_client_skips_direct_access`
+  in `client/state.rs`).
 - self log tokens and the return to a chat: each own device takes the leaf
   records of another own device as bindings; the primary gives the self log
   tokens to each listed device (`SelfApp::Tokens`); a removal rotates them

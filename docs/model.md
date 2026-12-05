@@ -93,7 +93,7 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 | the move of chats | `transfer.rs` | the primary adds a new device to each chat, one by one, with a pause of 5 to 60 s after each add; the two devices talk by self events (offer, leaf, link, key package, welcome) |
 | `ask_history` and the move of history | `history_move.rs` | the primary uploads the history of each chat to a transfer log, in parts; the new device downloads it |
 | `saved_chat` | `saved.rs` | the saved messages, kept on each own device |
-| `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`), at once; a live device that did not tell its leaves goes too, and comes back by the return below; the remover with the manage token of the self log rotates it (`rotate_self`) and gives the new tokens to each staying device (`SelfApp::Tokens`); the owner of a group then rotates its tokens |
+| `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`), at once; a live device that did not tell its leaves goes too, and comes back by the return below; the remover with the manage token of the self log rotates it (`rotate_self`) and gives the new tokens to each staying device (`SelfApp::Tokens`); the self group check also keeps the name and date of each staying device; a manager's removal (the own person holds the manage token of a group) rotates the group tokens in the same commit, and a direct chat rotates its tokens at once: the holder of its manage token rotates and sends a `direct_access` record to each leaf that stays; the owner of a group where the remover has no manage token rotates later |
 | the return to a chat | `transfer.rs`, `devices.rs` | a device that a removal took from a chat marks it lost (`Chat.lost`, `Problem::Lost`), commits and sends nothing in it, and tells the primary once (`SelfApp::Lost`); the primary starts a new transfer of that chat to the device and shows a notice; the device replaces the MLS group and keeps the chat record, history, own data, and the verification of the same peer key; its waiting texts of the chat show as failed. a primary that a removal took from a chat sends nothing and is not brought back (`Problem::LostPrimary`): the person leaves the chat and asks a member for a new add. a chat lost for good (on the primary, or a failed join at a return) drops its waiting deletions too. the primary drops each transfer to a removed device and sends it no welcome. a lost chat refuses a send and a deletion. a person can leave a lost chat. a message sent between the loss and the return is not readable by the returned device |
 
 in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
@@ -104,9 +104,6 @@ proposals), `commit_proposals`, `join_group`, `seal_to_member`,
 
 ## what does not exist yet
 
-- a rotation of the tokens of a direct chat: there is none; a removed
-  device can append records that nobody can read to a direct log, at its
-  rate limit.
 - the recovery key: a primary that took the role from a removed primary
   holds no roots, so it cannot link a new device
   (`DeviceProblem::NoRoots`).

@@ -393,35 +393,45 @@ defines the selected architecture. no push implementation is present yet.
 - control: any other own device removes it after the profile password
   (`remove_device`): it leaves the self group and, at once and with no wait
   for any device, each chat (each leaf of the own root that no staying
-  device named); the owner of each group rotates its write and manage
-  tokens; the remover rotates the write and manage tokens of the self log
-  (the read token stays) and gives the new ones to the staying devices
-  inside the self group. a device that a removal took from a chat by
-  mistake marks it lost and the primary brings it back; a primary that
-  loses a chat this way leaves it and asks for a new add. the removed
-  device holds no key of a later epoch, so it reads no new message, and its
-  appends to a group are refused. the password keeps a thief with an
-  unlocked device from removing the other devices.
-- limit: the removed device keeps what it read before; it can still append
-  records that nobody can read to a direct log, at the rate limit (a direct
-  chat has no rotation); it keeps its own server registration, which the
-  server cannot tell from others (anonymous tokens). a thief who knows the
-  password can remove the owner's devices; each own device holds the manage
-  token of the self log, so a stolen device can rotate it first and lock
-  the other devices out of the self log: the person then needs a new self
-  log (backlog); the race of two rotations ends with one winner, and the
-  other commit is dropped; a removal by a device with no manage token does
-  no rotation, so the removed device keeps the self log write token, and
-  the manage token if it had one (a stolen primary of before the self log
-  token change); a removed device of a manager keeps the manage token of a
-  group until the owner rotates; a message sent in a chat between the loss
-  and the return of a device is not readable by it; a removed primary
-  leaves the new primary with no roots until the recovery key (backlog).
+  device named); the person that removes holds the manage token of a group:
+  its removal commit rotates the write and manage tokens of the group,
+  saved with the commit; in a direct chat the holder of the manage token
+  rotates and sends the new tokens, sealed, to the leaves that stay; the
+  owner of a group where the remover has no manage token rotates later; the
+  remover rotates the write and manage tokens of the self log (the read
+  token stays) and gives the new ones to the staying devices inside the
+  self group. a device that a removal took from a chat by mistake marks it
+  lost and the primary brings it back; a primary that loses a chat this way
+  leaves it and asks for a new add. the removed device holds no key of a
+  later epoch, so it reads no new message, and its appends to a group or to
+  a direct chat are refused. the self group check refuses a commit that
+  changes the name or the date of a staying device. the password keeps a
+  thief with an unlocked device from removing the other devices.
+- limit: the removed device keeps what it read before; it keeps its own
+  server registration, which the server cannot tell from others (anonymous
+  tokens). a thief who knows the password can remove the owner's devices;
+  each own device holds the manage token of the self log, so a stolen
+  device can rotate it first and lock the other devices out of the self
+  log: the person then needs a new self log (backlog); the race of two
+  rotations ends with one winner, and the other commit is dropped; a
+  removal by a device with no manage token does no rotation, so the removed
+  device keeps the self log write token, and the manage token if it had one
+  (a stolen primary of before the self log token change); a removed device
+  of a member that has write but no manage token in a group keeps the write
+  token until an owner device rotates; a removed device that holds the
+  manage token of a direct chat or group can rotate first (as for the self
+  log); an older client of a peer cannot write in a direct chat after a
+  rotation until it updates; a message sent in a chat between the loss and
+  the return of a device is not readable by it; a removed primary leaves
+  the new primary with no roots until the recovery key (backlog).
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,
   `a_wrong_password_removes_nothing`,
   `a_removal_rotates_the_self_log_tokens`,
+  `a_manager_removal_rotates_the_group_at_once`,
+  `a_removal_in_a_direct_chat_rotates_its_tokens`,
+  `an_add_that_renames_a_staying_device_is_refused`,
   `a_remover_keeps_its_tokens_over_an_older_tokens_record`,
   `a_lost_device_gets_the_group_back_with_its_history`.
 

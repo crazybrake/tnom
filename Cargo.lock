@@ -8613,6 +8613,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hex",
+ "im-app",
  "im-core",
  "im-net",
  "libc",
@@ -8621,6 +8622,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+im-app = { path = "../../crates/im-app" }
 im-core = { path = "../../crates/im-core" }
 im-net = { path = "../../crates/im-net" }
 libc.workspace = true
@@ -19,6 +20,7 @@ hex.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zeroize.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 
 [dev-dependencies]

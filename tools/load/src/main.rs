@@ -1,9 +1,10 @@
 //! Load and crash tests with real `tnom` code and a real `tnomd`.
-//! Later tasks add the subcommands `setup`, `client`, `run1`, `run2`.
+//! Later tasks add the subcommands `run1` and `run2`.
 
 // the runs of later tasks use the modules; until then parts are unused
 #![allow(dead_code)]
 
+mod client;
 mod relay;
 mod server;
 mod setup;
@@ -43,6 +44,26 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         cut_vouchers: PathBuf,
     },
+    /// Run one person of a run with no screen until SIGTERM. The
+    /// password comes from the manifest in DIR, not from the command
+    /// line. The lines go to DIR/p{PERSON}.jsonl.
+    Client {
+        /// Directory of the setup, with the manifest
+        #[arg(long, value_name = "DIR")]
+        dir: PathBuf,
+        /// Index of the person in the manifest
+        #[arg(long, value_name = "INDEX")]
+        person: usize,
+        /// Seed of the schedule
+        #[arg(long, default_value_t = 1, value_name = "NUMBER")]
+        seed: u64,
+        /// Start of the run, UNIX ms; a restart gives the same value
+        #[arg(long, value_name = "UNIX_MS")]
+        start: u64,
+        /// End of the sends, UNIX ms; after it the client only receives
+        #[arg(long, value_name = "UNIX_MS")]
+        until: u64,
+    },
     /// Run a raw TCP relay until the process stops
     Relay {
         /// Address to listen on, for example 127.0.0.1:7500
@@ -69,6 +90,11 @@ fn main() -> Result<()> {
                 manifest.chats.len()
             );
             Ok(())
+        }
+        Command::Client { dir, person, seed, start, until } => {
+            let args = client::Args { dir, person, seed, start, until };
+            let code = client::run(&args)?;
+            std::process::exit(code);
         }
         Command::Relay { listen, to } => {
             let relay = relay::Relay::start(listen, to)?;

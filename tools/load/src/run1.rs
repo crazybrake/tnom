@@ -38,6 +38,9 @@ const QUIET_MS: u64 = 120_000;
 const LEAD_MS: u64 = 10_000;
 /// A client quits in 12 s after SIGTERM; a little more for the exit.
 const CLIENT_QUIT_WAIT: Duration = Duration::from_secs(15);
+/// A wall clock that runs ahead of the monotonic clock by more than
+/// this between two checks means the machine slept.
+const SLEEP_GAP_MS: u64 = 5_000;
 /// A wait for a planned time checks the clients this often.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 /// The clients whose CPU and memory are sampled.
@@ -265,6 +268,16 @@ struct Clients {
     until: u64,
     /// The running child of each person; `None` while it is down.
     children: Vec<Option<Child>>,
+    /// The monotonic and the wall clock (UNIX ms) at the last check.
+    clock: (Instant, u64),
+}
+
+/// The ms that the machine slept between two checks: the wall clock
+/// ran `wall_ms` and the monotonic clock `mono` (which stops in a sleep
+/// on macOS). A difference of `SLEEP_GAP_MS` or less is jitter.
+fn slept(wall_ms: u64, mono: Duration) -> Option<u64> {
+    let gap = wall_ms.saturating_sub(mono.as_millis() as u64);
+    (gap > SLEEP_GAP_MS).then_some(gap)
 }
 
 impl Clients {
@@ -320,14 +333,28 @@ impl Clients {
 
     /// Waits until the planned time `at` (UNIX ms) and watches the
     /// clients on the way. A SIGTERM or SIGINT to the tool ends the wait
-    /// with an error.
+    /// with an error. A sleep of the machine goes into `sleeps`: the
+    /// events that were due then came together, so the run is invalid.
     fn wait_until(
         &mut self,
         at: u64,
         problems: &mut Vec<String>,
+        sleeps: &mut Vec<String>,
     ) -> Result<()> {
         loop {
             self.ended(self.start, problems);
+            let (mono, wall) = (Instant::now(), now_ms());
+            let (last_mono, last_wall) = self.clock;
+            let wall_ms = wall.saturating_sub(last_wall);
+            if let Some(gap) = slept(wall_ms, mono - last_mono) {
+                let at = last_wall.saturating_sub(self.start) as f64;
+                sleeps.push(format!(
+                    "the machine slept for {:.0} s at {:.1} s",
+                    gap as f64 / 1000.0,
+                    at / 1000.0
+                ));
+            }
+            self.clock = (mono, wall);
             if STOP.load(Ordering::SeqCst) {
                 bail!("the run was stopped by a signal");
             }
@@ -456,6 +483,7 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
         start,
         until,
         children: (0..args.people).map(|_| None).collect(),
+        clock: (Instant::now(), now_ms()),
     };
     let killed: Vec<usize> = steps
         .iter()
@@ -482,8 +510,9 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
     // UNIX ms of the start and the end of each cut
     let mut cuts: Vec<(u64, u64)> = Vec::new();
     let problems = &mut found.client_problems;
+    let sleeps = &mut found.sleeps;
     for step in &steps {
-        clients.wait_until(start + step.at, problems)?;
+        clients.wait_until(start + step.at, problems, sleeps)?;
         match step.action {
             Action::KillServer => {
                 killed_at.insert(None, now_ms());
@@ -518,9 +547,9 @@ fn drive(args: &Args, dir: &Path, found: &mut report::Run1) -> Result<()> {
         let at = now_ms().saturating_sub(start);
         found.events.push((at, describe(step.action, plan.cut.len())));
     }
-    clients.wait_until(until, problems)?;
+    clients.wait_until(until, problems, sleeps)?;
     found.events.push((until - start, "end of the sends".to_owned()));
-    clients.wait_until(until + QUIET_MS, problems)?;
+    clients.wait_until(until + QUIET_MS, problems, sleeps)?;
     clients.stop_all(problems);
     found
         .events
@@ -738,6 +767,18 @@ mod tests {
         assert!(short
             .iter()
             .any(|s| matches!(s.action, Action::KillClient(_, true))));
+    }
+
+    #[test]
+    fn a_sleep_is_a_wall_clock_ahead_of_the_monotonic_one() {
+        let second = Duration::from_secs(1);
+        // no gap
+        assert_eq!(slept(1_000, second), None);
+        // a small jitter of the clocks
+        assert_eq!(slept(1_300, second), None);
+        assert_eq!(slept(900, second), None);
+        // the machine slept 10 s
+        assert_eq!(slept(11_000, second), Some(10_000));
     }
 
     #[test]

@@ -234,6 +234,9 @@ pub struct Run1 {
     pub events: Vec<(u64, String)>,
     /// A client that ended when it should not, or quit late.
     pub client_problems: Vec<String>,
+    /// Each sleep of the machine in the run: the timetable fired late,
+    /// so the run is invalid.
+    pub sleeps: Vec<String>,
     pub check: Option<String>,
     /// The first findings of the check, one for each line.
     pub findings: Vec<String>,
@@ -255,6 +258,7 @@ pub struct Run1 {
 impl Run1 {
     pub fn passed(&self) -> bool {
         self.error.is_none()
+            && self.sleeps.is_empty()
             && self.check_passed
             && self.client_problems.is_empty()
             && self.integrity.as_ref().is_some_and(Vec::is_empty)
@@ -275,6 +279,9 @@ pub fn run1(run: &Run1) -> String {
     let mut out = String::new();
     let verdict = if run.passed() { "pass" } else { "fail" };
     let _ = writeln!(out, "# run 1\n");
+    for sleep in &run.sleeps {
+        let _ = writeln!(out, "- invalid run: {sleep}");
+    }
     let _ = writeln!(out, "- verdict: {verdict}");
     let _ = writeln!(
         out,
@@ -581,6 +588,11 @@ mod tests {
         };
         assert!(run.passed());
         assert!(run1(&run).contains("- verdict: pass"));
+        run.sleeps.push("the machine slept for 10 s at 5.0 s".into());
+        let text = run1(&run);
+        assert!(text.starts_with("# run 1\n\n- invalid run: the machine"));
+        assert!(text.contains("- verdict: fail"), "{text}");
+        run.sleeps.clear();
         run.error = Some("setup failed".into());
         let text = run1(&run);
         assert!(text.contains("- verdict: fail"), "{text}");

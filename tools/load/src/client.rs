@@ -44,6 +44,8 @@ const POLL: Duration = Duration::from_millis(200);
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The sends again of one text after its first failure.
 const MAX_RETRIES: u32 = 5;
+/// A retry waits at most this long for a snapshot after the failure.
+const CHECK_WAIT: Duration = Duration::from_secs(10);
 /// The exit code when the worker did not stop in `QUIT_LIMIT`.
 pub const QUIT_LATE: i32 = 2;
 
@@ -306,6 +308,9 @@ struct Retry {
     body: Zeroizing<String>,
     /// The earliest time of the next send.
     at: Instant,
+    /// The time of the failure; `CHECK_WAIT` after it the text goes
+    /// again with no snapshot.
+    failed_at: Instant,
     /// The failures of this text so far.
     failures: u32,
     /// A snapshot after the failure did not have the text.
@@ -332,7 +337,7 @@ impl Sender {
             return Ok(());
         }
         let (slot_chat, body, fresh) = match &self.retry {
-            Some(retry) if retry.checked && Instant::now() >= retry.at => {
+            Some(retry) if retry.due(Instant::now()) => {
                 (retry.chat, retry.body.clone(), false)
             }
             Some(_) => return Ok(()),
@@ -385,10 +390,12 @@ impl Sender {
         if failures > MAX_RETRIES {
             return Some(body);
         }
+        let now = Instant::now();
         self.retry = Some(Retry {
             chat,
             body,
-            at: Instant::now() + RETRY_AFTER,
+            at: now + RETRY_AFTER,
+            failed_at: now,
             failures,
             checked: false,
         });
@@ -402,6 +409,10 @@ impl Sender {
         &mut self,
         own: impl IntoIterator<Item = (usize, &'a str)>,
     ) -> Option<(usize, Zeroizing<String>)> {
+        // a retry on its way gets its own `Sent` or `SendFailed`
+        if self.waiting {
+            return None;
+        }
         let retry = self.retry.as_mut()?;
         let found = own.into_iter().any(|(chat, body)| {
             chat == retry.chat && body == retry.body.as_str()
@@ -412,6 +423,66 @@ impl Sender {
         }
         self.retry.take().map(|retry| (retry.chat, retry.body))
     }
+
+    /// Takes one event: `own` is the own texts of its snapshot, if it
+    /// has one. Returns the lines to write; each text gets one `sent`
+    /// line in each path.
+    fn on_event<'a>(
+        &mut self,
+        own: Option<impl IntoIterator<Item = (usize, &'a str)>>,
+        outcome: Outcome,
+    ) -> Vec<Line> {
+        let mut lines = Vec::new();
+        if let Some(own) = own {
+            if let Some((chat, body)) = self.see(own) {
+                lines.push(Line::Sent(chat, body));
+            }
+        }
+        match outcome {
+            Outcome::Sent(chat, body) => {
+                self.waiting = false;
+                if self.retry.as_ref().is_some_and(|retry| {
+                    chat == Some(retry.chat) && body == retry.body
+                }) {
+                    self.retry = None;
+                }
+                if let Some(chat) = chat {
+                    lines.push(Line::Sent(chat, body));
+                }
+            }
+            Outcome::Failed(chat, body, why) => {
+                self.waiting = false;
+                if let Some(chat) = chat {
+                    if let Some(body) = self.failed(chat, body) {
+                        lines.push(Line::Skip(chat, body, why));
+                    }
+                }
+            }
+            Outcome::Other => {}
+        }
+        lines
+    }
+}
+
+impl Retry {
+    fn due(&self, now: Instant) -> bool {
+        now >= self.at
+            && (self.checked || now >= self.failed_at + CHECK_WAIT)
+    }
+}
+
+/// The result of a send in an event; the chat is the manifest index.
+enum Outcome {
+    Sent(Option<usize>, Zeroizing<String>),
+    Failed(Option<usize>, Zeroizing<String>, &'static str),
+    Other,
+}
+
+/// A line of the file that an event gives.
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    Sent(usize, Zeroizing<String>),
+    Skip(usize, Zeroizing<String>, &'static str),
 }
 
 /// The own texts of a snapshot: the manifest index and the text.
@@ -551,33 +622,31 @@ pub fn run(args: &Args) -> Result<i32> {
             Ok(event) => {
                 if let Some(snapshot) = snapshot_of(&event) {
                     log.scan(snapshot, &index)?;
-                    let own = own_texts(snapshot, &index);
-                    if let Some((chat, body)) = sender.see(own) {
-                        log.sent(&body, chat)?;
-                    }
                 }
-                match event {
+                let own = snapshot_of(&event)
+                    .map(|snapshot| own_texts(snapshot, &index));
+                let chat_of = |id: &String| index.get(id).copied();
+                let outcome = match &event {
                     Event::Sent(id, body, _) => {
-                        sender.waiting = false;
-                        if let Some(&chat) = index.get(&id) {
-                            log.sent(&body, chat)?;
-                        }
+                        Outcome::Sent(chat_of(id), body.clone())
                     }
                     Event::SendFailed(id, body, problem) => {
-                        sender.waiting = false;
                         eprintln!(
                             "p{}: a send failed: {problem}",
                             args.person
                         );
-                        let Some(&chat) = index.get(&id) else {
-                            continue;
-                        };
-                        if let Some(body) = sender.failed(chat, body) {
-                            log.skip(&body, chat, problem)?;
-                        }
+                        Outcome::Failed(chat_of(id), body.clone(), problem)
                     }
                     Event::Stopped => bail!("the profile worker stopped"),
-                    _ => {}
+                    _ => Outcome::Other,
+                };
+                for line in sender.on_event(own, outcome) {
+                    match line {
+                        Line::Sent(chat, body) => log.sent(&body, chat)?,
+                        Line::Skip(chat, body, why) => {
+                            log.skip(&body, chat, why)?
+                        }
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -762,6 +831,43 @@ mod tests {
             panic!("no next send");
         };
         assert_eq!(next.as_str(), "p3-c2-n7");
+    }
+
+    #[test]
+    fn a_retry_that_goes_through_writes_one_sent_line() {
+        let (commands, incoming) = std::sync::mpsc::sync_channel(4);
+        let mut sender = sender();
+        let body = || Zeroizing::new("p3-c2-n6".to_owned());
+        let failed = Outcome::Failed(Some(2), body(), "no");
+        assert!(sender
+            .on_event(None::<[(usize, &str); 0]>, failed)
+            .is_empty());
+        let lines =
+            sender.on_event(Some([(2, "p3-c2-n5")]), Outcome::Other);
+        assert!(lines.is_empty());
+        sender.retry.as_mut().unwrap().at = Instant::now();
+        sender.push(&commands).unwrap();
+        assert!(incoming.try_recv().is_ok());
+        // the `Sent` snapshot has the text: still one line
+        let lines = sender.on_event(
+            Some([(2, "p3-c2-n5"), (2, "p3-c2-n6")]),
+            Outcome::Sent(Some(2), body()),
+        );
+        assert_eq!(lines, [Line::Sent(2, body())]);
+        assert!(sender.retry.is_none());
+        // a later snapshot writes no line either
+        let lines =
+            sender.on_event(Some([(2, "p3-c2-n6")]), Outcome::Other);
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn a_retry_goes_with_no_snapshot_after_the_check_wait() {
+        let mut sender = sender();
+        sender.failed(2, Zeroizing::new("p3-c2-n6".to_owned()));
+        let retry = sender.retry.as_ref().unwrap();
+        assert!(!retry.due(retry.failed_at + RETRY_AFTER));
+        assert!(retry.due(retry.failed_at + CHECK_WAIT));
     }
 
     #[test]

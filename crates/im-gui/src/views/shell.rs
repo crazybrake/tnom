@@ -571,6 +571,15 @@ impl Shell {
         }
         self.narrow = Narrow::Chat;
         self.save_phone_screen(true, cx);
+        if crate::mobile::is_phone(cx) {
+            // List selection can precede the chat becoming visible.
+            super::perform_quiet_in(
+                &self.bridge,
+                self.view,
+                Action::MarkRead,
+                cx,
+            );
+        }
         if crate::mobile::is_phone(cx) && self.sidebar.read(cx).search_open
         {
             self.sidebar
@@ -2082,6 +2091,64 @@ mod tests {
         cx.update(|window, cx| {
             let shown = screen.read(cx).layout(window, cx);
             assert!(!shown.list && shown.chat && shown.back);
+        });
+    }
+
+    #[gpui::test]
+    fn phone_list_keeps_new_messages_unread_until_chat_open(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.update(|window, cx| {
+            window.activate_window();
+            screen.update(cx, |shell, cx| shell.back(cx));
+        });
+        cx.run_until_parked();
+        bridge.update(cx, |bridge, cx| {
+            let mut snapshot = bridge.session.state.snapshot.clone();
+            let chat = &mut snapshot.chats[0];
+            chat.unread = 1;
+            chat.first_unread = Some(0);
+            chat.messages.push(crate::model::fixtures::message(
+                "unopened",
+                "new while list is visible",
+                false,
+            ));
+            bridge.session.state.apply(Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let shell = screen.read(cx);
+            assert!(shell.layout(window, cx).list);
+            assert!(!shell.layout(window, cx).chat);
+        });
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.set_main_chat_visible(true);
+            let commands = bridge.session.state.dispatch(Action::MarkRead);
+            assert!(matches!(commands.as_slice(),
+                [im_app::worker::Command::MarkRead(id)] if id == "a"));
+            bridge.session.set_main_chat_visible(false);
+            let snapshot = bridge.session.state.snapshot.clone();
+            bridge.session.state.apply(Event::Read(snapshot));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| {
+                shell.open_chat("a".into(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        bridge.update(cx, |bridge, _| {
+            assert!(bridge
+                .session
+                .state
+                .dispatch(Action::MarkRead)
+                .is_empty());
         });
     }
 

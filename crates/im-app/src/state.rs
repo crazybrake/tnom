@@ -2369,7 +2369,10 @@ impl AppState {
             Action::MarkRead => {
                 let chat = self.active_chat();
                 let unread = chat.is_some_and(|chat| chat.unread > 0);
-                if self.cur().at_bottom
+                let visible =
+                    self.current != ViewId::MAIN || self.main_chat_visible;
+                if visible
+                    && self.cur().at_bottom
                     && unread
                     && !self.cur().read_pending
                 {

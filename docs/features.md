@@ -815,7 +815,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   gates, badge permission on enabled launch, and disablement cleanup. no
   APNs. pause/resume uses [session](../crates/im-app/src/session.rs) and
   [worker](../crates/im-app/src/worker.rs); a hidden interface cannot mark
-  messages read. tests: `network_pause_keeps_the_profile_open`,
+  messages read. the phone list also blocks read markers for its hidden
+  selected chat; opening that chat restores normal reading. regressions:
+  `phone_list_does_not_mark_the_hidden_selected_chat_read`,
+  `hidden_phone_main_does_not_block_reading_in_another_view`, and
+  `phone_list_keeps_new_messages_unread_until_chat_open`. tests:
+  `network_pause_keeps_the_profile_open`,
   `paused_worker_keeps_the_vault_and_fetches_after_resume`,
   `hidden_retained_interface_does_not_mark_messages_read`, notice policy
   tests, and

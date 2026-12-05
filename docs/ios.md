@@ -480,17 +480,19 @@ local notification identifier and suppresses repeated snapshots. the icon
 badge shows the number of distinct unread incoming messages, excluding
 saved messages, deleted messages, outgoing text, and group events. for
 example, three unread incoming messages show badge 3; reading all of them
-clears it. opening the app alone does not clear unread messages. updates
-run after normal sync/read changes and during granted background checks,
-with no extra network requests or timers. a closed profile keeps the last
-known badge until the next unlock. enabling requests badge permission as
-well as alerts and sound; existing enabled installations request these
-options again on launch. the count is visible to iOS and anyone who can see
-the app icon. outgoing text, saved messages, deleted text, and group event
-lines do not produce an alert. notification state contains only in-memory
-IDs and is not sent to Apple. no alert is produced for the initial baseline
-after opening a profile. notification permission never controls ordinary
-sync.
+clears it. opening the app alone does not clear unread messages. the list
+can retain an internal chat selection for navigation; this does not make
+that chat visible or permit read markers. opening the chat explicitly
+permits normal reading when its feed is at the bottom. updates run after
+normal sync/read changes and during granted background checks, with no
+extra network requests or timers. a closed profile keeps the last known
+badge until the next unlock. enabling requests badge permission as well as
+alerts and sound; existing enabled installations request these options
+again on launch. the count is visible to iOS and anyone who can see the app
+icon. outgoing text, saved messages, deleted text, and group event lines do
+not produce an alert. notification state contains only in-memory IDs and is
+not sent to Apple. no alert is produced for the initial baseline after
+opening a profile. notification permission never controls ordinary sync.
 
 enabling changes the app-support directory and existing profile files to
 NSFileProtectionCompleteUntilFirstUserAuthentication, so encrypted sync

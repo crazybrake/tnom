@@ -64,7 +64,8 @@ messenger. GPUI is selected for the iOS client, now in development. iOS
 Settings > Notifications offers background checks without APNs, off by
 default. for example, choose Enable to permit a generic "New messages"
 alert and an unread incoming-message badge when iOS gives the app runtime.
-the badge also updates as messages are read. the unlocked profile stays in
+the badge also updates as messages are read. returning to the phone chat
+list keeps messages in hidden chats unread. the unlocked profile stays in
 memory; Face ID or the device passcode protects the returning screen.
 checks stop after process termination until the next normal unlock. there
 is no app-imposed start delay or fixed delivery interval. iOS chooses each

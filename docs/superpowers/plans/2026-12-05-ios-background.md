@@ -221,6 +221,35 @@ and was installed in place on the connected iPhone without launch.
 automatic phone scheduling and physical badge display remain unverified.
 release 0.1 excludes iOS, so no scenario marks change.
 
+## hidden selected chat read follow-up
+
+owner report on 2026-12-05: entering the app makes new messages read
+without opening their chats. reproduced in the state and phone-shell
+regressions: the list retains a selected chat, whose hidden feed observes
+new snapshots and issues MarkRead when the app window is active. the
+background interface guard no longer blocks it after foreground return.
+
+require the main chat to be visible before dispatching MarkRead, using the
+existing main_chat_visible flag. preserve independent secondary views and
+desktop/terminal defaults. explicitly retry MarkRead when the phone opens
+the chat after making it visible, so list-to-chat ordering cannot suppress
+normal reading.
+
+regressions: state test
+`phone_list_does_not_mark_the_hidden_selected_chat_read` and GUI test
+`phone_list_keeps_new_messages_unread_until_chat_open` failed before the
+fix and pass after it. the latter covers actual feed observation while the
+list is visible, then explicit chat opening. also cover reading from an
+independent secondary view while the main phone chat is hidden.
+
+checks: affected state integration file, im-app unit tests, GUI shell, feed
+and sidebar module tests, simulator build and startup. the initial sandbox
+unit run could not bind local TLS sockets; repeat on the ordinary host
+without sudo. full workspace testing is not repeated on this branch.
+read-marker synchronization across own devices is unchanged; no release
+scenario marks change from these phone-only checks. actual phone
+notification scheduling remains unverified and is a separate defect.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

@@ -2510,6 +2510,47 @@ fn a_remove_by_a_name_of_two_devices_asks_nothing() {
 }
 
 #[test]
+fn phone_list_does_not_mark_the_hidden_selected_chat_read() {
+    let mut chat = chat("a", "ann");
+    chat.unread = 1;
+    chat.first_unread = Some(0);
+    chat.messages.push(message("unopened", false));
+    let dir = tempfile::tempdir().unwrap();
+    let mut session =
+        im_app::session::Session::new(dir.path().join("profile"), false)
+            .unwrap();
+    session.state = open(vec![chat]);
+    session.state.view_mut().at_bottom = true;
+    session.set_main_chat_visible(false);
+    // Returning to the app makes its window active, not its hidden chat.
+    session.set_interface_active(true);
+    assert!(session.state.dispatch(Action::MarkRead).is_empty());
+    assert_eq!(session.state.snapshot.chats[0].unread, 1);
+    session.set_main_chat_visible(true);
+    assert!(matches!(session.state.dispatch(Action::MarkRead).as_slice(),
+        [Command::MarkRead(id)] if id == "a"));
+}
+
+#[test]
+fn hidden_phone_main_does_not_block_reading_in_another_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session =
+        im_app::session::Session::new(dir.path().join("profile"), false)
+            .unwrap();
+    let mut other_chat = chat("b", "bob");
+    other_chat.unread = 1;
+    session.state = open(vec![chat("a", "ann"), other_chat]);
+    session.set_main_chat_visible(false);
+    let other = session.state.add_view(false);
+    session.state.dispatch_in(other, Action::SelectChat("b".into()));
+    session.state.view_mut_of(other).unwrap().at_bottom = true;
+    assert!(matches!(
+        session.state.dispatch_in(other, Action::MarkRead).as_slice(),
+        [Command::MarkRead(id)] if id == "b"
+    ));
+}
+
+#[test]
 fn hidden_retained_interface_does_not_mark_messages_read() {
     let mut chat = chat("a", "ann");
     chat.unread = 1;

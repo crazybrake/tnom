@@ -138,7 +138,11 @@ waits immediately on pause; ordered `NetworkActive` commands stop watchers
 or force a fresh sync on resume. cancellation resets on the session thread,
 so a queued resume cannot reset a newer pause.
 `Session::set_interface_active(false)` prevents read acknowledgements from
-hidden GUI observers. desktop and terminal defaults remain active.
+hidden GUI observers. the main phone view also checks the existing
+`main_chat_visible` flag before dispatching MarkRead: a retained selection
+behind the list cannot send read markers. explicit chat opening enables
+visibility before retrying MarkRead. other windows remain independent;
+desktop and terminal defaults remain active.
 
 UIKit covers the interface while inactive. after asynchronous startup,
 rendering follows the active window scene; UIKit's application-wide state

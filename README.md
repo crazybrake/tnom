@@ -29,14 +29,19 @@ each own device can remove another own device of the profile, after the
 password: Remove in Devices of `tnom-gui`, or `/device remove NAME` in
 `tnom`. the removed device leaves the profile and each chat, and the groups
 rotate their tokens, and so does the own log, so a removed device cannot
-lock the others out of it. a direct chat does not rotate its tokens yet
-(see [backlog](docs/backlog.md), "device removal residuals"). a device that
-a removal took from a chat by mistake shows the chat as lost, and your main
-device brings it back with its history. a device shows a notice when it
-cannot write to the log of your devices ("This device cannot write to the
-log of your devices. Another device may have taken it. Remove the devices
-that you do not trust."), and when a removal did not go through ("The
-removal of NAME did not go through. Try again.").
+lock the others out of it. a direct chat rotates its tokens too, when a
+device of the person that made it is online after the removal; a direct
+chat with a person on an older app (no `direct-access-v1`) does not rotate,
+so there the removed device keeps its write token. the self group refuses a
+change of the name or date of a staying device. a removed device of a
+member with no manage token in a group keeps its write token until an owner
+rotates (see [backlog](docs/backlog.md), "device removal residuals"). a
+device that a removal took from a chat by mistake shows the chat as lost,
+and your main device brings it back with its history. a device shows a
+notice when it cannot write to the log of your devices ("This device cannot
+write to the log of your devices. Another device may have taken it. Remove
+the devices that you do not trust."), and when a removal did not go through
+("The removal of NAME did not go through. Try again.").
 
 an idle client sends no request but one `watch` a minute to each server:
 the server answers it when a watched log has a new record, and the client

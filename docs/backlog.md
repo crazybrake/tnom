@@ -1777,18 +1777,39 @@ proposal:
 
 found while building the removal of a device (2026-12-04):
 
-- a direct chat has no rotation of its tokens: a removed device can still
-  append records that nobody can read to a direct log, at the rate limit. a
-  rotation needs a way to give the new write token to the peer.
 - the recovery key (scenario B of the multi-device design): a device that
   removed the primary becomes the primary with no roots, and cannot link a
   new device.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
-- a removed device of a manager keeps the manage token of a group until the
-  owner, online, rotates it.
-- a self group commit can change the names and dates of the staying
-  devices: the check compares only the leaves and the primary.
+- a removed device of a member with write but no manage keeps the write
+  token of a group until an owner device rotates.
+- after a lost commit, `queue_access` runs while `own.removing` still holds
+  the device; if the removal is then abandoned after a rotation, a staying
+  device may miss its access record (nothing queues it again): queue the
+  access records again. fix before the release.
+- a group device add refused with `Unauthorized` is final
+  (`drop_refused_add`): after a rotation of the group, a new device of a
+  member can lose the group (a direct chat waits for the token). fix soon.
+- the outbox at `MAX_OUTBOX` skips an access or `direct_access` record with
+  no trace, and nothing queues it again: the peer waits for ever.
+- `sync_group` appends before it reads the log: a member with an old write
+  token may not read the access record in that pass.
+- no test of two creator devices that race to rotate a direct chat.
+- in a direct chat, any `Unauthorized` makes a text or a device add wait
+  with no end and no problem shown, also when no token comes (for example a
+  removed creator device that rotated first, or a really wrong token): cap
+  the wait by tries or age for texts and device adds, then show a problem.
+- a device added in the gap between a read of a rotation and the record of
+  the new tokens can get the old write token from the transfer of its
+  primary and wait for ever (a group and a direct chat).
+- the self group check does not constrain the order of the device list or
+  the fields of a new entry.
+- caps per leaf (a feature is on only when each leaf of each person named
+  it), or send the `direct_access` record again to a leaf whose append is
+  refused.
+- `lost_leaf` counts leaves per person: one commit that removes and adds a
+  device of the same person gives no rotation (no such commit today).
 
 ## device removal residuals, stage 2 follow-ups
 

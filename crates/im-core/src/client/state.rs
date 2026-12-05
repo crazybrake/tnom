@@ -791,6 +791,10 @@ pub(super) struct Chat {
     /// This client told the chat that it supports devices.
     #[serde(default)]
     pub caps_sent: bool,
+    /// The names of the last caps record that this client sent. A
+    /// state of an older build has none, so the record goes again.
+    #[serde(default)]
+    pub caps_names: BTreeSet<String>,
     /// The counter of the key list that this client told the chat
     /// last. Zero: none.
     #[serde(default)]
@@ -973,12 +977,26 @@ pub(super) enum App {
         version: u16,
         ask: Token,
     },
+    /// The new tokens of a direct chat after a device removal, sealed
+    /// to one leaf: the write token for each leaf, and the manage token
+    /// for a leaf of the person that holds it.
+    DirectAccess {
+        version: u16,
+        to: MemberId,
+        sealed: Blob,
+    },
 }
 
 /// The name that says that a client adds devices to chats.
 pub(super) const DEVICES_V1: &str = "devices-v1";
 /// The name that says that a client takes part in access grants.
 pub(super) const ACCESS_V1: &str = "access-v1";
+/// The name that says that a client takes the new tokens of a direct
+/// chat in a `DirectAccess` record.
+pub(super) const DIRECT_ACCESS_V1: &str = "direct-access-v1";
+/// The names of the caps record of this build.
+pub(super) const OWN_CAPS: [&str; 3] =
+    [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1];
 
 /// The stored form of `Chat.caps`: a list of pairs, because a JSON map
 /// needs text keys. The old form, a list of persons, loads as
@@ -1371,6 +1389,7 @@ impl Chat {
             aliases: Vec::new(),
             pending_join: None,
             caps_sent: false,
+            caps_names: BTreeSet::new(),
             keys_sent: 0,
             caps: BTreeMap::new(),
             device_counts: Vec::new(),
@@ -1563,7 +1582,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<App> {
 const APP_VERSION: u16 = 1;
 
 /// The `kind` tags of `App`.
-const APP_KINDS: [&str; 12] = [
+const APP_KINDS: [&str; 13] = [
     "text",
     "receipt",
     "delete",
@@ -1576,6 +1595,7 @@ const APP_KINDS: [&str; 12] = [
     "access_grant",
     "access_refuse",
     "access_cancel",
+    "direct_access",
 ];
 
 /// Whether a record comes from a newer client: a JSON object whose
@@ -1583,6 +1603,11 @@ const APP_KINDS: [&str; 12] = [
 /// `APP_VERSION`. A known kind of the current version that does not
 /// decode is bad, not newer.
 pub(super) fn is_newer(bytes: &[u8]) -> bool {
+    newer_than(bytes, &APP_KINDS)
+}
+
+/// `is_newer` for a reader that knows the `kinds`.
+fn newer_than(bytes: &[u8], kinds: &[&str]) -> bool {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
     else {
         return false;
@@ -1591,7 +1616,7 @@ pub(super) fn is_newer(bytes: &[u8]) -> bool {
     else {
         return false;
     };
-    if !APP_KINDS.contains(&kind) {
+    if !kinds.contains(&kind) {
         return true;
     }
     value
@@ -1657,14 +1682,15 @@ mod tests {
                 version: 1,
                 ask: token.clone(),
                 to: member.clone(),
-                sealed: blob,
+                sealed: blob.clone(),
             },
             App::AccessRefuse {
                 version: 1,
                 ask: token.clone(),
-                to: member,
+                to: member.clone(),
             },
             App::AccessCancel { version: 1, ask: token },
+            App::DirectAccess { version: 1, to: member, sealed: blob },
         ];
         for (number, app) in samples.iter().enumerate() {
             let place = match app {
@@ -1680,6 +1706,7 @@ mod tests {
                 App::AccessGrant { .. } => 9,
                 App::AccessRefuse { .. } => 10,
                 App::AccessCancel { .. } => 11,
+                App::DirectAccess { .. } => 12,
             };
             assert_eq!(place, number);
         }
@@ -1700,6 +1727,23 @@ mod tests {
             assert!(!is_newer(&serde_json::to_vec(app).unwrap()));
         }
         assert_eq!(kinds.len(), APP_KINDS.len());
+    }
+
+    #[test]
+    fn an_old_client_skips_direct_access() {
+        let record = serde_json::to_vec(&App::DirectAccess {
+            version: 1,
+            to: MemberId(Fixed([2; 32])),
+            sealed: Blob::new(vec![3]).unwrap(),
+        })
+        .unwrap();
+        // A build before `DirectAccess` knows the first 12 kinds: the
+        // record is newer, so its `receive` adds a line and reads on.
+        // No record goes to a peer without `direct-access-v1`; only an
+        // older own device of the holder can get one.
+        assert!(newer_than(&record, &APP_KINDS[..12]));
+        assert!(!is_newer(&record));
+        assert!(decode(&record).is_ok());
     }
 
     #[test]

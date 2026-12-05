@@ -332,6 +332,17 @@ pub(crate) fn open_self(
             {
                 return Err(invalid());
             }
+            // A staying device keeps its entry. The leaf sets are equal,
+            // so each other entry is of an added leaf.
+            ensure!(
+                new.devices.iter().all(|entry| {
+                    old.devices
+                        .iter()
+                        .find(|stay| stay.leaf == entry.leaf)
+                        .is_none_or(|stay| stay == entry)
+                }),
+                invalid()
+            );
             group.merge_staged_commit(&provider, *staged)?;
             Ok(SelfOpened::Commit(new))
         }

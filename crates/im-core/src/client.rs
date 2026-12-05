@@ -4,6 +4,7 @@ mod asks;
 mod chain;
 mod delete;
 mod devices;
+mod direct_tokens;
 mod gateway;
 mod gateways;
 mod group;
@@ -716,6 +717,13 @@ pub struct Client {
     /// A test switch: stop after the rotation of the self log tokens.
     #[cfg(feature = "test-hooks")]
     stop_after_self_rotation: bool,
+    /// A test switch: stop after the rotation of the group tokens.
+    #[cfg(feature = "test-hooks")]
+    stop_after_group_rotation: bool,
+    /// A test switch: stop after the service took the new tokens of a
+    /// direct chat, before this device saves them.
+    #[cfg(feature = "test-hooks")]
+    stop_after_direct_rotation: bool,
     /// A test switch: the reply to the next append of an own `tokens`
     /// record is lost after the service keeps the record.
     #[cfg(feature = "test-hooks")]
@@ -833,6 +841,10 @@ impl Client {
             hold_tokens: false,
             #[cfg(feature = "test-hooks")]
             stop_after_self_rotation: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_group_rotation: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_direct_rotation: false,
             #[cfg(feature = "test-hooks")]
             lose_tokens_reply: false,
             #[cfg(feature = "test-hooks")]
@@ -1600,6 +1612,22 @@ impl Client {
         self.stop_after_self_rotation = stop;
     }
 
+    /// Makes sync fail right after the rotation of the group tokens
+    /// of a chat whose commit waits for its append. The switch lives
+    /// in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_group_rotation(&mut self, stop: bool) {
+        self.stop_after_group_rotation = stop;
+    }
+
+    /// Makes sync fail after the service took the new tokens of a
+    /// direct chat, before this device saves them. The switch lives in
+    /// memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_direct_rotation(&mut self, stop: bool) {
+        self.stop_after_direct_rotation = stop;
+    }
+
     /// Makes the next append of an own `tokens` record fail with a
     /// network error after the service keeps the record. The self log
     /// then cannot be reached until the next sync. The switch lives in
@@ -1662,6 +1690,13 @@ impl Client {
         let chat = &state.chats[state.chat_index(id)?];
         let log = chat.log.clone().ok_or_else(|| anyhow!("no log"))?;
         Ok((log.log, log.write))
+    }
+
+    /// The manage token of a chat that this device holds.
+    #[cfg(feature = "test-hooks")]
+    pub fn chat_manage(&mut self, id: &str) -> Result<Option<Token>> {
+        let state = self.state()?;
+        Ok(state.chats[state.chat_index(id)?].manage.clone())
     }
 
     /// The number of leaves in the group of a chat.

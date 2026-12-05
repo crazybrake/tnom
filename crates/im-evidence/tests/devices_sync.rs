@@ -314,6 +314,36 @@ fn a_restart_before_the_rekey_merge_keeps_the_root() -> Result<()> {
 }
 
 #[test]
+fn the_rekey_of_an_adopt_keeps_the_direct_tokens() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    phone.hold_rekey(true);
+    let (mut bob, b_chat) = contact(&fixture, &mut phone, "b")?;
+    let p_chat = only_chat(&phone)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(phone.holds_root(&p_chat)?);
+    let a_chat = only_chat(&alice)?;
+    let write = phone.log_write(&p_chat)?;
+    let manage = phone.chat_manage(&p_chat)?;
+    assert!(manage.is_some());
+    phone.hold_rekey(false);
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    assert!(!phone.holds_root(&p_chat)?);
+    // the rekey removes no device: no device rotates the tokens
+    assert_eq!(phone.chat_manage(&p_chat)?, manage);
+    assert_eq!(alice.chat_manage(&a_chat)?, manage);
+    assert_eq!(phone.log_write(&p_chat)?, write);
+    assert_eq!(alice.log_write(&a_chat)?, write);
+    assert_eq!(bob.log_write(&b_chat)?, write);
+    Ok(())
+}
+
+#[test]
 fn the_verification_code_stays_after_the_rekey() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;

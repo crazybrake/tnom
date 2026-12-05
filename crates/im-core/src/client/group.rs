@@ -102,10 +102,10 @@ pub struct InviteOptions {
 /// The tokens that the rights of one member need.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Access {
-    read: Token,
-    write: Option<Token>,
-    manage: Option<Token>,
+pub(super) struct Access {
+    pub read: Token,
+    pub write: Option<Token>,
+    pub manage: Option<Token>,
 }
 
 /// The join secret of an invitation. Each member can compute it, but
@@ -537,6 +537,16 @@ impl Client {
             return self.read_log(id);
         }
         self.rotate(id)?;
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_group_rotation {
+            let state = self.state()?;
+            let chat = &state.chats[state.chat_index(id)?];
+            if chat.pending_commit.as_ref().is_some_and(|pending| {
+                pending.rotated && pending.seq.is_none()
+            }) {
+                return Err(anyhow!("stopped after the group rotation"));
+            }
+        }
         self.append_commit(id)?;
         self.read_log(id)?;
         let state = self.state()?;
@@ -595,11 +605,16 @@ impl Client {
                 },
             ),
         };
+        // In a direct chat, an old write token after a rotation waits
+        // for the new one, which comes in the log.
+        let direct = chat.kind != crate::group::GroupKind::Group;
         let refused = pending.device.is_some()
             && sent.as_ref().is_err_and(|error| {
                 error.downcast_ref::<ServiceError>().is_some_and(
-                    |ServiceError(code)| {
-                        !matches!(code, Code::Unavailable | Code::Quota)
+                    |ServiceError(code)| match code {
+                        Code::Unavailable | Code::Quota => false,
+                        Code::Unauthorized => !direct,
+                        _ => true,
                     },
                 )
             });
@@ -1378,6 +1393,8 @@ fn queue_access(
     let all: Vec<MemberId> = group.roles.keys().cloned().collect();
     let own_leaf = chat.own_leaf().clone();
     let chat_id = chat.id.clone();
+    let removed =
+        super::devices::removed_leaves(conn, state.own.as_ref(), chat)?;
     // One tree walk checks all device links.
     let mut leaves: BTreeMap<MemberId, Vec<MemberId>> = BTreeMap::new();
     for (leaf, root) in chat_crypto::leaf_map(conn, &gid)? {
@@ -1388,7 +1405,10 @@ fn queue_access(
             continue;
         }
         for leaf in leaves.get(member).into_iter().flatten() {
-            if *leaf == own_leaf || state.outbox.len() >= MAX_OUTBOX {
+            if *leaf == own_leaf
+                || removed.contains(leaf)
+                || state.outbox.len() >= MAX_OUTBOX
+            {
                 continue;
             }
             // The record is sealed when it is sent, so it carries the
@@ -1411,9 +1431,18 @@ fn queue_access(
 /// gives `None` when the leaf is gone or its person needs no token now.
 pub(super) fn seal_access(
     conn: &Connection,
+    own: Option<&OwnDevices>,
     chat: &Chat,
     leaf: &MemberId,
 ) -> Result<Option<Blob>> {
+    if chat.kind != crate::group::GroupKind::Group {
+        return super::direct_tokens::seal(conn, own, chat, leaf);
+    }
+    // A removed own device can stay in the tree until the removal
+    // merges: it gets no tokens.
+    if super::devices::removed_leaves(conn, own, chat)?.contains(leaf) {
+        return Ok(None);
+    }
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let group = chat.group_state.clone().ok_or_else(invalid)?;
     let log = chat.log.clone().ok_or_else(invalid)?;
@@ -1908,7 +1937,8 @@ impl Client {
     /// commit also sends the new tokens to each member that needs them.
     /// When the service refuses both the old and the new manage token,
     /// another manager rotated first (both are `Unauthorized`): this
-    /// change is dropped, and the tokens come in an access record.
+    /// change is dropped, and the tokens come in an access record. A
+    /// direct chat sends `DirectAccess` records (`direct_tokens`).
     pub(super) fn rotate(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;
@@ -1918,6 +1948,7 @@ impl Client {
         else {
             return Ok(());
         };
+        let group = chat.kind == crate::group::GroupKind::Group;
         let operation = |manage: &Token| Operation::RotateTokens {
             log: log.log.clone(),
             manage: manage.clone(),
@@ -1954,20 +1985,26 @@ impl Client {
                     let mut state = State::load(conn)?;
                     let chat = &mut state.chats[index];
                     chat.rotation = None;
-                    if chat
+                    if let Some(lost) = chat
                         .pending_commit
-                        .as_ref()
-                        .is_some_and(|p| p.rotated)
+                        .take_if(|pending| pending.rotated)
                     {
                         let gid =
                             chat.group.clone().ok_or_else(invalid)?;
                         chat_crypto::clear_pending(conn, &gid)?;
-                        chat.pending_commit = None;
-                        chat.problem = Some(Problem::Changed);
+                        // Only a change that a person asked for shows
+                        // a notice; a sweep starts again.
+                        if lost.user {
+                            chat.problem = Some(Problem::Changed);
+                        }
                     }
                     state.save(conn)
                 });
             }
+        }
+        #[cfg(feature = "test-hooks")]
+        if self.stop_after_direct_rotation && !group {
+            return Err(anyhow!("stopped after the direct rotation"));
         }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
@@ -1977,7 +2014,13 @@ impl Client {
             }
             chat.manage = Some(rotation.manage.clone());
             chat.rotation = None;
-            if !chat.pending_commit.as_ref().is_some_and(|p| p.rotated) {
+            if !group {
+                super::direct_tokens::queue(conn, &mut state, index)?;
+            } else if !chat
+                .pending_commit
+                .as_ref()
+                .is_some_and(|p| p.rotated)
+            {
                 queue_access(conn, &mut state, index, None, &[])?;
             }
             state.save(conn)

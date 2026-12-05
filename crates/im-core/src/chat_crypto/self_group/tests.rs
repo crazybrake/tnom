@@ -394,3 +394,71 @@ fn a_removal_with_an_add_is_refused() -> Result<()> {
     assert_eq!(epoch(&mut primary, &gid)?, before);
     Ok(())
 }
+
+/// A removal commit of `target` by `from` with the list `next`, made
+/// with no rule check.
+fn forged_removal(
+    from: &mut Device,
+    gid: &[u8],
+    target: &MemberId,
+    next: &SelfState,
+) -> Result<Vec<u8>> {
+    let id = from.id.clone();
+    from.vault.transaction(|conn| {
+        let provider = crate::mls::Provider::new(conn);
+        let signer = load_signer(conn, &id)?;
+        let mut group = load(conn, gid)?;
+        let index = group
+            .members()
+            .find(|member| member_id(member).ok().as_ref() == Some(target))
+            .map(|member| member.index)
+            .expect("the leaf");
+        let bundle = group
+            .commit_builder()
+            .propose_removals(vec![index])
+            .propose_group_context_extensions(self_context_extensions(
+                next,
+            )?)?
+            .load_psks(provider.storage())?
+            .build(provider.rand(), provider.crypto(), &signer, |_| true)?
+            .stage_commit(&provider)?;
+        let (commit, _, _) = bundle.into_messages();
+        Ok(commit.to_bytes()?)
+    })
+}
+
+#[test]
+fn an_add_that_renames_a_staying_device_is_refused() -> Result<()> {
+    let (mut primary, gid, state) = first()?;
+    let (mut second, _, welcome, next) = add(&mut primary, &gid, &state)?;
+    join(&mut second, &welcome, &primary.id)?;
+    let (third, package) = device()?;
+    for change in 0..2 {
+        let mut forged = next.clone();
+        forged.devices.push(entry(&third.id, "tablet"));
+        if change == 0 {
+            forged.devices[1].name = "renamed".to_owned();
+        } else {
+            forged.devices[1].added_at += 1;
+        }
+        let (commit, _) =
+            unchecked(&mut primary, &gid, package.clone(), &forged)?;
+        let before = epoch(&mut second, &gid)?;
+        assert!(open(&mut second, &gid, &commit).is_err());
+        assert_eq!(epoch(&mut second, &gid)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removal_that_changes_a_staying_device_is_refused() -> Result<()> {
+    let (mut primary, mut second, third, gid, state) = three()?;
+    let mut next = state.clone();
+    next.devices.retain(|entry| entry.leaf != third.id);
+    next.devices[0].name = "renamed".to_owned();
+    let commit = forged_removal(&mut second, &gid, &third.id, &next)?;
+    let before = epoch(&mut primary, &gid)?;
+    assert!(open(&mut primary, &gid, &commit).is_err());
+    assert_eq!(epoch(&mut primary, &gid)?, before);
+    Ok(())
+}

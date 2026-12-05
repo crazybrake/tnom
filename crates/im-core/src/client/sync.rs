@@ -79,6 +79,7 @@ impl Client {
                 let sealed = self.vault.transaction(|conn| {
                     super::group::seal_access(
                         conn,
+                        state.own.as_ref(),
                         &state.chats[index],
                         to,
                     )
@@ -202,11 +203,9 @@ impl Client {
                         first.get_or_insert(error);
                         continue;
                     };
-                    // In a group, new tokens can come in an access record
-                    // after a rotation, so a refusal waits for them.
+                    // New tokens can come in an access record after a
+                    // rotation, so a refusal waits for them.
                     let waits = next.to.is_none()
-                        && state.chats[index].kind
-                            == crate::group::GroupKind::Group
                         && matches!(
                             error.downcast_ref::<ServiceError>(),
                             Some(ServiceError(Code::Unauthorized))
@@ -475,7 +474,10 @@ impl Client {
             }
             let caps = App::Caps {
                 version: 1,
-                caps: vec![DEVICES_V1.to_owned(), ACCESS_V1.to_owned()],
+                caps: OWN_CAPS
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
             };
             // A stored proposal stops a seal until its commit; a later
             // sync tries again.
@@ -495,7 +497,10 @@ impl Client {
                 attempted: false,
                 joiner: None,
             });
-            state.chats[index].caps_sent = true;
+            let chat = &mut state.chats[index];
+            chat.caps_sent = true;
+            chat.caps_names =
+                OWN_CAPS.iter().map(|name| (*name).to_owned()).collect();
             state.save(conn)
         })
     }
@@ -625,9 +630,7 @@ impl Client {
                 {
                     self.sync_group(&id)
                 }
-                Stage::Ready => self
-                    .append_commit(&id)
-                    .and_then(|()| self.read_log(&id)),
+                Stage::Ready => self.sync_direct(&id),
                 Stage::Closed => Ok(()),
             };
             if let Err(error) = result {
@@ -677,6 +680,27 @@ impl Client {
             first.get_or_insert(error);
         }
         first.map_or(Ok(()), Err)
+    }
+
+    /// The direct chat part of sync: a saved rotation, the waiting
+    /// commit, and the log. A commit refused with an old write token
+    /// waits for the new one, which comes in the log.
+    fn sync_direct(&mut self, id: &str) -> Result<()> {
+        // A busy or full service keeps the rotation for a later pass;
+        // the log of the chat is read in this one.
+        let rotated = self.rotate(id);
+        if rotated.as_ref().is_err_and(|error| !busy(error)) {
+            return rotated;
+        }
+        match self.append_commit(id) {
+            Err(error) if !super::devices::unauthorized(&error) => {
+                return Err(error);
+            }
+            _ => {}
+        }
+        self.read_log(id)?;
+        // A commit that merged in this read can start a rotation.
+        self.rotate(id).and(rotated)
     }
 
     fn accept_join(&mut self, id: &str) -> Result<()> {
@@ -1099,6 +1123,14 @@ fn wants_keys(state: &State, index: usize) -> Option<SignedKeyList> {
         .then(|| list.clone())
 }
 
+// Whether the service refused a request as busy or full.
+fn busy(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unavailable | Code::Quota))
+    )
+}
+
 // Whether a writer can send to a chat now.
 fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
@@ -1110,10 +1142,13 @@ fn may_send(chat: &Chat) -> bool {
         && (!group || (chat.writable && chat.group_state.is_some()))
 }
 
-// Whether a chat is ready for its caps record and has sent none.
+// Whether a chat is ready for its caps record and has sent none, or
+// sent one that does not name each cap of this build.
 fn wants_caps(state: &State, index: usize) -> bool {
     let chat = &state.chats[index];
-    may_send(chat) && !chat.caps_sent && state.outbox.len() < MAX_OUTBOX
+    let sent = chat.caps_sent
+        && OWN_CAPS.iter().all(|name| chat.caps_names.contains(*name));
+    may_send(chat) && !sent && state.outbox.len() < MAX_OUTBOX
 }
 
 // Whether a chat can take an own commit now. A reader makes none.
@@ -1191,9 +1226,17 @@ fn receive(
             .as_ref()
             .is_some_and(|pending| pending.seq == Some(record.seq));
         if own && chat_crypto::pending_commit(conn, &gid)? {
+            let before = super::direct_tokens::leaves(conn, chat)?;
             chat_crypto::merge_pending(conn, &gid)?;
             let pending = chat.pending_commit.take();
             chat.refresh_devices(conn)?;
+            let after = super::direct_tokens::leaves(conn, chat)?;
+            // A rekey changes the own leaf, but removes no device.
+            let rekey =
+                pending.as_ref().is_some_and(|p| p.rekey.is_some());
+            if !rekey && !before.is_subset(&after) {
+                super::direct_tokens::start(chat)?;
+            }
             // The log accepted the add, so the welcome can go.
             if let Some(pending) = pending {
                 super::transfer::added(
@@ -1227,6 +1270,11 @@ fn receive(
             chat.pending_commit = None;
             chat.note_devices(&devices, (record.seq, record.stored_at), 0);
             chat.refresh_devices(conn)?;
+            // A removed device kept the tokens: the holder of the
+            // manage token rotates them.
+            if super::direct_tokens::lost_leaf(&devices) {
+                super::direct_tokens::start(chat)?;
+            }
             return Ok(());
         }
         Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
@@ -1379,8 +1427,20 @@ fn receive(
                 super::asks::drop_unsent(state, index, &ended);
             }
         }
+        Ok(App::DirectAccess { version, to, sealed })
+            if to == *chat.own_leaf() =>
+        {
+            super::direct_tokens::receive(
+                conn,
+                chat,
+                &sender,
+                version,
+                sealed.data(),
+            )?;
+        }
         Ok(
             App::Access { .. }
+            | App::DirectAccess { .. }
             | App::Left { .. }
             | App::Receipt { .. }
             | App::Keys { .. },

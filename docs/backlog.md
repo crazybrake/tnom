@@ -1786,18 +1786,28 @@ found while building the removal of a device (2026-12-04):
   token of a group until an owner device rotates.
 - after a lost commit, `queue_access` runs while `own.removing` still holds
   the device; if the removal is then abandoned after a rotation, a staying
-  device may miss its access record (nothing queues it again).
+  device may miss its access record (nothing queues it again): queue the
+  access records again. fix before the release.
 - a group device add refused with `Unauthorized` is final
   (`drop_refused_add`): after a rotation of the group, a new device of a
-  member can lose the group (a direct chat waits for the token).
+  member can lose the group (a direct chat waits for the token). fix soon.
 - the outbox at `MAX_OUTBOX` skips an access or `direct_access` record with
   no trace, and nothing queues it again: the peer waits for ever.
 - `sync_group` appends before it reads the log: a member with an old write
   token may not read the access record in that pass.
 - no test of two creator devices that race to rotate a direct chat.
-- in a direct chat, a device add refused with `Unauthorized` that is not a
-  rotation (a really wrong token) waits with no end and shows no problem;
-  cap it by tries or age, then drop it and show a problem.
+- in a direct chat, any `Unauthorized` makes a text or a device add wait
+  with no end and no problem shown, also when no token comes (for example a
+  removed creator device that rotated first, or a really wrong token): cap
+  the wait by tries or age for texts and device adds, then show a problem.
+- a device added in the gap between a read of a rotation and the record of
+  the new tokens can get the old write token from the transfer of its
+  primary and wait for ever (a group and a direct chat).
+- a direct chat with a person on a client with no `direct-access-v1` does
+  not rotate after a removal: the removed device keeps the write token.
+  also a direct chat whose caps record went before this version never sends
+  it again (`caps_sent`), so it does not rotate either: send the caps again
+  when the own set of names grows.
 - the self group check does not constrain the order of the device list or
   the fields of a new entry.
 

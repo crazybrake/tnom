@@ -159,8 +159,12 @@ for each open profile:
    departure. a commit that takes this device from a chat marks it lost
    (`transfer::lost`); on the primary no return comes, so each outbox item
    of the chat goes, the deletions too. a lost chat takes no send and no
-   deletion. the add of an own device that the list does not have now sends
-   it no welcome (`added`).
+   deletion. a direct chat runs `sync_direct`: a saved rotation of its
+   tokens first (`rotate`), then the append of its own commit, then the
+   read of its log, then `rotate` again for a commit that this read merged
+   and that removed a device; an append refused with `Unauthorized` does
+   not stop the read. the add of an own device that the list does not have
+   now sends it no welcome (`added`).
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
@@ -174,7 +178,15 @@ tokens go to the server (old manage token, then new; both refused means
 another device rotated first), then the commit is appended, then
 `SelfApp::Tokens` goes out in the new epoch. the rotation is saved with the
 commit, so a restart goes on with it. a read of an older `Tokens` record
-does not overwrite the tokens of the remover.
+does not overwrite the tokens of the remover. in a group where the remover
+holds the manage token, the commit of the sweep (`remove_leaves`) is a
+rotating one: the group tokens rotate on the server before its append, and
+the access records go after its merge. in a direct chat, the device that
+holds the manage token rotates when it merges or reads the removal, if the
+peer named `direct-access-v1`, and sends `direct_access` records after it.
+a text or a device add of a direct chat that the service refuses with
+`Unauthorized` waits in the outbox for the new token; a group text waits
+too, and a group device add refused so is dropped (backlog).
 
 a pass with no new record decodes and writes no state
 (`a_quiet_pass_decodes_and_writes_no_state`), but it still sends one

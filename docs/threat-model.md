@@ -420,10 +420,15 @@ defines the selected architecture. no push implementation is present yet.
   of a member that has write but no manage token in a group keeps the write
   token until an owner device rotates; a removed device that holds the
   manage token of a direct chat or group can rotate first (as for the self
-  log); an older client of a peer cannot write in a direct chat after a
-  rotation until it updates; a message sent in a chat between the loss and
-  the return of a device is not readable by it; a removed primary leaves
-  the new primary with no roots until the recovery key (backlog).
+  log); a direct chat rotates only when a device of its creator is online
+  after the removal, so until then the removed device keeps write; a direct
+  chat in which the creator or the peer runs a client with no
+  `direct-access-v1` never rotates, so the removed device keeps the write
+  token of that chat; an older own device of the creator cannot write in a
+  direct chat after a rotation until it updates; a message sent in a chat
+  between the loss and the return of a device is not readable by it; a
+  removed primary leaves the new primary with no roots until the recovery
+  key (backlog).
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,

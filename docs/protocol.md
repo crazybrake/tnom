@@ -902,12 +902,16 @@ it is queued, so it carries the tokens of that moment.
 a direct chat has a write token for both persons and a manage token that
 the creator holds, on each of its devices. when a commit of the chat
 removes a leaf (a device of the creator or of the peer), the device that
-holds the manage token rotates: `rotate_tokens` with new write and manage
-tokens and the same read token (old manage token first, then the new one;
-two refusals mean that another device rotated first). the rotation is saved
-before the call. after the commit merged, that device sends one
-`direct_access` record to each leaf of the chat but itself and the removed
-leaves, in the epoch after the removal. it is an MLS application message:
+holds the manage token rotates, but only when the peer named
+`direct-access-v1` in its caps record. a commit removes a leaf when a
+person has fewer leaves after it; the rekey of an adopt changes a leaf of
+the maker and removes none, so it does not rotate. the rotation is
+`rotate_tokens` with new write and manage tokens and the same read token
+(old manage token first, then the new one; two refusals mean that another
+device rotated first). the rotation is saved before the call. after the
+commit merged, that device sends one `direct_access` record to each leaf of
+the chat but itself and the removed leaves, in the epoch after the removal.
+it is an MLS application message:
 `{"kind":"direct_access","version":1,"to":<member id>,"sealed":<bytes>}`.
 `sealed` is an access record (HPKE as in the access records above) over
 `{read, write, manage}`: `write` always, `manage` only for a leaf of the
@@ -920,9 +924,11 @@ service refuses.
 
 an append of a text or of a device add that the service refuses with
 `Unauthorized` waits for the new token and goes again after the record. an
-older client skips the kind and shows "NAME sent a message from a newer
-version; update the app"; it reads the chat and cannot write after a
-rotation until it updates.
+older client of the peer names no `direct-access-v1`, so the chat does not
+rotate and no record goes to it: it keeps write, and so does the removed
+device. an older own device of the holder skips the kind and shows "NAME
+sent a message from a newer version; update the app"; it reads the chat and
+cannot write after a rotation until it updates.
 
 ### removal, demotion, and leaving
 
@@ -1135,8 +1141,14 @@ stays.
   is in the log, a device skips each `tokens` record of a lower seq. an
   append that gets `Unauthorized` with no kept record stays in the self
   outbox and waits for the new tokens.
-- the owner of a group rotates the write and manage tokens when a commit
-  takes a leaf of a person that stays. a direct chat has no rotation.
+- a removal by a device that holds the manage token of a group rotates the
+  write and manage tokens of the group in the same commit (see
+  [removal, demotion, and leaving](#removal-demotion-and-leaving)); else
+  the owner of the group rotates them when it reads a commit that takes a
+  leaf of a person that stays. a direct chat rotates its tokens (see
+  [direct chat tokens](#direct-chat-tokens)) when both persons named
+  `direct-access-v1` in their caps records; else it has no rotation, and
+  the removed device keeps the write token of the chat.
 - the removed device sees that it is not in the self group and stops its
   sync.
 
@@ -1456,17 +1468,18 @@ list or a held `told` list, the record names no chat.
 ### caps record
 
 an updated client sends one `App` record to each ready chat:
-`{"kind":"caps","version":1,"caps":["devices-v1","access-v1"]}`. an old
-client skips it, as it skips `left`. a client skips a record with a version
-other than 1, more than 16 names, or a name over 32 bytes. caps from the
-own root are ignored.
+`{"kind":"caps","version":1,"caps":["devices-v1","access-v1","direct-access-v1"]}`.
+an old client skips it, as it skips `left`. a client skips a record with a
+version other than 1, more than 16 names, or a name over 32 bytes. caps
+from the own root are ignored.
 
 one rule serves each chat feature: a feature is on in a chat when each
 other writer of the chat named it in its caps record (`chat_has`). a client
 keeps the names of each person and does not drop a name that it does not
-know. the names of this version are `devices-v1` and `access-v1`. a feature
-that needs more (`devices-v1` also needs the leaf capability below) states
-it.
+know. the names of this version are `devices-v1`, `access-v1`, and
+`direct-access-v1` (the [direct chat tokens](#direct-chat-tokens)). a
+feature that needs more (`devices-v1` also needs the leaf capability below)
+states it.
 
 the record goes again after a commit adds a new person to a group, because
 a new member cannot read older epochs. a chat is ready for devices when

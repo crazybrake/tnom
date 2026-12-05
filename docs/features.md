@@ -1473,13 +1473,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_manager_removal_rotates_the_group_at_once`,
   `a_lost_removal_race_gives_no_tokens_to_the_removed`,
   `a_stop_after_the_group_rotation_goes_on`); a direct chat rotates its
-  tokens (`client/direct_tokens.rs`, `App::DirectAccess`, `sync_direct`;
-  tests `a_removal_in_a_direct_chat_rotates_its_tokens`,
+  tokens when the peer named `direct-access-v1`, and not on the rekey of an
+  adopt (`client/direct_tokens.rs`, `App::DirectAccess`, `sync_direct`,
+  `lost_leaf`; tests `a_removal_in_a_direct_chat_rotates_its_tokens`,
   `a_peer_removal_in_a_direct_chat_rotates_its_tokens`,
+  `both_persons_name_the_direct_access_cap`,
+  `a_peer_without_the_direct_access_cap_gets_no_rotation`,
   `a_new_peer_device_joins_after_a_direct_rotation`,
   `a_direct_rotation_goes_on_after_a_restart` in
-  `im-evidence/tests/devices.rs`; unit `an_old_client_skips_direct_access`
-  in `client/state.rs`).
+  `im-evidence/tests/devices.rs`;
+  `the_rekey_of_an_adopt_keeps_the_direct_tokens` in
+  `im-evidence/tests/devices_sync.rs`; unit
+  `an_old_client_skips_direct_access` in `client/state.rs`,
+  `a_rekey_loses_no_leaf` in `client/direct_tokens.rs`).
 - self log tokens and the return to a chat: each own device takes the leaf
   records of another own device as bindings; the primary gives the self log
   tokens to each listed device (`SelfApp::Tokens`); a removal rotates them

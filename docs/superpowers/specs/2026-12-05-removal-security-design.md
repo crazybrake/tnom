@@ -50,8 +50,17 @@ a removed device must lose each power that it had. three powers stay today:
 - the other person takes the record and sets its write token. its appends
   with the old token wait (`Unauthorized`) until the record comes, as for
   the self log.
-- an older client of the peer skips the new record kind: it can read the
-  chat and cannot write until it updates (the version rule of release 0.1).
+- the rotation needs the cap `direct-access-v1` of the peer: each client of
+  this version names it in its caps record, and the holder rotates only
+  when the peer named it. an older client of the peer would skip the new
+  record kind, its cursor would move past it, and nothing sends it again:
+  it would lose write in the chat for good. so with an older peer the chat
+  keeps its tokens, and the removed device keeps write (a known residual).
+  an older own device of the holder skips the record: it reads the chat and
+  cannot write until it updates.
+- a commit removes a device when a person has fewer leaves after it. the
+  rekey of an adopt changes the leaf of the maker and removes none: no
+  rotation.
 
 ### 2. the removed device of a manager
 
@@ -77,7 +86,8 @@ a removed device must lose each power that it had. three powers stay today:
 - direct chat: a removal of a device of the creator, and of a device of the
   peer, rotates the tokens; the old write token of the removed device is
   refused; both persons send and read after the rotation; a stop between
-  the steps goes on.
+  the steps goes on; with a peer without `direct-access-v1` no rotation
+  happens and the chat goes on; the rekey of an adopt does not rotate.
 - group: a device of a manager removes another device of the same person:
   the old manage and write tokens of the removed device are refused right
   after the removal, with no other member online.

@@ -26,16 +26,64 @@ fn once() -> InviteOptions {
     }
 }
 
-/// The sizes of the records that the service took after `from` appends.
-fn sizes_since(fixture: &Fixture, from: usize) -> Vec<usize> {
+/// The kind and the size of each write that the service took after
+/// `from` writes. A record of a log and an answer of a join box hold
+/// the bytes of an add.
+fn sizes_since(
+    fixture: &Fixture,
+    from: usize,
+) -> Vec<(&'static str, usize)> {
     let appends = fixture.shared.appends.lock().unwrap();
     appends[from..]
         .iter()
-        .filter_map(|operation| match operation {
-            Operation::Append { record, .. } => Some(record.data().len()),
-            _ => None,
+        .map(|operation| match operation {
+            Operation::Append { record, .. } => {
+                (operation.kind(), record.data().len())
+            }
+            Operation::Answer { answer, .. } => {
+                (operation.kind(), answer.data().len())
+            }
+            other => (other.kind(), 0),
         })
         .collect()
+}
+
+/// The size in bytes of the answer of each `answer` request after `from`
+/// requests. The welcome of a join by code goes in an answer of a join
+/// box, which the fixture keeps only as JSON in `seen`.
+fn answers_since(fixture: &Fixture, from: usize) -> Vec<usize> {
+    let seen = fixture.shared.seen.lock().unwrap();
+    seen[from..]
+        .iter()
+        .filter(|request| request.contains("\"op\":\"answer\""))
+        .filter_map(|request| {
+            let value: serde_json::Value =
+                serde_json::from_str(request).ok()?;
+            let answer = value.get("answer")?;
+            // A blob is a base64url string or a list of numbers.
+            match answer {
+                serde_json::Value::String(text) => {
+                    Some(text.len() * 3 / 4)
+                }
+                serde_json::Value::Array(items) => Some(items.len()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn seen_now(fixture: &Fixture) -> usize {
+    fixture.shared.seen.lock().unwrap().len()
+}
+
+/// The largest write of one kind in a list.
+fn parts_of(parts: &[(&'static str, usize)], kind: &str) -> usize {
+    parts
+        .iter()
+        .filter(|part| part.0 == kind)
+        .map(|part| part.1)
+        .max()
+        .unwrap_or(0)
 }
 
 fn appends_now(fixture: &Fixture) -> usize {
@@ -44,9 +92,13 @@ fn appends_now(fixture: &Fixture) -> usize {
 
 /// The numbers of the add of one member.
 struct Add {
+    /// The kind and the size of each write of the add, in order.
+    parts: Vec<(&'static str, usize)>,
     members: usize,
-    /// The largest record of the add: the welcome, with its wrapper.
+    /// The welcome with its wrapper: the answer to the join box.
     welcome: usize,
+    /// The largest record of the add: the add commit.
+    commit_bytes: usize,
     /// All records that the add wrote: welcome, commit, access records.
     total: usize,
     records: usize,
@@ -60,19 +112,24 @@ fn welcome_sizes() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut owner = fixture.client("owner")?;
     let group = owner.create_group("Team")?;
+    let max: usize = std::env::var("MEASURE_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(usize::MAX);
     let started = Instant::now();
     let mut rows: Vec<Add> = Vec::new();
     let mut members = 1;
     let mut stopped = None;
     let mut last: Option<Add> = None;
-    'sizes: for target in SIZES {
+    'sizes: for target in SIZES.into_iter().filter(|size| *size <= max) {
         while members < target {
             let step = (|| -> Result<Add> {
                 let mut joiner: Client =
                     fixture.client(&format!("m{members}"))?;
                 let code = owner.create_invite(group.clone(), once())?;
                 let mark = appends_now(&fixture);
-                joiner.join(&code)?;
+                let seen_mark = seen_now(&fixture);
+                let joined = joiner.join(&code)?;
                 // The owner makes the add commit and the welcome in one
                 // sync.
                 let begin = Instant::now();
@@ -80,10 +137,38 @@ fn welcome_sizes() -> Result<()> {
                 let commit = begin.elapsed();
                 joiner.sync()?;
                 owner.sync()?;
-                let sizes = sizes_since(&fixture, mark);
+                if (343..=346).contains(&(members + 1)) {
+                    let chat = joiner
+                        .snapshot()?
+                        .chats
+                        .into_iter()
+                        .find(|chat| chat.id == joined)
+                        .expect("chat");
+                    println!(
+                        "joiner of member {}: setup {:?}, owner problem {:?}",
+                        members + 1,
+                        chat.setup,
+                        owner
+                            .snapshot()?
+                            .chats
+                            .iter()
+                            .find(|chat| chat.id == group)
+                            .map(|chat| chat.problem),
+                    );
+                }
+                let mut parts = sizes_since(&fixture, mark);
+                for size in answers_since(&fixture, seen_mark) {
+                    parts.push(("answer", size));
+                }
+                let sizes: Vec<usize> =
+                    parts.iter().map(|part| part.1).collect();
+                let welcome = parts_of(&parts, "answer");
+                let commit_bytes = parts_of(&parts, "append");
                 Ok(Add {
+                    parts,
                     members: members + 1,
-                    welcome: sizes.iter().copied().max().unwrap_or(0),
+                    welcome,
+                    commit_bytes,
                     total: sizes.iter().sum(),
                     records: sizes.len(),
                     commit,
@@ -92,6 +177,12 @@ fn welcome_sizes() -> Result<()> {
             match step {
                 Ok(add) => {
                     members += 1;
+                    if members == target
+                        || members >= 485
+                        || (343..=346).contains(&members)
+                    {
+                        println!("add {members}: {:?}", add.parts);
+                    }
                     if members == target {
                         rows.push(add);
                     } else {
@@ -100,7 +191,7 @@ fn welcome_sizes() -> Result<()> {
                 }
                 Err(error) => {
                     println!(
-                        "add of member {} failed: {error:#}",
+                        "add of member {} failed: {error:?}",
                         members + 1
                     );
                     if let Some(add) = last.take() {
@@ -123,13 +214,14 @@ fn welcome_sizes() -> Result<()> {
         }
     }
     println!(
-        "| members | welcome bytes | all bytes | records | add time |"
+        "| members | commit bytes | welcome bytes | all bytes | writes | add time |"
     );
-    println!("| --- | --- | --- | --- | --- |");
+    println!("| --- | --- | --- | --- | --- | --- |");
     for row in &rows {
         println!(
-            "| {} | {} | {} | {} | {:.0} ms |",
+            "| {} | {} | {} | {} | {} | {:.0} ms |",
             row.members,
+            row.commit_bytes,
             row.welcome,
             row.total,
             row.records,
@@ -185,7 +277,7 @@ fn start_of_a_large_profile() -> Result<()> {
     let shown: usize =
         snapshot.chats.iter().map(|c| c.messages.len()).sum();
     let after_view = rss_kib();
-    println!("| chats | messages each | build | open | RSS before | RSS after open | snapshot | RSS after snapshot | shown |");
+    println!("| chats | messages each | build | open (Client::open, vault + state) | RSS after build | RSS after open | snapshot | RSS after snapshot | shown |");
     println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     println!(
         "| {chats} | {messages} | {:.0} s | {:.0} ms | {} MiB | {} MiB | {:.0} ms | {} MiB | {shown} |",

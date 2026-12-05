@@ -3,6 +3,18 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## the iOS app opens to a blank white screen
+
+owner report on 2026-12-05 after installing the background-check build:
+opening the app shows only a white screen and no controls. reproduced with
+the same build on a simulator. the GPUI controller exists, but the native
+host remains inactive while its scene is active. the application-wide
+state is still Inactive during sceneDidBecomeActive, so the added global
+state guard rejects the scene's activation event and no later event
+starts rendering.
+
+status: reproducing and fixing before another physical-device update.
+
 ## the iOS chat-list circle color cannot be changed
 
 owner report on 2026-12-05: it is not possible to change the color of a

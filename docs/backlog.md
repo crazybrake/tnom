@@ -1101,6 +1101,10 @@ process each second):
   welcomes";
 - the client: the memory and the start time of a profile with many chats
   and long histories.
+- `stored_total()` in `crates/im-server/src/lib.rs` is a full scan of
+  `records` and `join_requests`; it runs on each append and in the quota
+  check. at 10 000 people it is the main cost of each append: keep a
+  running total, or a table of sizes.
 
 the results go into `docs/` (a short table of the numbers and the machine),
 and each limit that the numbers move gets a backlog item.

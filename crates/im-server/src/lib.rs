@@ -276,35 +276,57 @@ impl QueueService {
                     },
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            let live_logs: i64 =
-                conn.query_row("SELECT count(*) FROM logs", [], |row| {
-                    row.get(0)
-                })?;
-            let total = |sql: &str| -> Result<u64> {
-                Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?
-                    as u64)
-            };
-            let kind_logs = |kind: i64| {
-                total(&format!(
-                    "SELECT count(*) FROM logs WHERE kind = {kind}"
-                ))
-            };
-            let active = |days: u64| {
-                total(&format!(
-                    "SELECT count(*) FROM logs WHERE touched > {}",
-                    now.saturating_sub(days * access::DAY)
-                ))
-            };
-            let stored = stored_total(conn)? as i64;
+            let (live_logs, chat_logs, transfer_logs, active_7, active_30): (
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+            ) = conn.query_row(
+                "SELECT count(*),
+                        coalesce(sum(kind = 0), 0),
+                        coalesce(sum(kind = ?1), 0),
+                        coalesce(sum(touched > ?2), 0),
+                        coalesce(sum(touched > ?3), 0)
+                 FROM logs",
+                params![
+                    objects::TRANSFER,
+                    now.saturating_sub(7 * access::DAY) as i64,
+                    now.saturating_sub(30 * access::DAY) as i64,
+                ],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )?;
+            // the records scan gives the count and the bytes together
+            let (records, record_bytes): (i64, i64) = conn.query_row(
+                "SELECT count(*), coalesce(sum(length(payload)), 0)
+                 FROM records",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let requests: i64 = conn.query_row(
+                "SELECT coalesce(sum(length(payload)
+                    + length(coalesce(answer, x''))), 0)
+                 FROM join_requests",
+                [],
+                |row| row.get(0),
+            )?;
             Ok(stats::Stats {
                 written_at: now,
-                chat_logs: kind_logs(0)?,
-                transfer_logs: kind_logs(objects::TRANSFER)?,
-                stored_records: total("SELECT count(*) FROM records")?,
-                active_logs_7d: active(7)?,
-                active_logs_30d: active(30)?,
+                chat_logs: chat_logs as u64,
+                transfer_logs: transfer_logs as u64,
+                stored_records: records as u64,
+                active_logs_7d: active_7 as u64,
+                active_logs_30d: active_30 as u64,
                 live_logs: live_logs as u64,
-                stored_bytes: stored as u64,
+                stored_bytes: (record_bytes + requests) as u64,
                 total_limit,
                 daily,
             })

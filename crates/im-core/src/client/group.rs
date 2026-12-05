@@ -1904,12 +1904,11 @@ impl Client {
         Ok(())
     }
 
-    /// Sets the saved new tokens on the service. A rotation with no commit
-    /// also sends the new tokens to each member that needs them. When the
-    /// service refuses both the old and the new manage token, another
-    /// manager rotated first (both are `Unauthorized`): this change is
-    /// dropped, and the tokens come
-    /// in an access record.
+    /// Sets the saved new tokens on the service. A rotation with no
+    /// commit also sends the new tokens to each member that needs them.
+    /// When the service refuses both the old and the new manage token,
+    /// another manager rotated first (both are `Unauthorized`): this
+    /// change is dropped, and the tokens come in an access record.
     pub(super) fn rotate(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;

@@ -33,6 +33,14 @@ is in [architecture.md](architecture.md); the frames are in
   device, the moves of chats to it, own data (names, aliases, verified
   marks, read markers; stage 3b), notes (saved messages), and the move of
   history (stage 3c).
+- two notices of the profile come from the self group. the self log notice:
+  `Snapshot::self_log_closed` is on after 3 reads of the self log in a row
+  that each end with a refused own append and no newer tokens
+  (`OwnDevices::self_refusals`; it counts at most once for each read, and a
+  good append or new tokens reset it). the lost removal notice:
+  `Snapshot::removal_lost` names the device that this device tried to
+  remove when another device rotated the self log tokens first;
+  `Client::clear_removal_lost` forgets it after the app showed it.
 
 ## a chat
 

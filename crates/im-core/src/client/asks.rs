@@ -507,6 +507,15 @@ fn writes(chat: &Chat) -> bool {
         && (!group || (chat.writable && chat.group_state.is_some()))
 }
 
+/// A lost chat sends nothing, so an ask or a grant would wait for ever.
+fn not_lost(state: &State, index: usize) -> Result<()> {
+    ensure!(
+        !state.chats[index].lost,
+        ClientProblem(super::transfer::lost_problem(state))
+    );
+    Ok(())
+}
+
 fn not_open() -> anyhow::Error {
     AccessFailure::Closed.into()
 }
@@ -529,6 +538,7 @@ impl Client {
                 ClientProblem(Problem::OutboxFull)
             );
             let index = state.chat_index(chat)?;
+            not_lost(&state, index)?;
             // A grant for a gateway where the asker is registered
             // would spend an invitation of the asked person for
             // nothing.
@@ -611,6 +621,7 @@ impl Client {
                 ClientProblem(Problem::OutboxFull)
             );
             let index = state.chat_index(chat)?;
+            not_lost(&state, index)?;
             let gateway = own_gateway(&state, index, pin.as_ref())?;
             state.registered(gateway)?;
             let entry = &state.chats[index];
@@ -658,6 +669,9 @@ impl Client {
             .ok_or_else(not_open)?;
         let open = entry.end.is_none() && !expired(&entry, at);
         ensure!(open, not_open());
+        if accept || !entry.offer {
+            not_lost(&state, index)?;
+        }
         if entry.offer {
             if accept {
                 return self.ask_access(chat, &entry.from, entry.pin);

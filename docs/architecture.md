@@ -118,6 +118,12 @@ for each open profile:
   s. a lost watcher connects again after the same pause. at lock the worker
   stops the watchers; a stop waits at most one `watch`, in the watcher
   thread.
+- two profile notices travel in the `Snapshot`: `self_log_closed` (the self
+  log refuses this device on 3 reads in a row; `OwnDevices::self_refusals`
+  counts at most once for each read of the self log, and a good append or
+  new tokens reset it) and `removal_lost` (a removal that another device
+  won). after the worker sent the `Update` with `removal_lost`, it calls
+  `Client::clear_removal_lost`, so that the app shows the notice once.
 - the screen thread never calls the network or the vault
   ([coding style](rules/code.md), "waits and locks"). `tnom-gui` reads the
   events in a timer task each 16 ms (`Bridge::pump`); `tnom` reads them in

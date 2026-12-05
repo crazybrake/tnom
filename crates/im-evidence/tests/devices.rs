@@ -2074,3 +2074,31 @@ fn a_lost_tokens_reply_takes_a_later_rotation() -> Result<()> {
     assert_eq!(notes(&first)?, vec!["after the lost reply".to_owned()]);
     Ok(())
 }
+
+#[test]
+fn an_ask_in_a_lost_chat_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut lost = a_lost_laptop(&fixture, true)?;
+    let chats = [
+        (lost.direct.clone(), lost.b_direct.clone()),
+        (lost.group.clone(), lost.b_group.clone()),
+    ];
+    for (id, bob_id) in chats {
+        let to = lost.bob.root_of_chat(&bob_id)?;
+        let log = lost.laptop.log_write(&id)?.0;
+        let before = fixture.appends_to(&log);
+        let asked = lost.laptop.ask_access(&id, &to, None).unwrap_err();
+        let offered =
+            lost.laptop.offer_access(&id, &to, None).unwrap_err();
+        for error in [asked, offered] {
+            let problem =
+                error.downcast_ref::<ClientProblem>().map(|p| p.0);
+            assert_eq!(problem, Some(Problem::Lost));
+        }
+        for _ in 0..2 {
+            lost.laptop.sync()?;
+        }
+        assert_eq!(fixture.appends_to(&log), before);
+    }
+    Ok(())
+}

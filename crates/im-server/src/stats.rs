@@ -244,6 +244,7 @@ mod tests {
             ),
             "{text}"
         );
+        assert!(text.contains("logs used (read or written): "), "{text}");
         assert!(text.contains("new logs"), "{text}");
         assert!(text.contains("appends"), "{text}");
     }

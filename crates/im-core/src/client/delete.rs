@@ -3,7 +3,7 @@
 
 use super::group::GroupProblem;
 use super::state::*;
-use super::{transfer, ChatId, Client, ClientProblem};
+use super::{transfer, ChatId, Client, ClientProblem, Delivery};
 use crate::group::{GroupKind, MemberId, Rights};
 use crate::mailbox::ServiceError;
 use anyhow::{anyhow, ensure, Result};
@@ -106,10 +106,10 @@ impl Client {
             let index = state.chat_index(&id)?;
             let chat = &state.chats[index];
             // a lost chat sends nothing, so a deletion would wait for ever
-            ensure!(
-                !chat.lost,
-                ClientProblem(transfer::lost_problem(&state))
-            );
+            if chat.lost {
+                lost_delete(&mut state, index, message)?;
+                return state.save(conn);
+            }
             ensure!(chat.ready(), "chat is not ready");
             let position = chat
                 .messages
@@ -221,5 +221,85 @@ impl Client {
             state.outbox.remove(position);
             state.save(conn)
         })
+    }
+}
+
+/// A deletion in a lost chat. A failed text never left, so it goes
+/// without a trace; everything else is refused.
+fn lost_delete(
+    state: &mut State,
+    index: usize,
+    message: &str,
+) -> Result<()> {
+    let chat = &state.chats[index];
+    let failed = chat.messages.iter().position(|m| {
+        m.id == message
+            && m.outgoing
+            && m.seq.is_none()
+            && m.delivery == Delivery::Failed
+            && !m.deleted
+    });
+    let Some(position) = failed else {
+        return Err(ClientProblem(transfer::lost_problem(state)).into());
+    };
+    let mut removed = state.chats[index].messages.remove(position);
+    std::sync::Arc::make_mut(&mut removed).text.zeroize();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{Delivery, Problem};
+    use im_wire::Fixed;
+
+    fn lost_chat(
+        delivery: Delivery,
+        outgoing: bool,
+        seq: Option<u64>,
+    ) -> State {
+        let mut state =
+            transfer::tests::primary_state(&MemberId(Fixed([1; 32])));
+        let mut chat =
+            Chat::new(MemberId(Fixed([1; 32])), Stage::Ready, 0).unwrap();
+        chat.lost = true;
+        chat.messages.push(History {
+            id: "m".to_owned(),
+            outgoing,
+            text: "hi".to_owned(),
+            timestamp: 0,
+            delivery,
+            sender: None,
+            seq,
+            record_token: None,
+            deleted: false,
+            event: None,
+        });
+        state.chats.push(chat);
+        state
+    }
+
+    #[test]
+    fn a_failed_text_goes_in_a_lost_chat() {
+        let mut state = lost_chat(Delivery::Failed, true, None);
+        lost_delete(&mut state, 0, "m").unwrap();
+        assert!(state.chats[0].messages.is_empty());
+    }
+
+    #[test]
+    fn other_messages_stay_in_a_lost_chat() {
+        let cases = [
+            (Delivery::Queued, true, None),
+            (Delivery::Failed, false, None),
+            (Delivery::Failed, true, Some(3)),
+        ];
+        for (delivery, outgoing, seq) in cases {
+            let mut state = lost_chat(delivery, outgoing, seq);
+            let error = lost_delete(&mut state, 0, "m").unwrap_err();
+            let problem =
+                error.downcast_ref::<ClientProblem>().map(|p| p.0);
+            assert_eq!(problem, Some(Problem::Lost));
+            assert_eq!(state.chats[0].messages.len(), 1);
+        }
     }
 }

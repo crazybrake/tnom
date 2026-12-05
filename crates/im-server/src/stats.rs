@@ -72,7 +72,7 @@ pub struct Stats {
     /// Records in all logs.
     #[serde(default)]
     pub stored_records: u64,
-    /// Logs that a client used in the last 7 and 30 days.
+    /// Logs that a client read or wrote in the last 7 and 30 days.
     #[serde(default)]
     pub active_logs_7d: u64,
     #[serde(default)]
@@ -177,7 +177,7 @@ pub fn render(stats: &Stats) -> String {
          chat logs (chats, own device logs, saved messages): {}\n\
          transfer logs: {}\n\
          records (messages, receipts, group events): {}\n\
-         active logs: {} in 7 days, {} in 30 days\n\
+         logs used (read or written): {} in 7 days, {} in 30 days\n\
          storage: {used:.1} MiB of {} MiB ({percent:.1} %)\n\
          written: {} {:02}:{:02} UTC\n",
         stats.live_logs,
@@ -233,7 +233,6 @@ mod tests {
             ..Default::default()
         };
         let text = render(&stats);
-        println!("{text}");
         assert!(text.contains("2026-12-02"), "{text}");
         assert!(
             text.contains("records (messages, receipts, group events): 9"),

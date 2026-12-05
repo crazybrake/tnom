@@ -1412,6 +1412,31 @@ change. the state is of 2026-11-21. the file of each module is in the
   `no_terminal_and_no_source_names_the_sources`. guide:
   [tnomd as a service](server-service.md).
 
+## load tool
+
+- `tnom-load` (`tools/load`): load and crash tests with a real `tnomd`.
+  usage: [`tools/load/README.md`](../tools/load/README.md); design:
+  [load tests](superpowers/specs/2026-12-05-load-tests-design.md).
+- run 1 (`run1.rs`, `setup.rs`, `client.rs`, `relay.rs`, `server.rs`):
+  people and chats with real clients with no screen, two relays (one can be
+  cut), kills of `tnomd` and of half of the clients at a send, and a check
+  of the histories and vaults (`check.rs`). the report (`report.rs`,
+  `sample.rs`) has latency with and outside crash windows, processes,
+  refusals, and recovery. a sleep of the machine makes the run invalid;
+  SIGINT and SIGTERM still write the report.
+- run 2 (`run2.rs`, `conn.rs`): a protocol driver on tokio with the TLS
+  settings of `im_net::client_config`. steps of append rates, a `watch` on
+  each connection, marks "driver limit", "pool limit", "partial run", and
+  "invalid run", and a step with long requests.
+- unit tests: `cargo test -q -p tnom-load`: the plan, the schedule, the
+  check, the timetable, the report parts, the stop rule, the marks of a
+  step.
+- ignored tests (release): `tnomd_starts`, `setup_makes_five_people`,
+  `two_clients_exchange_texts`, `a_short_run1`, `a_short_run2`.
+- measurements (ignored, print numbers):
+  [`measure.rs`](../crates/im-evidence/tests/measure.rs) `welcome_sizes`
+  (`MEASURE_MAX` limits the members) and `start_of_a_large_profile`.
+
 ## proofs
 
 - `scripts/prove_first_chat.py --probe-burst`: real terminal processes for

@@ -474,7 +474,11 @@ impl Client {
             }
             let caps = App::Caps {
                 version: 1,
-                caps: vec![DEVICES_V1.to_owned(), ACCESS_V1.to_owned()],
+                caps: vec![
+                    DEVICES_V1.to_owned(),
+                    ACCESS_V1.to_owned(),
+                    DIRECT_ACCESS_V1.to_owned(),
+                ],
             };
             // A stored proposal stops a seal until its commit; a later
             // sync tries again.
@@ -1222,7 +1226,10 @@ fn receive(
             let pending = chat.pending_commit.take();
             chat.refresh_devices(conn)?;
             let after = super::direct_tokens::leaves(conn, chat)?;
-            if !before.is_subset(&after) {
+            // A rekey changes the own leaf, but removes no device.
+            let rekey =
+                pending.as_ref().is_some_and(|p| p.rekey.is_some());
+            if !rekey && !before.is_subset(&after) {
                 super::direct_tokens::start(chat)?;
             }
             // The log accepted the add, so the welcome can go.
@@ -1260,7 +1267,7 @@ fn receive(
             chat.refresh_devices(conn)?;
             // A removed device kept the tokens: the holder of the
             // manage token rotates them.
-            if devices.iter().any(|change| !change.added) {
+            if super::direct_tokens::lost_leaf(&devices) {
                 super::direct_tokens::start(chat)?;
             }
             return Ok(());

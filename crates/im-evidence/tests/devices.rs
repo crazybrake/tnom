@@ -1936,6 +1936,48 @@ fn a_peer_removal_in_a_direct_chat_rotates_its_tokens() -> Result<()> {
 }
 
 #[test]
+fn both_persons_name_the_direct_access_cap() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_direct, b_direct) = fixture.pair()?;
+    settle(&mut [&mut alice, &mut bob])?;
+    assert!(alice.chat_has(&a_direct, "direct-access-v1")?);
+    assert!(bob.chat_has(&b_direct, "direct-access-v1")?);
+    Ok(())
+}
+
+#[test]
+fn a_peer_without_the_direct_access_cap_gets_no_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_direct, b_direct) = fixture.pair()?;
+    bob.set_link_pause(Duration::ZERO);
+    let mut bob_phone = fixture.client("b2")?;
+    link(&mut bob, &mut bob_phone, &mut [&mut alice], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut bob, &mut bob_phone])?;
+    }
+    drop(alice);
+    // bob named no `direct-access-v1`, as an older client
+    fixture.edit_state("a", |state| {
+        for pair in state["chats"][0]["caps"].as_array_mut().unwrap() {
+            pair[1] = serde_json::json!(["devices-v1", "access-v1"]);
+        }
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    assert!(!alice.chat_has(&a_direct, "direct-access-v1")?);
+    let manage = alice.chat_manage(&a_direct)?;
+    let write = bob.log_write(&b_direct)?;
+    bob.remove_device(&leaf_of(&bob, "Phone")?, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut bob, &mut alice, &mut bob_phone])?;
+    }
+    // no rotation: the tokens stay, and the chat goes on
+    assert_eq!(alice.chat_manage(&a_direct)?, manage);
+    assert_eq!(alice.log_write(&a_direct)?, write);
+    assert_eq!(bob.log_write(&b_direct)?, write);
+    direct_talk((&mut alice, &a_direct), (&mut bob, &b_direct), &mut [])
+}
+
+#[test]
 fn a_new_peer_device_joins_after_a_direct_rotation() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, a_direct, _) = fixture.pair()?;

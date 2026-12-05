@@ -6,11 +6,11 @@ use super::devices::removed_leaves;
 use super::group::Access;
 use super::state::*;
 use crate::chat_crypto;
-use crate::group::{load_signer, MemberId};
+use crate::group::{load_signer, DeviceChange, MemberId};
 use anyhow::Result;
 use im_wire::Blob;
 use rusqlite::Connection;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 /// The version of the `DirectAccess` record that this build writes.
@@ -25,12 +25,26 @@ pub(super) fn leaves(
     Ok(chat_crypto::leaf_map(conn, gid)?.into_keys().collect())
 }
 
+/// Whether a commit removed a leaf of a person: a person has fewer
+/// leaves after it. A rekey removes one leaf and adds one for the same
+/// person, so it removes no device.
+pub(super) fn lost_leaf(changes: &[DeviceChange]) -> bool {
+    let mut count: BTreeMap<&MemberId, i64> = BTreeMap::new();
+    for change in changes {
+        *count.entry(&change.root).or_default() +=
+            if change.added { 1 } else { -1 };
+    }
+    count.values().any(|delta| *delta < 0)
+}
+
 /// Saves new tokens after a merged commit that removed a leaf, when
-/// this device holds the manage token. A saved rotation that did not
-/// end yet stays: no device holds its new tokens, so they cover this
-/// removal too.
+/// this device holds the manage token and the peer named
+/// `direct-access-v1`. An older peer cannot take a `DirectAccess`
+/// record and would lose write for good, so its chat keeps the old
+/// tokens. A saved rotation that did not end yet stays: no device
+/// holds its new tokens, so they cover this removal too.
 pub(super) fn start(chat: &mut Chat) -> Result<()> {
-    if chat.rotation.is_some() {
+    if chat.rotation.is_some() || !peer_takes_access(chat) {
         return Ok(());
     }
     let Some(old_manage) = chat.manage.clone() else {
@@ -39,6 +53,14 @@ pub(super) fn start(chat: &mut Chat) -> Result<()> {
     chat.rotation =
         Some(Rotation { write: token()?, manage: token()?, old_manage });
     Ok(())
+}
+
+/// Whether the peer named `direct-access-v1` in its caps record.
+fn peer_takes_access(chat: &Chat) -> bool {
+    chat.peer
+        .as_ref()
+        .and_then(|peer| chat.caps.get(peer))
+        .is_some_and(|names| names.contains(DIRECT_ACCESS_V1))
 }
 
 /// Queues a `DirectAccess` record for each leaf of the chat but the
@@ -154,4 +176,27 @@ pub(super) fn receive(
         chat.manage = Some(manage);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use im_wire::Fixed;
+
+    fn change(root: u8, added: bool) -> DeviceChange {
+        DeviceChange {
+            root: MemberId(Fixed([root; 32])),
+            added,
+            own_proposal: false,
+        }
+    }
+
+    #[test]
+    fn a_rekey_loses_no_leaf() {
+        assert!(!lost_leaf(&[]));
+        assert!(!lost_leaf(&[change(1, true), change(1, false)]));
+        assert!(lost_leaf(&[change(1, false)]));
+        // an add of one person does not hide a removal of another
+        assert!(lost_leaf(&[change(1, true), change(2, false)]));
+    }
 }

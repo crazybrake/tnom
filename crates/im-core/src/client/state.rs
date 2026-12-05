@@ -987,6 +987,9 @@ pub(super) enum App {
 pub(super) const DEVICES_V1: &str = "devices-v1";
 /// The name that says that a client takes part in access grants.
 pub(super) const ACCESS_V1: &str = "access-v1";
+/// The name that says that a client takes the new tokens of a direct
+/// chat in a `DirectAccess` record.
+pub(super) const DIRECT_ACCESS_V1: &str = "direct-access-v1";
 
 /// The stored form of `Chat.caps`: a list of pairs, because a JSON map
 /// needs text keys. The old form, a list of persons, loads as
@@ -1726,8 +1729,10 @@ mod tests {
             sealed: Blob::new(vec![3]).unwrap(),
         })
         .unwrap();
-        // A client of release 0.1 knows the first 12 kinds: the record
-        // is newer, so `receive` adds a line and reads on.
+        // A build before `DirectAccess` knows the first 12 kinds: the
+        // record is newer, so its `receive` adds a line and reads on.
+        // No record goes to a peer without `direct-access-v1`; only an
+        // older own device of the holder can get one.
         assert!(newer_than(&record, &APP_KINDS[..12]));
         assert!(!is_newer(&record));
         assert!(decode(&record).is_ok());

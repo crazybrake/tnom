@@ -19,9 +19,9 @@ device removes another, with the password) are merged to `master`.
 device removal residuals (the rotation of the self log tokens, the return
 of a live own device to its chats) are merged to `master`.
 
-next: the design of async I/O part 2, then the load tests; both are in
-release 0.1. the other residuals of device removal wait in the
-[backlog](../backlog.md) ("device removal residuals"). see
+next: the other residuals of device removal ([backlog](../backlog.md),
+"device removal residuals"), then the load tests; both are in release 0.1.
+an async client core is out of 0.1. see
 [the next stages](#the-next-stages).
 
 ## how a stage goes
@@ -72,11 +72,11 @@ state is in the table below.
 | devices 3b: synced data | [design][devices-d], [3b][dev-3b-d] | [plan][dev-3b-p] | merged |
 | devices 3c: history | [design][devices-d], [3c][dev-3c-d] | [part 1][dev-3c-p1], [part 2][dev-3c-p2], [part 3][dev-3c-p3], [part 4][dev-3c-p4] | merged |
 | async I/O, part 1: server on tokio, watch | [design][async-d] | [plan][async-p1] | merged |
-| async I/O, part 2: async client core | no design yet | no plan yet | after part 1 |
+| async I/O, part 2: async client core | no design | no plan | out of release 0.1; not planned |
 | release data: schema versions, samples, no-backup text | [design](specs/2026-12-03-release-data-design.md) | [plan](plans/2026-12-03-release-data.md) | merged |
 | device removal: any own device, with the password | [design](specs/2026-12-03-device-removal-design.md) | [plan](plans/2026-12-04-device-removal.md) | merged |
 | device removal residuals: self log tokens, return to a chat | [design](specs/2026-12-04-removal-residuals-design.md) | [plan](plans/2026-12-04-removal-residuals.md) | merged |
-| load tests | no design yet | no plan yet | after async I/O |
+| load tests | no design yet | no plan yet | after the residuals of device removal |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; not merged |
@@ -97,7 +97,8 @@ state is in the table below.
 
 ## the next stages
 
-the order: async I/O part 2, load tests. the iOS client comes later.
+the order: the residuals of device removal, load tests. the iOS client
+comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last
@@ -105,17 +106,16 @@ open chat. stage 3c brings saved messages and the history of a chat to a
 new device. see the [multi-device design][devices-d]. both stages are in
 [release 0.1](../release.md).
 
-the async I/O stage moves the network and the disk work of the clients and
-of the server to async I/O. after it, no operation blocks: the rules are in
-[coding style](../rules/code.md), "waits and locks". it also opens the way
-for the server to tell of new records, so that a client does not ask each
-second ([backlog](../backlog.md), "a sync pass waits one round trip for
-each chat").
+part 1 of the async I/O stage moved the server to tokio and gave the
+clients `watch`, so that an idle client does not ask each second. part 2,
+an async client core, is out of release 0.1: the client core stays
+synchronous on its worker thread, and the screen never waits for it
+([coding style](../rules/code.md), "waits and locks").
 
 the load tests measure the server and the clients with 1000 and 10 000
 people and with crashes ([backlog](../backlog.md), "end-to-end load and
 crash tests with 1000 and 10 000 people", "load and memory measurements").
-async I/O and the load tests are in [release 0.1](../release.md).
+the load tests are in [release 0.1](../release.md).
 
 the reply with a quote waits for a later stage ([backlog](../backlog.md),
 "reply to a message"). the other candidates are in the

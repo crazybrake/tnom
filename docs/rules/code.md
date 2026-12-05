@@ -22,7 +22,8 @@ these rules hold now:
    channel, a notice, or a reply. a test waits for a condition with a
    deadline, not for a fixed time.
 
-after the async I/O stage, no operation blocks:
+in async code (the server `tnomd`; the clients keep a synchronous core on a
+worker thread), no operation blocks:
 
 1. network, disk, and timers use the async runtime. async code does not
    call `std::net`, `std::fs`, `std::thread::sleep`, or a blocking lock.

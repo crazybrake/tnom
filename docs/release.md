@@ -18,9 +18,11 @@ the owner decided on 2026-11-21:
 - users: the owner and a few friends, on the server of the owner.
 - clients: the terminal client `tnom` and the macOS client `tnom-gui`. the
   iOS client waits for a later release.
-- stages: gateways E, devices 3b, devices 3c, async I/O, and the load tests
-  are in 0.1 (async I/O and the load tests added on 2026-11-28). after
-  async I/O no operation blocks ([coding style](rules/code.md), "waits and
+- stages: gateways E, devices 3b, devices 3c, async I/O part 1 (the server
+  on tokio, `watch`), the residuals of device removal, and the load tests
+  are in 0.1. an async client core (async I/O part 2) is out of 0.1
+  (2026-12-05): the clients keep a synchronous core on a worker thread, and
+  the screen never waits ([coding style](rules/code.md), "waits and
   locks").
 - name: the product is `tnom`, "Trust No One Messenger" (2026-11-24). the
   executables are `tnom`, `tnom-gui`, and `tnomd`, and each code starts
@@ -132,8 +134,8 @@ found on 2026-11-21:
 
 the defects of [BUGS.md](../BUGS.md) that block a scenario are in part 0 of
 stage E ([plans](superpowers/README.md), "the next stages"). stages E, 3b,
-and 3c are merged. the stages that are still open: async I/O part 2 and the
-load tests.
+and 3c are merged. the stages that are still open: the residuals of device
+removal and the load tests.
 
 ## links and references
 

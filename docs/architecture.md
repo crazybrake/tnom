@@ -242,8 +242,9 @@ server".
 - the client: the worker blocks on the network and on the vault for the
   whole pass; a slow gateway delays the commands that wait behind it.
 - the client core stays synchronous: a pass blocks the worker, and a
-  watcher is a thread with a blocking connection. part 2 of the async I/O
-  stage makes the client core async ([plans](superpowers/README.md)).
+  watcher is a thread with a blocking connection. an async client core
+  (part 2 of the async I/O stage) is out of release 0.1
+  ([plans](superpowers/README.md)).
 
 ## links and references
 

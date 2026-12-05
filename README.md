@@ -61,20 +61,26 @@ and what is not measured yet.
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
 messenger. GPUI is selected for the iOS client, now in development. iOS
-Settings > Notifications offers background checks without APNs, off by
-default. for example, choose Enable to permit a generic "New messages"
-alert and an unread incoming-message badge when iOS gives the app runtime.
+Settings > Notifications offers optional background checks, off by default.
+
+these notifications deliberately do not use Apple's Push Notification
+service (APNs). this avoids adding a remote push service, push tokens, and
+push-delivery metadata to the messenger's threat model. local alerts show
+only "New messages" and an unread incoming-message badge.
+
+for example, choose Enable to allow checks when iOS gives the app runtime.
 the badge also updates as messages are read. returning to the phone chat
 list keeps messages in hidden chats unread. the unlocked profile stays in
 memory; Face ID or the device passcode protects the returning screen.
 checks stop after process termination until the next normal unlock. there
 is no app-imposed start delay or fixed delivery interval. iOS chooses each
-background window, limited to 20 seconds by the app. actual battery use has
-not been measured. see
-[background notifications](docs/ios.md#background-notifications). APNs and
-its [planned relay](docs/ios.md#planned-push-notification-boundary) remain
-future work. with notifications off, backgrounding still closes the
-profile, cancels network waits, and saves pending drafts.
+background window, limited to 20 seconds by the app. a live check confirmed
+notification delivery and a badge update on a locked iPhone without
+reopening the app, after about five minutes of waiting. this is an observed
+wait, not a delivery guarantee. actual battery use has not been measured.
+see [background notifications](docs/ios.md#background-notifications). with
+notifications off, backgrounding closes the profile, cancels network waits,
+and saves pending drafts.
 
 iOS starts rendering after asynchronous storage preparation as soon as its
 scene becomes active. it does not wait for the later application-wide state

@@ -474,6 +474,12 @@ requests one next task when it goes into background or a granted task
 starts. the 20-second cap and cancellation remain. actual battery impact
 has not been measured on a phone.
 
+APNs is deliberately not used for these checks. the design avoids adding a
+remote push service, push tokens, and push-delivery metadata to the
+messenger's threat model. the existing trust in iOS for local notification
+display remains. the retained-memory and file-protection trade-offs below
+still apply.
+
 a background check shows only "New messages" for newly observed unread
 incoming text, with no sender, chat, message ID, or text. it uses one fixed
 local notification identifier and suppresses repeated snapshots. the icon
@@ -520,8 +526,13 @@ baselines and repeated/foreground/off suppression.
 [session tests](../crates/im-app/src/session.rs) cover pause without
 closure. [worker tests](../crates/im-app/src/worker.rs) cover retained
 vault ownership and byte-equal incoming text after resume. real background
-scheduling and locked physical-device delivery remain pending; simulator
-and controlled API tests cannot establish either.
+the owner confirmed real background notification delivery and a badge
+update on a locked iPhone with `b78b3a3` on 2026-12-05, without opening the
+app. the reported wait was about five minutes. this proves that live case;
+it does not establish a fixed interval, repeated-delivery reliability, or
+battery impact. simulator controls separately show no receipt or badge
+increase after a rejected task request, followed by actual TLS receipt, a
+visible banner, and a system badge update when runtime is supplied.
 
 ## planned push notification boundary
 

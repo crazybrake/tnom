@@ -254,6 +254,42 @@ delivery: signed build `b78b3a3` passed signature verification and was
 installed in place on the connected iPhone without launch. the profile was
 not reset. physical unread behavior still needs the owner's check.
 
+## live acceptance and APNs rationale
+
+owner confirmation on 2026-12-05 for the installed `b78b3a3`: the app
+remained in background and the iPhone screen was locked. a notification
+appeared and the badge updated without opening the app. the owner reported
+about five minutes of waiting. this is a successful live case, not a fixed
+refresh interval or a bounded-delivery guarantee. remove the reported
+missing-banner defect from BUGS.md; keep the separate startup-screen,
+chat-color, and swipe-corner defects open.
+
+simulator control immediately before this confirmation: a real TLS peer
+queued an incoming message while the app was backgrounded. the actual
+scheduler rejected its request with error 1; no task entry or receipt was
+observed and the system badge stayed at 1. after a harness runtime grant,
+the production sync received the message, a visible generic banner
+appeared, and the actual system badge became 2. these two paths distinguish
+a missing runtime grant from a broken message-to-notification path; they do
+not measure the phone's scheduler timing.
+
+no diagnostic build was installed on the phone. the temporary local-status
+experiment is not part of the committed code; its patch and test evidence
+stay in the ignored work directory. the working phone process is retained.
+
+owner request: document that avoiding APNs is deliberate. explain that this
+keeps a remote push service, push tokens, and push-delivery metadata out of
+this notification path's threat model. do not claim that all threat-model
+boundaries are unchanged: iOS still handles local display, the badge
+exposes the unread count, and the accepted retained-memory/file-protection
+trade-offs remain. README, iOS usage, and the threat model use this
+wording.
+
+this final change is documentation only. check Markdown, file links, line
+lengths, and the diff; do not repeat Rust or workspace runs. release 0.1
+still excludes iOS, so its scenario marks do not change. the owner
+requested commit and push of this branch, with no merge to master.
+
 ## links and references
 
 - [design](../specs/2026-12-05-ios-background-design.md)

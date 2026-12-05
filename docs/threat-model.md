@@ -25,7 +25,8 @@ closure and the inactive window. copies in GUI buffers, active screenshots,
 and input extensions are outside that protection. UIKit also holds a memory
 copy of the focused text for keyboard context; the input bridge clears it
 when the keyboard is hidden or its secure-input view is replaced. there is
-no APNs service or background-delivery claim in this version. see
+no APNs service in this implementation. optional local background checks
+and their retained-memory trade-off are described below. see
 [iOS client](ios.md) for implementation and verification limits.
 
 - private client identity keys, MLS secrets, and history belong only to the
@@ -264,14 +265,23 @@ authenticity in that case.
   rejection, and no read acknowledgements behind the cover. failed or
   cancelled authentication does not reveal content. Close profile returns
   to the normal cryptographic unlock flow.
-- metadata: local alerts say only "New messages", with no userInfo, badge,
-  chat, sender, or message identifiers. no APNs traffic is sent. the own
-  server still observes the check's source address and timing.
+- metadata: local alerts say only "New messages", with no userInfo, chat,
+  sender, or message identifiers. the icon badge exposes the unread count
+  to iOS and anyone who can see the icon. APNs is deliberately not used:
+  there is no remote push service, push-token registration, or remote push
+  payload in this path. this avoids adding that service and push-delivery
+  metadata to the messaging threat model. the own server still observes the
+  check's source address and timing. existing trust in iOS for local
+  display and the retained-memory trade-off remain.
 - evidence:
   [native controller tests](../apps/ios/tests/background/BackgroundTests.m),
   [session tests](../crates/im-app/src/session.rs), and
-  [notice policy tests](../crates/im-gui/src/model/background.rs). real
-  locked-device scheduling and file writes are not yet verified.
+  [notice policy tests](../crates/im-gui/src/model/background.rs). the
+  owner confirmed one real background notification and badge update on a
+  locked iPhone with `b78b3a3` on 2026-12-05, without reopening the app,
+  after about five minutes of waiting. this does not prove a fixed
+  interval, repeated delivery, persistence after restart, or battery
+  impact.
 
 ### i4: planned push relay metadata
 

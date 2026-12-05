@@ -824,9 +824,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   `paused_worker_keeps_the_vault_and_fetches_after_resume`,
   `hidden_retained_interface_does_not_mark_messages_read`, notice policy
   tests, and
-  [native tests](../apps/ios/tests/background/BackgroundTests.m).
-  scheduling and locked physical-device delivery are pending. usage and
-  exposure: [background notifications](ios.md#background-notifications).
+  [native tests](../apps/ios/tests/background/BackgroundTests.m). the owner
+  confirmed background delivery and a badge update on a locked iPhone at
+  `b78b3a3` on 2026-12-05, without reopening the app, after about five
+  minutes of waiting. this is one live case, not an interval or energy
+  guarantee. usage and exposure:
+  [background notifications](ios.md#background-notifications).
 - iOS text size: UIKit supplies the Dynamic Type sizes of body text,
   footnotes, subheadlines and headlines. [the Rust bridge][ios-host]
   updates the GPUI theme and phone layout sizes when they change. the chat

@@ -24,29 +24,6 @@ steps. where restart is required, explain the actual action on iOS. do not
 retry partially initialized GPUI state as if it were a storage retry.
 retain privacy-safe failure categories so the cause can be checked.
 
-## iOS shows no new-message banner after notification permission
-
-owner report on 2026-12-05: after allowing notifications and checking the
-notification settings, a backgrounded iPhone shows no new-message banner.
-the saved in-app opt-in was read from the connected phone and is true. no
-badge was expected from the reported build, which did not set one. the
-owner has since requested an unread badge; that follow-up is separate from
-the missing background banner. the missing banner is still under
-investigation.
-
-checked on 2026-12-05: a disposable simulator app received a real TLS
-message through the production sync path. it stayed unread, and the real
-UserNotifications service delivered a visible "New messages" banner. the
-payload had no custom keys and no badge. background runtime was granted by
-the test harness; automatic BGTaskScheduler execution was not tested.
-
-the phone process was present during inspection, but this does not prove
-that iOS ran a refresh task. the controller discards scheduling and alert
-submission errors, so current phone evidence cannot distinguish a refused
-request, a task not yet run, or a failure during a task. the missing phone
-banner remains open; collect coarse local lifecycle and error status to
-identify the failing boundary.
-
 ## the iOS chat-list circle color cannot be changed
 
 owner report on 2026-12-05: it is not possible to change the color of a

@@ -5,7 +5,9 @@
 //! The lines of `D/p{N}.jsonl`:
 //! `{"sent": text, "chat": index, "at": ms}` when the worker accepts a
 //! send, and `{"got": text, "chat": index, "from": person, "at": ms}`
-//! for each incoming text that the process did not write before. `chat`
+//! for each incoming text that the process did not write before, and
+//! `{"skip": text, "chat": index, "reason": why, "at": ms}` for a text
+//! that failed more than 5 times. `chat`
 //! is the index of the chat in the manifest. After a restart the process
 //! reads the file first, so it writes no "got" line two times.
 
@@ -40,6 +42,8 @@ const UNLOCK_WAIT: Duration = Duration::from_secs(60);
 /// The longest wait for an event before the SIGTERM flag is read.
 const POLL: Duration = Duration::from_millis(200);
 const RETRY_AFTER: Duration = Duration::from_secs(1);
+/// The sends again of one text after its first failure.
+const MAX_RETRIES: u32 = 5;
 /// The exit code when the worker did not stop in `QUIT_LIMIT`.
 pub const QUIT_LATE: i32 = 2;
 
@@ -205,6 +209,15 @@ impl Log {
         }))
     }
 
+    /// A text that failed more than `MAX_RETRIES` times; the next send
+    /// takes the next counter.
+    fn skip(&mut self, body: &str, chat: usize, why: &str) -> Result<()> {
+        eprintln!("skip {body} after {MAX_RETRIES} retries: {why}");
+        self.line(serde_json::json!({
+            "skip": body, "chat": chat, "reason": why, "at": now_ms(),
+        }))
+    }
+
     /// Writes a "got" line for each incoming text of a run that is new.
     fn scan(
         &mut self,
@@ -287,6 +300,18 @@ pub struct Args {
     pub until: u64,
 }
 
+/// A text that the worker refused. It goes again before a new one.
+struct Retry {
+    chat: usize,
+    body: Zeroizing<String>,
+    /// The earliest time of the next send.
+    at: Instant,
+    /// The failures of this text so far.
+    failures: u32,
+    /// A snapshot after the failure did not have the text.
+    checked: bool,
+}
+
 /// The sends of one person: the queue of due ticks and the counters.
 struct Sender {
     person: usize,
@@ -294,8 +319,7 @@ struct Sender {
     chats: Vec<(usize, String)>,
     counters: BTreeMap<usize, u64>,
     queue: VecDeque<usize>,
-    /// A text that the worker refused, sent again before a new one.
-    retry: Option<(usize, Zeroizing<String>, Instant)>,
+    retry: Option<Retry>,
     /// A send waits for its `Sent` or `SendFailed`: one at a time keeps
     /// the counter order.
     waiting: bool,
@@ -308,8 +332,8 @@ impl Sender {
             return Ok(());
         }
         let (slot_chat, body, fresh) = match &self.retry {
-            Some((chat, body, at)) if Instant::now() >= *at => {
-                (*chat, body.clone(), false)
+            Some(retry) if retry.checked && Instant::now() >= retry.at => {
+                (retry.chat, retry.body.clone(), false)
             }
             Some(_) => return Ok(()),
             None => {
@@ -332,8 +356,6 @@ impl Sender {
                 if fresh {
                     self.queue.pop_front();
                     *self.counters.entry(slot_chat).or_insert(0) += 1;
-                } else {
-                    self.retry = None;
                 }
                 self.waiting = true;
                 Ok(())
@@ -344,6 +366,66 @@ impl Sender {
             }
         }
     }
+
+    /// A send failed. The text goes again after a new snapshot, at most
+    /// `MAX_RETRIES` times; then it is returned as skipped and the next
+    /// send takes the next counter.
+    fn failed(
+        &mut self,
+        chat: usize,
+        body: Zeroizing<String>,
+    ) -> Option<Zeroizing<String>> {
+        self.waiting = false;
+        let failures = match self.retry.take() {
+            Some(retry) if retry.chat == chat && retry.body == body => {
+                retry.failures + 1
+            }
+            _ => 1,
+        };
+        if failures > MAX_RETRIES {
+            return Some(body);
+        }
+        self.retry = Some(Retry {
+            chat,
+            body,
+            at: Instant::now() + RETRY_AFTER,
+            failures,
+            checked: false,
+        });
+        None
+    }
+
+    /// Reads the own texts of a new snapshot. A failed send can still be
+    /// in the history: then it counts as sent and is returned, with no
+    /// retry.
+    fn see<'a>(
+        &mut self,
+        own: impl IntoIterator<Item = (usize, &'a str)>,
+    ) -> Option<(usize, Zeroizing<String>)> {
+        let retry = self.retry.as_mut()?;
+        let found = own.into_iter().any(|(chat, body)| {
+            chat == retry.chat && body == retry.body.as_str()
+        });
+        if !found {
+            retry.checked = true;
+            return None;
+        }
+        self.retry.take().map(|retry| (retry.chat, retry.body))
+    }
+}
+
+/// The own texts of a snapshot: the manifest index and the text.
+fn own_texts<'a>(
+    snapshot: &'a Snapshot,
+    index: &'a HashMap<String, usize>,
+) -> impl Iterator<Item = (usize, &'a str)> {
+    snapshot.chats.iter().flat_map(move |chat| {
+        let number = index.get(&chat.id).copied();
+        chat.messages
+            .iter()
+            .filter(|message| message.outgoing)
+            .filter_map(move |m| Some((number?, m.text.as_str())))
+    })
 }
 
 /// Waits for the open profile. SIGTERM ends the wait.
@@ -428,14 +510,8 @@ pub fn run(args: &Args) -> Result<i32> {
     let Some(snapshot) = wait_ready(&events)? else {
         return finish(&commands, &events, &mut log, &index);
     };
-    let own = snapshot.chats.iter().flat_map(|chat| {
-        let number = index.get(&chat.id).copied();
-        chat.messages
-            .iter()
-            .filter(|message| message.outgoing)
-            .filter_map(move |m| Some((number?, m.text.as_str())))
-    });
-    let counters = last_counters(args.person, own);
+    let counters =
+        last_counters(args.person, own_texts(&snapshot, &index));
     log.scan(&snapshot, &index)?;
     drop(snapshot);
     let schedule = Schedule {
@@ -475,6 +551,10 @@ pub fn run(args: &Args) -> Result<i32> {
             Ok(event) => {
                 if let Some(snapshot) = snapshot_of(&event) {
                     log.scan(snapshot, &index)?;
+                    let own = own_texts(snapshot, &index);
+                    if let Some((chat, body)) = sender.see(own) {
+                        log.sent(&body, chat)?;
+                    }
                 }
                 match event {
                     Event::Sent(id, body, _) => {
@@ -489,9 +569,11 @@ pub fn run(args: &Args) -> Result<i32> {
                             "p{}: a send failed: {problem}",
                             args.person
                         );
-                        if let Some(&chat) = index.get(&id) {
-                            let at = Instant::now() + RETRY_AFTER;
-                            sender.retry = Some((chat, body, at));
+                        let Some(&chat) = index.get(&id) else {
+                            continue;
+                        };
+                        if let Some(body) = sender.failed(chat, body) {
+                            log.skip(&body, chat, problem)?;
                         }
                     }
                     Event::Stopped => bail!("the profile worker stopped"),
@@ -625,6 +707,61 @@ mod tests {
                 ("four".to_owned(), "p3-c4-n4".to_owned()),
             ]
         );
+    }
+
+    fn sender() -> Sender {
+        Sender {
+            person: 3,
+            chats: vec![(2, "two".into())],
+            counters: BTreeMap::from([(2, 6)]),
+            queue: VecDeque::new(),
+            retry: None,
+            waiting: true,
+        }
+    }
+
+    #[test]
+    fn a_failed_send_in_the_history_counts_as_sent() {
+        let (commands, incoming) = std::sync::mpsc::sync_channel(4);
+        let mut sender = sender();
+        let body = Zeroizing::new("p3-c2-n6".to_owned());
+        assert!(sender.failed(2, body).is_none());
+        // no retry before a snapshot shows that the text is not stored
+        sender.retry.as_mut().unwrap().at = Instant::now();
+        sender.push(&commands).unwrap();
+        assert!(incoming.try_recv().is_err());
+        let found = sender.see([(2, "p3-c2-n5"), (2, "p3-c2-n6")]);
+        let (chat, body) = found.expect("the text is in the history");
+        assert_eq!((chat, body.as_str()), (2, "p3-c2-n6"));
+        assert!(sender.retry.is_none());
+        sender.push(&commands).unwrap();
+        assert!(incoming.try_recv().is_err(), "no retry");
+    }
+
+    #[test]
+    fn a_text_is_skipped_after_five_retries() {
+        let (commands, incoming) = std::sync::mpsc::sync_channel(4);
+        let mut sender = sender();
+        sender.queue.push_back(0);
+        let body = || Zeroizing::new("p3-c2-n6".to_owned());
+        for _ in 0..MAX_RETRIES {
+            assert!(sender.failed(2, body()).is_none());
+            assert!(sender.see([(2, "p3-c2-n5")]).is_none());
+            sender.retry.as_mut().unwrap().at = Instant::now();
+            sender.push(&commands).unwrap();
+            let Ok(Command::Send(_, again)) = incoming.try_recv() else {
+                panic!("no retry");
+            };
+            assert_eq!(again.as_str(), "p3-c2-n6");
+        }
+        let skipped = sender.failed(2, body()).expect("skipped");
+        assert_eq!(skipped.as_str(), "p3-c2-n6");
+        assert!(sender.retry.is_none());
+        sender.push(&commands).unwrap();
+        let Ok(Command::Send(_, next)) = incoming.try_recv() else {
+            panic!("no next send");
+        };
+        assert_eq!(next.as_str(), "p3-c2-n7");
     }
 
     #[test]

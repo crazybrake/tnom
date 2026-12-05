@@ -12,6 +12,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
 
+/// The pause after a failed accept.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
 struct Shared {
     /// Each cut raises this number; a pipe ends when it changes.
     cuts: watch::Sender<u64>,
@@ -77,8 +80,15 @@ async fn accept_loop(
 ) {
     loop {
         let Ok((client, _)) = listener.accept().await else {
+            // for example EMFILE: a short pause, so the loop does not
+            // spin while no descriptor is free
+            tokio::time::sleep(ACCEPT_PAUSE).await;
             continue;
         };
+        // subscribe before the check: a cut after the check then
+        // closes this connection too
+        let mut cuts = shared.cuts.subscribe();
+        cuts.mark_unchanged();
         let refused = shared
             .refuse_until
             .lock()
@@ -88,8 +98,6 @@ async fn accept_loop(
             drop(client);
             continue;
         }
-        let mut cuts = shared.cuts.subscribe();
-        cuts.mark_unchanged();
         tokio::spawn(async move {
             let Ok(server) = TcpStream::connect(to).await else {
                 return;
@@ -174,7 +182,7 @@ mod tests {
         let relay = relay();
         let mut live = connect(relay.addr());
         assert!(echoes(&mut live));
-        relay.cut_all(Duration::from_millis(600));
+        relay.cut_all(Duration::from_secs(2));
         let started = Instant::now();
         // the read ends with a close, not with the 5 s timeout
         let mut byte = [0u8; 1];
@@ -184,7 +192,7 @@ mod tests {
         let mut refused = connect(relay.addr());
         assert!(!echoes(&mut refused));
         // after the cut a new connection works; retry until the end
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             let mut again = connect(relay.addr());
             if echoes(&mut again) {

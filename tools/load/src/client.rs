@@ -214,7 +214,8 @@ impl Log {
     /// A text that failed more than `MAX_RETRIES` times; the next send
     /// takes the next counter.
     fn skip(&mut self, body: &str, chat: usize, why: &str) -> Result<()> {
-        eprintln!("skip {body} after {MAX_RETRIES} retries: {why}");
+        // the log has no text of a message: only the chat
+        eprintln!("skip a text of chat {chat} after {MAX_RETRIES} retries: {why}");
         self.line(serde_json::json!({
             "skip": body, "chat": chat, "reason": why, "at": now_ms(),
         }))

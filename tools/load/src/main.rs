@@ -1,12 +1,12 @@
 //! Load and crash tests with real `tnom` code and a real `tnomd`.
-//! Later tasks add the subcommands `run1` and `run2`.
-
-// the runs of later tasks use the modules; until then parts are unused
-#![allow(dead_code)]
+//! A later task adds the subcommand `run2`.
 
 mod check;
 mod client;
 mod relay;
+mod report;
+mod run1;
+mod sample;
 mod server;
 mod setup;
 
@@ -65,6 +65,23 @@ enum Command {
         #[arg(long, value_name = "UNIX_MS")]
         until: u64,
     },
+    /// Run 1: tnomd, the setup, the clients, the crashes on a
+    /// timetable, and the check. Writes DIR/report.md; exit 0 on a
+    /// pass, 1 on a fail
+    Run1 {
+        /// Number of people
+        #[arg(long, default_value_t = 100, value_name = "COUNT")]
+        people: usize,
+        /// Minutes of sends; 2 quiet minutes come after them
+        #[arg(long, default_value_t = 20, value_name = "MINUTES")]
+        minutes: u64,
+        /// Seed of the plan, the sends, and the crashes
+        #[arg(long, default_value_t = 1, value_name = "NUMBER")]
+        seed: u64,
+        /// Directory of the run: empty or not there
+        #[arg(long, value_name = "DIR")]
+        dir: PathBuf,
+    },
     /// Run a raw TCP relay until the process stops
     Relay {
         /// Address to listen on, for example 127.0.0.1:7500
@@ -96,6 +113,11 @@ fn main() -> Result<()> {
             let args = client::Args { dir, person, seed, start, until };
             let code = client::run(&args)?;
             std::process::exit(code);
+        }
+        Command::Run1 { people, minutes, seed, dir } => {
+            let args = run1::Args { people, minutes, seed, dir };
+            let passed = run1::run(&args)?;
+            std::process::exit(if passed { 0 } else { 1 });
         }
         Command::Relay { listen, to } => {
             let relay = relay::Relay::start(listen, to)?;

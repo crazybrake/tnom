@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,8 @@ use anyhow::{bail, Context, Result};
 pub(crate) const PASSWORD: &str = "synthetic load test password";
 const START_WAIT: Duration = Duration::from_secs(60);
 const STOP_WAIT: Duration = Duration::from_secs(20);
+/// The longest run of `tnomd --setup`, `--voucher`, or `--print-pin`.
+const TOOL_WAIT: Duration = Duration::from_secs(120);
 
 pub struct Tnomd {
     binary: PathBuf,
@@ -65,6 +67,11 @@ impl Tnomd {
         tnomd.ensure_profile()?;
         tnomd.spawn()?;
         Ok(tnomd)
+    }
+
+    /// The endpoint that the next start gives to `--public-endpoint`.
+    pub fn set_public(&mut self, public: SocketAddr) {
+        self.public = public;
     }
 
     pub fn pid(&self) -> u32 {
@@ -124,13 +131,13 @@ impl Tnomd {
     ) -> Result<Vec<String>> {
         let was_running = self.child.is_some();
         self.stop();
-        let output = self
-            .command(public)
-            .args(["--voucher", &n.to_string()])
-            .output()?;
+        let mut command = self.command(public);
+        command.args(["--voucher", &n.to_string()]);
+        let output = output_within(command, TOOL_WAIT);
         if was_running {
             self.spawn()?;
         }
+        let output = output?;
         if !output.status.success() {
             bail!("tnomd --voucher failed: {:?}", output.status);
         }
@@ -148,8 +155,9 @@ impl Tnomd {
 
     /// The TLS pin of the server, as `--print-pin` prints it.
     pub fn pin(&self) -> Result<String> {
-        let output =
-            self.command(self.public).arg("--print-pin").output()?;
+        let mut command = self.command(self.public);
+        command.arg("--print-pin");
+        let output = output_within(command, TOOL_WAIT)?;
         if !output.status.success() {
             bail!("tnomd --print-pin failed: {:?}", output.status);
         }
@@ -192,11 +200,9 @@ impl Tnomd {
         if self.profile().join("vault.db").exists() {
             return Ok(());
         }
-        let _ = self
-            .command(self.public)
-            .arg("--setup")
-            .stdout(Stdio::null())
-            .status()?;
+        let mut command = self.command(self.public);
+        command.arg("--setup");
+        let _ = output_within(command, TOOL_WAIT)?;
         self.pin().context("tnomd --setup did not make a profile")?;
         Ok(())
     }
@@ -240,6 +246,31 @@ impl Tnomd {
                     self.dir.join("tnomd.log").display()
                 )
             }
+        }
+    }
+}
+
+/// Runs `command` to its end and gives its output. After `limit` the
+/// child gets SIGKILL and the call fails.
+fn output_within(mut command: Command, limit: Duration) -> Result<Output> {
+    let child = command
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("tnomd did not start")?;
+    let pid = child.id();
+    let (sender, receiver) = mpsc::channel();
+    // the thread waits for the exit; the child stays a zombie until
+    // then, so its pid is not used again before the kill below
+    std::thread::spawn(move || {
+        let _ = sender.send(child.wait_with_output());
+    });
+    match receiver.recv_timeout(limit) {
+        Ok(output) => Ok(output?),
+        Err(_) => {
+            // SAFETY: the pid is of our own child that is not reaped.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            let _ = receiver.recv();
+            bail!("tnomd did not end in {} s", limit.as_secs())
         }
     }
 }

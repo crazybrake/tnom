@@ -25,8 +25,10 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 const MANIFEST: &str = "manifest.json";
-/// Time for one chat to settle before it counts as stuck.
-const SETTLE_WAIT: Duration = Duration::from_secs(60);
+/// Time for a chat to settle before it counts as stuck: a base, and
+/// more for each member, because each round syncs each member.
+const SETTLE_BASE: Duration = Duration::from_secs(60);
+const SETTLE_PER_MEMBER: Duration = Duration::from_secs(3);
 const MAX_CHATS_OF_PERSON: usize = 6;
 const MIN_CHATS_OF_PERSON: usize = 3;
 
@@ -241,7 +243,8 @@ fn settle(
     chats: &[(usize, String)],
     size: Option<usize>,
 ) -> Result<()> {
-    let deadline = Instant::now() + SETTLE_WAIT;
+    let wait = SETTLE_BASE + SETTLE_PER_MEMBER * chats.len() as u32;
+    let deadline = Instant::now() + wait;
     loop {
         for (person, _) in chats {
             clients[*person].sync()?;
@@ -261,7 +264,7 @@ fn settle(
         ensure!(
             Instant::now() < deadline,
             "a chat did not settle in {} s",
-            SETTLE_WAIT.as_secs()
+            wait.as_secs()
         );
     }
 }
@@ -333,6 +336,9 @@ pub fn make(
                 .context("too few vouchers")?;
         let profile = dir.join(format!("p{index}"));
         let password = random_password()?;
+        // `Vault::create` refuses a path that exists, so the directory
+        // cannot be made first; it makes the profile in a 0700 stage
+        // directory, and this call only confirms the mode
         let vault = Vault::create(&profile, password.as_bytes())?;
         private_dir(&profile)?;
         let client = Client::initialize_with_voucher(

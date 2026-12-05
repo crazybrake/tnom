@@ -216,8 +216,10 @@ fixture's existing unread message; validation against the real count
 passes.
 
 full workspace tests are not repeated: they already ran once on this
-branch. automatic phone scheduling and physical badge display remain
-unverified. release 0.1 excludes iOS, so no scenario marks change.
+branch. the signed badge build at `8d4905d` passed signature verification
+and was installed in place on the connected iPhone without launch.
+automatic phone scheduling and physical badge display remain unverified.
+release 0.1 excludes iOS, so no scenario marks change.
 
 ## links and references
 

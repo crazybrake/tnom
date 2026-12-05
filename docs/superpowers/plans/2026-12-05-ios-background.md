@@ -120,6 +120,12 @@ UIApplication still reported Inactive while the window scene was active.
       return is also checked.
 - [ ] commit and update the installed phone app after simulator checks.
 
+current result at `7fc43d6`: three cold simulator launches and foreground
+return pass with stable nonblank frames over two seconds. visual inspection
+shows the password screen. the signed device build and signature check
+pass. physical installation is waiting for a usable device connection
+(CoreDevice 4016); no new device launch or live unlock is claimed.
+
 this follow-up changes native startup only. no Rust tests or another full
 workspace run are needed for the native lifecycle fix. no release 0.1
 scenario marks change because iOS remains outside that release.

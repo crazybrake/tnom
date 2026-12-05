@@ -1904,11 +1904,11 @@ impl Client {
         Ok(())
     }
 
-    /// Sets the saved new tokens on the service. A rotation with no commit
-    /// also sends the new tokens to each member that needs them. When the
-    /// service refuses both the old and the new manage token, another
-    /// manager rotated first: this change is dropped, and the tokens come
-    /// in an access record.
+    /// Sets the saved new tokens on the service. A rotation with no
+    /// commit also sends the new tokens to each member that needs them.
+    /// When the service refuses both the old and the new manage token,
+    /// another manager rotated first (both are `Unauthorized`): this
+    /// change is dropped, and the tokens come in an access record.
     pub(super) fn rotate(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;
@@ -1929,12 +1929,24 @@ impl Client {
         // second request proves.
         let gateway = chat.gateway;
         let mailbox = self.mailboxes.get(&state, gateway)?;
-        let first = mailbox.request(operation(&rotation.old_manage));
+        let mut send = |manage: &Token| {
+            #[cfg(feature = "test-hooks")]
+            if let Some((code, count)) = self.refuse_rotate.as_mut() {
+                if *count > 0 {
+                    *count -= 1;
+                    return Err(ServiceError(*code).into());
+                }
+            }
+            mailbox.request(operation(manage))
+        };
+        let first = send(&rotation.old_manage);
         if let Err(first) = first {
-            let second = mailbox.request(operation(&rotation.manage));
+            let second = send(&rotation.manage);
             if let Err(second) = second {
-                let refused = first.is::<ServiceError>()
-                    && second.is::<ServiceError>();
+                // Only a refused token shows a lost race; a busy or full
+                // service gets a retry.
+                let refused = super::devices::unauthorized(&first)
+                    && super::devices::unauthorized(&second);
                 if !refused {
                     return Err(second);
                 }

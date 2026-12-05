@@ -514,6 +514,12 @@ pub struct Snapshot {
     pub link_sas: Option<String>,
     /// Another own device removed this one: its sync stopped.
     pub removed: bool,
+    /// The self log refused the appends of this device in 3 passes in
+    /// a row: another device may have taken it.
+    pub self_log_closed: bool,
+    /// The shown name of a device that this device tried to remove:
+    /// another device rotated the tokens first, and the removal went.
+    pub removal_lost: Option<String>,
     /// The last returns of own devices into chats, the oldest first
     /// (the primary only).
     pub returns: Vec<ReturnView>,
@@ -682,6 +688,19 @@ pub struct Client {
     /// A test code that the next device add append fails with.
     #[cfg(feature = "test-hooks")]
     refuse_append: Option<im_wire::Code>,
+    /// A test code and a count: the next `RotateTokens` requests fail.
+    #[cfg(feature = "test-hooks")]
+    refuse_rotate: Option<(im_wire::Code, u8)>,
+    /// A test code that the next self log event append fails with.
+    #[cfg(feature = "test-hooks")]
+    refuse_self_append: Option<im_wire::Code>,
+    /// A test code that each self log event append fails with, until
+    /// a test clears it.
+    #[cfg(feature = "test-hooks")]
+    refuse_self_appends: Option<im_wire::Code>,
+    /// The self log was read after the last counted refusal, so a
+    /// refused self append may count (`OwnDevices::self_refusals`).
+    self_read: bool,
     /// A test switch: the rekey of the own leaf does not start.
     #[cfg(feature = "test-hooks")]
     hold_rekey: bool,
@@ -797,6 +816,13 @@ impl Client {
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
             refuse_append: None,
+            #[cfg(feature = "test-hooks")]
+            refuse_rotate: None,
+            #[cfg(feature = "test-hooks")]
+            refuse_self_append: None,
+            #[cfg(feature = "test-hooks")]
+            refuse_self_appends: None,
+            self_read: false,
             #[cfg(feature = "test-hooks")]
             hold_rekey: false,
             #[cfg(feature = "test-hooks")]
@@ -1692,6 +1718,34 @@ impl Client {
         self.refuse_append = Some(code);
     }
 
+    /// Makes the next `count` `RotateTokens` requests of this client
+    /// fail with `code`, without a call to the service.
+    #[cfg(feature = "test-hooks")]
+    pub fn refuse_next_rotate(&mut self, code: im_wire::Code, count: u8) {
+        self.refuse_rotate = Some((code, count));
+    }
+
+    /// Makes the next self log event append of this client fail with
+    /// `code`, without a call to the service.
+    #[cfg(feature = "test-hooks")]
+    pub fn refuse_next_self_append(&mut self, code: im_wire::Code) {
+        self.refuse_self_append = Some(code);
+    }
+
+    /// Makes each self log event append of this client fail with
+    /// `code` until a call with `None`, without a call to the service.
+    #[cfg(feature = "test-hooks")]
+    pub fn refuse_self_appends(&mut self, code: Option<im_wire::Code>) {
+        self.refuse_self_appends = code;
+    }
+
+    /// The self flushes in a row that the self log refused.
+    #[cfg(feature = "test-hooks")]
+    pub fn self_refusals(&mut self) -> Result<u8> {
+        let state = self.state()?;
+        Ok(state.own.as_ref().map_or(0, |own| own.self_refusals))
+    }
+
     /// Makes the next leave proposal append of a departing chat fail.
     /// With `lost`, the append is done and only the reply is lost.
     #[cfg(feature = "test-hooks")]
@@ -1997,6 +2051,21 @@ impl Client {
         })
     }
 
+    /// Forgets the lost removal of `Snapshot::removal_lost` after the
+    /// app showed its notice.
+    pub fn clear_removal_lost(&mut self) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            match state.own.as_mut() {
+                Some(own) if own.removal_lost.is_some() => {
+                    own.removal_lost = None;
+                    state.save(conn)
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
     /// Removes the local name, so that the chat shows its group title
     /// or the peer again.
     pub fn clear_label(&mut self, id: ChatId) -> Result<()> {
@@ -2286,6 +2355,10 @@ impl Client {
             link,
             link_sas,
             removed: state.removed(),
+            self_log_closed: state.own.as_ref().is_some_and(|own| {
+                own.self_refusals >= transfer::SELF_CLOSED_AFTER
+            }),
+            removal_lost: devices::removal_lost(&state),
             returns: transfer::return_views(&state),
             transfers: transfer::views(&state),
             history: history_move::view(&state),

@@ -1388,6 +1388,81 @@ fn a_removed_device_is_not_brought_back() -> Result<()> {
 }
 
 #[test]
+fn a_delete_in_a_lost_chat_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut lost = a_lost_laptop(&fixture, true)?;
+    let chats = [
+        (lost.direct.clone(), "to the direct chat"),
+        (lost.group.clone(), "to the group"),
+    ];
+    for (id, text) in chats {
+        let message = lost
+            .laptop
+            .snapshot()?
+            .chats
+            .into_iter()
+            .find(|chat| chat.id == id)
+            .unwrap()
+            .messages
+            .into_iter()
+            .find(|m| m.text == text)
+            .unwrap();
+        let log = lost.laptop.log_write(&id)?.0;
+        let before = fixture.appends_to(&log);
+        let error = lost
+            .laptop
+            .delete_message_unchecked(id.clone(), &message.id)
+            .unwrap_err();
+        let problem = error.downcast_ref::<ClientProblem>().map(|p| p.0);
+        assert_eq!(problem, Some(Problem::Lost));
+        // nothing waits: the text stays, and no append goes
+        for _ in 0..2 {
+            lost.laptop.sync()?;
+        }
+        assert_eq!(fixture.appends_to(&log), before);
+        let kept = (text.to_owned(), false);
+        assert!(texts(&lost.laptop, &id)?.contains(&kept));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_primary_drops_transfers_of_a_removed_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut bob, _, _) = fixture.pair()?;
+    let (mut carol, _) = contact(&fixture, &mut first, "c")?;
+    first.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("d2")?;
+    link(&mut first, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut bob, &mut carol])?;
+    }
+    assert!(first.snapshot()?.transfers.is_empty());
+    // the pause after the first add keeps the second transfer open
+    first.set_link_pause_fixed(Duration::from_secs(60));
+    let mut laptop = fixture.client("d3")?;
+    let others = &mut [&mut phone, &mut bob, &mut carol];
+    link(&mut first, &mut laptop, others, "Laptop")?;
+    settle(&mut [&mut first, &mut phone, &mut laptop, &mut bob])?;
+    assert_eq!(laptop.snapshot()?.chats.len(), 1);
+    assert_eq!(first.snapshot()?.transfers.len(), 1);
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..4 {
+        settle(&mut [
+            &mut phone,
+            &mut first,
+            &mut laptop,
+            &mut bob,
+            &mut carol,
+        ])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    assert!(first.snapshot()?.transfers.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_person_leaves_a_lost_group() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut lost = a_lost_laptop(&fixture, true)?;
@@ -1497,6 +1572,46 @@ fn two_removals_at_the_same_time_end_with_one() -> Result<()> {
     // removed device's old ones are refused
     let staying = if removed[0] { &mut laptop } else { &mut phone };
     assert_rotated(&fixture, [staying, &mut first], kept)
+}
+
+#[test]
+fn a_lost_removal_race_shows_its_name() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let laptop_leaf = leaf_of(&phone, "Laptop")?;
+    let phone_leaf = leaf_of(&laptop, "Phone")?;
+    phone.remove_device(&laptop_leaf, PASSWORD)?;
+    laptop.remove_device(&phone_leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut phone, &mut laptop, &mut first])?;
+    }
+    // the device that rotated second lost the race, and was removed
+    let (lost, won, name) = if phone.snapshot()?.removed {
+        (&mut phone, &mut laptop, "Laptop")
+    } else {
+        (&mut laptop, &mut phone, "Phone")
+    };
+    assert_eq!(lost.snapshot()?.removal_lost.as_deref(), Some(name));
+    assert_eq!(won.snapshot()?.removal_lost, None);
+    lost.clear_removal_lost()?;
+    assert_eq!(lost.snapshot()?.removal_lost, None);
+    Ok(())
+}
+
+#[test]
+fn a_lost_removal_of_a_gone_device_shows_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    first.remove_device(&leaf_of(&first, "Laptop")?, PASSWORD)?;
+    phone.remove_device(&leaf_of(&phone, "Laptop")?, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut phone, &mut laptop])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    // the laptop went by the other removal: no notice is needed
+    assert_eq!(first.snapshot()?.removal_lost, None);
+    assert_eq!(phone.snapshot()?.removal_lost, None);
+    Ok(())
 }
 
 #[test]
@@ -1719,6 +1834,90 @@ fn a_staying_device_appends_after_the_rotation() -> Result<()> {
     Ok(())
 }
 
+// Three devices; the phone has one own data record that waits in the
+// self outbox.
+fn one_waiting_event(
+    fixture: &Fixture,
+) -> Result<(Client, Client, Client)> {
+    let (first, mut phone, laptop) = three_devices(fixture)?;
+    let chat = phone.create_group("Club")?;
+    phone.sync()?;
+    phone.clear_label(chat)?;
+    assert_eq!(phone.self_outbox_len()?, 1);
+    Ok((first, phone, laptop))
+}
+
+#[test]
+fn three_refusals_show_the_self_log_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_, mut phone, _) = one_waiting_event(&fixture)?;
+    phone.refuse_self_appends(Some(Code::Unauthorized));
+    // each pass reads the self log and flushes two times: one count
+    for pass in 1..=3 {
+        assert!(!phone.snapshot()?.self_log_closed, "pass {pass}");
+        phone.sync()?;
+        assert_eq!(phone.self_refusals()?, pass);
+        assert_eq!(phone.self_outbox_len()?, 1);
+    }
+    assert!(phone.snapshot()?.self_log_closed);
+    // one good append opens it again
+    phone.refuse_self_appends(None);
+    phone.flush_reads()?;
+    assert_eq!(phone.self_outbox_len()?, 0);
+    assert!(!phone.snapshot()?.self_log_closed);
+    Ok(())
+}
+
+#[test]
+fn one_refusal_shows_no_self_log_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_, mut phone, _) = one_waiting_event(&fixture)?;
+    phone.refuse_next_self_append(Code::Unauthorized);
+    phone.sync()?;
+    assert!(!phone.snapshot()?.self_log_closed);
+    for _ in 0..3 {
+        phone.sync()?;
+        assert!(!phone.snapshot()?.self_log_closed);
+    }
+    assert_eq!(phone.self_refusals()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_self_flush_with_no_read_adds_no_refusal() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_, mut phone, _) = one_waiting_event(&fixture)?;
+    phone.refuse_self_appends(Some(Code::Unauthorized));
+    phone.sync()?;
+    for _ in 0..3 {
+        phone.flush_reads()?;
+    }
+    assert_eq!(phone.self_refusals()?, 1);
+    assert!(!phone.snapshot()?.self_log_closed);
+    Ok(())
+}
+
+#[test]
+fn new_self_log_tokens_clear_the_refusals() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = one_waiting_event(&fixture)?;
+    phone.refuse_self_appends(Some(Code::Unauthorized));
+    phone.sync()?;
+    phone.sync()?;
+    assert_eq!(phone.self_refusals()?, 2);
+    // the primary removes the laptop and rotates the self log tokens
+    let leaf = leaf_of(&first, "Laptop")?;
+    first.remove_device(&leaf, PASSWORD)?;
+    for _ in 0..3 {
+        settle(&mut [&mut first, &mut laptop])?;
+    }
+    // the phone takes the new tokens: the old refusals do not count
+    phone.sync()?;
+    assert_eq!(phone.self_refusals()?, 1);
+    assert!(!phone.snapshot()?.self_log_closed);
+    Ok(())
+}
+
 #[test]
 fn a_rotation_goes_on_after_a_restart() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -1735,6 +1934,26 @@ fn a_rotation_goes_on_after_a_restart() -> Result<()> {
     }
     assert!(first.snapshot()?.removed);
     assert_rotated(&fixture, [&mut phone, &mut laptop], kept)
+}
+
+#[test]
+fn a_refused_tokens_record_goes_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut first, mut phone, mut laptop) = three_devices(&fixture)?;
+    let kept = first.self_tokens()?;
+    let leaf = leaf_of(&phone, "Laptop")?;
+    phone.remove_device(&leaf, PASSWORD)?;
+    // the service refuses the tokens record of the phone for good
+    phone.refuse_next_self_append(Code::Invalid);
+    for _ in 0..4 {
+        settle(&mut [&mut phone, &mut first, &mut laptop])?;
+    }
+    assert!(laptop.snapshot()?.removed);
+    let tokens = first.self_tokens()?;
+    assert_eq!(tokens, phone.self_tokens()?);
+    assert_ne!(tokens.1, kept.1);
+    assert_ne!(tokens.2, kept.2);
+    Ok(())
 }
 
 #[test]
@@ -1853,5 +2072,33 @@ fn a_lost_tokens_reply_takes_a_later_rotation() -> Result<()> {
     phone.send(chat, "after the lost reply")?;
     settle(&mut [&mut phone, &mut first])?;
     assert_eq!(notes(&first)?, vec!["after the lost reply".to_owned()]);
+    Ok(())
+}
+
+#[test]
+fn an_ask_in_a_lost_chat_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut lost = a_lost_laptop(&fixture, true)?;
+    let chats = [
+        (lost.direct.clone(), lost.b_direct.clone()),
+        (lost.group.clone(), lost.b_group.clone()),
+    ];
+    for (id, bob_id) in chats {
+        let to = lost.bob.root_of_chat(&bob_id)?;
+        let log = lost.laptop.log_write(&id)?.0;
+        let before = fixture.appends_to(&log);
+        let asked = lost.laptop.ask_access(&id, &to, None).unwrap_err();
+        let offered =
+            lost.laptop.offer_access(&id, &to, None).unwrap_err();
+        for error in [asked, offered] {
+            let problem =
+                error.downcast_ref::<ClientProblem>().map(|p| p.0);
+            assert_eq!(problem, Some(Problem::Lost));
+        }
+        for _ in 0..2 {
+            lost.laptop.sync()?;
+        }
+        assert_eq!(fixture.appends_to(&log), before);
+    }
     Ok(())
 }

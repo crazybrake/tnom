@@ -778,6 +778,30 @@ fn a_lost_rotation_reply_still_removes_the_member() {
 }
 
 #[test]
+fn a_busy_server_keeps_a_group_rotation() {
+    let fixture = Fixture::new().unwrap();
+    let (mut alice, mut bob, mut carol) = (
+        fixture.client("a").unwrap(),
+        fixture.client("b").unwrap(),
+        fixture.client("c").unwrap(),
+    );
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol]).unwrap();
+    let bob_id = own_id(&bob, &ids[1]);
+    // both requests of one attempt fail with a busy service
+    alice.refuse_next_rotate(im_wire::Code::Unavailable, 2);
+    let _ = alice.remove_member(ids[0].clone(), &bob_id);
+    let _ = alice.sync();
+    assert_ne!(view(&alice, &ids[0]).problem, Some(Problem::Changed));
+    alice.sync().unwrap();
+    sync_all(&mut [&mut alice, &mut carol]).unwrap();
+    assert_eq!(view(&alice, &ids[0]).members.len(), 2);
+    assert_eq!(view(&carol, &ids[2]).members.len(), 2);
+    bob.send(ids[1].clone(), "still inside?").unwrap();
+    bob.sync().unwrap();
+    assert!(fixture.unauthorized_appends() >= 1);
+}
+
+#[test]
 fn a_lost_removal_race_gives_no_token_to_the_removed() {
     let fixture = Fixture::new().unwrap();
     let (mut alice, mut bob, mut carol, mut dave) = (

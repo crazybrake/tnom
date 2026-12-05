@@ -8,7 +8,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 /// The schema version that this build writes.
-pub const SERVER_SCHEMA: u32 = 1;
+pub const SERVER_SCHEMA: u32 = 2;
 
 /// The database was made by a newer `tnomd`; nothing was changed.
 #[derive(Debug)]
@@ -25,7 +25,7 @@ impl std::error::Error for NewerDatabase {}
 type Step = fn(&Connection) -> Result<()>;
 
 /// Step `n` takes a database from version `n - 1` to `n`.
-const STEPS: [Step; SERVER_SCHEMA as usize] = [step_1];
+const STEPS: [Step; SERVER_SCHEMA as usize] = [step_1, step_2];
 
 /// Takes the database to `SERVER_SCHEMA`, or refuses a newer one.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -165,9 +165,50 @@ fn step_1(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The daily counters of new logs and appended records.
+fn step_2(conn: &Connection) -> Result<()> {
+    for column in ["new_logs", "appends"] {
+        let found: i64 = conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('daily')
+             WHERE name = ?1",
+            [column],
+            |row| row.get(0),
+        )?;
+        if found == 0 {
+            conn.execute_batch(&format!(
+                "ALTER TABLE daily ADD COLUMN {column} INTEGER
+                 NOT NULL DEFAULT 0;"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_1_gets_the_traffic_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE daily (day INTEGER PRIMARY KEY NOT NULL,
+             registrations INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO daily (day, registrations) VALUES (5, 2);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        migrate_with(&conn, &STEPS).unwrap();
+        assert_eq!(version(&conn), 2);
+        let row: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT registrations, new_logs, appends FROM daily",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (2, 0, 0));
+    }
 
     fn version(conn: &Connection) -> u32 {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))

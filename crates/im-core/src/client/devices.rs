@@ -225,6 +225,24 @@ pub(super) fn views(
     Ok((devices, link, link_sas))
 }
 
+/// The shown name of the device that the last removal of this device
+/// takes, from the device list.
+fn removing_name(own: &OwnDevices) -> Option<(MemberId, String)> {
+    let leaf = own.removing.last()?;
+    let list = own.devices.as_ref()?;
+    let entry = list.devices.iter().find(|entry| &entry.leaf == leaf)?;
+    Some((leaf.clone(), entry.name.clone()))
+}
+
+/// The name of a lost removal while its device is still in the list:
+/// a removal of the same device by the other device shows nothing.
+pub(super) fn removal_lost(state: &State) -> Option<String> {
+    let own = state.own.as_ref()?;
+    let (leaf, name) = own.removal_lost.as_ref()?;
+    let list = own.devices.as_ref()?;
+    list.leaves().contains(leaf).then(|| name.clone())
+}
+
 /// A profile can join as a device if it has no chats and is in no
 /// self group. A link that still waits for its welcome does not count.
 fn may_join(state: &State) -> bool {
@@ -404,6 +422,8 @@ impl Client {
                 tokens_unsent: false,
                 tokens_seq: 0,
                 skipped_tokens: None,
+                self_refusals: 0,
+                removal_lost: None,
             });
             state.save(conn)
         })
@@ -584,6 +604,8 @@ impl Client {
                 tokens_unsent: false,
                 tokens_seq: 0,
                 skipped_tokens: None,
+                self_refusals: 0,
+                removal_lost: None,
             });
             state.save(conn)
         })?;
@@ -1189,6 +1211,7 @@ impl Client {
                     if let Some(own) = state.own.as_mut() {
                         own.pending = None;
                         own.rotation = None;
+                        own.removal_lost = removing_name(own);
                     }
                     state.save(conn)
                 });
@@ -1294,6 +1317,8 @@ impl Client {
             else {
                 return Err(anyhow!("unexpected service response"));
             };
+            // a refused self append after this read may count
+            self.self_read = true;
             let count = records.len();
             #[cfg(feature = "test-hooks")]
             let hold = self.hold_returns;
@@ -1496,7 +1521,7 @@ fn remove_leaves(
 }
 
 /// The service refused the token of a request.
-fn unauthorized(error: &anyhow::Error) -> bool {
+pub(super) fn unauthorized(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<ServiceError>(),
         Some(ServiceError(Code::Unauthorized))

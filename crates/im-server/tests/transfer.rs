@@ -361,3 +361,27 @@ fn the_transfer_reserve_defaults_to_half_of_the_total() {
     assert_eq!(settings.transfer_total_bytes, 4 << 30);
     assert_eq!(settings.total_bytes, 8 << 30);
 }
+
+#[test]
+fn stats_count_logs_records_and_activity() {
+    let (_dir, mut service) = service(StoreSettings::default());
+    // one log last used 40 days ago, one 10 days ago
+    let _old = log(&mut service, None);
+    later(30 * DAY);
+    let _middle = log(&mut service, None);
+    later(10 * DAY);
+    let chat_a = log(&mut service, None);
+    let _chat_b = log(&mut service, Some(LogKind::Chat));
+    let transfer = log(&mut service, Some(LogKind::Transfer));
+    assert!(appended(append(&mut service, &chat_a, 10)));
+    assert!(appended(append(&mut service, &chat_a, 10)));
+    assert!(appended(append(&mut service, &transfer, 10)));
+    let stats = service.stats().unwrap();
+    assert_eq!((stats.chat_logs, stats.transfer_logs), (4, 1));
+    assert_eq!(stats.stored_records, 3);
+    // `touched` is the time of the last read or write: 3 logs today,
+    // 1 at 10 days, 1 at 40 days
+    assert_eq!((stats.active_logs_7d, stats.active_logs_30d), (3, 4));
+    let today = stats.daily.last().unwrap();
+    assert_eq!((today.new_logs, today.appends), (3, 3));
+}

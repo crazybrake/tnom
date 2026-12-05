@@ -207,6 +207,17 @@ pub(super) struct OwnDevices {
     /// takes these.
     #[serde(default)]
     pub skipped_tokens: Option<(u64, Token, Token)>,
+    /// The self log reads in a row after which a flush ended on a
+    /// refused own append with no newer tokens; one count for each
+    /// read, at most `SELF_CLOSED_AFTER`. A good append and new tokens
+    /// set it to 0.
+    #[serde(default)]
+    pub self_refusals: u8,
+    /// The leaf and the shown name of a device that this device tried
+    /// to remove: another device rotated the self log tokens first.
+    /// The app clears it after its notice.
+    #[serde(default)]
+    pub removal_lost: Option<(MemberId, String)>,
 }
 
 /// The primary brought an own device back into a chat.
@@ -1972,6 +1983,8 @@ mod tests {
             tokens_unsent: false,
             tokens_seq: 0,
             skipped_tokens: None,
+            self_refusals: 0,
+            removal_lost: None,
         };
         serde_json::to_value(own).unwrap()
     }

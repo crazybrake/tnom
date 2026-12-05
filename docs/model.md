@@ -33,6 +33,14 @@ is in [architecture.md](architecture.md); the frames are in
   device, the moves of chats to it, own data (names, aliases, verified
   marks, read markers; stage 3b), notes (saved messages), and the move of
   history (stage 3c).
+- two notices of the profile come from the self group. the self log notice:
+  `Snapshot::self_log_closed` is on after 3 reads of the self log in a row
+  that each end with a refused own append and no newer tokens
+  (`OwnDevices::self_refusals`; it counts at most once for each read, and a
+  good append or new tokens reset it). the lost removal notice:
+  `Snapshot::removal_lost` names the device that this device tried to
+  remove when another device rotated the self log tokens first;
+  `Client::clear_removal_lost` forgets it after the app showed it.
 
 ## a chat
 
@@ -86,7 +94,7 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 | `ask_history` and the move of history | `history_move.rs` | the primary uploads the history of each chat to a transfer log, in parts; the new device downloads it |
 | `saved_chat` | `saved.rs` | the saved messages, kept on each own device |
 | `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`), at once; a live device that did not tell its leaves goes too, and comes back by the return below; the remover with the manage token of the self log rotates it (`rotate_self`) and gives the new tokens to each staying device (`SelfApp::Tokens`); the owner of a group then rotates its tokens |
-| the return to a chat | `transfer.rs`, `devices.rs` | a device that a removal took from a chat marks it lost (`Chat.lost`, `Problem::Lost`), commits and sends nothing in it, and tells the primary once (`SelfApp::Lost`); the primary starts a new transfer of that chat to the device and shows a notice; the device replaces the MLS group and keeps the chat record, history, own data, and the verification of the same peer key; its waiting texts of the chat show as failed. a primary that a removal took from a chat sends nothing and is not brought back (`Problem::LostPrimary`): the person leaves the chat and asks a member for a new add. a person can leave a lost chat. a message sent between the loss and the return is not readable by the returned device |
+| the return to a chat | `transfer.rs`, `devices.rs` | a device that a removal took from a chat marks it lost (`Chat.lost`, `Problem::Lost`), commits and sends nothing in it, and tells the primary once (`SelfApp::Lost`); the primary starts a new transfer of that chat to the device and shows a notice; the device replaces the MLS group and keeps the chat record, history, own data, and the verification of the same peer key; its waiting texts of the chat show as failed. a primary that a removal took from a chat sends nothing and is not brought back (`Problem::LostPrimary`): the person leaves the chat and asks a member for a new add. a chat lost for good (on the primary, or a failed join at a return) drops its waiting deletions too. the primary drops each transfer to a removed device and sends it no welcome. a lost chat refuses a send and a deletion. a person can leave a lost chat. a message sent between the loss and the return is not readable by the returned device |
 
 in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
 removes, and a new group state), `leave` and `leave_all` (remove

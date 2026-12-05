@@ -17,10 +17,13 @@ pub const STATS_DAYS: u64 = 30;
 
 const MIB: u64 = 1024 * 1024;
 
-/// The counters of one day. `day` counts days from 1970-01-01.
+/// The counters of one day. `date` is `YYYY-MM-DD`. A file of before
+/// the date form has `day`, a day count from 1970-01-01; it reads as
+/// a date.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayRow {
-    pub day: u64,
+    #[serde(alias = "day", deserialize_with = "date_or_day")]
+    pub date: String,
     pub registrations: u64,
     pub issued_chat: u64,
     pub issued_invite: u64,
@@ -29,6 +32,29 @@ pub struct DayRow {
     pub exchanged: u64,
     pub refunds: u64,
     pub quota_refusals: u64,
+    /// Logs made on the day (chat and transfer logs).
+    #[serde(default)]
+    pub new_logs: u64,
+    /// Records appended on the day.
+    #[serde(default)]
+    pub appends: u64,
+}
+
+// A date string, or the day count of an old file.
+fn date_or_day<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Form {
+        Date(String),
+        Day(u64),
+    }
+    Ok(match Form::deserialize(deserializer)? {
+        Form::Date(date) => date,
+        Form::Day(day) => date(day),
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +64,19 @@ pub struct Stats {
     pub live_logs: u64,
     pub stored_bytes: u64,
     pub total_limit: u64,
+    /// Logs of kind chat: chats, own device logs, saved messages.
+    #[serde(default)]
+    pub chat_logs: u64,
+    #[serde(default)]
+    pub transfer_logs: u64,
+    /// Records in all logs.
+    #[serde(default)]
+    pub stored_records: u64,
+    /// Logs that a client read or wrote in the last 7 and 30 days.
+    #[serde(default)]
+    pub active_logs_7d: u64,
+    #[serde(default)]
+    pub active_logs_30d: u64,
     pub daily: Vec<DayRow>,
 }
 
@@ -75,7 +114,7 @@ pub fn read(dir: &Path) -> Result<Stats, ReadError> {
 }
 
 /// The civil date of a day count (proleptic Gregorian calendar).
-fn date(day: u64) -> String {
+pub fn date(day: u64) -> String {
     let z = day as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -99,6 +138,8 @@ pub fn render(stats: &Stats) -> String {
         "exchanged",
         "refunds",
         "refusals",
+        "new logs",
+        "appends",
     ];
     let mut out = format!("{:<10}", "date");
     for head in heads {
@@ -115,8 +156,10 @@ pub fn render(stats: &Stats) -> String {
             row.exchanged,
             row.refunds,
             row.quota_refusals,
+            row.new_logs,
+            row.appends,
         ];
-        let _ = write!(out, "{:<10}", date(row.day));
+        let _ = write!(out, "{:<10}", row.date);
         for (head, cell) in heads.iter().zip(cells) {
             let _ = write!(out, "  {cell:>width$}", width = head.len());
         }
@@ -131,9 +174,18 @@ pub fn render(stats: &Stats) -> String {
     let _ = write!(
         out,
         "\nlive logs: {}\n\
+         chat logs (chats, own device logs, saved messages): {}\n\
+         transfer logs: {}\n\
+         records (messages, receipts, group events): {}\n\
+         logs used (read or written): {} in 7 days, {} in 30 days\n\
          storage: {used:.1} MiB of {} MiB ({percent:.1} %)\n\
          written: {} {:02}:{:02} UTC\n",
         stats.live_logs,
+        stats.chat_logs,
+        stats.transfer_logs,
+        stats.stored_records,
+        stats.active_logs_7d,
+        stats.active_logs_30d,
         stats.total_limit / MIB,
         date(stats.written_at / 86_400),
         stats.written_at % 86_400 / 3600,
@@ -152,6 +204,49 @@ mod tests {
         assert_eq!(date(20_000), "2024-10-04");
         assert_eq!(date(19_783), "2024-03-01");
         assert_eq!(date(19_782), "2024-02-29");
+    }
+
+    #[test]
+    fn an_old_stats_file_reads() {
+        let old = r#"{"written_at":1,"live_logs":2,"stored_bytes":3,
+            "total_limit":4,"daily":[{"day":20789,"registrations":1,
+            "issued_chat":0,"issued_invite":0,"spent_chat":0,
+            "spent_invite":0,"exchanged":0,"refunds":0,
+            "quota_refusals":0}]}"#;
+        let stats: Stats = serde_json::from_str(old).unwrap();
+        assert_eq!(stats.daily[0].date, "2026-12-02");
+        assert_eq!((stats.daily[0].new_logs, stats.chat_logs), (0, 0));
+    }
+
+    #[test]
+    fn the_print_has_labels() {
+        let stats = Stats {
+            chat_logs: 5,
+            transfer_logs: 1,
+            stored_records: 9,
+            daily: vec![DayRow {
+                date: "2026-12-02".into(),
+                new_logs: 2,
+                appends: 7,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let text = render(&stats);
+        assert!(text.contains("2026-12-02"), "{text}");
+        assert!(
+            text.contains("records (messages, receipts, group events): 9"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "chat logs (chats, own device logs, saved messages): 5"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("logs used (read or written): "), "{text}");
+        assert!(text.contains("new logs"), "{text}");
+        assert!(text.contains("appends"), "{text}");
     }
 
     #[test]

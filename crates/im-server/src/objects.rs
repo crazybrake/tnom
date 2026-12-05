@@ -108,6 +108,7 @@ pub(crate) fn append(
         "UPDATE logs SET next_seq=next_seq+1 WHERE id=?1",
         [log.0.as_slice()],
     )?;
+    crate::access::count(conn, now, crate::access::Counter::Appends, 1)?;
     Ok(Reply::Appended { seq: seq as u64 })
 }
 

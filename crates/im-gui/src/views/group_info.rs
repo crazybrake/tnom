@@ -1591,6 +1591,8 @@ mod tests {
     fn snapshot(chat: ChatView) -> Snapshot {
         Snapshot {
             removed: false,
+            self_log_closed: false,
+            removal_lost: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,

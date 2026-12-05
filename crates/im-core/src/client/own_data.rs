@@ -621,6 +621,8 @@ mod tests {
                 tokens_unsent: false,
                 tokens_seq: 0,
                 skipped_tokens: None,
+                self_refusals: 0,
+                removal_lost: None,
             }),
         }
     }

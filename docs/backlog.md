@@ -1101,6 +1101,10 @@ process each second):
   welcomes";
 - the client: the memory and the start time of a profile with many chats
   and long histories.
+- `stored_total()` in `crates/im-server/src/lib.rs` is a full scan of
+  `records` and `join_requests`; it runs on each append and in the quota
+  check. at 10 000 people it is the main cost of each append: keep a
+  running total, or a table of sizes.
 
 the results go into `docs/` (a short table of the numbers and the machine),
 and each limit that the numbers move gets a backlog item.
@@ -1897,15 +1901,6 @@ a chat (2026-12-04):
 - a self log that a removed (stolen) device took first (it rotated the self
   log tokens before the person removed it) needs a new self log; today the
   other devices only see their appends refused.
-- when appends to the self log keep getting `Unauthorized` (tokens really
-  lost), the outbox waits for ever with no problem shown to the person:
-  show a problem after some passes.
-- a removal whose rotation lost the race (both manage tokens refused) is
-  dropped with no problem shown; the person sees the device still listed.
-- `rotate` in `client/group.rs` drops a group change when both RotateTokens
-  requests fail with any server error (Unavailable, Quota too), as
-  `rotate_self` did before this stage; it should drop only on
-  `Unauthorized`.
 - after another device rotated the self log tokens, a link commit sent with
   the old write token is refused once and dropped, and a link welcome in
   the same window is lost: the link times out.
@@ -1920,27 +1915,18 @@ a chat (2026-12-04):
   it and ask a member for a new add (`LOST_PRIMARY_TEXT`). the better fix:
   the primary adds itself again by a transfer from another own device, or
   re-joins with its own root.
-- a waiting erase of a record in a lost chat stays in the outbox; when the
-  chat never comes back (a primary, or a failed return), it waits for ever
-  and counts against the outbox limit.
 - a lost chat marks each waiting text failed, also a text whose append was
   sent with no reply (`attempted`), which can be in the log.
 - a failed join at a return leaves the chat lost for good, with a phantom
   leaf of the device in the group; the person can only leave the chat.
 - a leave of a lost chat while a return is in flight can leave an orphan
   arrival on the device.
-- the primary keeps the `Transfer` entries of devices that are no longer
-  listed.
 - messages sent in a chat between the loss and the return cannot be read by
   the returned device (MLS joins at the new epoch): a known limit; the
   history move of stage 3c could fill it later.
 
-- an own `Tokens` record that the server refuses for good (a code other
-  than `Unauthorized`, `Unavailable`, or `Quota`) leaves `tokens_unsent`
-  set for good: the device then skips each `Tokens` record of another
-  device and is locked out of the self log. unlikely for a small record.
-- `im-evidence` takes `im-core` with the feature `test-hooks` as a normal
-  dependency, so `cargo build --workspace` builds the test hooks into the
-  executables (feature unification). a build of one package (`-p im-gui`)
-  has no hooks. move the feature to a dev-dependency or check that release
-  builds never use `--workspace`.
+- a `Sealed::Bad` or an oversize record still drops an own `Tokens` record.
+- a permanent final refusal of an own `Tokens` record blocks the self
+  outbox (the self log notice shows).
+- a pending add commit to a device that was removed can still land and give
+  it a phantom leaf (no welcome goes).

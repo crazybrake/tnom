@@ -28,6 +28,9 @@ use std::time::Duration;
 use tls_codec::Serialize as TlsSerialize;
 use zeroize::Zeroizing;
 
+/// The self log reads in a row, each followed by a refused own append,
+/// after which `Snapshot::self_log_closed` is set.
+pub(super) const SELF_CLOSED_AFTER: u8 = 3;
 pub(super) const EVENT_VERSION: u16 = 1;
 /// The start of the welcome payload: the log number and the chain
 /// hash of the add commit follow, then the MLS welcome.
@@ -780,6 +783,7 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     let Some(own) = state.own.as_mut() else { return Ok(()) };
     // no device adds the primary again
     if own.devices.as_ref().is_some_and(|list| list.primary == own.leaf) {
+        drop_queued(state, index);
         return Ok(());
     }
     own.outbox.push(SelfApp::Lost {
@@ -827,6 +831,13 @@ fn drop_sealed(state: &mut State, index: usize) {
             _ => false,
         }
     });
+}
+
+/// Drops each waiting record of a chat that is lost for good, the
+/// deletions too: no return comes, and they fill the outbox.
+fn drop_queued(state: &mut State, index: usize) {
+    let id = &state.chats[index].id;
+    state.outbox.retain(|item| item.chat != *id);
 }
 
 /// The most returns that the primary keeps for the notices.
@@ -1076,9 +1087,11 @@ fn welcomed(
             join_group_chat(conn, state, arrival, gid, payload, gateway)
         }
     };
-    if back.is_some() {
+    if let Some(index) = back {
         if joined.is_err() {
             conn.execute_batch("ROLLBACK TO lost_chat")?;
+            // the chat stays lost, and no other return comes
+            drop_queued(state, index);
         }
         conn.execute_batch("RELEASE lost_chat")?;
     }
@@ -1328,6 +1341,14 @@ pub(super) fn added(
             adopt.package = None;
         }
     }
+    // a device that a removal took from the list gets no welcome
+    let listed = own
+        .devices
+        .as_ref()
+        .is_some_and(|list| list.leaves().contains(&device));
+    if !listed {
+        return Ok(());
+    }
     own.outbox.push(SelfApp::Welcome {
         version: EVENT_VERSION,
         to: device,
@@ -1527,11 +1548,14 @@ fn advance(
     }
     let now = now()?;
     let mut transfers = own.transfer;
-    // A deleted or closed chat ends its transfers.
+    // A deleted or closed chat ends its transfers, and so does a
+    // removed device.
+    let listed = own.devices.as_ref().map(|d| d.leaves());
     transfers.retain(|t| {
-        chat_of(state, &t.gid).is_some_and(|i| {
-            !matches!(state.chats[i].stage, Stage::Closed)
-        })
+        listed.as_ref().is_some_and(|l| l.contains(&t.device))
+            && chat_of(state, &t.gid).is_some_and(|i| {
+                !matches!(state.chats[i].stage, Stage::Closed)
+            })
     });
     let mut outbox = Vec::new();
     let mut busy = transfers.iter().any(|t| t.step == Step::Committing);
@@ -1649,9 +1673,9 @@ impl Client {
         })
     }
 
-    /// Sends the waiting self group events in order. A network failure
-    /// or a refused write token stops the flush and leaves the rest for
-    /// the next call.
+    /// Sends the waiting self group events in order. A network failure,
+    /// a refused write token, or a final refusal of an own tokens record
+    /// stops the flush and leaves the rest for the next call.
     pub(super) fn flush_self(&mut self) -> Result<()> {
         #[cfg(feature = "test-hooks")]
         if self.self_offline {
@@ -1698,14 +1722,24 @@ impl Client {
                 },
             };
             let gateway = state.home()?.id;
-            let appended = self.mailboxes.get(&state, gateway)?.request(
-                Operation::Append {
-                    log: log.log,
-                    write: log.write,
-                    record,
-                    record_hash: None,
-                },
-            );
+            let mailbox = self.mailboxes.get(&state, gateway)?;
+            let append = Operation::Append {
+                log: log.log,
+                write: log.write,
+                record,
+                record_hash: None,
+            };
+            #[cfg(feature = "test-hooks")]
+            let appended = match self
+                .refuse_self_append
+                .take()
+                .or(self.refuse_self_appends)
+            {
+                Some(code) => Err(ServiceError(code).into()),
+                None => mailbox.request(append),
+            };
+            #[cfg(not(feature = "test-hooks"))]
+            let appended = mailbox.request(append);
             match appended {
                 Ok(Reply::Appended { seq }) => {
                     #[cfg(feature = "test-hooks")]
@@ -1722,7 +1756,8 @@ impl Client {
                     return Err(anyhow!("unexpected service response"))
                 }
                 Err(error) => {
-                    // Only a final refusal drops the event.
+                    // Only a final refusal drops the event, and never an
+                    // own tokens record.
                     let code = error
                         .downcast_ref::<ServiceError>()
                         .map(|ServiceError(code)| code);
@@ -1732,7 +1767,7 @@ impl Client {
                         if self.take_skipped_tokens()? {
                             continue;
                         }
-                        return Ok(());
+                        return self.self_refused();
                     }
                     let retry = code.is_none_or(|code| {
                         matches!(code, Code::Unavailable | Code::Quota)
@@ -1740,10 +1775,33 @@ impl Client {
                     if retry {
                         return Err(error);
                     }
+                    // without the own tokens record, the other devices
+                    // lose the self log: it stays first and is sealed
+                    // again at the next pass
+                    if matches!(next, SelfApp::Tokens { .. }) {
+                        return self.self_refused();
+                    }
                     self.drop_self_event(None)?;
                 }
             }
         }
+    }
+
+    /// Counts a flush that ends with the self outbox closed: the
+    /// first event waits for a log that refuses this device. Only one
+    /// flush after each read of the self log counts.
+    fn self_refused(&mut self) -> Result<()> {
+        if !std::mem::take(&mut self.self_read) {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            if let Some(own) = state.own.as_mut() {
+                own.self_refusals =
+                    (own.self_refusals + 1).min(SELF_CLOSED_AFTER);
+            }
+            state.save(conn)
+        })
     }
 
     /// After a refused own `tokens` record, takes the kept tokens of
@@ -1778,6 +1836,10 @@ fn sent_self_event(state: &mut State, seq: Option<u64>) -> Result<()> {
     };
     if own.outbox.is_empty() {
         return Ok(());
+    }
+    // a good append shows that the self log is open
+    if seq.is_some() {
+        own.self_refusals = 0;
     }
     match own.outbox.remove(0) {
         SelfApp::Data { data, .. } => match seq {
@@ -1898,6 +1960,8 @@ pub(super) fn took_tokens(state: &mut State, write: Token, manage: Token) {
     }
     own.manage = Some(manage);
     own.outbox.retain(|app| !matches!(app, SelfApp::Tokens { .. }));
+    // the refusals were for the old tokens
+    own.self_refusals = 0;
 }
 
 /// Keeps a `tokens` record of another device that came while the own
@@ -2270,6 +2334,20 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn new_tokens_and_a_good_append_clear_the_refusals() -> Result<()> {
+        let mut state = remover_state();
+        state.own.as_mut().unwrap().self_refusals = 2;
+        took_tokens(&mut state, Fixed([1; 32]), Fixed([2; 32]));
+        assert_eq!(state.own.as_ref().unwrap().self_refusals, 0);
+        let own = state.own.as_mut().unwrap();
+        own.self_refusals = 2;
+        own.outbox.push(leaf(EVENT_VERSION));
+        sent_self_event(&mut state, Some(3))?;
+        assert_eq!(state.own.as_ref().unwrap().self_refusals, 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_newer_tokens_record_drops_a_waiting_one() {
         let me = id(1);
         let mut state = primary_state(&me);
@@ -2333,6 +2411,8 @@ pub(super) mod tests {
             tokens_unsent: false,
             tokens_seq: 0,
             skipped_tokens: None,
+            self_refusals: 0,
+            removal_lost: None,
         };
         State {
             gateways: vec![crate::client::gateway::Gateway::new(
@@ -2544,6 +2624,119 @@ pub(super) mod tests {
         // a deletion is not sealed to an epoch: it waits
         assert_eq!(state.outbox.len(), 1);
         assert!(matches!(state.outbox[0].purpose, Purpose::Erase { .. }));
+        Ok(())
+    }
+
+    fn erase_of(chat: &Chat) -> Outgoing {
+        Outgoing {
+            chat: chat.id.clone(),
+            payload: Blob::new(vec![1; 8]).unwrap(),
+            purpose: Purpose::Erase { seq: 4, token: Fixed([2; 32]) },
+            to: None,
+            record_hash: None,
+            attempted: false,
+            joiner: None,
+        }
+    }
+
+    #[test]
+    fn a_chat_lost_for_good_drops_its_erases() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        state.outbox.push(erase_of(&chat));
+        state.chats.push(chat.clone());
+        lost(&mut state, 0)?;
+        // no return comes to the primary
+        assert!(state.outbox.is_empty());
+        // another device waits for a return: the erase stays
+        state.own.as_mut().unwrap().leaf = id(2);
+        state.chats[0] = chat.clone();
+        state.outbox.push(erase_of(&chat));
+        lost(&mut state, 0)?;
+        assert_eq!(state.outbox.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_device_gets_no_welcome() -> Result<()> {
+        use crate::group::{DeviceEntry, SelfState};
+        let entry = |byte| DeviceEntry {
+            leaf: id(byte),
+            name: "d".into(),
+            added_at: 0,
+        };
+        let mut state = primary_state(&id(1));
+        state.own.as_mut().unwrap().devices = Some(SelfState {
+            devices: vec![entry(1), entry(2)],
+            primary: id(1),
+        });
+        let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        state.chats.push(chat);
+        let pending = |device: MemberId| -> Result<PendingCommit> {
+            Ok(PendingCommit {
+                commit: Blob::new(vec![1; 16])?,
+                seq: None,
+                welcome: Some(Blob::new(vec![2; 16])?),
+                replies: Vec::new(),
+                access: Vec::new(),
+                close: Vec::new(),
+                user: true,
+                rotated: false,
+                exclude: Vec::new(),
+                leaving: None,
+                device: Some(device),
+                rekey: None,
+                title: None,
+            })
+        };
+        added(&mut state, 0, &pending(id(3))?, (5, 0))?;
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        added(&mut state, 0, &pending(id(2))?, (6, 0))?;
+        let own = state.own.as_ref().unwrap();
+        assert!(matches!(&own.outbox[..], [SelfApp::Welcome { .. }]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_return_drops_the_erases() -> Result<()> {
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, _) = root_case(&mut vault, false)?;
+        let mut chat = Chat::new(offer.root.clone(), Stage::Ready, 0)?;
+        chat.group = Some(gid().data().to_vec());
+        chat.lost = true;
+        state.outbox.push(erase_of(&chat));
+        state.chats.push(chat);
+        state.own.as_mut().unwrap().arrivals.push(Arrival {
+            offer,
+            leaf: id(2),
+            step: Step::Linked,
+            maker: None,
+        });
+        // a welcome that does not join
+        let result = vault.transaction(|conn| {
+            welcomed(
+                conn,
+                &mut state,
+                (gid().data(), None),
+                &[7; 32],
+                (None, &[]),
+            )
+        });
+        assert!(result.is_err());
+        assert!(state.chats[0].lost);
+        assert!(state.outbox.is_empty());
         Ok(())
     }
 

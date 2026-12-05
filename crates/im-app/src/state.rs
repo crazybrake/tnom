@@ -51,6 +51,16 @@ fn returned_text(device: &str, chat: &str) -> String {
          mistake."
     )
 }
+/// The notice of a self log that refused this device in 3 passes.
+const SELF_LOG_CLOSED_TEXT: &str =
+    "This device cannot write to the log of your devices. Another \
+     device may have taken it. Remove the devices that you do not \
+     trust.";
+/// The notice of a removal that another device stopped: it rotated
+/// the tokens of the self log first.
+fn removal_lost_text(device: &str) -> String {
+    format!("The removal of {device} did not go through. Try again.")
+}
 const BUSY_TEXT: &str =
     "The profile is open in another client; close it first";
 
@@ -153,6 +163,10 @@ pub struct AppState {
     pub online: Option<bool>,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
+    /// The self log notice showed while `self_log_closed` is on.
+    self_log_shown: bool,
+    /// The lost removal whose notice showed.
+    removal_shown: Option<String>,
     pub path: PathBuf,
     pub notice: Option<Notice>,
     notice_chat: Option<ChatId>,
@@ -234,11 +248,15 @@ impl AppState {
                 link: None,
                 link_sas: None,
                 removed: false,
+                self_log_closed: false,
+                removal_lost: None,
                 returns: Vec::new(),
                 transfers: Vec::new(),
                 history: None,
             },
             returns_seen: 0,
+            self_log_shown: false,
+            removal_shown: None,
             online: None,
             path,
             notice: None,
@@ -1113,7 +1131,32 @@ impl AppState {
             .map(|chat| chat.id.clone())
     }
 
+    /// The notices of the self log and of a lost removal that did not
+    /// show yet. A snapshot of another event can turn a field on first,
+    /// so the shown marks are kept apart from the snapshot.
+    fn profile_notes(&mut self, snapshot: &Snapshot) -> Vec<String> {
+        let mut notes = Vec::new();
+        if let Some(device) = &snapshot.removal_lost {
+            if self.removal_shown.as_ref() != Some(device) {
+                notes.push(removal_lost_text(device));
+                self.removal_shown = Some(device.clone());
+            }
+        }
+        if snapshot.self_log_closed && !self.self_log_shown {
+            notes.push(SELF_LOG_CLOSED_TEXT.to_owned());
+            self.self_log_shown = true;
+        }
+        notes
+    }
+
     fn adopt(&mut self, snapshot: Snapshot) {
+        // a field that is off again shows its notice when it turns on
+        if !snapshot.self_log_closed {
+            self.self_log_shown = false;
+        }
+        if snapshot.removal_lost.is_none() {
+            self.removal_shown = None;
+        }
         self.generation = self.generation.wrapping_add(1);
         self.note_link_request(&snapshot);
         self.note_asks(&snapshot);
@@ -1197,18 +1240,28 @@ impl AppState {
                     .map(|r| r.at)
                     .max()
                     .unwrap_or(0);
+                // a self log that stays closed shows at each open, and
+                // a lost removal that showed no notice yet
+                self.self_log_shown = false;
+                self.removal_shown = None;
+                let notes = self.profile_notes(&snapshot);
                 self.adopt(snapshot);
                 self.notice = None;
+                if !notes.is_empty() {
+                    self.fail(notes.join(" "));
+                }
             }
             Event::Update(snapshot, online) => {
                 let removed = snapshot.removed && !self.snapshot.removed;
                 let seen = self.returns_seen;
-                let back: Vec<String> = snapshot
-                    .returns
-                    .iter()
-                    .filter(|r| r.at > seen)
-                    .map(|r| returned_text(&r.device, &r.chat))
-                    .collect();
+                let mut notes = self.profile_notes(&snapshot);
+                notes.extend(
+                    snapshot
+                        .returns
+                        .iter()
+                        .filter(|r| r.at > seen)
+                        .map(|r| returned_text(&r.device, &r.chat)),
+                );
                 if let Some(at) =
                     snapshot.returns.iter().map(|r| r.at).max()
                 {
@@ -1218,8 +1271,8 @@ impl AppState {
                 self.online = Some(online);
                 if removed {
                     self.fail(REMOVED_TEXT);
-                } else if !back.is_empty() {
-                    self.fail(back.join(" "));
+                } else if !notes.is_empty() {
+                    self.fail(notes.join(" "));
                 }
             }
             Event::Invitation(text, snapshot) => {

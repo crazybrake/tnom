@@ -32,7 +32,11 @@ rotate their tokens, and so does the own log, so a removed device cannot
 lock the others out of it. a direct chat does not rotate its tokens yet
 (see [backlog](docs/backlog.md), "device removal residuals"). a device that
 a removal took from a chat by mistake shows the chat as lost, and your main
-device brings it back with its history.
+device brings it back with its history. a device shows a notice when it
+cannot write to the log of your devices ("This device cannot write to the
+log of your devices. Another device may have taken it. Remove the devices
+that you do not trust."), and when a removal did not go through ("The
+removal of NAME did not go through. Try again.").
 
 an idle client sends no request but one `watch` a minute to each server:
 the server answers it when a watched log has a new record, and the client
@@ -1014,16 +1018,25 @@ The token keys are ended; old tokens are invalid
 
 the running server writes `stats.json` in the profile folder (mode 0600) at
 start and each minute: counts for the last 30 days and the totals of live
-logs and storage, with no data of a person. `tnomd --stats` prints it and
-needs no password. exchanged tokens have their own column and are not in
-the spent columns.
+logs and storage, with no data of a person: a row for each day (date,
+registrations, tokens issued, spent, and exchanged, refunds, refusals, new
+logs, and appended records), and the totals of live logs (chat logs and
+transfer logs), stored records, and logs used (read or written) in 7 and 30
+days. the server cannot tell a message from a receipt or a group event, so
+it counts records. `tnomd --stats` prints it and needs no password.
+exchanged tokens have their own column and are not in the spent columns.
 
 ```sh
 $ tnomd --stats
-date        registrations  issued chat  ...  exchanged  refunds  refusals
-2026-11-13             12          640  ...          3        1         0
+date        registrations  issued chat  issued invite  spent chat  spent invite  exchanged  refunds  refusals  new logs  appends
+2026-11-12              4          260             40         198            31          1        0         0         9      812
+2026-11-13             12          640            120         455            88          3        1         0        21     2310
 
 live logs: 212
+chat logs (chats, own device logs, saved messages): 190
+transfer logs: 22
+records (messages, receipts, group events): 18430
+logs used (read or written): 87 in 7 days, 141 in 30 days
 storage: 41.5 MiB of 8192 MiB (0.5 %)
 written: 2026-11-13 10:42 UTC
 ```

@@ -118,6 +118,12 @@ for each open profile:
   s. a lost watcher connects again after the same pause. at lock the worker
   stops the watchers; a stop waits at most one `watch`, in the watcher
   thread.
+- two profile notices travel in the `Snapshot`: `self_log_closed` (the self
+  log refuses this device on 3 reads in a row; `OwnDevices::self_refusals`
+  counts at most once for each read of the self log, and a good append or
+  new tokens reset it) and `removal_lost` (a removal that another device
+  won). after the worker sent the `Update` with `removal_lost`, it calls
+  `Client::clear_removal_lost`, so that the app shows the notice once.
 - the screen thread never calls the network or the vault
   ([coding style](rules/code.md), "waits and locks"). `tnom-gui` reads the
   events in a timer task each 16 ms (`Bridge::pump`); `tnom` reads them in
@@ -137,7 +143,10 @@ for each open profile:
    `SelfApp::Tokens`); a device that takes them sets them. a device that a
    removal took from a chat sends `SelfApp::Lost` once, and the primary
    starts a new transfer of that chat to it; a primary that lost a chat
-   sends nothing. a remover skips each `SelfApp::Tokens` of another device
+   sends nothing. a return whose join fails keeps the chat lost for good
+   and drops each outbox item of it, the deletions too (`welcomed`). the
+   primary drops each transfer to a device that the list does not have
+   (`advance`). a remover skips each `SelfApp::Tokens` of another device
    while its own rotated tokens are not in the self log
    (`OwnDevices::tokens_unsent`) and keeps the newest; when its own
    `tokens` append is refused, it takes that one
@@ -147,12 +156,17 @@ for each open profile:
    (`fetch_ready_logs`).
 5. for each chat by its stage: the join steps, or the read of its log and
    the commits of a group (`sync_group`, `read_log`); caps, key lists, a
-   departure.
+   departure. a commit that takes this device from a chat marks it lost
+   (`transfer::lost`); on the primary no return comes, so each outbox item
+   of the chat goes, the deletions too. a lost chat takes no send and no
+   deletion. the add of an own device that the list does not have now sends
+   it no welcome (`added`).
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
-   stays and waits for new tokens), then the outbox again; the asks for
-   access (`sync_asks`).
+   stays and waits for new tokens; an own tokens record refused for good
+   also stays and is sealed again at the next pass), then the outbox again;
+   the asks for access (`sync_asks`).
 
 a removal of a device (`remove_device`) runs the rotation of the self log
 tokens (`rotate_self`) when the remover holds the manage token: the new

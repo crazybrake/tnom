@@ -76,6 +76,8 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         link: None,
         link_sas: None,
         removed: false,
+        self_log_closed: false,
+        removal_lost: None,
         returns: Vec::new(),
         transfers: Vec::new(),
         history: None,
@@ -1225,6 +1227,8 @@ fn only_a_new_snapshot_changes_the_generation() {
         link: None,
         link_sas: None,
         removed: false,
+        self_log_closed: false,
+        removal_lost: None,
         returns: Vec::new(),
         transfers: Vec::new(),
         history: None,
@@ -2395,6 +2399,60 @@ fn the_removed_notice_shows() {
         "{}",
         notice.text
     );
+}
+
+#[test]
+fn the_self_log_notice_shows() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.self_log_closed = true;
+    state.apply(Event::Update(shot.clone(), true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert_eq!(
+        notice.text,
+        "This device cannot write to the log of your devices. Another \
+         device may have taken it. Remove the devices that you do not \
+         trust."
+    );
+    // it shows when it turns on, not with each snapshot
+    state.dispatch(Action::DismissNotice);
+    state.apply(Event::Update(shot, true));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
+}
+
+#[test]
+fn a_self_log_closed_by_a_send_shows_its_notice() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.self_log_closed = true;
+    shot.removal_lost = Some("Laptop".into());
+    // the flush of a send makes the third count
+    state.apply(Event::Sent(
+        "a".into(),
+        Zeroizing::new("hi".to_owned()),
+        shot.clone(),
+    ));
+    state.apply(Event::Update(shot, true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert!(notice.text.contains("cannot write"), "{}", notice.text);
+    assert!(notice.text.contains("of Laptop"), "{}", notice.text);
+}
+
+#[test]
+fn the_lost_removal_notice_shows() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let mut shot = snapshot(vec![chat("a", "ann")]);
+    shot.removal_lost = Some("Laptop".into());
+    state.apply(Event::Update(shot.clone(), true));
+    let notice = state.notice_of(ViewId::MAIN).expect("a notice");
+    assert_eq!(
+        notice.text,
+        "The removal of Laptop did not go through. Try again."
+    );
+    // the notice shows once
+    state.dispatch(Action::DismissNotice);
+    state.apply(Event::Update(shot, true));
+    assert!(state.notice_of(ViewId::MAIN).is_none());
 }
 
 #[test]

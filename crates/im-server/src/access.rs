@@ -160,7 +160,9 @@ pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
             spent_invite INTEGER NOT NULL DEFAULT 0,
             refunds INTEGER NOT NULL DEFAULT 0,
             quota_refusals INTEGER NOT NULL DEFAULT 0,
-            exchanged INTEGER NOT NULL DEFAULT 0
+            exchanged INTEGER NOT NULL DEFAULT 0,
+            new_logs INTEGER NOT NULL DEFAULT 0,
+            appends INTEGER NOT NULL DEFAULT 0
         );",
     )?;
     // A table from before the exchange counter
@@ -473,6 +475,9 @@ pub(crate) enum Counter {
     Exchanged,
     // Counted when a budget or the daily ceiling refuses.
     QuotaRefusals,
+    // Logs made, and records appended.
+    NewLogs,
+    Appends,
 }
 
 impl Counter {
@@ -486,6 +491,8 @@ impl Counter {
             Self::Refunds => "refunds",
             Self::Exchanged => "exchanged",
             Self::QuotaRefusals => "quota_refusals",
+            Self::NewLogs => "new_logs",
+            Self::Appends => "appends",
         }
     }
 }

@@ -680,7 +680,12 @@ impl Client {
     /// commit, and the log. A commit refused with an old write token
     /// waits for the new one, which comes in the log.
     fn sync_direct(&mut self, id: &str) -> Result<()> {
-        self.rotate(id)?;
+        // A busy or full service keeps the rotation for a later pass;
+        // the log of the chat is read in this one.
+        let rotated = self.rotate(id);
+        if rotated.as_ref().is_err_and(|error| !busy(error)) {
+            return rotated;
+        }
         match self.append_commit(id) {
             Err(error) if !super::devices::unauthorized(&error) => {
                 return Err(error);
@@ -689,7 +694,7 @@ impl Client {
         }
         self.read_log(id)?;
         // A commit that merged in this read can start a rotation.
-        self.rotate(id)
+        self.rotate(id).and(rotated)
     }
 
     fn accept_join(&mut self, id: &str) -> Result<()> {
@@ -1110,6 +1115,14 @@ fn wants_keys(state: &State, index: usize) -> Option<SignedKeyList> {
         && list.counter > chat.keys_sent
         && state.outbox.len() < MAX_OUTBOX)
         .then(|| list.clone())
+}
+
+// Whether the service refused a request as busy or full.
+fn busy(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ServiceError>(),
+        Some(ServiceError(Code::Unavailable | Code::Quota))
+    )
 }
 
 // Whether a writer can send to a chat now.

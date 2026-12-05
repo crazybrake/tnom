@@ -1936,6 +1936,50 @@ fn a_peer_removal_in_a_direct_chat_rotates_its_tokens() -> Result<()> {
 }
 
 #[test]
+fn a_new_peer_device_joins_after_a_direct_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a_direct, _) = fixture.pair()?;
+    bob.set_link_pause(Duration::ZERO);
+    let mut bob_phone = fixture.client("b2")?;
+    link(&mut bob, &mut bob_phone, &mut [&mut alice], "Phone")?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut bob, &mut bob_phone])?;
+    }
+    bob.remove_device(&leaf_of(&bob, "Phone")?, PASSWORD)?;
+    // the service takes the new tokens of alice, and her record waits:
+    // bob adds a tablet with the old write token
+    alice.stop_after_direct_rotation(true);
+    let mut stopped = false;
+    for _ in 0..8 {
+        bob.sync()?;
+        if alice.sync().is_err() {
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped, "no direct rotation");
+    let mut tablet = fixture.client("b3")?;
+    link(&mut bob, &mut tablet, &mut [], "Tablet")?;
+    for _ in 0..3 {
+        settle(&mut [&mut bob, &mut tablet])?;
+    }
+    alice.stop_after_direct_rotation(false);
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut bob, &mut tablet])?;
+    }
+    let t_direct = only_chat(&tablet)?;
+    alice.send(a_direct.clone(), "to the tablet")?;
+    settle(&mut [&mut alice, &mut bob, &mut tablet])?;
+    let got = texts(&tablet, &t_direct)?;
+    assert!(got.iter().any(|(text, _)| text == "to the tablet"));
+    tablet.send(t_direct, "from the tablet")?;
+    settle(&mut [&mut alice, &mut bob, &mut tablet])?;
+    let got = texts(&alice, &a_direct)?;
+    assert!(got.iter().any(|(text, _)| text == "from the tablet"));
+    Ok(())
+}
+
+#[test]
 fn a_direct_rotation_goes_on_after_a_restart() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut first, mut phone, mut laptop, mut bob, b_direct, _) =

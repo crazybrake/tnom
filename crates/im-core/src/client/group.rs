@@ -605,11 +605,16 @@ impl Client {
                 },
             ),
         };
+        // In a direct chat, an old write token after a rotation waits
+        // for the new one, which comes in the log.
+        let direct = chat.kind != crate::group::GroupKind::Group;
         let refused = pending.device.is_some()
             && sent.as_ref().is_err_and(|error| {
                 error.downcast_ref::<ServiceError>().is_some_and(
-                    |ServiceError(code)| {
-                        !matches!(code, Code::Unavailable | Code::Quota)
+                    |ServiceError(code)| match code {
+                        Code::Unavailable | Code::Quota => false,
+                        Code::Unauthorized => !direct,
+                        _ => true,
                     },
                 )
             });

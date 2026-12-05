@@ -76,7 +76,7 @@ state is in the table below.
 | device removal: any own device, with the password | [design](specs/2026-12-03-device-removal-design.md) | [plan](plans/2026-12-04-device-removal.md) | merged |
 | device removal residuals: self log tokens, return to a chat | [design](specs/2026-12-04-removal-residuals-design.md) | [plan](plans/2026-12-04-removal-residuals.md) | merged |
 | removal fixes and server statistics | [design](specs/2026-12-05-removal-fixes-and-stats-design.md) | [plan](plans/2026-12-05-removal-fixes-and-stats.md) | merged |
-| load tests | no design yet | no plan yet | after the residuals of device removal |
+| load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | done on `feat/load-tests`: run 1 passed, report in `docs/load.md`; final review clean; not merged |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; not merged |
@@ -113,10 +113,10 @@ an async client core, is out of release 0.1: the client core stays
 synchronous on its worker thread, and the screen never waits for it
 ([coding style](../rules/code.md), "waits and locks").
 
-the load tests measure the server and the clients with 1000 and 10 000
-people and with crashes ([backlog](../backlog.md), "end-to-end load and
-crash tests with 1000 and 10 000 people", "load and memory measurements").
-the load tests are in [release 0.1](../release.md).
+the load tests ran 100 real clients with crashes (pass: no loss, no copy,
+no damage) and measured the server with 1000 and 10 000 connections; the
+results are in [load.md](../load.md), and each bottleneck is in the
+[backlog](../backlog.md), "load test findings".
 
 the reply with a quote waits for a later stage ([backlog](../backlog.md),
 "reply to a message"). the other candidates are in the

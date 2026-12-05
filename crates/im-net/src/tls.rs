@@ -142,6 +142,19 @@ impl Channel for TlsChannel<ClientConnection> {
     }
 }
 
+/// The TLS settings of a client: TLS 1.3 only, and the certificate of
+/// the server must have the SHA-256 `pin`. A tool with its own I/O (for
+/// example on tokio) uses the same settings as `connect`.
+pub fn client_config(pin: Token) -> Result<ClientConfig> {
+    Ok(ClientConfig::builder_with_provider(Arc::new(
+        ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(PinnedCertificate { pin }))
+    .with_no_client_auth())
+}
+
 pub(crate) fn connect(
     endpoint: &str,
     pin: Token,
@@ -172,14 +185,8 @@ pub(crate) fn connect_cancellable(
         None => dial(host, port, deadline)?,
     };
     socket.set_nodelay(true)?;
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        ring::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])?
-    .dangerous()
-    .with_custom_certificate_verifier(Arc::new(PinnedCertificate { pin }))
-    .with_no_client_auth();
-    let connection = ClientConnection::new(Arc::new(config), name)?;
+    let connection =
+        ClientConnection::new(Arc::new(client_config(pin)?), name)?;
     let mut stream = StreamOwned::new(
         connection,
         DeadlineSocket::new(socket, deadline),

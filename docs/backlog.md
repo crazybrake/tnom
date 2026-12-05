@@ -1059,109 +1059,6 @@ of codes and QR codes through the socket (the codes must not go to the
 log); a lock, so that two commands that change the state do not run at the
 same time.
 
-## load and memory measurements
-
-owner request 2026-11-21: measure the memory of the server with the most
-clients and many messages; stage D also left the size of a welcome
-unmeasured (see "large groups and welcomes").
-
-facts today (`crates/im-server/src/main.rs`, `lib.rs`, `im-wire`):
-
-- a tokio task for each connection (async I/O part 1), at most
-  `--max-connections` (default 10000) at the same time; a connection over
-  the limit is closed with a log line. a waiting `watch` costs a task, no
-  CPU.
-- one `Mutex` over the whole `QueueService`: each request waits for the
-  requests of all other connections, so the throughput is that of one
-  thread.
-- a frame is at most `MAX_FRAME` (256 KiB), a record at most `MAX_ENVELOPE`
-  (128 KiB), a fetch at most `MAX_FETCH` (32) records, so one reply can
-  hold about 4 MiB before the encoding.
-- storage limits: `MAX_LOGS` 100 000 logs, `LOG_BYTES` 64 MiB for each log,
-  `TOTAL_BYTES` 8 GiB in all; SQLite in WAL mode.
-
-to measure (a load tool in `tools/` or an ignored test in `im-evidence`,
-against a real `tnomd` process, with the resident memory read from the
-process each second):
-
-- the memory at rest, with 64 idle connections, and with 64 connections
-  that each fetch 32 records of 128 KiB at the same time (the peak of the
-  reply buffers);
-- the memory and the database size with a full log (64 MiB) and with many
-  logs (10 000, 100 000) of small records; the WAL size and its checkpoints
-  under load;
-- the time of each request and the queue behind the `Mutex` at 64 busy
-  connections; the effect of a long request (a big fetch, the retention
-  sweep, the statistics query) on all others;
-- what a client sees past the limit of 64 connections (today: a closed
-  connection), and whether 64 is the right limit for the expected number of
-  people of one server;
-- the welcome size for groups of 2, 10, 50, 200, and 1000 members, to
-  replace the estimate of 150 to 300 members in "large groups and
-  welcomes";
-- the client: the memory and the start time of a profile with many chats
-  and long histories.
-- `stored_total()` in `crates/im-server/src/lib.rs` is a full scan of
-  `records` and `join_requests`; it runs on each append and in the quota
-  check. at 10 000 people it is the main cost of each append: keep a
-  running total, or a table of sizes.
-
-the results go into `docs/` (a short table of the numbers and the machine),
-and each limit that the numbers move gets a backlog item.
-
-## end-to-end load and crash tests with 1000 and 10 000 people
-
-owner request 2026-11-25: end-to-end tests where 1000 people, and then 10
-000, each send 5 messages a second at the same time, with crashes on the
-way and an analysis of the bottlenecks. it goes with "load and memory
-measurements" above, which measures the server alone.
-
-the runs:
-
-- people: 1000 and 10 000 profiles, each with its own vault, started by
-  vouchers on one `tnomd` process (`--daily-registrations` and
-  `--chat-budget` raised for the run); a mix of direct chats and groups of
-  10, 100, and 1000 members.
-- load: each person sends 5 texts a second for 10 minutes (5000 and 50 000
-  texts a second in all), and each client runs its normal sync.
-- crashes during the load: kill `tnomd` and start it again; kill a part of
-  the clients (`SIGKILL`, also in a vault write) and open their profiles
-  again; cut the network of a part of the clients for a minute.
-- checks after each run: each sent text comes once to each member, in log
-  order, with no loss and no copy; each outbox is empty at the end; no
-  profile and no server database is damaged (`PRAGMA integrity_check`); the
-  hash chains of the groups agree; no key or text shows in a log.
-- numbers for each run: the time from a send to the receipt (median, p99,
-  max), the texts a second that the server takes, the CPU and the resident
-  memory of the server and of one client, the database and WAL size, the
-  refusals by limit (`quota`, the 64 connections), and the time to recover
-  after each crash.
-
-limits that block these runs today and that the analysis must name with
-numbers (`crates/im-server/src/lib.rs`, `main.rs`, `protocol.md`):
-
-- `MAX_CONNECTIONS` = 64 and one thread for each connection: 1000 clients
-  cannot connect at the same time.
-- one `Mutex` over the whole `QueueService`: the throughput of the server
-  is that of one thread.
-- the append rate of a log is 300 records a minute; a person with 5 texts a
-  second (300 a minute) fills it alone, and a group log of many senders
-  goes over it at once.
-- each client polls each of its chats each second (one `fetch` for each
-  chat), so the load of the server grows with people times chats even with
-  no new texts.
-- SQLite with one writer; the retention sweep and the statistics query hold
-  the lock.
-- the client: the state of a profile is one JSON record (see "a sync pass
-  decodes the whole profile again and again"), and a group of 1000 members
-  gives a large welcome (see "large groups and welcomes").
-
-the tool: a load driver in `tools/` that runs clients of `im-core` in
-threads or processes against a real `tnomd`, with a fixed seed, and writes
-a report. 10 000 clients need more than one machine or a client with no
-vault on disk. the results go into `docs/` with the machine, and each
-bottleneck gets a backlog item with its fix.
-
 ## old flags of the programs and the server
 
 owner request 2026-11-26: list the flags and environment values of `tnom`,
@@ -1930,3 +1827,83 @@ a chat (2026-12-04):
   outbox (the self log notice shows).
 - a pending add commit to a device that was removed can still land and give
   it a phantom leaf (no welcome goes).
+
+## Devices only in the app menu of the GUI
+
+the owner found (2026-12-05): `tnom-gui` opens Devices only from the macOS
+app menu ("Devices…", `crates/im-gui/src/platform/macos.rs`), not from a
+place inside the window. a person looks for the own devices in the window
+(next to the profile, the Status sheet, or the chat list menu) and does not
+find them; the removal of a lost device, which is urgent, is hidden there
+too. proposal: an entry to Devices inside the window (for example in the
+profile or Status area, and in the "+" menu), and keep the app menu item.
+
+## a send can show as failed while it is queued
+
+found by the load tests (2026-12-05): the `Command::Send` arm of the worker
+(`crates/im-app/src/worker.rs`) ignores a failed `push()` and then calls
+`client.snapshot()?`; when that fails, the worker sends `SendFailed` with
+the text, although `send_text` already wrote it to the vault as queued, and
+it goes out later. a screen shows "not sent"; a person who sends it again
+makes a duplicate. fix: after a good `send_text`, report a later failure as
+a problem of the snapshot, not as a failed send.
+
+## load test findings
+
+found by the load tests of 2026-12-05 ([load.md](load.md)); each item has
+its numbers there.
+
+- server latency under load: with 1000 watching connections, 50 appends a
+  second have a p99 of 147 ms, and 100 a second a p99 of 20.6 s while the
+  server still completes 99.4 a second; 8 append connections instead of 256
+  gave a much lower p99 at 200 a second. so the time is probably a wait in
+  the queue for the one lock. with 100 real people at 5.4 texts a second
+  `tnomd` used a mean of 0.7 core, with peaks at one core. measure the time
+  in the lock and in the queue first; then check and fix in this order: the
+  one lock of `QueueService`; `stored_total()`, a full scan of `records`
+  and `join_requests` on each append and quota check (keep a running total
+  or a table of sizes); the work of each append for each waiting `watch`
+  and the fetches that follow; one fsync for each append.
+- a long request (a full read of a large log, the write of `stats.json`)
+  probably holds the lock and delays the other requests under load. run 2
+  did not show it: its long step at 1000 connections ran on a saturated
+  server. measure it at a rate that the server holds.
+- after a `tnomd` restart the last client receives again after about 40 s:
+  the pause of a watcher that reconnects grows to 60 s; a reconnect after a
+  server restart should try again sooner.
+- a group that grows fast reaches the rate of its log (300 records a
+  minute), because each join makes records of each member (caps, keys).
+- group size: `MAX_MEMBERS` is 1000, but a join by a code stops at 344
+  members (the welcome is over `MAX_ANSWER`), and any add at 491 (over
+  `MAX_ENVELOPE`). the joiner past 344 stays waiting with no reason shown,
+  and the owner sees no problem. decide the real limit, show it, and make
+  the welcome smaller or send it in parts. README.md still says that groups
+  have up to 1000 members.
+- a profile of 100 chats with 10 000 texts each takes about 1 GiB of memory
+  and 2 s to open (the history in the state record).
+- the median time from a send to a receipt is 0.76 s on one machine; the
+  append median at low rates is 3 to 7 ms. measure where the time goes: the
+  `watch` and fetch path, or the client.
+- run 2 needs a warm-up step: its first step comes right after all the
+  `watch` requests, and with 10 000 connections it was the only step that
+  was over (p99 1.9 s; the next step at the same rate had 85 ms). until
+  then the first step of a run is not a capacity number.
+- run 1: only 1 of the 5 client kills "at a send" came while the send was
+  in the worker (a "sent" line in the 200 ms before the kill). put the kill
+  after the "sent" line of the client, not after the planned time.
+- `tnomd --setup` with no terminal ends with "Server failed" (it cannot ask
+  for the enrollment secret), but it leaves the profile that it made. a
+  failed setup should leave no profile, or say what it made.
+
+### load tests: not measured yet
+
+- the peak memory of `tnomd` with concurrent fetches of records of the
+  largest size.
+- 100 000 logs, and one full log of 64 MiB.
+- what a client sees past the connection limit of the server.
+- the retention sweep under load.
+- the hash chains of the members of a group agree after the run (no public
+  API to read them).
+- 1000 or 10 000 real clients with crashes.
+- the limit of the server with 10 000 connections (the run stopped at its
+  first step).

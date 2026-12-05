@@ -27,6 +27,7 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 | `im-tui` | terminal client | `tnom` |
 | `im-gui` | macOS GUI client (GPUI) | `tnom-gui` |
 | `im-evidence` | tests across crates, with a real server | none |
+| `tnom-load` (`tools/load`) | load and crash tests: `server.rs` (`tnomd` control), `relay.rs` (TCP relay), `setup.rs` (people and chats), `client.rs` (client with no screen), `check.rs` (histories and vaults), `run1.rs` (timetable and crashes), `sample.rs` (CPU, memory, files), `report.rs` (run 1 report); run 2, a protocol driver on tokio (`run2.rs`, its TLS connection and token setup in `conn.rs`); [usage](../tools/load/README.md) | `tnom-load` |
 
 ## im-wire
 

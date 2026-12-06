@@ -392,7 +392,9 @@ background and all child primitives to the same coverage stencil without
 changing their opacity. this avoids seams between overlapping children.
 preparation adds an optional scene-filter callback to the pinned backend;
 the Rust bridge registers it. idle frames keep the original scene. the
-adapter does not capture app content, save images, or add a timer.
+adapter does not capture app content, save images, or add a timer. the
+revealed list uses the sidebar palette through the home indicator area,
+matching its content instead of the generic app background.
 
 the backend checkout, Cargo outputs, generated Xcode project, and app
 bundles are ignored by git. no upstream input logger is installed.

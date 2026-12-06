@@ -1091,6 +1091,12 @@ impl Render for Shell {
             theme.background,
             cx,
         );
+        let list_background = super::appearance::surface(
+            &self.bridge.read(cx).session.state.appearance,
+            None,
+            theme.sidebar,
+            cx,
+        );
         let border = theme.border;
         let mut screen = self
             .key_handlers(div(), cx)
@@ -1124,7 +1130,7 @@ impl Render for Shell {
             let safe = crate::mobile::content_bounds(window, cx);
             let viewport = window.viewport_size();
             let underlay = if opening || closing || chat_offset > px(0.) {
-                background
+                list_background
             } else {
                 chat_background
             };

@@ -578,7 +578,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   [native mask tests](../apps/ios/tests/mask/MaskTests.m), and the
   simulator [corner pixel check](../apps/ios/tests/MaskPixels.swift). the
   mask affects moving phone surfaces only; existing desktop navigation
-  stays unchanged.
+  stays unchanged. the list underlay uses the sidebar palette through the
+  home indicator area; the pixel check rejects a bottom stripe.
 - centered iOS overlays:
   [shared presentation](../crates/im-gui/src/views/mod.rs) centers
   app-owned dialogs and context menus, caps their height, and lets the menu

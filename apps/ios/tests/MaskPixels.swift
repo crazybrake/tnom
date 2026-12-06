@@ -41,4 +41,10 @@ for y in [3, image.height - 4] {
         exit(1)
     }
 }
-print("PASS: top and bottom moving corners reveal the previous screen")
+let lowerContent = pixel(20, image.height - Int(60 * scale))
+let homeArea = pixel(20, image.height - 4)
+guard difference(lowerContent, homeArea) <= 3 else {
+    fputs("FAIL: underlay changes color in the home indicator area\n", stderr)
+    exit(1)
+}
+print("PASS: rounded corners and a continuous underlay background")

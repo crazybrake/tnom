@@ -113,7 +113,8 @@ belongs to its originating chat and has a Dismiss action. the phone recheck
 of these changes is pending.
 
 the moving iOS chat and Info keep the rounded display outline during
-swipes, including the status and home indicator areas.
+swipes, including the status and home indicator areas. the revealed chat
+list keeps its own background through the home indicator area.
 
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,

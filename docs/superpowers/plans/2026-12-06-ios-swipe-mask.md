@@ -47,6 +47,20 @@ published master and deleted locally and remotely.
   the broader choppy-panel transition backlog item remains open; this
   change fixes contour geometry, not its animation timing.
 
+## bottom underlay follow-up
+
+owner report after device installation: the revealed screen has a bottom
+stripe of another color. the pixel check reproduced it on the existing
+simulator screenshot. the underlay used the generic app background while
+the list used the sidebar palette. use the same appearance resolution and
+sidebar base color for the full-window list underlay. the extended pixel
+regression compares the exposed list content with its home indicator area.
+
+the 85 Shell module tests passed. the extended pixel regression failed on
+an earlier screenshot, then passed on the corrected simulator fixture in
+light and dark appearance. the full workspace already ran once for this
+branch and was not repeated for this local palette correction.
+
 ## links and references
 
 - [design](../specs/2026-12-06-ios-swipe-mask-design.md)

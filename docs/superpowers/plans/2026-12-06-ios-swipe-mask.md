@@ -90,6 +90,23 @@ instrumentation exists only in the ignored disposable probe, not in the
 production app. physical-device smoothness remains a live confirmation for
 the owner.
 
+## retained-screen biometric retry follow-up
+
+owner report after installation: rejecting biometrics starts prompts in a
+loop. the native gate retried on each scene-active callback, including the
+callback caused by dismissing its own OS prompt. the request-count
+regression failed before the correction. latch the automatic attempt before
+requesting authentication. reset only on actual background suspension or an
+explicit Unlock action with no in-flight context. keep success handling
+before the latch and preserve generation-based late-result rejection.
+
+all 19 native background-controller tests passed, including refusal,
+repeated active callbacks, manual retry, duplicate taps, new background
+cycles, success once, and stale replies. focused code review found no
+important issue. no Rust code changed, so Rust tests and the full workspace
+were not rerun for this correction. hardware prompt behavior still needs
+the owner's live confirmation after the in-place update.
+
 ## links and references
 
 - [design](../specs/2026-12-06-ios-swipe-mask-design.md)

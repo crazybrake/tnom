@@ -144,6 +144,12 @@ behind the list cannot send read markers. explicit chat opening enables
 visibility before retrying MarkRead. other windows remain independent;
 desktop and terminal defaults remain active.
 
+the retained-screen gate allows one automatic device-authentication request
+per real background cycle. a latch is set before requesting the OS prompt.
+scene activation after refusal does not clear it. explicit Unlock rearms it
+only when no request is in flight; actual background suspension resets it
+and invalidates the outstanding context and generation.
+
 UIKit covers the interface while inactive. after asynchronous startup,
 rendering follows the active window scene; UIKit's application-wide state
 can still be Inactive inside sceneDidBecomeActive. with the option off, it

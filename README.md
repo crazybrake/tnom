@@ -82,6 +82,11 @@ see [background notifications](docs/ios.md#background-notifications). with
 notifications off, backgrounding closes the profile, cancels network waits,
 and saves pending drafts.
 
+returning to a retained profile makes one automatic screen-authentication
+attempt. after refusal or cancellation, tap Unlock to try again, or Close
+profile to return to normal profile unlock. dismissing the system prompt
+does not start another request.
+
 iOS starts rendering after asynchronous storage preparation as soon as its
 scene becomes active. it does not wait for the later application-wide state
 change. startup regression checks cover cold launches and returning from

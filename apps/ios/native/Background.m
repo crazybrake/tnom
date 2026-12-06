@@ -21,6 +21,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
 @property(nonatomic, strong) NSTimer *deadline;
 @property(nonatomic, strong) LAContext *authentication;
 @property(nonatomic, assign) BOOL authenticated;
+@property(nonatomic, assign) BOOL authenticationAttempted;
 @property(nonatomic, assign) NSUInteger generation;
 @property(nonatomic, assign) BOOL changing;
 @property(nonatomic, strong) NSNumber *lastBadge;
@@ -99,6 +100,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
     [self.authentication invalidate];
     self.authentication = nil;
     self.authenticated = NO;
+    self.authenticationAttempted = NO;
     [self finish:NO];
     if (self.enabled && !self.retained) {
         [BGTaskScheduler.sharedScheduler
@@ -183,7 +185,10 @@ static void removeNotice(UNUserNotificationCenter *center) {
         completion();
         return;
     }
-    if (self.authentication) return;
+    // Prompt dismissal can activate the scene again. Only a real
+    // background cycle or an explicit Unlock action permits another try.
+    if (self.authentication || self.authenticationAttempted) return;
+    self.authenticationAttempted = YES;
     LAContext *context = [LAContext new];
     NSError *error = nil;
     if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication
@@ -218,6 +223,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
     [unlock setTitle:@"Unlock" forState:UIControlStateNormal];
     [unlock addAction:[UIAction actionWithHandler:
         ^(__unused UIAction *action) {
+        if (!self.authentication) self.authenticationAttempted = NO;
         [self authenticate:completion];
     }] forControlEvents:UIControlEventTouchUpInside];
     UIButton *lock = [UIButton buttonWithType:UIButtonTypeSystem];

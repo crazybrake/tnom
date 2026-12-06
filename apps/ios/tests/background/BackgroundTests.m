@@ -14,6 +14,7 @@ static UNAuthorizationOptions requestedOptions;
 static BOOL deferNotice;
 static void (^noticeReply)(NSError *);
 static void (^authenticationReply)(BOOL, NSError *);
+static NSUInteger authenticationRequests;
 static UNNotificationRequest *sentNotice;
 static BGTaskRequest *submittedRefresh;
 static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
@@ -47,6 +48,7 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
 }
 - (void)probeEvaluate:(LAPolicy)policy localizedReason:(NSString *)reason
                reply:(void (^)(BOOL, NSError *))reply {
+    authenticationRequests++;
     authenticationReply = [reply copy];
 }
 @end
@@ -184,6 +186,7 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
     deferNotice = NO;
     noticeReply = nil;
     authenticationReply = nil;
+    authenticationRequests = 0;
     sentNotice = nil;
     submittedRefresh = nil;
     protectionRequests = [NSMutableDictionary new];
@@ -266,6 +269,46 @@ static NSMutableDictionary<NSString *, NSString *> *protectionRequests;
     [self drainMainQueue];
     XCTAssertFalse(revealed);
     XCTAssertTrue(owner.retained);
+}
+- (void)testRejectedAuthenticationDoesNotRestartOnActiveCallbacks {
+    ImBackground *owner = [ImBackground new];
+    owner.retained = YES;
+    __block NSUInteger reveals = 0;
+    void (^reveal)(void) = ^{ reveals++; };
+    [owner authenticate:reveal];
+    XCTAssertEqual(authenticationRequests, 1u);
+    authenticationReply(NO, nil);
+    [self drainMainQueue];
+    // Dismissing the system prompt can activate the scene again.
+    for (NSUInteger i = 0; i < 5; i++) [owner authenticate:reveal];
+    XCTAssertEqual(authenticationRequests, 1u);
+    XCTAssertEqual(reveals, 0u);
+    XCTAssertTrue(owner.retained);
+}
+- (void)testUnlockButtonRetriesButDoesNotRearmAnInFlightRequest {
+    ImBackground *owner = [ImBackground new];
+    owner.retained = YES;
+    UIView *cover = [UIView new];
+    [owner showUnlockButtonIn:cover completion:^{} close:^{}];
+    UIStackView *stack = (id)cover.subviews.firstObject;
+    UIButton *unlock = (id)stack.arrangedSubviews.firstObject;
+    [owner authenticate:^{}];
+    [unlock sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertEqual(authenticationRequests, 1u);
+    authenticationReply(NO, nil);
+    [self drainMainQueue];
+    [owner authenticate:^{}];
+    XCTAssertEqual(authenticationRequests, 1u);
+    [unlock sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertEqual(authenticationRequests, 2u);
+    authenticationReply(NO, nil);
+    [self drainMainQueue];
+    [owner authenticate:^{}];
+    XCTAssertEqual(authenticationRequests, 2u);
+    // A real background cycle permits one new automatic attempt.
+    [owner suspend];
+    [owner authenticate:^{}];
+    XCTAssertEqual(authenticationRequests, 3u);
 }
 - (void)testBackgroundingRejectsALateAuthenticationSuccess {
     ImBackground *owner = [ImBackground new];

@@ -492,6 +492,14 @@ Background App Refresh must be allowed in iOS Settings; power and system
 policy can further limit it. notifications do not hold the app running
 indefinitely.
 
+returning to the retained profile permits one automatic authentication
+attempt per actual background cycle. refusal or cancellation keeps the
+screen cover visible. tap Unlock to try again, or Close profile to use the
+normal profile-unlock flow. closing the system prompt can activate the
+scene again; this event does not rearm authentication. tapping Unlock while
+a request is in flight does not queue another attempt. successful replies
+are consumed once; backgrounding rejects late results as before.
+
 removing the old 15-minute delay can increase the number of checks that iOS
 permits and thus energy use. it does not start a polling loop. the app
 requests one next task when it goes into background or a granted task

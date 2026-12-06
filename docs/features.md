@@ -824,11 +824,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   memory, gates the interface with device authentication, and allows
   BGAppRefreshTask sync with generic local alerts and no app-imposed start
   delay. iOS decides the launch time; runtime stays limited to 20 seconds.
-  the icon badge counts unread incoming messages and decreases on reading;
-  disable clears it. badge updates reuse the existing poll, with no new
-  timer or networking. native tests cover count changes, zero, off/locked
-  gates, badge permission on enabled launch, and disablement cleanup. no
-  APNs. pause/resume uses [session](../crates/im-app/src/session.rs) and
+  retained-screen authentication runs automatically once per background
+  cycle. refusal waits for Unlock or Close profile; repeated scene-active
+  callbacks and taps during an in-flight request do not rearm it. native
+  regressions `testRejectedAuthenticationDoesNotRestartOnActiveCallbacks`
+  and `testUnlockButtonRetriesButDoesNotRearmAnInFlightRequest` cover the
+  prompt loop and explicit retry. the icon badge counts unread incoming
+  messages and decreases on reading; disable clears it. badge updates reuse
+  the existing poll, with no new timer or networking. native tests cover
+  count changes, zero, off/locked gates, badge permission on enabled
+  launch, and disablement cleanup. no APNs. pause/resume uses
+  [session](../crates/im-app/src/session.rs) and
   [worker](../crates/im-app/src/worker.rs); a hidden interface cannot mark
   messages read. the phone list also blocks read markers for its hidden
   selected chat; opening that chat restores normal reading. regressions:

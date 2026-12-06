@@ -572,14 +572,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   moves full-window chat and Info surfaces while preserving content safe
   areas. the [scene mask](../crates/im-gui/src/phone_mask.rs) clips
   backgrounds and descendants to a cached public UIKit contour from
-  [ScreenMask](../apps/ios/native/ScreenMask.m). tests: the three
+  [ScreenMask](../apps/ios/native/ScreenMask.m). tests: the six
   `phone_mask::tests`, shell `phone_swipe_mask_` tests for portrait,
   landscape, and keyboard geometry, the three
   [native mask tests](../apps/ios/tests/mask/MaskTests.m), and the
   simulator [corner pixel check](../apps/ios/tests/MaskPixels.swift). the
   mask affects moving phone surfaces only; existing desktop navigation
   stays unchanged. the list underlay uses the sidebar palette through the
-  home indicator area; the pixel check rejects a bottom stripe.
+  home indicator area; the pixel check rejects a bottom stripe. solid mask
+  bands restrict their raster geometry; borders, rounded shapes, gradients,
+  and opacity keep their source geometry. the aligned last frame uses the
+  physical window clip. mask tests cover both guards.
 - centered iOS overlays:
   [shared presentation](../crates/im-gui/src/views/mod.rs) centers
   app-owned dialogs and context menus, caps their height, and lets the menu

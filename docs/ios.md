@@ -394,7 +394,14 @@ preparation adds an optional scene-filter callback to the pinned backend;
 the Rust bridge registers it. idle frames keep the original scene. the
 adapter does not capture app content, save images, or add a timer. the
 revealed list uses the sidebar palette through the home indicator area,
-matching its content instead of the generic app background.
+matching its content instead of the generic app background. plain solid
+quads use their clipped geometry, so WGPU does not rasterize a full screen
+for each thin contour band. quads with borders, rounded corners, or
+non-solid backgrounds keep their source bounds. the exactly aligned frame
+uses the physical window clip without scene replacement. paired simulator
+measurements found and removed 75-157 ms GPU stalls; three corrected masked
+chat entries had maximum frame times of 8.2, 7.2, and 2.8 ms. these are
+simulator measurements, not device frame-rate guarantees.
 
 the backend checkout, Cargo outputs, generated Xcode project, and app
 bundles are ignored by git. no upstream input logger is installed.
@@ -633,7 +640,7 @@ and [push capability][apns-register].
 
 ## checks and known limits
 
-the rounded-swipe checks include three scene tests and three shell geometry
+the rounded-swipe checks include six scene tests and three shell geometry
 tests for portrait, landscape safe areas, and a visible keyboard. the
 [native mask tests](../apps/ios/tests/mask/MaskTests.m) check continuous
 corner coverage, square geometry, and cache reuse. the isolated simulator

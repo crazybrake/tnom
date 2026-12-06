@@ -157,6 +157,11 @@ pub fn render(scene: &Scene) -> *const Scene {
         };
         let mut clipped = None;
         for frame in state.frames.iter().flatten() {
+            // At rest the window itself clips the display corners. Also,
+            // underlay and pane backgrounds have identical bounds here.
+            if frame.origin == point(gpui::px(0.), gpui::px(0.)) {
+                continue;
+            }
             let source = clipped.as_ref().unwrap_or(scene);
             if let Some(next) =
                 clip_scene(source, frame.scale(state.scale), profile)
@@ -305,6 +310,17 @@ fn clip_scene(
             }
             let mut part = p.clone();
             mask(&mut part).bounds = bounds;
+            if let Primitive::Quad(q) = &mut part {
+                // WGPU clips fragments, not vertex geometry. A full-screen
+                // solid repeated for every band causes massive overdraw.
+                // Cropping is exact only without borders, corners or gradients.
+                if q.background.as_solid().is_some()
+                    && q.border_widths == Default::default()
+                    && q.corner_radii == Default::default()
+                {
+                    q.bounds = bounds;
+                }
+            }
             result.insert_primitive(part);
         }
     }
@@ -385,10 +401,13 @@ mod tests {
         assert!(!output
             .quads
             .iter()
-            .filter(|q| q.bounds == front)
+            .filter(|q| q.background == rgba(0xffffffff).into())
             .any(|q| q.content_mask.bounds.contains(&edge)));
-        let children: Vec<_> =
-            output.quads.iter().filter(|q| q.bounds == child).collect();
+        let children: Vec<_> = output
+            .quads
+            .iter()
+            .filter(|q| q.background == rgba(0xff0000ff).into())
+            .collect();
         assert!(!children.is_empty());
         assert!(!children
             .iter()
@@ -420,6 +439,117 @@ mod tests {
         assert_eq!(output.quads.len(), 1);
         assert_eq!(output.quads[0].background, original.background);
     }
+    #[test]
+    fn plain_bands_rasterize_only_their_visible_area() {
+        let bounds = rect(40., 0., 100., 100.);
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(bounds, bounds, 0xff000080));
+        scene.finish();
+        let profile = Profile::new(
+            100.,
+            100.,
+            vec![
+                Band {
+                    x: 10.,
+                    y: 0.,
+                    width: 80.,
+                    height: 50.,
+                    opacity: 1.,
+                },
+                Band {
+                    x: 0.,
+                    y: 50.,
+                    width: 100.,
+                    height: 50.,
+                    opacity: 1.,
+                },
+            ],
+        )
+        .unwrap();
+        let output = clip_scene(&scene, bounds, &profile).unwrap();
+        for q in &output.quads {
+            assert_eq!(
+                q.bounds, q.content_mask.bounds,
+                "fragment clipping alone still rasterizes the full screen"
+            );
+        }
+    }
+
+    #[test]
+    fn styled_bands_keep_the_original_shape_geometry() {
+        let bounds = rect(40., 0., 100., 100.);
+        let plain = quad(bounds, bounds, 0xff000080);
+        let mut bordered = plain;
+        bordered.border_widths.top = ScaledPixels(2.);
+        let mut rounded = plain;
+        rounded.corner_radii.top_left = ScaledPixels(12.);
+        let mut gradient = plain;
+        gradient.background = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(rgba(0xff0000ff), 0.),
+            gpui::linear_color_stop(rgba(0x0000ffff), 1.),
+        );
+        for original in [bordered, rounded, gradient] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(original);
+            scene.finish();
+            let profile = Profile::new(
+                100.,
+                100.,
+                vec![Band {
+                    x: 10.,
+                    y: 0.,
+                    width: 80.,
+                    height: 100.,
+                    opacity: 1.,
+                }],
+            )
+            .unwrap();
+            let output = clip_scene(&scene, bounds, &profile).unwrap();
+            assert!(!output.quads.is_empty());
+            for q in output.quads {
+                assert_eq!(q.bounds, original.bounds);
+                assert_eq!(q.background, original.background);
+                assert_eq!(q.border_widths, original.border_widths);
+                assert_eq!(q.corner_radii, original.corner_radii);
+            }
+        }
+    }
+
+    #[test]
+    fn aligned_screen_uses_the_original_scene() {
+        let bounds = rect(0., 0., 100., 100.);
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(bounds, bounds, 0x0000ffff));
+        scene.insert_primitive(quad(bounds, bounds, 0xffffffff));
+        scene.finish();
+        set_profile(
+            100.,
+            100.,
+            vec![Band {
+                x: 10.,
+                y: 0.,
+                width: 80.,
+                height: 100.,
+                opacity: 1.,
+            }],
+        );
+        STATE.with_borrow_mut(|state| {
+            state.active[CHAT] = true;
+            state.frames[CHAT] = Some(Bounds::new(
+                point(gpui::px(0.), gpui::px(0.)),
+                size(gpui::px(100.), gpui::px(100.)),
+            ));
+            state.scale = 1.;
+        });
+        assert_eq!(
+            render(&scene),
+            &scene as *const Scene,
+            "the physical window already clips an aligned surface"
+        );
+        clear();
+    }
+
     #[test]
     fn missing_surface_and_invalid_profile_do_no_work() {
         let mut scene = Scene::default();

@@ -114,7 +114,9 @@ of these changes is pending.
 
 the moving iOS chat and Info keep the rounded display outline during
 swipes, including the status and home indicator areas. the revealed chat
-list keeps its own background through the home indicator area.
+list keeps its own background through the home indicator area. the mask
+limits solid fills to their visible area to avoid repeated full-screen GPU
+work during navigation.
 
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,

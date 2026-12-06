@@ -61,6 +61,35 @@ an earlier screenshot, then passed on the corrected simulator fixture in
 light and dark appearance. the full workspace already ran once for this
 branch and was not repeated for this local palette correction.
 
+## chat entry frame-time follow-up
+
+owner report after installation: chat entry slides in uneven steps. the
+isolated simulator probe recorded actual CADisplayLink intervals, moving
+surface positions, mask time, and frame time. three paired mask-on/off runs
+showed 75-157 ms final frames with the mask and at most 10 ms without it.
+mask calculation itself took about 1 ms during motion. at the final aligned
+frame the full-window underlay and moving surface share bounds; masking is
+redundant because the physical window already clips corners.
+
+an aligned-frame regression failed before the correction. bypass the scene
+adapter only at the exact window origin. that removed redundant work but
+did not eliminate all measured stalls. the WGPU quad vertex shader uses the
+original bounds and rejects masked pixels only at the fragment stage. the
+mask had repeated full-screen fill geometry for each contour band.
+
+crop solid quads with no borders or corners to the visible band rectangle.
+keep source bounds for rounded shapes, borders, gradients, and patterns.
+the raster-area regression failed before this correction. preserve child
+opacity and the shared stencil. three corrected masked chat entries had
+maximum frame times of 8.19, 7.17, and 2.72 ms, with no frame over 20 ms.
+actual visual checks verified rounded corners and a continuous underlay in
+both appearances, plus chat and Info preview, cancel, and commit. all 415
+GUI tests passed, one ignored. focused code review found no important
+issue. the full workspace was not repeated; it already ran for this branch.
+instrumentation exists only in the ignored disposable probe, not in the
+production app. physical-device smoothness remains a live confirmation for
+the owner.
+
 ## links and references
 
 - [design](../specs/2026-12-06-ios-swipe-mask-design.md)

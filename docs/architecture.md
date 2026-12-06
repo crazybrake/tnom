@@ -165,9 +165,11 @@ contour when the window size, scale, or radius changes. moving chat and
 Info surfaces extend to the full window, while padding keeps their contents
 inside the safe area. the synchronous GPUI draw callback clips only the
 moving surface's primitives to a shared physical-pixel stencil. it leaves
-underlying screens and unrelated overlays available. idle draws use the
-original scene. there is no app-content snapshot, file write, network
-operation, or added timer in this rendering path.
+underlying screens and unrelated overlays available. plain solid quads use
+clipped vertex bounds to avoid full-screen fragment work for each contour
+band. styled quads retain their original geometry. the aligned last frame
+and idle draws use the original scene. there is no app-content snapshot,
+file write, network operation, or added timer in this rendering path.
 
 ## one sync pass
 

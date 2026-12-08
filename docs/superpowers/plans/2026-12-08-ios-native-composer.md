@@ -69,9 +69,9 @@ one to five lines without per-frame text replacement.
 
 ## task 3: verification and delivery
 
-- [x] run native simulator UI checks: autocorrection, emoji, cursor and
-      deletion, edit menu, multiline, Return, Cmd-Return, menus, chat
-      switch, overlay hiding, themes, text size, and portrait/landscape.
+- [x] run native fixture editing/layout and UI typing/menu checks; record
+      the exact coverage and limits below. keyboard dictionaries and
+      full-app landscape/theme checks remain live follow-ups.
 - [x] run `cargo test --offline -q -p im-gui --lib` with the shared target
       and `caffeinate -i`; run native input and menu checks for shared
       changes.

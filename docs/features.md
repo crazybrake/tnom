@@ -594,6 +594,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   message deletion remains globally centered above a tall composer.
   Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
 
+- native iOS message input: [UIKit composer](../apps/ios/native/Composer.m)
+  owns editing, selection, system edit actions, undo, and autocorrection.
+  [document ordering](../crates/im-gui/src/model/native_input.rs) rejects
+  stale chats/revisions and protects newer typing from send clears.
+  [composer](../crates/im-gui/src/views/composer.rs) retains drafts, code
+  paste checks, history, and preview-send behavior. tests: `native_input_`
+  in document, composer, and shell modules; [native tests][composer-tests]
+  and [UI tests][composer-ui-tests].
+
 - iOS chat focus indicators: [mobile](../crates/im-gui/src/mobile.rs) uses
   the last input modality to show rings during keyboard navigation and hide
   them after touch. logical focus, drafts, normal field borders, message
@@ -1891,3 +1900,6 @@ defects found on live devices.
 - [defects](../BUGS.md)
 
 [ios-handover]: ios-handoff-2026-11-14.md
+
+[composer-tests]: ../apps/ios/tests/composer/ComposerTests.m
+[composer-ui-tests]: ../apps/ios/tests/composer/ComposerUITests.swift

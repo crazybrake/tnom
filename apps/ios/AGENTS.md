@@ -21,6 +21,7 @@ host does not implement messaging or storage.
 | create or join from a code | [new chat actions][new-chat], [session][session], [app state][state] and [worker][worker] |
 | chat actions, group title, member cards | [chat actions][chat-menu], [permissions][chat-model], [Info][info], [group Info][group-info] |
 | native message and chat-row context menus | [UIKit menu](native/MessageMenu.m), then [feed][feed] and [Rust bridge][ios-lib] |
+| native message editor | [UIKit composer](native/Composer.m), [Rust ABI](rust/src/composer.rs), and [draft bridge][composer] |
 | message input, history, and find | [composer][composer], [feed][feed], [search][search] |
 | styles and sheet behavior | [shared controls][views], [theme][theme] |
 | app and chat settings | [app settings][devices], [navigation][shell], [chat settings][info], [color controls][appearance] |

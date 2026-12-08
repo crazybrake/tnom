@@ -54,12 +54,14 @@ UIKit places the real field there and reports height changes only when
 needed. use point coordinates and the current screen transition offset.
 clip and hide the native view with the same chat surface and safe area.
 
-UIKit owns the composer first responder. route composer focus, keyboard
-dismissal, external shortcuts, and Send through that responder without
-activating the hidden GPUI field. Return makes a new line; Cmd-Return
-sends. arrow keys edit normally; preserve supported empty-draft history
-recall. a message menu retains the open keyboard. search and other GPUI
-inputs retain their existing adapter and take focus explicitly. update
+owner follow-up: entering a chat by touch must not open the keyboard. only
+a tap on the native field or explicit keyboard navigation requests editing
+focus. UIKit owns the composer first responder. route composer focus,
+keyboard dismissal, external shortcuts, and Send through that responder
+without activating the hidden GPUI field. Return makes a new line;
+Cmd-Return sends. arrow keys edit normally; preserve supported empty-draft
+history recall. a message menu retains the open keyboard. search and other
+GPUI inputs retain their existing adapter and take focus explicitly. update
 `Shell::focus_composer`, composer-zone detection, and host shortcut routing
 to use the native responder.
 

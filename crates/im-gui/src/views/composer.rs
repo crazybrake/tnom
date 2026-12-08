@@ -30,6 +30,26 @@ use zeroize::Zeroizing;
 /// `ComposerView::invitation`.
 pub struct InvitationPasted;
 
+pub struct NativeComposerSnapshot {
+    pub token: u64,
+    pub revision: u64,
+    pub sequence: u64,
+    pub focus_request: u64,
+    pub dismiss_request: u64,
+    pub send_request: u64,
+    pub bounds: Bounds<Pixels>,
+    pub text: Zeroizing<String>,
+    pub length: usize,
+    pub font_size: f32,
+    pub foreground: gpui::Rgba,
+    pub background: gpui::Rgba,
+    pub border: gpui::Rgba,
+    pub accent: gpui::Rgba,
+    pub focused: bool,
+    pub keyboard_focus: bool,
+    pub history: bool,
+}
+
 pub struct ComposerView {
     bridge: Entity<Bridge>,
     view: ViewId,
@@ -42,6 +62,8 @@ pub struct ComposerView {
     /// takes it into the "Enter a code" sheet.
     pub(crate) invitation: Option<Zeroizing<String>>,
     read_only: bool,
+    pub(crate) native: crate::model::native_input::NativeDocument,
+    native_sent: Option<u64>,
     /// The last error notice of the state, until the next edit.
     notice: Option<String>,
     seen_notice: Option<String>,
@@ -79,7 +101,11 @@ impl ComposerView {
                     {
                         this.enter(window, cx)
                     }
-                    InputEvent::Change => this.changed(cx),
+                    InputEvent::Change
+                        if !crate::mobile::native_composer(cx) =>
+                    {
+                        this.changed(cx)
+                    }
                     _ => {}
                 },
             ),
@@ -94,12 +120,124 @@ impl ComposerView {
             chat: None,
             invitation: None,
             read_only: false,
+            native: Default::default(),
+            native_sent: None,
             notice: None,
             seen_notice: None,
             _subscriptions: subscriptions,
         };
         view.sync(window, cx);
         view
+    }
+
+    pub(crate) fn native_snapshot(
+        &self,
+        window: &Window,
+        cx: &App,
+        include_text: bool,
+    ) -> Option<NativeComposerSnapshot> {
+        if !crate::mobile::native_composer(cx)
+            || self.read_only
+            || self.chat.is_none()
+        {
+            return None;
+        }
+        let bounds = self.phone_input_bounds.get()?;
+        let theme = cx.theme();
+        Some(NativeComposerSnapshot {
+            token: self.native.token,
+            revision: self.native.revision,
+            sequence: self.native.sequence,
+            focus_request: self.native.focus_request,
+            dismiss_request: self.native.dismiss_request,
+            send_request: self.native.send_request,
+            bounds,
+            text: if include_text {
+                self.model.text.clone()
+            } else {
+                Zeroizing::new(String::new())
+            },
+            length: self.model.text.len(),
+            font_size: super::theme::text_tokens(cx).text_body.into(),
+            foreground: theme.foreground.into(),
+            background: theme.background.into(),
+            border: theme.input.into(),
+            accent: theme.primary.into(),
+            focused: self.native.focused,
+            keyboard_focus: crate::mobile::focus_visible(window, cx),
+            history: self.model.walking_history(),
+        })
+    }
+
+    pub(crate) fn native_event(
+        &mut self,
+        token: u64,
+        revision: u64,
+        sequence: u64,
+        text: &str,
+        command: u32,
+        height: f32,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if token != self.native.token || revision != self.native.revision {
+            return false;
+        }
+        if command == 4 && !focused {
+            self.native.focused = false;
+            cx.notify();
+            return true;
+        }
+        if self.chat.is_none() || (self.read_only && command != 2) {
+            return false;
+        }
+        if command == 3 {
+            if im_app::commands::secret_kind(text)
+                == Some(im_app::commands::SecretKind::LinkCode)
+            {
+                self.model.refused =
+                    Some(im_app::commands::LINK_CODE_REFUSED);
+                cx.notify();
+                return false;
+            }
+            return true;
+        }
+        if command == 4 {
+            self.native.focused = focused;
+            if focused {
+                gpui::Focusable::focus_handle(&self.input, cx)
+                    .focus(window, cx);
+            }
+        } else if command == 5 {
+            if height.is_finite()
+                && (self.native.height - height).abs() > 0.5
+            {
+                self.native.height = height.clamp(44., 800.);
+                cx.notify();
+            }
+            return true;
+        } else if command == 6 || command == 7 {
+            self.walk(command == 6, window, cx);
+            return true;
+        } else {
+            if !self.native.edit(token, revision, sequence) {
+                return false;
+            }
+            self.model.edited(Zeroizing::new(text.to_owned()));
+            self.notice = None;
+            perform_quiet_in(
+                &self.bridge,
+                self.view,
+                Action::EditDraft(self.model.text.clone()),
+                cx,
+            );
+            if command == 1 && self.code_warning(cx).is_none() {
+                self.send_ready(window, cx);
+            }
+        }
+        cx.notify();
+        true
     }
 
     pub(super) fn contains_phone_input(
@@ -131,6 +269,8 @@ impl ComposerView {
                 )
             });
         if active != self.chat {
+            self.native.reset();
+            self.native_sent = None;
             let history = std::mem::take(&mut self.model.history);
             if let Some(old) = self.chat.take() {
                 self.histories.insert(old, history);
@@ -160,6 +300,22 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::native_composer(cx) {
+            if text.is_empty() && self.native_sent.is_some() {
+                let sequence = self.native_sent.take().unwrap();
+                if !self.native.replace_if_current(sequence) {
+                    perform_quiet_in(
+                        &self.bridge,
+                        self.view,
+                        Action::EditDraft(self.model.text.clone()),
+                        cx,
+                    );
+                    return;
+                }
+            } else if text != self.model.text {
+                self.native.replace();
+            }
+        }
         self.input.update(cx, |input, cx| {
             input.set_value(text.as_str(), window, cx);
         });
@@ -199,7 +355,20 @@ impl ComposerView {
         self.send(window, cx);
     }
 
-    fn send(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::mobile::native_composer(cx) {
+            self.native.send_request += 1;
+            cx.notify();
+            return;
+        }
+        self.send_ready(window, cx);
+    }
+
+    fn send_ready(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.read_only || self.leave_pending(cx) {
             return;
         }
@@ -214,6 +383,9 @@ impl ComposerView {
             self.bridge.update(cx, |bridge, _| {
                 bridge.session.state.notice = None;
             });
+            if crate::mobile::native_composer(cx) {
+                self.native_sent = Some(self.native.sequence);
+            }
             perform_in(&self.bridge, self.view, action, cx);
             let state = &self.bridge.read(cx).session.state;
             self.notice = error_notice(state, self.view);
@@ -242,6 +414,7 @@ impl ComposerView {
         }
         cx.stop_propagation();
         let text = self.model.text.clone();
+        self.native.replace();
         self.input.update(cx, |input, cx| {
             input.set_value(text.as_str(), window, cx);
         });
@@ -368,6 +541,67 @@ mod notice_tests {
     }
 
     #[gpui::test]
+    fn native_input_edits_keep_draft_and_reject_old_document(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha"), chat("b", "Beta")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = model;
+            b
+        });
+        let source = bridge.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(source, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                let token = v.native.token;
+                assert!(v.native_event(
+                    token, 1, 1, "hi 🌍", 0, 44., true, window, cx
+                ));
+                assert_eq!(v.model.text.as_str(), "hi 🌍");
+                assert!(!v.native_event(
+                    token, 1, 1, "stale", 0, 44., true, window, cx
+                ));
+                assert_eq!(
+                    v.bridge.read(cx).session.state.draft("a"),
+                    "hi 🌍"
+                );
+                v.bridge.update(cx, |b, _| {
+                    b.session
+                        .state
+                        .dispatch(Action::SelectChat("b".into()));
+                });
+                v.sync(window, cx);
+                assert!(!v.native_event(
+                    token,
+                    1,
+                    2,
+                    "wrong chat",
+                    0,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(v.model.text.is_empty());
+                assert_eq!(
+                    v.bridge.read(cx).session.state.draft("a"),
+                    "hi 🌍"
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
     fn a_phone_access_error_can_be_dismissed(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -456,6 +690,18 @@ impl Render for ComposerView {
         } else {
             // the desktop wrapper draws a fixed border around the field.
             field.bordered(false).rounded(radius)
+        };
+        let field = if crate::mobile::native_composer(cx) {
+            div()
+                .track_focus(&gpui::Focusable::focus_handle(
+                    &self.input,
+                    cx,
+                ))
+                .h(gpui::px(self.native.height))
+                .w_full()
+                .into_any_element()
+        } else {
+            field.into_any_element()
         };
         let input_border = cx.theme().input;
         let input = div()

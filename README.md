@@ -159,6 +159,11 @@ until iOS signals that the data is available. each iOS biometric unlock
 makes one request. a refusal leaves the profile locked and offers password
 entry. iOS text follows the system text-size setting, including in chats.
 
+the iOS message field uses a native UIKit editor with system selection,
+Copy/Cut/Paste, undo/redo, and keyboard autocorrection according to system
+settings. Rust retains per-chat drafts and the existing send checks.
+Return inserts a line; Cmd-Return or Send submits the message.
+
 opening and closing a message menu keeps an already open keyboard and the
 message draft available.
 

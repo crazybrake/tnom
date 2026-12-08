@@ -56,6 +56,9 @@ static void record_paste(NSString *text);
 
 // Substitute only GPUI's pointer ownership at the FFI boundary.
 // The production adapter performs the actual UIKit lifecycle changes.
+void *gpui_ios_view_controller(void *window) {
+    return (__bridge void *)host;
+}
 void *gpui_ios_get_window(void) {
     return (__bridge void *)host;
 }

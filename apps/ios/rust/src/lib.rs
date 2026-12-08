@@ -2,6 +2,7 @@
 #![cfg(target_os = "ios")]
 
 mod platform;
+mod composer;
 
 use gpui::{
     div, point, px, AnyWindowHandle, App, AppContext, Application,
@@ -161,6 +162,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         bind_text_keys(cx);
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
+        cx.set_global(im_gui::mobile::NativeComposer);
         cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
         let bridge = cx.new(|_| bridge);
         let opened =

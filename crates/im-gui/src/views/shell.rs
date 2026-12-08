@@ -142,7 +142,7 @@ impl Shell {
                 window,
                 |this, _, event: &FeedEvent, window, cx| {
                     let FeedEvent::Member(member, action) = event else {
-                        window.dismiss_virtual_keyboard();
+                        this.dismiss_keyboard(window, cx);
                         return;
                     };
                     let (member, action) = (member.clone(), *action);
@@ -184,7 +184,7 @@ impl Shell {
                         bridge.session.state.take_chat_left(this.view)
                     })
                 {
-                    window.dismiss_virtual_keyboard();
+                    this.dismiss_keyboard(window, cx);
                     this.phone_info_open = None;
                     this.finish_info_close(window, cx);
                     this.open_list(window, cx);
@@ -290,7 +290,7 @@ impl Shell {
                         .view_in(this.view)
                         .active
                         .clone();
-                    window.dismiss_virtual_keyboard();
+                    this.dismiss_keyboard(window, cx);
                     cx.notify();
                 },
             ),
@@ -588,7 +588,11 @@ impl Shell {
             self.sidebar
                 .update(cx, |list, cx| list.hide_search(window, cx));
         }
-        self.focus_composer(window, cx);
+        if window.last_input_was_keyboard() {
+            self.focus_composer_keyboard(window, cx);
+        } else {
+            self.focus_composer(window, cx);
+        }
         cx.notify();
     }
 
@@ -642,7 +646,7 @@ impl Shell {
         if self.phone_chat_close.is_some() {
             return;
         }
-        window.dismiss_virtual_keyboard();
+        self.dismiss_keyboard(window, cx);
         if !crate::mobile::is_phone(cx) || cx.reduce_motion() {
             self.open_list(window, cx);
             return;
@@ -679,13 +683,47 @@ impl Shell {
         focus.focus(window, cx);
     }
 
+    pub(super) fn dismiss_keyboard(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if crate::mobile::native_composer(cx) {
+            self.composer.update(cx, |composer, cx| {
+                composer.native.dismiss_request += 1;
+                composer.native.focused = false;
+                cx.notify();
+            });
+        }
+        window.dismiss_virtual_keyboard();
+    }
+
     pub(crate) fn focus_composer(
         &self,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let input = self.composer.read(cx).input.clone();
-        input.update(cx, |input, cx| input.focus(window, cx));
+        if crate::mobile::native_composer(cx) {
+            let input = self.composer.read(cx).input.clone();
+            gpui::Focusable::focus_handle(&input, cx).focus(window, cx);
+        } else {
+            let input = self.composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    pub(super) fn focus_composer_keyboard(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.focus_composer(window, cx);
+        if crate::mobile::native_composer(cx) {
+            self.composer.update(cx, |composer, cx| {
+                composer.native.focus_request += 1;
+                cx.notify();
+            });
+        }
     }
 
     pub(crate) fn focus_search(
@@ -764,7 +802,7 @@ impl Shell {
             self.finish_info_close(window, cx);
             return;
         }
-        window.dismiss_virtual_keyboard();
+        self.dismiss_keyboard(window, cx);
         self.phone_info_close =
             Some(cx.spawn_in(window, async |this, cx| {
                 cx.background_executor().timer(PHONE_NAV_CLOSE).await;
@@ -800,7 +838,7 @@ impl Shell {
         if self.chat_settings_close.is_some() {
             return;
         }
-        window.dismiss_virtual_keyboard();
+        self.dismiss_keyboard(window, cx);
         if cx.reduce_motion() {
             self.chat_appearance = None;
         } else {
@@ -2069,6 +2107,135 @@ mod tests {
                 assert!(!shell.native_message_allowed(window, cx));
             });
         });
+    }
+
+    #[gpui::test]
+    fn native_input_chat_entry_keeps_software_keyboard_closed(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        assert_eq!(
+            screen.read_with(cx, |s, cx| s
+                .composer
+                .read(cx)
+                .native
+                .focus_request),
+            0
+        );
+    }
+
+    #[gpui::test]
+    fn native_input_keeps_command_bindings_on_its_anchor(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.simulate_keystrokes("cmd-f");
+        cx.run_until_parked();
+        assert!(screen.read_with(cx, |s, cx| s.search.read(cx).open));
+    }
+
+    #[gpui::test]
+    fn native_input_send_flushes_before_preview_and_keeps_newer_draft(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()));
+        });
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let composer = screen.read(cx).composer.clone();
+            composer.update(cx, |c, cx| {
+                let (token, rev) = (c.native.token, c.native.revision);
+                assert!(c.native_event(
+                    token,
+                    rev,
+                    1,
+                    "uncorrected",
+                    0,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(!c.native_event(
+                    token,
+                    rev,
+                    1,
+                    "tnom:SU1MTkswMDQAAAAA",
+                    3,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+            });
+        });
+        cx.run_until_parked();
+        let send = cx.debug_bounds("mobile-send").unwrap().center();
+        cx.simulate_click(send, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("send-preview-bubble").is_none());
+        cx.update(|window, cx| {
+            let composer = screen.read(cx).composer.clone();
+            composer.update(cx, |c, cx| {
+                assert_eq!(c.native.send_request, 1);
+                let (token, rev) = (c.native.token, c.native.revision);
+                assert!(c.native_event(
+                    token,
+                    rev,
+                    2,
+                    "corrected 🌍",
+                    1,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(c.native_event(
+                    token,
+                    rev,
+                    3,
+                    "next draft",
+                    0,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("send-preview-bubble").is_some());
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .draft("b")
+                .to_owned()),
+            "next draft"
+        );
     }
 
     #[gpui::test]

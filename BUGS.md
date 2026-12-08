@@ -3,6 +3,18 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS biometric opening shows small-text choices instead of the app icon
+
+owner report on 2026-12-08: opening the app and checking biometrics shows a
+list of choices in small text. the owner expects the app icon during this
+transition and verification.
+
+cause: not investigated.
+
+requested fix: show the app icon while opening and checking biometrics;
+keep the existing unlock and recovery actions available at the right step.
+this is separate from native message-input work.
+
 ## iOS message cursor and edit position do not match
 
 owner report on 2026-12-08: after moving the cursor in message text, the
@@ -13,6 +25,10 @@ cause: not investigated.
 
 requested fix: cursor movement, insertion, and deletion must use the same
 text position.
+
+the native-composer change replaces message editing with `UITextView`.
+fixture tests check selection and emoji replacement; the owner's exact
+phone sequence remains a live follow-up. other fields still use GPUI.
 
 ## an accidental invitation to a server cannot be recalled in iOS
 

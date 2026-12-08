@@ -386,6 +386,24 @@ reported older test statements. reproduce with a known current runner and
 inspect the responder, keyboard visibility, and simulator keyboard mode.
 this is a test finding, not a confirmed live-device defect.
 
+recheck on 2026-12-08 during native-composer work: the same named check
+fails at the second typing burst after the Message switch; six other checks
+pass. the legacy fixture also needed its missing `gpui_ios_view_controller`
+callback to link; it now returns the fixture's existing controller. this
+host is separate from the new native composer suite, whose tests pass.
+
+## iOS menu fixture does not rotate during the landscape check
+
+found during native-composer verification on 2026-12-08:
+`testLandscapeChatPreviewKeepsOriginalContentScale` times out waiting for
+landscape in the profile-free message-menu host on iOS 26.4. a separate run
+of the same named test has the same failure. the other seven menu
+contract/UI checks pass. no menu production code changed in this task.
+
+cause is not established. inspect the fixture's supported orientations and
+scene geometry before attributing the timeout to the installed app. this is
+a simulator test finding, not a confirmed phone defect.
+
 ## iOS camera QR
 
 camera QR linking was deferred on 2026-11-14 (the first client links by a
@@ -543,7 +561,11 @@ profiles. decide which parts of `im-app` the native interface needs and how
 the binding exposes them. account for the separate maintenance of the iOS,
 desktop, and terminal interfaces.
 
-status: future work; no migration implementation or schedule yet.
+status: the message composer is the first bounded UIKit step under
+[the approved design](superpowers/specs/2026-12-08-ios-native-composer-design.md).
+the owner gave a positive phone check of native message input on
+2026-12-08. the remaining fields and interface migration are future work
+with no schedule.
 
 ## remove this device and sign out
 

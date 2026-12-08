@@ -266,6 +266,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   the feed, the header, and the banners.
 - [`model/composer.rs`](../crates/im-gui/src/model/composer.rs): the
   composer text and the secret checks.
+- [native document model](../crates/im-gui/src/model/native_input.rs):
+  document tokens, revisions, and native edit ordering.
 - [`model/keys.rs`](../crates/im-gui/src/model/keys.rs): what a key does in
   a focus zone.
 - [`model/layout.rs`](../crates/im-gui/src/model/layout.rs): which panels a
@@ -330,6 +332,14 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.
 - [iOS layout model][ios-layout]: calculates safe-area, keyboard, and
   landscape geometry for the phone views.
+- [iOS native composer](../apps/ios/native/Composer.m) and
+  [header](../apps/ios/native/Composer.h): visible text view and editing
+  lifecycle; [Rust ABI](../apps/ios/rust/src/composer.rs) connects edits
+  and snapshots to the current composer.
+- [composer tests](../apps/ios/tests/composer/ComposerTests.m) and
+  [UI tests](../apps/ios/tests/composer/ComposerUITests.swift):
+  profile-free native editing, composition, undo, layout, typing, and menu
+  checks.
 - [iOS message menu](../apps/ios/native/MessageMenu.m) and
   [header](../apps/ios/native/MessageMenu.h): native context interaction,
   message and chat-row previews, bounded C ABI, actions, and cleanup.

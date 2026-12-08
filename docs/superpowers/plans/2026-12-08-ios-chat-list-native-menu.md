@@ -35,7 +35,7 @@ protocol, storage, membership policy, or release 0.1 scope changes.
       architecture, and stage table. review and commit the change. the
       owner requested phone installation for the visual check before more
       probe work.
-- [ ] build, sign, and update the same iPhone app without launching it.
+- [x] build, sign, and update the same iPhone app without launching it.
 
 ## verification scope
 
@@ -60,6 +60,10 @@ the simulator build passed before the final Rust guard fixes. the owner
 requested installation on the iPhone to judge the look; the optional GPUI
 visual-probe build was stopped to prioritize that installation. no new GPUI
 row visual check or phone UI result is claimed here.
+
+the production iPhone build, signing verification, and in-place update
+passed for implementation `2659375`. the app was not launched. the owner
+will check the native row preview and actions on the phone.
 
 ## links and references
 

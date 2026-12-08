@@ -44,7 +44,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
-| iOS native chat-list menu | same UIKit presentation as message menu | [plan](plans/2026-12-08-ios-chat-list-native-menu.md) | implemented on `feat/ios-message-menu`; GUI and native checks passed; iPhone installation in progress; owner visual check pending; not merged |
+| iOS native chat-list menu | same UIKit presentation as message menu | [plan](plans/2026-12-08-ios-chat-list-native-menu.md) | implemented on `feat/ios-message-menu`; GUI and native checks passed; signed iPhone update installed; not launched; owner visual check pending; not merged |
 | iOS native message menu | [design](specs/2026-12-08-ios-message-menu-design.md) | [plan](plans/2026-12-08-ios-message-menu.md) | implemented on `feat/ios-message-menu`; workspace, GUI, UIKit and simulator checks passed; signed iPhone update installed; not launched; owner check pending; not merged |
 | iOS swipe screen mask | [design](specs/2026-12-06-ios-swipe-mask-design.md) | [plan](plans/2026-12-06-ios-swipe-mask.md) | implemented and simulator checked on `feat/ios-swipe-mask`; full workspace passed; device check pending; not merged |
 | iOS background checks | [design](specs/2026-12-05-ios-background-design.md) | [plan](plans/2026-12-05-ios-background.md) | no app-imposed refresh delay at `a83c048`; startup fixed at `7fc43d6`; unread badge implemented; hidden-chat read regression fixed; real TLS-to-banner and system badge checks passed with a harness runtime grant; locked-iPhone background notification and badge confirmed by owner at `b78b3a3` after about five minutes; energy checks pending; merged to master at `6070f1c` |

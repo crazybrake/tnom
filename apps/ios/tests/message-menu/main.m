@@ -43,7 +43,10 @@ bool im_ios_message_menu_action(uint64_t token, uint32_t action) {
     }
     return true;
 }
-void gpui_ios_hide_keyboard(void *window) {}
+void gpui_ios_hide_keyboard(void *window) {
+    // Model the backend hide request with a real UIKit responder.
+    [(__bridge UIView *)window endEditing:YES];
+}
 
 @interface BackgroundHost : UIResponder <UIApplicationDelegate>
 @end
@@ -95,7 +98,13 @@ void gpui_ios_hide_keyboard(void *window) {}
         [labels addObject:label];
     }
     fixtureMessages = labels;
-    self.menu = [[ImMessageMenu alloc] initWithView:host window:NULL];
+    UITextField *composer = [[UITextField alloc]
+        initWithFrame:CGRectMake(24, 320, 260, 44)];
+    composer.borderStyle = UITextBorderStyleRoundedRect;
+    composer.accessibilityIdentifier = @"fixture-composer";
+    [host addSubview:composer];
+    self.menu = [[ImMessageMenu alloc]
+        initWithView:host window:(__bridge void *)host];
 }
 @end
 

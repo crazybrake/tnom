@@ -72,3 +72,19 @@ claimed. the implementation is at `752867f`.
 ## links and references
 
 - [stage table](../README.md)
+
+## open keyboard follow-up
+
+owner request on 2026-12-08: preserve an already open chat keyboard after
+closing the native message menu. the display callback sent an unconditional
+backend keyboard-hide request. a real UIKit input and menu reproduced the
+lost keyboard and typing focus. removing that request fixes the issue.
+
+checks: three native contract tests and four existing UI tests passed. the
+new `testMessageMenuKeepsOpenKeyboardAndDraft` failed before the fix. the
+general rerun omitted it from discovery; an explicit run by name then
+passed, including Copy, outside-tap cancellation, retained draft, and
+continued typing. signed device build and signature verification passed;
+the iPhone update was installed in place without launch. owner live check
+is pending. Rust tests and the full workspace were not repeated for this
+native-only change. release scope and readiness marks do not change.

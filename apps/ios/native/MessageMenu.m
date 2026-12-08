@@ -3,7 +3,6 @@
 
 @interface ImMessageMenu ()
 @property(nonatomic, weak) UIView *host;
-@property(nonatomic, assign) void *gpuiWindow;
 @property(nonatomic, strong, readwrite)
     UIContextMenuInteraction *interaction;
 @property(nonatomic, assign) uint64_t token;
@@ -22,7 +21,6 @@
     self = [super init];
     if (self) {
         self.host = view;
-        self.gpuiWindow = window;
         self.interaction = [[UIContextMenuInteraction alloc]
             initWithDelegate:self];
         [view addInteraction:self.interaction];
@@ -175,12 +173,6 @@
     (UIContextMenuConfiguration *)configuration {
     return [self previewForToken:[(NSNumber *)configuration.identifier
         unsignedLongLongValue]];
-}
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
-    willDisplayMenuForConfiguration:
-    (UIContextMenuConfiguration *)configuration
-    animator:(id<UIContextMenuInteractionAnimating>)animator {
-    if (self.gpuiWindow) gpui_ios_hide_keyboard(self.gpuiWindow);
 }
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
     willEndForConfiguration:(UIContextMenuConfiguration *)configuration

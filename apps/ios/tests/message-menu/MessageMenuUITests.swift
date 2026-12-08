@@ -42,6 +42,32 @@ final class MessageMenuUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["fixture-message-0"].value
             as? String, "chosen 4")
     }
+    func testMessageMenuKeepsOpenKeyboardAndDraft() {
+        let app = XCUIApplication()
+        app.launch()
+        let input = app.textFields["fixture-composer"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("keep draft")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        app.staticTexts["fixture-message-0"].press(forDuration: 1)
+        let copy = app.buttons["Copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        copy.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertEqual(input.value as? String, "keep draft")
+        input.typeText("!")
+        XCTAssertEqual(input.value as? String, "keep draft!")
+        app.staticTexts["fixture-message-0"].press(forDuration: 1)
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.1))
+            .tap()
+        XCTAssertFalse(copy.waitForExistence(timeout: 1))
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        input.typeText("?")
+        XCTAssertEqual(input.value as? String, "keep draft!?")
+    }
+
     private func avatarWidth(_ image: UIImage) -> Int {
         guard let cg = image.cgImage else { return 0 }
         let width = cg.width

@@ -146,8 +146,9 @@ shape, time, and status. UIKit lifts it from its source position and places
 Copy and, when allowed, Delete for all nearby, adjusting for screen edges.
 there is no separate centered text card. a tall message uses its visible
 source region. deletion retains the existing confirmation. desktop and
-keyboard menus retain their existing entry points. UIKit owns menu layout
-and gestures.
+keyboard menus retain their existing entry points. opening or closing a
+message menu does not dismiss an already open keyboard or clear its draft.
+UIKit owns menu layout and gestures.
 
 a held chat row keeps the original text and circle size. wide row previews
 crop their trailing edge so the system can place actions nearby without

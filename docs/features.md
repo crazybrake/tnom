@@ -605,15 +605,17 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 - native iOS message menu:
   [UIKit presentation](../apps/ios/native/MessageMenu.m) owns long press,
-  targeted source-bubble preview, Copy, and destructive Delete for all. the
-  original bubble appearance and source position are retained; UIKit
-  adjusts placement at screen edges without a separate centered card.
-  [feed](../crates/im-gui/src/views/feed.rs) uses current-frame hitboxes
-  and opaque tokens; actions recheck chat, text, and permission. delete
-  still enters the existing confirmation. shell/root guards block covered
-  chats, sheets, and navigation transitions. the existing host poll and
-  inactive callbacks dismiss native previews. tests: `native_message_menu_`
-  in feed, the
+  targeted source-bubble preview, Copy, and destructive Delete for all. an
+  already open keyboard and draft remain available after Copy or
+  cancellation, checked by `testMessageMenuKeepsOpenKeyboardAndDraft` in
+  the native touch UI suite. the original bubble appearance and source
+  position are retained; UIKit adjusts placement at screen edges without a
+  separate centered card. [feed](../crates/im-gui/src/views/feed.rs) uses
+  current-frame hitboxes and opaque tokens; actions recheck chat, text, and
+  permission. delete still enters the existing confirmation. shell/root
+  guards block covered chats, sheets, and navigation transitions. the
+  existing host poll and inactive callbacks dismiss native previews. tests:
+  `native_message_menu_` in feed, the
   [native contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m),
   and
   [touch UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift).

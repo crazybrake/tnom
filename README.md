@@ -159,6 +159,9 @@ until iOS signals that the data is available. each iOS biometric unlock
 makes one request. a refusal leaves the profile locked and offers password
 entry. iOS text follows the system text-size setting, including in chats.
 
+opening and closing a message menu keeps an already open keyboard and the
+message draft available.
+
 iOS chat focus indicators appear for keyboard navigation and disappear
 after a touch. the text caret and draft remain available.
 

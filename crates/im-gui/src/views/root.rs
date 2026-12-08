@@ -189,6 +189,59 @@ impl Root {
         })
     }
 
+    pub fn phone_message_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<super::PhoneMessageMenu> {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return None;
+        }
+        let shell = self.chats.as_ref()?;
+        let shell = shell.read(cx);
+        if !shell.native_message_allowed(window, cx) {
+            return None;
+        }
+        let feed = shell.feed.clone();
+        feed.update(cx, |feed, cx| feed.native_prepare(at, window, cx))
+    }
+
+    pub fn phone_message_menu_action(
+        &mut self,
+        token: u64,
+        action: Option<u32>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if action == Some(0) {
+            let feed = self
+                .chats
+                .as_ref()
+                .map(|shell| shell.read(cx).feed.clone());
+            return feed.is_some_and(|feed| {
+                feed.update(cx, |feed, cx| {
+                    feed.native_action(token, 0, cx)
+                })
+            });
+        }
+        if self.phase != Seen::Open || self.flow.shows() {
+            return false;
+        }
+        let Some(shell) = self.chats.as_ref() else {
+            return false;
+        };
+        let shell = shell.read(cx);
+        if !shell.native_message_allowed(window, cx) {
+            return false;
+        }
+        let feed = shell.feed.clone();
+        feed.update(cx, |feed, cx| match action {
+            Some(action) => feed.native_action(token, action, cx),
+            None => feed.native_valid(token, cx),
+        })
+    }
+
     /// A swipe that starts inside the composer belongs to the field.
     pub fn phone_back_touch_allowed(
         &self,

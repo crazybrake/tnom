@@ -330,6 +330,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.
 - [iOS layout model][ios-layout]: calculates safe-area, keyboard, and
   landscape geometry for the phone views.
+- [iOS message menu](../apps/ios/native/MessageMenu.m) and
+  [header](../apps/ios/native/MessageMenu.h): native context interaction,
+  message preview, bounded C ABI, actions, and cleanup.
+- [iOS message-menu host](../apps/ios/tests/message-menu/main.m),
+  [contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m), and
+  [UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift):
+  profile-free native menu and real long-press checks.
 - [iOS UIKit host][ios-native]: embeds GPUI and handles window,
   lifecycle, and native text input.
 - [iOS launch runner](../apps/ios/test-launch.py): cold launches and

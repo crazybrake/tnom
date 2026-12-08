@@ -585,14 +585,30 @@ change. the state is of 2026-11-21. the file of each module is in the
   physical window clip. mask tests cover both guards.
 - centered iOS overlays:
   [shared presentation](../crates/im-gui/src/views/mod.rs) centers
-  app-owned dialogs and context menus, caps their height, and lets the menu
-  own keyboard scrolling.
+  app-owned dialogs and GPUI context menus, caps their height, and lets the
+  menu own keyboard scrolling.
   `phone_sheets_center_in_portrait_landscape_and_keyboard_space` checks
   phone and short-window geometry;
   `phone_context_menu_arrows_reveal_the_last_item` checks keyboard
   visibility. [shell](../crates/im-gui/src/views/shell.rs) checks that
   message deletion remains globally centered above a tall composer.
   Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
+
+- native iOS message menu:
+  [UIKit presentation](../apps/ios/native/MessageMenu.m) owns long press,
+  targeted source-bubble preview, Copy, and destructive Delete for all. the
+  original bubble appearance and source position are retained; UIKit
+  adjusts placement at screen edges without a separate centered card.
+  [feed](../crates/im-gui/src/views/feed.rs) uses current-frame hitboxes
+  and opaque tokens; actions recheck chat, text, and permission. delete
+  still enters the existing confirmation. shell/root guards block covered
+  chats, sheets, and navigation transitions. the existing host poll and
+  inactive callbacks dismiss native previews. tests: `native_message_menu_`
+  in feed, the
+  [native contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m),
+  and
+  [touch UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift).
+  run them with the [runner](../apps/ios/test-message-menu.sh).
 
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
   routes GPUI long-press events for a visible row to

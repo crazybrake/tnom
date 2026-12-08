@@ -20,6 +20,7 @@ host does not implement messaging or storage.
 | chat list, pull search, plus button | [sidebar][sidebar], [new chat actions][new-chat] |
 | create or join from a code | [new chat actions][new-chat], [session][session], [app state][state] and [worker][worker] |
 | chat actions, group title, member cards | [chat actions][chat-menu], [permissions][chat-model], [Info][info], [group Info][group-info] |
+| native message context menu | [UIKit menu](native/MessageMenu.m), then [feed][feed] and [Rust bridge][ios-lib] |
 | message input, history, and find | [composer][composer], [feed][feed], [search][search] |
 | styles and sheet behavior | [shared controls][views], [theme][theme] |
 | app and chat settings | [app settings][devices], [navigation][shell], [chat settings][info], [color controls][appearance] |

@@ -443,6 +443,26 @@ impl Shell {
         true
     }
 
+    pub(super) fn native_message_allowed(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        crate::mobile::is_phone(cx)
+            && !self.covered(cx)
+            && self.layout(window, cx).chat
+            && self.layers(window, cx).iter().all(|layer| {
+                *layer == Layer::Search
+                    && self.search.read(cx).open
+                    && !self.search.read(cx).results
+            })
+            && self.phone_back_offset == px(0.)
+            && self.phone_open_timer.is_none()
+            && self.phone_info_open.is_none()
+            && self.phone_info_close.is_none()
+            && self.phone_chat_close.is_none()
+    }
+
     pub(super) fn phone_back_touch_allowed(
         &self,
         at: Point<Pixels>,

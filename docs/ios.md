@@ -138,13 +138,33 @@ is restored even when the text is unchanged. NSString reads use explicit
 byte lengths so embedded NUL cannot discard later text.
 
 
-the owner chose centered popup windows on 2026-11-28. all app-owned menus
+message long presses use UIKit's native context menu. a compositor snapshot
+retains the selected bubble's color, shape, time, and status. UIKit lifts
+it from its source position and places Copy and, when allowed, Delete for
+all nearby, adjusting for screen edges. there is no separate centered text
+card. a tall message uses its visible source region. deletion retains the
+existing confirmation. desktop and keyboard menus retain their existing
+entry points. UIKit owns menu layout and gestures.
+
+[MessageMenu](../apps/ios/native/MessageMenu.m) copies the visible message
+text through the [Rust host](../apps/ios/rust/src/lib.rs). the feed exposes
+current-frame hit targets, including clipping and overlay occlusion. a
+selection token binds actions to one chat and message; actions recheck the
+current text and deletion permission. the host's existing poll dismisses a
+stale menu. background, protected-data loss, and window size changes also
+dismiss it. preview objects stay in memory and are hidden on dismissal.
+
+run `bash apps/ios/test-message-menu.sh SIMULATOR-UUID` for the synthetic
+native host's contract and long-press UI tests. it uses no real profile or
+network service. this is separate from a check in the actual GPUI chat or
+on a physical device.
+
+the owner chose centered popup windows on 2026-11-28. other app-owned menus
 and dialogs use the center of the available phone area: chat actions,
-message actions, member actions, forms, Settings, participant information
-and verification. a long menu scrolls its keyboard selection into view.
-panels cap their height and scroll when the keyboard or landscape leaves
-little room. Reachability still needs a separate check on a physically
-lowered screen.
+member actions, forms, Settings, participant information and verification.
+a long menu scrolls its keyboard selection into view. panels cap their
+height and scroll when the keyboard or landscape leaves little room.
+Reachability still needs a separate check on a physically lowered screen.
 
 the chat list uses compact title and preview line boxes with a thin
 translucent separator between rows, inset to the text. a chat with no

@@ -1,6 +1,7 @@
 #import "Bridge.h"
 #import "Background.h"
 #import "ScreenMask.h"
+#import "MessageMenu.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
@@ -15,6 +16,7 @@
 @property(nonatomic, assign) CGFloat backFrom;
 @property(nonatomic, strong) UIPanGestureRecognizer *searchPull;
 @property(nonatomic, strong) ImEditMenu *editMenu;
+@property(nonatomic, strong) ImMessageMenu *messageMenu;
 @property(nonatomic, assign) CGFloat searchStartY;
 @property(nonatomic, assign) BOOL backCommits;
 @property(nonatomic, strong) UIWindow *window;
@@ -195,6 +197,8 @@ static void wakeFrame(void *context) {
     self.window.backgroundColor = UIColor.systemBackgroundColor;
     self.editMenu = [[ImEditMenu alloc] initWithView:controller.view
                                              window:self.gpuiWindow];
+    self.messageMenu = [[ImMessageMenu alloc]
+        initWithView:controller.view window:self.gpuiWindow];
     UIPanGestureRecognizer *back = [[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(edgeBack:)];
     back.maximumNumberOfTouches = 1;
@@ -361,6 +365,7 @@ static void wakeFrame(void *context) {
     if (!self.gpuiWindow) return;
     if (self.active) [self geometry];
     BOOL locking = im_ios_poll();
+    [self.messageMenu validate];
     [self.background poll];
     if (!locking && (self.closingProfile || self.active)) {
         self.closingProfile = NO;
@@ -389,6 +394,7 @@ static void wakeFrame(void *context) {
     if (!self.gpuiWindow) return;
     self.active = NO;
     [self.editMenu dismiss];
+    [self.messageMenu dismiss];
     im_native_biometry_active(false);
     [self hideContents];
     self.backSettling = 0;
@@ -455,6 +461,7 @@ static void wakeFrame(void *context) {
     if (!self.gpuiWindow) return;
     self.active = NO;
     [self.editMenu dismiss];
+    [self.messageMenu dismiss];
     self.backSettling = 0;
     [self hideContents];
     self.background.retained = im_ios_background();

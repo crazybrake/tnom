@@ -1,0 +1,54 @@
+name: MessageMenuTests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  BackgroundHost:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - ../../native/MessageMenu.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.message-menu-tests
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  MessageMenuTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - MessageMenuTests.m
+    dependencies:
+      - target: BackgroundHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.message-menu-tests.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/BackgroundHost.app/BackgroundHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  MessageMenuUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - MessageMenuUITests.swift
+    dependencies:
+      - target: BackgroundHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.message-menu-ui-tests
+        TEST_TARGET_NAME: BackgroundHost
+schemes:
+  MessageMenuTests:
+    build:
+      targets:
+        BackgroundHost: all
+    test:
+      targets:
+        - MessageMenuTests
+        - MessageMenuUITests

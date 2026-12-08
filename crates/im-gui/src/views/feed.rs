@@ -39,7 +39,7 @@ use im_app::text::request_symbols;
 use im_app::view::ViewId;
 use im_core::client::{ChatId, MessageId, Setup};
 use im_core::group::MemberId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -66,6 +66,16 @@ struct Place {
     _scroll: Subscription,
 }
 
+/// In-memory selection handed to the native iOS context menu.
+pub struct PhoneMessageMenu {
+    pub token: u64,
+    pub bounds: Bounds<Pixels>,
+    pub text: String,
+    pub can_delete: bool,
+}
+
+type PaintedMessages = Rc<RefCell<Vec<(Bubble, gpui::Hitbox)>>>;
+
 pub struct Feed {
     bridge: Entity<Bridge>,
     view: ViewId,
@@ -78,6 +88,8 @@ pub struct Feed {
     /// The message of the open context menu and the click place.
     pub(crate) menu: Option<(Bubble, Point<Pixels>)>,
     popup: Option<Entity<PopupMenu>>,
+    painted: PaintedMessages,
+    native_menu: Option<(u64, ChatId, Bubble)>,
     /// The member menu of a sender name and its place.
     pub(crate) member_menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
     pub(crate) focus: FocusHandle,
@@ -103,6 +115,7 @@ pub struct Feed {
 #[derive(Default)]
 struct Marks {
     hits: HashMap<MessageId, Vec<(Range<usize>, gpui::HighlightStyle)>>,
+    painted: PaintedMessages,
     current: Option<MessageId>,
     /// The keyboard cursor, while the feed has the focus.
     cursor: Option<MessageId>,
@@ -137,6 +150,8 @@ impl Feed {
             seen: None,
             menu: None,
             popup: None,
+            painted: Rc::default(),
+            native_menu: None,
             member_menu: None,
             focus: cx.focus_handle(),
             cursor: None,
@@ -322,7 +337,126 @@ impl Feed {
                 .and_then(|h| id(h.message)),
             cursor: None,
             cursor_bounds: Rc::default(),
+            painted: Rc::default(),
         }
+    }
+
+    pub(crate) fn native_prepare(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<PhoneMessageMenu> {
+        if !crate::mobile::is_phone(cx)
+            || self.has_menu()
+            || self.has_dialog()
+            || !crate::mobile::content_bounds(window, cx).contains(&at)
+        {
+            return None;
+        }
+        let state = &self.bridge.read(cx).session.state;
+        let chat = state.active_chat_of(self.view)?;
+        let (bubble, bounds) = self
+            .painted
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(_, hitbox)| hitbox.is_hovered_at(at, window))
+            .cloned()?;
+        if self.chat.as_ref() != Some(&chat.id) {
+            return None;
+        }
+        let current = chat
+            .messages
+            .iter()
+            .chain(
+                state.send_previews(&chat.id).iter().map(|s| &s.message),
+            )
+            .chain(state.failed_sends(&chat.id).iter().map(|s| &s.message))
+            .find(|m| m.id == bubble.id && !m.deleted)?;
+        if crate::model::feed::show_text(&current.text) != bubble.text {
+            return None;
+        }
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let token =
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let can_delete = message_actions(chat, &bubble)
+            .contains(&MessageAction::DeleteForAll);
+        self.native_menu = Some((token, chat.id.clone(), bubble.clone()));
+        Some(PhoneMessageMenu {
+            token,
+            bounds: bounds.bounds.intersect(&bounds.content_mask.bounds),
+            text: bubble.text,
+            can_delete,
+        })
+    }
+
+    pub(crate) fn native_valid(&self, token: u64, cx: &App) -> bool {
+        let Some((current, chat_id, bubble)) = &self.native_menu else {
+            return false;
+        };
+        if token != *current {
+            return false;
+        }
+        let state = &self.bridge.read(cx).session.state;
+        state.active_chat_of(self.view).is_some_and(|chat| {
+            chat.id == *chat_id
+                && chat
+                    .messages
+                    .iter()
+                    .chain(
+                        state
+                            .send_previews(&chat.id)
+                            .iter()
+                            .map(|s| &s.message),
+                    )
+                    .chain(
+                        state
+                            .failed_sends(&chat.id)
+                            .iter()
+                            .map(|s| &s.message),
+                    )
+                    .any(|m| {
+                        m.id == bubble.id
+                            && !m.deleted
+                            && crate::model::feed::show_text(&m.text)
+                                == bubble.text
+                    })
+        })
+    }
+
+    pub(crate) fn native_action(
+        &mut self,
+        token: u64,
+        action: u32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if action == 0 {
+            if self.native_menu.as_ref().is_some_and(|m| m.0 == token) {
+                self.native_menu = None;
+                return true;
+            }
+            return false;
+        }
+        if !self.native_valid(token, cx) {
+            return false;
+        }
+        let (_, _, bubble) = self.native_menu.take().unwrap();
+        let action = match action {
+            1 => MessageAction::Copy,
+            2 => MessageAction::DeleteForAll,
+            _ => return false,
+        };
+        let state = &self.bridge.read(cx).session.state;
+        if !state.active_chat_of(self.view).is_some_and(|chat| {
+            message_actions(chat, &bubble).contains(&action)
+        }) {
+            return false;
+        }
+        self.menu = Some((bubble, point(px(0.), px(0.))));
+        self.choose(action, cx);
+        true
     }
 
     pub(crate) fn open_menu(
@@ -913,6 +1047,27 @@ fn bubble(
             .inset_0(),
         );
     }
+    if crate::mobile::is_phone(cx) && !bubble.deleted {
+        let painted = marks.painted.clone();
+        let shown = bubble.clone();
+        body = body.relative().child(
+            canvas(
+                |bounds, window, _| {
+                    window.insert_hitbox(
+                        bounds,
+                        gpui::HitboxBehavior::Normal,
+                    )
+                },
+                move |_, hitbox, _, _| {
+                    let mut painted = painted.borrow_mut();
+                    painted.retain(|(b, _)| b.id != shown.id);
+                    painted.push((shown.clone(), hitbox));
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+    }
     let (pressed, id) = (feed.clone(), bubble.id.clone());
     body = body.on_mouse_down(MouseButton::Left, move |_, _, cx| {
         let id = id.clone();
@@ -921,7 +1076,10 @@ fn bubble(
             cx.notify();
         });
     });
-    if crate::mobile::is_phone(cx) && !bubble.deleted {
+    if crate::mobile::is_phone(cx)
+        && !bubble.deleted
+        && !cfg!(target_os = "ios")
+    {
         let (target, shown) = (feed.clone(), bubble.clone());
         body = body.relative().child(
             canvas(
@@ -1156,6 +1314,7 @@ impl Render for Feed {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.painted.borrow_mut().clear();
         let focused = self.focus.is_focused(window);
         let mut column = div()
             .debug_selector(|| "message-feed".into())
@@ -1233,6 +1392,7 @@ impl Render for Feed {
         let rows = place.rows.clone();
         let id = self.chat.clone().unwrap_or_default();
         let mut marks = self.marks(cx);
+        marks.painted = self.painted.clone();
         if focused {
             marks.cursor = self.cursor.clone();
             marks.cursor_bounds = self.cursor_bounds.clone();
@@ -1436,6 +1596,125 @@ mod tests {
         cx.simulate_resize(gpui::size(px(700.), px(500.)));
         cx.run_until_parked();
         (feed, cx)
+    }
+
+    #[gpui::test]
+    fn native_message_menu_targets_visible_text_and_confirms_delete(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "hello 🌍", true)]);
+        let bounds = cx.debug_bounds("bubble-m1").unwrap();
+        let selected = cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                assert!(feed
+                    .native_prepare(point(px(0.), px(0.)), window, cx,)
+                    .is_none());
+                feed.native_prepare(bounds.center(), window, cx).unwrap()
+            })
+        });
+        assert_eq!(selected.text, "hello 🌍");
+        assert!(selected.can_delete);
+        feed.update(cx, |feed, cx| {
+            assert!(feed.native_action(selected.token, 2, cx));
+            assert_eq!(feed.confirm.as_deref(), Some("m1"));
+            assert!(feed.bridge.read(cx).performed.is_empty());
+            assert!(!feed.native_action(selected.token, 2, cx));
+            feed.confirm_delete(true, cx);
+            assert_eq!(
+                feed.bridge.read(cx).performed,
+                ["DeleteMessage m1"]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn native_message_menu_rechecks_permission_and_chat(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "keep", true)]);
+        let at = cx.debug_bounds("bubble-m1").unwrap().center();
+        let token = cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                feed.native_prepare(at, window, cx).unwrap().token
+            })
+        });
+        feed.update(cx, |feed, cx| {
+            let bridge = feed.bridge.clone();
+            bridge.update(cx, |b, _| {
+                b.session.state.snapshot.chats[0].messages[0].can_delete =
+                    false;
+            });
+            assert!(!feed.native_action(token, 2, cx));
+            assert!(feed.confirm.is_none());
+            assert!(feed.bridge.read(cx).performed.is_empty());
+        });
+        let token = cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                feed.native_prepare(at, window, cx).unwrap().token
+            })
+        });
+        feed.update(cx, |feed, cx| {
+            let bridge = feed.bridge.clone();
+            bridge.update(cx, |b, _| {
+                b.session.state.snapshot.chats.push(chat("b", "Beta"));
+                b.session.perform(im_app::action::Action::SelectChat(
+                    "b".into(),
+                ));
+            });
+            assert!(!feed.native_valid(token, cx));
+            assert!(feed.native_action(token, 0, cx));
+            assert!(feed.native_menu.is_none());
+            let bridge = feed.bridge.clone();
+            bridge.update(cx, |b, _| {
+                b.session.perform(im_app::action::Action::SelectChat(
+                    "a".into(),
+                ));
+            });
+            assert!(!feed.native_action(token, 1, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn native_message_menu_copies_once_and_rejects_removed_message(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "hello 🌍", false)]);
+        let at = cx.debug_bounds("bubble-m1").unwrap().center();
+        let token = cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                feed.native_prepare(at, window, cx).unwrap().token
+            })
+        });
+        feed.update(cx, |feed, cx| {
+            assert!(feed.native_action(token, 1, cx));
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("hello 🌍")
+            );
+            assert!(!feed.native_action(token, 1, cx));
+        });
+        let token = cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                feed.native_prepare(at, window, cx).unwrap().token
+            })
+        });
+        feed.update(cx, |feed, cx| {
+            let bridge = feed.bridge.clone();
+            bridge.update(cx, |b, _| {
+                b.session.state.snapshot.chats[0].messages.clear();
+            });
+            assert!(!feed.native_valid(token, cx));
+            assert!(!feed.native_action(token, 1, cx));
+        });
     }
 
     #[gpui::test]

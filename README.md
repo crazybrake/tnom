@@ -123,6 +123,13 @@ list keeps its own background through the home indicator area. the mask
 limits solid fills to their visible area to avoid repeated full-screen GPU
 work during navigation.
 
+hold a message in iOS to open its native UIKit menu beside the lifted
+bubble. the preview keeps its appearance and starts at the message
+position, with placement adjusted at the screen edges. Copy copies the
+text. Delete for all appears only when allowed and still asks for
+confirmation. the menu closes when the app becomes inactive or the selected
+message is no longer current.
+
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,
 explicit Send, and background profile locking. the native host uses
@@ -166,7 +173,7 @@ the first chat screen after unlock, even offline. chat circles get
 automatic colors and can be customized per chat. swipe the panel handle
 down or tap outside to close it. the iOS Chats header displays the
 connection state. chat rows keep titles and last messages together, omit an
-empty preview, and use a thin inset separator. all app-owned menus and
+empty preview, and use a thin inset separator. other app-owned menus and
 dialogs open in the center of the available phone area, including above the
 keyboard. long content scrolls within the panel. hold a chat in the iOS
 list to highlight the row and open a menu headed by its name, with one

@@ -1426,7 +1426,7 @@ mod tests {
         let dismissals = Rc::new(Cell::new(0));
         let seen = dismissals.clone();
         let _events = cx.update(|_, cx| {
-            let feed = screen.read(cx).feed.clone();
+            let feed = screen.read_with(cx, |s, _| s.feed.clone());
             cx.subscribe(&feed, move |_, event, _| {
                 if matches!(event, FeedEvent::DismissKeyboard) {
                     seen.set(seen.get() + 1);
@@ -1941,6 +1941,83 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed, ["Search hi", "ClosePanel"]);
+    }
+
+    #[gpui::test]
+    fn native_message_menu_keeps_pending_and_failed_text_copyable(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()));
+        });
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_input("keep this draft");
+        let send = cx.debug_bounds("mobile-send").unwrap().center();
+        cx.simulate_click(send, Default::default());
+        cx.run_until_parked();
+        let feed = screen.read_with(cx, |s, _| s.feed.clone());
+        let at = cx.debug_bounds("send-preview-bubble").unwrap().center();
+        let preview = bridge.read_with(cx, |b, _| {
+            b.session.state.send_previews("b")[0].message.id.clone()
+        });
+        for failed in [false, true] {
+            if failed {
+                bridge.update(cx, |b, cx| {
+                    b.session.state.apply(Event::PreviewSendFailed(
+                        "b".into(),
+                        preview.clone(),
+                    ));
+                    cx.notify();
+                });
+                cx.run_until_parked();
+            }
+            cx.update(|window, cx| {
+                feed.update(cx, |f, cx| {
+                    let selected = f
+                        .native_prepare(at, window, cx)
+                        .expect("pending or failed text has a menu");
+                    assert!(!selected.can_delete);
+                    assert!(f.native_action(selected.token, 1, cx));
+                    assert_eq!(
+                        cx.read_from_clipboard()
+                            .unwrap()
+                            .text()
+                            .as_deref(),
+                        Some("keep this draft")
+                    );
+                });
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn native_message_menu_allows_find_in_feed_but_not_results(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| {
+                shell.search.update(cx, |search, cx| {
+                    search.show(window, cx);
+                    search.results = false;
+                });
+                assert!(shell.native_message_allowed(window, cx));
+                shell.search.update(cx, |search, _| {
+                    search.results = true;
+                });
+                assert!(!shell.native_message_allowed(window, cx));
+            });
+        });
     }
 
     #[gpui::test]

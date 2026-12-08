@@ -283,6 +283,20 @@ authenticity in that case.
   interval, repeated delivery, persistence after restart, or battery
   impact.
 
+### native iOS message previews
+
+- surface: UIKit temporarily holds a display-text copy and a visual source
+  preview for a message context menu. these are decrypted UI data in
+  memory; they do not add files, logs, preferences, or network traffic.
+- controls: background and protected-data callbacks dismiss the native menu
+  and hide retained preview views. the existing poll rejects stale chat or
+  message selections. Rust rechecks deletion permission before opening its
+  existing confirmation. Copy writes to the clipboard only after the user
+  selects Copy, as in the existing message menu.
+- limit: this does not protect an already unlocked screen from the OS or
+  from a person who can see it. physical-device privacy checks remain
+  separate from native fixture tests.
+
 ### i4: planned push relay metadata
 
 owner decision on 2026-11-30: the planned notification path is message

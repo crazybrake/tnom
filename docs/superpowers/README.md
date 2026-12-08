@@ -44,7 +44,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
-| iOS menu keyboard | retain open composer keyboard across message menus | [menu plan](plans/2026-12-08-ios-message-menu.md) | fixed on `feat/ios-message-menu`; native suite 7 passed plus explicit keyboard regression passed; signed iPhone update installed without launch; owner recheck pending; not merged |
+| iOS menu keyboard | retain open composer keyboard across message menus | [menu plan](plans/2026-12-08-ios-message-menu.md) | fixed on `feat/ios-message-menu`; native suite 7 passed plus explicit keyboard regression passed; signed iPhone update installed without launch; owner confirmed keyboard retention on 2026-12-08 (`11221a9`); not merged |
 | iOS touch focus | keyboard indicators retained; touch indicators hidden | [plan](plans/2026-12-08-ios-touch-focus.md) | implemented on `feat/ios-message-menu`; 427 GUI tests passed, one ignored; signed iPhone update installed without launch; owner touch and external-keyboard recheck pending; not merged |
 | iOS native chat-list menu | same UIKit presentation as message menu | [plan](plans/2026-12-08-ios-chat-list-native-menu.md) | implemented on `feat/ios-message-menu`; GUI and native checks passed; signed iPhone update installed; landscape preview-scale fix checked and installed; not launched; owner visual recheck pending; not merged |
 | iOS native message menu | [design](specs/2026-12-08-ios-message-menu-design.md) | [plan](plans/2026-12-08-ios-message-menu.md) | implemented on `feat/ios-message-menu`; workspace, GUI, UIKit and simulator checks passed; signed iPhone update installed; not launched; owner check pending; not merged |

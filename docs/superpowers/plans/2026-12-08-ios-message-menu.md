@@ -85,6 +85,7 @@ new `testMessageMenuKeepsOpenKeyboardAndDraft` failed before the fix. the
 general rerun omitted it from discovery; an explicit run by name then
 passed, including Copy, outside-tap cancellation, retained draft, and
 continued typing. signed device build and signature verification passed;
-the iPhone update was installed in place without launch. owner live check
-is pending. Rust tests and the full workspace were not repeated for this
-native-only change. release scope and readiness marks do not change.
+the iPhone update was installed in place without launch. the owner
+confirmed that it works on iPhone on 2026-12-08 (`11221a9`). Rust tests and
+the full workspace were not repeated for this native-only change. release
+scope and readiness marks do not change.

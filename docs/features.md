@@ -594,6 +594,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   message deletion remains globally centered above a tall composer.
   Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
 
+- iOS chat focus indicators: [mobile](../crates/im-gui/src/mobile.rs) uses
+  the last input modality to show rings during keyboard navigation and hide
+  them after touch. logical focus, drafts, normal field borders, message
+  menu anchors, and search highlights remain available. tests:
+  `phone_message_ring_follows_keyboard_and_touch` checks message geometry
+  and the menu anchor; `phone_input_ring_follows_keyboard_and_touch` checks
+  input modality, retained focus, and draft contents. the input test does
+  not inspect rendered ring pixels.
+
 - native iOS message menu:
   [UIKit presentation](../apps/ios/native/MessageMenu.m) owns long press,
   targeted source-bubble preview, Copy, and destructive Delete for all. the

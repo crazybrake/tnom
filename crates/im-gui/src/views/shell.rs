@@ -901,7 +901,7 @@ impl Shell {
             });
         if phone_search {
             if let Some(arrows) =
-                SearchBar::floating_arrows(&self.search, cx)
+                SearchBar::floating_arrows(&self.search, window, cx)
             {
                 column = column.child(arrows);
             }
@@ -1480,6 +1480,54 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         check_feed_tap(cx, true, false, 1);
+    }
+
+    #[gpui::test]
+    fn phone_input_ring_follows_keyboard_and_touch(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::Focusable;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(844.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.focus_composer(window, cx);
+            });
+        });
+        let ring = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                crate::mobile::focus_visible(window, cx)
+            })
+        };
+        assert!(!ring(cx), "initial phone focus must not draw a ring");
+        keys(cx, "left");
+        assert!(ring(cx), "keyboard navigation shows the input ring");
+        cx.simulate_input("keep draft");
+        let field = cx.debug_bounds("message-input-frame").unwrap();
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(55),
+                phase,
+                position: field.center(),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        assert!(
+            !ring(cx),
+            "touch hides the ring without blurring the input"
+        );
+        cx.update(|window, cx| {
+            let input = screen.read(cx).composer.read(cx).input.clone();
+            assert!(input.read(cx).focus_handle(cx).is_focused(window));
+            assert_eq!(input.read(cx).value().as_str(), "keep draft");
+        });
+        keys(cx, "left");
+        assert!(ring(cx));
     }
 
     #[gpui::test]

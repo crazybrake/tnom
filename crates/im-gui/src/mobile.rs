@@ -39,6 +39,11 @@ pub(crate) fn native_menu_token() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Phone touch keeps logical focus without a keyboard indicator.
+pub(crate) fn focus_visible(window: &Window, cx: &App) -> bool {
+    !is_phone(cx) || window.last_input_was_keyboard()
+}
+
 pub fn is_phone(cx: &App) -> bool {
     cx.try_global::<Mobile>().is_some()
 }

@@ -158,6 +158,10 @@ protected data is available. a protected-data lock blocks profile resume
 until iOS signals that the data is available. each iOS biometric unlock
 makes one request. a refusal leaves the profile locked and offers password
 entry. iOS text follows the system text-size setting, including in chats.
+
+iOS chat focus indicators appear for keyboard navigation and disappear
+after a touch. the text caret and draft remain available.
+
 pull down on the chat list at its top or tap Chats to reveal the list
 search. use the magnifying glass inside a chat to search messages and move
 between matches with the outlined round arrow buttons. the keyboard stays

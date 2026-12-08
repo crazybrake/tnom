@@ -13,7 +13,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{
     Escape, InputEvent, InputState, MoveDown, MoveUp,
 };
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, FocusableExt};
 use im_app::action::Action;
 use im_app::search::Hit;
 use im_app::view::ViewId;
@@ -209,6 +209,7 @@ impl SearchBar {
 
     pub(super) fn floating_arrows(
         search: &Entity<Self>,
+        window: &Window,
         cx: &App,
     ) -> Option<Div> {
         let bar = search.read(cx);
@@ -224,6 +225,7 @@ impl SearchBar {
                 if older { "Previous match" } else { "Next match" };
             let search = search.clone();
             let button = Button::new(id)
+                .focus_ring(crate::mobile::focus_visible(window, cx))
                 .debug_selector(move || id.into())
                 .primary()
                 .size(PHONE_CONTROL_SIZE)
@@ -349,12 +351,15 @@ impl SearchBar {
         uniform_list(
             "chat-search-results",
             rows.len(),
-            move |range, _, _| {
+            move |range, window, cx| {
                 range
                     .map(|row| {
                         let (index, text, highlights) = &rows[row];
                         let (index, search) = (*index, search.clone());
                         Button::new(("search-hit", index))
+                            .focus_ring(crate::mobile::focus_visible(
+                                window, cx,
+                            ))
                             .debug_selector(|| "chat-search-hit".into())
                             .ghost()
                             .w_full()
@@ -403,7 +408,7 @@ impl SearchBar {
 impl Render for SearchBar {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if !self.open {
@@ -445,9 +450,11 @@ impl Render for SearchBar {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.close(window, cx)
             }))
-            .child(
-                div().flex_1().child(super::form_input(&self.input, cx)),
-            )
+            .child(div().flex_1().child(
+                super::form_input(&self.input, cx).focus_bordered(
+                    crate::mobile::focus_visible(window, cx),
+                ),
+            ))
             .when(!phone, |bar| {
                 bar.child(
                     div().text_sm().text_color(muted).child(count.clone()),
@@ -455,6 +462,7 @@ impl Render for SearchBar {
             })
             .child(
                 close_button("close-search", phone)
+                    .focus_ring(crate::mobile::focus_visible(window, cx))
                     .debug_selector(|| "close-chat-search".into())
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.close(window, cx)
@@ -471,6 +479,7 @@ impl Render for SearchBar {
             .child(div().flex_1())
             .child(
                 super::form_button("search-results", cx)
+                    .focus_ring(crate::mobile::focus_visible(window, cx))
                     .debug_selector(|| "search-results".into())
                     .ghost()
                     .label(if self.results { "Chat" } else { "Results" })

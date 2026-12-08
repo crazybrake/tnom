@@ -44,7 +44,9 @@ every screen, menu, and sheet must work with an external keyboard. provide
 a visible focus indicator and a predictable Tab and Shift-Tab order for
 interactive controls. support keyboard activation for all actions that a
 touch can perform. Esc dismisses the top menu or sheet or returns to the
-previous screen.
+previous screen. in chat screens, show focus indicators for keyboard
+navigation and hide them after touch. retain logical focus, the text caret,
+and the draft.
 
 Return in a single-line form field runs the primary action with the same
 validation as the button. for example, Return in the New group name field

@@ -70,7 +70,9 @@ emphasizes the current match. a search match keeps its highlight border
 when its message has focus. Results shows snippets around the matching
 text; tap one to jump to its message. a back swipe or the cross exits
 search. the message field uses the same rounded border and focus ring as
-search.
+search. chat focus indicators appear only during keyboard navigation. a
+touch hides these indicators while retaining logical focus, the text caret,
+and the draft. search matches keep their highlighting.
 
 sheets with a Close action show a cross in the upper-right corner. the
 settings panel opens in the center and leaves part of the previous screen

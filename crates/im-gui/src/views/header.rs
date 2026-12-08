@@ -11,7 +11,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, Selectable, Sizable, Size};
+use gpui_component::{
+    ActiveTheme, FocusableExt, Selectable, Sizable, Size,
+};
 use im_app::state::Unread;
 
 pub(super) fn back_button(id: &'static str, cx: &gpui::App) -> Button {
@@ -46,6 +48,7 @@ impl Shell {
         let state = &self.bridge().read(cx).session.state;
         let theme = cx.theme();
         let ring = theme.ring;
+        let keyboard_focus = crate::mobile::focus_visible(window, cx);
         let mut bar = div()
             .id("header")
             .track_focus(&self.header_focus)
@@ -73,6 +76,7 @@ impl Shell {
             }));
         if shown.back {
             let mut back = back_button("back", cx)
+                .focus_ring(keyboard_focus)
                 .tooltip("Chats")
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.take_drag() {
@@ -146,6 +150,7 @@ impl Shell {
         let phone = crate::mobile::is_phone(cx);
         let more_focused = !phone && self.header_focus.is_focused(window);
         let mut more = Button::new("more")
+            .focus_ring(keyboard_focus)
             .debug_selector(|| "chat-more".into())
             .ghost()
             .icon(theme::icon(Icon::Ellipsis))
@@ -166,6 +171,7 @@ impl Shell {
         bar.child(who)
             .child(
                 Button::new("find")
+                    .focus_ring(keyboard_focus)
                     .debug_selector(|| "find-in-chat".into())
                     .ghost()
                     .icon(theme::icon(Icon::Search))

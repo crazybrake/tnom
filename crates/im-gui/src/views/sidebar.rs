@@ -14,10 +14,10 @@ use gpui_base::ScrollBounce;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollbarHandle;
-use gpui_component::Disableable;
 use gpui_component::{
     v_virtual_list, ActiveTheme, VirtualListScrollHandle,
 };
+use gpui_component::{Disableable, FocusableExt};
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
@@ -506,7 +506,12 @@ impl Sidebar {
         }
     }
 
-    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let row = &self.rows[index];
         let swipe_offset = self
             .swipe
@@ -795,6 +800,7 @@ impl Sidebar {
         let pending = state.leave_pending(&chat) || state.action_pending();
         let label = if row.group { "Leave group" } else { "Delete chat" };
         let trash = super::form_button(("chat-trash", index), cx)
+            .focus_ring(crate::mobile::focus_visible(window, cx))
             .debug_selector(move || format!("chat-trash-{index}"))
             .danger()
             .icon(
@@ -838,15 +844,17 @@ impl Render for Sidebar {
         {
             self.sizes = Rc::new(vec![row; self.rows.len()]);
         }
-        self.list_focused = self.focus.is_focused(window);
+        let keyboard_focus = crate::mobile::focus_visible(window, cx);
+        self.list_focused =
+            self.focus.is_focused(window) && keyboard_focus;
         let phone = crate::mobile::is_phone(cx);
         let theme = cx.theme();
         let list = v_virtual_list(
             cx.entity(),
             "chats",
             self.sizes.clone(),
-            |this, range, _, cx| {
-                range.map(|index| this.row(index, cx)).collect()
+            |this, range, window, cx| {
+                range.map(|index| this.row(index, window, cx)).collect()
             },
         )
         .track_scroll(&self.scroll);
@@ -907,6 +915,7 @@ impl Render for Sidebar {
                     .debug_selector(|| "new-chat".into())
                     .child(
                         Button::new("new")
+                            .focus_ring(keyboard_focus)
                             .ghost()
                             .icon(theme::icon(theme::Icon::Plus))
                             .tooltip("New chat")
@@ -962,9 +971,10 @@ impl Render for Sidebar {
                     .when(phone, |row| row.items_center())
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .child(super::form_input(&self.search, cx)),
+                        div().flex_1().child(
+                            super::form_input(&self.search, cx)
+                                .focus_bordered(keyboard_focus),
+                        ),
                     )
                     .when(phone, |row| {
                         row.child(
@@ -972,6 +982,7 @@ impl Render for Sidebar {
                                 "close-list-search",
                                 true,
                             )
+                            .focus_ring(keyboard_focus)
                             .debug_selector(|| "close-list-search".into())
                             .on_click(
                                 cx.listener(|this, _, window, cx| {

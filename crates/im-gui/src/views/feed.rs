@@ -123,6 +123,7 @@ struct Marks {
     current: Option<MessageId>,
     /// The keyboard cursor, while the feed has the focus.
     cursor: Option<MessageId>,
+    keyboard_focus: bool,
     /// The bubble at the cursor writes its place here at each frame.
     cursor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -340,6 +341,7 @@ impl Feed {
                 .get(found.current)
                 .and_then(|h| id(h.message)),
             cursor: None,
+            keyboard_focus: false,
             cursor_bounds: Rc::default(),
             painted: Rc::default(),
         }
@@ -1033,6 +1035,7 @@ fn bubble(
         )
     };
     if at_cursor
+        && marks.keyboard_focus
         && !(crate::mobile::is_phone(cx) && match_ranges.is_some())
     {
         body = body.border_2().border_color(theme.ring);
@@ -1398,6 +1401,7 @@ impl Render for Feed {
         let id = self.chat.clone().unwrap_or_default();
         let mut marks = self.marks(cx);
         marks.painted = self.painted.clone();
+        marks.keyboard_focus = crate::mobile::focus_visible(window, cx);
         if focused {
             marks.cursor = self.cursor.clone();
             marks.cursor_bounds = self.cursor_bounds.clone();
@@ -1720,6 +1724,52 @@ mod tests {
             assert!(!feed.native_valid(token, cx));
             assert!(!feed.native_action(token, 1, cx));
         });
+    }
+
+    #[gpui::test]
+    fn phone_message_ring_follows_keyboard_and_touch(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "short", false)]);
+        let plain = cx.debug_bounds("bubble-m1").unwrap();
+        cx.update(|window, cx| {
+            feed.update(cx, |feed, cx| {
+                feed.step(true, cx);
+                feed.focus.focus(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("bubble-m1").unwrap().size,
+            plain.size,
+            "pointer focus has no message border"
+        );
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        let keyboard = cx.debug_bounds("bubble-m1").unwrap();
+        assert!(
+            keyboard.size.width > plain.size.width,
+            "keyboard focus draws the existing two-point border"
+        );
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(56),
+                phase,
+                position: keyboard.center(),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("bubble-m1").unwrap().size, plain.size);
+        let drawn = cx.debug_bounds("bubble-m1").unwrap();
+        assert_eq!(
+            feed.read_with(cx, |f, _| f.cursor_bounds.get()),
+            Some(drawn),
+            "hidden ring still tracks keyboard menu geometry"
+        );
     }
 
     #[gpui::test]

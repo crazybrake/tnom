@@ -16,7 +16,7 @@ use gpui_component::button::ButtonVariants;
 use gpui_component::input::{
     Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
-use gpui_component::{ActiveTheme, Disableable, Sizable};
+use gpui_component::{ActiveTheme, Disableable, FocusableExt, Sizable};
 use im_app::action::Action;
 use im_app::commands::code_and_note;
 use im_app::history::InputHistory;
@@ -428,6 +428,7 @@ impl Render for ComposerView {
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let border = theme.border;
         let phone = crate::mobile::is_phone(cx);
+        let keyboard_focus = crate::mobile::focus_visible(window, cx);
         let mut column = div()
             .flex()
             .flex_col()
@@ -449,6 +450,9 @@ impl Render for ComposerView {
             .on_paste(paste_handler(cx.weak_entity()));
         let field = if phone {
             super::phone_input_style(field, cx)
+                .bordered(keyboard_focus)
+                .border_1()
+                .border_color(cx.theme().input)
         } else {
             // the desktop wrapper draws a fixed border around the field.
             field.bordered(false).rounded(radius)
@@ -494,6 +498,7 @@ impl Render for ComposerView {
                             .debug_selector(|| "mobile-send".into())
                             .child(
                                 super::form_button("mobile-send", cx)
+                                    .focus_ring(keyboard_focus)
                                     .primary()
                                     .label("Send")
                                     .disabled(

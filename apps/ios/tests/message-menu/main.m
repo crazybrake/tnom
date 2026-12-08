@@ -75,6 +75,18 @@ void gpui_ios_hide_keyboard(void *window) {}
             initWithFrame:CGRectMake(24, ys[i], 220, 64)];
         label.text = texts[i];
         label.tag = i;
+        if (i == 3) {
+            label.frame = CGRectMake(24, ys[i],
+                host.bounds.size.width - 48, 64);
+            label.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            label.text = @"        Bob";
+            UIView *avatar = [[UIView alloc]
+                initWithFrame:CGRectMake(8, 10, 44, 44)];
+            avatar.backgroundColor = [UIColor colorWithRed:1 green:0.3
+                blue:0 alpha:1];
+            avatar.layer.cornerRadius = 22;
+            [label addSubview:avatar];
+        }
         label.numberOfLines = 2;
         label.backgroundColor = UIColor.secondarySystemBackgroundColor;
         label.accessibilityIdentifier = [NSString

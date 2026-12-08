@@ -147,12 +147,15 @@ source region. deletion retains the existing confirmation. desktop and
 keyboard menus retain their existing entry points. UIKit owns menu layout
 and gestures.
 
-a held chat row keeps its title, circle, preview, and unread mark. Info
-opens that chat's Info page. other row actions use the existing forms over
-the list, without changing the selected chat or read markers. group-owner
-and pending-leave guards remain; a blocked leave is disabled and explains
-that ownership must be transferred. Delete chat and Leave group still ask
-for confirmation. the swipe-to-trash path stays separate.
+a held chat row keeps the original text and circle size. wide row previews
+crop their trailing edge so the system can place actions nearby without
+shrinking the content. the leading avatar, title, and preview stay at the
+source scale. Info opens that chat's Info page. other row actions use the
+existing forms over the list, without changing the selected chat or read
+markers. group-owner and pending-leave guards remain; a blocked leave is
+disabled and explains that ownership must be transferred. Delete chat and
+Leave group still ask for confirmation. the swipe-to-trash path stays
+separate.
 
 [MessageMenu](../apps/ios/native/MessageMenu.m) copies the visible message
 text or row label through the [Rust host](../apps/ios/rust/src/lib.rs). the

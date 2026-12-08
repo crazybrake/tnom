@@ -125,10 +125,11 @@ work during navigation.
 
 hold a message or a chat-list row in iOS to open its native UIKit menu
 beside the lifted content. the preview keeps its appearance and starts at
-the message position, with placement adjusted at the screen edges. Copy
-copies the text. Delete for all appears only when allowed and still asks
-for confirmation. the menu closes when the app becomes inactive or the
-selected message is no longer current.
+the message position, with placement adjusted at the screen edges. wide
+chat-row previews crop their trailing edge to keep text and circles at
+their normal size. Copy copies the text. Delete for all appears only when
+allowed and still asks for confirmation. the menu closes when the app
+becomes inactive or the selected message is no longer current.
 
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,
@@ -177,9 +178,9 @@ empty preview, and use a thin inset separator. other app-owned menus and
 dialogs open in the center of the available phone area, including above the
 keyboard. long content scrolls within the panel. hold a chat in the iOS
 list to lift the row and open native actions next to it, in the same style
-as a message menu. the row keeps its title, circle, preview, and unread
-mark. opening this menu does not open or mark the chat read. swipe a row
-left to reveal a red trash button; tap it to ask for deletion or leave.
+as a message menu. the preview keeps its title, circle, and text at their
+normal size. opening this menu does not open or mark the chat read. swipe a
+row left to reveal a red trash button; tap it to ask for deletion or leave.
 Rename edits the shared title for a group owner and the local name for
 other members. non-owners can only read the shared title. Delete chat and
 Leave group ask for confirmation. all actions except Info open directly

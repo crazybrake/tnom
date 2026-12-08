@@ -113,6 +113,17 @@
     CGRect rect = CGRectIntersection(self.host.bounds,
         CGRectMake(target.x, target.y, target.width, target.height));
     if (CGRectIsEmpty(rect) || CGRectIsNull(rect)) return nil;
+    if (target.kind != 0) {
+        UIEdgeInsets safe = self.host.safeAreaInsets;
+        CGFloat available = self.host.bounds.size.width
+            - safe.left - safe.right;
+        CGFloat limit = MIN(340, MAX(1, available - 32));
+        if (self.host.bounds.size.width > self.host.bounds.size.height) {
+            limit = MIN(limit, MAX(1, (available - 64) / 2));
+        }
+        // Keep the leading row content at its original pixel scale.
+        rect.size.width = MIN(rect.size.width, limit);
+    }
     self.token = target.token;
     self.canDelete = target.canDelete;
     self.chatActions = target.chatActions;

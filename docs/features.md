@@ -613,7 +613,10 @@ change. the state is of 2026-11-21. the file of each module is in the
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
   provides current-frame row hitboxes to the shared
   [UIKit menu](../apps/ios/native/MessageMenu.m). row and message holds use
-  the same targeted snapshot presentation. native row actions route to
+  the same targeted snapshot presentation. wide row snapshots are cropped
+  to retain the original content scale; the landscape UI pixel test
+  `testLandscapeChatPreviewKeepsOriginalContentScale` checks avatar size
+  before and after menu opening. native row actions route to
   [Chat actions](../crates/im-gui/src/views/chat_menu.rs). the
   [menu model](../crates/im-gui/src/model/chat_menu.rs) includes local
   Rename and Delete or Leave without server invitation rights. the menu

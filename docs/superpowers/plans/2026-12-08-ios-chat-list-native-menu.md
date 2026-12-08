@@ -65,6 +65,31 @@ the production iPhone build, signing verification, and in-place update
 passed for implementation `2659375`. the app was not launched. the owner
 will check the native row preview and actions on the phone.
 
+## row preview scale follow-up
+
+owner report on 2026-12-08: the landscape menu makes the selected row's
+text and circle much smaller than the surrounding rows. the full-width
+source snapshot is scaled down by the system to fit beside the actions. the
+native fixture now uses a full-width row. its pixel regression found an
+avatar width of 132 pixels before opening and 76 pixels in the preview.
+
+bound the chat preview width to 340 points and to half the usable landscape
+width after 64 points of spacing. crop the trailing part of the source
+rectangle at its original scale. keep its height and leading content,
+including the avatar and title. message previews use their existing source
+bounds. no Rust, wire, storage, or action changes are part of this
+correction.
+
+verify the avatar's rendered width before and after opening the actual
+UIKit menu, then run the native menu suite. rebuild and sign only the
+native iPhone host using the existing production Rust library. the owner
+will check the updated phone interface. the landscape pixel regression
+passed with an avatar width of 132 pixels before opening and 141 pixels
+after the normal native lift. all seven native contract and UI checks
+passed. the native iPhone build, signature check, and in-place update
+passed; the app was not launched. Rust tests and the full workspace were
+not rerun because no Rust source changed.
+
 ## links and references
 
 - [original design](../specs/2026-12-08-ios-message-menu-design.md)

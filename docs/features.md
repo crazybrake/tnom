@@ -611,18 +611,21 @@ change. the state is of 2026-11-21. the file of each module is in the
   run them with the [runner](../apps/ios/test-message-menu.sh).
 
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
-  routes GPUI long-press events for a visible row to
+  provides current-frame row hitboxes to the shared
+  [UIKit menu](../apps/ios/native/MessageMenu.m). row and message holds use
+  the same targeted snapshot presentation. native row actions route to
   [Chat actions](../crates/im-gui/src/views/chat_menu.rs). the
   [menu model](../crates/im-gui/src/model/chat_menu.rs) includes local
   Rename and Delete or Leave without server invitation rights. the menu
-  heading names its chat. a held row stays highlighted, with one native
-  tactile pulse on recognition, then opens its menu after a 90 ms feedback
-  lead. a horizontal left swipe progressively reveals a red trash button;
-  trash uses the same confirmation and owner/pending guards. real-touch
-  swipe regressions cover direct deletion, member leave and owner blocking.
-  action forms use non-exclusive app view contexts, preserving selection
-  and unread state. Info alone navigates. owners have one shared Rename;
-  other members rename locally and see the shared title read-only.
+  heading names its chat. a held row lifts at its source position with
+  native actions nearby. GPUI hold feedback remains for the desktop test
+  fallback. a horizontal left swipe progressively reveals a red trash
+  button; trash uses the same confirmation and owner/pending guards.
+  real-touch swipe regressions cover direct deletion, member leave and
+  owner blocking. action forms use non-exclusive app view contexts,
+  preserving selection and unread state. Info alone navigates. owners have
+  one shared Rename; other members rename locally and see the shared title
+  read-only. `native_chat_menu_`, native row contract and touch tests,
   `phone_names_tests`, menu view tests, `mobile::tests`, and
   [app view tests](../crates/im-app/tests/views.rs) cover names, role
   guards, feedback callbacks and action targeting. the menu preserves

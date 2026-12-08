@@ -3,6 +3,8 @@
 extern BOOL probeValid;
 extern BOOL probeDelete;
 extern uint64_t probeToken;
+extern uint32_t probeKind;
+extern uint32_t probeDisabled;
 @interface ImMessageMenu (Contract)
 - (UIMenu *)menuForToken:(uint64_t)token;
 - (UITargetedPreview *)previewForToken:(uint64_t)token;
@@ -22,6 +24,8 @@ extern uint64_t probeToken;
 }
 - (void)testNativePreviewAndActionsUseSelectedMessage {
     probeValid = YES;
+    probeKind = 0;
+    probeDisabled = 0;
     probeDelete = YES;
     ImMessageMenu *owner = [[ImMessageMenu alloc]
         initWithView:self.host window:NULL];
@@ -52,6 +56,8 @@ extern uint64_t probeToken;
 }
 - (void)testPermissionAndInvalidationRemoveActionsAndPreview {
     probeValid = YES;
+    probeKind = 0;
+    probeDisabled = 0;
     probeDelete = NO;
     ImMessageMenu *owner = [[ImMessageMenu alloc]
         initWithView:self.host window:NULL];
@@ -63,5 +69,34 @@ extern uint64_t probeToken;
     [owner validate];
     XCTAssertNil([owner previewForToken:probeToken]);
     XCTAssertEqual(([owner menuForToken:probeToken]).children.count, 0u);
+}
+- (void)testChatRowUsesSamePreviewAndKeepsBlockedLeaveDisabled {
+    probeValid = YES;
+    probeKind = 2;
+    probeDisabled = 1 << 7;
+    ImMessageMenu *owner = [[ImMessageMenu alloc]
+        initWithView:self.host window:NULL];
+    UIContextMenuConfiguration *config = [owner
+        contextMenuInteraction:owner.interaction
+        configurationForMenuAtLocation:CGPointMake(40, 40)];
+    XCTAssertNotNil(config);
+    NSArray *items = [owner menuForToken:probeToken].children;
+    XCTAssertEqual(items.count, 3u);
+    if (items.count == 3) {
+        XCTAssertEqualObjects(((UIAction *)items[0]).title, @"Info");
+        XCTAssertEqualObjects(((UIAction *)items[1]).title, @"Rename…");
+        UIAction *leave = items[2];
+        XCTAssertEqualObjects(leave.title, @"Leave group");
+        XCTAssertTrue(leave.attributes & UIMenuElementAttributesDisabled);
+        XCTAssertTrue(leave.attributes
+            & UIMenuElementAttributesDestructive);
+    }
+    UITargetedPreview *preview = [owner previewForToken:probeToken];
+    XCTAssertNotNil(preview);
+    XCTAssertEqual(preview.target.center.y, 52);
+    [owner dismiss];
+    XCTAssertTrue(preview.view.hidden);
+    probeKind = 0;
+    probeDisabled = 0;
 }
 @end

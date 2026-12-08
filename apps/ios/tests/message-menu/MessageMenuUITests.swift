@@ -28,4 +28,18 @@ final class MessageMenuUITests: XCTestCase {
             copy.tap()
         }
     }
+    func testChatRowLongPressUsesNativeMenuAndRenameAction() {
+        let app = XCUIApplication()
+        app.launch()
+        let row = app.staticTexts["fixture-message-3"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1)
+        let rename = app.buttons["Rename…"].firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Info"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["Delete chat"].firstMatch.isHittable)
+        rename.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "chosen 4")
+    }
 }

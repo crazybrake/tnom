@@ -4,6 +4,8 @@ typedef struct {
     float x, y, width, height;
     uint64_t token;
     bool canDelete;
+    uint32_t chatActions, disabledActions, kind;
+    bool leaveBlocked;
 } ImMessageTarget;
 
 size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,

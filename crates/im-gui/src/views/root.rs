@@ -198,7 +198,12 @@ impl Root {
         if self.phase != Seen::Open || self.flow.shows() {
             return None;
         }
-        let shell = self.chats.as_ref()?;
+        let shell = self.chats.as_ref()?.clone();
+        if shell.read(cx).native_chat_allowed(window, cx) {
+            return shell.update(cx, |s, cx| {
+                s.native_chat_prepare(at, window, cx)
+            });
+        }
         let shell = shell.read(cx);
         if !shell.native_message_allowed(window, cx) {
             return None;
@@ -211,9 +216,26 @@ impl Root {
         &mut self,
         token: u64,
         action: Option<u32>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(shell) = self.chats.clone() {
+            if shell
+                .read(cx)
+                .native_chat
+                .as_ref()
+                .is_some_and(|m| m.0 == token)
+            {
+                if action != Some(0)
+                    && (self.phase != Seen::Open || self.flow.shows())
+                {
+                    return false;
+                }
+                return shell.update(cx, |s, cx| {
+                    s.native_chat_action(token, action, window, cx)
+                });
+            }
+        }
         if action == Some(0) {
             let feed = self
                 .chats

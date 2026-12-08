@@ -332,7 +332,7 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   landscape geometry for the phone views.
 - [iOS message menu](../apps/ios/native/MessageMenu.m) and
   [header](../apps/ios/native/MessageMenu.h): native context interaction,
-  message preview, bounded C ABI, actions, and cleanup.
+  message and chat-row previews, bounded C ABI, actions, and cleanup.
 - [iOS message-menu host](../apps/ios/tests/message-menu/main.m),
   [contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m), and
   [UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift):

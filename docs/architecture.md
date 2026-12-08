@@ -177,15 +177,17 @@ band. styled quads retain their original geometry. the aligned last frame
 and idle draws use the original scene. there is no app-content snapshot,
 file write, network operation, or added timer in this rendering path.
 
-iOS message context menus use a UIKit interaction on the rendering view.
-painted GPUI hitboxes select a visible bubble. the main-thread C ABI copies
-its display text into a bounded in-memory native buffer and returns an
-opaque selection token. UIKit owns preview and menu layout; actions return
-the token to Rust for current-chat, message-text, and permission checks.
-Delete for all uses the existing confirmation and worker command. the
-existing host poll validates the menu; no timer, network call, disk write,
-or worker wait is added. inactive and protected-data callbacks dismiss and
-hide native previews before the app retains or closes its session.
+iOS message and chat-list context menus share a UIKit interaction on the
+rendering view. painted GPUI hitboxes select a visible bubble or chat row.
+the main-thread C ABI copies its display text into a bounded in-memory
+native buffer and returns an opaque selection token. UIKit owns preview and
+menu layout; actions return the token to Rust for current-chat,
+message-text or row-label, and permission checks. chat row menus keep their
+target separate from the selected chat and read markers. Delete for all
+uses the existing confirmation and worker command. the existing host poll
+validates the menu; no timer, network call, disk write, or worker wait is
+added. inactive and protected-data callbacks dismiss and hide native
+previews before the app retains or closes its session.
 
 ## one sync pass
 

@@ -232,6 +232,10 @@ pub struct MessageTarget {
     height: f32,
     token: u64,
     can_delete: bool,
+    chat_actions: u32,
+    disabled_actions: u32,
+    kind: u32,
+    leave_blocked: bool,
 }
 
 /// Output pointers are writable for their stated lengths for this call.
@@ -262,6 +266,10 @@ pub unsafe extern "C" fn im_ios_message_menu(
                 height: menu.bounds.size.height.into(),
                 token: menu.token,
                 can_delete: menu.can_delete,
+                chat_actions: menu.chat_actions,
+                disabled_actions: menu.disabled_actions,
+                kind: menu.kind,
+                leave_blocked: menu.leave_blocked,
             });
             if !text.is_null() && capacity >= length {
                 std::ptr::copy_nonoverlapping(

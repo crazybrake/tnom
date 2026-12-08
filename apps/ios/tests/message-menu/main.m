@@ -3,6 +3,8 @@
 #import "../../native/MessageMenu.h"
 BOOL probeValid = YES;
 BOOL probeDelete = YES;
+uint32_t probeKind;
+uint32_t probeDisabled;
 uint64_t probeToken = 7;
 NSArray<UILabel *> *fixtureMessages;
 size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
@@ -15,11 +17,17 @@ size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
             break;
         }
     }
-    const char *sample = chosen ? chosen.text.UTF8String : "hello 🌍";
+    BOOL chat = probeKind != 0 || chosen.tag == 3;
+    const char *sample = chosen ? chosen.text.UTF8String
+        : chat ? "Bob" : "hello 🌍";
     size_t length = strlen(sample);
     CGRect rect = chosen ? chosen.frame : CGRectMake(20, 20, 180, 64);
     *target = (ImMessageTarget){rect.origin.x, rect.origin.y,
         rect.size.width, rect.size.height, probeToken, probeDelete};
+    target->kind = chat ? (probeKind ?: 1) : 0;
+    target->chatActions = chat ? (1 << 1) | (1 << 4) | (1 << 7) : 0;
+    target->disabledActions = probeDisabled;
+    target->leaveBlocked = probeDisabled != 0;
     if (capacity >= length) memcpy(text, sample, length);
     return length;
 }
@@ -59,13 +67,14 @@ void gpui_ios_hide_keyboard(void *window) {}
     NSMutableArray *labels = [NSMutableArray array];
     NSArray *texts = @[@"hello 🌍", @"bottom message",
         [@"long message line\n" stringByPaddingToLength:4000
-            withString:@"long message line\n" startingAtIndex:0]];
+            withString:@"long message line\n" startingAtIndex:0], @"Bob"];
     CGFloat ys[] = {120, host.bounds.size.height - 100,
-                    host.bounds.size.height / 2};
+                    host.bounds.size.height / 2, 240};
     for (NSUInteger i = 0; i < texts.count; i++) {
         UILabel *label = [[UILabel alloc]
             initWithFrame:CGRectMake(24, ys[i], 220, 64)];
         label.text = texts[i];
+        label.tag = i;
         label.numberOfLines = 2;
         label.backgroundColor = UIColor.secondarySystemBackgroundColor;
         label.accessibilityIdentifier = [NSString

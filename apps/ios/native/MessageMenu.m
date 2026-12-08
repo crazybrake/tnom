@@ -8,6 +8,10 @@
     UIContextMenuInteraction *interaction;
 @property(nonatomic, assign) uint64_t token;
 @property(nonatomic, assign) BOOL canDelete;
+@property(nonatomic, assign) uint32_t chatActions;
+@property(nonatomic, assign) uint32_t disabledActions;
+@property(nonatomic, assign) uint32_t kind;
+@property(nonatomic, assign) BOOL leaveBlocked;
 @property(nonatomic, strong) UIView *source;
 @property(nonatomic, strong) UITargetedPreview *preview;
 @property(nonatomic, assign) CGSize hostSize;
@@ -40,6 +44,37 @@
 - (UIMenu *)menuForToken:(uint64_t)token {
     if (![self hasToken:token]) return [UIMenu menuWithChildren:@[]];
     __weak ImMessageMenu *weakSelf = self;
+    if (self.kind != 0) {
+        NSArray *titles = @[@"", @"Info", @"Invite",
+            @"Invite to my server", @"Rename…", @"Rename group",
+            @"Reset Name",
+            self.kind == 2 ? @"Leave group" : @"Delete chat"];
+        NSArray *icons = @[@"", @"info.circle", @"person.badge.plus",
+            @"server.rack", @"square.and.pencil", @"square.and.pencil",
+            @"arrow.uturn.backward", @"trash"];
+        NSMutableArray<UIMenuElement *> *items = [NSMutableArray new];
+        for (uint32_t code = 1; code <= 7; code++) {
+            if (!(self.chatActions & (1u << code))) continue;
+            UIAction *item = [UIAction actionWithTitle:titles[code]
+                image:[UIImage systemImageNamed:icons[code]]
+                identifier:nil handler:^(__unused UIAction *action) {
+                    [weakSelf choose:code token:token];
+                }];
+            UIMenuElementAttributes attributes = 0;
+            if (code == 7) {
+                attributes |= UIMenuElementAttributesDestructive;
+                if (self.leaveBlocked) {
+                    item.subtitle = @"Transfer ownership before leaving";
+                }
+            }
+            if (self.disabledActions & (1u << code)) {
+                attributes |= UIMenuElementAttributesDisabled;
+            }
+            item.attributes = attributes;
+            [items addObject:item];
+        }
+        return [UIMenu menuWithChildren:items];
+    }
     UIAction *copy = [UIAction actionWithTitle:@"Copy"
         image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil
         handler:^(__unused UIAction *action) {
@@ -66,7 +101,7 @@
     ImMessageTarget target = {0};
     size_t length = im_ios_message_menu(location.x, location.y,
                                         &target, NULL, 0);
-    // The Rust message limit is smaller; bound the allocation at the ABI.
+    // Bound message text and chat labels at the native ABI.
     if (length == 0 || length > 1024 * 1024) return nil;
     NSMutableData *data = [NSMutableData dataWithLength:length];
     size_t copied = im_ios_message_menu(location.x, location.y,
@@ -80,8 +115,12 @@
     if (CGRectIsEmpty(rect) || CGRectIsNull(rect)) return nil;
     self.token = target.token;
     self.canDelete = target.canDelete;
+    self.chatActions = target.chatActions;
+    self.disabledActions = target.disabledActions;
+    self.kind = target.kind;
+    self.leaveBlocked = target.leaveBlocked;
     self.hostSize = self.host.bounds.size;
-    // The compositor snapshot keeps the source bubble's exact appearance.
+    // The compositor snapshot keeps the source content's appearance.
     UIView *source = [self.host resizableSnapshotViewFromRect:rect
         afterScreenUpdates:NO withCapInsets:UIEdgeInsetsZero];
     if (!source) {

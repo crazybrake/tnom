@@ -77,6 +77,8 @@ pub struct Shell {
     pub(super) phone_chat_close: Option<Task<()>>,
     pub(super) phone_info_open: Option<Task<()>>,
     pub(super) phone_info_close: Option<Task<()>>,
+    pub(super) native_chat:
+        Option<(u64, ChatId, String, gpui::Bounds<Pixels>)>,
     phone_open_sequence: u64,
     phone_circle_chats: Option<Vec<ChatId>>,
     /// A chat window moves when a person drags its header; the press
@@ -349,6 +351,7 @@ impl Shell {
             phone_chat_close: None,
             phone_info_open: None,
             phone_info_close: None,
+            native_chat: None,
             phone_open_sequence: 0,
             phone_circle_chats,
             bar_press: None,

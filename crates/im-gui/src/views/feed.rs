@@ -72,6 +72,10 @@ pub struct PhoneMessageMenu {
     pub bounds: Bounds<Pixels>,
     pub text: String,
     pub can_delete: bool,
+    pub chat_actions: u32,
+    pub disabled_actions: u32,
+    pub kind: u32,
+    pub leave_blocked: bool,
 }
 
 type PaintedMessages = Rc<RefCell<Vec<(Bubble, gpui::Hitbox)>>>;
@@ -377,10 +381,7 @@ impl Feed {
         if crate::model::feed::show_text(&current.text) != bubble.text {
             return None;
         }
-        static NEXT: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(1);
-        let token =
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let token = crate::mobile::native_menu_token();
         let can_delete = message_actions(chat, &bubble)
             .contains(&MessageAction::DeleteForAll);
         self.native_menu = Some((token, chat.id.clone(), bubble.clone()));
@@ -389,6 +390,10 @@ impl Feed {
             bounds: bounds.bounds.intersect(&bounds.content_mask.bounds),
             text: bubble.text,
             can_delete,
+            chat_actions: 0,
+            disabled_actions: 0,
+            kind: 0,
+            leave_blocked: false,
         })
     }
 

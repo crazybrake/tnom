@@ -30,6 +30,142 @@ pub struct OpenWindow(pub Rc<OpenFn>);
 impl Global for OpenWindow {}
 
 impl Shell {
+    pub(super) fn native_chat_allowed(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        crate::mobile::is_phone(cx)
+            && !self.covered(cx)
+            && self.layout(window, cx).list
+            && !self.layout(window, cx).chat
+            && self.layers(window, cx).iter().all(|l| {
+                *l == crate::model::keys::Layer::Search
+                    && self.sidebar.read(cx).search_open
+            })
+            && self.phone_back_offset == px(0.)
+            && self.phone_open_timer.is_none()
+            && self.phone_chat_close.is_none()
+            && self.phone_info_close.is_none()
+            && self.phone_info_open.is_none()
+    }
+
+    pub(super) fn native_chat_prepare(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<super::PhoneMessageMenu> {
+        if !self.native_chat_allowed(window, cx) {
+            return None;
+        }
+        let (id, bounds) =
+            self.sidebar.update(cx, |s, _| s.native_row(at, window))?;
+        let state = &self.bridge().read(cx).session.state;
+        let chat = state.snapshot.chats.iter().find(|c| c.id == id)?;
+        let token = crate::mobile::native_menu_token();
+        let mut actions = 1 << 1;
+        for action in phone_chat_actions(chat, &state.snapshot.gateways) {
+            let code = match action {
+                ChatAction::Invite => 2,
+                ChatAction::InviteToServer => 3,
+                ChatAction::Rename => 4,
+                ChatAction::RenameGroup => 5,
+                ChatAction::ResetName => 6,
+                ChatAction::Leave => 7,
+                ChatAction::OpenInNewWindow => continue,
+            };
+            actions |= 1 << code;
+        }
+        let blocked = phone_leave_block(chat).is_some();
+        let mut disabled =
+            if state.action_pending() { actions & !(1 << 1) } else { 0 };
+        if blocked || state.leave_pending(&id) {
+            disabled |= 1 << 7;
+        }
+        let text = crate::model::chats::phone_chat_name(chat);
+        let kind = if chat.kind == im_core::group::GroupKind::Group {
+            2
+        } else {
+            1
+        };
+        self.native_chat = Some((token, id, text.clone(), bounds));
+        Some(super::PhoneMessageMenu {
+            token,
+            bounds,
+            text,
+            can_delete: false,
+            chat_actions: actions,
+            disabled_actions: disabled,
+            kind,
+            leave_blocked: blocked,
+        })
+    }
+
+    pub(super) fn native_chat_action(
+        &mut self,
+        token: u64,
+        action: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((current, id, label, bounds)) = self.native_chat.clone()
+        else {
+            return false;
+        };
+        if token != current {
+            return false;
+        }
+        if action == Some(0) {
+            self.native_chat = None;
+            return true;
+        }
+        if !self.native_chat_allowed(window, cx)
+            || self.sidebar.read(cx).native_row_bounds(&id, window)
+                != Some(bounds)
+        {
+            return false;
+        }
+        let state = &self.bridge().read(cx).session.state;
+        let Some(chat) = state.snapshot.chats.iter().find(|c| {
+            c.id == id && crate::model::chats::phone_chat_name(c) == label
+        }) else {
+            return false;
+        };
+        let Some(code) = action else {
+            return true;
+        };
+        let selected = match code {
+            1 => None,
+            2 => Some(ChatAction::Invite),
+            3 => Some(ChatAction::InviteToServer),
+            4 => Some(ChatAction::Rename),
+            5 => Some(ChatAction::RenameGroup),
+            6 => Some(ChatAction::ResetName),
+            7 => Some(ChatAction::Leave),
+            _ => return false,
+        };
+        if let Some(selected) = selected {
+            if state.action_pending()
+                || !phone_chat_actions(chat, &state.snapshot.gateways)
+                    .contains(&selected)
+                || (selected == ChatAction::Leave
+                    && (state.leave_pending(&id)
+                        || phone_leave_block(chat).is_some()))
+            {
+                return false;
+            }
+        }
+        self.native_chat = None;
+        if let Some(selected) = selected {
+            self.run_chat_action(selected, id, window, cx);
+        } else {
+            self.open_chat(id, window, cx);
+            self.show_info(window, cx);
+        }
+        true
+    }
+
     /// The `⋯` button: the menu of the open chat, under the button.
     pub(crate) fn more(
         &mut self,
@@ -544,6 +680,193 @@ mod tests {
         });
         cx.run_until_parked();
         (shell, bridge, cx)
+    }
+
+    #[gpui::test]
+    fn native_chat_menu_targets_row_without_selecting_it(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let at = cx.debug_bounds("chat-row-1").unwrap().center();
+        let token = cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                let menu = s.native_chat_prepare(at, window, cx).unwrap();
+                assert_eq!(menu.text, "Bob");
+                assert_ne!(menu.chat_actions & (1 << 4), 0);
+                menu.token
+            })
+        });
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("a".into())
+        );
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                assert!(s.native_chat_action(token, Some(4), window, cx));
+                assert!(s.action_forms.is_some());
+            });
+        });
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("a".into())
+        );
+    }
+
+    #[gpui::test]
+    fn native_chat_menu_delete_waits_for_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let at = cx.debug_bounds("chat-row-1").unwrap().center();
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                let menu = s.native_chat_prepare(at, window, cx).unwrap();
+                assert!(s.native_chat_action(
+                    menu.token,
+                    Some(7),
+                    window,
+                    cx
+                ));
+                assert!(s
+                    .action_forms
+                    .as_ref()
+                    .is_some_and(|(_, i, _)| i.read(cx).has_dialog()));
+                assert!(!s.native_chat_action(
+                    menu.token,
+                    Some(7),
+                    window,
+                    cx
+                ));
+            });
+        });
+        assert!(performed(&bridge, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn native_chat_menu_rejects_removed_rows_and_clears_stale_token(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let at = cx.debug_bounds("chat-row-1").unwrap().center();
+        let token = cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.native_chat_prepare(at, window, cx).unwrap().token
+            })
+        });
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.chats.retain(|c| c.id != "b");
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                assert!(!s.native_chat_action(token, None, window, cx));
+                assert!(s.native_chat_action(token, Some(0), window, cx));
+                assert!(!s.native_chat_action(token, Some(4), window, cx));
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn native_chat_menu_release_does_not_open_chat_but_next_tap_does(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let at = cx.debug_bounds("chat-row-1").unwrap().center();
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(41),
+            phase: gpui::TouchPhase::Started,
+            position: at,
+            ..Default::default()
+        });
+        let token = cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.native_chat_prepare(at, window, cx).unwrap().token
+            })
+        });
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(41),
+            phase: gpui::TouchPhase::Ended,
+            position: at,
+            ..Default::default()
+        });
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("a".into())
+        );
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.native_chat_action(token, Some(0), window, cx);
+            });
+        });
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(42),
+                phase,
+                position: at,
+                ..Default::default()
+            });
+        }
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view_in(ViewId::MAIN)
+                .active
+                .clone()),
+            Some("b".into())
+        );
+    }
+
+    #[gpui::test]
+    fn native_chat_menu_invalidates_when_source_row_moves(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, bridge, cx) = phone_list(cx, &dir);
+        let at = cx.debug_bounds("chat-row-1").unwrap().center();
+        let token = cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.native_chat_prepare(at, window, cx).unwrap().token
+            })
+        });
+        bridge.update(cx, |b, cx| {
+            b.session.state.snapshot.chats[1].messages.push(
+                crate::model::fixtures::message("new", "recent", false),
+            );
+            let snapshot = b.session.state.snapshot.clone();
+            b.session
+                .state
+                .apply(im_app::worker::Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                assert!(!s.native_chat_action(token, None, window, cx));
+            });
+        });
     }
 
     fn hold_row(cx: &mut VisualTestContext, moved: bool) {

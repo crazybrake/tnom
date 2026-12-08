@@ -21,7 +21,7 @@ use gpui_component::{
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -100,6 +100,8 @@ pub struct Sidebar {
     active: Option<ChatId>,
     pub(crate) menu_target: Option<ChatId>,
     hold_menu: Option<Task<()>>,
+    native_rows: Rc<RefCell<Vec<(ChatId, gpui::Hitbox)>>>,
+    native_hold: bool,
     swipe: Option<(ChatId, Pixels)>,
     swiping: Option<(ChatId, Pixels)>,
     tapped: Option<(ChatId, Task<()>)>,
@@ -150,6 +152,8 @@ impl Sidebar {
             active: None,
             menu_target: None,
             hold_menu: None,
+            native_rows: Rc::default(),
+            native_hold: false,
             swipe: None,
             swiping: None,
             tapped: None,
@@ -228,6 +232,48 @@ impl Sidebar {
         }
         self.menu_target = target;
         cx.notify();
+    }
+
+    pub(super) fn native_row(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+    ) -> Option<(ChatId, Bounds<Pixels>)> {
+        if self.swipe.is_some() || self.swiping.is_some() {
+            return None;
+        }
+        let (id, hitbox) = self
+            .native_rows
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(id, h)| {
+                h.is_hovered_at(at, window)
+                    && self.rows.iter().any(|r| &r.id == id)
+            })
+            .cloned()?;
+        self.tapped = None;
+        self.hold_menu = None;
+        self.native_hold = true;
+        Some((id, hitbox.bounds.intersect(&hitbox.content_mask.bounds)))
+    }
+
+    pub(super) fn native_row_bounds(
+        &self,
+        id: &str,
+        window: &Window,
+    ) -> Option<Bounds<Pixels>> {
+        if !self.rows.iter().any(|row| row.id == id) {
+            return None;
+        }
+        self.native_rows.borrow().iter().rev().find_map(|(row, hit)| {
+            let bounds = hit.bounds.intersect(&hit.content_mask.bounds);
+            (row == id
+                && bounds.size.width > px(0.)
+                && bounds.size.height > px(0.)
+                && hit.is_hovered_at(bounds.center(), window))
+            .then_some(bounds)
+        })
     }
 
     fn hold_menu(
@@ -418,6 +464,9 @@ impl Sidebar {
     }
 
     fn tap(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        if self.native_hold {
+            return;
+        }
         self.cancel_group_auto_open(cx);
         let chat = id.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -540,6 +589,7 @@ impl Sidebar {
         }
         let id = row.id.clone();
         let menu_id = row.id.clone();
+        let native_rows = self.native_rows.clone();
         let hold_id = row.id.clone();
         let sidebar = cx.weak_entity();
         let text = div()
@@ -611,6 +661,26 @@ impl Sidebar {
                             )
                         },
                         move |bounds, hitbox, window, _| {
+                            let mut rows = native_rows.borrow_mut();
+                            rows.retain(|(id, _)| id != &hold_id);
+                            rows.push((hold_id.clone(), hitbox.clone()));
+                            drop(rows);
+                            let touch_sidebar = sidebar.clone();
+                            let touch_hitbox = hitbox.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::TouchDragEvent,
+                                      phase, window, cx| {
+                                    if phase.bubble()
+                                        && event.phase == gpui::TouchPhase::Started
+                                        && touch_hitbox.is_hovered_at(
+                                            event.start_position, window,
+                                        )
+                                    {
+                                        let _ = touch_sidebar.update(cx,
+                                            |s, _| s.native_hold = false);
+                                    }
+                                },
+                            );
                             let drag_sidebar = sidebar.clone();
                             let drag_chat = hold_id.clone();
                             let drag_hitbox = hitbox.clone();
@@ -654,7 +724,8 @@ impl Sidebar {
                                       phase,
                                       window,
                                       cx| {
-                                    if phase.bubble()
+                                    if !cfg!(target_os = "ios")
+                                        && phase.bubble()
                                         && event.phase
                                             == gpui::TouchPhase::Started
                                         && hitbox.is_hovered_at(
@@ -696,7 +767,11 @@ impl Sidebar {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
+                    // Synthesized touch-down belongs to the release.
+                    if !window.last_input_was_touch() {
+                        this.native_hold = false;
+                    }
                     // a mouse user sees the selection, not a ring.
                     this.cursor = Some(index);
                     this.keyboard = false;
@@ -756,6 +831,7 @@ impl Render for Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.native_rows.borrow_mut().clear();
         let row = size(px(1.), theme::text_tokens(cx).row_height);
         if self.rows.len() != self.sizes.len()
             || self.sizes.first().is_some_and(|cached| *cached != row)

@@ -33,6 +33,12 @@ pub struct TextSizes {
 
 impl Global for TextSizes {}
 
+pub(crate) fn native_menu_token() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn is_phone(cx: &App) -> bool {
     cx.try_global::<Mobile>().is_some()
 }

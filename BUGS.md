@@ -3,6 +3,49 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS message cursor and edit position do not match
+
+owner report on 2026-12-08: after moving the cursor in message text, the
+visible cursor points to one position, but text is inserted or deleted at
+another position.
+
+cause: not investigated.
+
+requested fix: cursor movement, insertion, and deletion must use the same
+text position.
+
+## iOS chats show unwanted focus
+
+owner report on 2026-12-08: focus in chats is not needed.
+
+cause and exact affected controls: not investigated.
+
+requested behavior: remove unwanted chat focus. keep this requirement
+separate from the message text cursor defect above.
+
+## an accidental invitation to a server cannot be recalled in iOS
+
+owner report on 2026-12-08: after sending an invitation to a server by
+mistake, the person needs a way to recall it.
+
+cause: not investigated.
+
+requested behavior: allow the sender to recall an already sent server
+invitation. the effect on an invitation that has already been accepted
+still needs to be defined.
+
+## iOS chat Settings must open full screen with a swipe transition
+
+owner report on 2026-12-08: chat Settings must open full screen, with the
+same swipe-style transition as opening a chat from the chat list.
+
+cause: not investigated.
+
+requested fix: use full-screen navigation for chat Settings and match the
+chat-entry transition. this makes the existing
+[panel transition request](docs/backlog.md#ios-transitions-for-full-screen-panels)
+more specific.
+
 ## iOS startup failure leaves no clear recovery action
 
 owner report on 2026-12-05: after an in-place update, opening the app

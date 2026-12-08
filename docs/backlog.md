@@ -538,6 +538,11 @@ protection.
 
 ## native UI for the iOS client
 
+owner decision on 2026-12-08: put migration of the iOS interface from GPUI
+to UIKit in the future backlog. keep the shared Rust core. this records the
+future direction; it does not start the migration or replace the current
+message context-menu task.
+
 the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
 that the input does not behave as a native field:
 
@@ -546,15 +551,13 @@ that the input does not behave as a native field:
 - the cursor does not move in the text as in a normal input field.
 - there is no autocorrection.
 
-question: is it better to write the iOS UI with the native kit (UIKit or
-SwiftUI) and keep the Rust core (`im-core`, `im-app`) behind a binding? a
-decision comes before the work on the iOS client goes on. points to check:
+before implementation, define the migration stages, the boundary between
+UIKit and the shared Rust code, and the tests for behavior and existing
+profiles. decide which parts of `im-app` the native interface needs and how
+the binding exposes them. account for the separate maintenance of the iOS,
+desktop, and terminal interfaces.
 
-- which of the four defects the toolkit can fix, and at what cost.
-- the binding between the Swift UI and the Rust code (UniFFI or a C API),
-  and the size of `im-app` that the UI must call.
-- the cost of a second UI to keep, next to the desktop GUI and the terminal
-  client.
+status: future work; no migration implementation or schedule yet.
 
 ## remove this device and sign out
 

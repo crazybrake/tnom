@@ -63,9 +63,11 @@ built. a local-only probe using the production host and feed confirmed the
 Metal-rendered bubble snapshot, its source position, and the adjacent
 native Copy action. no test probe code is part of the shipped application.
 
-the full workspace was not repeated after the GUI-only review fixes.
-physical-device build and installation are in progress; the owner will
-check the interface. no physical-device UI result is claimed.
+the full workspace was not repeated after the GUI-only review fixes. the
+physical-device build, signing verification, and in-place installation
+passed. the app was not launched, as requested for install-only delivery.
+the owner will check the interface; no physical-device UI result is
+claimed. the implementation is at `752867f`.
 
 ## links and references
 

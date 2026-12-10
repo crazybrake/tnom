@@ -496,6 +496,13 @@ static void wakeFrame(void *context) {
 }
 @end
 
+void im_native_member_menu(uint64_t token) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+        if (app.active) [app.messageMenu presentMember:token];
+    });
+}
+
 @implementation ImScene
 - (ImApp *)app {
     return (ImApp *)UIApplication.sharedApplication.delegate;

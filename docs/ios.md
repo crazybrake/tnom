@@ -171,6 +171,27 @@ keyboard menus retain their existing entry points. opening or closing a
 message menu does not dismiss an already open keyboard or clear its draft.
 UIKit owns menu layout and gestures.
 
+tap a sender name for native participant actions. hold a member in Info for
+the same UIKit menu. its preview retains the original name/row size, with
+actions placed by the system. Verify, aliases, access actions, roles,
+Remove, and More retain the current member permissions. unavailable access
+actions show their existing reason. removing a member and transferring
+ownership still ask for confirmation. the separate participant information
+card and its forms are unchanged by this menu fix.
+
+sender taps use public primary-action context controls on iOS 17.4 and
+later. iOS 17.0–17.3 uses an anchored native action-sheet fallback; that
+older-version fallback has not been checked on a device. Info holds use the
+existing context interaction. presentation is queued after the GUI callback
+to avoid reentrant Rust updates. stale tokens, hidden sources, chat
+switches, and changed permissions cannot execute old actions. menu
+cancellation does not dismiss an open message keyboard or clear its draft.
+
+on 2026-12-10, participant-menu contract tests and real sender-tap/member-
+hold checks passed in the native fixture. the signed update was installed
+in place on iPhone without launch; the owner's visual check is pending. the
+existing menu-fixture landscape timeout remains in the backlog.
+
 a held chat row keeps the original text and circle size. wide row previews
 crop their trailing edge so the system can place actions nearby without
 shrinking the content. the leading avatar, title, and preview stay at the

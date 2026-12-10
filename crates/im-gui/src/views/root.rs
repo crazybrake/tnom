@@ -237,6 +237,64 @@ impl Root {
         })
     }
 
+    pub fn phone_member_menu(
+        &self,
+        token: u64,
+        window: &Window,
+        cx: &App,
+    ) -> Option<super::PhoneMessageMenu> {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return None;
+        }
+        let shell = self.chats.as_ref()?.read(cx);
+        if shell.native_message_allowed(window, cx) {
+            shell.feed.read(cx).native_member_snapshot(token, window, cx)
+        } else if shell.native_info_member_allowed(window, cx) {
+            shell.info.read(cx).native_member_snapshot(token, window, cx)
+        } else {
+            None
+        }
+    }
+
+    fn phone_member_action(
+        &mut self,
+        token: u64,
+        action: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let shell = self.chats.as_ref()?.read(cx);
+        let (feed, info) = (shell.feed.clone(), shell.info.clone());
+        let in_feed = feed.read(cx).has_native_member_token(token);
+        let in_info = info.read(cx).has_native_member_token(token);
+        if !in_feed && !in_info {
+            return None;
+        }
+        if action == Some(0) {
+            return Some(if in_feed {
+                feed.update(cx, |f, cx| {
+                    f.native_member_action(token, 0, cx)
+                })
+            } else {
+                info.update(cx, |i, cx| {
+                    i.native_member_action(token, 0, window, cx)
+                })
+            });
+        }
+        if self.phone_member_menu(token, window, cx).is_none() {
+            return Some(false);
+        }
+        Some(match action {
+            None => true,
+            Some(code) if in_feed => feed.update(cx, |f, cx| {
+                f.native_member_action(token, code, cx)
+            }),
+            Some(code) => info.update(cx, |i, cx| {
+                i.native_member_action(token, code, window, cx)
+            }),
+        })
+    }
+
     pub fn phone_message_menu(
         &mut self,
         at: Point<Pixels>,
@@ -247,6 +305,12 @@ impl Root {
             return None;
         }
         let shell = self.chats.as_ref()?.clone();
+        if shell.read(cx).native_info_member_allowed(window, cx) {
+            let info = shell.read(cx).info.clone();
+            return info.update(cx, |i, cx| {
+                i.native_member_prepare(at, window, cx)
+            });
+        }
         if shell.read(cx).native_chat_allowed(window, cx) {
             return shell.update(cx, |s, cx| {
                 s.native_chat_prepare(at, window, cx)
@@ -267,6 +331,11 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(result) =
+            self.phone_member_action(token, action, window, cx)
+        {
+            return result;
+        }
         if let Some(shell) = self.chats.clone() {
             if shell
                 .read(cx)
@@ -606,6 +675,108 @@ mod tests {
     use crate::platform::fake::FakePlatform;
     use gpui::{AppContext, TestAppContext};
     use std::sync::Arc;
+
+    #[gpui::test]
+    fn native_member_menu_root_blocks_covered_info_and_keeps_transfer_confirm(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{group, member, state};
+        use crate::model::members::MemberAction;
+        use im_app::{action::Action, view::ViewId};
+        use im_core::group::{Rights, Role};
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let peer = member(2, "Amy");
+        let id = peer.id.clone();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut chat = group("g", "Team", Rights::ALL);
+            chat.role = Some(Role::Owner);
+            chat.members.push(peer);
+            b.session.state = state(vec![chat]);
+            b.session.state.dispatch(Action::SelectChat("g".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.chats
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |s, cx| s.show_info(window, cx));
+            })
+        });
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        let at = cx.debug_bounds("member-0").unwrap().center();
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let menu = r.phone_message_menu(at, window, cx).unwrap();
+                assert_eq!(menu.kind, 3);
+                let info = r.chats.as_ref().unwrap().read(cx).info.clone();
+                info.update(cx, |i, cx| {
+                    i.choose_member(
+                        id.clone(),
+                        MemberAction::SetAlias,
+                        window,
+                        cx,
+                    )
+                });
+                assert!(!r.phone_message_menu_action(
+                    menu.token,
+                    Some(4),
+                    window,
+                    cx
+                ));
+                assert!(r.phone_message_menu_action(
+                    menu.token,
+                    Some(0),
+                    window,
+                    cx
+                ));
+                info.update(cx, |i, cx| i.close_dialog(cx));
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let menu = r.phone_message_menu(at, window, cx).unwrap();
+                assert!(r.phone_message_menu_action(
+                    menu.token,
+                    Some(4),
+                    window,
+                    cx
+                ));
+                assert!(!bridge
+                    .read(cx)
+                    .performed
+                    .iter()
+                    .any(|a| a.starts_with("SetRole")));
+                let info = r.chats.as_ref().unwrap().read(cx).info.clone();
+                assert!(info.read(cx).has_dialog());
+                assert_eq!(
+                    bridge
+                        .read(cx)
+                        .session
+                        .state
+                        .active_chat_of(ViewId::MAIN)
+                        .unwrap()
+                        .members[0]
+                        .role,
+                    Role::Member
+                );
+            })
+        });
+    }
 
     #[gpui::test]
     fn native_input_covered_chat_accepts_cleanup_but_not_send(

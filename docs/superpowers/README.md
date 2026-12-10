@@ -43,6 +43,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| iOS native participant menus | reuse UIKit style and member permissions | [plan](plans/2026-12-10-ios-native-member-menu.md) | implemented on `fix/ios-native-member-menu`; workspace 2093 passed/14 ignored; final GUI 442 passed/1 ignored; new UIKit cases passed; signed iPhone update installed without launch; owner check pending; not merged |
 | iOS native composer | [design](specs/2026-12-08-ios-native-composer-design.md) | [plan](plans/2026-12-08-ios-native-composer.md) | implemented at `4fdd7a3` on `feat/ios-message-menu`; 434 GUI checks passed, one ignored; native composer 8 passed; installed without launch; owner positive iPhone check on 2026-12-08; legacy fixture failures recorded; merged to `master` at `33e1a33` |
 | iOS menu keyboard | retain open composer keyboard across message menus | [menu plan](plans/2026-12-08-ios-message-menu.md) | fixed on `feat/ios-message-menu`; native suite 7 passed plus explicit keyboard regression passed; signed iPhone update installed without launch; owner confirmed keyboard retention on 2026-12-08 (`11221a9`); merged to `master` at `33e1a33` |
 | iOS touch focus | keyboard indicators retained; touch indicators hidden | [plan](plans/2026-12-08-ios-touch-focus.md) | implemented on `feat/ios-message-menu`; 427 GUI tests passed, one ignored; signed iPhone update installed without launch; owner touch and external-keyboard recheck pending; merged to `master` at `33e1a33` |

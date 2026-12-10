@@ -9,6 +9,7 @@ mod feed;
 mod group_info;
 mod header;
 mod info;
+mod member_menu;
 mod new_chat;
 mod onboarding;
 mod phone_theme;

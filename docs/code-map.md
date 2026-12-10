@@ -340,9 +340,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   [UI tests](../apps/ios/tests/composer/ComposerUITests.swift):
   profile-free native editing, composition, undo, layout, typing, and menu
   checks.
+- [native member targets](../crates/im-gui/src/views/member_menu.rs):
+  binds participant-menu identity, permission/access state, action codes,
+  and source bounds for feed and Info entry points.
 - [iOS message menu](../apps/ios/native/MessageMenu.m) and
   [header](../apps/ios/native/MessageMenu.h): native context interaction,
-  message and chat-row previews, bounded C ABI, actions, and cleanup.
+  message, chat-row, and participant previews, bounded C ABI, primary
+  context controls, actions, and cleanup.
 - [iOS message-menu host](../apps/ios/tests/message-menu/main.m),
   [contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m), and
   [UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift):

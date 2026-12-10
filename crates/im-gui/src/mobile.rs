@@ -17,6 +17,20 @@ pub fn native_composer(cx: &App) -> bool {
     cx.try_global::<NativeComposer>().is_some()
 }
 
+/// Queue native primary-action presentation after a GUI callback.
+pub struct NativeMemberPresenter(pub std::rc::Rc<dyn Fn(u64)>);
+impl Global for NativeMemberPresenter {}
+
+pub fn native_member_menus(cx: &App) -> bool {
+    cx.try_global::<NativeMemberPresenter>().is_some()
+}
+
+pub fn present_member_menu(token: u64, cx: &App) {
+    if let Some(presenter) = cx.try_global::<NativeMemberPresenter>() {
+        (presenter.0)(token);
+    }
+}
+
 pub struct MenuFeedback(pub std::rc::Rc<dyn Fn()>);
 
 impl Global for MenuFeedback {}

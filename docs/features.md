@@ -630,6 +630,21 @@ change. the state is of 2026-11-21. the file of each module is in the
   [touch UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift).
   run them with the [runner](../apps/ios/test-message-menu.sh).
 
+- native iOS participant menus:
+  [validated member targets](../crates/im-gui/src/views/member_menu.rs)
+  bind chat, member, current permissions/access state, and painted source
+  bounds. sender-name taps and Info member holds use the same
+  [UIKit presenter](../apps/ios/native/MessageMenu.m) and actions as the
+  existing member model. disabled actions keep their reasons; Remove and
+  Make Owner retain the existing confirmations. token checks reject stale
+  participants, chat switches, role/access changes, and covered screens.
+  desktop GPUI menus remain. tests: `native_member_menu_` in target, feed,
+  group Info, and Root modules; native
+  `testParticipantActionsShareNativeMenuAndDisabledReason`,
+  `testSenderTapShowsNativeParticipantMenu`, and
+  `testMemberHoldShowsNativeParticipantMenu`, and
+  `testSenderTapKeepsKeyboardAndDraft`.
+
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
   provides current-frame row hitboxes to the shared
   [UIKit menu](../apps/ios/native/MessageMenu.m). row and message holds use

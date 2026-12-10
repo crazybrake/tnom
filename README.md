@@ -123,6 +123,10 @@ list keeps its own background through the home indicator area. the mask
 limits solid fills to their visible area to avoid repeated full-screen GPU
 work during navigation.
 
+tap a sender name in iOS for native participant actions; holding a member
+in Info uses the same UIKit menu style. the existing permissions and
+confirmations remain in force.
+
 hold a message or a chat-list row in iOS to open its native UIKit menu
 beside the lifted content. the preview keeps its appearance and starts at
 the message position, with placement adjusted at the screen edges. wide

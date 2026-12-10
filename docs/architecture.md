@@ -189,6 +189,15 @@ validates the menu; no timer, network call, disk write, or worker wait is
 added. inactive and protected-data callbacks dismiss and hide native
 previews before the app retains or closes its session.
 
+native participant menus extend the same token boundary. a target binds
+chat/member identity, current actions, access-block reasons, and painted
+sender/Info-row bounds. native validation and action routing recheck both
+screen coverage and member state. a sender tap queues UIKit primary-menu
+presentation after the Rust callback returns; Info holds use the existing
+context interaction. actions call the existing member operations and
+confirmations. no timer, network call, storage call, or worker wait is
+added to the presenter.
+
 on iOS, the message composer is a visible UIKit text view over a GPUI
 layout anchor. UIKit owns editing positions and marked text. the native
 adapter sends full UTF-8 edits with a document token, replacement revision,

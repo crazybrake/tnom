@@ -1,0 +1,84 @@
+# native iOS participant menus
+
+## agreed scope and design
+
+owner request: replace the old participant menu in the chat with UIKit, in
+the same style as the message and chat-row menus. reuse the native
+presenter and the existing `member_menu` permissions. handle sender-name
+taps and Info member-row holds. preserve More, alias forms, access,
+verification, removal confirmation, and owner-transfer confirmation.
+
+UIKit owns actions, snapshots, placement, and dismissal. an opaque token
+binds chat, member, actions, current access state, and source geometry.
+revalidate at presentation and action time; reject departed participants,
+chat switches, permission changes, covered screens, and stale callbacks.
+
+sender taps queue a native primary-action context menu after the GPUI
+callback returns. use public UIControl APIs on iOS 17.4 and later; preserve
+iOS 17.0 support through a native anchored action-sheet fallback. Info
+holds use the existing context interaction. native menus retain keyboard
+and drafts. desktop and keyboard GPUI entry points remain available.
+
+## implementation and checks
+
+- [x] add failing native-member target tests for own-member exclusion,
+      permissions, disabled access, stale chat/member/action validation,
+      and existing confirmations. implement the shared member target.
+- [x] add current-frame sender and Info-row hitboxes. route native prepare,
+      pending tap presentation, validation, action, and cleanup through
+      Root. exercise tap and hold routes with GUI tests.
+- [x] add native participant UIAction and primary-control presentation
+      tests before implementation. test real sender tap and member-row hold
+      in the profile-free UIKit fixture, including cancel and action
+      routing.
+- [x] run the affected GUI modules, native menu tests, formatter, and
+      document checks. run the full GUI suite before the final review. one
+      full workspace run is made for the branch before final review; no
+      core or stored/wire types change.
+- [x] update README, feature map, iOS notes, architecture, and the stage
+      table. preserve the separate participant-card layout defect and
+      release 0.1 scope/marks. review, fix material findings, and
+      build/install an in-place iPhone update without launch. owner live
+      check remains separate.
+
+## files
+
+[shared target](../../../crates/im-gui/src/views/member_menu.rs),
+[feed](../../../crates/im-gui/src/views/feed.rs),
+[group Info](../../../crates/im-gui/src/views/group_info.rs),
+[Root](../../../crates/im-gui/src/views/root.rs),
+[mobile callbacks](../../../crates/im-gui/src/mobile.rs),
+[Rust FFI](../../../apps/ios/rust/src/lib.rs),
+[UIKit presenter](../../../apps/ios/native/MessageMenu.m), and
+[menu fixture](../../../apps/ios/tests/message-menu/main.m).
+the new module updates [code map](../../code-map.md).
+
+## verification and delivery
+
+- baseline member-menu test passed before changes.
+- the new target, sender, Info, Root-coverage, confirmation, keyboard, and
+  return-to-chat regressions failed before implementation/correction and
+  pass now. final GUI suite: 442 passed, one ignored.
+- one workspace run: 2093 passed, 14 ignored, none failed. subsequent
+  chat-target cleanup is covered by the final GUI run; core is unchanged.
+- native menu fixture: four contract tests and six UI cases passed; the
+  existing landscape rotation case timed out as already recorded in the
+  backlog. the additional named sender-menu keyboard/draft check passed.
+  all four new native participant checks passed. six native composer
+  contract tests passed with the updated fixture ABI stub.
+- device build, signed build, and strict signature verification passed. the
+  first Wi-Fi install timed out; after the owner unlocked the phone, the
+  in-place retry succeeded. the app was not launched by the installer.
+  owner visual confirmation is pending.
+- final independent review found no material issue. real external-keyboard
+  operation and the iOS 17.0–17.3 native fallback remain live checks; GUI
+  keyboard tests and public-API guards are the current evidence.
+- formatter, source line lengths, local links, and diff checks passed. no
+  merge or push. release scope and scenario marks are unchanged.
+
+## links and references
+
+- [existing menu plan](2026-12-08-ios-message-menu.md)
+- [feature map](../../features.md)
+- [participant actions](../../../crates/im-gui/src/model/members.rs)
+- [iOS agent guide](../../../apps/ios/AGENTS.md)

@@ -49,6 +49,8 @@ size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
     if (text && capacity >= 7) memcpy(text, "message", 7);
     return 7;
 }
+size_t im_ios_member_menu(uint64_t token, ImMessageTarget *target,
+                           uint8_t *text, size_t capacity) { return 0; }
 bool im_ios_message_menu_valid(uint64_t token) { return token == 9; }
 bool im_ios_message_menu_action(uint64_t token, uint32_t action) {
     return token == 9;

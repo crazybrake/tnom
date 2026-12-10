@@ -10,6 +10,8 @@ typedef struct {
 
 size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
                            uint8_t *text, size_t capacity);
+size_t im_ios_member_menu(uint64_t token, ImMessageTarget *target,
+                           uint8_t *text, size_t capacity);
 bool im_ios_message_menu_valid(uint64_t token);
 bool im_ios_message_menu_action(uint64_t token, uint32_t action);
 
@@ -17,6 +19,7 @@ bool im_ios_message_menu_action(uint64_t token, uint32_t action);
 @property(nonatomic, strong, readonly)
     UIContextMenuInteraction *interaction;
 - (instancetype)initWithView:(UIView *)view window:(void *)window;
+- (void)presentMember:(uint64_t)token;
 - (void)validate;
 - (void)dismiss;
 @end

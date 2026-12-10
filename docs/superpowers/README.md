@@ -13,12 +13,12 @@ voucher of the operator or with an invitation of a person who is already
 in. it has five stages, A to E.
 
 last stages: removal fixes and server statistics, the load tests (report in
-[load.md](../load.md)), and the security residuals of device removal are
-merged to `master`. the iOS branches `feat/ios-swipe-mask` and
-`feat/ios-message-menu` are merged too (`33e1a33`); iOS stays out of 0.1.
+[load.md](../load.md)), the security residuals of device removal, and the
+fixes from the load tests are merged to `master`. the iOS branches
+`feat/ios-swipe-mask` and `feat/ios-message-menu` are merged too
+(`33e1a33`); iOS stays out of 0.1.
 
-next: the merge of the fixes from the load tests (`feat/load-fixes`), then
-the live checks of the owner, then the release steps; the order is in
+next: the live checks of the owner, then the release steps; the order is in
 [release 0.1](../release.md), "blockers". an async client core is out of
 0.1. see [the next stages](#the-next-stages).
 
@@ -84,7 +84,7 @@ state is in the table below.
 | removal fixes and server statistics | [design](specs/2026-12-05-removal-fixes-and-stats-design.md) | [plan](plans/2026-12-05-removal-fixes-and-stats.md) | merged |
 | device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | merged |
 | load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | merged; run 1 passed, report in `docs/load.md` |
-| fixes from the load tests: group limit, reconnect, setup | [design](specs/2026-12-10-load-fixes-design.md) | [plan](plans/2026-12-10-load-fixes.md) | done on `feat/load-fixes` (tasks 1 to 8), not merged |
+| fixes from the load tests: group limit, reconnect, setup | [design](specs/2026-12-10-load-fixes-design.md) | [plan](plans/2026-12-10-load-fixes.md) | merged to `master` on 2026-12-10 |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | merged to `master` with `feat/ios-client` (`6ed5549`); live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; merged to `master` (`862d447`) |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; merged to `master` (`862d447`) |

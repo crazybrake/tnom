@@ -147,9 +147,9 @@ and 3c are merged. the order of the work up to the release:
 3. the security residuals of device removal: tokens of a direct chat, the
    manage token of a removed device of a manager, the names in a self group
    commit. each with a short design.
-4. the fixes that the load tests ask for: done on `feat/load-fixes` (a
-   group limit of 300 with the tree out of the welcome, the check before an
-   add, reconnect pauses of at most 5 s, `tnomd --setup` with no terminal).
+4. the fixes that the load tests ask for: merged on 2026-12-10 (a group
+   limit of 300 with the tree out of the welcome, the check before an add,
+   reconnect pauses of at most 5 s, `tnomd --setup` with no terminal).
 5. the live checks of the owner, scenario by scenario (a list of steps for
    each).
 6. the release steps below.

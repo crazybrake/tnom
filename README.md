@@ -58,6 +58,15 @@ connections, 50 appends a second have a p99 under 0.2 s, and 100 a second
 do not. [docs/load.md](docs/load.md) gives the numbers, the bottlenecks,
 and what is not measured yet.
 
+the fixes that the load tests asked for are in: a group has at most 300
+members, and an add that a group cannot take is refused before it goes out
+("This group is full" for the joiner and the group). the ratchet tree of a
+large group goes out of its welcome, sealed in a transfer log of the
+server, so a join stays small (about 17 KB for 300 members with 5 devices
+each). a client reaches its server again within about 6 s after the server
+comes back, and `tnomd --setup` runs under a service manager with no
+terminal.
+
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
 messenger. GPUI is selected for the iOS client, now in development. iOS

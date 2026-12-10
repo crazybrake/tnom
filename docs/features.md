@@ -638,6 +638,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   existing member model. disabled actions keep their reasons; Remove and
   Make Owner retain the existing confirmations. token checks reject stale
   participants, chat switches, role/access changes, and covered screens.
+  sender actions open their forms over the current chat without navigating
+  to group Info. closing restores chat focus and the prior keyboard state.
+  tests: `phone_member_actions_open_over_chat_without_group_info` and
+  `phone_member_form_restores_only_an_open_native_keyboard` in Shell.
   desktop GPUI menus remain. tests: `native_member_menu_` in target, feed,
   group Info, and Root modules; native
   `testParticipantActionsShareNativeMenuAndDisabledReason`,

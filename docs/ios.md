@@ -177,7 +177,10 @@ actions placed by the system. Verify, aliases, access actions, roles,
 Remove, and More retain the current member permissions. unavailable access
 actions show their existing reason. removing a member and transferring
 ownership still ask for confirmation. the separate participant information
-card and its forms are unchanged by this menu fix.
+card and its forms keep their existing content. actions opened from a
+sender name show their dialogs over the current chat, without opening group
+Info. closing a dialog returns focus to the chat and restores the message
+keyboard only if it was open before the dialog.
 
 sender taps use public primary-action context controls on iOS 17.4 and
 later. iOS 17.0–17.3 uses an anchored native action-sheet fallback; that

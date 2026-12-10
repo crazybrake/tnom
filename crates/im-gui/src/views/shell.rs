@@ -66,6 +66,7 @@ pub struct Shell {
     /// The chat of the open chat menu.
     pub(crate) menu_chat: Option<ChatId>,
     pub(super) action_forms_watch: Option<Subscription>,
+    member_forms_watch: Option<Subscription>,
     pub(super) action_forms:
         Option<(ViewId, Entity<InfoPanel>, Entity<NewChat>)>,
     pub(super) phone_chat_actions_chat: Option<ChatId>,
@@ -146,10 +147,18 @@ impl Shell {
                         return;
                     };
                     let (member, action) = (member.clone(), *action);
-                    this.show_info(window, cx);
+                    let phone = crate::mobile::is_phone(cx);
+                    let keyboard = this.composer.read(cx).native.focused;
+                    if !phone {
+                        this.show_info(window, cx);
+                    }
                     this.info.update(cx, |info, cx| {
                         info.choose_member(member, action, window, cx)
                     });
+                    if phone && this.info.read(cx).has_dialog() {
+                        this.watch_member_forms(keyboard, window, cx);
+                    }
+                    cx.notify();
                 },
             ),
             cx.observe_in(&bridge, window, |this, bridge, window, cx| {
@@ -342,6 +351,7 @@ impl Shell {
             menu: None,
             menu_chat: None,
             action_forms_watch: None,
+            member_forms_watch: None,
             action_forms: None,
             phone_chat_actions_chat: None,
             phone_chat_actions_close: None,
@@ -413,6 +423,44 @@ impl Shell {
         } else if !self.secondary {
             self.focus_list(window, cx);
         }
+    }
+
+    // Floating member forms retain the chat as their return destination.
+    fn watch_member_forms(
+        &mut self,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.member_forms_watch = Some(cx.observe_in(
+            &self.info,
+            window,
+            move |this, info, window, cx| {
+                if info.read(cx).has_dialog() {
+                    return;
+                }
+                this.member_forms_watch = None;
+                let panel = &this
+                    .bridge
+                    .read(cx)
+                    .session
+                    .state
+                    .view_in(this.view)
+                    .panel;
+                if !info.read(cx).open
+                    && matches!(panel, im_app::state::Panel::None)
+                {
+                    info.update(cx, |info, _| info.refocus = false);
+                    window.dismiss_virtual_keyboard();
+                    if keyboard {
+                        this.focus_composer_keyboard(window, cx);
+                    } else {
+                        this.focus_default(window, cx);
+                    }
+                }
+                cx.notify();
+            },
+        ));
     }
 
     pub(crate) fn bridge(&self) -> &Entity<Bridge> {
@@ -4308,6 +4356,96 @@ mod tests {
         let (_, _, cx) = team_shell(cx, &dir);
         assert!(cx.debug_bounds("bubble-2").is_some());
         assert!(cx.debug_bounds("sender-2").is_none());
+    }
+
+    #[gpui::test]
+    fn phone_member_actions_open_over_chat_without_group_info(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::members::MemberAction;
+        use crate::views::feed::FeedEvent;
+        for action in [
+            MemberAction::More,
+            MemberAction::SetAlias,
+            MemberAction::Remove,
+            MemberAction::Role(im_core::group::Role::Owner),
+            MemberAction::Verify,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (bridge, screen, cx) = team_shell(cx, &dir);
+            cx.update(|_, cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+                cx.set_reduce_motion(true);
+            });
+            cx.simulate_resize(gpui::size(px(390.), px(700.)));
+            screen.update(cx, |s, cx| {
+                s.feed.update(cx, |_, cx| {
+                    cx.emit(FeedEvent::Member(zed(), action))
+                })
+            });
+            cx.run_until_parked();
+            assert!(
+                !screen.read_with(cx, |s, cx| s.info.read(cx).open),
+                "{action:?} must not navigate to group Info"
+            );
+            assert_eq!(active(&bridge, cx).as_deref(), Some("g"));
+            if action == MemberAction::More {
+                assert!(cx.debug_bounds("member-sheet").is_some());
+            } else if action == MemberAction::Verify {
+                assert!(cx.debug_bounds("verification-sheet").is_some());
+            } else {
+                assert!(screen
+                    .read_with(cx, |s, cx| s.info.read(cx).has_dialog()));
+            }
+            keys(cx, "escape");
+            assert!(!screen.read_with(cx, |s, cx| s.info.read(cx).open));
+            assert!(cx.debug_bounds("member-sheet").is_none());
+            keys(cx, "cmd-f");
+            assert!(screen.read_with(cx, |s, cx| s.search.read(cx).open));
+        }
+    }
+
+    #[gpui::test]
+    fn phone_member_form_restores_only_an_open_native_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::feed::FeedEvent;
+        for keyboard in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (_, screen, cx) = team_shell(cx, &dir);
+            cx.update(|_, cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+                cx.set_global(crate::mobile::NativeComposer);
+            });
+            cx.simulate_resize(gpui::size(px(390.), px(700.)));
+            screen.update(cx, |s, cx| {
+                s.composer.update(cx, |c, _| c.native.focused = keyboard);
+                s.feed.update(cx, |_, cx| {
+                    cx.emit(FeedEvent::Member(
+                        zed(),
+                        crate::model::members::MemberAction::More,
+                    ))
+                });
+            });
+            cx.run_until_parked();
+            let before = screen.read_with(cx, |s, cx| {
+                s.composer.read(cx).native.focus_request
+            });
+            // A button or outside tap notifies the same observer as Esc.
+            screen.update(cx, |s, cx| {
+                s.info.update(cx, |i, cx| i.close_dialog(cx))
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                screen.read_with(cx, |s, cx| s
+                    .composer
+                    .read(cx)
+                    .native
+                    .focus_request),
+                before + u64::from(keyboard)
+            );
+            assert!(!screen.read_with(cx, |s, cx| s.info.read(cx).open));
+        }
     }
 
     #[gpui::test]

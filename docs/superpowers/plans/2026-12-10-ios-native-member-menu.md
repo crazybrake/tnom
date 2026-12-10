@@ -41,6 +41,28 @@ and drafts. desktop and keyboard GPUI entry points remain available.
       build/install an in-place iPhone update without launch. owner live
       check remains separate.
 
+## owner-check correction: participant action routing
+
+the owner reported that participant actions first opened group Info. the
+sender-event handler always called `show_info`, even for phone dialogs. on
+phones it now keeps the current chat and opens the existing participant
+forms over it. desktop navigation stays unchanged. a form observer restores
+chat focus after closing; an already open native message keyboard is
+restored, while a previously hidden keyboard stays hidden.
+
+the new routing regression failed before the fix at More. it covers More,
+Alias, Remove, ownership transfer, Verify, Esc, and subsequent keyboard
+search. a separate regression checks both native keyboard states after a
+form closes. the follow-up GUI suite passed: 444 passed, one ignored. the
+full workspace was not repeated for this GUI-only fix. the standalone
+participant-card layout defect in BUGS.md remains open. this routing fix
+changes no release 0.1 scenario: iOS is outside that release scope.
+
+the follow-up device build, signed build, and strict signature check
+passed. the routing update was installed in place on iPhone without launch.
+independent review found no material issue. owner visual confirmation of
+the corrected routing is pending.
+
 ## files
 
 [shared target](../../../crates/im-gui/src/views/member_menu.rs),

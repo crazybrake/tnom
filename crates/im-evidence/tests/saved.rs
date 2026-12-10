@@ -196,12 +196,15 @@ fn a_note_too_large_for_a_record_is_refused() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut phone, mut bob) = linked(&fixture)?;
     let chat = alice.saved_chat()?;
-    // control characters grow six times in JSON
-    let big = "\u{1}".repeat(22_000);
-    assert!(alice.send(chat.clone(), &big).is_err());
+    let over = "a".repeat(im_wire::MAX_TEXT + 1);
+    assert!(alice.send(chat.clone(), &over).is_err());
+    // control characters grow six times in JSON: the largest text of
+    // them still fits a record of the self group
+    let largest = "\u{1}".repeat(im_wire::MAX_TEXT);
+    alice.send(chat.clone(), &largest)?;
     alice.send(chat, "after")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
-    assert_eq!(notes(&phone)?, vec!["after".to_owned()]);
+    assert_eq!(notes(&phone)?, vec![largest, "after".to_owned()]);
     Ok(())
 }
 

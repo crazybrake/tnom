@@ -2093,8 +2093,9 @@ mod tests {
         assert!(!more_pages(&[]));
         assert!(!more_pages(&vec![record(1024); 31]));
         assert!(more_pages(&vec![record(10); 32]));
-        // two records of 64 KiB fill the frame of a page
-        assert!(more_pages(&[record(65536), record(65536)]));
+        // two records of a quarter frame each fill the frame of a page
+        let quarter = MAX_FRAME / 4;
+        assert!(more_pages(&[record(quarter), record(quarter)]));
     }
 
     #[test]

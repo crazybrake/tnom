@@ -5,6 +5,7 @@ members = [
     "crates/im-core",
     "crates/im-wire",
     "crates/im-net",
+    "crates/im-tor",
     "crates/im-token",
     "crates/im-server",
     "crates/im-tui",
@@ -16,7 +17,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.92"
 version = "0.1.0"
 
 [workspace.dependencies]
@@ -49,6 +50,9 @@ rustls-pki-types = { version = "1.12", default-features = false }
 rcgen = "0.14"
 rpassword = "7"
 qrcode = { version = "0.14", default-features = false }
+arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "compression", "onion-service-client", "pt-client"] }
+tor-hscrypto = { version = "0.49", default-features = false }
+tor-rtcompat = { version = "0.49", default-features = false, features = ["tokio", "rustls"] }
 
 [workspace.dependencies.rustls-webpki]
 version = "0.103.16"

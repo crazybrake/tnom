@@ -1,0 +1,20 @@
+[package]
+name = "im-tor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+arti-client.workspace = true
+futures = "0.3"
+im-core = { path = "../im-core" }
+im-net = { path = "../im-net" }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+tor-hscrypto.workspace = true
+tor-rtcompat.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -142,6 +142,7 @@ do not read whole directories. read only the lines that the task needs.
 | history of a chat, its storage | [`history.rs`](crates/im-core/src/client/history.rs) |
 | move of the history to an own device | [`history_move.rs`](crates/im-core/src/client/history_move.rs) |
 | saved messages | [`saved.rs`](crates/im-core/src/client/saved.rs) |
+| tree of a large group out of its welcome | [`tree_object.rs`](crates/im-core/src/client/tree_object.rs) |
 | VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |
 | TCP and pinned TLS | [`tls.rs`](crates/im-net/src/tls.rs), [`connector.rs`](crates/im-net/src/connector.rs), [`mailbox.rs`](crates/im-net/src/mailbox.rs) |
 | log service | [`crates/im-server/src/lib.rs`](crates/im-server/src/lib.rs) |

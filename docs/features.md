@@ -85,13 +85,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   client asks once for each connection (`Mailboxes::features`,
   `Client::server_features`). `ListedKey.suite` is signed in the key list;
   a suite is 1 to 255 bytes (`SignedKeyList::verify`). `MAX_ANSWER` is
-  184320 bytes (`im-wire`): the answer of a group join is a welcome, which
-  carries the ratchet tree and grows with the group; a welcome over the
-  bound gives `Problem::GroupTooLarge` ("This group is too large to add a
-  person by a link"; test: `a_group_too_large_for_a_link_shows_its_line`)
-  for the manager and no refusal for the joiner, who waits until the answer
-  expires. tests: `im-wire/src/keylist.rs`
-  (`a_key_with_an_empty_suite_is_refused`,
+  184320 bytes (`im-wire`): the answer of a group join is a welcome; a
+  welcome of a large group sends its tree apart in a transfer log
+  (`client/tree_object.rs`; tests:
+  `a_join_by_code_takes_the_tree_from_the_server`,
+  `a_missing_tree_ends_the_join_with_a_problem`,
+  `a_stop_before_the_tree_upload_goes_on`,
+  `a_new_device_takes_the_group_tree_from_the_server`); a welcome over the
+  bound with no transfer log gives `Problem::GroupTooLarge` ("This group is
+  too large to add a person by a link"; test:
+  `a_group_too_large_for_a_link_shows_its_line`) for the manager and no
+  refusal for the joiner, who waits until the answer expires. tests:
+  `im-wire/src/keylist.rs` (`a_key_with_an_empty_suite_is_refused`,
   `a_key_with_a_long_suite_is_refused`), `im-wire/src/lib.rs`
   (`an_answer_of_the_largest_size_fits_an_envelope`,
   `a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`

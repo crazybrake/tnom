@@ -191,15 +191,27 @@ pub(super) fn start_commit(
             .filter(|current| current.title != next.title)
             .map(|_| next.title.clone())
     });
-    let committed =
-        chat_crypto::commit(conn, &gid, &signer, plan, usize::MAX)
-            .map_err(|error| {
-                if error.is::<chat_crypto::RuleBroken>() {
-                    GroupProblem::NotAllowed.into()
-                } else {
-                    error
-                }
-            })?;
+    // A large welcome of a group sends its tree apart; a direct chat
+    // has at most two people.
+    let inline = if chat.kind == GroupKind::Group {
+        super::tree_object::inline_limit()
+    } else {
+        usize::MAX
+    };
+    let committed = chat_crypto::commit(conn, &gid, &signer, plan, inline)
+        .map_err(|error| {
+            if error.is::<chat_crypto::RuleBroken>() {
+                GroupProblem::NotAllowed.into()
+            } else {
+                error
+            }
+        })?;
+    super::tree_object::keep_out(
+        conn,
+        &chat.id,
+        &committed.commit,
+        committed.tree,
+    )?;
     chat.pending_commit = Some(PendingCommit {
         commit: Blob::new(committed.commit)?,
         seq: None,
@@ -1313,7 +1325,7 @@ fn merged(
         return Ok(());
     };
     // The add of an own device sends its welcome by the self group.
-    super::transfer::added(state, index, &pending, (seq, at))?;
+    super::transfer::added(conn, state, index, &pending, (seq, at))?;
     let mut outgoing = Vec::new();
     // A broken chain gives a zero point: the joiner then knows that it
     // cannot check the history either.
@@ -1352,6 +1364,14 @@ fn merged(
             });
         }
     }
+    // A welcome whose tree goes apart waits for the upload.
+    let mut outgoing = super::tree_object::hold_chat_welcomes(
+        conn,
+        &chat_id,
+        state.chats[index].gateway,
+        pending.commit.data(),
+        outgoing,
+    )?;
     // The welcome goes first, so that the access record is not the
     // only thing a stop leaves behind.
     outgoing.sort_by_key(|item| !matches!(item.purpose, Purpose::Welcome));
@@ -1489,21 +1509,39 @@ pub(super) fn join_from_welcome(
     active: &[Vec<u8>],
     (own_leaf, own_root): (&MemberId, &MemberId),
 ) -> Result<bool> {
-    let Some(rest) = data.strip_prefix(WELCOME_MAGIC) else {
+    let Some(super::tree_object::Split {
+        seq,
+        chain: hash,
+        tree: tree_ref,
+        welcome,
+    }) = super::tree_object::split_welcome(data)
+    else {
         return Ok(false);
     };
-    if rest.len() < 40 {
-        return Ok(false);
-    }
-    let (seq, rest) = rest.split_at(8);
-    let (hash, welcome) = rest.split_at(32);
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
+    // A tree on the server is read first, in a step of its own.
+    let tree = match &tree_ref {
+        Some(tree) => match super::tree_object::read_tree(conn, tree)? {
+            Some(bytes) => Some(bytes),
+            None => return Ok(false),
+        },
+        None => None,
+    };
     let Ok((gid, group)) = chat_crypto::join_group(
-        conn, welcome, None, own_leaf, own_root, expected, active,
+        conn,
+        welcome,
+        tree.as_deref(),
+        own_leaf,
+        own_root,
+        expected,
+        active,
     ) else {
         return Ok(false);
     };
+    if let Some(tree) = &tree_ref {
+        super::tree_object::forget_tree(conn, tree)?;
+    }
     chat.own_names = chat_crypto::own_names(conn, &gid)?;
     // The title of the invitation was shown only while the person
     // waited. From now on the group title shows, and a later /title too.

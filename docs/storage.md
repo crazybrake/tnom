@@ -314,6 +314,17 @@ application tables, all inside the encrypted database, represent:
   the next part number, the count of entries put into each chat, and
   `failed`. the key and the tokens are secrets of the encrypted state, as
   the other tokens. a moved line that failed is `MoveFailed`, a local line.
+- the tree of a large group (`client/tree_object.rs`) lives in vault
+  records out of the client state: `tree/out/CHAT` (the tree of the pending
+  commit, with the SHA-256 of the commit, so that it goes only with that
+  commit), `tree/up/DIGEST` (an upload: the chat, the gateway, the key of
+  the parts, their hash and count, the transfer log with its tokens once
+  made, the parts sent, and the welcomes it holds back),
+  `tree/part/DIGEST/N` (the sealed parts), `tree/in/HASH` (a tree that this
+  device read for a welcome; it goes after the join), and
+  `tree/held/HASH/GID` (a welcome of a new own device that waits for its
+  tree). a stop at any point goes on at the next pass: the upload starts at
+  the next part, and a welcome goes only after the last part.
   `own.history_asked` says that the device asked the primary by itself
   once.
 - the stock of chat tokens of a gateway is a list of `{key, token}` in the

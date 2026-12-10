@@ -434,6 +434,23 @@ defines the selected architecture. no push implementation is present yet.
   `an_idle_connection_closes_at_the_idle_timeout`,
   `five_hundred_waiting_watches_run_no_request`.
 
+### i6: the tree of a large group on the server
+
+- attack: the server reads the tree of a group (the credential of each
+  device tells who is in it), or gives the joiner another tree.
+- control: the tree is sealed with XChaCha20-Poly1305 under a random key of
+  32 bytes for each upload; the key goes only in the welcome record, which
+  only the joiner opens. the part number and the part count are in the
+  associated data. the joiner checks the SHA-256 of the parts from the
+  welcome, and MLS checks the tree against the tree hash of the signed
+  group info, so a changed or swapped tree fails.
+- limit: the server sees a transfer log of a size at the time of an add, so
+  it learns about how large the group is. it can hold back the parts; the
+  join then ends with `Problem::GroupTreeMissing`, and the person asks for
+  a new invitation.
+- evidence: `a_changed_part_is_refused`, `a_changed_tree_is_refused`,
+  `a_missing_tree_ends_the_join_with_a_problem`.
+
 ### s3: a lost or stolen own device
 
 - attack: a device of a person is lost or stolen; whoever holds it reads

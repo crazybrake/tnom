@@ -646,6 +646,14 @@ impl Client {
                 first.get_or_insert(error);
             }
         }
+        // The trees of large groups: the uploads of own adds, and the
+        // trees that the welcomes of own devices wait for.
+        if let Err(error) = self.upload_trees() {
+            first.get_or_insert(error);
+        }
+        if let Err(error) = self.fetch_held_trees() {
+            first.get_or_insert(error);
+        }
         // A peer told a newer list: the gateway shows its own now.
         if let Err(error) = self.refresh_told() {
             first.get_or_insert(error);
@@ -942,6 +950,36 @@ impl Client {
             }
             Err(error) => return Err(error),
         };
+        // A welcome with its tree on the server: the tree comes first.
+        // A tree that is gone ends the attempt with a reason.
+        for payload in &records {
+            let Some(tree) = super::tree_object::tree_ref(payload.data())
+            else {
+                continue;
+            };
+            let have = self.vault.transaction(|conn| {
+                super::tree_object::read_tree(conn, &tree)
+            })?;
+            if have.is_some() {
+                continue;
+            }
+            match self.fetch_tree(gateway, &tree) {
+                Ok(()) => {}
+                Err(error)
+                    if error.is::<super::tree_object::TreeGone>() =>
+                {
+                    return self.vault.transaction(|conn| {
+                        let mut state = State::load(conn)?;
+                        let index = state.chat_index(id)?;
+                        let chat = &mut state.chats[index];
+                        super::join::close_attempt(chat);
+                        chat.problem = Some(Problem::GroupTreeMissing);
+                        state.save(conn)
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(id)?;
@@ -1240,6 +1278,7 @@ fn receive(
             // The log accepted the add, so the welcome can go.
             if let Some(pending) = pending {
                 super::transfer::added(
+                    conn,
                     state,
                     index,
                     &pending,

@@ -2322,3 +2322,93 @@ fn an_ended_invitation_closes_its_box_once() -> Result<()> {
     assert_eq!(fixture.shared.count("close_join_box"), closes);
     Ok(())
 }
+
+/// The requests that made a transfer log, as the fixture saw them.
+fn transfer_logs(fixture: &Fixture) -> usize {
+    fixture
+        .shared
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| {
+            request.contains("\"op\":\"create_log\"")
+                && request.contains("\"transfer\"")
+        })
+        .count()
+}
+
+#[test]
+fn a_join_by_code_takes_the_tree_from_the_server() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    Client::test_tree_inline(Some(0));
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let joined = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    Client::test_tree_inline(None);
+    assert_eq!(transfer_logs(&fixture), 1);
+    let seen = view(&carol, &joined);
+    assert_eq!(seen.setup, Setup::Ready);
+    assert_eq!(seen.members.len(), 3);
+    carol.send(joined, "from the tree")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert_eq!(incoming(&alice, &ids[0]), ["from the tree"]);
+    assert_eq!(incoming(&bob, &ids[1]), ["from the tree"]);
+    Ok(())
+}
+
+#[test]
+fn a_missing_tree_ends_the_join_with_a_problem() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    Client::test_tree_inline(Some(0));
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let joined = carol.join(&code)?;
+    for _ in 0..3 {
+        alice.sync()?;
+    }
+    Client::test_tree_inline(None);
+    assert_eq!(transfer_logs(&fixture), 1);
+    // The transfer log lives 7 days.
+    advance_server_clock(8 * 24 * 60 * 60);
+    for _ in 0..2 {
+        let _ = carol.sync();
+    }
+    let seen = view(&carol, &joined);
+    assert_eq!(seen.problem, Some(Problem::GroupTreeMissing));
+    assert_ne!(seen.setup, Setup::Ready);
+    Ok(())
+}
+
+#[test]
+fn a_stop_before_the_tree_upload_goes_on() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    Client::test_tree_inline(Some(0));
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let joined = carol.join(&code)?;
+    alice.stop_before_tree_part(true);
+    for _ in 0..3 {
+        let _ = alice.sync();
+    }
+    let _ = carol.sync();
+    assert_ne!(view(&carol, &joined).setup, Setup::Ready);
+    drop(alice);
+    let mut alice = fixture.reopen("a")?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    Client::test_tree_inline(None);
+    let seen = view(&carol, &joined);
+    assert_eq!(seen.setup, Setup::Ready);
+    assert_eq!(seen.members.len(), 3);
+    Ok(())
+}

@@ -123,6 +123,11 @@ fn welcome_sizes() -> Result<()> {
         .unwrap_or(1)
         .clamp(1, 5);
     println!("devices of each member: {devices}");
+    // The tree of each welcome goes apart, as in a large group.
+    if std::env::var("MEASURE_TREE_APART").is_ok() {
+        Client::test_tree_inline(Some(0));
+        println!("the tree goes apart from each welcome");
+    }
     // The linked devices stay open, so that their leaves stay real.
     let mut linked: Vec<Client> = Vec::new();
     // The members stay open too: each names its features again.

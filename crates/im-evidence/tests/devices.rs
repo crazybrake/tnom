@@ -561,6 +561,27 @@ fn the_new_device_joins_a_group_and_sends() -> Result<()> {
 }
 
 #[test]
+fn a_new_device_takes_the_group_tree_from_the_server() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut alice = fixture.client("a")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut bob, &mut alice, &mut carol])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    Client::test_tree_inline(Some(0));
+    link(&mut alice, &mut phone, &mut [&mut bob, &mut carol], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    Client::test_tree_inline(None);
+    let p_group = only_chat(&phone)?;
+    phone.send(p_group, "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    assert!(incoming(&bob, &ids[0])?.contains(&"from the phone".into()));
+    assert!(incoming(&carol, &ids[2])?.contains(&"from the phone".into()));
+    Ok(())
+}
+
+#[test]
 fn a_reader_group_waits_and_joins_after_promotion() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut bob = fixture.client("b")?;

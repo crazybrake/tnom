@@ -1036,7 +1036,7 @@ fn packaged(
 }
 
 /// A new device joins the chat from the welcome of the add.
-fn welcomed(
+pub(super) fn welcomed(
     conn: &Connection,
     state: &mut State,
     (gid, maker): (&[u8], Option<&MemberId>),
@@ -1062,17 +1062,27 @@ fn welcomed(
         return Ok(());
     }
     let mut arrival = own.arrivals[position].clone();
-    // The tokens at the add replace the tokens of the offer.
-    if let Some(access) = access {
-        arrival.offer.log.write = access.write;
-        arrival.offer.manage = access.manage;
-    }
     // An offer without a gateway is a chat on the gateway of the self
     // group, which both devices share.
     let gateway = match &arrival.offer.gateway {
         Some(connection) => find_or_add(state, connection)?,
         None => state.home()?.id,
     };
+    // A tree on the server is read first; the welcome waits for it.
+    if super::tree_object::hold_arrival(
+        conn,
+        (gid, maker),
+        gateway,
+        payload,
+        (access.clone(), told),
+    )? {
+        return Ok(());
+    }
+    // The tokens at the add replace the tokens of the offer.
+    if let Some(access) = access {
+        arrival.offer.log.write = access.write;
+        arrival.offer.manage = access.manage;
+    }
     // The group of a lost chat has the same ID: it goes first, and it
     // comes back if the join fails.
     if back.is_some() {
@@ -1288,6 +1298,7 @@ fn join_group_chat(
 /// After the add of a device merged on the primary: a system line,
 /// the end of the transfer, and the welcome to the device.
 pub(super) fn added(
+    conn: &Connection,
     state: &mut State,
     index: usize,
     pending: &PendingCommit,
@@ -1349,7 +1360,7 @@ pub(super) fn added(
     if !listed {
         return Ok(());
     }
-    own.outbox.push(SelfApp::Welcome {
+    let app = SelfApp::Welcome {
         version: EVENT_VERSION,
         to: device,
         gid: Blob::new(gid)?,
@@ -1360,7 +1371,20 @@ pub(super) fn added(
             .iter()
             .map(|(member, names)| (member.clone(), names.clone()))
             .collect(),
-    });
+    };
+    // A welcome whose tree goes apart waits for the upload.
+    let (chat_id, gateway) = (chat.id.clone(), chat.gateway);
+    if let Some(app) = super::tree_object::hold_own_welcome(
+        conn,
+        &chat_id,
+        gateway,
+        pending.commit.data(),
+        app,
+    )? {
+        if let Some(own) = state.own.as_mut() {
+            own.outbox.push(app);
+        }
+    }
     Ok(())
 }
 
@@ -2701,9 +2725,16 @@ pub(super) mod tests {
                 title: None,
             })
         };
-        added(&mut state, 0, &pending(id(3))?, (5, 0))?;
-        assert!(state.own.as_ref().unwrap().outbox.is_empty());
-        added(&mut state, 0, &pending(id(2))?, (6, 0))?;
+        let dir = tempfile::tempdir()?;
+        let mut vault = crate::vault::Vault::create(
+            &dir.path().join("v"),
+            b"synthetic transfer password",
+        )?;
+        vault.transaction(|conn| {
+            added(conn, &mut state, 0, &pending(id(3))?, (5, 0))?;
+            assert!(state.own.as_ref().unwrap().outbox.is_empty());
+            added(conn, &mut state, 0, &pending(id(2))?, (6, 0))
+        })?;
         let own = state.own.as_ref().unwrap();
         assert!(matches!(&own.outbox[..], [SelfApp::Welcome { .. }]));
         Ok(())

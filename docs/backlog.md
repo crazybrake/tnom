@@ -1197,9 +1197,7 @@ wishes of the owner, 2026-11-19, for `tnom-gui`:
    line breaks, and its trailing spaces and line breaks, so that a chat has
    no empty lines (also in the owner's `TODO.md`). do it in the core, so
    that the terminal client does the same.
-5. clear a chat: an action that removes all messages of a chat on this
-   device (the deletion rules of one message apply: say if it removes them
-   for this device only or for each member).
+5. clear a chat: moved to "edit the message list in the GUI".
 6. the sender name in a group bubble is bold, not only a little smaller
    than the text (today `text_sender` in
    `crates/im-gui/src/views/theme.rs`).
@@ -1786,12 +1784,68 @@ part 1:
 - the test fixture (`Direct`) does not answer the first `watch` of a
   connection at once, as `tnomd` does.
 
+## reactions to messages
+
+request of 2026-12-10: a person adds a reaction (an emoji) to a message;
+each member sees the reactions under the message, with who added each.
+
+open points:
+
+- the wire form: a reaction is a small record in the chat log that names
+  the target message (as a reply and a deletion do, see "reply to a
+  message"); a second record removes it. a reaction to a deleted or unknown
+  message is dropped.
+- the set: any emoji, or a short fixed list; one or more reactions of one
+  person on one message.
+- no notice and no unread mark for a reaction, or only for a reaction to an
+  own message.
+- the chat list shows the last message, not a reaction.
+- the cost: each reaction is one record in the log (the rate of a log, the
+  quotas of the server).
+- all clients: the terminal (a command and a line under the message), the
+  GUI, and iOS. an older client ignores the record with no damage (a named
+  feature in `hello`).
+
+## delete a message on this side only
+
+request of 2026-12-10: delete a message only for oneself; the other members
+keep it. today Delete removes a message for all members
+(`Client::delete_message`, `client/delete.rs`), and only the own messages
+or the messages a manager can remove. a delete on this side can remove any
+message, also a message of a peer.
+
+open points:
+
+- this device only, or each own device (a record in the self log, as the
+  data of stage 3b); the second is what a person expects.
+- the history moved to a new device (stage 3c) must not bring the message
+  back.
+- `Client::delete_here_entry` (`client/history.rs`) erases one entry on
+  this device; today only the tests call it.
+- the menu of a message gives two actions: "Delete for me" and "Delete for
+  all" (the second only where it is allowed).
+
+## edit the message list in the GUI
+
+request of 2026-12-10 (also item 5 of "messages and keys in the GUI", and
+the iOS request in "iOS chat menu opens message-list editing and chat
+clearing"):
+
+- a mode of selection in the feed: mark several messages, then delete them
+  in one step. Delete for all is on only when each marked message allows
+  it; else only "Delete for me" (see "delete a message on this side only").
+- clear a chat: remove all messages of a chat; the chat itself stays. this
+  is a delete on this side only (each own device); a clear for all members
+  is not wanted (it needs the right to delete each message of the peers).
+- the terminal client: a command to clear a chat, if it costs little.
+
 ## a backup of a profile and its restore
 
-request of 2026-12-03: a backup of all chats of a profile, and a restore
-from it later, for example when a person lost the phone and keeps the
-archive. out of release 0.1 ([release](release.md): 0.1 has no backup of a
-profile).
+request of 2026-12-03, again on 2026-12-10 (a full backup of the data of a
+person, and a restore on another device): a backup of all chats of a
+profile, and a restore from it later, for example when a person lost the
+phone and keeps the archive. out of release 0.1 ([release](release.md): 0.1
+has no backup of a profile).
 
 what the archive holds and what a restore gives:
 
@@ -1805,18 +1859,48 @@ what the archive holds and what a restore gives:
 - the server access (tokens, rights) of the archive can be spent or gone by
   then; the restore needs a voucher or an invitation again.
 
+decisions of 2026-12-10:
+
+- the key of the archive is symmetric only (as the vault: XChaCha20-
+  Poly1305, a key of 256 bits). it comes from a generated recovery key (for
+  example 24 words or a QR code), not from a password that a person chose:
+  a stolen archive gives an attacker unlimited offline tries, and a
+  generated key leaves nothing to try. no public key wraps the key of the
+  archive: a quantum computer breaks X25519 and RSA, but not a symmetric
+  key of 256 bits. the recovery key of scenario B of the multi-device
+  design can be the same key.
+- the archive holds no identity key. a restored profile is a new device or,
+  with no own device left, a new identity that the peers verify again. so a
+  decrypted archive gives the history, but not the power to act as the
+  person.
+- the client tells the person that a message deleted later (also "delete
+  for me") stays in each archive made before; an archive in a cloud lives
+  for years.
+- the threats of the archive go into the threat model: offline tries, old
+  copies, metadata (the size and the date of the archive tell how much the
+  person writes).
+
 the hard points:
 
-- the archive is a secret: encrypted with a key from a password of its own
-  (not the vault password), and its threats go into the threat model (a
-  stolen archive gives the whole history).
 - the form of the archive must outlive versions of the client (as the rule
   of release 0.1 for profiles and the server data).
-- a phone lost with no other own device: the peers must see that the
-  restored profile is the same person (verification again, or a sign from
-  the old identity key kept in the archive).
 - where the archive lives (a file the person keeps, a cloud of the person,
   a server of the person) and how often it is made.
+
+## post-quantum key exchange in MLS
+
+found on 2026-12-10: the chats use the MLS suite
+`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`
+(`crates/im-core/src/chat_crypto/mod.rs`). an attacker that records the
+traffic or the server logs now can read them later with a quantum computer
+("harvest now, decrypt later"): X25519 is not post-quantum. a hybrid suite
+(X25519 with ML-KEM) closes it for the content; Ed25519 signatures matter
+only while they are checked, so they can wait.
+
+open points: the support of hybrid suites in openmls; the size of key
+packages and welcomes (the limits `MAX_ANSWER` and `MAX_ENVELOPE`, see
+"load test findings"); a change of the suite of an existing group (a new
+group, or a move).
 
 ## device events in each chat
 

@@ -51,7 +51,7 @@ state is in the table below.
 | iOS swipe screen mask | [design](specs/2026-12-06-ios-swipe-mask-design.md) | [plan](plans/2026-12-06-ios-swipe-mask.md) | merged into `master`; ancestry verified at `33e1a33` on 2026-12-10; full workspace passed; device check pending |
 | iOS background checks | [design](specs/2026-12-05-ios-background-design.md) | [plan](plans/2026-12-05-ios-background.md) | no app-imposed refresh delay at `a83c048`; startup fixed at `7fc43d6`; unread badge implemented; hidden-chat read regression fixed; real TLS-to-banner and system badge checks passed with a harness runtime grant; locked-iPhone background notification and badge confirmed by owner at `b78b3a3` after about five minutes; energy checks pending; merged to master at `6070f1c` |
 | device lifecycle and verifiable state | [draft ADR](../adr/0005-device-lifecycle-and-verifiable-state.md) | no plan | draft for owner discussion on `docs/keybase-architecture-adr`; no implementation |
-| iOS local rebase onto master | owner request, 2026-12-02 | [record](plans/2026-12-02-ios-local-rebase.md) | local rebase and integration checks complete; not merged |
+| iOS local rebase onto master | owner request, 2026-12-02 | [record](plans/2026-12-02-ios-local-rebase.md) | local rebase and integration checks complete; merged to `master` with `feat/ios-client` (`6ed5549`) |
 | access Accept diagnostics | design in plan; owner report | [plan](plans/2026-12-02-access-accept-diagnostics.md) | Accept confirmed on granting iPhone; recipient access check pending |
 | first chat | [design][first-d] | [plan][first-p] | merged |
 | console UI | [design][console-d] | [plan][console-p] | merged |
@@ -84,12 +84,12 @@ state is in the table below.
 | removal fixes and server statistics | [design](specs/2026-12-05-removal-fixes-and-stats-design.md) | [plan](plans/2026-12-05-removal-fixes-and-stats.md) | merged |
 | device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | merged |
 | load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | merged; run 1 passed, report in `docs/load.md` |
-| iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | work branch; live checks in progress |
-| iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; not merged |
-| iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; not merged |
-| iOS edge back and biometric lifecycle | existing iOS design | [plan](plans/2026-11-21-ios-edge-back.md) | implemented and live checked; not merged |
-| GUI chat order and iOS chat entry | existing iOS design | [plan](plans/2026-11-21-chat-list-recency.md) | implemented and live checked; not merged |
-| iOS pull-down search | existing iOS design | [plan](plans/2026-11-21-ios-pull-search.md) | implemented and live checked; unmerged |
+| iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | merged to `master` with `feat/ios-client` (`6ed5549`); live checks in progress |
+| iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; merged to `master` (`862d447`) |
+| iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; merged to `master` (`862d447`) |
+| iOS edge back and biometric lifecycle | existing iOS design | [plan](plans/2026-11-21-ios-edge-back.md) | implemented and live checked; merged to `master` (`862d447`) |
+| GUI chat order and iOS chat entry | existing iOS design | [plan](plans/2026-11-21-chat-list-recency.md) | implemented and live checked; merged to `master` (`805c398`) |
+| iOS pull-down search | existing iOS design | [plan](plans/2026-11-21-ios-pull-search.md) | implemented and live checked; merged to `master` (`adfaabf`) |
 | iOS chat actions and controls | [design](specs/2026-11-22-ios-chat-actions-design.md) | [plan](plans/2026-11-22-ios-chat-actions.md) | implemented, simulator checked, and installed |
 | iOS notices and verification | live defect reports | [plan](plans/2026-11-28-ios-notices-verification.md) | implemented; automated checks passed; live check pending |
 | iOS chat list actions | design in plan | [plan](plans/2026-11-28-ios-chat-list-actions.md) | implemented; automated checks passed; live check pending |
@@ -128,12 +128,11 @@ the reply with a quote waits for a later stage ([backlog](../backlog.md),
 "reply to a message"). the other candidates are in the
 [backlog](../backlog.md).
 
-the iOS client has a work branch `feat/ios-client`, with its
-[design](specs/2026-11-14-ios-client-design.md) and
-[implementation plan](plans/2026-11-14-ios-client.md). current work checks
-the owner's input reports; the
-[keyboard dismissal plan](plans/2026-11-21-ios-keyboard-dismissal.md)
-covers the first fix. iOS remains outside release 0.1.
+the iOS client is in `master` (its work branch `feat/ios-client` is
+merged), with its [design](specs/2026-11-14-ios-client-design.md) and
+[implementation plan](plans/2026-11-14-ios-client.md). new iOS work goes on
+short branches, as `feat/ios-message-menu`; the live checks of the owner
+are open. iOS remains outside release 0.1.
 
 ## links and references
 

@@ -739,25 +739,24 @@ impl Render for ComposerView {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(input))
-                    .child(
-                        div()
-                            .debug_selector(|| "mobile-send".into())
-                            .child(
-                                super::form_button("mobile-send", cx)
-                                    .focus_ring(keyboard_focus)
-                                    .primary()
-                                    .label("Send")
-                                    .disabled(
-                                        self.model.text.trim().is_empty()
-                                            || self.leave_pending(cx),
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.enter(window, cx)
-                                        },
-                                    )),
-                            ),
-                    ),
+                    .when(!self.model.text.trim().is_empty(), |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "mobile-send".into())
+                                .child(
+                                    super::form_button("mobile-send", cx)
+                                        .focus_ring(keyboard_focus)
+                                        .primary()
+                                        .label("Send")
+                                        .disabled(self.leave_pending(cx))
+                                        .on_click(cx.listener(
+                                            |this, _, window, cx| {
+                                                this.enter(window, cx)
+                                            },
+                                        )),
+                                ),
+                        )
+                    }),
             )
         } else {
             column.child(input)

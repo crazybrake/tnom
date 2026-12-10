@@ -184,7 +184,9 @@ keyboard only if it was open before the dialog. More and Alias immediately
 focus the alias field and request the keyboard. the group-link form also
 requests the keyboard for its first field. the chat message field and Send
 button are hidden behind phone dialogs, then return with the same draft.
-the send-code confirmation remains available inside the composer.
+the send-code confirmation remains available inside the composer. in the
+normal message editor, Send appears as soon as the draft has nonblank text
+and disappears when it becomes empty, including after sending.
 
 sender taps use public primary-action context controls on iOS 17.4 and
 later. iOS 17.0–17.3 uses an anchored native action-sheet fallback; that

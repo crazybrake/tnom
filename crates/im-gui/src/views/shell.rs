@@ -1621,19 +1621,28 @@ mod tests {
     }
 
     #[gpui::test]
-    fn phone_send_and_the_empty_composer_have_equal_height(
-        cx: &mut TestAppContext,
-    ) {
+    fn phone_send_appears_only_for_nonblank_text(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = open(cx, &dir);
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
-        let (_, cx) = main_shell(bridge, cx);
+        let (screen, cx) = main_shell(bridge, cx);
         cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        let empty = cx.debug_bounds("message-input-frame").unwrap();
+        assert!(cx.debug_bounds("mobile-send").is_none());
+        screen.update_in(cx, |s, window, cx| s.focus_composer(window, cx));
+        cx.simulate_input("   ");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mobile-send").is_none());
+        cx.simulate_input("hello");
         cx.run_until_parked();
         let field = cx.debug_bounds("message-input-frame").unwrap();
         let send = cx.debug_bounds("mobile-send").unwrap();
         assert_eq!(field.size.height, send.size.height);
         assert_eq!(field.center().y, send.center().y);
+        assert_eq!(field.size.height, empty.size.height);
+        keys(cx, "cmd-a backspace");
+        assert!(cx.debug_bounds("mobile-send").is_none());
     }
 
     #[gpui::test]

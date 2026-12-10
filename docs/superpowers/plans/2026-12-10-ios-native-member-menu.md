@@ -98,8 +98,27 @@ draft after Esc.
 
 the GUI suite passed: 446 passed, one ignored. the full workspace and
 unchanged native fixtures were not repeated. device build, signing, and
+strict signature verification passed. the update was installed in place on
+iPhone without launch; owner visual confirmation is pending.
+
+## owner-check correction: dynamic Send in normal message entry
+
+the owner asked that normal message entry show Send only after text is
+entered, separately from action dialogs. the phone composer now shows its
+Send button only for nonblank draft text. clearing or sending the draft
+hides the button again. the field keeps the same minimum height; send
+validation, pending-leave restrictions, and desktop behavior are unchanged.
+
+the regression covers empty text, spaces, text, and clearing, plus the
+field/button alignment while Send is visible. existing native input send
+checks cover the UIKit draft path.
+
+the named regression failed before implementation and passed after it.
+the GUI suite passed: 446 passed, one ignored. the full workspace and
+unchanged native fixtures were not repeated. device build, signing, and
 strict signature verification passed. the update was installed in place
-on iPhone without launch; owner visual confirmation is pending.
+on iPhone without launch; owner visual confirmation is pending. release
+scope and scenario marks are unchanged.
 
 ## files
 

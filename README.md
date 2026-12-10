@@ -129,7 +129,8 @@ confirmations remain in force. participant actions opened from a chat keep
 that chat on screen; their forms do not navigate to group Info. phone
 participant forms focus the editable field and open the keyboard. while a
 phone dialog covers the chat, its message field and Send button are hidden;
-closing the dialog restores them with the draft.
+closing the dialog restores them with the draft. in normal phone message
+entry, Send appears only when the draft contains nonblank text.
 
 hold a message or a chat-list row in iOS to open its native UIKit menu
 beside the lifted content. the preview keeps its appearance and starts at

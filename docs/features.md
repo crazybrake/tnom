@@ -643,7 +643,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   phone More and Alias focus the alias field and open the keyboard; the
   group-link form opens the keyboard for its first field. phone dialogs
   hide the chat composer and Send until they close, preserving the draft.
-  the composer keeps its own send-code confirmation. test:
+  in normal phone entry, Send appears only for nonblank draft text. test:
+  `phone_send_appears_only_for_nonblank_text` in Shell. the composer keeps
+  its own send-code confirmation. test:
   `phone_member_forms_hide_chat_send_and_keep_the_draft` in Shell. test:
   `phone_member_forms_accept_input_immediately` in group Info. tests:
   `phone_member_actions_open_over_chat_without_group_info` and

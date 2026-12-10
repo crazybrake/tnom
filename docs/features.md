@@ -40,9 +40,23 @@ change. the state is of 2026-11-21. the file of each module is in the
   `each_app_kind_is_in_the_hand_list` (one sample of each `App` variant
   against `APP_KINDS`).
 - a reject sends a sealed refusal through `Answer` (`seal_refusal`,
-  `open_refusal` in `group/contact.rs`; `Problem::RequestRefused` and
-  `Problem::NoAnswer` in `client.rs`). a welcome that finds the slot
-  answered on its first try marks its person in `Chat.refused_joiners`
+  `open_refusal` in `group/contact.rs`, with `RefusalReason`;
+  `Problem::RequestRefused` and `Problem::NoAnswer` in `client.rs`).
+- the check before an add commit (`start_commit` in `client/group.rs`): at
+  most 300 members (`MAX_MEMBERS`), a commit within `MAX_ENVELOPE`, a
+  welcome with no tree within `MAX_ANSWER`; else `GroupProblem::Full` and
+  nothing pending. the pass of one-time codes refuses each request left out
+  with `RefusalReason::Full`, and the joiner and the group show
+  `Problem::GroupFull`; a device add that does not fit shows it on the
+  group of the maker (`commit_group_add` in `client/transfer.rs`). tests:
+  `a_join_into_a_full_group_is_refused`,
+  `a_commit_over_its_limit_is_refused_before_it_goes_out`,
+  `two_joiners_and_one_place_admit_one`,
+  `an_approval_into_a_full_group_says_full`,
+  `a_device_add_into_a_full_group_leaves_it_unchanged`,
+  `a_full_refusal_opens_as_full`,
+  `a_refusal_with_no_reason_opens_as_refused`. a welcome that finds the
+  slot answered on its first try marks its person in `Chat.refused_joiners`
   (`Outgoing.joiner`, `send_answer` in `client/sync.rs`), and
   `remove_refused` in `client/group.rs` commits the Remove; tests:
   `join_approve_after_reject_on_another_device_removes_the_leaf`,

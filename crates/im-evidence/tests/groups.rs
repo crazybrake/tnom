@@ -2412,3 +2412,123 @@ fn a_stop_before_the_tree_upload_goes_on() -> Result<()> {
     assert_eq!(seen.members.len(), 3);
     Ok(())
 }
+
+/// Alice and Bob still talk in the group: no add took its epoch.
+fn still_talk(
+    alice: &mut Client,
+    bob: &mut Client,
+    ids: &[String],
+) -> Result<()> {
+    alice.send(ids[0].clone(), "still here")?;
+    sync_all(&mut [&mut *alice, &mut *bob])?;
+    sync_all(&mut [&mut *alice, &mut *bob])?;
+    assert!(incoming(bob, &ids[1]).contains(&"still here".to_string()));
+    assert_eq!(view(alice, &ids[0]).members.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_join_into_a_full_group_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    Client::test_add_limits(Some((2, usize::MAX)));
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let joined = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    Client::test_add_limits(None);
+    let seen = view(&carol, &joined);
+    assert_eq!(seen.problem, Some(Problem::GroupFull));
+    assert_ne!(seen.setup, Setup::Ready);
+    assert_eq!(view(&alice, &ids[0]).problem, Some(Problem::GroupFull));
+    assert_eq!(Problem::GroupFull.description(), "This group is full");
+    still_talk(&mut alice, &mut bob, &ids)
+}
+
+#[test]
+fn a_commit_over_its_limit_is_refused_before_it_goes_out() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    // any add commit is larger than 100 bytes
+    Client::test_add_limits(Some((usize::MAX, 100)));
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let joined = carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    Client::test_add_limits(None);
+    let seen = view(&carol, &joined);
+    assert_eq!(seen.problem, Some(Problem::GroupFull));
+    assert_ne!(seen.setup, Setup::Ready);
+    still_talk(&mut alice, &mut bob, &ids)
+}
+
+#[test]
+fn two_joiners_and_one_place_admit_one() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let mut dave = fixture.client("d")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    Client::test_add_limits(Some((3, usize::MAX)));
+    // a one-time code admits with no approval; two codes give two
+    // requests in one pass of the owner
+    let first = alice.create_invite(ids[0].clone(), once())?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let second = alice.create_invite(ids[0].clone(), once())?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let carol_group = carol.join(&first)?;
+    let dave_group = dave.join(&second)?;
+    for _ in 0..3 {
+        sync_all(&mut [&mut alice, &mut bob, &mut carol, &mut dave])?;
+    }
+    Client::test_add_limits(None);
+    let setups =
+        [view(&carol, &carol_group).setup, view(&dave, &dave_group).setup];
+    let problems = [
+        view(&carol, &carol_group).problem,
+        view(&dave, &dave_group).problem,
+    ];
+    assert_eq!(
+        setups.iter().filter(|setup| **setup == Setup::Ready).count(),
+        1
+    );
+    assert_eq!(
+        problems
+            .iter()
+            .filter(|problem| **problem == Some(Problem::GroupFull))
+            .count(),
+        1
+    );
+    assert_eq!(view(&alice, &ids[0]).members.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn an_approval_into_a_full_group_says_full() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), link(5, true))?;
+    carol.join(&code)?;
+    sync_all(&mut [&mut alice, &mut carol])?;
+    assert_eq!(view(&alice, &ids[0]).requests.len(), 1);
+    Client::test_add_limits(Some((2, usize::MAX)));
+    let full = alice.approve(ids[0].clone(), 1).unwrap_err();
+    Client::test_add_limits(None);
+    assert_eq!(problem(&full), Some(GroupProblem::Full));
+    assert_eq!(
+        GroupProblem::Full.description(),
+        "The group is full: it has the most members it can take"
+    );
+    assert_eq!(view(&alice, &ids[0]).requests.len(), 1);
+    still_talk(&mut alice, &mut bob, &ids)
+}

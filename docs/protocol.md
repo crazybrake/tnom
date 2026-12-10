@@ -848,19 +848,35 @@ the approver both know its inputs, so they compare it on another channel.
 the refusal. a manager that rejects a request writes a sealed refusal
 through `Answer` into the answer slot of the request, with its `manage`
 token. the refusal is `nonce (24 bytes)` and XChaCha20-Poly1305 over JSON
-`{"version":1,"request":<SHA-256 of the key package>}`. the key is SHA-256
-over `im-join-refusal-v1`, one zero byte, and the join secret. the joiner
-opens the slot with its read token; a text that opens, names its key
-package, and has version 1 is a refusal, and the joiner shows "Your request
-to join was refused". a refusal for a slot that has an answer already gets
-`conflict` and is dropped. a welcome that gets `conflict` or `invalid` on
-its first try (another device refused first, or the request is gone) cannot
-reach the joiner, but its add commit merged: the manager then commits a
-Remove of that person, and the members see the usual "NAME was removed"
-line. a manager with no `remove` right leaves the leaf. a `conflict` after
-a lost reply can be the own welcome, so it removes nobody. a server without
-the feature `answers` gets no refusal. the joiner of an attempt that ends
-by its time shows "The invitation ended with no answer".
+`{"version":1,"request":<SHA-256 of the key package>,"reason":"refused"}`.
+the key is SHA-256 over `im-join-refusal-v1`, one zero byte, and the join
+secret. the joiner opens the slot with its read token; a text that opens,
+names its key package, and has version 1 is a refusal. `reason` is
+`refused` (a manager refused; the joiner shows "Your request to join was
+refused") or `full` (the group has no room; the joiner shows "This group is
+full"). a refusal of an older build has no `reason` and reads as `refused`;
+an older build skips the field.
+
+the check before an add commit. a commit that adds a person or a device is
+refused before it goes out, with `GroupProblem::Full` ("The group is full:
+it has the most members it can take"), when the group would have more than
+300 members, when the commit is over `MAX_ENVELOPE`, or when the welcome
+with no tree is over `MAX_ANSWER`. nothing is pending then, and the epoch
+stays. an approval shows the problem, and the request waits. the pass that
+admits by one-time codes takes one request less until the commit fits, and
+sends each request left out a refusal `full`; the group chat then shows
+`Problem::GroupFull` ("This group is full"). a device add that does not fit
+ends the move of that group to the device, and the group chat of the device
+that made the add shows `Problem::GroupFull`. a refusal for a slot that has
+an answer already gets `conflict` and is dropped. a welcome that gets
+`conflict` or `invalid` on its first try (another device refused first, or
+the request is gone) cannot reach the joiner, but its add commit merged:
+the manager then commits a Remove of that person, and the members see the
+usual "NAME was removed" line. a manager with no `remove` right leaves the
+leaf. a `conflict` after a lost reply can be the own welcome, so it removes
+nobody. a server without the feature `answers` gets no refusal. the joiner
+of an attempt that ends by its time shows "The invitation ended with no
+answer".
 
 client payloads. a JSON payload that one client writes and another reads
 (`App`, `SelfApp`, `JoinRequest`, `LinkRequest`, `GatewayGrant`, the

@@ -582,6 +582,33 @@ fn a_new_device_takes_the_group_tree_from_the_server() -> Result<()> {
 }
 
 #[test]
+fn a_device_add_into_a_full_group_leaves_it_unchanged() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut bob = fixture.client("b")?;
+    let mut alice = fixture.client("a")?;
+    let ids = group_of(&mut [&mut bob, &mut alice])?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    // any add commit of the group is larger than 100 bytes
+    Client::test_add_limits(Some((usize::MAX, 100)));
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    Client::test_add_limits(None);
+    assert!(phone.snapshot()?.chats.is_empty());
+    let seen = alice
+        .snapshot()?
+        .chats
+        .into_iter()
+        .find(|chat| chat.id == ids[1])
+        .expect("the group of alice");
+    assert_eq!(seen.problem, Some(Problem::GroupFull));
+    alice.send(ids[1].clone(), "still here")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(incoming(&bob, &ids[0])?.contains(&"still here".into()));
+    Ok(())
+}
+
+#[test]
 fn a_reader_group_waits_and_joins_after_promotion() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut bob = fixture.client("b")?;

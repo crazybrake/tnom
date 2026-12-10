@@ -483,6 +483,22 @@ const REFUSAL_VERSION: u16 = 1;
 struct Refusal {
     version: u16,
     request: im_wire::Hash,
+    /// A build before the reason wrote none: a plain refusal.
+    #[serde(default)]
+    reason: RefusalReason,
+}
+
+/// Why a manager refused a request.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalReason {
+    /// A person refused it.
+    #[default]
+    Refused,
+    /// The group has no room for the person.
+    Full,
 }
 
 fn package_hash(package: &[u8]) -> im_wire::Hash {
@@ -491,10 +507,15 @@ fn package_hash(package: &[u8]) -> im_wire::Hash {
 
 /// Encrypts a refusal of the request with this key package. Only a
 /// holder of the invitation secret can make or read one.
-pub fn seal_refusal(secret: &[u8; 32], package: &[u8]) -> Result<Vec<u8>> {
+pub fn seal_refusal(
+    secret: &[u8; 32],
+    package: &[u8],
+    reason: RefusalReason,
+) -> Result<Vec<u8>> {
     let plaintext = Zeroizing::new(serde_json::to_vec(&Refusal {
         version: REFUSAL_VERSION,
         request: package_hash(package),
+        reason,
     })?);
     let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
     let ciphertext = keyed(REFUSAL_LABEL, secret)
@@ -505,27 +526,68 @@ pub fn seal_refusal(secret: &[u8; 32], package: &[u8]) -> Result<Vec<u8>> {
     Ok(sealed)
 }
 
-/// True only for a valid refusal of this build's version that names
-/// the request with this key package.
+/// The reason of a valid refusal of this build's version that names the
+/// request with this key package; none for any other bytes.
 pub fn open_refusal(
     secret: &[u8; 32],
     bytes: &[u8],
     package: &[u8],
-) -> bool {
+) -> Option<RefusalReason> {
     if bytes.len() <= NONCE {
-        return false;
+        return None;
     }
     let (nonce, ciphertext) = bytes.split_at(NONCE);
-    let Ok(plaintext) = keyed(REFUSAL_LABEL, secret)
+    let plaintext = keyed(REFUSAL_LABEL, secret)
         .decrypt(XNonce::from_slice(nonce), ciphertext)
         .map(Zeroizing::new)
-    else {
-        return false;
-    };
-    serde_json::from_slice::<Refusal>(&plaintext).is_ok_and(|refusal| {
-        refusal.version == REFUSAL_VERSION
-            && refusal.request == package_hash(package)
-    })
+        .ok()?;
+    let refusal = serde_json::from_slice::<Refusal>(&plaintext).ok()?;
+    (refusal.version == REFUSAL_VERSION
+        && refusal.request == package_hash(package))
+    .then_some(refusal.reason)
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_refusal_opens_as_full() {
+        let sealed =
+            seal_refusal(&[4; 32], &[1, 2, 3], RefusalReason::Full)
+                .unwrap();
+        assert_eq!(
+            open_refusal(&[4; 32], &sealed, &[1, 2, 3]),
+            Some(RefusalReason::Full)
+        );
+        assert_eq!(open_refusal(&[4; 32], &sealed, &[1, 2, 4]), None);
+    }
+
+    #[test]
+    fn a_refusal_with_no_reason_opens_as_refused() {
+        // the form of a build before the reason
+        #[derive(Serialize)]
+        struct Old {
+            version: u16,
+            request: im_wire::Hash,
+        }
+        let plaintext = serde_json::to_vec(&Old {
+            version: REFUSAL_VERSION,
+            request: package_hash(&[1, 2, 3]),
+        })
+        .unwrap();
+        let nonce = [9; NONCE];
+        let mut sealed = nonce.to_vec();
+        sealed.extend_from_slice(
+            &keyed(REFUSAL_LABEL, &[4; 32])
+                .encrypt(XNonce::from_slice(&nonce), plaintext.as_slice())
+                .unwrap(),
+        );
+        assert_eq!(
+            open_refusal(&[4; 32], &sealed, &[1, 2, 3]),
+            Some(RefusalReason::Refused)
+        );
+    }
 }
 
 #[cfg(test)]

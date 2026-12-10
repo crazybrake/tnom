@@ -680,7 +680,7 @@ mod tests {
     fn a_commit_of_300_members_with_5_devices_fits_a_record() {
         // measured on 2026-12-10 (docs/load.md): about 140 KB, with a
         // margin of a tenth
-        assert!(140_000 * 11 / 10 <= MAX_ENVELOPE);
+        const { assert!(140_000 * 11 / 10 <= MAX_ENVELOPE) };
     }
 
     #[test]

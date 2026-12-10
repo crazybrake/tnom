@@ -168,6 +168,25 @@ about 535 KB (about 715 KB in base64) and a commit of about 140 KB. even
 300 members with one device each, with the commits of the members, give a
 welcome of about 108 KB, over `MAX_ANSWER` (92 160).
 
+the same run with the tree out of each welcome (`MEASURE_TREE_APART=1`, a
+test switch that sends each tree apart; 5 devices; 2026-12-10, release
+build). the tree goes as sealed parts in a transfer log (protocol.md, "the
+tree of a large group"):
+
+| members | leaves | commit (bytes) | welcome (bytes) | tree part (bytes) | add time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 42 | 5017 | 1357 | 14 733 | 64 ms |
+| 20 | 92 | 9702 | 1907 | 32 133 | 117 ms |
+| 40 | 192 | 19 039 | 3007 | 66 861 | 281 ms |
+
+the welcome with no tree grows about 11 bytes for each leaf, and the tree
+about 348. for 300 members with 5 devices (1492 leaves) that gives a
+welcome of about 17 KB, far under `MAX_ANSWER` (184 320), and a tree of
+about 520 KB in 3 parts. the commit (about 140 KB) fits a record
+(`MAX_ENVELOPE`, 262 144). a group over 300 members, or an add whose commit
+or welcome does not fit, is refused before its commit with "This group is
+full".
+
 a large profile (100 chats of 10 000 empty texts): `Client::open` with the
 vault takes 2.0 s; the process holds 775 MiB after the open and 955 MiB
 after the first snapshot. the 775 MiB include 279 MiB that the build of the

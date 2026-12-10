@@ -386,24 +386,24 @@ lists the checks that need a person, a window, and a finger.
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
 delivery receipts, and local identity verification. groups have up to 300
-members (with any number of devices of each member) with the roles owner,
-admin, member, and reader, one-time codes, links that need approval,
-removal, leaving, local member names, own names, aliases, and titles. each
-client shows a grey line for each join, leave, removal, role, title, and
-admin rights change. a former member can join again. a direct chat can be
-deleted; the peer then sees that the person left. the author or a member
-with `delete` deletes a message for all, and the server removes its
-ciphertext. members keep a hash chain over the group log and see when the
-server shows them a different or incomplete history. Up recalls sent input.
-the tests reach 89% of the code lines (2026-11-21, stage D);
-[TESTING.md](TESTING.md) gives the kinds of tests, how to run them, and the
-coverage of each crate. a terminal proof checks real processes; it covers
-complete 32768-byte raw and paced messages, verification, restart,
-recovery, and a group of four people with titles, names, aliases, and
-deletion. each chat has its own identity and its own log on the server. the
-project is not published and not ready for production use: the open work is
-in [docs/backlog.md](docs/backlog.md), and the open defects found on live
-devices are in [BUGS.md](BUGS.md).
+members and about 2500 devices in all (an add over a limit shows "This
+group is full") with the roles owner, admin, member, and reader, one-time
+codes, links that need approval, removal, leaving, local member names, own
+names, aliases, and titles. each client shows a grey line for each join,
+leave, removal, role, title, and admin rights change. a former member can
+join again. a direct chat can be deleted; the peer then sees that the
+person left. the author or a member with `delete` deletes a message for
+all, and the server removes its ciphertext. members keep a hash chain over
+the group log and see when the server shows them a different or incomplete
+history. Up recalls sent input. the tests reach 89% of the code lines
+(2026-11-21, stage D); [TESTING.md](TESTING.md) gives the kinds of tests,
+how to run them, and the coverage of each crate. a terminal proof checks
+real processes; it covers complete 32768-byte raw and paced messages,
+verification, restart, recovery, and a group of four people with titles,
+names, aliases, and deletion. each chat has its own identity and its own
+log on the server. the project is not published and not ready for
+production use: the open work is in [docs/backlog.md](docs/backlog.md), and
+the open defects found on live devices are in [BUGS.md](BUGS.md).
 
 ## components and dependencies
 

@@ -145,6 +145,8 @@ pub enum Problem {
     /// The tree of the group that the welcome named is gone from the
     /// server, or it does not match: the join cannot go on.
     GroupTreeMissing,
+    /// The group has no room for one more person or device.
+    GroupFull,
     /// A commit took this device from the chat by mistake; the primary
     /// adds it again.
     Lost,
@@ -192,6 +194,7 @@ impl Problem {
             Self::GroupTooLarge => {
                 "This group is too large to add a person by a link"
             }
+            Self::GroupFull => "This group is full",
             Self::GroupTreeMissing => {
                 "The data of the group for this join is gone; ask for a \
                  new invitation"
@@ -1645,6 +1648,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn test_tree_inline(limit: Option<usize>) {
         tree_object::set_inline(limit);
+    }
+
+    /// Lower limits of an add for the commits of this thread: the
+    /// members of a group and the bytes of a commit; none is normal.
+    #[cfg(feature = "test-hooks")]
+    pub fn test_add_limits(limits: Option<(usize, usize)>) {
+        group::set_add_limits(limits);
     }
 
     /// Makes sync fail after the service took the new tokens of a

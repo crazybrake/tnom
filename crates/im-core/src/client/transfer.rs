@@ -1550,7 +1550,16 @@ fn commit_group_add(
     match made {
         Ok(()) => {}
         Err(error) if error.is::<rusqlite::Error>() => return Err(error),
-        Err(_) => return Ok(false),
+        Err(error) => {
+            // A full group shows why the device is not in it.
+            if matches!(
+                error.downcast_ref::<super::group::GroupProblem>(),
+                Some(super::group::GroupProblem::Full)
+            ) {
+                chat.problem = Some(super::Problem::GroupFull);
+            }
+            return Ok(false);
+        }
     }
     let pending = chat.pending_commit.as_mut().ok_or_else(invalid)?;
     pending.device = Some(device.clone());

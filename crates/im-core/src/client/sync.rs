@@ -4,7 +4,7 @@ use super::{Client, Delivery, Problem};
 use crate::{
     chat_crypto::{self, KeyChange},
     group::{
-        contact::{open_refusal, open_request},
+        contact::{open_refusal, open_request, RefusalReason},
         load_signer, LogRef, MemberId,
     },
     mailbox::ServiceError,
@@ -999,15 +999,20 @@ impl Client {
             };
             for payload in &records {
                 // A refusal of a manager ends the attempt.
-                if chat.pending_join.as_ref().is_some_and(|pending| {
-                    open_refusal(
-                        &pending.secret.0,
-                        payload.data(),
-                        pending.package.data(),
-                    )
-                }) {
+                let refused =
+                    chat.pending_join.as_ref().and_then(|pending| {
+                        open_refusal(
+                            &pending.secret.0,
+                            payload.data(),
+                            pending.package.data(),
+                        )
+                    });
+                if let Some(reason) = refused {
                     super::join::close_attempt(chat);
-                    chat.problem = Some(Problem::RequestRefused);
+                    chat.problem = Some(match reason {
+                        RefusalReason::Refused => Problem::RequestRefused,
+                        RefusalReason::Full => Problem::GroupFull,
+                    });
                     return state.save(conn);
                 }
                 if group {

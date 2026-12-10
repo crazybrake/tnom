@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use im_core::group::contact::{
     open_refusal, open_request, seal_refusal, seal_request,
     seal_request_bytes, ContactCode, GroupAdmission, JoinRequest,
-    UnsupportedCode, LIFETIME, REQUEST_VERSION,
+    RefusalReason, UnsupportedCode, LIFETIME, REQUEST_VERSION,
 };
 use im_core::group::{GroupKind, InviteKind};
 use im_wire::Fixed;
@@ -401,13 +401,18 @@ fn a_join_request_keeps_its_note() {
 
 #[test]
 fn a_refusal_opens_only_for_its_request() {
-    let sealed = seal_refusal(&[4; 32], &[1, 2, 3]).unwrap();
-    assert!(open_refusal(&[4; 32], &sealed, &[1, 2, 3]));
-    assert!(!open_refusal(&[4; 32], &sealed, &[1, 2, 4]));
-    assert!(!open_refusal(&[5; 32], &sealed, &[1, 2, 3]));
+    let sealed =
+        seal_refusal(&[4; 32], &[1, 2, 3], RefusalReason::Refused)
+            .unwrap();
+    assert_eq!(
+        open_refusal(&[4; 32], &sealed, &[1, 2, 3]),
+        Some(RefusalReason::Refused)
+    );
+    assert!(open_refusal(&[4; 32], &sealed, &[1, 2, 4]).is_none());
+    assert!(open_refusal(&[5; 32], &sealed, &[1, 2, 3]).is_none());
     // A join request under the same secret is no refusal.
     let request = seal_request(&[4; 32], &request(3)).unwrap();
-    assert!(!open_refusal(&[4; 32], &request, &[0; 3]));
+    assert!(open_refusal(&[4; 32], &request, &[0; 3]).is_none());
 }
 
 #[test]

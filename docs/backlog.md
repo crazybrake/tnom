@@ -1762,6 +1762,13 @@ is outside the iOS quality fixes.
 file. found on `feat/async-io` on 2026-12-02; the branch does not touch the
 file.
 
+on 2026-12-10 (`feat/load-fixes`, clippy of Rust 1.99) the same command
+fails in `im-gui` with `too_many_arguments` (10 of 7):
+`ComposerView::native_event` (`views/composer.rs:172`) and
+`phone_composer_event` (`views/root.rs:208`). the branch does not touch
+`im-gui`; the rest of the workspace is clean. fix: put the event fields in
+one struct.
+
 ## async I/O part 1 review residuals
 
 found in the final review of `feat/async-io` on 2026-12-02; not fixed in

@@ -1,5 +1,6 @@
 use im_core::client::{
-    unsafe_display_char, ChatView, GatewayView, RequestView, Snapshot,
+    unsafe_display_char, ChatView, GatewayView, Problem, RequestView,
+    Snapshot,
 };
 use im_core::identity::SYMBOLS;
 
@@ -125,11 +126,21 @@ pub fn chat_gateway_line(
 }
 
 fn gateway_line(gateway: &GatewayView) -> (String, String) {
-    let mut balance =
-        balance_text(gateway.invite_balance, gateway.invite_delayed)
-            .unwrap_or_else(|| "invitations not known yet".to_owned());
-    if gateway.problem.is_some() {
-        balance.push_str(", offline");
+    // the path and the state come first: a narrow panel cuts the end
+    let mut parts = Vec::new();
+    if gateway.via_tor() {
+        parts.push("via Tor".to_owned());
     }
-    (clean_text(&gateway.name), balance)
+    match gateway.problem {
+        Some(Problem::WaitingForTor) => {
+            parts.push("waiting for Tor".into())
+        }
+        Some(_) => parts.push("offline".into()),
+        None => {}
+    }
+    parts.push(
+        balance_text(gateway.invite_balance, gateway.invite_delayed)
+            .unwrap_or_else(|| "invitations not known yet".to_owned()),
+    );
+    (clean_text(&gateway.name), parts.join(", "))
 }

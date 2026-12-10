@@ -124,3 +124,32 @@ fn check_terminal_without_a_terminal_exits_69() {
     let output = im().arg("--check-terminal").output().unwrap();
     assert_eq!(output.status.code(), Some(69));
 }
+
+#[test]
+fn snowflake_and_bridges_flags_conflict() {
+    let output = im()
+        .args(["--snowflake", "--bridges", "/nonexistent"])
+        .env("HOME", "/h")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = text(output.stderr);
+    assert!(error.contains("conflicting options"), "{error}");
+}
+
+#[test]
+fn a_bridges_file_that_cannot_be_read_stops_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = im()
+        .args(["--bridges"])
+        .arg(dir.path().join("missing"))
+        .env("HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = text(output.stderr);
+    assert!(
+        error.contains("The bridges file could not be read"),
+        "{error}"
+    );
+}

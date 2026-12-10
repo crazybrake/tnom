@@ -2573,3 +2573,25 @@ fn hidden_retained_interface_does_not_mark_messages_read() {
     session.perform(Action::MarkRead);
     assert!(session.state.dispatch(Action::MarkRead).is_empty());
 }
+
+#[test]
+fn a_new_bridge_line_joins_the_own_lines() {
+    use im_app::action::Action;
+    use im_core::client::Bridges;
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    state.apply(Event::Bridges(Bridges::Snowflake));
+    let commands = state.dispatch(Action::AddBridge("obfs4 a".into()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetBridges(Bridges::Lines(lines))] if lines == &["obfs4 a"]
+    ));
+    state.apply(Event::Bridges(Bridges::Lines(vec!["obfs4 a".into()])));
+    let commands = state.dispatch(Action::AddBridge("webtunnel b".into()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetBridges(Bridges::Lines(lines))]
+            if lines == &["obfs4 a", "webtunnel b"]
+    ));
+    assert_eq!(state.bridges, Bridges::Lines(vec!["obfs4 a".into()]));
+}

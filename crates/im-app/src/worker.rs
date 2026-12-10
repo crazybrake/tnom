@@ -255,6 +255,8 @@ pub enum Event {
     ServerDown(ChatId),
     /// The state of Tor changed.
     Tor(TorStatus),
+    /// The Tor bridges of the profile, after an unlock or a change.
+    Bridges(Bridges),
     Stopped,
 }
 
@@ -964,6 +966,12 @@ fn sync_online(result: &Result<()>, answered: bool) -> bool {
         || answered
 }
 
+/// The screens learn the bridges of the profile after it is ready.
+fn publish_bridges(client: &Client, events: &SyncSender<Event>) -> bool {
+    let bridges = client.bridges().unwrap_or_default();
+    events.send(Event::Bridges(bridges)).is_ok()
+}
+
 fn publish_ready(
     client: &mut Client,
     snapshot: Snapshot,
@@ -1048,6 +1056,9 @@ fn run(
                                 ) {
                                     return;
                                 }
+                                if !publish_bridges(&opened, &events) {
+                                    return;
+                                }
                                 client = Some(*opened);
                                 if let Some(notice) = notice {
                                     let _ = events
@@ -1088,6 +1099,9 @@ fn run(
                                         snapshot,
                                         &events,
                                     ) {
+                                        return;
+                                    }
+                                    if !publish_bridges(&opened, &events) {
                                         return;
                                     }
                                     client = Some(opened);
@@ -1140,11 +1154,14 @@ fn run(
                     };
                 match saved {
                     Ok(()) => {
-                        tor.choose(bridges);
+                        tor.choose(bridges.clone());
                         if client.is_some() {
                             tor.take_unsaved();
                         }
                         asked = true;
+                        if events.send(Event::Bridges(bridges)).is_err() {
+                            return;
+                        }
                     }
                     Err(problem) => {
                         if events

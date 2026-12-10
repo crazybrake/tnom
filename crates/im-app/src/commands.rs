@@ -1,8 +1,10 @@
 use crate::action::Action;
 use im_core::client::NewDirect;
+use im_core::client::{check_bridges, BridgeProblem, Bridges};
 use im_core::codes::{code_magic, family_of, CodeFamily};
 use im_core::group::{Rights, Role};
 use im_core::server_code::SERVER_CODE_PREFIX;
+use im_net::TorStatus;
 use zeroize::Zeroizing;
 
 pub const LINK_USES: u32 = 50;
@@ -155,6 +157,12 @@ pub const REGISTRY: &[CommandSpec] = &[
         "set",
         "[code-warning on|off]",
         "show the settings or change one",
+        Availability::Always,
+    ),
+    spec(
+        "tor",
+        "[off | snowflake | bridge LINE]",
+        "show Tor or set its bridges",
         Availability::Always,
     ),
     spec("debug", "", "show debug data", Availability::WithDebug),
@@ -702,6 +710,64 @@ pub fn setting_lines(code_warning: bool) -> Vec<String> {
     vec![format!("code-warning: {word}")]
 }
 
+// `/tor off`, `/tor snowflake`, or `/tor bridge LINE`.
+fn tor_action(rest: &str) -> Option<Action> {
+    let (word, line) =
+        rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let line = line.trim();
+    match (word, line.is_empty()) {
+        ("off", true) => Some(Action::SetBridges(Bridges::Off)),
+        ("snowflake", true) => {
+            Some(Action::SetBridges(Bridges::Snowflake))
+        }
+        ("bridge", false) => Some(Action::AddBridge(line.to_owned())),
+        _ => None,
+    }
+}
+
+/// The state of Tor in a few words; none while Tor is off.
+pub fn tor_text(status: &TorStatus) -> Option<String> {
+    match status {
+        TorStatus::Off => None,
+        TorStatus::Connecting(percent) => {
+            Some(format!("Tor: connecting {percent}%"))
+        }
+        TorStatus::Ready => Some("Tor: ready".to_owned()),
+        TorStatus::Failed(reason) => {
+            Some(format!("Tor: failed: {reason}"))
+        }
+    }
+}
+
+/// The lines of `/tor`: the state of Tor and the bridges.
+pub fn tor_lines(status: &TorStatus, bridges: &Bridges) -> Vec<String> {
+    let bridges = match bridges {
+        Bridges::Off => "bridges: off".to_owned(),
+        Bridges::Snowflake => "bridges: snowflake".to_owned(),
+        Bridges::Lines(lines) => {
+            format!("bridges: {} own lines", lines.len())
+        }
+    };
+    vec![
+        tor_text(status).unwrap_or_else(|| "Tor: off".to_owned()),
+        bridges,
+    ]
+}
+
+/// The bridges of a file: one line each; empty lines and lines that
+/// start with `#` are skipped.
+pub fn read_bridges(text: &str) -> Result<Bridges, BridgeProblem> {
+    let lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    let bridges = Bridges::Lines(lines);
+    check_bridges(&bridges)?;
+    Ok(bridges)
+}
+
 fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
     if let Some(found) = group_action(spec.name, rest) {
         return match found {
@@ -736,6 +802,11 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         },
         ("set", true) => Action::ShowSettings,
         ("set", false) => match setting(rest) {
+            Some(action) => action,
+            None => return Parsed::Usage(spec),
+        },
+        ("tor", true) => Action::ShowTor,
+        ("tor", false) => match tor_action(rest) {
             Some(action) => action,
             None => return Parsed::Usage(spec),
         },

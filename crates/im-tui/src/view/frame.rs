@@ -148,6 +148,15 @@ fn status_line(
         vec![Span::raw(" "), Span::styled(mark.to_owned(), mark_style)];
     let dim = style.dim();
     spans.push(Span::styled(" · ", dim));
+    if let Some(text) = im_app::commands::tor_text(&state.tor) {
+        let tone = match state.tor {
+            im_net::TorStatus::Ready => style.good(),
+            im_net::TorStatus::Failed(_) => style.error(),
+            _ => style.warning(),
+        };
+        spans.push(Span::styled(text, tone));
+        spans.push(Span::styled(" · ", dim));
+    }
     if let Some(text) = position(feed) {
         spans.push(Span::styled(text, style.accent()));
         spans.push(Span::styled(" · ", dim));

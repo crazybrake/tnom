@@ -325,7 +325,7 @@ fn a_gateway_line_says_offline() {
     let mut shot = snapshot(Vec::new());
     shot.gateways = vec![down, gateway("new", true, Some((2, 0)))];
     let lines = gateway_lines(&shot);
-    assert!(lines[0].1.ends_with(", offline"), "{}", lines[0].1);
+    assert!(lines[0].1.starts_with("offline, "), "{}", lines[0].1);
     assert!(!lines[1].1.contains("offline"), "{}", lines[1].1);
 }
 

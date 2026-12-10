@@ -14,13 +14,15 @@ seconds.
 ## goals
 
 1. a group has at most 300 members, with any number of devices of each
-   member (up to `MAX_DEVICES`). README.md says so.
-2. an add that the group cannot take (the member limit, or a welcome over
-   the limit of its target) stops before the commit goes out. the joiner
-   gets a clear refusal, and the person who adds sees why.
-3. after a restart of `tnomd`, each client receives again within a few
+   member (up to `MAX_DEVICES`). README.md says so with no condition.
+2. a welcome that is too large for its record carries no tree: the tree
+   goes to the joiner as an encrypted object on the server.
+3. an add that the group cannot take (the member limit, or a commit over
+   `MAX_ENVELOPE`) stops before the commit goes out. the joiner gets a
+   clear refusal, and the person who adds sees why.
+4. after a restart of `tnomd`, each client receives again within a few
    seconds (target: under 10 s from the moment the server listens).
-4. `tnomd --setup` with no terminal says what it made, and the server does
+5. `tnomd --setup` with no terminal says what it made, and the server does
    not end with "Server failed".
 
 ## non-goals
@@ -28,10 +30,10 @@ seconds.
 - the throughput of the server: the one lock of `QueueService`, the fsync
   of each append, `stored_total()`, the work of `watch`. they stay in the
   [backlog](../../backlog.md), "load test findings".
-- the tree of a group out of the welcome (a large object): the way to
-  groups larger than 300; later.
-- a smaller group state in each commit (the member list in the group
-  extension).
+- a smaller commit: the commit grows with each leaf (about 93 bytes),
+  probably because the adds blank the paths of the tree; updates of the
+  paths can fix it later.
+- one leaf for each person instead of one for each device.
 - the test harness items (a warm-up step, the time of a client kill), and
   the memory of a large profile.
 
@@ -40,92 +42,112 @@ seconds.
 - a joiner that waits with no end. today a welcome over `MAX_ANSWER` is
   found after the commit merged (`client/group.rs`, `GroupTooLarge`): the
   joiner is a leaf of the tree, but gets no welcome.
-- a limit in README.md that is true only for people with one device.
+- a tree on the server that the server can read: the tree holds the
+  credential of each device, so it tells who is in the group.
+- frames of megabytes: the memory of the server is `--max-connections`
+  times `MAX_FRAME`.
 
 ## constraints
 
-- release 0.1 is not out: no released client or server holds the old frame
-  limits, so a change of `MAX_FRAME`, `MAX_ENVELOPE`, and `MAX_ANSWER`
-  needs no version step. the server and all clients (terminal, macOS, iOS)
-  take the new values at one time; a server of the owner with the old
-  values refuses the larger frames, so the owner updates the server first.
+- release 0.1 is not out: no released client or server holds the old
+  welcome form or the old frame limits, so a change needs no version step.
+  the server and all clients (terminal, macOS, iOS) change at one time; the
+  owner updates the server first.
 - the server reads a whole frame into memory: the worst case is
   `--max-connections` times `MAX_FRAME`.
-- the stored samples of `samples/0.1.0-pre` must still open (no change of a
-  stored form is planned).
+- the stored samples of `samples/0.1.0-pre` must still open.
+- groups that exist now were made with `use_ratchet_tree_extension(true)`
+  in their stored MLS configuration.
+
+## the numbers
+
+measured on 2026-12-10 ([load.md](../../load.md), "measurements"): a leaf
+costs about 358 bytes in the welcome once the members commit, and a commit
+grows about 93 bytes for each leaf. for 300 members with 5 devices (1492
+leaves): a welcome of about 535 KB with the tree, a commit of about 140 KB.
+with no tree, the welcome holds the group secrets and the group info with
+the group extension (about 137 bytes for each member): about 45 KB.
 
 ## approaches
 
-for the group limit:
-
-- A. a limit of 300 members and an early check of the welcome size; with
-  many devices a group fills earlier, with a clear message.
-- B. a limit of about 150 members and the early check: the number holds for
-  about 3 devices for each member.
-- C. the tree out of the welcome, through the large objects of the server:
-  300 members with 5 devices each, but a new way to join in the protocol.
-- picked: A, with larger frame limits, so that 300 members with 5 devices
-  each fit. the change costs little before the release, and C stays open
-  for larger groups.
-
-for the restart: a lower top pause of the reconnect (with jitter), not a
-signal of the server (a server that is down cannot send one).
-
-for `--setup` with no terminal: go on and say what was made, not stop
-before the profile is made: a setup by a script (a container, systemd) must
-work, and the client start uses vouchers, not the enrollment secret.
+- A. frames of 2 MiB, so that a welcome with the tree fits: rejected, the
+  worst memory of the server is 20 GiB at 10 000 connections, and each add
+  sends half a megabyte in one record.
+- B. a limit of 300 members and of about 450 devices, with the frames of
+  this design: works, but README.md needs two numbers, and a person with
+  more devices meets a limit that has no reason for the person.
+- C. the tree out of the welcome when the welcome is too large, as an
+  encrypted object on the server: picked. MLS lets the joiner take the tree
+  from any source, because the joiner checks it against the tree hash in
+  the signed group info. a member gets only the small welcome; the tree is
+  data that the joiner needs once.
 
 ## design
 
-### 1. group size
+### 1. limits
 
-measure first. extend `welcome_sizes` in
-`crates/im-evidence/tests/measure.rs` with groups whose members have 2 and
-5 devices, and record the bytes of the welcome and of the commit for each
-person and for each device in [load.md](../../load.md). the estimate of the
-talk was about 137 bytes for each member (the group extension) and 127 for
-each device (a leaf of the tree): 300 members with 5 devices give a welcome
-of about 230 KB, about 310 KB in base64.
-
-then set the limits from the numbers, with a margin of at least 10 %:
-
-| limit | now | target (to set from the measure) |
+| limit | now | new |
 | --- | --- | --- |
-| `MAX_ENVELOPE` | 128 KiB | 256 KiB |
-| `MAX_ANSWER` | 90 KiB | so that its frame in base64 fits `MAX_FRAME` |
+| `MAX_ENVELOPE` | 128 KiB | 256 KiB (the commit of 300 x 5) |
 | `MAX_FRAME` | 256 KiB | 512 KiB |
-| `MAX_MEMBERS` (`group/rules.rs`, `group/extension.rs`) | 1000 | 300 |
+| `MAX_ANSWER` | 90 KiB | 180 KiB (its frame in base64 fits `MAX_ENVELOPE`, as now) |
+| `MAX_MEMBERS` (one constant in `group/rules.rs`) | 1000 | 300 |
 
-the existing unit test that an `Answer` frame of `MAX_ANSWER` fits
-`MAX_ENVELOPE` after base64 stays and follows the new values. one constant
-of the member limit is better than two (builder's call where it lives).
+### 2. the tree out of the welcome
 
-### 2. the check before the commit
+the committer makes the welcome with no ratchet tree extension. if the
+welcome with the tree fits its record (`MAX_ANSWER` for a join box answer,
+`MAX_ENVELOPE` for a log record or a self group record), the welcome goes
+as today, with the tree in it: a small group needs no object (builder's
+call: make the welcome twice, or the tree size from the export, to decide).
 
-each add of a person (a join by a code, an approval of an ask, an
-invitation) and each add of a device of a member checks, before the commit
+else:
+
+- at the merge of its own commit, the committer exports the tree of the new
+  epoch (`export_ratchet_tree`) and keeps it with the welcome until the
+  welcome goes out.
+- it encrypts the tree with a new random key of 32 bytes (XChaCha20-
+  Poly1305, as the parts of a history move, `history_move.rs` `seal_part`)
+  and appends it in parts to a new transfer log on the server of the group
+  (`LogKind::Transfer`, `objects.rs`: no record dropped, 7 days of life).
+- the welcome record gets a new form (a new magic): the sequence and the
+  chain point as today, the transfer log, its read token, the key, the
+  count of parts, the SHA-256 of the encrypted parts, then the welcome. the
+  welcome record is encrypted as today, so only the joiner reads the key.
+- the joiner reads the parts, checks the hash, decrypts, and gives the tree
+  to `into_staged_welcome`; openmls checks it against the tree hash of the
+  signed group info. a tree that fails any check ends the join with a
+  problem, as a bad welcome does.
+- each join path uses it: a join by a code, an approval, an invitation, an
+  add of an own device to a group (the self group record).
+- a server with no `transfer-v1`: a welcome too large for its record is
+  refused as in part 3.
+- the groups that exist now: their stored join configuration asks for the
+  tree in the welcome. the builder sets the configuration of a loaded group
+  to the new one (openmls `set_configuration`), or shows why it is not
+  needed.
+
+### 3. the check before the commit
+
+each add of a person and each add of a device checks, before the commit
 goes to the log:
 
 - the member count after the add is at most 300;
-- the welcome fits its target: `MAX_ANSWER` for a join box answer,
-  `MAX_ENVELOPE` for a log record.
+- the commit fits `MAX_ENVELOPE`; the welcome with no tree fits its record.
 
 if a check fails, the commit does not go out: the pending MLS commit is
 cleared, and the group state does not change. then:
 
 - the joiner by a code gets an answer that refuses, with the reason "the
   group is full". the joiner sees a problem with that text, not a wait.
-- the member who adds (the owner, a manager, or an own device that links)
-  sees "the group is full: N members" (or the device count, when the
-  welcome is the limit), in the terminal and the GUI.
-- `Problem::GroupTooLarge` after the commit stays only as a guard, if it
-  can still happen; the builder checks whether it can.
+- the member who adds sees "the group is full", in the terminal and the
+  GUI.
+- `Problem::GroupTooLarge` after the commit stays only as a guard.
 
-the form of the refusal on the wire (a new reason in the answer, or an
-existing refusal) is the builder's call; an older client that gets an
-unknown reason shows a general refusal.
+the refusal gets a reason field with a default, so a refusal with no reason
+reads as a plain refusal.
 
-### 3. reconnect after a server restart
+### 4. reconnect after a server restart
 
 today two pauses double up to 60 s: the watcher of a server (`MAX_BACKOFF`,
 `crates/im-app/src/watcher.rs`) and the sync pass of a server that is down
@@ -142,7 +164,7 @@ today two pauses double up to 60 s: the watcher of a server (`MAX_BACKOFF`,
   5 s, not each 60 s. a connection try is cheap; iOS in the background has
   its own rules and is out of this stage.
 
-### 4. `tnomd --setup` with no terminal
+### 5. `tnomd --setup` with no terminal
 
 today the profile, the TLS key, and the enrollment secret are made, then
 `show_secret` cannot open `/dev/tty`, and the process ends with "Server
@@ -160,26 +182,33 @@ failed".
 README.md (the group limit, the reconnect, the setup with no terminal),
 [architecture.md](../../architecture.md) (the limits table, the pauses),
 [protocol.md](../../protocol.md) (the record and frame limits, the refusal
-reason), [features.md](../../features.md), [load.md](../../load.md) (the
-new measurements), and the [backlog](../../backlog.md) (remove the done
-items of "load test findings").
+reason, the welcome with the tree on the server),
+[storage.md](../../storage.md) and [threat-model.md](../../threat-model.md)
+(the encrypted tree object), [features.md](../../features.md),
+[load.md](../../load.md) (the new measurements), and the
+[backlog](../../backlog.md) (remove the done items of "load test
+findings").
 
 ## tests
 
 - `measure.rs` `welcome_sizes` (ignored, run by hand) with 2 and 5 devices
-  for each member.
-- unit tests of the frame limits in `im-wire`.
-- the group rules: 301 members are refused.
-- an end-to-end test in `im-evidence`: a join by a code into a full group
-  ends with a refusal for the joiner and a message for the owner, and the
-  tree of the group does not change. the same for a device add.
-- a test of the reconnect: a stop of about 10 s and a restart give a
-  receipt within the target.
-- a test of `tnomd --setup` with no terminal: exit code, the text on
-  standard error, no secret in the output.
+  for each member: the welcome with no tree, and the size of the tree.
+- unit tests of the frame limits in `im-wire`; the group rules: 301 members
+  are refused.
+- `chat_crypto` tests: a join with the tree from outside the welcome; a
+  changed tree is refused.
+- end-to-end tests in `im-evidence`: a join by a code with the tree on the
+  server (a test hook makes each welcome take the object path); the same
+  for an own device; a broken or missing tree object ends the join with a
+  problem; a full group refuses a joiner by a code, and the tree of the
+  group does not change.
+- a test of the reconnect: a stop of about 8 s and a restart give a receipt
+  within 7 s.
+- a test of `tnomd --setup` with no terminal: the text on standard error,
+  no secret in the output.
 
 ## left to the builder
 
-the place of the member limit constant, the form of the refusal on the
-wire, the exact values of the limits from the measure, and whether the size
-check makes the welcome once or estimates it.
+the form of the new welcome record, the size of a tree part, how the size
+check decides between the two welcome forms, and how the joiner reads the
+transfer log (with the read token, on the gateway of the group).

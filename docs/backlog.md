@@ -2072,6 +2072,18 @@ its numbers there.
   for the enrollment secret), but it leaves the profile that it made. a
   failed setup should leave no profile, or say what it made.
 
+- an add of a new own device into a group waits (`OldPeer`) until each
+  member of the group names its features again on a pass of its own: a new
+  member cannot read the caps records from before its join. one member who
+  is offline for long holds the device adds of each new member (seen in
+  `welcome_sizes` with `MEASURE_DEVICES`, 2026-12-10). the members could
+  name their features again when they see an add, or the committer could
+  put them in the welcome.
+- a commit grows about 93 bytes for each leaf of the group, not with the
+  log of the leaf count: the adds probably blank the paths of the tree, so
+  a commit encrypts to many single leaves. updates of the paths (an own
+  update commit now and then) could keep it small.
+
 ### load tests: not measured yet
 
 - the peak memory of `tnomd` with concurrent fetches of records of the

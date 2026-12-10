@@ -41,6 +41,11 @@ the owner decided on 2026-11-21:
   for that feature. clients of two or three versions in one chat are
   normal: a record of a newer kind shows in an older client as a line that
   asks for an update, and the chat goes on.
+- Tor (2026-12-10): `tnom` and `tnom-gui` reach a server with a `.onion`
+  address through Tor built into the client (Arti), with optional bridges
+  (Snowflake, obfs4, webtunnel). the address decides the path: an onion
+  address only through Tor, any other address only directly. the server
+  runs behind a standard `tor` program. an async client core stays out.
 - backup: 0.1 has no backup of a profile. the documents and the first start
   tell the users: a profile lives only on its devices; a lost device with
   no second own device is a lost profile.
@@ -150,9 +155,11 @@ and 3c are merged. the order of the work up to the release:
 4. the fixes that the load tests ask for: merged on 2026-12-10 (a group
    limit of 300 with the tree out of the welcome, the check before an add,
    reconnect pauses of at most 5 s, `tnomd --setup` with no terminal).
-5. the live checks of the owner, scenario by scenario (a list of steps for
+5. Tor: onion servers and bridges in `tnom` and `tnom-gui`
+   ([design](superpowers/specs/2026-12-10-tor-design.md)).
+6. the live checks of the owner, scenario by scenario (a list of steps for
    each).
-6. the release steps below.
+7. the release steps below.
 
 ## links and references
 

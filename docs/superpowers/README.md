@@ -5,22 +5,21 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-12-04.
+of 2026-12-10.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
 voucher of the operator or with an invitation of a person who is already
 in. it has five stages, A to E.
 
-last stages: async I/O part 1 (the server on tokio, watch), release data
-(schema versions, samples, the no-backup text), and device removal (any own
-device removes another, with the password) are merged to `master`.
+last stages: removal fixes and server statistics, the load tests (report in
+[load.md](../load.md)), and the security residuals of device removal are
+merged to `master`. the iOS branches `feat/ios-swipe-mask` and
+`feat/ios-message-menu` are merged too (`33e1a33`); iOS stays out of 0.1.
 
-device removal residuals (the rotation of the self log tokens, the return
-of a live own device to its chats) are merged to `master`.
-
-next: removal fixes and server statistics, then the load tests; the order
-up to the release is in [release 0.1](../release.md), "blockers". an async
+next: the fixes that the load tests ask for ([backlog](../backlog.md),
+"load test findings"), then the live checks of the owner, then the release
+steps; the order is in [release 0.1](../release.md), "blockers". an async
 client core is out of 0.1. see [the next stages](#the-next-stages).
 
 ## how a stage goes
@@ -44,12 +43,12 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
-| iOS native composer | [design](specs/2026-12-08-ios-native-composer-design.md) | [plan](plans/2026-12-08-ios-native-composer.md) | implemented at `4fdd7a3` on `feat/ios-message-menu`; 434 GUI checks passed, one ignored; native composer 8 passed; installed without launch; owner positive iPhone check on 2026-12-08; legacy fixture failures recorded; not merged |
-| iOS menu keyboard | retain open composer keyboard across message menus | [menu plan](plans/2026-12-08-ios-message-menu.md) | fixed on `feat/ios-message-menu`; native suite 7 passed plus explicit keyboard regression passed; signed iPhone update installed without launch; owner confirmed keyboard retention on 2026-12-08 (`11221a9`); not merged |
-| iOS touch focus | keyboard indicators retained; touch indicators hidden | [plan](plans/2026-12-08-ios-touch-focus.md) | implemented on `feat/ios-message-menu`; 427 GUI tests passed, one ignored; signed iPhone update installed without launch; owner touch and external-keyboard recheck pending; not merged |
-| iOS native chat-list menu | same UIKit presentation as message menu | [plan](plans/2026-12-08-ios-chat-list-native-menu.md) | implemented on `feat/ios-message-menu`; GUI and native checks passed; signed iPhone update installed; landscape preview-scale fix checked and installed; not launched; owner visual recheck pending; not merged |
-| iOS native message menu | [design](specs/2026-12-08-ios-message-menu-design.md) | [plan](plans/2026-12-08-ios-message-menu.md) | implemented on `feat/ios-message-menu`; workspace, GUI, UIKit and simulator checks passed; signed iPhone update installed; not launched; owner check pending; not merged |
-| iOS swipe screen mask | [design](specs/2026-12-06-ios-swipe-mask-design.md) | [plan](plans/2026-12-06-ios-swipe-mask.md) | implemented and simulator checked on `feat/ios-swipe-mask`; full workspace passed; device check pending; not merged |
+| iOS native composer | [design](specs/2026-12-08-ios-native-composer-design.md) | [plan](plans/2026-12-08-ios-native-composer.md) | implemented at `4fdd7a3` on `feat/ios-message-menu`; 434 GUI checks passed, one ignored; native composer 8 passed; installed without launch; owner positive iPhone check on 2026-12-08; legacy fixture failures recorded; merged to `master` at `33e1a33` |
+| iOS menu keyboard | retain open composer keyboard across message menus | [menu plan](plans/2026-12-08-ios-message-menu.md) | fixed on `feat/ios-message-menu`; native suite 7 passed plus explicit keyboard regression passed; signed iPhone update installed without launch; owner confirmed keyboard retention on 2026-12-08 (`11221a9`); merged to `master` at `33e1a33` |
+| iOS touch focus | keyboard indicators retained; touch indicators hidden | [plan](plans/2026-12-08-ios-touch-focus.md) | implemented on `feat/ios-message-menu`; 427 GUI tests passed, one ignored; signed iPhone update installed without launch; owner touch and external-keyboard recheck pending; merged to `master` at `33e1a33` |
+| iOS native chat-list menu | same UIKit presentation as message menu | [plan](plans/2026-12-08-ios-chat-list-native-menu.md) | implemented on `feat/ios-message-menu`; GUI and native checks passed; signed iPhone update installed; landscape preview-scale fix checked and installed; not launched; owner visual recheck pending; merged to `master` at `33e1a33` |
+| iOS native message menu | [design](specs/2026-12-08-ios-message-menu-design.md) | [plan](plans/2026-12-08-ios-message-menu.md) | implemented on `feat/ios-message-menu`; workspace, GUI, UIKit and simulator checks passed; signed iPhone update installed; not launched; owner check pending; merged to `master` at `33e1a33` |
+| iOS swipe screen mask | [design](specs/2026-12-06-ios-swipe-mask-design.md) | [plan](plans/2026-12-06-ios-swipe-mask.md) | merged into `master`; ancestry verified at `33e1a33` on 2026-12-10; full workspace passed; device check pending |
 | iOS background checks | [design](specs/2026-12-05-ios-background-design.md) | [plan](plans/2026-12-05-ios-background.md) | no app-imposed refresh delay at `a83c048`; startup fixed at `7fc43d6`; unread badge implemented; hidden-chat read regression fixed; real TLS-to-banner and system badge checks passed with a harness runtime grant; locked-iPhone background notification and badge confirmed by owner at `b78b3a3` after about five minutes; energy checks pending; merged to master at `6070f1c` |
 | device lifecycle and verifiable state | [draft ADR](../adr/0005-device-lifecycle-and-verifiable-state.md) | no plan | draft for owner discussion on `docs/keybase-architecture-adr`; no implementation |
 | iOS local rebase onto master | owner request, 2026-12-02 | [record](plans/2026-12-02-ios-local-rebase.md) | local rebase and integration checks complete; not merged |
@@ -105,9 +104,8 @@ state is in the table below.
 
 ## the next stages
 
-the order: removal fixes and server statistics, load tests, the security
-residuals of device removal, the fixes from the load tests, live checks,
-the release ([release 0.1](../release.md)). the iOS client comes later.
+the order: the fixes from the load tests, live checks, the release
+([release 0.1](../release.md)). the iOS client comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

@@ -22,6 +22,10 @@ published master and deleted locally and remotely.
 
 ## progress
 
+- owner reported the merge on 2026-12-10. the branch tip is an ancestor of
+  local `master` at `33e1a33`. this records integration only; existing test
+  results and pending live checks do not change.
+
 - public UIKit probe passed on the booted simulator: its full-window
   concentric radius resolves to 62 points. no private screen API is used.
 - both requested message-menu ideas were recorded separately in the

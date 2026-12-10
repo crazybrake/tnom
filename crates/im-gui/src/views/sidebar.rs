@@ -14,14 +14,14 @@ use gpui_base::ScrollBounce;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollbarHandle;
-use gpui_component::Disableable;
 use gpui_component::{
     v_virtual_list, ActiveTheme, VirtualListScrollHandle,
 };
+use gpui_component::{Disableable, FocusableExt};
 use im_app::action::Action;
 use im_app::view::ViewId;
 use im_core::client::ChatId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -100,6 +100,8 @@ pub struct Sidebar {
     active: Option<ChatId>,
     pub(crate) menu_target: Option<ChatId>,
     hold_menu: Option<Task<()>>,
+    native_rows: Rc<RefCell<Vec<(ChatId, gpui::Hitbox)>>>,
+    native_hold: bool,
     swipe: Option<(ChatId, Pixels)>,
     swiping: Option<(ChatId, Pixels)>,
     tapped: Option<(ChatId, Task<()>)>,
@@ -150,6 +152,8 @@ impl Sidebar {
             active: None,
             menu_target: None,
             hold_menu: None,
+            native_rows: Rc::default(),
+            native_hold: false,
             swipe: None,
             swiping: None,
             tapped: None,
@@ -228,6 +232,48 @@ impl Sidebar {
         }
         self.menu_target = target;
         cx.notify();
+    }
+
+    pub(super) fn native_row(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+    ) -> Option<(ChatId, Bounds<Pixels>)> {
+        if self.swipe.is_some() || self.swiping.is_some() {
+            return None;
+        }
+        let (id, hitbox) = self
+            .native_rows
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(id, h)| {
+                h.is_hovered_at(at, window)
+                    && self.rows.iter().any(|r| &r.id == id)
+            })
+            .cloned()?;
+        self.tapped = None;
+        self.hold_menu = None;
+        self.native_hold = true;
+        Some((id, hitbox.bounds.intersect(&hitbox.content_mask.bounds)))
+    }
+
+    pub(super) fn native_row_bounds(
+        &self,
+        id: &str,
+        window: &Window,
+    ) -> Option<Bounds<Pixels>> {
+        if !self.rows.iter().any(|row| row.id == id) {
+            return None;
+        }
+        self.native_rows.borrow().iter().rev().find_map(|(row, hit)| {
+            let bounds = hit.bounds.intersect(&hit.content_mask.bounds);
+            (row == id
+                && bounds.size.width > px(0.)
+                && bounds.size.height > px(0.)
+                && hit.is_hovered_at(bounds.center(), window))
+            .then_some(bounds)
+        })
     }
 
     fn hold_menu(
@@ -418,6 +464,9 @@ impl Sidebar {
     }
 
     fn tap(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        if self.native_hold {
+            return;
+        }
         self.cancel_group_auto_open(cx);
         let chat = id.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -457,7 +506,12 @@ impl Sidebar {
         }
     }
 
-    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let row = &self.rows[index];
         let swipe_offset = self
             .swipe
@@ -540,6 +594,7 @@ impl Sidebar {
         }
         let id = row.id.clone();
         let menu_id = row.id.clone();
+        let native_rows = self.native_rows.clone();
         let hold_id = row.id.clone();
         let sidebar = cx.weak_entity();
         let text = div()
@@ -611,6 +666,26 @@ impl Sidebar {
                             )
                         },
                         move |bounds, hitbox, window, _| {
+                            let mut rows = native_rows.borrow_mut();
+                            rows.retain(|(id, _)| id != &hold_id);
+                            rows.push((hold_id.clone(), hitbox.clone()));
+                            drop(rows);
+                            let touch_sidebar = sidebar.clone();
+                            let touch_hitbox = hitbox.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::TouchDragEvent,
+                                      phase, window, cx| {
+                                    if phase.bubble()
+                                        && event.phase == gpui::TouchPhase::Started
+                                        && touch_hitbox.is_hovered_at(
+                                            event.start_position, window,
+                                        )
+                                    {
+                                        let _ = touch_sidebar.update(cx,
+                                            |s, _| s.native_hold = false);
+                                    }
+                                },
+                            );
                             let drag_sidebar = sidebar.clone();
                             let drag_chat = hold_id.clone();
                             let drag_hitbox = hitbox.clone();
@@ -654,7 +729,8 @@ impl Sidebar {
                                       phase,
                                       window,
                                       cx| {
-                                    if phase.bubble()
+                                    if !cfg!(target_os = "ios")
+                                        && phase.bubble()
                                         && event.phase
                                             == gpui::TouchPhase::Started
                                         && hitbox.is_hovered_at(
@@ -696,7 +772,11 @@ impl Sidebar {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
+                    // Synthesized touch-down belongs to the release.
+                    if !window.last_input_was_touch() {
+                        this.native_hold = false;
+                    }
                     // a mouse user sees the selection, not a ring.
                     this.cursor = Some(index);
                     this.keyboard = false;
@@ -720,6 +800,7 @@ impl Sidebar {
         let pending = state.leave_pending(&chat) || state.action_pending();
         let label = if row.group { "Leave group" } else { "Delete chat" };
         let trash = super::form_button(("chat-trash", index), cx)
+            .focus_ring(crate::mobile::focus_visible(window, cx))
             .debug_selector(move || format!("chat-trash-{index}"))
             .danger()
             .icon(
@@ -756,21 +837,24 @@ impl Render for Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.native_rows.borrow_mut().clear();
         let row = size(px(1.), theme::text_tokens(cx).row_height);
         if self.rows.len() != self.sizes.len()
             || self.sizes.first().is_some_and(|cached| *cached != row)
         {
             self.sizes = Rc::new(vec![row; self.rows.len()]);
         }
-        self.list_focused = self.focus.is_focused(window);
+        let keyboard_focus = crate::mobile::focus_visible(window, cx);
+        self.list_focused =
+            self.focus.is_focused(window) && keyboard_focus;
         let phone = crate::mobile::is_phone(cx);
         let theme = cx.theme();
         let list = v_virtual_list(
             cx.entity(),
             "chats",
             self.sizes.clone(),
-            |this, range, _, cx| {
-                range.map(|index| this.row(index, cx)).collect()
+            |this, range, window, cx| {
+                range.map(|index| this.row(index, window, cx)).collect()
             },
         )
         .track_scroll(&self.scroll);
@@ -831,6 +915,7 @@ impl Render for Sidebar {
                     .debug_selector(|| "new-chat".into())
                     .child(
                         Button::new("new")
+                            .focus_ring(keyboard_focus)
                             .ghost()
                             .icon(theme::icon(theme::Icon::Plus))
                             .tooltip("New chat")
@@ -886,9 +971,10 @@ impl Render for Sidebar {
                     .when(phone, |row| row.items_center())
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .child(super::form_input(&self.search, cx)),
+                        div().flex_1().child(
+                            super::form_input(&self.search, cx)
+                                .focus_bordered(keyboard_focus),
+                        ),
                     )
                     .when(phone, |row| {
                         row.child(
@@ -896,6 +982,7 @@ impl Render for Sidebar {
                                 "close-list-search",
                                 true,
                             )
+                            .focus_ring(keyboard_focus)
                             .debug_selector(|| "close-list-search".into())
                             .on_click(
                                 cx.listener(|this, _, window, cx| {

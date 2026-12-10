@@ -1,0 +1,55 @@
+name: ComposerTests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  ComposerHost:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - ../../native/Composer.m
+      - ../../native/MessageMenu.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.composer-tests
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  ComposerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - ComposerTests.m
+    dependencies:
+      - target: ComposerHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.composer-tests.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ComposerHost.app/ComposerHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  ComposerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - ComposerUITests.swift
+    dependencies:
+      - target: ComposerHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.composer-ui-tests
+        TEST_TARGET_NAME: ComposerHost
+schemes:
+  ComposerTests:
+    build:
+      targets:
+        ComposerHost: all
+    test:
+      targets:
+        - ComposerTests
+        - ComposerUITests

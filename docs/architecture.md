@@ -177,6 +177,33 @@ band. styled quads retain their original geometry. the aligned last frame
 and idle draws use the original scene. there is no app-content snapshot,
 file write, network operation, or added timer in this rendering path.
 
+iOS message and chat-list context menus share a UIKit interaction on the
+rendering view. painted GPUI hitboxes select a visible bubble or chat row.
+the main-thread C ABI copies its display text into a bounded in-memory
+native buffer and returns an opaque selection token. UIKit owns preview and
+menu layout; actions return the token to Rust for current-chat,
+message-text or row-label, and permission checks. chat row menus keep their
+target separate from the selected chat and read markers. Delete for all
+uses the existing confirmation and worker command. the existing host poll
+validates the menu; no timer, network call, disk write, or worker wait is
+added. inactive and protected-data callbacks dismiss and hide native
+previews before the app retains or closes its session.
+
+on iOS, the message composer is a visible UIKit text view over a GPUI
+layout anchor. UIKit owns editing positions and marked text. the native
+adapter sends full UTF-8 edits with a document token, replacement revision,
+and increasing edit sequence to the current Rust composer. the session
+continues to own per-chat drafts and send rules. the Send button queues a
+native flush; UIKit commits composition before the existing preview-send
+path runs. ordinary model sync does not replace the native document.
+
+existing main-thread host frame and poll callbacks read metadata and update
+native bounds/style. text is copied from Rust only for document
+replacement, and height is measured only when text, width, or font changes.
+no new timer, worker, network call, or storage call is introduced. covered
+chat views hide the editor; lock and profile close clear native text,
+selection, composition, and undo. other inputs retain the GPUI adapter.
+
 ## one sync pass
 
 `Client::pass` in `crates/im-core/src/client/sync.rs`, in this order:

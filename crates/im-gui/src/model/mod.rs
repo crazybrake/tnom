@@ -12,6 +12,7 @@ pub mod layout;
 pub mod members;
 pub mod menu;
 pub mod mobile;
+pub mod native_input;
 pub mod qr;
 pub mod settings;
 pub mod unlock;

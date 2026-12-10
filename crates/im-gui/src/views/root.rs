@@ -189,6 +189,129 @@ impl Root {
         })
     }
 
+    pub fn phone_composer(
+        &self,
+        window: &Window,
+        cx: &App,
+        include_text: bool,
+    ) -> Option<super::NativeComposerSnapshot> {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return None;
+        }
+        let shell = self.chats.as_ref()?.read(cx);
+        if !shell.native_message_allowed(window, cx) {
+            return None;
+        }
+        shell.composer.read(cx).native_snapshot(window, cx, include_text)
+    }
+
+    pub fn phone_composer_event(
+        &mut self,
+        token: u64,
+        revision: u64,
+        sequence: u64,
+        text: &str,
+        command: u32,
+        height: f32,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return false;
+        }
+        let Some(shell) = self.chats.as_ref() else {
+            return false;
+        };
+        let shell = shell.read(cx);
+        let cleanup = !focused && (command == 4 || command == 2);
+        if !cleanup && !shell.native_message_allowed(window, cx) {
+            return false;
+        }
+        let composer = shell.composer.clone();
+        composer.update(cx, |v, cx| {
+            v.native_event(
+                token, revision, sequence, text, command, height, focused,
+                window, cx,
+            )
+        })
+    }
+
+    pub fn phone_message_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<super::PhoneMessageMenu> {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return None;
+        }
+        let shell = self.chats.as_ref()?.clone();
+        if shell.read(cx).native_chat_allowed(window, cx) {
+            return shell.update(cx, |s, cx| {
+                s.native_chat_prepare(at, window, cx)
+            });
+        }
+        let shell = shell.read(cx);
+        if !shell.native_message_allowed(window, cx) {
+            return None;
+        }
+        let feed = shell.feed.clone();
+        feed.update(cx, |feed, cx| feed.native_prepare(at, window, cx))
+    }
+
+    pub fn phone_message_menu_action(
+        &mut self,
+        token: u64,
+        action: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(shell) = self.chats.clone() {
+            if shell
+                .read(cx)
+                .native_chat
+                .as_ref()
+                .is_some_and(|m| m.0 == token)
+            {
+                if action != Some(0)
+                    && (self.phase != Seen::Open || self.flow.shows())
+                {
+                    return false;
+                }
+                return shell.update(cx, |s, cx| {
+                    s.native_chat_action(token, action, window, cx)
+                });
+            }
+        }
+        if action == Some(0) {
+            let feed = self
+                .chats
+                .as_ref()
+                .map(|shell| shell.read(cx).feed.clone());
+            return feed.is_some_and(|feed| {
+                feed.update(cx, |feed, cx| {
+                    feed.native_action(token, 0, cx)
+                })
+            });
+        }
+        if self.phase != Seen::Open || self.flow.shows() {
+            return false;
+        }
+        let Some(shell) = self.chats.as_ref() else {
+            return false;
+        };
+        let shell = shell.read(cx);
+        if !shell.native_message_allowed(window, cx) {
+            return false;
+        }
+        let feed = shell.feed.clone();
+        feed.update(cx, |feed, cx| match action {
+            Some(action) => feed.native_action(token, action, cx),
+            None => feed.native_valid(token, cx),
+        })
+    }
+
     /// A swipe that starts inside the composer belongs to the field.
     pub fn phone_back_touch_allowed(
         &self,
@@ -245,6 +368,9 @@ impl Root {
             self.run(step, cx);
         }
         if phase != self.phase {
+            if crate::mobile::native_composer(cx) && phase != Seen::Open {
+                self.chats = None;
+            }
             self.phase = phase;
             match phase {
                 Seen::Open => {
@@ -480,6 +606,91 @@ mod tests {
     use crate::platform::fake::FakePlatform;
     use gpui::{AppContext, TestAppContext};
     use std::sync::Arc;
+
+    #[gpui::test]
+    fn native_input_covered_chat_accepts_cleanup_but_not_send(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        use im_app::action::Action;
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "Alpha")]);
+            b.session.state.dispatch(Action::SelectChat("a".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let shell = r.chats.as_ref().unwrap().clone();
+                let composer = shell.read(cx).composer.clone();
+                let (token, rev) = composer.read_with(cx, |c, _| {
+                    (c.native.token, c.native.revision)
+                });
+                assert!(r.phone_composer_event(
+                    token, rev, 0, "", 4, 44., true, window, cx
+                ));
+                shell.update(cx, |s, cx| s.show_info(window, cx));
+                assert!(r.phone_composer(window, cx, false).is_none());
+                assert!(r.phone_composer_event(
+                    token, rev, 0, "", 4, 44., false, window, cx
+                ));
+                assert!(!composer.read(cx).native.focused);
+                assert!(!r.phone_composer_event(
+                    token, rev, 1, "bad", 1, 44., false, window, cx
+                ));
+                assert!(r.phone_composer_event(
+                    token,
+                    rev,
+                    2,
+                    "final composition",
+                    2,
+                    44.,
+                    false,
+                    window,
+                    cx
+                ));
+                assert_eq!(
+                    bridge.read(cx).session.state.draft("a"),
+                    "final composition"
+                );
+                bridge.update(cx, |b, _| {
+                    b.session.state.phase =
+                        im_app::state::Phase::Locked { first: false }
+                });
+                r.sync(cx);
+                assert!(
+                    r.chats.is_none(),
+                    "lock discards the native document generation"
+                );
+                assert!(!r.phone_composer_event(
+                    token,
+                    rev,
+                    3,
+                    "late edit",
+                    2,
+                    44.,
+                    false,
+                    window,
+                    cx
+                ));
+            });
+        });
+    }
 
     #[gpui::test]
     fn biometric_opt_in_is_saved_only_after_keychain_succeeds(

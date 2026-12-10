@@ -1,6 +1,7 @@
 #import "Bridge.h"
 #import "Background.h"
 #import "ScreenMask.h"
+#import "MessageMenu.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
@@ -15,6 +16,8 @@
 @property(nonatomic, assign) CGFloat backFrom;
 @property(nonatomic, strong) UIPanGestureRecognizer *searchPull;
 @property(nonatomic, strong) ImEditMenu *editMenu;
+@property(nonatomic, strong) ImMessageMenu *messageMenu;
+@property(nonatomic, strong) ImComposer *composer;
 @property(nonatomic, assign) CGFloat searchStartY;
 @property(nonatomic, assign) BOOL backCommits;
 @property(nonatomic, strong) UIWindow *window;
@@ -46,6 +49,11 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
 }
 
 @implementation ImWindow
+- (void)sendEvent:(UIEvent *)event {
+    ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+    [app.composer handleEvent:event];
+    [super sendEvent:event];
+}
 - (NSArray<UIKeyCommand *> *)keyCommands {
     static NSArray<UIKeyCommand *> *commands;
     static dispatch_once_t once;
@@ -95,6 +103,7 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if (action == @selector(textShortcut:)) {
         ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+        if (app.composer.isFocused) return NO;
         UITextView *input = (__bridge UITextView *)
             gpui_ios_text_input_view(app.gpuiWindow);
         return app.active && input.isFirstResponder && !input.markedTextRange;
@@ -107,7 +116,13 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
 - (void)chatShortcut:(UIKeyCommand *)command {
     ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
     if (!app.active || !app.gpuiWindow) return;
+    [app.composer flush];
     NSNumber *key = command.propertyList;
+    if (app.composer.isFocused && key.unsignedIntValue ==
+        UIKeyboardHIDUsageKeyboardReturnOrEnter) {
+        [app.composer send];
+        return;
+    }
     gpui_ios_handle_key_event(app.gpuiWindow, key.unsignedIntValue,
                               (uint32_t)command.modifierFlags, true);
 }
@@ -195,6 +210,10 @@ static void wakeFrame(void *context) {
     self.window.backgroundColor = UIColor.systemBackgroundColor;
     self.editMenu = [[ImEditMenu alloc] initWithView:controller.view
                                              window:self.gpuiWindow];
+    self.composer = [[ImComposer alloc]
+        initWithView:controller.view window:self.gpuiWindow];
+    self.messageMenu = [[ImMessageMenu alloc]
+        initWithView:controller.view window:self.gpuiWindow];
     UIPanGestureRecognizer *back = [[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(edgeBack:)];
     back.maximumNumberOfTouches = 1;
@@ -354,6 +373,7 @@ static void wakeFrame(void *context) {
     if (self.gpuiWindow && self.active) {
         [self settleBack];
         BOOL needsFrame = gpui_ios_request_frame(self.gpuiWindow);
+        [self.composer poll];
         self.frames.paused = !needsFrame && self.backSettling == 0;
     }
 }
@@ -361,6 +381,9 @@ static void wakeFrame(void *context) {
     if (!self.gpuiWindow) return;
     if (self.active) [self geometry];
     BOOL locking = im_ios_poll();
+    [self.messageMenu validate];
+    if (self.active && !locking) [self.composer poll];
+    else [self.composer suspend:locking || !im_ios_session_open()];
     [self.background poll];
     if (!locking && (self.closingProfile || self.active)) {
         self.closingProfile = NO;
@@ -375,6 +398,7 @@ static void wakeFrame(void *context) {
     }
 }
 - (void)hideContents {
+    [self.composer suspend:!im_ios_session_open()];
     UIWindow *window = self.window;
     if (!window) return;
     if (!self.cover) {
@@ -386,9 +410,11 @@ static void wakeFrame(void *context) {
     [window addSubview:self.cover];
 }
 - (void)resignActive {
+    [self.composer flush];
     if (!self.gpuiWindow) return;
     self.active = NO;
     [self.editMenu dismiss];
+    [self.messageMenu dismiss];
     im_native_biometry_active(false);
     [self hideContents];
     self.backSettling = 0;
@@ -455,6 +481,7 @@ static void wakeFrame(void *context) {
     if (!self.gpuiWindow) return;
     self.active = NO;
     [self.editMenu dismiss];
+    [self.messageMenu dismiss];
     self.backSettling = 0;
     [self hideContents];
     self.background.retained = im_ios_background();

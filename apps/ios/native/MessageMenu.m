@@ -1,0 +1,213 @@
+#import "MessageMenu.h"
+#import "Bridge.h"
+
+@interface ImMessageMenu ()
+@property(nonatomic, weak) UIView *host;
+@property(nonatomic, strong, readwrite)
+    UIContextMenuInteraction *interaction;
+@property(nonatomic, assign) uint64_t token;
+@property(nonatomic, assign) BOOL canDelete;
+@property(nonatomic, assign) uint32_t chatActions;
+@property(nonatomic, assign) uint32_t disabledActions;
+@property(nonatomic, assign) uint32_t kind;
+@property(nonatomic, assign) BOOL leaveBlocked;
+@property(nonatomic, strong) UIView *source;
+@property(nonatomic, strong) UITargetedPreview *preview;
+@property(nonatomic, assign) CGSize hostSize;
+@end
+
+@implementation ImMessageMenu
+- (instancetype)initWithView:(UIView *)view window:(void *)window {
+    self = [super init];
+    if (self) {
+        self.host = view;
+        self.interaction = [[UIContextMenuInteraction alloc]
+            initWithDelegate:self];
+        [view addInteraction:self.interaction];
+    }
+    return self;
+}
+- (BOOL)hasToken:(uint64_t)token {
+    return token != 0 && token == self.token
+        && im_ios_message_menu_valid(token);
+}
+- (UITargetedPreview *)previewForToken:(uint64_t)token {
+    return [self hasToken:token] ? self.preview : nil;
+}
+- (void)choose:(uint32_t)action token:(uint64_t)token {
+    if (![self hasToken:token]) return;
+    im_ios_message_menu_action(token, action);
+    [self dismiss];
+}
+- (UIMenu *)menuForToken:(uint64_t)token {
+    if (![self hasToken:token]) return [UIMenu menuWithChildren:@[]];
+    __weak ImMessageMenu *weakSelf = self;
+    if (self.kind != 0) {
+        NSArray *titles = @[@"", @"Info", @"Invite",
+            @"Invite to my server", @"Rename…", @"Rename group",
+            @"Reset Name",
+            self.kind == 2 ? @"Leave group" : @"Delete chat"];
+        NSArray *icons = @[@"", @"info.circle", @"person.badge.plus",
+            @"server.rack", @"square.and.pencil", @"square.and.pencil",
+            @"arrow.uturn.backward", @"trash"];
+        NSMutableArray<UIMenuElement *> *items = [NSMutableArray new];
+        for (uint32_t code = 1; code <= 7; code++) {
+            if (!(self.chatActions & (1u << code))) continue;
+            UIAction *item = [UIAction actionWithTitle:titles[code]
+                image:[UIImage systemImageNamed:icons[code]]
+                identifier:nil handler:^(__unused UIAction *action) {
+                    [weakSelf choose:code token:token];
+                }];
+            UIMenuElementAttributes attributes = 0;
+            if (code == 7) {
+                attributes |= UIMenuElementAttributesDestructive;
+                if (self.leaveBlocked) {
+                    item.subtitle = @"Transfer ownership before leaving";
+                }
+            }
+            if (self.disabledActions & (1u << code)) {
+                attributes |= UIMenuElementAttributesDisabled;
+            }
+            item.attributes = attributes;
+            [items addObject:item];
+        }
+        return [UIMenu menuWithChildren:items];
+    }
+    UIAction *copy = [UIAction actionWithTitle:@"Copy"
+        image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil
+        handler:^(__unused UIAction *action) {
+            [weakSelf choose:1 token:token];
+        }];
+    NSMutableArray<UIMenuElement *> *items =
+        [NSMutableArray arrayWithObject:copy];
+    if (self.canDelete) {
+        UIAction *remove = [UIAction actionWithTitle:@"Delete for all"
+            image:[UIImage systemImageNamed:@"trash"] identifier:nil
+            handler:^(__unused UIAction *action) {
+                [weakSelf choose:2 token:token];
+            }];
+        remove.attributes = UIMenuElementAttributesDestructive;
+        [items addObject:remove];
+    }
+    return [UIMenu menuWithChildren:items];
+}
+- (UIContextMenuConfiguration *)contextMenuInteraction:
+    (UIContextMenuInteraction *)interaction
+    configurationForMenuAtLocation:(CGPoint)location {
+    [self clear];
+    if (!self.host.window) return nil;
+    ImMessageTarget target = {0};
+    size_t length = im_ios_message_menu(location.x, location.y,
+                                        &target, NULL, 0);
+    // Bound message text and chat labels at the native ABI.
+    if (length == 0 || length > 1024 * 1024) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    size_t copied = im_ios_message_menu(location.x, location.y,
+        &target, data.mutableBytes, data.length);
+    if (copied == 0 || copied > data.length) return nil;
+    NSString *text = [[NSString alloc] initWithBytes:data.bytes
+        length:copied encoding:NSUTF8StringEncoding];
+    if (!text || target.token == 0) return nil;
+    CGRect rect = CGRectIntersection(self.host.bounds,
+        CGRectMake(target.x, target.y, target.width, target.height));
+    if (CGRectIsEmpty(rect) || CGRectIsNull(rect)) return nil;
+    if (target.kind != 0) {
+        UIEdgeInsets safe = self.host.safeAreaInsets;
+        CGFloat available = self.host.bounds.size.width
+            - safe.left - safe.right;
+        CGFloat limit = MIN(340, MAX(1, available - 32));
+        if (self.host.bounds.size.width > self.host.bounds.size.height) {
+            limit = MIN(limit, MAX(1, (available - 64) / 2));
+        }
+        // Keep the leading row content at its original pixel scale.
+        rect.size.width = MIN(rect.size.width, limit);
+    }
+    self.token = target.token;
+    self.canDelete = target.canDelete;
+    self.chatActions = target.chatActions;
+    self.disabledActions = target.disabledActions;
+    self.kind = target.kind;
+    self.leaveBlocked = target.leaveBlocked;
+    self.hostSize = self.host.bounds.size;
+    // The compositor snapshot keeps the source content's appearance.
+    UIView *source = [self.host resizableSnapshotViewFromRect:rect
+        afterScreenUpdates:NO withCapInsets:UIEdgeInsetsZero];
+    if (!source) {
+        [self clear];
+        return nil;
+    }
+    source.frame = rect;
+    source.userInteractionEnabled = NO;
+    source.accessibilityLabel = text;
+    source.isAccessibilityElement = YES;
+    source.layer.cornerRadius = 14;
+    source.layer.cornerCurve = kCACornerCurveContinuous;
+    source.clipsToBounds = YES;
+    self.source = source;
+    [self.host addSubview:source];
+    UIPreviewParameters *parameters = [UIPreviewParameters new];
+    parameters.backgroundColor = UIColor.clearColor;
+    parameters.visiblePath = [UIBezierPath
+        bezierPathWithRoundedRect:source.bounds cornerRadius:14];
+    self.preview = [[UITargetedPreview alloc] initWithView:source
+                                             parameters:parameters];
+    uint64_t token = self.token;
+    __weak ImMessageMenu *weakSelf = self;
+    return [UIContextMenuConfiguration
+        configurationWithIdentifier:@(token)
+        previewProvider:nil
+        actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+            return [weakSelf menuForToken:token];
+        }];
+}
+- (UITargetedPreview *)contextMenuInteraction:
+    (UIContextMenuInteraction *)interaction
+    previewForHighlightingMenuWithConfiguration:
+    (UIContextMenuConfiguration *)configuration {
+    return [self previewForToken:[(NSNumber *)configuration.identifier
+        unsignedLongLongValue]];
+}
+- (UITargetedPreview *)contextMenuInteraction:
+    (UIContextMenuInteraction *)interaction
+    previewForDismissingMenuWithConfiguration:
+    (UIContextMenuConfiguration *)configuration {
+    return [self previewForToken:[(NSNumber *)configuration.identifier
+        unsignedLongLongValue]];
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+    willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+    animator:(id<UIContextMenuInteractionAnimating>)animator {
+    uint64_t token = [(NSNumber *)configuration.identifier
+        unsignedLongLongValue];
+    __weak ImMessageMenu *weakSelf = self;
+    void (^clear)(void) = ^{
+        if (weakSelf.token == token) [weakSelf clear];
+    };
+    if (animator) [animator addCompletion:clear];
+    else clear();
+}
+- (void)clear {
+    uint64_t token = self.token;
+    self.token = 0;
+    self.preview.view.hidden = YES;
+    self.source.hidden = YES;
+    [self.source removeFromSuperview];
+    self.source = nil;
+    self.preview = nil;
+    if (token) im_ios_message_menu_action(token, 0);
+}
+- (void)dismiss {
+    [self.interaction dismissMenu];
+    [self clear];
+}
+- (void)validate {
+    if (self.token && (![self hasToken:self.token]
+        || !CGSizeEqualToSize(self.hostSize, self.host.bounds.size))) {
+        [self dismiss];
+    }
+}
+- (void)dealloc {
+    [self.source removeFromSuperview];
+    [self.host removeInteraction:self.interaction];
+}
+@end

@@ -77,6 +77,8 @@ pub struct Shell {
     pub(super) phone_chat_close: Option<Task<()>>,
     pub(super) phone_info_open: Option<Task<()>>,
     pub(super) phone_info_close: Option<Task<()>>,
+    pub(super) native_chat:
+        Option<(u64, ChatId, String, gpui::Bounds<Pixels>)>,
     phone_open_sequence: u64,
     phone_circle_chats: Option<Vec<ChatId>>,
     /// A chat window moves when a person drags its header; the press
@@ -140,7 +142,7 @@ impl Shell {
                 window,
                 |this, _, event: &FeedEvent, window, cx| {
                     let FeedEvent::Member(member, action) = event else {
-                        window.dismiss_virtual_keyboard();
+                        this.dismiss_keyboard(window, cx);
                         return;
                     };
                     let (member, action) = (member.clone(), *action);
@@ -182,7 +184,7 @@ impl Shell {
                         bridge.session.state.take_chat_left(this.view)
                     })
                 {
-                    window.dismiss_virtual_keyboard();
+                    this.dismiss_keyboard(window, cx);
                     this.phone_info_open = None;
                     this.finish_info_close(window, cx);
                     this.open_list(window, cx);
@@ -288,7 +290,7 @@ impl Shell {
                         .view_in(this.view)
                         .active
                         .clone();
-                    window.dismiss_virtual_keyboard();
+                    this.dismiss_keyboard(window, cx);
                     cx.notify();
                 },
             ),
@@ -349,6 +351,7 @@ impl Shell {
             phone_chat_close: None,
             phone_info_open: None,
             phone_info_close: None,
+            native_chat: None,
             phone_open_sequence: 0,
             phone_circle_chats,
             bar_press: None,
@@ -585,7 +588,11 @@ impl Shell {
             self.sidebar
                 .update(cx, |list, cx| list.hide_search(window, cx));
         }
-        self.focus_composer(window, cx);
+        if window.last_input_was_keyboard() {
+            self.focus_composer_keyboard(window, cx);
+        } else {
+            self.focus_composer(window, cx);
+        }
         cx.notify();
     }
 
@@ -639,7 +646,7 @@ impl Shell {
         if self.phone_chat_close.is_some() {
             return;
         }
-        window.dismiss_virtual_keyboard();
+        self.dismiss_keyboard(window, cx);
         if !crate::mobile::is_phone(cx) || cx.reduce_motion() {
             self.open_list(window, cx);
             return;
@@ -676,13 +683,47 @@ impl Shell {
         focus.focus(window, cx);
     }
 
+    pub(super) fn dismiss_keyboard(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if crate::mobile::native_composer(cx) {
+            self.composer.update(cx, |composer, cx| {
+                composer.native.dismiss_request += 1;
+                composer.native.focused = false;
+                cx.notify();
+            });
+        }
+        window.dismiss_virtual_keyboard();
+    }
+
     pub(crate) fn focus_composer(
         &self,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let input = self.composer.read(cx).input.clone();
-        input.update(cx, |input, cx| input.focus(window, cx));
+        if crate::mobile::native_composer(cx) {
+            let input = self.composer.read(cx).input.clone();
+            gpui::Focusable::focus_handle(&input, cx).focus(window, cx);
+        } else {
+            let input = self.composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    pub(super) fn focus_composer_keyboard(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.focus_composer(window, cx);
+        if crate::mobile::native_composer(cx) {
+            self.composer.update(cx, |composer, cx| {
+                composer.native.focus_request += 1;
+                cx.notify();
+            });
+        }
     }
 
     pub(crate) fn focus_search(
@@ -761,7 +802,7 @@ impl Shell {
             self.finish_info_close(window, cx);
             return;
         }
-        window.dismiss_virtual_keyboard();
+        self.dismiss_keyboard(window, cx);
         self.phone_info_close =
             Some(cx.spawn_in(window, async |this, cx| {
                 cx.background_executor().timer(PHONE_NAV_CLOSE).await;
@@ -797,7 +838,7 @@ impl Shell {
         if self.chat_settings_close.is_some() {
             return;
         }
-        window.dismiss_virtual_keyboard();
+        self.dismiss_keyboard(window, cx);
         if cx.reduce_motion() {
             self.chat_appearance = None;
         } else {
@@ -898,7 +939,7 @@ impl Shell {
             });
         if phone_search {
             if let Some(arrows) =
-                SearchBar::floating_arrows(&self.search, cx)
+                SearchBar::floating_arrows(&self.search, window, cx)
             {
                 column = column.child(arrows);
             }
@@ -1426,7 +1467,7 @@ mod tests {
         let dismissals = Rc::new(Cell::new(0));
         let seen = dismissals.clone();
         let _events = cx.update(|_, cx| {
-            let feed = screen.read(cx).feed.clone();
+            let feed = screen.read_with(cx, |s, _| s.feed.clone());
             cx.subscribe(&feed, move |_, event, _| {
                 if matches!(event, FeedEvent::DismissKeyboard) {
                     seen.set(seen.get() + 1);
@@ -1477,6 +1518,54 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         check_feed_tap(cx, true, false, 1);
+    }
+
+    #[gpui::test]
+    fn phone_input_ring_follows_keyboard_and_touch(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::Focusable;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(844.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.focus_composer(window, cx);
+            });
+        });
+        let ring = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                crate::mobile::focus_visible(window, cx)
+            })
+        };
+        assert!(!ring(cx), "initial phone focus must not draw a ring");
+        keys(cx, "left");
+        assert!(ring(cx), "keyboard navigation shows the input ring");
+        cx.simulate_input("keep draft");
+        let field = cx.debug_bounds("message-input-frame").unwrap();
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(55),
+                phase,
+                position: field.center(),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        assert!(
+            !ring(cx),
+            "touch hides the ring without blurring the input"
+        );
+        cx.update(|window, cx| {
+            let input = screen.read(cx).composer.read(cx).input.clone();
+            assert!(input.read(cx).focus_handle(cx).is_focused(window));
+            assert_eq!(input.read(cx).value().as_str(), "keep draft");
+        });
+        keys(cx, "left");
+        assert!(ring(cx));
     }
 
     #[gpui::test]
@@ -1941,6 +2030,212 @@ mod tests {
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(performed, ["Search hi", "ClosePanel"]);
+    }
+
+    #[gpui::test]
+    fn native_message_menu_keeps_pending_and_failed_text_copyable(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()));
+        });
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.simulate_input("keep this draft");
+        let send = cx.debug_bounds("mobile-send").unwrap().center();
+        cx.simulate_click(send, Default::default());
+        cx.run_until_parked();
+        let feed = screen.read_with(cx, |s, _| s.feed.clone());
+        let at = cx.debug_bounds("send-preview-bubble").unwrap().center();
+        let preview = bridge.read_with(cx, |b, _| {
+            b.session.state.send_previews("b")[0].message.id.clone()
+        });
+        for failed in [false, true] {
+            if failed {
+                bridge.update(cx, |b, cx| {
+                    b.session.state.apply(Event::PreviewSendFailed(
+                        "b".into(),
+                        preview.clone(),
+                    ));
+                    cx.notify();
+                });
+                cx.run_until_parked();
+            }
+            cx.update(|window, cx| {
+                feed.update(cx, |f, cx| {
+                    let selected = f
+                        .native_prepare(at, window, cx)
+                        .expect("pending or failed text has a menu");
+                    assert!(!selected.can_delete);
+                    assert!(f.native_action(selected.token, 1, cx));
+                    assert_eq!(
+                        cx.read_from_clipboard()
+                            .unwrap()
+                            .text()
+                            .as_deref(),
+                        Some("keep this draft")
+                    );
+                });
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn native_message_menu_allows_find_in_feed_but_not_results(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |shell, cx| {
+                shell.search.update(cx, |search, cx| {
+                    search.show(window, cx);
+                    search.results = false;
+                });
+                assert!(shell.native_message_allowed(window, cx));
+                shell.search.update(cx, |search, _| {
+                    search.results = true;
+                });
+                assert!(!shell.native_message_allowed(window, cx));
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn native_input_chat_entry_keeps_software_keyboard_closed(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.run_until_parked();
+        assert_eq!(
+            screen.read_with(cx, |s, cx| s
+                .composer
+                .read(cx)
+                .native
+                .focus_request),
+            0
+        );
+    }
+
+    #[gpui::test]
+    fn native_input_keeps_command_bindings_on_its_anchor(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.simulate_keystrokes("cmd-f");
+        cx.run_until_parked();
+        assert!(screen.read_with(cx, |s, cx| s.search.read(cx).open));
+    }
+
+    #[gpui::test]
+    fn native_input_send_flushes_before_preview_and_keeps_newer_draft(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.perform(Action::SelectChat("b".into()));
+        });
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let composer = screen.read(cx).composer.clone();
+            composer.update(cx, |c, cx| {
+                let (token, rev) = (c.native.token, c.native.revision);
+                assert!(c.native_event(
+                    token,
+                    rev,
+                    1,
+                    "uncorrected",
+                    0,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(!c.native_event(
+                    token,
+                    rev,
+                    1,
+                    "tnom:SU1MTkswMDQAAAAA",
+                    3,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+            });
+        });
+        cx.run_until_parked();
+        let send = cx.debug_bounds("mobile-send").unwrap().center();
+        cx.simulate_click(send, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("send-preview-bubble").is_none());
+        cx.update(|window, cx| {
+            let composer = screen.read(cx).composer.clone();
+            composer.update(cx, |c, cx| {
+                assert_eq!(c.native.send_request, 1);
+                let (token, rev) = (c.native.token, c.native.revision);
+                assert!(c.native_event(
+                    token,
+                    rev,
+                    2,
+                    "corrected 🌍",
+                    1,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(c.native_event(
+                    token,
+                    rev,
+                    3,
+                    "next draft",
+                    0,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("send-preview-bubble").is_some());
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .draft("b")
+                .to_owned()),
+            "next draft"
+        );
     }
 
     #[gpui::test]

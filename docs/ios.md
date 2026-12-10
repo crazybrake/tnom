@@ -70,13 +70,36 @@ emphasizes the current match. a search match keeps its highlight border
 when its message has focus. Results shows snippets around the matching
 text; tap one to jump to its message. a back swipe or the cross exits
 search. the message field uses the same rounded border and focus ring as
-search.
+search. chat focus indicators appear only during keyboard navigation. a
+touch hides these indicators while retaining logical focus, the text caret,
+and the draft. search matches keep their highlighting.
 
 sheets with a Close action show a cross in the upper-right corner. the
 settings panel opens in the center and leaves part of the previous screen
 visible. its content scrolls below a fixed title row. settings fade out to
 close. the Info back button completes the same rightward slide as a back
 swipe. with Reduce Motion, these transitions happen immediately.
+
+entering a chat by touch keeps the software keyboard closed. tap the
+message field to open it; keyboard navigation can focus it explicitly.
+
+the message composer uses a visible UIKit `UITextView`; the other fields
+continue through the GPUI input adapter. UIKit owns message text editing,
+selection, cursor movement, marked text, undo/redo, and system edit menus.
+autocorrection and spelling follow the system keyboard settings. paste
+inserts plain text and retains the existing refusal of device-link codes.
+the field grows from one to five lines, then scrolls. Return inserts a
+line; Cmd-Return sends. the empty field's Up recalls history; while walking
+history, Up and Down move between drafts. Tab and Shift-Tab leave the
+native field through the chat's existing focus order.
+
+Rust holds the per-chat draft and preview-send rules. an opaque document
+token and replacement revision reject stale native callbacks. ordinary sync
+does not replace UIKit text or selection. Send flushes composition before
+reading the draft, and delayed clear acknowledgements cannot erase newer
+typing. the native view is hidden over covered chats and cleared on profile
+close or lock. the existing host frame/poll callbacks update its layout
+without adding a timer or I/O to typing.
 
 ## chats, invitations, and settings
 
@@ -138,13 +161,47 @@ is restored even when the text is unchanged. NSString reads use explicit
 byte lengths so embedded NUL cannot discard later text.
 
 
-the owner chose centered popup windows on 2026-11-28. all app-owned menus
-and dialogs use the center of the available phone area: chat actions,
-message actions, member actions, forms, Settings, participant information
-and verification. a long menu scrolls its keyboard selection into view.
-panels cap their height and scroll when the keyboard or landscape leaves
-little room. Reachability still needs a separate check on a physically
-lowered screen.
+message and chat-list row long presses use the same UIKit context-menu
+component. a compositor snapshot retains the selected bubble's color,
+shape, time, and status. UIKit lifts it from its source position and places
+Copy and, when allowed, Delete for all nearby, adjusting for screen edges.
+there is no separate centered text card. a tall message uses its visible
+source region. deletion retains the existing confirmation. desktop and
+keyboard menus retain their existing entry points. opening or closing a
+message menu does not dismiss an already open keyboard or clear its draft.
+UIKit owns menu layout and gestures.
+
+a held chat row keeps the original text and circle size. wide row previews
+crop their trailing edge so the system can place actions nearby without
+shrinking the content. the leading avatar, title, and preview stay at the
+source scale. Info opens that chat's Info page. other row actions use the
+existing forms over the list, without changing the selected chat or read
+markers. group-owner and pending-leave guards remain; a blocked leave is
+disabled and explains that ownership must be transferred. Delete chat and
+Leave group still ask for confirmation. the swipe-to-trash path stays
+separate.
+
+[MessageMenu](../apps/ios/native/MessageMenu.m) copies the visible message
+text or row label through the [Rust host](../apps/ios/rust/src/lib.rs). the
+feed exposes current-frame hit targets, including clipping and overlay
+occlusion. a selection token binds actions to one chat and message; actions
+recheck the current text and deletion permission. the host's existing poll
+dismisses a stale menu. background, protected-data loss, and window size
+changes also dismiss it. preview objects stay in memory and are hidden on
+dismissal.
+
+run `bash apps/ios/test-message-menu.sh SIMULATOR-UUID` for the synthetic
+native host's contract and long-press UI tests. it uses no real profile or
+network service. this is separate from a check in the actual GPUI chat or
+on a physical device.
+
+the owner chose centered popup windows on 2026-11-28. other app-owned menus
+and dialogs use the center of the available phone area: header chat
+actions, member actions, forms, Settings, participant information and
+verification. a long menu scrolls its keyboard selection into view. panels
+cap their height and scroll when the keyboard or landscape leaves little
+room. Reachability still needs a separate check on a physically lowered
+screen.
 
 the chat list uses compact title and preview line boxes with a thin
 translucent separator between rows, inset to the text. a chat with no
@@ -372,13 +429,13 @@ the renderer constructor's configuration argument. it connects GPUI's
 virtual keyboard hooks to UIKit and uses length-aware NSString creation for
 clipboard writes. camera/video modules are enabled to satisfy backend
 references, but the app does not use them or request camera/microphone
-permissions. the native adapter replaces GPUI's hidden UITextView when its
-secure-input mode changes. the backend hands over its retained pointer and
-window callback link. preparation checks the pinned input-slot declaration,
-initialization, and uses. text forwarding and composition remain upstream.
-clearing the secure flag on the old object alone left the password
-suggestion above ordinary text input in the UIKit reproducer. repeated
-typing does not replace the input.
+permissions. for fields that still use GPUI, the native adapter replaces
+its hidden UITextView when its secure-input mode changes. the backend hands
+over its retained pointer and window callback link. preparation checks the
+pinned input-slot declaration, initialization, and uses. text forwarding
+and composition remain upstream. clearing the secure flag on the old object
+alone left the password suggestion above ordinary text input in the UIKit
+reproducer. repeated typing does not replace the input.
 
 moving chat and Info surfaces cover the full window, with their contents
 kept in the safe area, including when the keyboard is visible. UIKit
@@ -645,6 +702,31 @@ and [push capability][apns-register].
 [apns-connect]: https://developer.apple.com/documentation/usernotifications/establishing-a-connection-to-apns
 [apns-send]: https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns
 [apns-register]: https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns
+
+## native composer checks
+
+[the native composer suite](../apps/ios/tests/composer/ComposerTests.m)
+checks selection, emoji replacement, native cut/paste, undo/redo, document
+reset, marked text, send ordering, privacy hiding, five-line growth, and
+text size. [UI tests](../apps/ios/tests/composer/ComposerUITests.swift)
+exercise actual typing, multiline Return, Send, and message menus with an
+open keyboard. these use a profile-free fixture with the production native
+adapter. Rust `native_input_` tests cover revisions, stale edits, per-chat
+drafts, paste refusal, preview send, and newer typing after send.
+
+```sh
+# Run the profile-free native composer checks on an explicit simulator.
+bash apps/ios/test-composer.sh SIMULATOR-UUID
+```
+
+on 2026-12-08 the signed update was installed on iPhone without launch by
+the installer. the owner tried it, reported that input is now much better,
+and approved the commit. the follow-up touch-entry fix keeps the software
+keyboard closed until the field is tapped.
+
+these checks do not establish the quality of every keyboard language,
+third-party keyboard, or autocorrection dictionary. record the owner's
+phone check separately from fixture and build results.
 
 ## checks and known limits
 

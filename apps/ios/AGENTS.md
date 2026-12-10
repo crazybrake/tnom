@@ -20,6 +20,8 @@ host does not implement messaging or storage.
 | chat list, pull search, plus button | [sidebar][sidebar], [new chat actions][new-chat] |
 | create or join from a code | [new chat actions][new-chat], [session][session], [app state][state] and [worker][worker] |
 | chat actions, group title, member cards | [chat actions][chat-menu], [permissions][chat-model], [Info][info], [group Info][group-info] |
+| native message and chat-row context menus | [UIKit menu](native/MessageMenu.m), then [feed][feed] and [Rust bridge][ios-lib] |
+| native message editor | [UIKit composer](native/Composer.m), [Rust ABI](rust/src/composer.rs), and [draft bridge][composer] |
 | message input, history, and find | [composer][composer], [feed][feed], [search][search] |
 | styles and sheet behavior | [shared controls][views], [theme][theme] |
 | app and chat settings | [app settings][devices], [navigation][shell], [chat settings][info], [color controls][appearance] |
@@ -43,7 +45,9 @@ every screen, menu, and sheet must work with an external keyboard. provide
 a visible focus indicator and a predictable Tab and Shift-Tab order for
 interactive controls. support keyboard activation for all actions that a
 touch can perform. Esc dismisses the top menu or sheet or returns to the
-previous screen.
+previous screen. in chat screens, show focus indicators for keyboard
+navigation and hide them after touch. retain logical focus, the text caret,
+and the draft.
 
 Return in a single-line form field runs the primary action with the same
 validation as the button. for example, Return in the New group name field

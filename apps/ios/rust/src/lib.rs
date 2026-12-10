@@ -2,6 +2,7 @@
 #![cfg(target_os = "ios")]
 
 mod platform;
+mod composer;
 
 use gpui::{
     div, point, px, AnyWindowHandle, App, AppContext, Application,
@@ -161,6 +162,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         bind_text_keys(cx);
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
+        cx.set_global(im_gui::mobile::NativeComposer);
         cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
         let bridge = cx.new(|_| bridge);
         let opened =
@@ -197,10 +199,20 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
 fn with_active_root(
     action: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>) -> bool,
 ) -> bool {
+    with_root(false, action)
+}
+
+fn with_root(
+    cleanup: bool,
+    action: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>) -> bool,
+) -> bool {
     update(|cx| {
         let Some(shared) = cx.try_global::<Shared>() else { return false };
         let screen = shared.screen.read(cx);
-        if !screen.active || shared.bridge.read(cx).session.is_locking() {
+        if !cleanup
+            && (!screen.active
+                || shared.bridge.read(cx).session.is_locking())
+        {
             return false;
         }
         let Some(root) = screen.content.clone() else { return false };
@@ -212,6 +224,83 @@ fn with_active_root(
             .unwrap_or(false)
     })
     .unwrap_or(false)
+}
+
+#[repr(C)]
+pub struct MessageTarget {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    token: u64,
+    can_delete: bool,
+    chat_actions: u32,
+    disabled_actions: u32,
+    kind: u32,
+    leave_blocked: bool,
+}
+
+/// Output pointers are writable for their stated lengths for this call.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_message_menu(
+    x: f32,
+    y: f32,
+    target: *mut MessageTarget,
+    text: *mut u8,
+    capacity: usize,
+) -> usize {
+    if target.is_null() || !x.is_finite() || !y.is_finite() {
+        return 0;
+    }
+    let mut length = 0;
+    with_active_root(|root, window, cx| {
+        let Some(menu) =
+            root.phone_message_menu(point(px(x), px(y)), window, cx)
+        else {
+            return false;
+        };
+        length = menu.text.len();
+        unsafe {
+            target.write(MessageTarget {
+                x: menu.bounds.origin.x.into(),
+                y: menu.bounds.origin.y.into(),
+                width: menu.bounds.size.width.into(),
+                height: menu.bounds.size.height.into(),
+                token: menu.token,
+                can_delete: menu.can_delete,
+                chat_actions: menu.chat_actions,
+                disabled_actions: menu.disabled_actions,
+                kind: menu.kind,
+                leave_blocked: menu.leave_blocked,
+            });
+            if !text.is_null() && capacity >= length {
+                std::ptr::copy_nonoverlapping(
+                    menu.text.as_ptr(),
+                    text,
+                    length,
+                );
+            }
+        }
+        true
+    });
+    length
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_message_menu_valid(token: u64) -> bool {
+    with_active_root(|root, window, cx| {
+        root.phone_message_menu_action(token, None, window, cx)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_message_menu_action(
+    token: u64,
+    action: u32,
+) -> bool {
+    with_root(action == 0, |root, window, cx| {
+        root.phone_message_menu_action(token, Some(action), window, cx)
+    })
 }
 
 /// A UIKit edge gesture queries first, then commits on completion.

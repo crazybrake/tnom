@@ -123,6 +123,14 @@ list keeps its own background through the home indicator area. the mask
 limits solid fills to their visible area to avoid repeated full-screen GPU
 work during navigation.
 
+hold a message or a chat-list row in iOS to open its native UIKit menu
+beside the lifted content. the preview keeps its appearance and starts at
+the message position, with placement adjusted at the screen edges. wide
+chat-row previews crop their trailing edge to keep text and circles at
+their normal size. Copy copies the text. Delete for all appears only when
+allowed and still asks for confirmation. the menu closes when the app
+becomes inactive or the selected message is no longer current.
+
 the [iOS client](docs/ios.md) in `apps/ios/` reuses the macOS views and
 core, with one-window phone navigation, safe areas, keyboard layout,
 explicit Send, and background profile locking. the native host uses
@@ -150,6 +158,18 @@ protected data is available. a protected-data lock blocks profile resume
 until iOS signals that the data is available. each iOS biometric unlock
 makes one request. a refusal leaves the profile locked and offers password
 entry. iOS text follows the system text-size setting, including in chats.
+
+the iOS message field uses a native UIKit editor with system selection,
+Copy/Cut/Paste, undo/redo, and keyboard autocorrection according to system
+settings. Rust retains per-chat drafts and the existing send checks.
+Return inserts a line; Cmd-Return or Send submits the message.
+
+opening and closing a message menu keeps an already open keyboard and the
+message draft available.
+
+iOS chat focus indicators appear for keyboard navigation and disappear
+after a touch. the text caret and draft remain available.
+
 pull down on the chat list at its top or tap Chats to reveal the list
 search. use the magnifying glass inside a chat to search messages and move
 between matches with the outlined round arrow buttons. the keyboard stays
@@ -166,41 +186,42 @@ the first chat screen after unlock, even offline. chat circles get
 automatic colors and can be customized per chat. swipe the panel handle
 down or tap outside to close it. the iOS Chats header displays the
 connection state. chat rows keep titles and last messages together, omit an
-empty preview, and use a thin inset separator. all app-owned menus and
+empty preview, and use a thin inset separator. other app-owned menus and
 dialogs open in the center of the available phone area, including above the
 keyboard. long content scrolls within the panel. hold a chat in the iOS
-list to highlight the row and open a menu headed by its name, with one
-short tactile pulse before the menu appears. swipe a row left to reveal a
-red trash button; tap it to ask for deletion or leave. Rename edits the
-shared title for a group owner and the local name for other members.
-non-owners can only read the shared title. Delete chat and Leave group ask
-for confirmation. all actions except Info open directly over the current
-screen. cancel keeps the selected chat and list position. a drag scrolls
-without opening the menu. Shift-F10 opens the same actions with an external
-keyboard. verification opens above Info and chat Settings; the participant
-card closes first. Esc or Not now closes verification while the underlying
-page stays open. after accepting a direct invitation, setup waits for the
-other person to open the app. the chat explains this wait; phone Info keeps
-Verify disabled with an explanation until the connection is ready. new-chat
-notifications show the chat name; terminal keyboard hints stay in the
-terminal. after unlocking, iOS returns to the list or chat that was open
-before the app closed. tap the chat header to slide into Info. the first
-chat opened after startup has the same slide as later entries. chat Info
-shows the full server endpoint on a separate line from the invitation
-limit. a missing limit is reported as not received, without implying zero
-invitations. after a successful group leave, iOS returns to Chats. sending
-to the group pauses while the leave is pending. when other members remain,
-Info tells the owner to transfer ownership before leaving. the ellipsis
-highlights while pressed and opens a centered sheet when chat actions are
-available. Create group opens the keyboard. Return submits the title and
-opens the new group after creation if you are still in the chat list. if
-you open another chat while creation is pending, the new group appears in
-the list and your current chat stays open. the chat list springs back at
-its scroll limits. in landscape, the title and Create share a row above the
-keyboard. Invite someone and the rename forms open the keyboard for the
-name. **Rename** opens over the current screen and shows the new title
-locally once saved. in the `+` panel, choose **Paste the code** to use a
-code from the clipboard. a group link offers an optional note before
+list to lift the row and open native actions next to it, in the same style
+as a message menu. the preview keeps its title, circle, and text at their
+normal size. opening this menu does not open or mark the chat read. swipe a
+row left to reveal a red trash button; tap it to ask for deletion or leave.
+Rename edits the shared title for a group owner and the local name for
+other members. non-owners can only read the shared title. Delete chat and
+Leave group ask for confirmation. all actions except Info open directly
+over the current screen. cancel keeps the selected chat and list position.
+a drag scrolls without opening the menu. Shift-F10 opens the same actions
+with an external keyboard. verification opens above Info and chat Settings;
+the participant card closes first. Esc or Not now closes verification while
+the underlying page stays open. after accepting a direct invitation, setup
+waits for the other person to open the app. the chat explains this wait;
+phone Info keeps Verify disabled with an explanation until the connection
+is ready. new-chat notifications show the chat name; terminal keyboard
+hints stay in the terminal. after unlocking, iOS returns to the list or
+chat that was open before the app closed. tap the chat header to slide into
+Info. the first chat opened after startup has the same slide as later
+entries. chat Info shows the full server endpoint on a separate line from
+the invitation limit. a missing limit is reported as not received, without
+implying zero invitations. after a successful group leave, iOS returns to
+Chats. sending to the group pauses while the leave is pending. when other
+members remain, Info tells the owner to transfer ownership before leaving.
+the ellipsis highlights while pressed and opens a centered sheet when chat
+actions are available. Create group opens the keyboard. Return submits the
+title and opens the new group after creation if you are still in the chat
+list. if you open another chat while creation is pending, the new group
+appears in the list and your current chat stays open. the chat list springs
+back at its scroll limits. in landscape, the title and Create share a row
+above the keyboard. Invite someone and the rename forms open the keyboard
+for the name. **Rename** opens over the current screen and shows the new
+title locally once saved. in the `+` panel, choose **Paste the code** to
+use a code from the clipboard. a group link offers an optional note before
 joining. on iOS, invitation and device-link codes use the system font and
 can be copied or scanned as QR codes. tap outside an input sheet to dismiss
 it. the password screen has a switch for biometric unlock on future opens.

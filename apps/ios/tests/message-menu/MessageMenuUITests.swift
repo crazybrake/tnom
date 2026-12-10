@@ -1,0 +1,127 @@
+import XCTest
+
+final class MessageMenuUITests: XCTestCase {
+    func testLongPressShowsNativeActionsAndCopyDismisses() {
+        let app = XCUIApplication()
+        app.launch()
+        let message = app.staticTexts["fixture-message-0"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        message.press(forDuration: 1)
+        let copy = app.buttons["Copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        copy.tap()
+        XCTAssertFalse(copy.waitForExistence(timeout: 1))
+        XCTAssertEqual(message.value as? String, "chosen 1")
+    }
+
+    func testBottomAndLongMessageKeepNativeActionsReachable() {
+        let app = XCUIApplication()
+        app.launch()
+        for index in [1, 2] {
+            let message = app.staticTexts["fixture-message-\(index)"]
+            message.press(forDuration: 1)
+            let copy = app.buttons["Copy"].firstMatch
+            XCTAssertTrue(copy.waitForExistence(timeout: 3))
+            XCTAssertTrue(copy.isHittable)
+            let delete = app.buttons["Delete for all"].firstMatch
+            XCTAssertTrue(delete.isHittable)
+            copy.tap()
+        }
+    }
+    func testChatRowLongPressUsesNativeMenuAndRenameAction() {
+        let app = XCUIApplication()
+        app.launch()
+        let row = app.staticTexts["fixture-message-3"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1)
+        let rename = app.buttons["Rename…"].firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Info"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["Delete chat"].firstMatch.isHittable)
+        rename.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "chosen 4")
+    }
+    func testMessageMenuKeepsOpenKeyboardAndDraft() {
+        let app = XCUIApplication()
+        app.launch()
+        let input = app.textFields["fixture-composer"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("keep draft")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        app.staticTexts["fixture-message-0"].press(forDuration: 1)
+        let copy = app.buttons["Copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        copy.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertEqual(input.value as? String, "keep draft")
+        input.typeText("!")
+        XCTAssertEqual(input.value as? String, "keep draft!")
+        app.staticTexts["fixture-message-0"].press(forDuration: 1)
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.1))
+            .tap()
+        XCTAssertFalse(copy.waitForExistence(timeout: 1))
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        input.typeText("?")
+        XCTAssertEqual(input.value as? String, "keep draft!?")
+    }
+
+    private func avatarWidth(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return 0 }
+        let width = cg.width
+        let height = cg.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress,
+                width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo:
+                    CGBitmapInfo.byteOrder32Big.rawValue |
+                    CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(cg, in: CGRect(x: 0, y: 0,
+                width: width, height: height))
+        }
+        var left = width
+        var right = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                let at = (y * width + x) * 4
+                if bytes[at] > 247 && bytes[at + 1] > 67
+                    && bytes[at + 1] < 87 && bytes[at + 2] < 8 {
+                    left = min(left, x)
+                    right = max(right, x)
+                }
+            }
+        }
+        return max(0, right - left + 1)
+    }
+
+    func testLandscapeChatPreviewKeepsOriginalContentScale() {
+        let app = XCUIApplication()
+        app.launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let landscape = NSPredicate { _, _ in
+            app.frame.width > app.frame.height
+        }
+        expectation(for: landscape, evaluatedWith: app)
+        waitForExpectations(timeout: 5)
+        let row = app.staticTexts["fixture-message-3"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let before = avatarWidth(app.screenshot().image)
+        XCTAssertGreaterThan(before, 80)
+        row.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Info"].firstMatch
+            .waitForExistence(timeout: 3))
+        let shot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let after = avatarWidth(shot.image)
+        print("row preview avatar width: \(before) -> \(after) pixels")
+        XCTAssertGreaterThanOrEqual(Double(after), Double(before) * 0.95,
+            "native preview must not shrink the row content")
+    }
+}

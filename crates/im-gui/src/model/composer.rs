@@ -26,6 +26,10 @@ pub struct Composer {
 }
 
 impl Composer {
+    pub fn walking_history(&self) -> bool {
+        self.walking
+    }
+
     /// Adds a pasted text at the end. A device link code never goes
     /// into `text`; another code stays there, and the send asks first.
     pub fn paste(&mut self, text: &str) -> PasteResult {

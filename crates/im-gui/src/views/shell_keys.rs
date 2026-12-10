@@ -85,6 +85,11 @@ fn list_field_key(key: Key) -> bool {
 impl Shell {
     // The zone of the focus, and true when a text field has it.
     fn zone(&self, window: &Window, cx: &App) -> (Zone, bool) {
+        if crate::mobile::native_composer(cx)
+            && self.composer.read(cx).native.focused
+        {
+            return (Zone::Composer, true);
+        }
         let sidebar = self.sidebar.read(cx);
         if sidebar.focus.is_focused(window) {
             (Zone::List, false)
@@ -352,7 +357,7 @@ impl Shell {
                     list.start_filter(letter, window, cx)
                 })
             }
-            Move::ToComposer => self.focus_composer(window, cx),
+            Move::ToComposer => self.focus_composer_keyboard(window, cx),
             Move::None => {}
         }
         cx.notify();
@@ -379,6 +384,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::native_composer(cx) && zone != Zone::Composer {
+            self.dismiss_keyboard(window, cx);
+        }
         match (zone, chat) {
             (Zone::List, _) | (_, false) => self.focus_list(window, cx),
             (Zone::Header, true) => self.header_focus.focus(window, cx),
@@ -386,7 +394,9 @@ impl Shell {
                 let focus = self.feed.read(cx).focus.clone();
                 focus.focus(window, cx)
             }
-            (Zone::Composer, true) => self.focus_composer(window, cx),
+            (Zone::Composer, true) => {
+                self.focus_composer_keyboard(window, cx)
+            }
             (Zone::Info, true) => {
                 let info = self.info.read(cx);
                 let focus = if info.is_group(cx) {
@@ -441,6 +451,26 @@ impl Shell {
             }
         }
         true
+    }
+
+    pub(super) fn native_message_allowed(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        crate::mobile::is_phone(cx)
+            && !self.covered(cx)
+            && self.layout(window, cx).chat
+            && self.layers(window, cx).iter().all(|layer| {
+                *layer == Layer::Search
+                    && self.search.read(cx).open
+                    && !self.search.read(cx).results
+            })
+            && self.phone_back_offset == px(0.)
+            && self.phone_open_timer.is_none()
+            && self.phone_info_open.is_none()
+            && self.phone_info_close.is_none()
+            && self.phone_chat_close.is_none()
     }
 
     pub(super) fn phone_back_touch_allowed(

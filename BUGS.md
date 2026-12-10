@@ -14,14 +14,9 @@ cause: not investigated.
 requested fix: cursor movement, insertion, and deletion must use the same
 text position.
 
-## iOS chats show unwanted focus
-
-owner report on 2026-12-08: focus in chats is not needed.
-
-cause and exact affected controls: not investigated.
-
-requested behavior: remove unwanted chat focus. keep this requirement
-separate from the message text cursor defect above.
+the native-composer change replaces message editing with `UITextView`.
+fixture tests check selection and emoji replacement; the owner's exact
+phone sequence remains a live follow-up. other fields still use GPUI.
 
 ## an accidental invitation to a server cannot be recalled in iOS
 

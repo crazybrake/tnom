@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "Composer.h"
 
 int im_ios_start(const char *profile);
 bool im_ios_poll(void);

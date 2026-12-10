@@ -356,20 +356,6 @@ section "native UI for the iOS client".
 see the [iOS handover](ios-handoff-2026-11-14.md) for exact source state,
 checks, evidence, signing, safety constraints, and next-session guidance.
 
-## iOS message menu keeps the selected message and actions visible
-
-owner request on 2026-12-05, with Telegram and WhatsApp as visual examples:
-a long press on a message should lift that message above the chat and move
-it into a visible position. place its context menu next to the selected
-message so actions such as Copy and Delete are immediately visible and
-reachable. adjust the presentation position when there is not enough space;
-do not leave the person to scroll or guess where the menu opened. keep the
-selected message visible together with its actions.
-
-the screenshots are visual references for movement and placement. this
-request does not add their other actions or reactions to the current scope.
-status: backlog only; no implementation in the swipe-mask task.
-
 ## iOS chat menu opens message-list editing and chat clearing
 
 owner request on 2026-12-06: the chat's ellipsis menu should also open a
@@ -399,6 +385,24 @@ the source comparison with HEAD was inconclusive because the runner
 reported older test statements. reproduce with a known current runner and
 inspect the responder, keyboard visibility, and simulator keyboard mode.
 this is a test finding, not a confirmed live-device defect.
+
+recheck on 2026-12-08 during native-composer work: the same named check
+fails at the second typing burst after the Message switch; six other checks
+pass. the legacy fixture also needed its missing `gpui_ios_view_controller`
+callback to link; it now returns the fixture's existing controller. this
+host is separate from the new native composer suite, whose tests pass.
+
+## iOS menu fixture does not rotate during the landscape check
+
+found during native-composer verification on 2026-12-08:
+`testLandscapeChatPreviewKeepsOriginalContentScale` times out waiting for
+landscape in the profile-free message-menu host on iOS 26.4. a separate run
+of the same named test has the same failure. the other seven menu
+contract/UI checks pass. no menu production code changed in this task.
+
+cause is not established. inspect the fixture's supported orientations and
+scene geometry before attributing the timeout to the installed app. this is
+a simulator test finding, not a confirmed phone defect.
 
 ## iOS camera QR
 
@@ -557,7 +561,11 @@ profiles. decide which parts of `im-app` the native interface needs and how
 the binding exposes them. account for the separate maintenance of the iOS,
 desktop, and terminal interfaces.
 
-status: future work; no migration implementation or schedule yet.
+status: the message composer is the first bounded UIKit step under
+[the approved design](superpowers/specs/2026-12-08-ios-native-composer-design.md).
+the owner gave a positive phone check of native message input on
+2026-12-08. the remaining fields and interface migration are future work
+with no schedule.
 
 ## remove this device and sign out
 

@@ -585,8 +585,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   physical window clip. mask tests cover both guards.
 - centered iOS overlays:
   [shared presentation](../crates/im-gui/src/views/mod.rs) centers
-  app-owned dialogs and context menus, caps their height, and lets the menu
-  own keyboard scrolling.
+  app-owned dialogs and GPUI context menus, caps their height, and lets the
+  menu own keyboard scrolling.
   `phone_sheets_center_in_portrait_landscape_and_keyboard_space` checks
   phone and short-window geometry;
   `phone_context_menu_arrows_reveal_the_last_item` checks keyboard
@@ -594,19 +594,61 @@ change. the state is of 2026-11-21. the file of each module is in the
   message deletion remains globally centered above a tall composer.
   Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
 
+- native iOS message input: [UIKit composer](../apps/ios/native/Composer.m)
+  owns editing, selection, system edit actions, undo, and autocorrection.
+  [document ordering](../crates/im-gui/src/model/native_input.rs) rejects
+  stale chats/revisions and protects newer typing from send clears.
+  [composer](../crates/im-gui/src/views/composer.rs) retains drafts, code
+  paste checks, history, and preview-send behavior. tests: `native_input_`
+  in document, composer, and shell modules; [native tests][composer-tests]
+  and [UI tests][composer-ui-tests].
+
+- iOS chat focus indicators: [mobile](../crates/im-gui/src/mobile.rs) uses
+  the last input modality to show rings during keyboard navigation and hide
+  them after touch. logical focus, drafts, normal field borders, message
+  menu anchors, and search highlights remain available. tests:
+  `phone_message_ring_follows_keyboard_and_touch` checks message geometry
+  and the menu anchor; `phone_input_ring_follows_keyboard_and_touch` checks
+  input modality, retained focus, and draft contents. the input test does
+  not inspect rendered ring pixels.
+
+- native iOS message menu:
+  [UIKit presentation](../apps/ios/native/MessageMenu.m) owns long press,
+  targeted source-bubble preview, Copy, and destructive Delete for all. an
+  already open keyboard and draft remain available after Copy or
+  cancellation, checked by `testMessageMenuKeepsOpenKeyboardAndDraft` in
+  the native touch UI suite. the original bubble appearance and source
+  position are retained; UIKit adjusts placement at screen edges without a
+  separate centered card. [feed](../crates/im-gui/src/views/feed.rs) uses
+  current-frame hitboxes and opaque tokens; actions recheck chat, text, and
+  permission. delete still enters the existing confirmation. shell/root
+  guards block covered chats, sheets, and navigation transitions. the
+  existing host poll and inactive callbacks dismiss native previews. tests:
+  `native_message_menu_` in feed, the
+  [native contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m),
+  and
+  [touch UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift).
+  run them with the [runner](../apps/ios/test-message-menu.sh).
+
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
-  routes GPUI long-press events for a visible row to
+  provides current-frame row hitboxes to the shared
+  [UIKit menu](../apps/ios/native/MessageMenu.m). row and message holds use
+  the same targeted snapshot presentation. wide row snapshots are cropped
+  to retain the original content scale; the landscape UI pixel test
+  `testLandscapeChatPreviewKeepsOriginalContentScale` checks avatar size
+  before and after menu opening. native row actions route to
   [Chat actions](../crates/im-gui/src/views/chat_menu.rs). the
   [menu model](../crates/im-gui/src/model/chat_menu.rs) includes local
   Rename and Delete or Leave without server invitation rights. the menu
-  heading names its chat. a held row stays highlighted, with one native
-  tactile pulse on recognition, then opens its menu after a 90 ms feedback
-  lead. a horizontal left swipe progressively reveals a red trash button;
-  trash uses the same confirmation and owner/pending guards. real-touch
-  swipe regressions cover direct deletion, member leave and owner blocking.
-  action forms use non-exclusive app view contexts, preserving selection
-  and unread state. Info alone navigates. owners have one shared Rename;
-  other members rename locally and see the shared title read-only.
+  heading names its chat. a held row lifts at its source position with
+  native actions nearby. GPUI hold feedback remains for the desktop test
+  fallback. a horizontal left swipe progressively reveals a red trash
+  button; trash uses the same confirmation and owner/pending guards.
+  real-touch swipe regressions cover direct deletion, member leave and
+  owner blocking. action forms use non-exclusive app view contexts,
+  preserving selection and unread state. Info alone navigates. owners have
+  one shared Rename; other members rename locally and see the shared title
+  read-only. `native_chat_menu_`, native row contract and touch tests,
   `phone_names_tests`, menu view tests, `mobile::tests`, and
   [app view tests](../crates/im-app/tests/views.rs) cover names, role
   guards, feedback callbacks and action targeting. the menu preserves
@@ -1858,3 +1900,6 @@ defects found on live devices.
 - [defects](../BUGS.md)
 
 [ios-handover]: ios-handoff-2026-11-14.md
+
+[composer-tests]: ../apps/ios/tests/composer/ComposerTests.m
+[composer-ui-tests]: ../apps/ios/tests/composer/ComposerUITests.swift

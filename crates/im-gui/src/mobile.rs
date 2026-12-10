@@ -9,6 +9,14 @@ pub struct Mobile {
 
 impl Global for Mobile {}
 
+/// The iOS host owns a visible native message editor.
+pub struct NativeComposer;
+impl Global for NativeComposer {}
+
+pub fn native_composer(cx: &App) -> bool {
+    cx.try_global::<NativeComposer>().is_some()
+}
+
 pub struct MenuFeedback(pub std::rc::Rc<dyn Fn()>);
 
 impl Global for MenuFeedback {}
@@ -32,6 +40,17 @@ pub struct TextSizes {
 }
 
 impl Global for TextSizes {}
+
+pub(crate) fn native_menu_token() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Phone touch keeps logical focus without a keyboard indicator.
+pub(crate) fn focus_visible(window: &Window, cx: &App) -> bool {
+    !is_phone(cx) || window.last_input_was_keyboard()
+}
 
 pub fn is_phone(cx: &App) -> bool {
     cx.try_global::<Mobile>().is_some()

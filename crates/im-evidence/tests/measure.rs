@@ -13,7 +13,7 @@ use im_core::group::InviteKind;
 use im_wire::Operation;
 use std::time::{Duration, Instant};
 
-const SIZES: [usize; 5] = [2, 10, 50, 200, 1000];
+const SIZES: [usize; 7] = [2, 10, 20, 40, 50, 200, 1000];
 /// A size that takes longer than this to build ends the table.
 const BUILD_LIMIT: Duration = Duration::from_secs(20 * 60);
 
@@ -116,6 +116,17 @@ fn welcome_sizes() -> Result<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
+    // The devices of each joiner: its first one and the linked ones.
+    let devices: usize = std::env::var("MEASURE_DEVICES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, 5);
+    println!("devices of each member: {devices}");
+    // The linked devices stay open, so that their leaves stay real.
+    let mut linked: Vec<Client> = Vec::new();
+    // The members stay open too: each names its features again.
+    let mut people: Vec<Client> = Vec::new();
     let started = Instant::now();
     let mut rows: Vec<Add> = Vec::new();
     let mut members = 1;
@@ -126,6 +137,22 @@ fn welcome_sizes() -> Result<()> {
             let step = (|| -> Result<Add> {
                 let mut joiner: Client =
                     fixture.client(&format!("m{members}"))?;
+                // No pause before the adds of the own devices.
+                joiner.set_link_pause(Duration::ZERO);
+                let mut own: Vec<Client> = Vec::new();
+                for number in 1..devices {
+                    let mut device =
+                        fixture.client(&format!("m{members}d{number}"))?;
+                    let mut others: Vec<&mut Client> =
+                        own.iter_mut().collect();
+                    common::devices::link(
+                        &mut joiner,
+                        &mut device,
+                        &mut others,
+                        &format!("Device {number}"),
+                    )?;
+                    own.push(device);
+                }
                 let code = owner.create_invite(group.clone(), once())?;
                 let mark = appends_now(&fixture);
                 let seen_mark = seen_now(&fixture);
@@ -164,6 +191,34 @@ fn welcome_sizes() -> Result<()> {
                     parts.iter().map(|part| part.1).collect();
                 let welcome = parts_of(&parts, "answer");
                 let commit_bytes = parts_of(&parts, "append");
+                // After the numbers of the add: the own devices of the
+                // joiner come into the group by adds of the joiner. Such
+                // an add waits for the features of each member, which a
+                // member names on its next pass, so all stay open.
+                if devices > 1 {
+                    let close = 2 + own.len();
+                    let mut all: Vec<&mut Client> = vec![&mut owner];
+                    all.push(&mut joiner);
+                    all.extend(own.iter_mut());
+                    all.extend(people.iter_mut());
+                    for _ in 0..10 {
+                        for client in all.iter_mut() {
+                            client.sync()?;
+                        }
+                        common::devices::settle(&mut all[..close])?;
+                        if all[1].snapshot()?.transfers.is_empty() {
+                            break;
+                        }
+                        advance_server_clock(61);
+                    }
+                    let left = all[1].snapshot()?.transfers;
+                    anyhow::ensure!(
+                        left.is_empty(),
+                        "devices wait: {left:?}"
+                    );
+                }
+                linked.extend(own);
+                people.push(joiner);
                 Ok(Add {
                     parts,
                     members: members + 1,
@@ -214,13 +269,16 @@ fn welcome_sizes() -> Result<()> {
         }
     }
     println!(
-        "| members | commit bytes | welcome bytes | all bytes | writes | add time |"
+        "| members | leaves | commit bytes | welcome bytes | all bytes | writes | add time |"
     );
-    println!("| --- | --- | --- | --- | --- | --- |");
+    println!("| --- | --- | --- | --- | --- | --- | --- |");
     for row in &rows {
+        // The welcome of member N holds the owner (one device), the
+        // N - 2 members before it with each device, and its first leaf.
         println!(
-            "| {} | {} | {} | {} | {} | {:.0} ms |",
+            "| {} | {} | {} | {} | {} | {} | {:.0} ms |",
             row.members,
+            (row.members - 2) * devices + 2,
             row.commit_bytes,
             row.welcome,
             row.total,

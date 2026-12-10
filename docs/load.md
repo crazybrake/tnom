@@ -142,6 +142,32 @@ over `MAX_ANSWER` (92 160), the group gets `GroupTooLarge`, and the joiner
 stays waiting. any add stops at 491 members: the welcome is over
 `MAX_ENVELOPE` (131 072). `MAX_MEMBERS` (1000) cannot be reached.
 
+group welcome and commit size with more devices for each member (each
+member links its own devices before the join, and each add of a device is a
+commit of the member; 2026-12-10, release build):
+`MEASURE_DEVICES=D MEASURE_MAX=40 cargo test -q --release -p im-evidence --test measure welcome_sizes -- --ignored --nocapture`.
+
+| devices of a member | members | leaves | commit (bytes) | welcome (bytes) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20 | 20 | 3726 | 6286 |
+| 1 | 40 | 40 | 6501 | 11 634 |
+| 2 | 20 | 38 | 5239 | 13 231 |
+| 2 | 40 | 78 | 9654 | 26 207 |
+| 5 | 20 | 92 | 9702 | 33 881 |
+| 5 | 40 | 192 | 19 039 | 69 709 |
+
+with 5 devices, each member adds about 1791 bytes to the welcome (about 358
+for each leaf) and 467 to the commit. the cost of a leaf grows when the
+members commit (a device add, a rename): each commit fills the parent nodes
+of its path in the tree, and the welcome carries them. with 1 device and
+only adds by the owner (the table above) a leaf costs about 267 bytes; with
+the commits of the members it is near 358.
+
+for 300 members with 5 devices (1492 leaves) the fit gives a welcome of
+about 535 KB (about 715 KB in base64) and a commit of about 140 KB. even
+300 members with one device each, with the commits of the members, give a
+welcome of about 108 KB, over `MAX_ANSWER` (92 160).
+
 a large profile (100 chats of 10 000 empty texts): `Client::open` with the
 vault takes 2.0 s; the process holds 775 MiB after the open and 955 MiB
 after the first snapshot. the 775 MiB include 279 MiB that the build of the

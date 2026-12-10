@@ -1,5 +1,5 @@
 use crate::deadline::remaining;
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::{
@@ -54,6 +54,9 @@ pub(crate) fn resolve(
     if let Ok(address) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(address, port)]);
     }
+    ensure!(!crate::is_onion(host), "an onion host goes only through Tor");
+    #[cfg(test)]
+    LOOKUPS.lock().unwrap().push(host.to_owned());
     let (answer, result) = mpsc::sync_channel(1);
     resolver()?
         .try_send(Lookup { host: host.to_owned(), port, deadline, answer })
@@ -64,4 +67,14 @@ pub(crate) fn resolve(
         .ok_or_else(|| anyhow!("endpoint resolution failed"))?;
     remaining(deadline)?;
     Ok(addresses)
+}
+
+/// The hosts that went to the system resolver in this test process.
+#[cfg(test)]
+static LOOKUPS: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn lookups() -> Vec<String> {
+    LOOKUPS.lock().unwrap().clone()
 }

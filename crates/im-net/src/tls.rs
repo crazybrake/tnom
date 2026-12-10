@@ -1,10 +1,12 @@
+use crate::onion::is_onion;
 use crate::{
     connector::endpoint_parts,
     deadline::{operation_deadline, remaining, DeadlineSocket, TIMEOUT},
     resolver::resolve,
-    Cancellation, Channel,
+    Cancellation, Channel, OnionDialer, BOOTSTRAP_WAIT,
 };
 use anyhow::{anyhow, ensure, Context, Result};
+use im_core::mailbox::TorNotReady;
 use im_wire::Token;
 use rustls::{
     client::danger::{
@@ -167,7 +169,7 @@ pub(crate) fn connect_deadline(
     pin: Token,
     deadline: Instant,
 ) -> Result<Box<dyn Channel>> {
-    connect_cancellable(endpoint, pin, deadline, None)
+    connect_cancellable(endpoint, pin, deadline, None, None)
 }
 
 pub(crate) fn connect_cancellable(
@@ -175,14 +177,31 @@ pub(crate) fn connect_cancellable(
     pin: Token,
     deadline: Instant,
     cancellation: Option<Cancellation>,
+    onion: Option<&Arc<dyn OnionDialer>>,
 ) -> Result<Box<dyn Channel>> {
     remaining(deadline)?;
     let (host, port) = endpoint_parts(endpoint)?;
     let name = ServerName::try_from(host.to_owned())
         .map_err(|_| anyhow!("invalid endpoint"))?;
-    let socket = match &cancellation {
-        Some(signal) => dial_cancellable(host, port, deadline, signal)?,
-        None => dial(host, port, deadline)?,
+    // The path follows the address: an onion host only through Tor,
+    // with time for the bootstrap and the circuit; no other path.
+    let (socket, deadline) = if is_onion(host) {
+        let dialer = onion.ok_or(TorNotReady)?.clone();
+        let deadline = deadline.max(Instant::now() + BOOTSTRAP_WAIT);
+        let isolation = format!("{}:{port}", host.to_ascii_lowercase());
+        let host = host.to_owned();
+        let socket =
+            cancellable(deadline, cancellation.as_ref(), move || {
+                dialer.dial(&host, port, deadline, &isolation)
+            })?;
+        (socket, deadline)
+    } else {
+        let host = host.to_owned();
+        let socket =
+            cancellable(deadline, cancellation.as_ref(), move || {
+                dial(&host, port, deadline)
+            })?;
+        (socket, deadline)
     };
     socket.set_nodelay(true)?;
     let connection =
@@ -203,6 +222,7 @@ pub(crate) fn connect_cancellable(
 }
 
 fn dial(host: &str, port: u16, deadline: Instant) -> Result<TcpStream> {
+    ensure!(!is_onion(host), "an onion host goes only through Tor");
     let mut last_error = None;
     for address in resolve(host, port, deadline)? {
         match TcpStream::connect_timeout(&address, remaining(deadline)?) {
@@ -216,20 +236,22 @@ fn dial(host: &str, port: u16, deadline: Instant) -> Result<TcpStream> {
         .context("connection failed"))
 }
 
-// System DNS and TCP connect may block. This task owns no profile state
-// and expires at the same deadline even if the caller stops waiting.
-fn dial_cancellable(
-    host: &str,
-    port: u16,
+// System DNS, TCP connect, and a Tor circuit may block. This task owns
+// no profile state and expires at the same deadline even if the caller
+// stops waiting. With no cancellation it runs on the calling thread.
+fn cancellable(
     deadline: Instant,
-    cancellation: &Cancellation,
+    cancellation: Option<&Cancellation>,
+    job: impl FnOnce() -> Result<TcpStream> + Send + 'static,
 ) -> Result<TcpStream> {
+    let Some(cancellation) = cancellation else {
+        return job();
+    };
     cancellation.check()?;
-    let host = host.to_owned();
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new().name("endpoint-dial".into()).spawn(
         move || {
-            let _ = send.send(dial(&host, port, deadline));
+            let _ = send.send(job());
         },
     )?;
     loop {
@@ -319,6 +341,116 @@ mod tests {
         Operation::CheckEnrollment { enrollment: Fixed([3; 32]) }
     }
 
+    /// A Tor dialer of the tests: each onion host is the local server.
+    struct LocalOnion {
+        target: std::net::SocketAddr,
+        seen: std::sync::Mutex<Vec<(String, u16, String)>>,
+    }
+
+    impl crate::OnionDialer for LocalOnion {
+        fn dial(
+            &self,
+            host: &str,
+            port: u16,
+            _deadline: Instant,
+            isolation: &str,
+        ) -> Result<TcpStream> {
+            self.seen.lock().unwrap().push((
+                host.to_owned(),
+                port,
+                isolation.to_owned(),
+            ));
+            Ok(TcpStream::connect(self.target)?)
+        }
+
+        fn status(&self) -> crate::TorStatus {
+            crate::TorStatus::Ready
+        }
+    }
+
+    fn serve_once(listener: TcpListener, config: Arc<ServerConfig>) {
+        thread::spawn(move || {
+            if let Ok((socket, _)) = listener.accept() {
+                let _ = accept(socket, config);
+            }
+        });
+    }
+
+    fn no_onion_lookup() -> bool {
+        crate::resolver::lookups()
+            .iter()
+            .all(|host| !crate::is_onion(host))
+    }
+
+    #[test]
+    fn the_direct_dial_refuses_an_onion_host_before_a_lookup() {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert!(dial("abc.onion", 443, deadline).is_err());
+        assert!(dial("ABC.ONION.", 443, deadline).is_err());
+        assert!(no_onion_lookup());
+    }
+
+    #[test]
+    fn an_onion_endpoint_with_no_dialer_is_not_ready() {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let error = connect_cancellable(
+            "abc.onion:443",
+            Fixed([0; 32]),
+            deadline,
+            None,
+            None,
+        )
+        .err()
+        .expect("an onion endpoint with no dialer must fail");
+        assert!(error.is::<im_core::mailbox::TorNotReady>(), "{error:#}");
+        assert!(no_onion_lookup());
+    }
+
+    #[test]
+    fn an_onion_endpoint_goes_through_the_dialer() -> Result<()> {
+        let (listener, config, pin) = fixture();
+        let onion = Arc::new(LocalOnion {
+            target: listener.local_addr()?,
+            seen: Default::default(),
+        });
+        serve_once(listener, config);
+        let dialer: Arc<dyn crate::OnionDialer> = onion.clone();
+        connect_cancellable(
+            "ABC.onion:443",
+            pin,
+            Instant::now() + Duration::from_secs(5),
+            None,
+            Some(&dialer),
+        )?;
+        assert_eq!(
+            *onion.seen.lock().unwrap(),
+            [("ABC.onion".to_owned(), 443, "abc.onion:443".to_owned())]
+        );
+        assert!(no_onion_lookup());
+        Ok(())
+    }
+
+    #[test]
+    fn a_direct_endpoint_never_uses_the_dialer() -> Result<()> {
+        let (listener, config, pin) = fixture();
+        let endpoint = listener.local_addr()?.to_string();
+        let onion = Arc::new(LocalOnion {
+            target: listener.local_addr()?,
+            seen: Default::default(),
+        });
+        serve_once(listener, config);
+        let dialer: Arc<dyn crate::OnionDialer> = onion.clone();
+        connect_cancellable(
+            &endpoint,
+            pin,
+            Instant::now() + Duration::from_secs(5),
+            None,
+            Some(&dialer),
+        )?;
+        assert!(onion.seen.lock().unwrap().is_empty());
+        Ok(())
+    }
+
     #[test]
     fn fragmented_handshake_cannot_renew_server_budget() {
         let (listener, config, _) = fixture();
@@ -368,6 +500,7 @@ mod tests {
                 pin,
                 Instant::now() + Duration::from_secs(8),
                 signal,
+                None,
             )?;
             finished.send(mailbox.request(ack()))?;
             Ok(())

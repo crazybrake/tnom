@@ -381,6 +381,7 @@ impl LazyMailbox {
                     connection.pin.clone(),
                     deadline,
                     signal.clone(),
+                    None,
                 )?;
                 Ok(Box::new(remote) as Box<dyn Mailbox>)
             }),

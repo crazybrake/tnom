@@ -22,6 +22,19 @@ impl fmt::Display for ServiceError {
 
 impl std::error::Error for ServiceError {}
 
+/// The server has an onion address and Tor cannot reach it now. Nothing
+/// goes to the server by another path.
+#[derive(Debug)]
+pub struct TorNotReady;
+
+impl fmt::Display for TorNotReady {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Tor is not ready")
+    }
+}
+
+impl std::error::Error for TorNotReady {}
+
 pub trait Mailbox: Send {
     fn request(&mut self, operation: Operation) -> Result<Reply>;
 

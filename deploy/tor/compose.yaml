@@ -1,0 +1,40 @@
+# tnomd as a Tor onion service. tnomd is only on an internal network
+# with no way out; the tor container publishes it as NAME.onion:443.
+# See docs/server-service.md, section "Tor onion service".
+services:
+  tnomd:
+    image: tnomd:local
+    command:
+      - tnomd
+      - -p
+      - /data/server
+      - --listen
+      - 0.0.0.0:7443
+      - --public-endpoint
+      - ${TNOM_ONION:?set TNOM_ONION to NAME.onion:443}
+    environment:
+      TNOMD_PASSWORD_FILE: /run/secrets/tnomd_password
+    secrets: [tnomd_password]
+    volumes: ["tnomd-data:/data"]
+    networks:
+      onion:
+        ipv4_address: 172.30.0.10
+  tor:
+    build: .
+    volumes: ["tor-keys:/var/lib/tor/tnomd"]
+    networks: [onion, outside]
+secrets:
+  tnomd_password:
+    file: ./tnomd-password
+networks:
+  # no published port and no route out: only tor reaches tnomd
+  onion:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  outside: {}
+volumes:
+  tnomd-data:
+  # the keys of the onion service: the onion address is this key
+  tor-keys:

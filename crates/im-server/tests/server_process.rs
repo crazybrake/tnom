@@ -396,6 +396,56 @@ mod operator {
         assert!(!text.contains("Listening"), "{text}");
     }
 
+    /// A v3 onion name of the tests: 56 characters of base32.
+    const ONION: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaam2dqd.onion";
+
+    #[test]
+    fn an_onion_public_endpoint_is_accepted() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.args(["--public-endpoint", &format!("{ONION}:443")]);
+        command.args(["--objects-endpoint", &format!("{ONION}:8443")]);
+        let output = finish(command);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+    }
+
+    #[test]
+    fn a_short_onion_name_is_refused() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.args(["--public-endpoint", "abc.onion:443"]);
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(64));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("The onion address must be a v3 address"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn an_onion_server_with_a_direct_objects_endpoint_is_refused() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.args(["--public-endpoint", &format!("{ONION}:443")]);
+        command.args(["--objects-endpoint", "203.0.113.5:8443"]);
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(64));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(
+                "With an onion public endpoint, the objects endpoint must \
+                 be an onion address"
+            ),
+            "{stderr}"
+        );
+    }
+
     #[test]
     fn a_newer_database_stops_tnomd() {
         let (root, profile, _) = prepared();

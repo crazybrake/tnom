@@ -5,6 +5,7 @@ use im_cli::{
     LogGuard, VERSION,
 };
 use im_core::brand;
+use im_core::mailbox::is_onion;
 use im_core::client::ConnectionInfo;
 use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
 use im_core::profile_lock::ProfileBusy;
@@ -466,6 +467,51 @@ fn code_endpoint(
     Ok(endpoint.to_owned())
 }
 
+/// The host of an endpoint `HOST:PORT`, with no `tls://`.
+fn endpoint_host(endpoint: &str) -> &str {
+    let endpoint = endpoint.strip_prefix("tls://").unwrap_or(endpoint);
+    endpoint.rsplit_once(':').map_or(endpoint, |(host, _)| host)
+}
+
+/// A v3 onion name: 56 characters of base32 that end in `d` (version
+/// 3), then `.onion`.
+fn is_v3_onion(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    host.strip_suffix(".onion").is_some_and(|name| {
+        name.len() == 56
+            && name.ends_with('d')
+            && name.bytes().all(|b| {
+                b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)
+            })
+    })
+}
+
+/// An onion server must not give away its host: each of its endpoints
+/// is a v3 onion address.
+fn check_onion(
+    public: Option<&str>,
+    objects: Option<&str>,
+) -> Result<(), &'static str> {
+    for endpoint in [public, objects].into_iter().flatten() {
+        let host = endpoint_host(endpoint);
+        if is_onion(host) && !is_v3_onion(host) {
+            return Err("The onion address must be a v3 address");
+        }
+    }
+    let onion =
+        public.is_some_and(|endpoint| is_onion(endpoint_host(endpoint)));
+    if onion
+        && objects
+            .is_some_and(|endpoint| !is_onion(endpoint_host(endpoint)))
+    {
+        return Err(
+            "With an onion public endpoint, the objects endpoint \
+                    must be an onion address",
+        );
+    }
+    Ok(())
+}
+
 /// Width of the empty border around a QR code, in modules.
 const QR_QUIET: usize = 4;
 
@@ -830,6 +876,12 @@ fn run() -> Exit {
         Err(text) => return fail(Exit::Usage, text),
     };
     if let Err(text) = cli.store.settings() {
+        return fail(Exit::Usage, text);
+    }
+    if let Err(text) = check_onion(
+        cli.public_endpoint.as_deref(),
+        cli.store.objects_endpoint.as_deref(),
+    ) {
         return fail(Exit::Usage, text);
     }
     let profile = match server_profile(cli.profile.as_deref(), &env) {

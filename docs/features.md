@@ -43,7 +43,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `open_refusal` in `group/contact.rs`, with `RefusalReason`;
   `Problem::RequestRefused` and `Problem::NoAnswer` in `client.rs`).
 - the check before an add commit (`start_commit` in `client/group.rs`): at
-  most 300 members (`MAX_MEMBERS`), a commit within `MAX_ENVELOPE`, a
+  most 300 members (`MAX_MEMBERS` in `group/rules.rs`; test:
+  `a_group_cannot_grow_above_300`), a commit within `MAX_ENVELOPE`, a
   welcome with no tree within `MAX_ANSWER`; else `GroupProblem::Full` and
   nothing pending. the pass of one-time codes refuses each request left out
   with `RefusalReason::Full`, and the joiner and the group show

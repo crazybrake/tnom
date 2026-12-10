@@ -2052,17 +2052,16 @@ its numbers there.
   probably holds the lock and delays the other requests under load. run 2
   did not show it: its long step at 1000 connections ran on a saturated
   server. measure it at a rate that the server holds.
-- after a `tnomd` restart the last client receives again after about 40 s:
-  the pause of a watcher that reconnects grows to 60 s; a reconnect after a
-  server restart should try again sooner.
 - a group that grows fast reaches the rate of its log (300 records a
   minute), because each join makes records of each member (caps, keys).
-- group size: `MAX_MEMBERS` is 1000, but a join by a code stops at 344
-  members (the welcome is over `MAX_ANSWER`), and any add at 491 (over
-  `MAX_ENVELOPE`). the joiner past 344 stays waiting with no reason shown,
-  and the owner sees no problem. decide the real limit, show it, and make
-  the welcome smaller or send it in parts. README.md still says that groups
-  have up to 1000 members.
+- the measure of a server restart in `tnom-load` (`server_recovery`) waits
+  for the first text to each client, and people send each 10 to 30 s, so it
+  gives about 40 s for a reconnect of about a second. measure the time to
+  the first `watch` or fetch of each client after the restart.
+- a server with no `transfer-v1` cannot take the tree of a large group: the
+  add merges, and the welcome is dropped with `GroupTooLarge` on the
+  committer; the joiner waits until its answer expires. check the feature
+  before the commit (it needs the features of the gateway in the state).
 - a profile of 100 chats with 10 000 texts each takes about 1 GiB of memory
   and 2 s to open (the history in the state record).
 - the median time from a send to a receipt is 0.76 s on one machine; the

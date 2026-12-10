@@ -219,8 +219,11 @@ profile left in the same process, so the open itself adds about 500 MiB.
    (`a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
 4. a group that grows fast reaches the rate of its log (300 records a
    minute): each join makes records of each member.
-5. groups stop at 344 members by code and 491 by any add, not at 1000; the
-   joiner past 344 is not told.
+5. groups stopped at 344 members by code and 491 by any add, not at 1000;
+   the joiner past 344 was not told. fixed: a group has at most 300
+   members, the tree of a large welcome goes apart in a transfer log, and
+   an add that does not fit is refused before its commit with "This group
+   is full" for the joiner and the group (see the sizes above).
 6. a large profile takes about 1 GiB of memory and 2 s to open.
 7. the median time from a send to a receipt is 0.76 s on one machine. the
    cause is not measured: the append median at low rates is 3 to 7 ms, so
@@ -230,7 +233,8 @@ profile left in the same process, so the open itself adds about 500 MiB.
 
 release 0.1 (the owner and a few friends) is far under each limit, and run
 1 found no loss, no copy, and no damage under crashes. the numbers above
-are for the releases with thousands of people: the server work of
-bottleneck 1, and the measurement of bottleneck 2, come first, before more
-servers (each profile can already use more than one server, one chat on one
-server).
+are for the releases with thousands of people. the fixes for 0.1 are done:
+the group limit and its line (5), the reconnect pauses (3), and
+`tnomd --setup` with no terminal. the server work of bottleneck 1, and the
+measurement of bottleneck 2, come first, before more servers (each profile
+can already use more than one server, one chat on one server).

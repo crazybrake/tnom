@@ -379,6 +379,20 @@ impl InfoPanel {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
                     self.group.member_focus = Some(focus);
+                    let editable =
+                        self.group_chat(cx).is_some_and(|chat| {
+                            chat.members.iter().any(|m| {
+                                self.group.sheet_member.as_ref()
+                                    == Some(&m.id)
+                                    && !m.own
+                            })
+                        });
+                    if editable {
+                        self.alias.update(cx, |field, cx| {
+                            field.focus(window, cx)
+                        });
+                        window.request_virtual_keyboard();
+                    }
                 }
             }
             MemberAction::SetAlias => {
@@ -394,6 +408,9 @@ impl InfoPanel {
                     field.focus(window, cx);
                 });
                 self.group.alias_for = Some(member);
+                if crate::mobile::is_phone(cx) {
+                    window.request_virtual_keyboard();
+                }
             }
         }
         cx.notify();
@@ -668,6 +685,9 @@ impl InfoPanel {
             .update(cx, |field, cx| field.set_value(days, window, cx));
         self.link_error = None;
         self.link_open = true;
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
         cx.notify();
     }
 
@@ -2008,6 +2028,30 @@ mod tests {
         assert!(performed(&bridge, cx).is_empty());
         info.update(cx, |info, cx| info.confirm_remove(true, cx));
         assert_eq!(performed(&bridge, cx), ["RemoveMember"]);
+    }
+
+    #[gpui::test]
+    fn phone_member_forms_accept_input_immediately(
+        cx: &mut TestAppContext,
+    ) {
+        for action in [MemberAction::More, MemberAction::SetAlias] {
+            let (info, _, cx) = info(cx);
+            cx.update(|_, cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+            });
+            choose(&info, id(2), action, cx);
+            cx.simulate_input("New alias");
+            cx.run_until_parked();
+            assert_eq!(
+                info.read_with(cx, |i, cx| i
+                    .alias
+                    .read(cx)
+                    .value()
+                    .to_string()),
+                "New alias",
+                "{action:?} must focus its input field"
+            );
+        }
     }
 
     #[gpui::test]

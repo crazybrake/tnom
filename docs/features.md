@@ -640,7 +640,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   participants, chat switches, role/access changes, and covered screens.
   sender actions open their forms over the current chat without navigating
   to group Info. closing restores chat focus and the prior keyboard state.
-  tests: `phone_member_actions_open_over_chat_without_group_info` and
+  phone More and Alias focus the alias field and open the keyboard; the
+  group-link form opens the keyboard for its first field. test:
+  `phone_member_forms_accept_input_immediately` in group Info. tests:
+  `phone_member_actions_open_over_chat_without_group_info` and
   `phone_member_form_restores_only_an_open_native_keyboard` in Shell.
   desktop GPUI menus remain. tests: `native_member_menu_` in target, feed,
   group Info, and Root modules; native

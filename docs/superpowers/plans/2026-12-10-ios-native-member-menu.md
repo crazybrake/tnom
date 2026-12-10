@@ -63,6 +63,26 @@ passed. the routing update was installed in place on iPhone without launch.
 independent review found no material issue. owner visual confirmation of
 the corrected routing is pending.
 
+## owner-check correction: focus input when a form opens
+
+the owner asked that a dialog with an input field focus that field and open
+the keyboard immediately. More focused the participant card, leaving its
+alias field inactive. phone More now focuses the alias field when the card
+contains it. More, Alias, and the group-link form explicitly request the
+software keyboard, as the existing rename and new-group forms do. the
+own-member card contains no alias field and keeps its card focus.
+
+the input regression failed on More before the change. after the fix, both
+More and Alias accept text without an extra tap. this is a GUI regression;
+it does not establish physical-device keyboard geometry. desktop behavior
+and release 0.1 scope remain unchanged.
+
+the follow-up GUI suite passed: 445 passed, one ignored. the full workspace
+and unchanged native menu fixtures were not repeated. the device build,
+signed build, and strict signature check passed. the update was installed
+in place on iPhone without launch. physical keyboard display and geometry
+still need the owner check.
+
 ## files
 
 [shared target](../../../crates/im-gui/src/views/member_menu.rs),

@@ -180,7 +180,9 @@ ownership still ask for confirmation. the separate participant information
 card and its forms keep their existing content. actions opened from a
 sender name show their dialogs over the current chat, without opening group
 Info. closing a dialog returns focus to the chat and restores the message
-keyboard only if it was open before the dialog.
+keyboard only if it was open before the dialog. More and Alias immediately
+focus the alias field and request the keyboard. the group-link form also
+requests the keyboard for its first field.
 
 sender taps use public primary-action context controls on iOS 17.4 and
 later. iOS 17.0–17.3 uses an anchored native action-sheet fallback; that

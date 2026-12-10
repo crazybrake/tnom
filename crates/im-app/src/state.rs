@@ -11,6 +11,7 @@ use im_core::client::{
 };
 use im_core::client::{Appearance, AppearanceField};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
+use im_net::TorStatus;
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -161,6 +162,8 @@ pub struct AppState {
     saved_appearance: Appearance,
     pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
+    /// The state of Tor; off while no server needs it.
+    pub tor: TorStatus,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
     /// The self log notice showed while `self_log_closed` is on.
@@ -258,6 +261,7 @@ impl AppState {
             self_log_shown: false,
             removal_shown: None,
             online: None,
+            tor: TorStatus::Off,
             path,
             notice: None,
             notice_chat: None,
@@ -1556,6 +1560,7 @@ impl AppState {
                 self.generation = generation;
             }
             Event::Stopped => self.phase = Phase::Stopped,
+            Event::Tor(status) => self.tor = status,
         }
     }
 

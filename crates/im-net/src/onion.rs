@@ -36,15 +36,12 @@ pub trait OnionDialer: Send + Sync {
     ) -> Result<TcpStream>;
 
     fn status(&self) -> TorStatus;
+
+    /// Stop this Tor: its streams close, and each later dial fails.
+    fn stop(&self) {}
 }
 
-/// True for a host that names an onion service, in any case and with or
-/// without the final dot.
-pub fn is_onion(host: &str) -> bool {
-    let host = host.strip_suffix('.').unwrap_or(host).as_bytes();
-    host.len() > 6
-        && host[host.len() - 6..].eq_ignore_ascii_case(b".onion")
-}
+pub use im_core::mailbox::is_onion;
 
 #[cfg(test)]
 mod tests {

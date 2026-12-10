@@ -1,7 +1,7 @@
 //! One mailbox for each gateway of a profile, opened at first use.
 
 use super::{gateway::GatewayId, state::State, ConnectionInfo, Problem};
-use crate::mailbox::{Mailbox, ServiceError};
+use crate::mailbox::{is_tor_wait, Mailbox, ServiceError};
 use anyhow::{anyhow, Result};
 use im_wire::{Code, LogId, Operation, Reply};
 use std::{
@@ -57,6 +57,8 @@ struct Watched {
     /// Where the mailbox is connected to.
     connection: ConnectionInfo,
     down: bool,
+    /// The gateway was down because Tor is not ready.
+    tor_wait: bool,
     /// A request got a reply since the start of the pass.
     answered: bool,
     /// The features that the server named in its `hello`, asked at
@@ -87,7 +89,10 @@ impl Mailbox for Watched {
         self.forget_log(&operation);
         let reply = self.mailbox.request(operation);
         match &reply {
-            Err(error) if is_down(error) => self.down = true,
+            Err(error) if is_down(error) => {
+                self.down = true;
+                self.tor_wait |= is_tor_wait(error);
+            }
             Err(_) => {}
             Ok(_) => self.answered = true,
         }
@@ -102,7 +107,10 @@ impl Mailbox for Watched {
         let replies = self.mailbox.request_many(operations);
         for reply in &replies {
             match reply {
-                Err(error) if is_down(error) => self.down = true,
+                Err(error) if is_down(error) => {
+                    self.down = true;
+                    self.tor_wait |= is_tor_wait(error);
+                }
                 Err(_) => {}
                 Ok(_) => self.answered = true,
             }
@@ -122,6 +130,8 @@ pub(super) struct Mailboxes {
     deadline: Option<Instant>,
     /// The gateways whose connect failed.
     refused: BTreeSet<GatewayId>,
+    /// The gateways whose connect failed because Tor is not ready.
+    tor_waits: BTreeSet<GatewayId>,
     /// In a pass, a gateway that is down gets no more requests.
     pass: bool,
     /// At least one gateway gave a reply in the last pass.
@@ -135,6 +145,7 @@ impl Mailboxes {
             open: BTreeMap::new(),
             deadline: None,
             refused: BTreeSet::new(),
+            tor_waits: BTreeSet::new(),
             pass: false,
             last_answered: false,
         }
@@ -221,6 +232,9 @@ impl Mailboxes {
                 Ok(mailbox) => mailbox,
                 Err(error) => {
                     self.refused.insert(id);
+                    if is_tor_wait(&error) {
+                        self.tor_waits.insert(id);
+                    }
                     return Err(error);
                 }
             };
@@ -233,6 +247,7 @@ impl Mailboxes {
                     mailbox,
                     connection: connection.clone(),
                     down: false,
+                    tor_wait: false,
                     answered: false,
                     features: None,
                     fetched: BTreeMap::new(),
@@ -315,13 +330,33 @@ impl Mailboxes {
 
     /// Ends a pass. Gives the problem of each gateway that was down.
     pub fn end_pass(&mut self) -> BTreeMap<GatewayId, Problem> {
+        let tor_waits: BTreeSet<GatewayId> = self
+            .tor_waits
+            .iter()
+            .copied()
+            .chain(
+                self.open
+                    .iter()
+                    .filter(|(_, mailbox)| mailbox.tor_wait)
+                    .map(|(id, _)| *id),
+            )
+            .collect();
         let ids = self.refused.iter().chain(
             self.open
                 .iter()
                 .filter(|(_, mailbox)| mailbox.down)
                 .map(|(id, _)| id),
         );
-        let down = ids.map(|id| (*id, Problem::Unavailable)).collect();
+        let down = ids
+            .map(|id| {
+                let problem = if tor_waits.contains(id) {
+                    Problem::WaitingForTor
+                } else {
+                    Problem::Unavailable
+                };
+                (*id, problem)
+            })
+            .collect();
         self.last_answered =
             self.open.values().any(|mailbox| mailbox.answered);
         self.clear();
@@ -331,10 +366,12 @@ impl Mailboxes {
 
     fn clear(&mut self) {
         self.refused.clear();
+        self.tor_waits.clear();
         for mailbox in self.open.values_mut() {
             mailbox.fetched.clear();
             mailbox.writes.clear();
             mailbox.down = false;
+            mailbox.tor_wait = false;
             mailbox.answered = false;
         }
     }

@@ -10,6 +10,7 @@ pub mod session;
 pub mod state;
 pub mod text;
 pub mod time;
+mod tor;
 pub mod view;
 pub mod watcher;
 pub mod worker;

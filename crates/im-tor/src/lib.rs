@@ -6,6 +6,22 @@ mod pipe;
 pub use bridges::{tor_dirs, TorDirs};
 pub use im_core::client::Bridges;
 
+/// The folder of the bridge programs: the folder of this executable.
+pub fn programs_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .unwrap_or_default()
+}
+
+/// Make the Tor of a profile.
+pub fn arti(
+    dirs: TorDirs,
+    bridges: Bridges,
+) -> Result<Arc<dyn OnionDialer>> {
+    Ok(ArtiDialer::new(dirs, bridges, programs_dir())?)
+}
+
 use anyhow::{anyhow, bail, Result};
 use arti_client::{
     config::BoolOrAuto, BootstrapBehavior, IsolationToken, StreamPrefs,
@@ -218,6 +234,10 @@ impl OnionDialer for ArtiDialer {
                 Err(anyhow::Error::new(TorNotReady).context("Tor stopped"))
             }
         }
+    }
+
+    fn stop(&self) {
+        ArtiDialer::stop(self);
     }
 
     fn status(&self) -> TorStatus {

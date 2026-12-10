@@ -4555,6 +4555,7 @@ dependencies = [
  "im-core",
  "im-net",
  "im-server",
+ "im-tor",
  "im-wire",
  "libc",
  "rcgen",

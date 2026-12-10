@@ -18,6 +18,7 @@ mod saved;
 mod state;
 mod sync;
 mod tokens;
+mod tor;
 mod transfer;
 mod tree_object;
 mod watch;
@@ -32,6 +33,7 @@ pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::HistoryView;
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
+pub use tor::{check_bridges, BridgeProblem, Bridges};
 pub use transfer::{TransferState, TransferView};
 pub use watch::{WatchPlan, WatchTarget, WATCH_FEATURE};
 

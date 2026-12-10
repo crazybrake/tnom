@@ -783,10 +783,14 @@ registered people.
 - control: each server is its own Tor isolation group: two servers do not
   share a circuit, so they cannot link a person by it.
 - control: bridges (Snowflake, obfs4, webtunnel) reach Tor where the
-  network blocks it. the bridge lines live in the encrypted profile.
+  network blocks it. the choice of the person is a record of the encrypted
+  profile.
 - accepted exposure: the Tor state of a profile (`<profile>.tor/`: the
   guards and the directory cache) is not encrypted. it shows that the
-  profile uses Tor and which guards it has.
+  profile uses Tor and which guards it has. Arti caches the bridges in use
+  there, so a person with the disk reads each own bridge line (address and
+  `cert=`), also after `/tor off`; a private bridge is as safe as the disk.
+  see [backlog](backlog.md), "Tor state on disk".
 - accepted exposure: a bridge sees the network address of the client, and
   the network sees a connection to the bridge (Snowflake: to the broker
   through a front domain, then WebRTC to a volunteer).

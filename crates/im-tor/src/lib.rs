@@ -39,6 +39,7 @@ pub fn arti(
 }
 
 use anyhow::{anyhow, bail, Result};
+use arti_client::HasKind;
 use arti_client::{
     config::BoolOrAuto, BootstrapBehavior, IsolationToken, StreamPrefs,
     TorClient,
@@ -150,10 +151,11 @@ impl ArtiDialer {
             .or_insert_with(IsolationToken::new)
     }
 
-    /// The error of a dial that failed: before Tor was ready it is
-    /// `TorNotReady`, and the status shows the reason.
-    fn failed(&self, reason: String) -> anyhow::Error {
-        if self.client.bootstrap_status().ready_for_traffic() {
+    /// The error of a dial that failed: before Tor was ready, or with a
+    /// fault of the path to Tor (`fault`), it is `TorNotReady`, and the
+    /// status shows the reason. Else the onion service is at fault.
+    fn failed(&self, reason: String, fault: bool) -> anyhow::Error {
+        if !fault && self.client.bootstrap_status().ready_for_traffic() {
             return anyhow!("{reason}");
         }
         *lock(&self.failure) = Some(reason.clone());
@@ -188,6 +190,54 @@ impl From<std::io::Error> for DialError {
     fn from(error: std::io::Error) -> Self {
         Self::Pipe(error)
     }
+}
+
+impl DialError {
+    /// The error is a fault of the path to Tor, not of the service.
+    fn tor_fault(&self) -> bool {
+        match self {
+            Self::Tor(error) => tor_fault(error.kind()),
+            Self::Pipe(_) => false,
+        }
+    }
+}
+
+/// A kind of error of the path to the Tor network: no local network, no
+/// bridge, no circuit. Arti tells that it was ready long after the
+/// network is gone, so the kind of the error decides.
+fn tor_fault(kind: arti_client::ErrorKind) -> bool {
+    use arti_client::ErrorKind as K;
+    matches!(
+        kind,
+        K::TorAccessFailed
+            | K::LocalNetworkError
+            | K::TorNetworkTimeout
+            | K::TransientFailure
+            | K::ExternalToolFailed
+            | K::BootstrapRequired
+            | K::TorDirectoryUnusable
+            | K::DirectoryExpired
+            | K::ClockSkew
+    )
+}
+
+/// The state of Tor that the screens show: a failure shows only when no
+/// dial waits, also after Tor was ready.
+fn status_of(
+    ready: bool,
+    waiting: usize,
+    failure: Option<String>,
+    progress: f32,
+) -> TorStatus {
+    if waiting == 0 {
+        if let Some(reason) = failure {
+            return TorStatus::Failed(reason);
+        }
+    }
+    if ready {
+        return TorStatus::Ready;
+    }
+    TorStatus::Connecting((progress.clamp(0.0, 1.0) * 100.0) as u8)
 }
 
 /// One dial that waits, for the time of the dial.
@@ -252,10 +302,14 @@ impl OnionDialer for ArtiDialer {
         let wait = deadline.saturating_duration_since(Instant::now());
         match receive.recv_timeout(wait) {
             Ok(Ok(stream)) => Ok(stream),
-            Ok(Err(error)) => Err(self.failed(error.to_string())),
+            Ok(Err(error)) => {
+                let fault = error.tor_fault();
+                Err(self.failed(error.to_string(), fault))
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 task.abort();
-                Err(self.failed("Tor could not connect in time".into()))
+                let reason = "Tor could not connect in time".into();
+                Err(self.failed(reason, false))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err(anyhow::Error::new(TorNotReady).context("Tor stopped"))
@@ -272,16 +326,12 @@ impl OnionDialer for ArtiDialer {
             return TorStatus::Off;
         }
         let status = self.client.bootstrap_status();
-        if status.ready_for_traffic() {
-            return TorStatus::Ready;
-        }
-        if self.waiting.load(Ordering::SeqCst) == 0 {
-            if let Some(reason) = lock(&self.failure).clone() {
-                return TorStatus::Failed(reason);
-            }
-        }
-        let percent = (status.as_frac().clamp(0.0, 1.0) * 100.0) as u8;
-        TorStatus::Connecting(percent)
+        status_of(
+            status.ready_for_traffic(),
+            self.waiting.load(Ordering::SeqCst),
+            lock(&self.failure).clone(),
+            status.as_frac(),
+        )
     }
 }
 
@@ -414,6 +464,44 @@ mod tests {
                 Some("/app/bin/tnom".into())
             ),
             PathBuf::from("/app/bin")
+        );
+    }
+
+    #[test]
+    fn a_fault_of_the_tor_path_is_told_apart_from_the_service() {
+        use arti_client::ErrorKind as K;
+        for kind in [
+            K::TorAccessFailed,
+            K::LocalNetworkError,
+            K::TorNetworkTimeout,
+            K::TransientFailure,
+            K::ExternalToolFailed,
+            K::BootstrapRequired,
+        ] {
+            assert!(tor_fault(kind), "{kind:?}");
+        }
+        for kind in [
+            K::OnionServiceNotFound,
+            K::OnionServiceNotRunning,
+            K::OnionServiceConnectionFailed,
+            K::OnionServiceAddressInvalid,
+        ] {
+            assert!(!tor_fault(kind), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_failure_after_ready_shows_when_no_dial_waits() {
+        let lost = Some("network gone".to_owned());
+        assert_eq!(
+            status_of(true, 0, lost.clone(), 1.0),
+            TorStatus::Failed("network gone".into())
+        );
+        assert_eq!(status_of(true, 1, lost, 1.0), TorStatus::Ready);
+        assert_eq!(status_of(true, 0, None, 1.0), TorStatus::Ready);
+        assert_eq!(
+            status_of(false, 1, None, 0.5),
+            TorStatus::Connecting(50)
         );
     }
 

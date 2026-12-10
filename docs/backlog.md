@@ -2099,3 +2099,37 @@ its numbers there.
 - 1000 or 10 000 real clients with crashes.
 - the limit of the server with 10 000 connections (the run stopped at its
   first step).
+
+## Tor state on disk
+
+Arti caches the bridges in use in `<profile>.tor/` (not encrypted): an own
+obfs4 or webtunnel line (address and `cert=`) is readable there, also after
+`/tor off` (final review of `feat/tor`). now an accepted exposure in the
+threat model, n1. a fix: keep the cache of own lines in a folder that the
+worker removes at a change of the bridges and at lock, or keep the Arti
+state in memory only for the mode `Lines`.
+
+## Tor follow-ups
+
+found in the final review of `feat/tor`:
+
+- each unlock retry restarts Tor, also with the same bridges, and stops a
+  bootstrap that still runs; a setup that fails for `TorNotReady` says
+  "Could not connect securely" and not "Waiting for Tor".
+  (`im-app/src/tor.rs` `open`, `worker.rs` `failure_of`)
+- a failed setup leaves Tor and a bridge program running until the next
+  unlock or lock.
+- `/tor bridge` checks only the first word; a line that Arti cannot read is
+  saved, and each start of Tor fails until the bridges change. parse it
+  with Arti at entry.
+- `ArtiDialer::new` builds its runtime before the check of the bridge
+  programs, and the check does not look at the executable bit.
+- `choose` restarts Tor with no change (`/tor off` while off); two quick
+  `/tor bridge` before `Event::Bridges` lose the first line.
+- `tnomd` checks the shape of a v3 onion name, not its checksum: a typo
+  gives codes that each client refuses.
+- a client does not use the `objects` reply yet; when it does, it must
+  refuse a direct objects endpoint of an onion server (a hostile server can
+  send one).
+- the Docker files of `deploy/tor` are not run yet (`docker compose config`
+  passed).

@@ -46,7 +46,7 @@ availability; native callbacks send actions through the session token.
 - [x] update README, feature map, architecture, iOS docs, and code map.
 - [x] remove the replaced defect; run focused checks and one branch-wide
   verification before independent review. fix material findings.
-- [ ] build, sign, and install in place on iPhone without launch; commit.
+- [x] build, sign, and install in place on iPhone without launch; commit.
 
 ## verification results
 
@@ -69,6 +69,7 @@ availability; native callbacks send actions through the session token.
   name after setting an alias; it failed before the header correction and
   passed after it.
 - device build, signing, and strict signature verification passed. the
-  install attempt failed with CoreDevice 4016; the owner was asked to
-  unlock the phone. no launch, merge, push, or release-scenario mark
-  change.
+  first install attempt failed with CoreDevice 4016. after the owner
+  unlocked the phone, the retry installed source `70acf8c` in place.
+  the app was not launched; owner visual confirmation is pending.
+  no merge, push, or release-scenario mark change.

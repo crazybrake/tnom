@@ -86,7 +86,7 @@ state is in the table below.
 | device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | merged |
 | load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | merged; run 1 passed, report in `docs/load.md` |
 | fixes from the load tests: group limit, reconnect, setup | [design](specs/2026-12-10-load-fixes-design.md) | [plan](plans/2026-12-10-load-fixes.md) | merged to `master` on 2026-12-10 |
-| Tor: onion servers and bridges | [design](specs/2026-12-10-tor-design.md) | plan next | design approved on 2026-12-10; on `feat/tor` |
+| Tor: onion servers and bridges | [design](specs/2026-12-10-tor-design.md) | [plan](plans/2026-12-10-tor.md) | design approved, plan written on 2026-12-10; on `feat/tor` |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | merged to `master` with `feat/ios-client` (`6ed5549`); live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; merged to `master` (`862d447`) |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; merged to `master` (`862d447`) |

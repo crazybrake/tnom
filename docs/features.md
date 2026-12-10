@@ -1321,8 +1321,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   (a new device that waits for its welcome, a chat that moves to a new
   device, a move of history), and a watcher that waits to connect again
   keep the pass each second; a server that does not answer gets a pass
-  after a pause of 1 s doubled up to 60 s. nothing is sent on a watch
-  connection while its `watch` waits.
+  after a pause of 1 s doubled up to 5 s, with a random part of up to a
+  fifth (tests: `a_backoff_doubles_up_to_five_seconds_and_resets`,
+  `a_lost_watcher_waits_at_most_six_seconds`,
+  `a_server_back_after_eight_seconds_delivers_within_seven`,
+  `a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
+  nothing is sent on a watch connection while its `watch` waits.
 
 ## release data: schema versions and samples
 

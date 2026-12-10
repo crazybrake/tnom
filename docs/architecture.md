@@ -97,13 +97,13 @@ for each open profile:
   `watch-v1` (or a join of this profile waits for its answer, or own work
   goes on over several passes: a new device that waits for its welcome, a
   chat that moves to a new device, a move of history, or a watcher waits to
-  connect again), after a pause of 1 s doubled up to 60 s while a server
-  does not answer, and else each `HEARTBEAT` (300 s). a failed pass runs
-  again a second later, unless a server is down. a server that is down
-  never makes a pass each second: the pass would load each other server
-  (measured on 2026-12-03: one client with a down second gateway kept
-  `tnomd` at 1 % of a core). a send pushes its text at once
-  (`Client::push`).
+  connect again), after a pause of 1 s doubled up to 5 s, with a random
+  part of up to a fifth, while a server does not answer, and else each
+  `HEARTBEAT` (300 s). a failed pass runs again a second later, unless a
+  server is down. a server that is down never makes a pass each second: the
+  pass would load each other server (measured on 2026-12-03: one client
+  with a down second gateway kept `tnomd` at 1 % of a core). a send pushes
+  its text at once (`Client::push`).
 - the watchers (`crates/im-app/src/watcher.rs`): after each pass the worker
   gives `Watchers::update` the targets of `Client::watch_plan`: for each
   server with `watch-v1`, each ready chat log, each log whose code waits
@@ -114,10 +114,13 @@ for each open profile:
   request that is not cut at `TIMEOUT`, `im_net::request_deadline`) and
   wakes the worker on news (`Wake::News`) or on a failure (`Wake::Lost`).
   after a wake it waits for the next list; when the cursors did not move
-  within a second, the next `watch` waits a pause of 1 s, doubled up to 60
-  s. a lost watcher connects again after the same pause. at lock the worker
-  stops the watchers; a stop waits at most one `watch`, in the watcher
-  thread.
+  within a second, the next `watch` waits a pause of 1 s, doubled up to 5
+  s, with a random part of up to a fifth, so that the clients of a server
+  that comes back do not all connect at once. a lost watcher connects again
+  after the same pause; until then the worker runs a pass each second, so a
+  client hears news within about a second after a restart of its server. at
+  lock the worker stops the watchers; a stop waits at most one `watch`, in
+  the watcher thread.
 - two profile notices travel in the `Snapshot`: `self_log_closed` (the self
   log refuses this device on 3 reads in a row; `OwnDevices::self_refusals`
   counts at most once for each read of the self log, and a good append or
@@ -328,7 +331,7 @@ before `watch-v1`, within about one second plus the round trips.
 | a network request | 10 s | `TIMEOUT`, `im-net/src/deadline.rs` |
 | the sync pass | on a wake; 1 s after a command; 300 s heartbeat | `HEARTBEAT`, `POLL_EVERY`, `worker.rs` |
 | the sync pass with no `watch-v1` | each 1 s | `POLL_EVERY`, `worker.rs` |
-| the pause of a watcher | 1 s, doubled up to 60 s | `FIRST_BACKOFF`, `MAX_BACKOFF`, `watcher.rs` |
+| the pause of a watcher | 1 s, doubled up to 5 s, and up to a fifth more | `FIRST_BACKOFF`, `MAX_BACKOFF`, `watcher.rs` |
 
 the access limits (chat budget, invitations, daily registrations, token
 batches) are flags of `tnomd`; see README.md, "access settings of the

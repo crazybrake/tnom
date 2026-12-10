@@ -207,8 +207,16 @@ profile left in the same process, so the open itself adds about 500 MiB.
 2. a long request (a full read of a large log, the statistics write)
    probably holds the lock and delays the other requests under load. run 2
    did not show it: to measure with a server that is not saturated.
-3. a server restart: the last client receives again after about 40 s (the
-   pause of a watcher that reconnects grows to 60 s).
+3. a server restart: the last client receives again after about 40 s. most
+   of it is the measure: it waits for the first text that reaches each
+   client after the restart, and each person sends each 10 to 30 s. a
+   client that knows the server polls each second while its watcher waits,
+   and hears news within a second
+   (`a_server_back_after_eight_seconds_delivers_within_seven`; a run of it
+   with the server down 20 s gave 133 ms). a client that started while the
+   server was down waited up to 60 s; the pauses now stop at 5 s, with a
+   random part, and it reaches the server within 6 s
+   (`a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
 4. a group that grows fast reaches the rate of its log (300 records a
    minute): each join makes records of each member.
 5. groups stop at 344 members by code and 491 by any add, not at 1000; the

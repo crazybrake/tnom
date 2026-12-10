@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 /// The first pause after a lost watcher or an answer with no progress.
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
-/// The longest pause.
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// The longest pause: a server back after a restart hears from each
+/// client within a few seconds.
+const MAX_BACKOFF: Duration = Duration::from_secs(5);
 /// An answer faster than this, with no move of the cursors, is no
 /// progress: the log has news that a pass cannot take yet.
 const QUICK: Duration = Duration::from_secs(1);
@@ -42,7 +43,7 @@ impl Backoff {
     /// The next pause after one more failure.
     pub fn fail(&mut self) -> Duration {
         self.0 = next(self.0);
-        self.0
+        jitter(self.0)
     }
 
     pub fn reset(&mut self) {
@@ -173,7 +174,8 @@ impl Watchers {
             .map_or(FIRST_BACKOFF, |(_, pause)| {
                 (*pause * 2).min(MAX_BACKOFF)
             });
-        self.retry.insert(gateway, (Instant::now() + pause, pause));
+        self.retry
+            .insert(gateway, (Instant::now() + jitter(pause), pause));
     }
 
     /// The watcher of `gateway` works: its next loss starts at the first
@@ -209,6 +211,17 @@ impl Drop for Watchers {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The pause and a random part of up to a fifth of it, so that the
+/// clients of a server that comes back do not all connect at once.
+fn jitter(pause: Duration) -> Duration {
+    let Ok(random) = im_core::vault::random_bytes::<4>() else {
+        return pause;
+    };
+    let share =
+        f64::from(u32::from_le_bytes(random)) / f64::from(u32::MAX);
+    pause + pause.mul_f64(share / 5.0)
 }
 
 fn next(pause: Duration) -> Duration {
@@ -416,13 +429,32 @@ mod tests {
     }
 
     #[test]
-    fn a_backoff_doubles_up_to_a_minute_and_resets() {
+    fn a_backoff_doubles_up_to_five_seconds_and_resets() {
         let mut backoff = Backoff::default();
-        let pauses: Vec<u64> =
-            (0..8).map(|_| backoff.fail().as_secs()).collect();
-        assert_eq!(pauses, vec![1, 2, 4, 8, 16, 32, 60, 60]);
+        let pauses: Vec<Duration> =
+            (0..6).map(|_| backoff.fail()).collect();
+        let bases = [1, 2, 4, 5, 5, 5].map(Duration::from_secs);
+        for (pause, base) in pauses.iter().zip(bases) {
+            assert!(
+                (base..=base * 6 / 5).contains(pause),
+                "{pause:?} is not in {base:?} and a fifth more"
+            );
+        }
         backoff.reset();
-        assert_eq!(backoff.fail(), Duration::from_secs(1));
+        let first = backoff.fail();
+        assert!((FIRST_BACKOFF..=FIRST_BACKOFF * 6 / 5).contains(&first));
+    }
+
+    #[test]
+    fn a_lost_watcher_waits_at_most_six_seconds() {
+        let mut watchers = Watchers::new(1);
+        let gateway: GatewayId = 1;
+        for _ in 0..8 {
+            watchers.lost(gateway);
+        }
+        let (at, pause) = watchers.retry[&gateway];
+        assert!(pause <= Duration::from_secs(6), "{pause:?}");
+        assert!(at <= Instant::now() + Duration::from_secs(6));
     }
 
     #[test]
@@ -431,7 +463,8 @@ mod tests {
         assert!(!watchers.retrying());
         watchers.lost(0);
         assert!(watchers.retrying());
-        thread::sleep(Duration::from_millis(1100));
+        // the first pause and a fifth of it at most
+        thread::sleep(Duration::from_millis(1300));
         let replies = Arc::new(Mutex::new(Vec::new()));
         let count = Arc::new(Mutex::new(0));
         let script = Script { replies, count, pause: Duration::ZERO };

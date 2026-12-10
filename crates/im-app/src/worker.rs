@@ -1752,6 +1752,52 @@ mod tests {
     }
 
     #[test]
+    fn a_server_back_after_eight_seconds_delivers_within_seven() {
+        // a client that knows the server: its watcher is lost, and
+        // the passes poll each second until a new watcher works
+        let mut served = Served::new();
+        let (commands, events) = served.alice();
+        thread::sleep(Duration::from_millis(1500));
+        served.halt();
+        let mut bob = Client::open(
+            Vault::open(&served.root.path().join("b"), PASSWORD).unwrap(),
+            single(Box::new(Direct(served.service.clone()))),
+        )
+        .unwrap();
+        bob.send(served.chat.clone(), "while down").unwrap();
+        bob.push().unwrap();
+        drop(bob);
+        thread::sleep(Duration::from_secs(8));
+        served.start();
+        let shown = wait_unread(&events, Duration::from_secs(7));
+        commands.send(Command::Quit).unwrap();
+        assert!(shown.is_some(), "the record did not arrive in 7 s");
+    }
+
+    #[test]
+    fn a_worker_that_starts_with_the_server_down_reaches_it_within_seven()
+    {
+        // a client that starts while its server is down does not know
+        // the server yet: its passes wait 1, 2, 4 s and so on
+        let mut served = Served::new();
+        served.halt();
+        let mut bob = Client::open(
+            Vault::open(&served.root.path().join("b"), PASSWORD).unwrap(),
+            single(Box::new(Direct(served.service.clone()))),
+        )
+        .unwrap();
+        bob.send(served.chat.clone(), "while down").unwrap();
+        bob.push().unwrap();
+        drop(bob);
+        let (commands, events) = served.alice();
+        thread::sleep(Duration::from_secs(20));
+        served.start();
+        let shown = wait_unread(&events, Duration::from_secs(7));
+        commands.send(Command::Quit).unwrap();
+        assert!(shown.is_some(), "the record did not arrive in 7 s");
+    }
+
+    #[test]
     fn phone_send_starts_sync_without_waiting_for_the_poll_interval() {
         use std::net::TcpListener;
 

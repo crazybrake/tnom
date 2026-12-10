@@ -83,6 +83,24 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
 - all network calls of the client block: rustls over a blocking
   `TcpStream`. the client core has no async runtime; the server does
   (tokio).
+- the address of a gateway decides its path (`connect_cancellable` in
+  `crates/im-net/src/tls.rs`). an onion host goes to the `OnionDialer` of
+  the connection, with a deadline of at least `BOOTSTRAP_WAIT` (60 s); the
+  direct dialer and the resolver refuse it. with no dialer, or before Tor
+  is ready, the connect fails with `TorNotReady`, and the gateway shows
+  "waiting for Tor" for that pass.
+- the Tor of a client is Arti (`crates/im-tor`), on its own tokio runtime
+  with one thread, made on the first connection to an onion host of an
+  unlocked profile. its bootstrap runs in a task; a dial waits on a std
+  channel with the deadline. a Tor stream becomes a `TcpStream` through a
+  loopback pipe (`pipe.rs`): a listener on `127.0.0.1:0` takes only the own
+  connect, and a task copies both ways. each gateway is its own isolation
+  group (`host:port`). a bridge program (`lyrebird`, `snowflake-client`) is
+  a child process of Arti.
+- the worker holds the Tor (`crates/im-app/src/tor.rs`): a new bridge
+  choice stops it, and the next onion connection starts it again; lock and
+  quit stop it. a thread `tor-status` reads its state each 250 ms and sends
+  `Event::Tor` when it changes.
 
 ## the worker and the screens
 

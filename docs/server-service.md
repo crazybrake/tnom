@@ -111,6 +111,35 @@ Docker mounts the secret as root with mode `0444`: `tnomd` starts and
 writes the warning that others can read the file. inside the container only
 `tnomd` runs, so that is the expected case.
 
+## Tor onion service
+
+`tnomd` has no Tor code. in [`deploy/tor`](../deploy/tor/compose.yaml) a
+standard `tor` publishes it as an onion service: `tnomd` is only on an
+internal network with no published port and no route out, and `tor` reaches
+it at a fixed address (`HiddenServicePort` takes an IP address, not a
+name).
+
+1. build the image `tnomd:local`, put the password into
+   `deploy/tor/tnomd-password` (mode `0600`), and start `tor` alone:
+   `docker compose -f deploy/tor/compose.yaml up -d tor`. `TNOM_ONION` can
+   be any value for this step.
+1. read the onion name:
+   `docker compose -f deploy/tor/compose.yaml exec tor cat /var/lib/tor/tnomd/hostname`.
+1. start all with the name:
+   `TNOM_ONION=NAME.onion:443 docker compose -f deploy/tor/compose.yaml up -d`.
+1. make vouchers with the same `--public-endpoint NAME.onion:443`.
+
+the volume `tor-keys` holds the key of the onion service: the onion address
+is that key. keep it with the data of `tnomd`; a lost key is a new address,
+and each code of the old address stops working.
+
+`--public-endpoint` must be a v3 onion name (56 characters), else `tnomd`
+stops with exit 64 "The onion address must be a v3 address". with an onion
+public endpoint, `--objects-endpoint` (default none) must be an onion
+address too, else exit 64 "With an onion public endpoint, the objects
+endpoint must be an onion address": a direct objects endpoint gives away
+the host.
+
 ## links and references
 
 - [README](../README.md), section "options"

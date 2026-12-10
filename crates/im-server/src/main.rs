@@ -5,8 +5,8 @@ use im_cli::{
     LogGuard, VERSION,
 };
 use im_core::brand;
-use im_core::mailbox::is_onion;
 use im_core::client::ConnectionInfo;
+use im_core::mailbox::is_onion;
 use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
 use im_core::profile_lock::ProfileBusy;
 use im_core::server_code::ServerCode;

@@ -25,6 +25,14 @@ a profile has no backup: if you lose all your devices, the profile and its
 chats are gone. the first start of `tnom`, `tnom-gui`, and the iOS app says
 so.
 
+Tor (on `feat/tor`): `tnom` and `tnom-gui` reach a server with a `.onion`
+address through Tor built into the client (Arti), with optional bridges
+(Snowflake, obfs4, webtunnel). the address decides the path: an onion
+address goes only through Tor and never to DNS, any other address only
+directly; one profile can hold both. `tnomd` has no Tor code: a standard
+`tor` next to it publishes it (see "Tor: onion servers and bridges" below).
+the iOS app has no Tor in 0.1.
+
 each own device can remove another own device of the profile, after the
 password: Remove in Devices of `tnom-gui`, or `/device remove NAME` in
 `tnom`. the removed device leaves the profile and each chat, and the groups
@@ -777,6 +785,47 @@ server.
 a reader sees `read only` in place of the composer. the owner must give the
 owner role to another member before it leaves.
 
+### Tor: onion servers and bridges
+
+a server with an address `NAME.onion:PORT` hides its host: the codes hold
+only the onion address, and the clients reach it through Tor. Tor hides the
+clients from the server too. a client starts Tor at its first connection to
+an onion server; a profile with no onion server runs no Tor. the first
+start takes 10 to 30 s; the bottom line of `tnom` shows "Tor: connecting
+N%", then "Tor: ready". while Tor is not ready, the server shows "waiting
+for Tor"; nothing goes to it by another path.
+
+bridges, for a network that blocks Tor (default: none):
+
+```sh
+tnom --snowflake              # the built-in Snowflake bridge
+tnom --bridges bridges.txt    # own obfs4 or webtunnel lines, one each
+```
+
+the profile keeps the choice, so the flag is needed once; `/tor` changes it
+later, and `tnom-gui` has "Tor settings" on the first screen and a Tor
+section in Devices. a bridges file has one line each, `#` starts a comment,
+at most 32 lines of at most 1024 bytes:
+
+```text
+# from https://bridges.torproject.org
+obfs4 192.0.2.1:443 0123...ABCD cert=... iat-mode=0
+```
+
+the bridge programs `lyrebird` and `snowflake-client` must be next to the
+executable (inside the app for `tnom-gui`), or in the folder of
+`TNOM_PT_DIR` (default: none). build them with Go:
+
+```sh
+scripts/build-pt.sh          # target/pt/<target>/, this machine
+scripts/build-pt.sh all      # macOS arm64 and x86_64, Linux
+TNOM_PT_DIR=target/pt/aarch64-apple-darwin tnom --snowflake
+```
+
+`cargo run -p im-gui` puts the programs into the app and signs them. a
+server: see [tnomd as a service](docs/server-service.md), section "Tor
+onion service".
+
 ### commands
 
 | command | action |
@@ -790,7 +839,10 @@ owner role to another member before it leaves.
 | `/verify [MEMBER]` | compare and confirm the identity code |
 | `/rename [NAME]` | set the local chat name; no name resets it |
 | `/search TEXT` | search in the current chat |
-| `/status` | show connection, server, profile, version, and the invitations left on each server ("N left", "0 left, next on DATE", or "0 left, you can invite from DATE" in the first days of a person who joined by an invitation; ", offline" for a server that did not answer) |
+| `/status` | show connection, server, profile, version, and for each server its path and state and the invitations left ("via Tor" for an onion server; "waiting for Tor" while Tor is not ready; "offline" for a server that did not answer; then "N left", "0 left, next on DATE", or "0 left, you can invite from DATE" in the first days of a person who joined by an invitation) |
+| `/tor` | show the state of Tor and the bridges |
+| `/tor off`, `/tor snowflake` | use no bridge (default), or the built-in Snowflake bridge |
+| `/tor bridge LINE` | add one own `obfs4` or `webtunnel` bridge line, for example `/tor bridge obfs4 192.0.2.1:443 ABCD cert=... iat-mode=0` |
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
 | `/devices` | show the devices of this person |
 | `/device link` | ask for the password, show a link code |
@@ -924,10 +976,13 @@ removes the box characters and line breaks from such a selection.
 | `--color auto\|always\|never` | both | select color use |
 | `--password-fd N` | both | read the password from a descriptor |
 | `--password-file PATH`, env `TNOMD_PASSWORD_FILE` | `tnomd` | read the password from a file (no default); for systemd, launchd, Docker, see [tnomd as a service](docs/server-service.md); example: `tnomd --password-file /etc/tnomd/password` |
+| `--snowflake` | `tnom` | reach onion servers through the built-in Snowflake bridge; the profile keeps it (default: no bridge) |
+| `--bridges FILE` | `tnom` | reach onion servers through the bridge lines of FILE (default: none); example: `tnom --bridges bridges.txt` |
+| env `TNOM_PT_DIR` | `tnom`, `tnom-gui` | folder of the bridge programs (default: the folder of the executable); example: `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` |
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |
 | `-l`, `--listen HOST:PORT` | `tnomd` | select the listen address |
-| `--public-endpoint HOST:PORT` | `tnomd` | endpoint in the server code |
+| `--public-endpoint HOST:PORT` | `tnomd` | endpoint in the server code (default: the listen address); a `NAME.onion:PORT` must be a v3 onion address, and then `--objects-endpoint` must be an onion address too; example: `--public-endpoint NAME.onion:443` |
 | `--setup` | `tnomd` | create the profile, or show the enrollment secret |
 | `--show-enrollment` | `tnomd` | show the enrollment secret and exit |
 | `--rotate-enrollment` | `tnomd` | make a new enrollment secret |

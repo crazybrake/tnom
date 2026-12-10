@@ -2075,9 +2075,6 @@ its numbers there.
 - run 1: only 1 of the 5 client kills "at a send" came while the send was
   in the worker (a "sent" line in the 200 ms before the kill). put the kill
   after the "sent" line of the client, not after the planned time.
-- `tnomd --setup` with no terminal ends with "Server failed" (it cannot ask
-  for the enrollment secret), but it leaves the profile that it made. a
-  failed setup should leave no profile, or say what it made.
 
 - an add of a new own device into a group waits (`OldPeer`) until each
   member of the group names its features again on a pass of its own: a new

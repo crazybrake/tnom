@@ -1520,6 +1520,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`a_full_ceiling_logs_a_warning`), `samples.rs` (`has_traffic_columns`),
   `tests/server_process.rs` (`stats_file_has_mode_0600_and_no_person_data`,
   `stats_command_needs_no_password`).
+- `tnomd --setup` with no terminal (`serve` in `im-server/src/main.rs`): it
+  makes the profile and serves, shows no secret, and writes on standard
+  error where the profile is and that `--show-enrollment` shows the secret.
+  tests: `server_process.rs`
+  `setup_with_no_terminal_makes_the_profile_and_serves`,
+  `setup_with_no_terminal_on_an_existing_profile_changes_nothing`.
 - password sources of `tnomd`: `--password-fd`, `--password-file` or
   `TNOMD_PASSWORD_FILE`, `$CREDENTIALS_DIRECTORY/tnomd-password`, the
   terminal (`password`, `read_password_file` in `im-server/src/main.rs`);

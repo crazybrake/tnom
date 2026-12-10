@@ -566,11 +566,14 @@ another name, set `--public-endpoint HOST:PORT` (env
 restart with no options. the server keeps the enrollment secret in its
 encrypted profile: `tnomd --show-enrollment` shows it again on the terminal
 (it works while the server runs), and `--setup` on an existing profile
-shows it and keeps it. only `tnomd --rotate-enrollment` makes a new secret,
-for example after a leak. existing chats go on, but each client must then
-run `/enroll` with the new secret before it can create a chat. the pin is
-the SHA-256 hash of the server certificate in DER form, and it stays the
-same across restart.
+shows it and keeps it. `--setup` with no terminal (under a service manager)
+makes the profile and serves; it does not show the secret, and it writes on
+standard error:
+`Profile created at PATH. The enrollment secret is not shown: no terminal. Show it with tnomd --show-enrollment on a terminal.`
+only `tnomd --rotate-enrollment` makes a new secret, for example after a
+leak. existing chats go on, but each client must then run `/enroll` with
+the new secret before it can create a chat. the pin is the SHA-256 hash of
+the server certificate in DER form, and it stays the same across restart.
 
 ### start a client
 

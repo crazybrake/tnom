@@ -523,7 +523,16 @@ fn show_secret(
     endpoint: String,
     pin: Token,
 ) -> Result<()> {
-    let mut terminal = OpenOptions::new().write(true).open("/dev/tty")?;
+    let terminal = OpenOptions::new().write(true).open("/dev/tty")?;
+    show_secret_on(terminal, enrollment, endpoint, pin)
+}
+
+fn show_secret_on(
+    mut terminal: std::fs::File,
+    enrollment: &Token,
+    endpoint: String,
+    pin: Token,
+) -> Result<()> {
     let encoded = Zeroizing::new(enrollment.encode());
     writeln!(terminal, "Enrollment: {}", encoded.as_str())?;
     let code = ServerCode {
@@ -696,6 +705,8 @@ fn serve(
             Err(text) => return Ok(fail(Exit::Usage, text)),
         };
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
+    let created =
+        cli.setup && !cli.rotate_enrollment && enrollment.is_some();
     let mut service = QueueService::new(vault, enrollment)?;
     service.set_access_settings(settings);
     service.set_store_settings(store);
@@ -707,7 +718,27 @@ fn serve(
         ));
     };
     if let Some(enrollment) = &shown {
-        show_secret(enrollment, endpoint, pin.clone())?;
+        // A service manager starts the setup with no terminal: the
+        // secret stays in the profile, and the server goes on.
+        match OpenOptions::new().write(true).open("/dev/tty") {
+            Ok(terminal) => {
+                show_secret_on(
+                    terminal,
+                    enrollment,
+                    endpoint,
+                    pin.clone(),
+                )?;
+            }
+            Err(_) => {
+                if created {
+                    eprint!("Profile created at {}. ", data.display());
+                }
+                eprintln!(
+                    "The enrollment secret is not shown: no terminal. Show \
+                     it with tnomd --show-enrollment on a terminal."
+                );
+            }
+        }
     }
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);

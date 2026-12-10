@@ -33,7 +33,9 @@ impl Read for HeaderOnly {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         assert!(!self.0, "oversized frame body must never be read");
         self.0 = true;
-        buffer[..4].copy_from_slice(&262145u32.to_be_bytes());
+        buffer[..4].copy_from_slice(
+            &(im_wire::MAX_FRAME as u32 + 1).to_be_bytes(),
+        );
         Ok(4)
     }
 }

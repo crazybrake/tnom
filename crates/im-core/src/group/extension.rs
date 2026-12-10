@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 pub const EXTENSION_TYPE: u16 = 0xF0A2;
 const VERSION: u16 = 2;
 const MAX_TITLE: usize = 64;
-const MAX_MEMBERS: usize = 1000;
 /// The private-range MLS leaf extension type of `im.member.v1`.
 pub const MEMBER_EXTENSION_TYPE: u16 = 0xF0A3;
 const MEMBER_VERSION: u16 = 1;
@@ -164,7 +163,7 @@ impl GroupState {
                 valid_title(&self.title)
                     && (owners == 1 || self.roles.is_empty())
                     && self.write.is_none()
-                    && self.roles.len() <= MAX_MEMBERS,
+                    && self.roles.len() <= super::rules::MAX_MEMBERS,
                 "invalid group state"
             );
         }

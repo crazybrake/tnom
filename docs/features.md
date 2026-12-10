@@ -85,7 +85,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   client asks once for each connection (`Mailboxes::features`,
   `Client::server_features`). `ListedKey.suite` is signed in the key list;
   a suite is 1 to 255 bytes (`SignedKeyList::verify`). `MAX_ANSWER` is
-  92160 bytes (`im-wire`): the answer of a group join is a welcome, which
+  184320 bytes (`im-wire`): the answer of a group join is a welcome, which
   carries the ratchet tree and grows with the group; a welcome over the
   bound gives `Problem::GroupTooLarge` ("This group is too large to add a
   person by a link"; test: `a_group_too_large_for_a_link_shows_its_line`)

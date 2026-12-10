@@ -487,12 +487,12 @@ fn a_group_state_holds_no_write_token() {
 }
 
 #[test]
-fn a_group_cannot_grow_above_1000() {
+fn a_group_cannot_grow_above_300() {
     let mut old = group();
-    for index in 0..996 {
+    for index in 0..296 {
         old.roles.insert(many(index), Role::Member);
     }
-    assert_eq!(old.roles.len(), 1000);
+    assert_eq!(old.roles.len(), 300);
     old.invites.push(invite(1, InviteKind::Link, 5, ADMIN));
     let mut new = old.clone();
     new.roles.insert(member(NEW), Role::Member);

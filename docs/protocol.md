@@ -45,8 +45,9 @@ canonical form.
 
 limits are:
 
-- maximum encoded frame: 262144 bytes.
-- maximum record: 131072 bytes before base64 encoding.
+- maximum encoded frame: 524288 bytes.
+- maximum record: 262144 bytes before base64 encoding (the commit of a
+  group of 300 members with 5 devices each is about 140 KB).
 - maximum message text: 32768 bytes of valid UTF-8.
 - maximum join request: 8192 bytes. its JSON holds `version` (now 1),
   `key_package`, and an optional `note`; a reader skips unknown fields and
@@ -790,7 +791,7 @@ result. in this order:
 12. a change of the read token needs remove or invite. a group state has no
     write token, and only the group state may change among the context
     extensions.
-13. at most 1000 members.
+13. at most 300 members, with any number of devices of each member.
 14. a commit changes something. an empty commit needs no right, so a member
     could use it to win each epoch before a manager.
 

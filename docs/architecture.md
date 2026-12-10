@@ -310,8 +310,8 @@ before `watch-v1`, within about one second plus the round trips.
 | connections of `tnomd` at one time | 10000 | `--max-connections` |
 | an idle connection of `tnomd` | closes after 120 s | `--idle-timeout` |
 | a `watch` | 1024 logs, 60 s | `MAX_WATCH_LOGS`, `MAX_WATCH_WAIT`, `im-wire` |
-| a frame on the wire | 256 KiB | `MAX_FRAME`, `im-wire/src/lib.rs` |
-| a record (envelope) | 128 KiB | `MAX_ENVELOPE`, `im-wire` |
+| a frame on the wire | 512 KiB | `MAX_FRAME`, `im-wire/src/lib.rs` |
+| a record (envelope) | 256 KiB | `MAX_ENVELOPE`, `im-wire` |
 | a text | 32 KiB | `MAX_TEXT`, `im-wire` |
 | records of one fetch | 32 | `MAX_FETCH`, `im-wire` |
 | a chat log | 64 MiB, oldest dropped | `LOG_BYTES`, `im-server/src/lib.rs` |

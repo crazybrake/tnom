@@ -19,6 +19,7 @@ bool im_ios_message_menu_action(uint64_t token, uint32_t action);
 @property(nonatomic, strong, readonly)
     UIContextMenuInteraction *interaction;
 - (instancetype)initWithView:(UIView *)view window:(void *)window;
+@property(nonatomic, copy) void (^participantOpen)(uint64_t);
 - (void)presentMember:(uint64_t)token;
 - (void)validate;
 - (void)dismiss;

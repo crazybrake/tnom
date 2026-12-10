@@ -340,6 +340,18 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   [UI tests](../apps/ios/tests/composer/ComposerUITests.swift):
   profile-free native editing, composition, undo, layout, typing, and menu
   checks.
+- [participant session](../crates/im-gui/src/views/root/participant.rs):
+  binds native navigation to a chat/member, validates actions, exports
+  current state, and restores the source focus and keyboard.
+- [UIKit participant flow](../apps/ios/native/Participant.m) and
+  [header](../apps/ios/native/Participant.h): grouped profile, alias, role,
+  verification, native confirmations, push, and swipe-back navigation.
+  [Rust ABI](../apps/ios/rust/src/participant.rs) passes bounded snapshots
+  and token-bound actions.
+  [UI fixture](../apps/ios/tests/participant/main.m) and
+  [tests](../apps/ios/tests/participant/ParticipantUITests.m) exercise
+  native controls without a real profile or service; run them with
+  [the fixture script](../apps/ios/test-participant.sh).
 - [native member targets](../crates/im-gui/src/views/member_menu.rs):
   binds participant-menu identity, permission/access state, action codes,
   and source bounds for feed and Info entry points.

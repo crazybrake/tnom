@@ -20,7 +20,8 @@ host does not implement messaging or storage.
 | chat list, pull search, plus button | [sidebar][sidebar], [new chat actions][new-chat] |
 | create or join from a code | [new chat actions][new-chat], [session][session], [app state][state] and [worker][worker] |
 | chat actions, group title, member cards | [chat actions][chat-menu], [permissions][chat-model], [Info][info], [group Info][group-info] |
-| native message, chat-row, and participant menus | [UIKit menu](native/MessageMenu.m), then [feed][feed] and [Rust bridge][ios-lib] |
+| native participant profile and child pages | [UIKit flow](native/Participant.m), [Rust ABI](rust/src/participant.rs), and [bound session](../../crates/im-gui/src/views/root/participant.rs) |
+| native message and chat-row menus | [UIKit menu](native/MessageMenu.m), then [feed][feed] and [Rust bridge][ios-lib] |
 | native message editor | [UIKit composer](native/Composer.m), [Rust ABI](rust/src/composer.rs), and [draft bridge][composer] |
 | message input, history, and find | [composer][composer], [feed][feed], [search][search] |
 | styles and sheet behavior | [shared controls][views], [theme][theme] |

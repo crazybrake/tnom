@@ -1,0 +1,41 @@
+name: ParticipantTests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  ParticipantHost:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - ../../native/Participant.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.participant-tests
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  ParticipantUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - ParticipantUITests.m
+    dependencies:
+      - target: ParticipantHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.participant-ui-tests
+        TEST_TARGET_NAME: ParticipantHost
+schemes:
+  ParticipantTests:
+    build:
+      targets:
+        ParticipantHost: all
+        ParticipantUITests: [test]
+    test:
+      targets: [ParticipantUITests]

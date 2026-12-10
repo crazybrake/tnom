@@ -1,0 +1,417 @@
+//! The in-memory session of the native iOS participant screen.
+
+use super::{Root, Seen};
+use crate::model::members::{
+    access_block, chat_balance, chat_registered, member_header,
+    member_menu, role_label, row, MemberAction,
+};
+use crate::model::verify::{verify_rows, VerifyForm};
+use gpui::{App, Context, Window};
+use gpui_component::ActiveTheme;
+use im_app::action::Action;
+use im_app::state::{AppState, Panel};
+use im_app::view::ViewId;
+use im_core::client::{ChatId, MemberView};
+use im_core::group::MemberId;
+use serde_json::{json, Value};
+
+pub(super) struct NativeParticipant {
+    token: u64,
+    chat: ChatId,
+    member: MemberId,
+    view: ViewId,
+    keyboard: bool,
+    verification: Option<String>,
+}
+
+impl NativeParticipant {
+    fn new(
+        state: &AppState,
+        view: ViewId,
+        member: MemberId,
+        keyboard: bool,
+    ) -> Option<Self> {
+        let chat = state.active_chat_of(view)?;
+        chat.members.iter().find(|m| m.id == member && !m.own)?;
+        Some(Self {
+            token: crate::mobile::native_menu_token(),
+            chat: chat.id.clone(),
+            member,
+            view,
+            keyboard,
+            verification: None,
+        })
+    }
+
+    fn found<'a>(&self, state: &'a AppState) -> Option<&'a MemberView> {
+        if !matches!(state.phase, im_app::state::Phase::Open) {
+            return None;
+        }
+        let chat = state.active_chat_of(self.view)?;
+        if chat.id != self.chat {
+            return None;
+        }
+        chat.members.iter().find(|m| m.id == self.member && !m.own)
+    }
+
+    fn verifying(&self, state: &AppState) -> bool {
+        let Some(found) = self.found(state) else { return false };
+        matches!(&state.view_in(self.view).panel,
+            Panel::Verify { chat, member: Some(member), code }
+            if chat == &self.chat && member == &self.member
+                && code == &found.code
+                && self.verification.as_ref() == Some(code))
+    }
+
+    fn snapshot(&self, state: &AppState) -> Option<Value> {
+        let found = self.found(state)?;
+        let chat = state.active_chat_of(self.view)?;
+        let row = row(found);
+        let balance = chat_balance(&state.snapshot.gateways, chat);
+        let registered = chat_registered(&state.snapshot.gateways, chat);
+        let actions: Vec<_> = member_menu(chat, &row).into_iter()
+            .filter(|a| *a != MemberAction::More)
+            .map(|action| json!({
+                "code": crate::views::member_menu::code(action),
+                "title": action.label(),
+                "reason": access_block(&row, action, balance, registered),
+            })).collect();
+        let verification = self.verifying(state).then(|| {
+            json!({
+                "emoji": verify_rows(&found.code, VerifyForm::Emoji),
+                "words": verify_rows(&found.code, VerifyForm::Words),
+                "hex": verify_rows(&found.code, VerifyForm::Hex),
+            })
+        });
+        Some(json!({
+            "name": row.title, "header": member_header(found),
+            "alias": found.alias.as_deref().unwrap_or(""),
+            "role": role_label(found.role), "verified": found.verified,
+            "devices": found.devices, "actions": actions,
+            "verification": verification,
+            "notice": crate::views::composer::error_notice(state,
+                self.view),
+        }))
+    }
+
+    fn command(
+        &mut self,
+        code: u32,
+        text: &str,
+        state: &AppState,
+    ) -> Option<Action> {
+        if code == 13 {
+            self.verification = None;
+            return matches!(&state.view_in(self.view).panel,
+                Panel::Verify { chat, member: Some(member), .. }
+                if chat == &self.chat && member == &self.member)
+            .then_some(Action::ClosePanel);
+        }
+        let found = self.found(state)?;
+        if code == 12 {
+            return self.verifying(state).then_some(Action::ConfirmVerify);
+        }
+        let chat = state.active_chat_of(self.view)?;
+        let row = row(found);
+        let action = member_menu(chat, &row)
+            .into_iter()
+            .find(|a| crate::views::member_menu::code(*a) == code)?;
+        if access_block(
+            &row,
+            action,
+            chat_balance(&state.snapshot.gateways, chat),
+            chat_registered(&state.snapshot.gateways, chat),
+        )
+        .is_some()
+        {
+            return None;
+        }
+        let member = self.member.clone();
+        Some(match action {
+            MemberAction::Verify => {
+                self.verification = Some(found.code.clone());
+                Action::ShowVerifyMember(member)
+            }
+            MemberAction::SetAlias => {
+                let text = text.trim();
+                Action::AliasOf(
+                    member,
+                    (!text.is_empty()).then(|| text.to_owned()),
+                )
+            }
+            MemberAction::RemoveAlias => Action::AliasOf(member, None),
+            MemberAction::Role(role) => Action::SetRoleOf(member, role),
+            MemberAction::Remove => Action::RemoveMember(member),
+            MemberAction::AskAccess => Action::AskAccessOf(member),
+            MemberAction::OfferAccess => Action::OfferAccessOf(member),
+            MemberAction::More => return None,
+        })
+    }
+}
+
+impl Root {
+    pub fn phone_participant_open(
+        &mut self,
+        source: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        if self.participant.is_some()
+            || self.phone_member_menu(source, window, cx).is_none()
+        {
+            return 0;
+        }
+        let shell = self.chats.as_ref().unwrap().clone();
+        let (member, view, keyboard) = {
+            let shell = shell.read(cx);
+            let member = shell
+                .feed
+                .read(cx)
+                .native_member_identity(source)
+                .or_else(|| {
+                    shell.info.read(cx).native_member_identity(source)
+                });
+            (member, shell.view, shell.composer.read(cx).native.focused)
+        };
+        let Some(member) = member else { return 0 };
+        let Some(target) = NativeParticipant::new(
+            &self.bridge.read(cx).session.state,
+            view,
+            member,
+            keyboard,
+        ) else {
+            return 0;
+        };
+        let token = target.token;
+        self.phone_member_action(source, Some(0), window, cx);
+        self.participant = Some(target);
+        shell.update(cx, |shell, cx| {
+            shell.feed.update(cx, |feed, cx| feed.cover_native(true, cx));
+            shell.dismiss_keyboard(window, cx);
+        });
+        cx.notify();
+        token
+    }
+
+    pub fn phone_participant_snapshot(
+        &self,
+        token: u64,
+        cx: &App,
+    ) -> Option<String> {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return None;
+        }
+        let target = self.participant.as_ref()?;
+        if target.token != token {
+            return None;
+        }
+        let mut value =
+            target.snapshot(&self.bridge.read(cx).session.state)?;
+        value["dark"] = json!(cx.theme().mode.is_dark());
+        Some(value.to_string())
+    }
+
+    pub fn phone_participant_action(
+        &mut self,
+        token: u64,
+        code: u32,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.phase != Seen::Open || self.flow.shows() {
+            return false;
+        }
+        let Some(target) = self
+            .participant
+            .as_mut()
+            .filter(|target| target.token == token)
+        else {
+            return false;
+        };
+        let Some(action) = target.command(
+            code,
+            text,
+            &self.bridge.read(cx).session.state,
+        ) else {
+            return false;
+        };
+        let view = target.view;
+        crate::views::perform_in(&self.bridge, view, action, cx);
+        if code == 12 {
+            crate::views::perform_in(
+                &self.bridge,
+                view,
+                Action::ClosePanel,
+                cx,
+            );
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn phone_participant_close(
+        &mut self,
+        token: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.participant.as_ref().is_some_and(|t| t.token == token) {
+            return;
+        }
+        let mut target = self.participant.take().unwrap();
+        let state = &self.bridge.read(cx).session.state;
+        let same_chat = state
+            .active_chat_of(target.view)
+            .is_some_and(|chat| chat.id == target.chat);
+        let cancel = target.command(13, "", state);
+        if let Some(action) = cancel {
+            crate::views::perform_in(
+                &self.bridge,
+                target.view,
+                action,
+                cx,
+            );
+        }
+        if let Some(shell) = &self.chats {
+            let feed = shell.read(cx).feed.clone();
+            feed.update(cx, |feed, cx| feed.cover_native(false, cx));
+        }
+        if self.phase == Seen::Open
+            && !self.flow.shows()
+            && same_chat
+            && !self.bridge.read(cx).session.is_locking()
+        {
+            if let Some(shell) = &self.chats {
+                shell.update(cx, |shell, cx| {
+                    if shell.info.read(cx).open {
+                        let focus =
+                            shell.info.read(cx).group.focus.clone();
+                        focus.focus(window, cx);
+                    } else {
+                        shell.feed.update(cx, |feed, cx| {
+                            feed.read_after_native(window, cx)
+                        });
+                        if target.keyboard {
+                            shell.focus_composer_keyboard(window, cx);
+                        } else {
+                            shell.focus_default(window, cx);
+                        }
+                    }
+                });
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::fixtures::{gateway, group, member, state};
+    use im_core::group::{Rights, Role};
+
+    fn fixture() -> (AppState, NativeParticipant) {
+        let mut chat = group("g", "Team", Rights::ALL);
+        chat.role = Some(Role::Owner);
+        chat.gateway = "gw".into();
+        let mut peer = member(2, "Amy");
+        peer.code = "0123 4567 89ab cdef".into();
+        let id = peer.id.clone();
+        chat.members.push(peer);
+        let mut state = state(vec![chat]);
+        state.snapshot.gateways.push(gateway(1, "gw"));
+        state.dispatch(Action::SelectChat("g".into()));
+        let target =
+            NativeParticipant::new(&state, ViewId::MAIN, id, true)
+                .unwrap();
+        (state, target)
+    }
+
+    #[test]
+    fn participant_screen_binds_chat_and_member_not_source_bounds() {
+        let (mut state, target) = fixture();
+        assert!(target.snapshot(&state).is_some());
+        state.snapshot.chats[0].members[0].alias = Some("A".into());
+        let json = target.snapshot(&state).unwrap();
+        assert_eq!(json["alias"], "A");
+        state.snapshot.chats[0].id = "other".into();
+        assert!(target.snapshot(&state).is_none());
+    }
+
+    #[test]
+    fn participant_screen_alias_and_roles_recheck_current_permissions() {
+        let (mut state, mut target) = fixture();
+        assert!(matches!(target.command(2, " Amy B ", &state),
+            Some(Action::AliasOf(_, Some(text))) if text == "Amy B"));
+        assert!(matches!(
+            target.command(2, " ", &state),
+            Some(Action::AliasOf(_, None))
+        ));
+        assert!(matches!(
+            target.command(8, "", &state),
+            Some(Action::RemoveMember(_))
+        ));
+        state.snapshot.chats[0].rights = Rights(0);
+        assert!(target.command(8, "", &state).is_none());
+        assert!(target.command(4, "", &state).is_none());
+        assert!(target.snapshot(&state).is_some());
+    }
+
+    #[test]
+    fn participant_screen_access_keeps_disabled_reason() {
+        let (mut state, mut target) = fixture();
+        state.snapshot.gateways[0].invite_balance = Some((0, 0));
+        assert!(target.command(10, "", &state).is_none());
+        let json = target.snapshot(&state).unwrap();
+        let actions = json["actions"].as_array().unwrap();
+        assert!(actions
+            .iter()
+            .any(|a| a["code"] == 10 && a["reason"].is_string()));
+    }
+
+    #[test]
+    fn participant_screen_verification_rejects_changed_code() {
+        let (mut state, mut target) = fixture();
+        let open = target.command(1, "", &state).unwrap();
+        state.dispatch(open);
+        assert!(matches!(
+            target.command(12, "", &state),
+            Some(Action::ConfirmVerify)
+        ));
+        state.snapshot.chats[0].members[0].code = "ffff".into();
+        assert!(target.command(12, "", &state).is_none());
+        let json = target.snapshot(&state).unwrap();
+        assert!(json["verification"].is_null());
+    }
+
+    #[test]
+    fn participant_screen_cleans_verification_after_member_leaves() {
+        let (mut state, mut target) = fixture();
+        state.dispatch(target.command(1, "", &state).unwrap());
+        state.snapshot.chats[0].members.clear();
+        assert!(matches!(
+            target.command(13, "", &state),
+            Some(Action::ClosePanel)
+        ));
+        state.dispatch(Action::ClosePanel);
+        assert!(target.command(13, "", &state).is_none());
+    }
+
+    #[test]
+    fn participant_screen_rejects_locked_profile() {
+        let (mut state, mut target) = fixture();
+        state.phase = im_app::state::Phase::Locked { first: false };
+        assert!(target.snapshot(&state).is_none());
+        assert!(target.command(2, "A", &state).is_none());
+    }
+
+    #[test]
+    fn participant_screen_rejects_departed_and_own_member() {
+        let (mut state, mut target) = fixture();
+        state.snapshot.chats[0].members[0].own = true;
+        assert!(target.snapshot(&state).is_none());
+        assert!(target.command(2, "wrong", &state).is_none());
+        state.snapshot.chats[0].members.clear();
+        assert!(target.command(8, "", &state).is_none());
+    }
+}

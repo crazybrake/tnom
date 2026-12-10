@@ -4,6 +4,8 @@
 mod platform;
 mod composer;
 
+mod participant;
+
 use gpui::{
     div, point, px, AnyWindowHandle, App, AppContext, Application,
     ApplicationHandle, Context, Entity, Global, IntoElement, KeyBinding,

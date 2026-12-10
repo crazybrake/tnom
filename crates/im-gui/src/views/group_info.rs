@@ -145,6 +145,17 @@ impl InfoPanel {
         cx.notify();
     }
 
+    pub(crate) fn native_member_identity(
+        &self,
+        token: u64,
+    ) -> Option<MemberId> {
+        self.group
+            .native_member
+            .as_ref()
+            .filter(|t| t.snapshot.token == token)
+            .map(|t| t.member.clone())
+    }
+
     pub(crate) fn has_native_member_token(&self, token: u64) -> bool {
         self.group
             .native_member
@@ -1276,12 +1287,21 @@ impl InfoPanel {
                 let member = id.clone();
                 line = line.on_click(cx.listener(
                     move |this, _, window, cx| {
-                        this.choose_member(
-                            member.clone(),
-                            MemberAction::More,
-                            window,
-                            cx,
-                        );
+                        if crate::mobile::native_member_menus(cx) {
+                            this.open_member_menu(
+                                member.clone(),
+                                window.mouse_position(),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            this.choose_member(
+                                member.clone(),
+                                MemberAction::More,
+                                window,
+                                cx,
+                            );
+                        }
                     },
                 ));
                 if !row.own

@@ -630,32 +630,31 @@ change. the state is of 2026-11-21. the file of each module is in the
   [touch UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift).
   run them with the [runner](../apps/ios/test-message-menu.sh).
 
-- native iOS participant menus:
-  [validated member targets](../crates/im-gui/src/views/member_menu.rs)
-  bind chat, member, current permissions/access state, and painted source
-  bounds. sender-name taps and Info member holds use the same
-  [UIKit presenter](../apps/ios/native/MessageMenu.m) and actions as the
-  existing member model. disabled actions keep their reasons; Remove and
-  Make Owner retain the existing confirmations. token checks reject stale
-  participants, chat switches, role/access changes, and covered screens.
-  sender actions open their forms over the current chat without navigating
-  to group Info. closing restores chat focus and the prior keyboard state.
-  phone More and Alias focus the alias field and open the keyboard; the
-  group-link form opens the keyboard for its first field. phone dialogs
-  hide the chat composer and Send until they close, preserving the draft.
-  in normal phone entry, Send appears only for nonblank draft text. test:
-  `phone_send_appears_only_for_nonblank_text` in Shell. the composer keeps
-  its own send-code confirmation. test:
-  `phone_member_forms_hide_chat_send_and_keep_the_draft` in Shell. test:
-  `phone_member_forms_accept_input_immediately` in group Info. tests:
-  `phone_member_actions_open_over_chat_without_group_info` and
-  `phone_member_form_restores_only_an_open_native_keyboard` in Shell.
-  desktop GPUI menus remain. tests: `native_member_menu_` in target, feed,
-  group Info, and Root modules; native
-  `testParticipantActionsShareNativeMenuAndDisabledReason`,
-  `testSenderTapShowsNativeParticipantMenu`, and
-  `testMemberHoldShowsNativeParticipantMenu`, and
-  `testSenderTapKeepsKeyboardAndDraft`.
+- native iOS participant screen:
+  [session](../crates/im-gui/src/views/root/participant.rs) binds the chat,
+  member, current permissions, and verification code. sender-name taps and
+  Info participant rows open a full-screen
+  [UIKit flow](../apps/ios/native/Participant.m) through the
+  [Rust ABI](../apps/ios/rust/src/participant.rs). native navigation
+  provides push, Back, and interactive swipe return. grouped lists show
+  identity, alias, role, verification, access actions, and permitted
+  removal. native alias editing focuses its field, supports Return/Save and
+  system editing. verification provides Emoji/Words/Code and They match.
+  removal and owner transfer ask for confirmation. disabled access actions
+  retain reasons. snapshots refresh current state; stale chats, departed
+  members, lock, and logout close the flow. actions recheck permissions and
+  verification code. return preserves the source view, draft, and prior
+  keyboard state. desktop menus remain unchanged. Rust tests:
+  `participant_screen_` in Root and its participant module. native tests:
+  `ParticipantUITests` in
+  [the fixture](../apps/ios/tests/participant/ParticipantUITests.m).
+  source-bound menu targets remain the validated entry to this flow.
+
+- phone message controls: dialogs hide the chat composer until they close,
+  preserving its draft; the composer keeps its own send-code confirmation.
+  normal entry shows Send only for nonblank text. tests:
+  `phone_send_appears_only_for_nonblank_text` and
+  `phone_member_forms_hide_chat_send_and_keep_the_draft` in Shell.
 
 - iOS chat list actions: [sidebar](../crates/im-gui/src/views/sidebar.rs)
   provides current-frame row hitboxes to the shared

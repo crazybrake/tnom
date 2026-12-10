@@ -88,6 +88,7 @@ pub struct Feed {
     bridge: Entity<Bridge>,
     view: ViewId,
     chat: Option<ChatId>,
+    native_covered: bool,
     places: HashMap<ChatId, Place>,
     banners: Vec<Banner>,
     empty: &'static str,
@@ -156,6 +157,7 @@ impl Feed {
             bridge,
             view,
             chat: None,
+            native_covered: false,
             places: HashMap::new(),
             banners: Vec::new(),
             empty: "",
@@ -533,6 +535,17 @@ impl Feed {
 
     /// The menu of a sender name: a header with the names, then the
     /// items of the member menu of Info.
+    pub(crate) fn native_member_identity(
+        &self,
+        token: u64,
+    ) -> Option<MemberId> {
+        self.native_member
+            .as_ref()
+            .map(|(t, _)| t)
+            .filter(|t| t.snapshot.token == token)
+            .map(|t| t.member.clone())
+    }
+
     pub(crate) fn has_native_member_token(&self, token: u64) -> bool {
         self.native_member
             .as_ref()
@@ -954,6 +967,23 @@ impl Feed {
         )
     }
 
+    pub(crate) fn cover_native(
+        &mut self,
+        covered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.native_covered = covered;
+        cx.notify();
+    }
+
+    pub(crate) fn read_after_native(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scrolled(window, cx);
+    }
+
     // The state marks a chat read only while the feed is at the bottom
     // and the window is active. It has no other change, so the views
     // do not redraw.
@@ -969,7 +999,7 @@ impl Feed {
                 state.at_bottom = bottom;
             }
         });
-        if bottom && window.is_window_active() {
+        if bottom && window.is_window_active() && !self.native_covered {
             perform_quiet_in(
                 &self.bridge,
                 self.view,

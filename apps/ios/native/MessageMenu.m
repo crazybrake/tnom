@@ -182,6 +182,10 @@
     NSString *text = [[NSString alloc] initWithBytes:data.bytes
         length:copied encoding:NSUTF8StringEncoding];
     if (!text || target.token == 0) return nil;
+    if (target.kind == 3 && self.participantOpen) {
+        self.participantOpen(target.token);
+        return nil;
+    }
     return [self configurationWithTarget:target text:text];
 }
 - (UIContextMenuConfiguration *)configurationWithTarget:

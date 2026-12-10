@@ -2,8 +2,11 @@
 #import "Background.h"
 #import "ScreenMask.h"
 #import "MessageMenu.h"
+#import "Participant.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+
+void im_native_member_menu(uint64_t token);
 
 @interface ImApp : UIResponder <UIApplicationDelegate,
                               UIGestureRecognizerDelegate>
@@ -17,6 +20,7 @@
 @property(nonatomic, strong) UIPanGestureRecognizer *searchPull;
 @property(nonatomic, strong) ImEditMenu *editMenu;
 @property(nonatomic, strong) ImMessageMenu *messageMenu;
+@property(nonatomic, strong) ImParticipant *participant;
 @property(nonatomic, strong) ImComposer *composer;
 @property(nonatomic, assign) CGFloat searchStartY;
 @property(nonatomic, assign) BOOL backCommits;
@@ -55,6 +59,8 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
     [super sendEvent:event];
 }
 - (NSArray<UIKeyCommand *> *)keyCommands {
+    ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+    if (app.participant.isShowing) return [super keyCommands];
     static NSArray<UIKeyCommand *> *commands;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -115,7 +121,9 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
 }
 - (void)chatShortcut:(UIKeyCommand *)command {
     ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
-    if (!app.active || !app.gpuiWindow) return;
+    if (!app.active || !app.gpuiWindow || app.participant.isShowing) {
+        return;
+    }
     [app.composer flush];
     NSNumber *key = command.propertyList;
     if (app.composer.isFocused && key.unsignedIntValue ==
@@ -205,8 +213,13 @@ static void wakeFrame(void *context) {
         [self showFailure];
         return;
     }
-    self.window.rootViewController = controller;
-    self.background.presenter = controller;
+    UINavigationController *navigation = [[UINavigationController alloc]
+        initWithRootViewController:controller];
+    navigation.navigationBarHidden = YES;
+    self.window.rootViewController = navigation;
+    self.participant = [[ImParticipant alloc]
+        initWithNavigation:navigation];
+    self.background.presenter = navigation;
     self.window.backgroundColor = UIColor.systemBackgroundColor;
     self.editMenu = [[ImEditMenu alloc] initWithView:controller.view
                                              window:self.gpuiWindow];
@@ -214,6 +227,9 @@ static void wakeFrame(void *context) {
         initWithView:controller.view window:self.gpuiWindow];
     self.messageMenu = [[ImMessageMenu alloc]
         initWithView:controller.view window:self.gpuiWindow];
+    self.messageMenu.participantOpen = ^(uint64_t source) {
+        im_native_member_menu(source);
+    };
     UIPanGestureRecognizer *back = [[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(edgeBack:)];
     back.maximumNumberOfTouches = 1;
@@ -382,6 +398,8 @@ static void wakeFrame(void *context) {
     if (self.active) [self geometry];
     BOOL locking = im_ios_poll();
     [self.messageMenu validate];
+    if (locking) [self.participant close];
+    else if (self.active) [self.participant poll];
     if (self.active && !locking) [self.composer poll];
     else [self.composer suspend:locking || !im_ios_session_open()];
     [self.background poll];
@@ -499,7 +517,7 @@ static void wakeFrame(void *context) {
 void im_native_member_menu(uint64_t token) {
     dispatch_async(dispatch_get_main_queue(), ^{
         ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
-        if (app.active) [app.messageMenu presentMember:token];
+        if (app.active) [app.participant openSource:token];
     });
 }
 

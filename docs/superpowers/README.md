@@ -84,6 +84,7 @@ state is in the table below.
 | removal fixes and server statistics | [design](specs/2026-12-05-removal-fixes-and-stats-design.md) | [plan](plans/2026-12-05-removal-fixes-and-stats.md) | merged |
 | device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | merged |
 | load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | merged; run 1 passed, report in `docs/load.md` |
+| fixes from the load tests: group limit, reconnect, setup | [design](specs/2026-12-10-load-fixes-design.md) | plan in progress | design approved; on `feat/load-fixes` |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | merged to `master` with `feat/ios-client` (`6ed5549`); live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; merged to `master` (`862d447`) |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; merged to `master` (`862d447`) |

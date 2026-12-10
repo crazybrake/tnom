@@ -19,6 +19,7 @@ mod state;
 mod sync;
 mod tokens;
 mod transfer;
+mod tree_object;
 mod watch;
 
 pub use appearance::{
@@ -141,6 +142,11 @@ pub enum Problem {
     /// The welcome of an add is above `MAX_ANSWER`: a group this large
     /// cannot add a person by a link.
     GroupTooLarge,
+    /// The tree of the group that the welcome named is gone from the
+    /// server, or it does not match: the join cannot go on.
+    GroupTreeMissing,
+    /// The group has no room for one more person or device.
+    GroupFull,
     /// A commit took this device from the chat by mistake; the primary
     /// adds it again.
     Lost,
@@ -187,6 +193,11 @@ impl Problem {
             Self::NoAnswer => "The invitation ended with no answer",
             Self::GroupTooLarge => {
                 "This group is too large to add a person by a link"
+            }
+            Self::GroupFull => "This group is full",
+            Self::GroupTreeMissing => {
+                "The data of the group for this join is gone; ask for a \
+                 new invitation"
             }
             Self::Lost => LOST_TEXT,
             Self::LostPrimary => LOST_PRIMARY_TEXT,
@@ -720,6 +731,9 @@ pub struct Client {
     /// A test switch: stop after the rotation of the group tokens.
     #[cfg(feature = "test-hooks")]
     stop_after_group_rotation: bool,
+    /// A test switch: stop before each part of a tree upload.
+    #[cfg(feature = "test-hooks")]
+    stop_before_tree_part: bool,
     /// A test switch: stop after the service took the new tokens of a
     /// direct chat, before this device saves them.
     #[cfg(feature = "test-hooks")]
@@ -843,6 +857,8 @@ impl Client {
             stop_after_self_rotation: false,
             #[cfg(feature = "test-hooks")]
             stop_after_group_rotation: false,
+            #[cfg(feature = "test-hooks")]
+            stop_before_tree_part: false,
             #[cfg(feature = "test-hooks")]
             stop_after_direct_rotation: false,
             #[cfg(feature = "test-hooks")]
@@ -1618,6 +1634,27 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn stop_after_group_rotation(&mut self, stop: bool) {
         self.stop_after_group_rotation = stop;
+    }
+
+    /// Makes sync fail before each part of a tree upload. The switch
+    /// lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_before_tree_part(&mut self, stop: bool) {
+        self.stop_before_tree_part = stop;
+    }
+
+    /// The largest welcome of a group that keeps its tree, for the
+    /// commits of this thread; none is the normal limit.
+    #[cfg(feature = "test-hooks")]
+    pub fn test_tree_inline(limit: Option<usize>) {
+        tree_object::set_inline(limit);
+    }
+
+    /// Lower limits of an add for the commits of this thread: the
+    /// members of a group and the bytes of a commit; none is normal.
+    #[cfg(feature = "test-hooks")]
+    pub fn test_add_limits(limits: Option<(usize, usize)>) {
+        group::set_add_limits(limits);
     }
 
     /// Makes sync fail after the service took the new tokens of a

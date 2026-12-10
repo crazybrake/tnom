@@ -48,6 +48,21 @@ fn invited(owner: &MemberId) -> GroupState {
 }
 
 pub(crate) fn trio() -> Result<Trio> {
+    trio_with(usize::MAX)
+}
+
+/// A group of three, before the joins: the vaults, the ids, the group,
+/// its welcome, and the tree when the welcome left it out.
+struct Founded {
+    directory: tempfile::TempDir,
+    vaults: [Vault; 3],
+    ids: [MemberId; 3],
+    gid: Vec<u8>,
+    welcome: Vec<u8>,
+    tree: Option<Vec<u8>>,
+}
+
+fn founded(inline: usize) -> Result<Founded> {
     let directory = tempfile::tempdir()?;
     let mut vaults = Vec::new();
     for name in ["a", "b", "c"] {
@@ -73,7 +88,7 @@ pub(crate) fn trio() -> Result<Trio> {
     };
     let (b_package, b_id) = package(&mut b_vault)?;
     let (c_package, c_id) = package(&mut c_vault)?;
-    let (gid, welcome, a_id) = a_vault.transaction(|conn| {
+    let (gid, welcome, tree, a_id) = a_vault.transaction(|conn| {
         let (signer, credential, id) = new_identity(conn)?;
         let state = invited(&id);
         let gid = create_group(conn, &signer, credential, &state)?;
@@ -86,14 +101,37 @@ pub(crate) fn trio() -> Result<Trio> {
             state: Some(next),
             ..empty()
         };
-        let welcome = commit(conn, &gid, &signer, plan)?.welcome;
+        let committed = commit(conn, &gid, &signer, plan, inline)?;
         crate::chat_crypto::merge_pending(conn, &gid)?;
-        Ok((gid, welcome.expect("welcome"), id))
+        Ok((gid, committed.welcome.expect("welcome"), committed.tree, id))
     })?;
+    Ok(Founded {
+        directory,
+        vaults: [a_vault, b_vault, c_vault],
+        ids: [a_id, b_id, c_id],
+        gid,
+        welcome,
+        tree,
+    })
+}
+
+fn trio_with(inline: usize) -> Result<Trio> {
+    let Founded { directory, vaults, ids, gid, welcome, tree } =
+        founded(inline)?;
+    let [a_vault, mut b_vault, mut c_vault] = vaults;
+    let [a_id, b_id, c_id] = ids;
     for (vault, id) in [(&mut b_vault, &b_id), (&mut c_vault, &c_id)] {
         let expected = Fixed(gid.as_slice().try_into()?);
         let (joined, state) = vault.transaction(|conn| {
-            join_group(conn, &welcome, id, id, Some(&expected), &[])
+            join_group(
+                conn,
+                &welcome,
+                tree.as_deref(),
+                id,
+                id,
+                Some(&expected),
+                &[],
+            )
         })?;
         assert!(joined == gid);
         assert_eq!(state.roles.len(), 3);
@@ -108,6 +146,52 @@ pub(crate) fn trio() -> Result<Trio> {
         c: Member { vault: c_vault, id: c_id, _home: None },
     };
     Ok(trio)
+}
+
+#[test]
+fn a_small_welcome_keeps_the_tree() -> Result<()> {
+    let found = founded(usize::MAX)?;
+    assert!(found.tree.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_large_welcome_leaves_the_tree_out() -> Result<()> {
+    let mut found = founded(0)?;
+    assert!(found.tree.is_some());
+    // with no tree from outside, the welcome alone cannot join
+    let id = found.ids[1].clone();
+    let welcome = found.welcome.clone();
+    let joined = found.vaults[1].transaction(|conn| {
+        join_group(conn, &welcome, None, &id, &id, None, &[])
+    });
+    assert!(joined.is_err());
+    Ok(())
+}
+
+#[test]
+fn a_join_with_the_tree_from_outside_works() -> Result<()> {
+    let mut t = trio_with(0)?;
+    let gid = t.gid.clone();
+    let sealed = text(&mut t.b, &gid, b"tree from outside")?;
+    let opened = open(&mut t.a, &gid, &sealed)?;
+    assert!(matches!(opened, Opened::Text(..)));
+    Ok(())
+}
+
+#[test]
+fn a_changed_tree_is_refused() -> Result<()> {
+    let mut found = founded(0)?;
+    let mut tree = found.tree.clone().expect("tree");
+    let last = tree.len() - 1;
+    tree[last] ^= 1;
+    let id = found.ids[1].clone();
+    let welcome = found.welcome.clone();
+    let joined = found.vaults[1].transaction(|conn| {
+        join_group(conn, &welcome, Some(&tree), &id, &id, None, &[])
+    });
+    assert!(joined.is_err());
+    Ok(())
 }
 
 pub(crate) fn text(
@@ -140,7 +224,7 @@ fn make_commit(
     let id = from.id.clone();
     from.vault.transaction(|conn| {
         let signer = load_signer(conn, &id)?;
-        let commit = commit(conn, gid, &signer, plan)?.commit;
+        let commit = commit(conn, gid, &signer, plan, usize::MAX)?.commit;
         crate::chat_crypto::merge_pending(conn, gid)?;
         Ok(commit)
     })
@@ -505,7 +589,8 @@ fn a_welcome_with_a_bad_title_is_refused() -> Result<()> {
         Ok(bundle.into_messages().1.expect("welcome").to_bytes()?)
     })?;
     let joined = b.transaction(|conn| {
-        Ok(join_group(conn, &welcome, &b_id, &b_id, None, &[]).is_err())
+        Ok(join_group(conn, &welcome, None, &b_id, &b_id, None, &[])
+            .is_err())
     })?;
     assert!(joined);
     Ok(())
@@ -519,7 +604,7 @@ fn a_welcome_for_another_group_keeps_the_stored_group() -> Result<()> {
     let other = Fixed([1; 32]);
     t.b.vault.transaction(|conn| {
         let refused =
-            join_group(conn, &welcome, &id, &id, Some(&other), &[]);
+            join_group(conn, &welcome, None, &id, &id, Some(&other), &[]);
         assert!(refused.is_err());
         // The group of b is still there and works.
         crate::chat_crypto::load(conn, &gid)?;
@@ -598,7 +683,7 @@ pub(crate) fn device_of(
     let committed = member.vault.transaction(|conn| {
         let signer = load_signer(conn, &id)?;
         let plan = Plan { adds: vec![package], ..empty() };
-        let committed = commit(conn, gid, &signer, plan)?;
+        let committed = commit(conn, gid, &signer, plan, usize::MAX)?;
         crate::chat_crypto::merge_pending(conn, gid)?;
         Ok(committed)
     })?;
@@ -606,7 +691,7 @@ pub(crate) fn device_of(
     let expected = Fixed(gid.try_into()?);
     let leaf = device.id.clone();
     device.vault.transaction(|conn| {
-        join_group(conn, &welcome, &leaf, &id, Some(&expected), &[])
+        join_group(conn, &welcome, None, &leaf, &id, Some(&expected), &[])
     })?;
     Ok((device, committed.commit))
 }
@@ -768,8 +853,15 @@ fn a_bad_link_in_a_welcome_is_refused() -> Result<()> {
     let expected = Fixed(gid.as_slice().try_into()?);
     let leaf = device.id.clone();
     let refused = device.vault.transaction(|conn| {
-        let joined =
-            join_group(conn, &welcome, &leaf, &id, Some(&expected), &[]);
+        let joined = join_group(
+            conn,
+            &welcome,
+            None,
+            &leaf,
+            &id,
+            Some(&expected),
+            &[],
+        );
         let stored = MlsGroup::load(
             Provider::new(conn).storage(),
             &GroupId::from_slice(&gid),

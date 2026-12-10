@@ -227,11 +227,15 @@ fn leaving_members(
 /// Makes a commit and leaves it pending until the server log accepts it.
 /// The commit also holds each waiting leave proposal. The author checks
 /// the rules first, so that it never sends a commit that others refuse.
+/// A welcome with the tree that is over `inline` bytes is made again
+/// with no tree, and `Committed::tree` then holds the tree of the new
+/// epoch, for the joiner to get apart.
 pub(crate) fn commit(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
     plan: Plan,
+    inline: usize,
 ) -> Result<Committed> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
@@ -320,57 +324,46 @@ pub(crate) fn commit(
     // The first device makes MLS refuse key packages of old clients.
     let was = devices_on(&group);
     let devices = was || roster.devices.iter().any(|change| change.added);
-    let mut builder = group
-        .commit_builder()
-        .propose_adds(plan.adds)
-        .propose_removals(removals);
-    if let Some(parameters) = parameters {
-        builder = builder
-            .force_self_update(true)
-            .leaf_node_parameters(parameters);
-    }
-    if new != old || devices != was {
-        builder = builder
-            .propose_group_context_extensions(
-                extension::context_extensions(&new, devices)?,
+    let extensions = if new != old || devices != was {
+        Some(extension::context_extensions(&new, devices)?)
+    } else {
+        None
+    };
+    let staging = Staging {
+        adds: plan.adds,
+        removals,
+        parameters,
+        extensions,
+        before: &before,
+        members: &members,
+        leaving_leaves: &leaving_leaves,
+    };
+    let bundle = staging.stage(&mut group, &provider, signer)?;
+    let (mut commit, mut welcome, _) = bundle.into_messages();
+    let mut tree = None;
+    if welcome.as_ref().is_some_and(|w| w.tls_serialized_len() > inline) {
+        // Again with no tree: the tree goes apart.
+        group
+            .clear_pending_commit(provider.storage())
+            .map_err(|_| anyhow!("commit staging failed"))?;
+        let with_tree = group.configuration().clone();
+        group.set_configuration(
+            provider.storage(),
+            &super::join_config(false),
+        )?;
+        let staged = staging.stage(&mut group, &provider, signer);
+        group.set_configuration(provider.storage(), &with_tree)?;
+        (commit, welcome, _) = staged?.into_messages();
+        let pending = group.pending_commit().ok_or_else(invalid)?;
+        let next = pending
+            .export_ratchet_tree(
+                provider.crypto(),
+                group.export_ratchet_tree(),
             )
-            .map_err(|_| invalid())?;
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        tree = Some(next.tls_serialize_detached()?);
     }
-    // Each leaf goes once, also when two leaves proposed its removal.
-    let mut taken: Vec<LeafNodeIndex> = Vec::new();
-    let bundle = builder
-        .load_psks(provider.storage())
-        .map_err(|_| invalid())?
-        .build(provider.rand(), provider.crypto(), signer, |queued| {
-            if queued.proposal_or_ref_type() == ProposalOrRefType::Proposal
-            {
-                return true;
-            }
-            match queued.proposal() {
-                Proposal::Remove(remove) => {
-                    let index = remove.removed();
-                    let own = own_remove(
-                        &before,
-                        &members,
-                        queued.sender(),
-                        index,
-                    );
-                    if own.unwrap_or(false)
-                        && leaving_leaves.contains(&index)
-                        && !taken.contains(&index)
-                    {
-                        taken.push(index);
-                        return true;
-                    }
-                    false
-                }
-                _ => false,
-            }
-        })
-        .map_err(|_| invalid())?
-        .stage_commit(&provider)
-        .map_err(|_| anyhow!("commit staging failed"))?;
-    let (commit, welcome, _) = bundle.into_messages();
     let commit = commit.to_bytes()?;
     let welcome = welcome.map(|welcome| welcome.to_bytes()).transpose()?;
     ensure!(
@@ -378,7 +371,77 @@ pub(crate) fn commit(
             && welcome.as_ref().is_none_or(|w| w.len() <= MAX_ENVELOPE),
         "commit exceeds envelope limit"
     );
-    Ok(Committed { commit, welcome, leaving: roster.leaving })
+    Ok(Committed { commit, welcome, tree, leaving: roster.leaving })
+}
+
+/// The parts of a commit, so that it can be made a second time.
+struct Staging<'a> {
+    adds: Vec<KeyPackage>,
+    removals: Vec<LeafNodeIndex>,
+    parameters: Option<LeafNodeParameters>,
+    extensions: Option<Extensions<GroupContext>>,
+    before: &'a BTreeMap<MemberId, MemberId>,
+    members: &'a [Member],
+    leaving_leaves: &'a [LeafNodeIndex],
+}
+
+impl Staging<'_> {
+    fn stage(
+        &self,
+        group: &mut MlsGroup,
+        provider: &Provider,
+        signer: &SignatureKeyPair,
+    ) -> Result<CommitMessageBundle> {
+        let mut builder = group
+            .commit_builder()
+            .propose_adds(self.adds.clone())
+            .propose_removals(self.removals.clone());
+        if let Some(parameters) = &self.parameters {
+            builder = builder
+                .force_self_update(true)
+                .leaf_node_parameters(parameters.clone());
+        }
+        if let Some(extensions) = &self.extensions {
+            builder = builder
+                .propose_group_context_extensions(extensions.clone())
+                .map_err(|_| invalid())?;
+        }
+        // Each leaf goes once, also when two leaves proposed its removal.
+        let mut taken: Vec<LeafNodeIndex> = Vec::new();
+        builder
+            .load_psks(provider.storage())
+            .map_err(|_| invalid())?
+            .build(provider.rand(), provider.crypto(), signer, |queued| {
+                if queued.proposal_or_ref_type()
+                    == ProposalOrRefType::Proposal
+                {
+                    return true;
+                }
+                match queued.proposal() {
+                    Proposal::Remove(remove) => {
+                        let index = remove.removed();
+                        let own = own_remove(
+                            self.before,
+                            self.members,
+                            queued.sender(),
+                            index,
+                        );
+                        if own.unwrap_or(false)
+                            && self.leaving_leaves.contains(&index)
+                            && !taken.contains(&index)
+                        {
+                            taken.push(index);
+                            return true;
+                        }
+                        false
+                    }
+                    _ => false,
+                }
+            })
+            .map_err(|_| invalid())?
+            .stage_commit(provider)
+            .map_err(|_| anyhow!("commit staging failed"))
+    }
 }
 
 /// An own commit, its welcome, and the members it removes by their own
@@ -387,6 +450,8 @@ pub(crate) fn commit(
 pub(crate) struct Committed {
     pub commit: Vec<u8>,
     pub welcome: Option<Vec<u8>>,
+    /// The tree of the new epoch when the welcome left it out.
+    pub tree: Option<Vec<u8>>,
     pub leaving: Vec<MemberId>,
 }
 
@@ -434,7 +499,7 @@ pub(crate) fn commit_proposals(
         state: None,
         own_name: None,
     };
-    Ok(Some(commit(conn, gid, signer, plan)?))
+    Ok(Some(commit(conn, gid, signer, plan, usize::MAX)?))
 }
 
 /// Updates the capabilities of the own leaf in a group.
@@ -787,6 +852,7 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
 pub(crate) fn join_group(
     conn: &Connection,
     bytes: &[u8],
+    tree: Option<&[u8]>,
     own_leaf: &MemberId,
     own_root: &MemberId,
     expected: Option<&Token>,
@@ -816,8 +882,18 @@ pub(crate) fn join_group(
             invalid()
         ),
     }
+    // A tree from outside the welcome: openmls checks it against the
+    // tree hash of the signed group info.
+    let tree = tree
+        .map(|mut bytes| {
+            let tree = RatchetTreeIn::tls_deserialize(&mut bytes)
+                .map_err(|_| invalid())?;
+            ensure!(bytes.is_empty(), invalid());
+            Ok(tree)
+        })
+        .transpose()?;
     let staged = processed
-        .into_staged_welcome(&provider, None)
+        .into_staged_welcome(&provider, tree)
         .map_err(welcome_error)?;
     let context = staged.group_context();
     if context.protocol_version() != ProtocolVersion::Mls10

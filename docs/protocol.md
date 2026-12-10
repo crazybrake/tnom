@@ -45,8 +45,9 @@ canonical form.
 
 limits are:
 
-- maximum encoded frame: 262144 bytes.
-- maximum record: 131072 bytes before base64 encoding.
+- maximum encoded frame: 524288 bytes.
+- maximum record: 262144 bytes before base64 encoding (the commit of a
+  group of 300 members with 5 devices each is about 140 KB).
 - maximum message text: 32768 bytes of valid UTF-8.
 - maximum join request: 8192 bytes. its JSON holds `version` (now 1),
   `key_package`, and an optional `note`; a reader skips unknown fields and
@@ -179,17 +180,17 @@ box IDs and all tokens are random 32-byte values.
   joiner keeps. the same bytes with the same hash get the first number; the
   same bytes with another hash get `conflict`.
 - `answer` takes `log`, `manage`, `join_box`, `number`, and `answer` (at
-  most 92160 bytes, `invalid` over it; the answer of a group join is a
-  welcome, and a welcome carries the ratchet tree, so it grows with the
-  group). it stores one answer for a request. a second answer gets
-  `conflict`, an unknown number gets `invalid`, and an answer that takes
-  the payload of the log over 64 MiB gets `quota`. the payload of a log
-  counts its records, the requests of its join boxes, and their answers.
-  `post_join` and `append` get `quota` by the same sum, and the total limit
-  of the server counts the same bytes. a trim of a full log removes records
-  only. a request or an answer first removes the oldest records of its log
-  to make room, as an append does; it gets `quota` only when requests and
-  answers alone would pass the limit.
+  most 184320 bytes, `invalid` over it; the answer of a group join is a
+  welcome; a welcome of a large group sends its ratchet tree apart, see
+  "the tree of a large group"). it stores one answer for a request. a
+  second answer gets `conflict`, an unknown number gets `invalid`, and an
+  answer that takes the payload of the log over 64 MiB gets `quota`. the
+  payload of a log counts its records, the requests of its join boxes, and
+  their answers. `post_join` and `append` get `quota` by the same sum, and
+  the total limit of the server counts the same bytes. a trim of a full log
+  removes records only. a request or an answer first removes the oldest
+  records of its log to make room, as an append does; it gets `quota` only
+  when requests and answers alone would pass the limit.
 - `fetch_answer` takes `join_box`, `number`, and `read`. it gives
   `answer {answer}`, with `answer: null` before the manager answers. a
   token that does not match the hash, an unknown number, and an expired
@@ -790,7 +791,7 @@ result. in this order:
 12. a change of the read token needs remove or invite. a group state has no
     write token, and only the group state may change among the context
     extensions.
-13. at most 1000 members.
+13. at most 300 members, with any number of devices of each member.
 14. a commit changes something. an empty commit needs no right, so a member
     could use it to win each epoch before a manager.
 
@@ -847,19 +848,35 @@ the approver both know its inputs, so they compare it on another channel.
 the refusal. a manager that rejects a request writes a sealed refusal
 through `Answer` into the answer slot of the request, with its `manage`
 token. the refusal is `nonce (24 bytes)` and XChaCha20-Poly1305 over JSON
-`{"version":1,"request":<SHA-256 of the key package>}`. the key is SHA-256
-over `im-join-refusal-v1`, one zero byte, and the join secret. the joiner
-opens the slot with its read token; a text that opens, names its key
-package, and has version 1 is a refusal, and the joiner shows "Your request
-to join was refused". a refusal for a slot that has an answer already gets
-`conflict` and is dropped. a welcome that gets `conflict` or `invalid` on
-its first try (another device refused first, or the request is gone) cannot
-reach the joiner, but its add commit merged: the manager then commits a
-Remove of that person, and the members see the usual "NAME was removed"
-line. a manager with no `remove` right leaves the leaf. a `conflict` after
-a lost reply can be the own welcome, so it removes nobody. a server without
-the feature `answers` gets no refusal. the joiner of an attempt that ends
-by its time shows "The invitation ended with no answer".
+`{"version":1,"request":<SHA-256 of the key package>,"reason":"refused"}`.
+the key is SHA-256 over `im-join-refusal-v1`, one zero byte, and the join
+secret. the joiner opens the slot with its read token; a text that opens,
+names its key package, and has version 1 is a refusal. `reason` is
+`refused` (a manager refused; the joiner shows "Your request to join was
+refused") or `full` (the group has no room; the joiner shows "This group is
+full"). a refusal of an older build has no `reason` and reads as `refused`;
+an older build skips the field.
+
+the check before an add commit. a commit that adds a person or a device is
+refused before it goes out, with `GroupProblem::Full` ("The group is full:
+it has the most members it can take"), when the group would have more than
+300 members, when the commit is over `MAX_ENVELOPE`, or when the welcome
+with no tree is over `MAX_ANSWER`. nothing is pending then, and the epoch
+stays. an approval shows the problem, and the request waits. the pass that
+admits by one-time codes takes one request less until the commit fits, and
+sends each request left out a refusal `full`; the group chat then shows
+`Problem::GroupFull` ("This group is full"). a device add that does not fit
+ends the move of that group to the device, and the group chat of the device
+that made the add shows `Problem::GroupFull`. a refusal for a slot that has
+an answer already gets `conflict` and is dropped. a welcome that gets
+`conflict` or `invalid` on its first try (another device refused first, or
+the request is gone) cannot reach the joiner, but its add commit merged:
+the manager then commits a Remove of that person, and the members see the
+usual "NAME was removed" line. a manager with no `remove` right leaves the
+leaf. a `conflict` after a lost reply can be the own welcome, so it removes
+nobody. a server without the feature `answers` gets no refusal. the joiner
+of an attempt that ends by its time shows "The invitation ended with no
+answer".
 
 client payloads. a JSON payload that one client writes and another reads
 (`App`, `SelfApp`, `JoinRequest`, `LinkRequest`, `GatewayGrant`, the
@@ -884,6 +901,42 @@ the welcome goes to the answer slot of the joiner as `IMW2`, the log number
 of the add commit (8 bytes), the chain hash at that number (32 bytes), and
 the MLS welcome. the joiner reads the group log from that number and starts
 its hash chain there.
+
+### the tree of a large group
+
+a welcome that carries the ratchet tree grows about 358 bytes for each
+device of the group ([load.md](load.md)). when the welcome with the tree is
+over 180224 bytes (`MAX_ANSWER` less 4096, `tree_object::inline_limit`),
+the committer makes the welcome again with no tree, and:
+
+1. it seals the tree of the new epoch with a new random key of 32 bytes
+   (XChaCha20-Poly1305, a random nonce for each part, the associated data
+   `tnom-tree-v1`, the part number, and the part count, each 2 bytes) in
+   parts that each fit a record.
+2. after its commit merged, it makes a transfer log on the server of the
+   group and appends the parts in order.
+3. then the welcome goes, as `IMW3`: the log number (8 bytes), the chain
+   hash (32 bytes), the sealed tree reference (170 bytes), and the MLS
+   welcome. the tree reference is the transfer log (32), its read token
+   (32), the key (32), the part count (2), and the SHA-256 of the sealed
+   parts in order (32), sealed as `nonce (24 bytes)` and XChaCha20-Poly1305
+   under SHA-256 over `tnom-tree-ref-v1`, one zero byte, and the join
+   secret of the invitation, as a refusal is. the server sees the answer
+   slot, but not the join secret, so it cannot read the key. a welcome to
+   an own device goes in the self group, which seals the whole record:
+   there the secret is 32 zero bytes. a welcome to an answer slot with no
+   invitation that the committer knows is dropped, and the group shows
+   `Problem::GroupTooLarge`.
+4. the joiner reads the parts, drops a copy of a part that a retried append
+   left, checks the hash, opens the parts, and gives the tree to MLS, which
+   checks it against the tree hash of the signed group info. a log that is
+   gone (after 7 days), a refusal that a later try does not change
+   (`unauthorized`, `invalid`, `expired`, `closed`), or a part that does
+   not match ends the join with `Problem::GroupTreeMissing`; `quota`,
+   `unavailable`, or a network error try again on a later pass.
+
+a server with no `transfer-v1` cannot take the tree: the group then shows
+`Problem::GroupTooLarge`. a direct chat never sends its tree apart.
 
 ### access records
 

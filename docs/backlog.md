@@ -1762,6 +1762,13 @@ is outside the iOS quality fixes.
 file. found on `feat/async-io` on 2026-12-02; the branch does not touch the
 file.
 
+on 2026-12-10 (`feat/load-fixes`, clippy of Rust 1.99) the same command
+fails in `im-gui` with `too_many_arguments` (10 of 7):
+`ComposerView::native_event` (`views/composer.rs:172`) and
+`phone_composer_event` (`views/root.rs:208`). the branch does not touch
+`im-gui`; the rest of the workspace is clean. fix: put the event fields in
+one struct.
+
 ## async I/O part 1 review residuals
 
 found in the final review of `feat/async-io` on 2026-12-02; not fixed in
@@ -2045,17 +2052,16 @@ its numbers there.
   probably holds the lock and delays the other requests under load. run 2
   did not show it: its long step at 1000 connections ran on a saturated
   server. measure it at a rate that the server holds.
-- after a `tnomd` restart the last client receives again after about 40 s:
-  the pause of a watcher that reconnects grows to 60 s; a reconnect after a
-  server restart should try again sooner.
 - a group that grows fast reaches the rate of its log (300 records a
   minute), because each join makes records of each member (caps, keys).
-- group size: `MAX_MEMBERS` is 1000, but a join by a code stops at 344
-  members (the welcome is over `MAX_ANSWER`), and any add at 491 (over
-  `MAX_ENVELOPE`). the joiner past 344 stays waiting with no reason shown,
-  and the owner sees no problem. decide the real limit, show it, and make
-  the welcome smaller or send it in parts. README.md still says that groups
-  have up to 1000 members.
+- the measure of a server restart in `tnom-load` (`server_recovery`) waits
+  for the first text to each client, and people send each 10 to 30 s, so it
+  gives about 40 s for a reconnect of about a second. measure the time to
+  the first `watch` or fetch of each client after the restart.
+- a server with no `transfer-v1` cannot take the tree of a large group: the
+  add merges, and the welcome is dropped with `GroupTooLarge` on the
+  committer; the joiner waits until its answer expires. check the feature
+  before the commit (it needs the features of the gateway in the state).
 - a profile of 100 chats with 10 000 texts each takes about 1 GiB of memory
   and 2 s to open (the history in the state record).
 - the median time from a send to a receipt is 0.76 s on one machine; the
@@ -2068,9 +2074,18 @@ its numbers there.
 - run 1: only 1 of the 5 client kills "at a send" came while the send was
   in the worker (a "sent" line in the 200 ms before the kill). put the kill
   after the "sent" line of the client, not after the planned time.
-- `tnomd --setup` with no terminal ends with "Server failed" (it cannot ask
-  for the enrollment secret), but it leaves the profile that it made. a
-  failed setup should leave no profile, or say what it made.
+
+- an add of a new own device into a group waits (`OldPeer`) until each
+  member of the group names its features again on a pass of its own: a new
+  member cannot read the caps records from before its join. one member who
+  is offline for long holds the device adds of each new member (seen in
+  `welcome_sizes` with `MEASURE_DEVICES`, 2026-12-10). the members could
+  name their features again when they see an add, or the committer could
+  put them in the welcome.
+- a commit grows about 93 bytes for each leaf of the group, not with the
+  log of the leaf count: the adds probably blank the paths of the tree, so
+  a commit encrypts to many single leaves. updates of the paths (an own
+  update commit now and then) could keep it small.
 
 ### load tests: not measured yet
 

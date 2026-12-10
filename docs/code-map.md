@@ -114,6 +114,9 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 - [`client/history_move.rs`](../crates/im-core/src/client/history_move.rs):
   the move of the history of each chat to an own device through a transfer
   log; the sealed parts.
+- [`client/tree_object.rs`](../crates/im-core/src/client/tree_object.rs):
+  the tree of a large group out of its welcome: the sealed parts in a
+  transfer log, the `IMW3` welcome, the upload and the read.
 - [`client/watch.rs`](../crates/im-core/src/client/watch.rs): what a client
   watches: `watch_plan`, `watch_mailbox`.
 - [`client/saved.rs`](../crates/im-core/src/client/saved.rs): saved

@@ -284,7 +284,8 @@ fn append_rate_is_limited_for_each_log() {
 fn append_bytes_are_limited_for_each_log() {
     let (_dir, mut service) = service();
     let log = log(&mut service);
-    for _ in 0..128 {
+    // 16 MiB a minute: the byte rate of a log
+    for _ in 0..16 * 1024 * 1024 / im_wire::MAX_ENVELOPE {
         seq(append(&mut service, &log, vec![1; im_wire::MAX_ENVELOPE]));
     }
     let limited = append(&mut service, &log, vec![1; 1024]);

@@ -58,6 +58,15 @@ connections, 50 appends a second have a p99 under 0.2 s, and 100 a second
 do not. [docs/load.md](docs/load.md) gives the numbers, the bottlenecks,
 and what is not measured yet.
 
+the fixes that the load tests asked for are in: a group has at most 300
+members, and an add that a group cannot take is refused before it goes out
+("This group is full" for the joiner and the group). the ratchet tree of a
+large group goes out of its welcome, sealed in a transfer log of the
+server, so a join stays small (about 17 KB for 300 members with 5 devices
+each). a client reaches its server again within about 6 s after the server
+comes back, and `tnomd --setup` runs under a service manager with no
+terminal.
+
 an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
 GPUI text entry on a phone. it is a throwaway experiment, not an iOS
 messenger. GPUI is selected for the iOS client, now in development. iOS
@@ -161,8 +170,8 @@ entry. iOS text follows the system text-size setting, including in chats.
 
 the iOS message field uses a native UIKit editor with system selection,
 Copy/Cut/Paste, undo/redo, and keyboard autocorrection according to system
-settings. Rust retains per-chat drafts and the existing send checks.
-Return inserts a line; Cmd-Return or Send submits the message.
+settings. Rust retains per-chat drafts and the existing send checks. Return
+inserts a line; Cmd-Return or Send submits the message.
 
 opening and closing a message menu keeps an already open keyboard and the
 message draft available.
@@ -385,19 +394,20 @@ lists the checks that need a person, a window, and a finger.
 
 the terminal client supports slash commands, invitations, bidirectional
 text, multi-line input, durable history and drafts, unread counts, search,
-delivery receipts, and local identity verification. groups have up to 1000
-members with the roles owner, admin, member, and reader, one-time codes,
-links that need approval, removal, leaving, local member names, own names,
-aliases, and titles. each client shows a grey line for each join, leave,
-removal, role, title, and admin rights change. a former member can join
-again. a direct chat can be deleted; the peer then sees that the person
-left. the author or a member with `delete` deletes a message for all, and
-the server removes its ciphertext. members keep a hash chain over the group
-log and see when the server shows them a different or incomplete history.
-Up recalls sent input. the tests reach 89% of the code lines (2026-11-21,
-stage D); [TESTING.md](TESTING.md) gives the kinds of tests, how to run
-them, and the coverage of each crate. a terminal proof checks real
-processes; it covers complete 32768-byte raw and paced messages,
+delivery receipts, and local identity verification. groups have up to 300
+members and about 2500 devices in all (an add over a limit shows "This
+group is full") with the roles owner, admin, member, and reader, one-time
+codes, links that need approval, removal, leaving, local member names, own
+names, aliases, and titles. each client shows a grey line for each join,
+leave, removal, role, title, and admin rights change. a former member can
+join again. a direct chat can be deleted; the peer then sees that the
+person left. the author or a member with `delete` deletes a message for
+all, and the server removes its ciphertext. members keep a hash chain over
+the group log and see when the server shows them a different or incomplete
+history. Up recalls sent input. the tests reach 89% of the code lines
+(2026-11-21, stage D); [TESTING.md](TESTING.md) gives the kinds of tests,
+how to run them, and the coverage of each crate. a terminal proof checks
+real processes; it covers complete 32768-byte raw and paced messages,
 verification, restart, recovery, and a group of four people with titles,
 names, aliases, and deletion. each chat has its own identity and its own
 log on the server. the project is not published and not ready for
@@ -565,11 +575,14 @@ another name, set `--public-endpoint HOST:PORT` (env
 restart with no options. the server keeps the enrollment secret in its
 encrypted profile: `tnomd --show-enrollment` shows it again on the terminal
 (it works while the server runs), and `--setup` on an existing profile
-shows it and keeps it. only `tnomd --rotate-enrollment` makes a new secret,
-for example after a leak. existing chats go on, but each client must then
-run `/enroll` with the new secret before it can create a chat. the pin is
-the SHA-256 hash of the server certificate in DER form, and it stays the
-same across restart.
+shows it and keeps it. `--setup` with no terminal (under a service manager)
+makes the profile and serves; it does not show the secret, and it writes on
+standard error:
+`Profile created at PATH. The enrollment secret is not shown: no terminal. Show it with tnomd --show-enrollment on a terminal.`
+only `tnomd --rotate-enrollment` makes a new secret, for example after a
+leak. existing chats go on, but each client must then run `/enroll` with
+the new secret before it can create a chat. the pin is the SHA-256 hash of
+the server certificate in DER form, and it stays the same across restart.
 
 ### start a client
 

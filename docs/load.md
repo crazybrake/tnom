@@ -142,6 +142,51 @@ over `MAX_ANSWER` (92 160), the group gets `GroupTooLarge`, and the joiner
 stays waiting. any add stops at 491 members: the welcome is over
 `MAX_ENVELOPE` (131 072). `MAX_MEMBERS` (1000) cannot be reached.
 
+group welcome and commit size with more devices for each member (each
+member links its own devices before the join, and each add of a device is a
+commit of the member; 2026-12-10, release build):
+`MEASURE_DEVICES=D MEASURE_MAX=40 cargo test -q --release -p im-evidence --test measure welcome_sizes -- --ignored --nocapture`.
+
+| devices of a member | members | leaves | commit (bytes) | welcome (bytes) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20 | 20 | 3726 | 6286 |
+| 1 | 40 | 40 | 6501 | 11 634 |
+| 2 | 20 | 38 | 5239 | 13 231 |
+| 2 | 40 | 78 | 9654 | 26 207 |
+| 5 | 20 | 92 | 9702 | 33 881 |
+| 5 | 40 | 192 | 19 039 | 69 709 |
+
+with 5 devices, each member adds about 1791 bytes to the welcome (about 358
+for each leaf) and 467 to the commit. the cost of a leaf grows when the
+members commit (a device add, a rename): each commit fills the parent nodes
+of its path in the tree, and the welcome carries them. with 1 device and
+only adds by the owner (the table above) a leaf costs about 267 bytes; with
+the commits of the members it is near 358.
+
+for 300 members with 5 devices (1492 leaves) the fit gives a welcome of
+about 535 KB (about 715 KB in base64) and a commit of about 140 KB. even
+300 members with one device each, with the commits of the members, give a
+welcome of about 108 KB, over `MAX_ANSWER` (92 160).
+
+the same run with the tree out of each welcome (`MEASURE_TREE_APART=1`, a
+test switch that sends each tree apart; 5 devices; 2026-12-10, release
+build). the tree goes as sealed parts in a transfer log (protocol.md, "the
+tree of a large group"):
+
+| members | leaves | commit (bytes) | welcome (bytes) | tree part (bytes) | add time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 42 | 5017 | 1357 | 14 733 | 64 ms |
+| 20 | 92 | 9702 | 1907 | 32 133 | 117 ms |
+| 40 | 192 | 19 039 | 3007 | 66 861 | 281 ms |
+
+the welcome with no tree grows about 11 bytes for each leaf, and the tree
+about 348. for 300 members with 5 devices (1492 leaves) that gives a
+welcome of about 17 KB, far under `MAX_ANSWER` (184 320), and a tree of
+about 520 KB in 3 parts. the commit (about 140 KB) fits a record
+(`MAX_ENVELOPE`, 262 144). a group over 300 members, or an add whose commit
+or welcome does not fit, is refused before its commit with "This group is
+full".
+
 a large profile (100 chats of 10 000 empty texts): `Client::open` with the
 vault takes 2.0 s; the process holds 775 MiB after the open and 955 MiB
 after the first snapshot. the 775 MiB include 279 MiB that the build of the
@@ -162,12 +207,23 @@ profile left in the same process, so the open itself adds about 500 MiB.
 2. a long request (a full read of a large log, the statistics write)
    probably holds the lock and delays the other requests under load. run 2
    did not show it: to measure with a server that is not saturated.
-3. a server restart: the last client receives again after about 40 s (the
-   pause of a watcher that reconnects grows to 60 s).
+3. a server restart: the last client receives again after about 40 s. most
+   of it is the measure: it waits for the first text that reaches each
+   client after the restart, and each person sends each 10 to 30 s. a
+   client that knows the server polls each second while its watcher waits,
+   and hears news within a second
+   (`a_server_back_after_eight_seconds_delivers_within_seven`; a run of it
+   with the server down 20 s gave 133 ms). a client that started while the
+   server was down waited up to 60 s; the pauses now stop at 5 s, with a
+   random part, and it reaches the server within 6 s
+   (`a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
 4. a group that grows fast reaches the rate of its log (300 records a
    minute): each join makes records of each member.
-5. groups stop at 344 members by code and 491 by any add, not at 1000; the
-   joiner past 344 is not told.
+5. groups stopped at 344 members by code and 491 by any add, not at 1000;
+   the joiner past 344 was not told. fixed: a group has at most 300
+   members, the tree of a large welcome goes apart in a transfer log, and
+   an add that does not fit is refused before its commit with "This group
+   is full" for the joiner and the group (see the sizes above).
 6. a large profile takes about 1 GiB of memory and 2 s to open.
 7. the median time from a send to a receipt is 0.76 s on one machine. the
    cause is not measured: the append median at low rates is 3 to 7 ms, so
@@ -177,7 +233,8 @@ profile left in the same process, so the open itself adds about 500 MiB.
 
 release 0.1 (the owner and a few friends) is far under each limit, and run
 1 found no loss, no copy, and no damage under crashes. the numbers above
-are for the releases with thousands of people: the server work of
-bottleneck 1, and the measurement of bottleneck 2, come first, before more
-servers (each profile can already use more than one server, one chat on one
-server).
+are for the releases with thousands of people. the fixes for 0.1 are done:
+the group limit and its line (5), the reconnect pauses (3), and
+`tnomd --setup` with no terminal. the server work of bottleneck 1, and the
+measurement of bottleneck 2, come first, before more servers (each profile
+can already use more than one server, one chat on one server).

@@ -4,7 +4,7 @@ use super::{Client, Delivery, Problem};
 use crate::{
     chat_crypto::{self, KeyChange},
     group::{
-        contact::{open_refusal, open_request},
+        contact::{open_refusal, open_request, RefusalReason},
         load_signer, LogRef, MemberId,
     },
     mailbox::ServiceError,
@@ -646,6 +646,14 @@ impl Client {
                 first.get_or_insert(error);
             }
         }
+        // The trees of large groups: the uploads of own adds, and the
+        // trees that the welcomes of own devices wait for.
+        if let Err(error) = self.upload_trees() {
+            first.get_or_insert(error);
+        }
+        if let Err(error) = self.fetch_held_trees() {
+            first.get_or_insert(error);
+        }
         // A peer told a newer list: the gateway shows its own now.
         if let Err(error) = self.refresh_told() {
             first.get_or_insert(error);
@@ -921,6 +929,13 @@ impl Client {
         }
         let (join_box, number, read) =
             (answer.join_box.clone(), answer.number, answer.read.clone());
+        // The join secret opens the tree reference of a welcome.
+        let secret = chat
+            .pending_join
+            .as_ref()
+            .map_or(super::tree_object::SELF_SECRET, |pending| {
+                pending.secret.0
+            });
         self.need_answers(&state, gateway)?;
         let fetched = self
             .mailboxes
@@ -942,6 +957,37 @@ impl Client {
             }
             Err(error) => return Err(error),
         };
+        // A welcome with its tree on the server: the tree comes first.
+        // A tree that is gone ends the attempt with a reason.
+        for payload in &records {
+            let Some(tree) =
+                super::tree_object::tree_ref(payload.data(), &secret)
+            else {
+                continue;
+            };
+            let have = self.vault.transaction(|conn| {
+                super::tree_object::read_tree(conn, &tree)
+            })?;
+            if have.is_some() {
+                continue;
+            }
+            match self.fetch_tree(gateway, &tree) {
+                Ok(()) => {}
+                Err(error)
+                    if error.is::<super::tree_object::TreeGone>() =>
+                {
+                    return self.vault.transaction(|conn| {
+                        let mut state = State::load(conn)?;
+                        let index = state.chat_index(id)?;
+                        let chat = &mut state.chats[index];
+                        super::join::close_attempt(chat);
+                        chat.problem = Some(Problem::GroupTreeMissing);
+                        state.save(conn)
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
         self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;
             let index = state.chat_index(id)?;
@@ -961,15 +1007,20 @@ impl Client {
             };
             for payload in &records {
                 // A refusal of a manager ends the attempt.
-                if chat.pending_join.as_ref().is_some_and(|pending| {
-                    open_refusal(
-                        &pending.secret.0,
-                        payload.data(),
-                        pending.package.data(),
-                    )
-                }) {
+                let refused =
+                    chat.pending_join.as_ref().and_then(|pending| {
+                        open_refusal(
+                            &pending.secret.0,
+                            payload.data(),
+                            pending.package.data(),
+                        )
+                    });
+                if let Some(reason) = refused {
                     super::join::close_attempt(chat);
-                    chat.problem = Some(Problem::RequestRefused);
+                    chat.problem = Some(match reason {
+                        RefusalReason::Refused => Problem::RequestRefused,
+                        RefusalReason::Full => Problem::GroupFull,
+                    });
                     return state.save(conn);
                 }
                 if group {
@@ -1240,6 +1291,7 @@ fn receive(
             // The log accepted the add, so the welcome can go.
             if let Some(pending) = pending {
                 super::transfer::added(
+                    conn,
                     state,
                     index,
                     &pending,

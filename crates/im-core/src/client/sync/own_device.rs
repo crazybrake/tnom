@@ -335,7 +335,7 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
             state: Some(next),
             own_name: None,
         };
-        let made = commit(conn, &gid, &signer, plan)?;
+        let made = commit(conn, &gid, &signer, plan, usize::MAX)?;
         crate::chat_crypto::merge_pending(conn, &gid)?;
         Ok(made.welcome.expect("welcome"))
     })?;

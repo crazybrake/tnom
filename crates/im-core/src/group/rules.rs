@@ -9,7 +9,8 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_MEMBERS: usize = 1000;
+/// The most members of a group, with any count of devices of each.
+pub const MAX_MEMBERS: usize = 300;
 const MAX_LINK_USES: u32 = 1000;
 
 /// One commit: the state before and after it, and the membership change

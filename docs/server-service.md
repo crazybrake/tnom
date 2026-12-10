@@ -5,8 +5,12 @@
 this document tells how to run `tnomd` under a supervisor: systemd on
 Linux, launchd on macOS, or Docker. the profile must exist first: run
 `tnomd --setup` one time in a terminal, as the operator. setup writes the
-enrollment secret and the server code to the terminal, so it does not run
-under a supervisor.
+enrollment secret and the server code to the terminal only. a setup under a
+supervisor, with no terminal, makes the profile and serves, but it shows no
+secret: it writes
+`Profile created at PATH. The enrollment secret is not shown: no terminal. Show it with tnomd --show-enrollment on a terminal.`
+on standard error, so the secret never goes to a log. then run
+`tnomd --show-enrollment` in a terminal for the secret and the server code.
 
 ## the password
 

@@ -17,8 +17,8 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-pub const MAX_FRAME: usize = 262144;
-pub const MAX_ENVELOPE: usize = 131072;
+pub const MAX_FRAME: usize = 524288;
+pub const MAX_ENVELOPE: usize = 262144;
 pub const MAX_TEXT: usize = 32768;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -166,10 +166,11 @@ pub mod features {
 }
 pub const MAX_JOIN_REQUEST: usize = 8192;
 /// The most bytes of an answer in a join box (the raw bytes of the
-/// blob; 90 KiB). A welcome carries the ratchet tree, so it grows with
-/// the group. The frame of an `Answer` with this much stays under
-/// `MAX_ENVELOPE` after base64 (a unit test checks it).
-pub const MAX_ANSWER: usize = 92160;
+/// blob; 180 KiB). A welcome that carries the ratchet tree grows with
+/// the group; a larger one sends the tree apart. The frame of an
+/// `Answer` with this much stays under `MAX_ENVELOPE` after base64 (a
+/// unit test checks it).
+pub const MAX_ANSWER: usize = 184320;
 pub const MAX_FETCH: u32 = 32;
 /// The most logs of one `watch`.
 pub const MAX_WATCH_LOGS: usize = 1024;
@@ -673,6 +674,29 @@ mod tests {
         write_frame(&mut frame, &request).unwrap();
         // The first four bytes are the length.
         assert!(frame.len() - 4 <= MAX_ENVELOPE, "{}", frame.len());
+    }
+
+    #[test]
+    fn a_commit_of_300_members_with_5_devices_fits_a_record() {
+        // measured on 2026-12-10 (docs/load.md): about 140 KB, with a
+        // margin of a tenth
+        const { assert!(140_000 * 11 / 10 <= MAX_ENVELOPE) };
+    }
+
+    #[test]
+    fn an_append_of_the_largest_record_fits_a_frame() {
+        let request = Request {
+            version: PROTOCOL_VERSION,
+            request_id: u64::MAX,
+            operation: Operation::Append {
+                log: Fixed([255; 32]),
+                write: Fixed([255; 32]),
+                record: Blob::new(vec![255; MAX_ENVELOPE]).unwrap(),
+                record_hash: Some(Fixed([255; 32])),
+            },
+        };
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &request).unwrap();
     }
 
     #[test]

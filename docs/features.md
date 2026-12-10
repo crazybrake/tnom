@@ -40,9 +40,24 @@ change. the state is of 2026-11-21. the file of each module is in the
   `each_app_kind_is_in_the_hand_list` (one sample of each `App` variant
   against `APP_KINDS`).
 - a reject sends a sealed refusal through `Answer` (`seal_refusal`,
-  `open_refusal` in `group/contact.rs`; `Problem::RequestRefused` and
-  `Problem::NoAnswer` in `client.rs`). a welcome that finds the slot
-  answered on its first try marks its person in `Chat.refused_joiners`
+  `open_refusal` in `group/contact.rs`, with `RefusalReason`;
+  `Problem::RequestRefused` and `Problem::NoAnswer` in `client.rs`).
+- the check before an add commit (`start_commit` in `client/group.rs`): at
+  most 300 members (`MAX_MEMBERS` in `group/rules.rs`; test:
+  `a_group_cannot_grow_above_300`), a commit within `MAX_ENVELOPE`, a
+  welcome with no tree within `MAX_ANSWER`; else `GroupProblem::Full` and
+  nothing pending. the pass of one-time codes refuses each request left out
+  with `RefusalReason::Full`, and the joiner and the group show
+  `Problem::GroupFull`; a device add that does not fit shows it on the
+  group of the maker (`commit_group_add` in `client/transfer.rs`). tests:
+  `a_join_into_a_full_group_is_refused`,
+  `a_commit_over_its_limit_is_refused_before_it_goes_out`,
+  `two_joiners_and_one_place_admit_one`,
+  `an_approval_into_a_full_group_says_full`,
+  `a_device_add_into_a_full_group_leaves_it_unchanged`,
+  `a_full_refusal_opens_as_full`,
+  `a_refusal_with_no_reason_opens_as_refused`. a welcome that finds the
+  slot answered on its first try marks its person in `Chat.refused_joiners`
   (`Outgoing.joiner`, `send_answer` in `client/sync.rs`), and
   `remove_refused` in `client/group.rs` commits the Remove; tests:
   `join_approve_after_reject_on_another_device_removes_the_leaf`,
@@ -85,13 +100,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   client asks once for each connection (`Mailboxes::features`,
   `Client::server_features`). `ListedKey.suite` is signed in the key list;
   a suite is 1 to 255 bytes (`SignedKeyList::verify`). `MAX_ANSWER` is
-  92160 bytes (`im-wire`): the answer of a group join is a welcome, which
-  carries the ratchet tree and grows with the group; a welcome over the
-  bound gives `Problem::GroupTooLarge` ("This group is too large to add a
-  person by a link"; test: `a_group_too_large_for_a_link_shows_its_line`)
-  for the manager and no refusal for the joiner, who waits until the answer
-  expires. tests: `im-wire/src/keylist.rs`
-  (`a_key_with_an_empty_suite_is_refused`,
+  184320 bytes (`im-wire`): the answer of a group join is a welcome; a
+  welcome of a large group sends its tree apart in a transfer log
+  (`client/tree_object.rs`; tests:
+  `a_join_by_code_takes_the_tree_from_the_server`,
+  `a_missing_tree_ends_the_join_with_a_problem`,
+  `a_stop_before_the_tree_upload_goes_on`,
+  `a_new_device_takes_the_group_tree_from_the_server`); a welcome over the
+  bound with no transfer log gives `Problem::GroupTooLarge` ("This group is
+  too large to add a person by a link"; test:
+  `a_group_too_large_for_a_link_shows_its_line`) for the manager and no
+  refusal for the joiner, who waits until the answer expires. tests:
+  `im-wire/src/keylist.rs` (`a_key_with_an_empty_suite_is_refused`,
   `a_key_with_a_long_suite_is_refused`), `im-wire/src/lib.rs`
   (`an_answer_of_the_largest_size_fits_an_envelope`,
   `a_request_of_version_3_does_not_parse`), `im-server/tests/logs.rs`
@@ -1302,8 +1322,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   (a new device that waits for its welcome, a chat that moves to a new
   device, a move of history), and a watcher that waits to connect again
   keep the pass each second; a server that does not answer gets a pass
-  after a pause of 1 s doubled up to 60 s. nothing is sent on a watch
-  connection while its `watch` waits.
+  after a pause of 1 s doubled up to 5 s, with a random part of up to a
+  fifth (tests: `a_backoff_doubles_up_to_five_seconds_and_resets`,
+  `a_lost_watcher_waits_at_most_six_seconds`,
+  `a_server_back_after_eight_seconds_delivers_within_seven`,
+  `a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
+  nothing is sent on a watch connection while its `watch` waits.
 
 ## release data: schema versions and samples
 
@@ -1497,6 +1521,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`a_full_ceiling_logs_a_warning`), `samples.rs` (`has_traffic_columns`),
   `tests/server_process.rs` (`stats_file_has_mode_0600_and_no_person_data`,
   `stats_command_needs_no_password`).
+- `tnomd --setup` with no terminal (`serve` in `im-server/src/main.rs`): it
+  makes the profile and serves, shows no secret, and writes on standard
+  error where the profile is and that `--show-enrollment` shows the secret.
+  tests: `server_process.rs`
+  `setup_with_no_terminal_makes_the_profile_and_serves`,
+  `setup_with_no_terminal_on_an_existing_profile_changes_nothing`.
 - password sources of `tnomd`: `--password-fd`, `--password-file` or
   `TNOMD_PASSWORD_FILE`, `$CREDENTIALS_DIRECTORY/tnomd-password`, the
   terminal (`password`, `read_password_file` in `im-server/src/main.rs`);

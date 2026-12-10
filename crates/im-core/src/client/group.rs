@@ -11,7 +11,7 @@ use crate::{
         check,
         contact::{
             open_request, seal_refusal, ContactCode, GroupAdmission,
-            LIFETIME, MAX_LINK_LIFE,
+            RefusalReason, LIFETIME, MAX_LINK_LIFE,
         },
         device,
         extension::valid_own_name,
@@ -44,6 +44,7 @@ pub enum GroupProblem {
     Busy,
     Ended,
     OwnerMustStay,
+    Full,
 }
 
 impl GroupProblem {
@@ -54,6 +55,9 @@ impl GroupProblem {
             Self::Ended => "This invitation is used up or expired",
             Self::OwnerMustStay => {
                 "Give the owner role to another member first"
+            }
+            Self::Full => {
+                "The group is full: it has the most members it can take"
             }
         }
     }
@@ -166,7 +170,38 @@ fn may_approve(chat: &Chat) -> bool {
     crate::group::may_approve(group, &chat.own)
 }
 
-/// Makes a commit with the plan and saves it as pending.
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    static ADD_LIMITS: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Lower limits of an add for the commits of this thread: the members
+/// and the bytes of the commit.
+#[cfg(feature = "test-hooks")]
+pub(super) fn set_add_limits(limits: Option<(usize, usize)>) {
+    ADD_LIMITS.with(|cell| cell.set(limits));
+}
+
+/// The most members of a group and the most bytes of an add commit: a
+/// commit goes as one record of the group log.
+fn add_limits() -> (usize, usize) {
+    let limits = (crate::group::rules::MAX_MEMBERS, im_wire::MAX_ENVELOPE);
+    #[cfg(feature = "test-hooks")]
+    if let Some((members, bytes)) = ADD_LIMITS.with(std::cell::Cell::get) {
+        return (members.min(limits.0), bytes.min(limits.1));
+    }
+    limits
+}
+
+/// The bytes that a welcome record adds to the welcome: the magic, the
+/// log number, the chain hash, and a sealed tree reference.
+const WELCOME_HEAD: usize = 4 + 8 + 32 + 170;
+
+/// Makes a commit with the plan and saves it as pending. An add that
+/// the group cannot take gives `GroupProblem::Full`, and nothing is
+/// pending: too many members, a commit over its record, or a welcome
+/// with no tree over its answer slot.
 pub(super) fn start_commit(
     conn: &Connection,
     chat: &mut Chat,
@@ -191,7 +226,18 @@ pub(super) fn start_commit(
             .filter(|current| current.title != next.title)
             .map(|_| next.title.clone())
     });
-    let committed = chat_crypto::commit(conn, &gid, &signer, plan)
+    let adds = !plan.adds.is_empty();
+    let (most_members, most_bytes) = add_limits();
+    let members = plan.state.as_ref().map_or(0, |next| next.roles.len());
+    ensure!(!adds || members <= most_members, GroupProblem::Full);
+    // A large welcome of a group sends its tree apart; a direct chat
+    // has at most two people.
+    let inline = if chat.kind == GroupKind::Group {
+        super::tree_object::inline_limit()
+    } else {
+        usize::MAX
+    };
+    let committed = chat_crypto::commit(conn, &gid, &signer, plan, inline)
         .map_err(|error| {
             if error.is::<chat_crypto::RuleBroken>() {
                 GroupProblem::NotAllowed.into()
@@ -199,6 +245,20 @@ pub(super) fn start_commit(
                 error
             }
         })?;
+    let welcome = committed.welcome.as_ref().map_or(0, Vec::len);
+    if adds
+        && (committed.commit.len() > most_bytes
+            || welcome + WELCOME_HEAD > im_wire::MAX_ANSWER)
+    {
+        chat_crypto::clear_pending(conn, &gid)?;
+        return Err(GroupProblem::Full.into());
+    }
+    super::tree_object::keep_out(
+        conn,
+        &chat.id,
+        &committed.commit,
+        committed.tree,
+    )?;
     chat.pending_commit = Some(PendingCommit {
         commit: Blob::new(committed.commit)?,
         seq: None,
@@ -502,26 +562,7 @@ impl Client {
                 "no such request"
             );
             let request = waiting[number - 1].clone();
-            chat.requests.retain(|r| r.member != request.member);
-            // The joiner reads the refusal in its answer slot. If the
-            // slot has an answer already, the server refuses it, and
-            // the flush drops it.
-            if matches!(request.reply, Target::Answer { .. })
-                && state.outbox.len() < MAX_OUTBOX
-            {
-                let secret = invite_secret(&request.invite);
-                let sealed =
-                    seal_refusal(&secret.0, request.package.data())?;
-                state.outbox.push(Outgoing {
-                    chat: id.clone(),
-                    payload: Blob::new(sealed)?,
-                    purpose: Purpose::Refusal,
-                    to: Some(request.reply),
-                    record_hash: None,
-                    attempted: false,
-                    joiner: None,
-                });
-            }
+            refuse(&mut state, index, &request, RefusalReason::Refused)?;
             state.save(conn)
         })
     }
@@ -846,21 +887,47 @@ impl Client {
                     chosen.push(request.clone());
                 }
             }
-            if chosen.is_empty() {
-                return state.save(conn);
+            // A group with no room for each request takes one less,
+            // until the commit fits; each request left out is refused
+            // as full.
+            while let Some(last) = chosen.last().cloned() {
+                let chat = &mut state.chats[index];
+                let (next, close) = with_adds(&current, &chosen);
+                let adds = chosen
+                    .iter()
+                    .map(package)
+                    .collect::<Result<Vec<_>>>()?;
+                let replies =
+                    chosen.iter().map(|r| r.reply.clone()).collect();
+                let plan = Plan {
+                    adds,
+                    removes: Vec::new(),
+                    remove_leaves: Vec::new(),
+                    state: Some(next),
+                    own_name: None,
+                };
+                match start_commit(conn, chat, plan, replies, close, false)
+                {
+                    Ok(()) => break,
+                    Err(error)
+                        if matches!(
+                            error.downcast_ref::<GroupProblem>(),
+                            Some(GroupProblem::Full)
+                        ) =>
+                    {
+                        chosen.pop();
+                        refuse(
+                            &mut state,
+                            index,
+                            &last,
+                            RefusalReason::Full,
+                        )?;
+                        state.chats[index].problem =
+                            Some(Problem::GroupFull);
+                    }
+                    Err(error) => return Err(error),
+                }
             }
-            let (next, close) = with_adds(&current, &chosen);
-            let adds =
-                chosen.iter().map(package).collect::<Result<Vec<_>>>()?;
-            let replies = chosen.iter().map(|r| r.reply.clone()).collect();
-            let plan = Plan {
-                adds,
-                removes: Vec::new(),
-                remove_leaves: Vec::new(),
-                state: Some(next),
-                own_name: None,
-            };
-            start_commit(conn, chat, plan, replies, close, false)?;
             state.save(conn)
         })
     }
@@ -1312,7 +1379,7 @@ fn merged(
         return Ok(());
     };
     // The add of an own device sends its welcome by the self group.
-    super::transfer::added(state, index, &pending, (seq, at))?;
+    super::transfer::added(conn, state, index, &pending, (seq, at))?;
     let mut outgoing = Vec::new();
     // A broken chain gives a zero point: the joiner then knows that it
     // cannot check the history either.
@@ -1351,6 +1418,30 @@ fn merged(
             });
         }
     }
+    // A welcome whose tree goes apart waits for the upload. Its tree
+    // reference is sealed with the join secret of its invitation, which
+    // the server does not know.
+    let secret = |item: &Outgoing| {
+        let Some(Target::Answer { join_box, .. }) = &item.to else {
+            return None;
+        };
+        old.as_ref()?
+            .invites
+            .iter()
+            .find(|record| record.join_box == *join_box)
+            .map(|record| invite_secret(&record.id))
+    };
+    let (mut outgoing, dropped) = super::tree_object::hold_chat_welcomes(
+        conn,
+        &chat_id,
+        state.chats[index].gateway,
+        pending.commit.data(),
+        outgoing,
+        secret,
+    )?;
+    if dropped > 0 {
+        state.chats[index].problem = Some(Problem::GroupTooLarge);
+    }
     // The welcome goes first, so that the access record is not the
     // only thing a stop leaves behind.
     outgoing.sort_by_key(|item| !matches!(item.purpose, Purpose::Welcome));
@@ -1367,6 +1458,37 @@ fn merged(
         Some(pending.access.as_slice())
     };
     queue_access(conn, state, index, members, &[])
+}
+
+/// Drops a request and tells the joiner why. The joiner reads the
+/// refusal in its answer slot. If the slot has an answer already, the
+/// server refuses it, and the flush drops it.
+fn refuse(
+    state: &mut State,
+    index: usize,
+    request: &StoredRequest,
+    reason: RefusalReason,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let id = chat.id.clone();
+    chat.requests.retain(|r| r.member != request.member);
+    if matches!(request.reply, Target::Answer { .. })
+        && state.outbox.len() < MAX_OUTBOX
+    {
+        let secret = invite_secret(&request.invite);
+        let sealed =
+            seal_refusal(&secret.0, request.package.data(), reason)?;
+        state.outbox.push(Outgoing {
+            chat: id,
+            payload: Blob::new(sealed)?,
+            purpose: Purpose::Refusal,
+            to: Some(request.reply.clone()),
+            record_hash: None,
+            attempted: false,
+            joiner: None,
+        });
+    }
+    Ok(())
 }
 
 /// Which tokens the rights of a member need: write, manage.
@@ -1488,21 +1610,47 @@ pub(super) fn join_from_welcome(
     active: &[Vec<u8>],
     (own_leaf, own_root): (&MemberId, &MemberId),
 ) -> Result<bool> {
-    let Some(rest) = data.strip_prefix(WELCOME_MAGIC) else {
+    let Some(super::tree_object::Split {
+        seq,
+        chain: hash,
+        tree: tree_ref,
+        welcome,
+    }) = super::tree_object::split_welcome(
+        data,
+        &chat
+            .pending_join
+            .as_ref()
+            .map_or(super::tree_object::SELF_SECRET, |pending| {
+                pending.secret.0
+            }),
+    )
+    else {
         return Ok(false);
     };
-    if rest.len() < 40 {
-        return Ok(false);
-    }
-    let (seq, rest) = rest.split_at(8);
-    let (hash, welcome) = rest.split_at(32);
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
+    // A tree on the server is read first, in a step of its own.
+    let tree = match &tree_ref {
+        Some(tree) => match super::tree_object::read_tree(conn, tree)? {
+            Some(bytes) => Some(bytes),
+            None => return Ok(false),
+        },
+        None => None,
+    };
     let Ok((gid, group)) = chat_crypto::join_group(
-        conn, welcome, own_leaf, own_root, expected, active,
+        conn,
+        welcome,
+        tree.as_deref(),
+        own_leaf,
+        own_root,
+        expected,
+        active,
     ) else {
         return Ok(false);
     };
+    if let Some(tree) = &tree_ref {
+        super::tree_object::forget_tree(conn, tree)?;
+    }
     chat.own_names = chat_crypto::own_names(conn, &gid)?;
     // The title of the invitation was shown only while the person
     // waited. From now on the group title shows, and a later /title too.

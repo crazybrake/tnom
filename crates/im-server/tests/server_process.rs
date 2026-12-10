@@ -447,6 +447,156 @@ mod operator {
         path
     }
 
+    // The enrollment secret, as `--show-enrollment` shows it on a PTY.
+    fn shown_enrollment(
+        home: &Path,
+        profile: &Path,
+        file: &Path,
+    ) -> String {
+        let binary = cstring(env!("CARGO_BIN_EXE_tnomd").as_bytes());
+        let owned = [
+            binary.clone(),
+            cstring(b"--show-enrollment"),
+            cstring(b"-p"),
+            cstring(profile.as_os_str().as_bytes()),
+            cstring(b"--password-file"),
+            cstring(file.as_os_str().as_bytes()),
+        ];
+        let mut pointers: Vec<*const libc::c_char> =
+            owned.iter().map(|arg| arg.as_ptr()).collect();
+        pointers.push(std::ptr::null());
+        let home_entry =
+            [b"HOME=".as_slice(), home.as_os_str().as_bytes()].concat();
+        let env = [cstring(&home_entry)];
+        let env_pointers = [env[0].as_ptr(), std::ptr::null()];
+        let mut master = 0;
+        // SAFETY: the child calls only execve and _exit, and all pointers
+        // stay valid until the call returns.
+        let pid = unsafe {
+            let pid = libc::forkpty(
+                &mut master,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            if pid == 0 {
+                libc::execve(
+                    binary.as_ptr(),
+                    pointers.as_ptr().cast(),
+                    env_pointers.as_ptr().cast(),
+                );
+                libc::_exit(127);
+            }
+            libc::fcntl(master, libc::F_SETFL, libc::O_NONBLOCK);
+            pid
+        };
+        let mut output = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut buffer = [0u8; 1024];
+        let mut status = 0;
+        // SAFETY: the buffer pointer and length are valid; pid is the
+        // child from forkpty.
+        unsafe {
+            while Instant::now() < deadline {
+                let count =
+                    libc::read(master, buffer.as_mut_ptr().cast(), 1024);
+                if count > 0 {
+                    output.extend_from_slice(&buffer[..count as usize]);
+                    continue;
+                }
+                if libc::waitpid(pid, &mut status, libc::WNOHANG) != 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            libc::close(master);
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix("Enrollment: "))
+            .unwrap_or_else(|| panic!("no enrollment in {text:?}"))
+            .to_owned()
+    }
+
+    // `tnomd --setup` with no controlling terminal: the output until
+    // `Listening:`, then standard error after a stop.
+    fn setup_with_no_terminal(
+        home: &Path,
+        profile: &Path,
+        file: &Path,
+    ) -> (String, String) {
+        use std::io::{BufRead, BufReader, Read};
+        use std::os::unix::process::CommandExt;
+        let mut command = service(home);
+        command
+            .arg("--setup")
+            .args(["-l", "127.0.0.1:0"])
+            .arg("-p")
+            .arg(profile)
+            .arg("--password-file")
+            .arg(file);
+        // SAFETY: setsid is safe to call between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut child = command.spawn().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut out = String::new();
+        loop {
+            let mut line = String::new();
+            if stdout.read_line(&mut line).unwrap() == 0 {
+                break;
+            }
+            out.push_str(&line);
+            if line.starts_with("Listening:") {
+                break;
+            }
+        }
+        signal(&child, libc::SIGTERM);
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        child.wait().unwrap();
+        (out, err)
+    }
+
+    const NO_TERMINAL: &str = "The enrollment secret is not shown: no \
+        terminal. Show it with tnomd --show-enrollment on a terminal.";
+
+    #[test]
+    fn setup_with_no_terminal_makes_the_profile_and_serves() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("server");
+        let file = password_file(root.path(), 0o600);
+        let (out, err) =
+            setup_with_no_terminal(root.path(), &profile, &file);
+        assert!(out.contains("Listening:"), "{out} {err}");
+        let created = format!(
+            "Profile created at {}. {NO_TERMINAL}",
+            profile.display()
+        );
+        assert!(err.contains(&created), "{err}");
+        let secret = shown_enrollment(root.path(), &profile, &file);
+        assert!(!out.contains(&secret) && !err.contains(&secret));
+    }
+
+    #[test]
+    fn setup_with_no_terminal_on_an_existing_profile_changes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("server");
+        let file = password_file(root.path(), 0o600);
+        setup_with_no_terminal(root.path(), &profile, &file);
+        let first = shown_enrollment(root.path(), &profile, &file);
+        let (out, err) =
+            setup_with_no_terminal(root.path(), &profile, &file);
+        assert!(out.contains("Listening:"), "{out} {err}");
+        assert!(!err.contains("Profile created"), "{err}");
+        assert_eq!(shown_enrollment(root.path(), &profile, &file), first);
+        assert!(!out.contains(&first) && !err.contains(&first));
+    }
+
     #[test]
     fn imd_starts_from_a_password_file() {
         let (root, profile, _) = prepared();

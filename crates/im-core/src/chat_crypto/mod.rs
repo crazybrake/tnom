@@ -336,10 +336,15 @@ pub(crate) fn state(conn: &Connection, gid: &[u8]) -> Result<GroupState> {
 }
 
 /// The join config of a group whose members add others: their
-/// welcomes must carry the tree.
+/// welcomes carry the tree, unless a commit makes one with no tree.
 fn tree_join_config() -> MlsGroupJoinConfig {
+    join_config(true)
+}
+
+/// The join config, with or without the tree in a welcome.
+fn join_config(tree: bool) -> MlsGroupJoinConfig {
     MlsGroupJoinConfig::builder()
-        .use_ratchet_tree_extension(true)
+        .use_ratchet_tree_extension(tree)
         .sender_ratchet_configuration(
             SenderRatchetConfiguration::default(),
         )

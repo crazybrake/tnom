@@ -191,14 +191,15 @@ pub(super) fn start_commit(
             .filter(|current| current.title != next.title)
             .map(|_| next.title.clone())
     });
-    let committed = chat_crypto::commit(conn, &gid, &signer, plan)
-        .map_err(|error| {
-            if error.is::<chat_crypto::RuleBroken>() {
-                GroupProblem::NotAllowed.into()
-            } else {
-                error
-            }
-        })?;
+    let committed =
+        chat_crypto::commit(conn, &gid, &signer, plan, usize::MAX)
+            .map_err(|error| {
+                if error.is::<chat_crypto::RuleBroken>() {
+                    GroupProblem::NotAllowed.into()
+                } else {
+                    error
+                }
+            })?;
     chat.pending_commit = Some(PendingCommit {
         commit: Blob::new(committed.commit)?,
         seq: None,
@@ -1499,7 +1500,7 @@ pub(super) fn join_from_welcome(
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
     let Ok((gid, group)) = chat_crypto::join_group(
-        conn, welcome, own_leaf, own_root, expected, active,
+        conn, welcome, None, own_leaf, own_root, expected, active,
     ) else {
         return Ok(false);
     };

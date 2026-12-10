@@ -3,15 +3,31 @@
 mod bridges;
 mod pipe;
 
-pub use bridges::{tor_dirs, TorDirs};
 pub use im_core::client::Bridges;
+pub use im_net::{tor_dirs, TorDirs};
 
-/// The folder of the bridge programs: the folder of this executable.
+/// The variable that names the folder of the bridge programs.
+pub const PT_DIR_ENV: &str = "TNOM_PT_DIR";
+
+/// The folder of the bridge programs: `TNOM_PT_DIR`, else the folder of
+/// this executable.
 pub fn programs_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(PathBuf::from))
-        .unwrap_or_default()
+    programs_dir_from(
+        std::env::var_os(PT_DIR_ENV),
+        std::env::current_exe().ok(),
+    )
+}
+
+fn programs_dir_from(
+    chosen: Option<std::ffi::OsString>,
+    executable: Option<PathBuf>,
+) -> PathBuf {
+    match chosen.filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => executable
+            .and_then(|path| path.parent().map(PathBuf::from))
+            .unwrap_or_default(),
+    }
 }
 
 /// Make the Tor of a profile.
@@ -68,6 +84,17 @@ impl ArtiDialer {
             .thread_name("tor")
             .enable_all()
             .build()?;
+        // A missing program shows its name, not a silent wait.
+        for program in bridges::transports(&bridges, &programs).programs {
+            if !program.path.is_file() {
+                let name = program
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                bail!("The bridge program {name} is missing");
+            }
+        }
         let config = bridges::config(&dirs, &bridges, &programs)?;
         let client = {
             let _inside = runtime.enter();
@@ -332,6 +359,62 @@ mod tests {
         assert!(!error.is::<TorNotReady>(), "{error:#}");
         assert!(matches!(tor.status(), TorStatus::Connecting(_)));
         tor.stop();
+    }
+
+    #[test]
+    fn a_missing_bridge_program_gives_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = "obfs4 192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA iat-mode=0";
+        let made = ArtiDialer::new(
+            tor_dirs(&dir.path().join("profile")),
+            Bridges::Lines(vec![line.into()]),
+            dir.path().join("pt"),
+        );
+        let error = made.err().expect("a missing program must fail");
+        assert_eq!(
+            error.to_string(),
+            "The bridge program lyrebird is missing"
+        );
+        let made = ArtiDialer::new(
+            tor_dirs(&dir.path().join("profile")),
+            Bridges::Snowflake,
+            dir.path().join("pt"),
+        );
+        let error = made.err().expect("a missing program must fail");
+        assert_eq!(
+            error.to_string(),
+            "The bridge program snowflake-client is missing"
+        );
+        // with no bridges no program is needed
+        ArtiDialer::new(
+            tor_dirs(&dir.path().join("profile")),
+            Bridges::Off,
+            dir.path().join("pt"),
+        )
+        .unwrap()
+        .stop();
+    }
+
+    #[test]
+    fn programs_dir_takes_the_override() {
+        assert_eq!(
+            programs_dir_from(
+                Some("/opt/pt".into()),
+                Some("/app/bin/tnom".into())
+            ),
+            PathBuf::from("/opt/pt")
+        );
+        assert_eq!(
+            programs_dir_from(None, Some("/app/bin/tnom".into())),
+            PathBuf::from("/app/bin")
+        );
+        assert_eq!(
+            programs_dir_from(
+                Some("".into()),
+                Some("/app/bin/tnom".into())
+            ),
+            PathBuf::from("/app/bin")
+        );
     }
 
     #[test]

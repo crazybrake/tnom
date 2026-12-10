@@ -2,8 +2,7 @@
 //! with the folders and the bridges of the open profile.
 use anyhow::Result;
 use im_core::{client::Bridges, mailbox::TorNotReady};
-use im_net::{OnionDialer, TorStatus};
-use im_tor::TorDirs;
+use im_net::{OnionDialer, TorDirs, TorStatus};
 use std::{
     net::TcpStream,
     sync::{Arc, Mutex, MutexGuard},

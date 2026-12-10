@@ -6,28 +6,13 @@ use arti_client::config::{
 };
 use arti_client::TorClientConfig;
 use im_core::client::Bridges;
+use im_net::TorDirs;
 use std::path::{Path, PathBuf};
 
 /// The built-in Snowflake bridges, as Tor Browser gives them.
 const SNOWFLAKE: &str = include_str!("../snowflake.txt");
 pub(crate) const LYREBIRD: &str = "lyrebird";
 pub(crate) const SNOWFLAKE_CLIENT: &str = "snowflake-client";
-
-/// The folders of the Tor state of a profile.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TorDirs {
-    pub state: PathBuf,
-    pub cache: PathBuf,
-}
-
-/// The Tor folders of the profile at `vault`: `<vault>.tor/state` and
-/// `<vault>.tor/cache`.
-pub fn tor_dirs(vault: &Path) -> TorDirs {
-    let mut base = vault.as_os_str().to_owned();
-    base.push(".tor");
-    let base = PathBuf::from(base);
-    TorDirs { state: base.join("state"), cache: base.join("cache") }
-}
 
 /// One bridge program and the transports that it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +90,7 @@ pub(crate) fn config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use im_net::tor_dirs;
 
     const OBFS4: &str = "obfs4 192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA iat-mode=0";
     const WEBTUNNEL: &str = "webtunnel [2001:db8::1]:443 0123456789ABCDEF0123456789ABCDEF01234567 url=https://example.com/path ver=0.0.1";

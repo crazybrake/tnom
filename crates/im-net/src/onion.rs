@@ -43,6 +43,22 @@ pub trait OnionDialer: Send + Sync {
 
 pub use im_core::mailbox::is_onion;
 
+/// The folders of the Tor state of a profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TorDirs {
+    pub state: std::path::PathBuf,
+    pub cache: std::path::PathBuf,
+}
+
+/// The Tor folders of the profile at `vault`: `<vault>.tor/state` and
+/// `<vault>.tor/cache`.
+pub fn tor_dirs(vault: &std::path::Path) -> TorDirs {
+    let mut base = vault.as_os_str().to_owned();
+    base.push(".tor");
+    let base = std::path::PathBuf::from(base);
+    TorDirs { state: base.join("state"), cache: base.join("cache") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

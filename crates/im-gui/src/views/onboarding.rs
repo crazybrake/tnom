@@ -27,6 +27,10 @@ pub struct Fields {
     pub pin: Entity<InputState>,
     pub enrollment: Entity<InputState>,
     pub advanced: bool,
+    /// One own Tor bridge line to add.
+    pub tor_line: Entity<InputState>,
+    /// The Tor settings are open on the code screen.
+    pub tor: bool,
 }
 
 impl Fields {
@@ -45,6 +49,8 @@ impl Fields {
             pin: plain(window, cx, "TLS pin"),
             enrollment: masked(window, cx),
             advanced: false,
+            tor_line: super::tor::line_field(window, cx),
+            tor: false,
         }
     }
 
@@ -340,7 +346,8 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         );
     }
     let label = if fields.advanced { "Server code" } else { "Advanced" };
-    form.child(submit_button(cx))
+    let mut form = form
+        .child(submit_button(cx))
         .child(link_button(cx).ghost())
         .child(
             super::form_button("advanced", cx)
@@ -351,7 +358,26 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     cx.listener(|root, _, _, cx| root.toggle_advanced(cx)),
                 ),
         )
-        .into_any_element()
+        .child(
+            div().debug_selector(|| "tor-settings".into()).child(
+                super::form_button("tor-settings", cx)
+                    .ghost()
+                    .w_full()
+                    .label(super::tor::TOR_SETTINGS)
+                    .on_click(
+                        cx.listener(|root, _, _, cx| root.toggle_tor(cx)),
+                    ),
+            ),
+        );
+    if fields.tor {
+        form = form.child(super::tor::section(
+            root.bridge(),
+            im_app::view::ViewId::MAIN,
+            &fields.tor_line,
+            cx,
+        ));
+    }
+    form.into_any_element()
 }
 
 fn link_button(cx: &mut Context<Root>) -> Button {

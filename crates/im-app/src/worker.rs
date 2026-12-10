@@ -551,7 +551,19 @@ pub fn spawn() -> Result<(SyncSender<Command>, Receiver<Event>)> {
 pub(crate) fn spawn_cancellable(
     cancellation: Cancellation,
 ) -> Result<(SyncSender<Command>, Receiver<Event>)> {
-    spawn_with(cancellation, Arc::new(im_tor::arti))
+    spawn_with(cancellation, arti())
+}
+
+/// The Tor of the clients: Arti built in.
+#[cfg(not(target_os = "ios"))]
+fn arti() -> TorFactory {
+    Arc::new(im_tor::arti)
+}
+
+/// The iOS app of this release has no Tor: an onion server shows why.
+#[cfg(target_os = "ios")]
+fn arti() -> TorFactory {
+    Arc::new(|_, _| Err(anyhow!("Tor is not in this version of the app")))
 }
 
 /// How often the worker looks at the state of Tor.
@@ -603,7 +615,7 @@ fn unlock(
     drop(password);
     // The bridges are known before the first connection of a setup.
     tor.open(
-        im_tor::tor_dirs(&path),
+        im_net::tor_dirs(&path),
         vault_bridges(&vault).unwrap_or_default(),
     );
     match setup {
@@ -1383,8 +1395,8 @@ mod tests {
         client::{single, Problem},
         mailbox::ServiceError,
     };
+    use im_net::TorDirs;
     use im_server::QueueService;
-    use im_tor::TorDirs;
     use im_wire::{Code, Fixed, Outcome, Request};
     use std::sync::{atomic::Ordering::SeqCst, Arc, Mutex};
 
@@ -1651,7 +1663,7 @@ mod tests {
             let made = Arc::new(Made::default());
             let tor = Tor::new(made.factory(self.address, true));
             let path = self.root.path().join("b");
-            tor.open(im_tor::tor_dirs(&path), Bridges::Off);
+            tor.open(im_net::tor_dirs(&path), Bridges::Off);
             let vault = Vault::open(&path, PASSWORD).unwrap();
             Client::open(vault, connector(&Cancellation::default(), &tor))
                 .unwrap()
@@ -1998,7 +2010,7 @@ mod tests {
         assert!(dials.iter().all(|host| ONION.starts_with(host.as_str())));
         assert_eq!(
             made.tors.lock().unwrap()[0].0,
-            im_tor::tor_dirs(&served.root.path().join("a"))
+            im_net::tor_dirs(&served.root.path().join("a"))
         );
     }
 

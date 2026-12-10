@@ -81,6 +81,8 @@ pub struct DevicesSheet {
     /// Masked: the pasted link code of the first device.
     pub(crate) code: Entity<InputState>,
     pub(crate) name: Entity<InputState>,
+    /// One own Tor bridge line to add.
+    tor_line: Entity<InputState>,
     /// True while the join form of a new profile is open.
     pub(crate) joining: bool,
     /// The shown link code and its QR code.
@@ -118,6 +120,7 @@ impl DevicesSheet {
         let name = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Name of this device")
         });
+        let tor_line = super::tor::line_field(window, cx);
         let subscriptions = vec![
             cx.observe(&bridge, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -145,6 +148,7 @@ impl DevicesSheet {
             password,
             code,
             name,
+            tor_line,
             joining: false,
             qr: None,
             copied: false,
@@ -898,6 +902,12 @@ impl DevicesSheet {
             card = card
                 .child(self.code_warning_switch(snapshot.code_warning));
         }
+        card = card.child(div().pt_2().child(super::tor::section(
+            &self.bridge,
+            self.view,
+            &self.tor_line,
+            cx,
+        )));
         // The move of the older messages failed: the person asks again.
         if snapshot.history.as_ref().is_some_and(|h| h.failed) {
             let bridge = self.bridge.clone();
@@ -1256,6 +1266,19 @@ mod tests {
         cx.simulate_click(at, Default::default());
         cx.run_until_parked();
         assert_eq!(performed(&bridge, cx), ["SetCodeWarning false"]);
+    }
+
+    #[gpui::test]
+    fn the_settings_set_tor_bridges(cx: &mut TestAppContext) {
+        let (_sheet, bridge, cx) =
+            setup(cx, snapshot(vec![device("Laptop", true, true)]));
+        show(&bridge, cx);
+        let at = cx.debug_bounds("tor-snowflake").expect("tor").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tor-off").is_some());
+        assert!(cx.debug_bounds("tor-add-line").is_some());
+        assert_eq!(performed(&bridge, cx), ["SetBridges Snowflake"]);
     }
 
     #[gpui::test]

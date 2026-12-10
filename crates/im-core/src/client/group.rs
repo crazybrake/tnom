@@ -195,8 +195,8 @@ fn add_limits() -> (usize, usize) {
 }
 
 /// The bytes that a welcome record adds to the welcome: the magic, the
-/// log number, the chain hash, and a tree reference.
-const WELCOME_HEAD: usize = 4 + 8 + 32 + 130;
+/// log number, the chain hash, and a sealed tree reference.
+const WELCOME_HEAD: usize = 4 + 8 + 32 + 170;
 
 /// Makes a commit with the plan and saves it as pending. An add that
 /// the group cannot take gives `GroupProblem::Full`, and nothing is
@@ -1418,14 +1418,30 @@ fn merged(
             });
         }
     }
-    // A welcome whose tree goes apart waits for the upload.
-    let mut outgoing = super::tree_object::hold_chat_welcomes(
+    // A welcome whose tree goes apart waits for the upload. Its tree
+    // reference is sealed with the join secret of its invitation, which
+    // the server does not know.
+    let secret = |item: &Outgoing| {
+        let Some(Target::Answer { join_box, .. }) = &item.to else {
+            return None;
+        };
+        old.as_ref()?
+            .invites
+            .iter()
+            .find(|record| record.join_box == *join_box)
+            .map(|record| invite_secret(&record.id))
+    };
+    let (mut outgoing, dropped) = super::tree_object::hold_chat_welcomes(
         conn,
         &chat_id,
         state.chats[index].gateway,
         pending.commit.data(),
         outgoing,
+        secret,
     )?;
+    if dropped > 0 {
+        state.chats[index].problem = Some(Problem::GroupTooLarge);
+    }
     // The welcome goes first, so that the access record is not the
     // only thing a stop leaves behind.
     outgoing.sort_by_key(|item| !matches!(item.purpose, Purpose::Welcome));
@@ -1599,7 +1615,15 @@ pub(super) fn join_from_welcome(
         chain: hash,
         tree: tree_ref,
         welcome,
-    }) = super::tree_object::split_welcome(data)
+    }) = super::tree_object::split_welcome(
+        data,
+        &chat
+            .pending_join
+            .as_ref()
+            .map_or(super::tree_object::SELF_SECRET, |pending| {
+                pending.secret.0
+            }),
+    )
     else {
         return Ok(false);
     };

@@ -2,10 +2,12 @@
 //! ratchet tree of a large group does not fit its record, so the
 //! committer seals the tree with a new key and appends it in parts to a
 //! transfer log of the server of the group. The welcome record (`IMW3`)
-//! names the log, its read token, the key, and the hash of the parts;
-//! the joiner reads the parts, checks the hash, and gives the tree to
-//! MLS, which checks it against the tree hash of the signed group info.
-//! The server sees ciphertext of a size only.
+//! names the log, its read token, the key, and the hash of the parts,
+//! sealed with the join secret, which the server does not know (in the
+//! self group, which seals the record itself, with zero bytes); the
+//! joiner reads the parts, checks the hash, and gives the tree to MLS,
+//! which checks it against the tree hash of the signed group info. The
+//! server sees ciphertext of a size only.
 //!
 //! The data lives in vault records, out of the client state:
 //! `tree/out/CHAT` the tree of the pending commit, `tree/up/DIGEST` an
@@ -44,8 +46,14 @@ const NONCE: usize = 24;
 const TAG: usize = 16;
 /// The plain bytes of one part: a sealed part fits a record.
 const PART_BYTES: usize = MAX_ENVELOPE - 1024 - NONCE - TAG;
-/// The bytes of a tree reference in a welcome record.
+/// The bytes of a tree reference.
 const REF_BYTES: usize = 32 + 32 + 32 + 2 + 32;
+/// The bytes of a sealed tree reference in a welcome record.
+const SEALED_REF: usize = NONCE + REF_BYTES + TAG;
+const REF_LABEL: &[u8] = b"tnom-tree-ref-v1\0";
+/// The secret of a welcome in the self group: the self group seals the
+/// whole record, so the reference needs no other secret.
+pub(super) const SELF_SECRET: [u8; 32] = [0; 32];
 
 /// Where the tree of a welcome is, and how to open it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,8 +104,9 @@ struct TreeOut {
 /// A welcome that waits for its tree on the server.
 #[derive(Clone, Serialize, Deserialize)]
 enum Held {
-    /// A welcome to the answer slot or the reply log of a joiner.
-    Chat(Outgoing),
+    /// A welcome to the answer slot of a joiner, with the join secret
+    /// that seals its tree reference.
+    Chat(Outgoing, Token),
     /// A welcome to an own device, by the self group.
     Own(SelfApp),
 }
@@ -137,6 +146,16 @@ impl std::fmt::Display for TreeGone {
 }
 
 impl std::error::Error for TreeGone {}
+
+/// A refusal that a later try does not change: the log or its token is
+/// gone. A full or busy server is tried again on a later pass.
+fn gone(code: &im_wire::Code) -> bool {
+    use im_wire::Code;
+    matches!(
+        code,
+        Code::Unauthorized | Code::Invalid | Code::Expired | Code::Closed
+    )
+}
 
 fn digest(bytes: &[u8]) -> Hash {
     Fixed(Sha256::digest(bytes).into())
@@ -216,10 +235,40 @@ pub(super) fn tree_of(
     Ok(tree)
 }
 
-/// The tree reference of an `IMW3` welcome record.
-pub(super) fn tree_ref(payload: &[u8]) -> Option<TreeRef> {
+fn ref_cipher(secret: &[u8; 32]) -> XChaCha20Poly1305 {
+    let mut hash = Sha256::new();
+    hash.update(REF_LABEL);
+    hash.update(secret);
+    XChaCha20Poly1305::new(&hash.finalize())
+}
+
+fn seal_ref(tree: &TreeRef, secret: &[u8; 32]) -> Result<Vec<u8>> {
+    let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
+    let sealed = ref_cipher(secret)
+        .encrypt(XNonce::from_slice(&nonce), tree.to_bytes().as_slice())
+        .map_err(|_| anyhow!("seal failed"))?;
+    Ok([nonce.as_slice(), &sealed].concat())
+}
+
+fn open_ref(bytes: &[u8], secret: &[u8; 32]) -> Option<TreeRef> {
+    if bytes.len() != SEALED_REF {
+        return None;
+    }
+    let (nonce, sealed) = bytes.split_at(NONCE);
+    let plain = ref_cipher(secret)
+        .decrypt(XNonce::from_slice(nonce), sealed)
+        .ok()?;
+    TreeRef::from_bytes(&plain)
+}
+
+/// The tree reference of an `IMW3` welcome record, opened with the join
+/// secret.
+pub(super) fn tree_ref(
+    payload: &[u8],
+    secret: &[u8; 32],
+) -> Option<TreeRef> {
     let rest = payload.strip_prefix(WELCOME_TREE_MAGIC)?;
-    TreeRef::from_bytes(rest.get(40..40 + REF_BYTES)?)
+    open_ref(rest.get(40..40 + SEALED_REF)?, secret)
 }
 
 /// The parts of a welcome record of either form.
@@ -232,7 +281,10 @@ pub(super) struct Split<'a> {
     pub welcome: &'a [u8],
 }
 
-pub(super) fn split_welcome(payload: &[u8]) -> Option<Split<'_>> {
+pub(super) fn split_welcome<'a>(
+    payload: &'a [u8],
+    secret: &[u8; 32],
+) -> Option<Split<'a>> {
     if let Some(rest) = payload.strip_prefix(WELCOME_MAGIC) {
         if rest.len() < 40 {
             return None;
@@ -242,24 +294,28 @@ pub(super) fn split_welcome(payload: &[u8]) -> Option<Split<'_>> {
         return Some(Split { seq, chain, tree: None, welcome });
     }
     let rest = payload.strip_prefix(WELCOME_TREE_MAGIC)?;
-    if rest.len() < 40 + REF_BYTES {
+    if rest.len() < 40 + SEALED_REF {
         return None;
     }
     let (seq, rest) = rest.split_at(8);
     let (chain, rest) = rest.split_at(32);
-    let (tree, welcome) = rest.split_at(REF_BYTES);
-    let tree = Some(TreeRef::from_bytes(tree)?);
+    let (tree, welcome) = rest.split_at(SEALED_REF);
+    let tree = Some(open_ref(tree, secret)?);
     Some(Split { seq, chain, tree, welcome })
 }
 
 /// The `IMW3` form of an `IMW2` welcome record.
-fn with_tree(payload: &[u8], tree: &TreeRef) -> Result<Vec<u8>> {
+fn with_tree(
+    payload: &[u8],
+    tree: &TreeRef,
+    secret: &[u8; 32],
+) -> Result<Vec<u8>> {
     let rest = payload.strip_prefix(WELCOME_MAGIC).ok_or_else(invalid)?;
     ensure!(rest.len() >= 40, invalid());
     let (head, welcome) = rest.split_at(40);
     let mut out = WELCOME_TREE_MAGIC.to_vec();
     out.extend_from_slice(head);
-    out.extend_from_slice(&tree.to_bytes());
+    out.extend_from_slice(&seal_ref(tree, secret)?);
     out.extend_from_slice(welcome);
     Ok(out)
 }
@@ -302,32 +358,39 @@ pub(super) fn keep_out(
 
 /// After an own commit merged: the welcomes whose tree goes apart wait
 /// in an upload; the rest go out. A commit with no tree changes nothing.
+/// `secret` gives the join secret of a welcome; a welcome with none
+/// cannot hide its tree from the server, so it is dropped, and the
+/// count of dropped welcomes comes back.
 pub(super) fn hold_chat_welcomes(
     conn: &Connection,
     chat: &str,
     gateway: GatewayId,
     commit: &[u8],
     outgoing: Vec<Outgoing>,
-) -> Result<Vec<Outgoing>> {
+    secret: impl Fn(&Outgoing) -> Option<Token>,
+) -> Result<(Vec<Outgoing>, usize)> {
     let welcomes = outgoing.iter().any(|item| {
         matches!(item.purpose, super::state::Purpose::Welcome)
     });
     if !welcomes {
-        return Ok(outgoing);
+        return Ok((outgoing, 0));
     }
     let Some(mut upload) = upload_for(conn, chat, gateway, commit)? else {
-        return Ok(outgoing);
+        return Ok((outgoing, 0));
     };
     let mut now = Vec::new();
+    let mut dropped = 0;
     for item in outgoing {
-        if matches!(item.purpose, super::state::Purpose::Welcome) {
-            upload.held.push(Held::Chat(item));
-        } else {
+        if !matches!(item.purpose, super::state::Purpose::Welcome) {
             now.push(item);
+        } else if let Some(secret) = secret(&item) {
+            upload.held.push(Held::Chat(item, secret));
+        } else {
+            dropped += 1;
         }
     }
     record_put(conn, &up_key(&digest(commit)), &upload)?;
-    Ok(now)
+    Ok((now, dropped))
 }
 
 /// The same for the welcome of an own device: none when it waits.
@@ -400,7 +463,9 @@ pub(super) fn hold_arrival(
         &[(MemberId, BTreeSet<String>)],
     ),
 ) -> Result<bool> {
-    let Some(tree) = tree_ref(payload) else { return Ok(false) };
+    let Some(tree) = tree_ref(payload, &SELF_SECRET) else {
+        return Ok(false);
+    };
     if record_get::<Blob>(conn, &in_key(&tree.hash))?.is_some() {
         return Ok(false);
     }
@@ -539,10 +604,11 @@ impl Client {
             let mut state = State::load(conn)?;
             for held in &upload.held {
                 match held.clone() {
-                    Held::Chat(mut item) => {
+                    Held::Chat(mut item, secret) => {
                         item.payload = Blob::new(with_tree(
                             item.payload.data(),
                             &tree,
+                            &secret.0,
                         )?)?;
                         if state.outbox.len() < super::state::MAX_OUTBOX {
                             state.outbox.push(item);
@@ -556,8 +622,11 @@ impl Client {
                         access,
                         caps,
                     }) => {
-                        let payload =
-                            Blob::new(with_tree(payload.data(), &tree)?)?;
+                        let payload = Blob::new(with_tree(
+                            payload.data(),
+                            &tree,
+                            &SELF_SECRET,
+                        )?)?;
                         if let Some(own) = state.own.as_mut() {
                             own.outbox.push(SelfApp::Welcome {
                                 version,
@@ -627,7 +696,9 @@ impl Client {
                     return Err(anyhow!("unexpected service response"))
                 }
                 Err(error)
-                    if error.downcast_ref::<ServiceError>().is_some() =>
+                    if error
+                        .downcast_ref::<ServiceError>()
+                        .is_some_and(|refused| gone(&refused.0)) =>
                 {
                     return Err(TreeGone.into());
                 }
@@ -666,8 +737,8 @@ impl Client {
             else {
                 continue;
             };
-            let tree =
-                tree_ref(held.payload.data()).ok_or_else(invalid)?;
+            let tree = tree_ref(held.payload.data(), &SELF_SECRET)
+                .ok_or_else(invalid)?;
             match self.fetch_tree(held.gateway, &tree) {
                 Ok(()) => {}
                 Err(error) if error.is::<TreeGone>() => {
@@ -714,6 +785,39 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_reference_opens_only_with_the_join_secret() {
+        let tree = TreeRef {
+            log: Fixed([1; 32]),
+            read: Fixed([2; 32]),
+            key: Fixed([3; 32]),
+            parts: 4,
+            hash: Fixed([5; 32]),
+        };
+        let mut old = WELCOME_MAGIC.to_vec();
+        old.extend_from_slice(&[9; 40]);
+        old.extend_from_slice(b"welcome");
+        let record = with_tree(&old, &tree, &[6; 32]).unwrap();
+        // the server sees neither the key nor the read token
+        for secret in [&tree.key.0, &tree.read.0] {
+            assert!(!record.windows(32).any(|part| part == secret));
+        }
+        assert_eq!(tree_ref(&record, &[6; 32]), Some(tree));
+        assert_eq!(tree_ref(&record, &[7; 32]), None);
+        assert!(split_welcome(&record, &[7; 32]).is_none());
+    }
+
+    #[test]
+    fn only_a_lasting_refusal_means_the_tree_is_gone() {
+        use im_wire::Code;
+        for code in [Code::Unauthorized, Code::Invalid, Code::Expired] {
+            assert!(gone(&code), "{code:?}");
+        }
+        for code in [Code::Quota, Code::Unavailable, Code::Upgrade] {
+            assert!(!gone(&code), "{code:?}");
+        }
+    }
+
+    #[test]
     fn a_changed_part_is_refused() {
         let tree = vec![1; 1000];
         let key = [7; 32];
@@ -736,13 +840,13 @@ mod tests {
         let mut old = WELCOME_MAGIC.to_vec();
         old.extend_from_slice(&[9; 40]);
         old.extend_from_slice(b"welcome");
-        let new = with_tree(&old, &tree).unwrap();
-        assert_eq!(tree_ref(&new), Some(tree.clone()));
+        let new = with_tree(&old, &tree, &SELF_SECRET).unwrap();
+        assert_eq!(tree_ref(&new, &SELF_SECRET), Some(tree.clone()));
         let Split { seq, chain, tree: found, welcome } =
-            split_welcome(&new).unwrap();
+            split_welcome(&new, &SELF_SECRET).unwrap();
         assert_eq!((seq, chain), (&[9; 8][..], &[9; 32][..]));
         assert_eq!(found, Some(tree));
         assert_eq!(welcome, b"welcome");
-        assert_eq!(split_welcome(&old).unwrap().tree, None);
+        assert_eq!(split_welcome(&old, &SELF_SECRET).unwrap().tree, None);
     }
 }

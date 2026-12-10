@@ -916,15 +916,24 @@ the committer makes the welcome again with no tree, and:
 2. after its commit merged, it makes a transfer log on the server of the
    group and appends the parts in order.
 3. then the welcome goes, as `IMW3`: the log number (8 bytes), the chain
-   hash (32 bytes), the transfer log (32), its read token (32), the key
-   (32), the part count (2), the SHA-256 of the sealed parts in order (32),
-   and the MLS welcome. it goes to an answer slot, a reply log, or an own
-   device in the self group, as an `IMW2` welcome does.
+   hash (32 bytes), the sealed tree reference (170 bytes), and the MLS
+   welcome. the tree reference is the transfer log (32), its read token
+   (32), the key (32), the part count (2), and the SHA-256 of the sealed
+   parts in order (32), sealed as `nonce (24 bytes)` and XChaCha20-Poly1305
+   under SHA-256 over `tnom-tree-ref-v1`, one zero byte, and the join
+   secret of the invitation, as a refusal is. the server sees the answer
+   slot, but not the join secret, so it cannot read the key. a welcome to
+   an own device goes in the self group, which seals the whole record:
+   there the secret is 32 zero bytes. a welcome to an answer slot with no
+   invitation that the committer knows is dropped, and the group shows
+   `Problem::GroupTooLarge`.
 4. the joiner reads the parts, drops a copy of a part that a retried append
    left, checks the hash, opens the parts, and gives the tree to MLS, which
    checks it against the tree hash of the signed group info. a log that is
-   gone (after 7 days) or a part that does not match ends the join with
-   `Problem::GroupTreeMissing`.
+   gone (after 7 days), a refusal that a later try does not change
+   (`unauthorized`, `invalid`, `expired`, `closed`), or a part that does
+   not match ends the join with `Problem::GroupTreeMissing`; `quota`,
+   `unavailable`, or a network error try again on a later pass.
 
 a server with no `transfer-v1` cannot take the tree: the group then shows
 `Problem::GroupTooLarge`. a direct chat never sends its tree apart.

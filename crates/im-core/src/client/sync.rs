@@ -929,6 +929,13 @@ impl Client {
         }
         let (join_box, number, read) =
             (answer.join_box.clone(), answer.number, answer.read.clone());
+        // The join secret opens the tree reference of a welcome.
+        let secret = chat
+            .pending_join
+            .as_ref()
+            .map_or(super::tree_object::SELF_SECRET, |pending| {
+                pending.secret.0
+            });
         self.need_answers(&state, gateway)?;
         let fetched = self
             .mailboxes
@@ -953,7 +960,8 @@ impl Client {
         // A welcome with its tree on the server: the tree comes first.
         // A tree that is gone ends the attempt with a reason.
         for payload in &records {
-            let Some(tree) = super::tree_object::tree_ref(payload.data())
+            let Some(tree) =
+                super::tree_object::tree_ref(payload.data(), &secret)
             else {
                 continue;
             };

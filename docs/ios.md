@@ -182,7 +182,9 @@ sender name show their dialogs over the current chat, without opening group
 Info. closing a dialog returns focus to the chat and restores the message
 keyboard only if it was open before the dialog. More and Alias immediately
 focus the alias field and request the keyboard. the group-link form also
-requests the keyboard for its first field.
+requests the keyboard for its first field. the chat message field and Send
+button are hidden behind phone dialogs, then return with the same draft.
+the send-code confirmation remains available inside the composer.
 
 sender taps use public primary-action context controls on iOS 17.4 and
 later. iOS 17.0–17.3 uses an anchored native action-sheet fallback; that

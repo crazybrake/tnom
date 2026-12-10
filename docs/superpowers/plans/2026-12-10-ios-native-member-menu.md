@@ -83,6 +83,24 @@ signed build, and strict signature check passed. the update was installed
 in place on iPhone without launch. physical keyboard display and geometry
 still need the owner check.
 
+## owner-check correction: hide chat Send under a dialog
+
+the owner saw the chat Send button just above the keyboard while editing an
+alias. the native message editor was hidden, but the shared chat column
+still rendered its composer and Send button. on phones the column now omits
+the composer while a dialog covers it. closing restores the same composer
+entity and draft. the composer-owned send-code confirmation keeps its host
+so its controls remain available. desktop layout is unchanged.
+
+the regression failed before the fix at More. it covers More, Alias,
+Remove, and Verify, then checks the returned Send button and unchanged
+draft after Esc.
+
+the GUI suite passed: 446 passed, one ignored. the full workspace and
+unchanged native fixtures were not repeated. device build, signing, and
+strict signature verification passed. the update was installed in place
+on iPhone without launch; owner visual confirmation is pending.
+
 ## files
 
 [shared target](../../../crates/im-gui/src/views/member_menu.rs),

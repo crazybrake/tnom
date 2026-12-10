@@ -127,7 +127,9 @@ tap a sender name in iOS for native participant actions; holding a member
 in Info uses the same UIKit menu style. the existing permissions and
 confirmations remain in force. participant actions opened from a chat keep
 that chat on screen; their forms do not navigate to group Info. phone
-participant forms focus the editable field and open the keyboard.
+participant forms focus the editable field and open the keyboard. while a
+phone dialog covers the chat, its message field and Send button are hidden;
+closing the dialog restores them with the draft.
 
 hold a message or a chat-list row in iOS to open its native UIKit menu
 beside the lifted content. the preview keeps its appearance and starts at

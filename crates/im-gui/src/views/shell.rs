@@ -968,6 +968,10 @@ impl Shell {
         );
         let search = self.search.read(cx);
         let phone_search = crate::mobile::is_phone(cx) && search.open;
+        // The code-send confirmation is rendered by the composer itself.
+        let phone_dialog = crate::mobile::is_phone(cx)
+            && state.view_in(self.view).code_confirm.is_none()
+            && self.layers(window, cx).contains(&Layer::Dialog);
         let results = phone_search && search.results;
         let mut column = div()
             .relative()
@@ -982,7 +986,7 @@ impl Shell {
             })
             .child(self.search.clone())
             .when(!results, |column| column.child(self.feed.clone()))
-            .when(!phone_search, |column| {
+            .when(!phone_search && !phone_dialog, |column| {
                 column.child(self.composer.clone())
             });
         if phone_search {
@@ -4402,6 +4406,56 @@ mod tests {
             assert!(cx.debug_bounds("member-sheet").is_none());
             keys(cx, "cmd-f");
             assert!(screen.read_with(cx, |s, cx| s.search.read(cx).open));
+        }
+    }
+
+    #[gpui::test]
+    fn phone_member_forms_hide_chat_send_and_keep_the_draft(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::members::MemberAction;
+        use crate::views::feed::FeedEvent;
+        for action in [
+            MemberAction::More,
+            MemberAction::SetAlias,
+            MemberAction::Remove,
+            MemberAction::Verify,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (_, screen, cx) = team_shell(cx, &dir);
+            cx.update(|_, cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+                cx.set_reduce_motion(true);
+            });
+            cx.simulate_resize(gpui::size(px(390.), px(700.)));
+            screen.update_in(cx, |s, window, cx| {
+                s.focus_composer(window, cx)
+            });
+            cx.simulate_input("unsent draft");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("mobile-send").is_some());
+            screen.update(cx, |s, cx| {
+                s.feed.update(cx, |_, cx| {
+                    cx.emit(FeedEvent::Member(zed(), action))
+                })
+            });
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("mobile-send").is_none(),
+                "{action:?} must hide chat Send"
+            );
+            assert!(cx.debug_bounds("message-input-frame").is_none());
+            keys(cx, "escape");
+            assert!(cx.debug_bounds("mobile-send").is_some());
+            assert_eq!(
+                screen.read_with(cx, |s, cx| s
+                    .composer
+                    .read(cx)
+                    .model
+                    .text
+                    .to_string()),
+                "unsent draft"
+            );
         }
     }
 

@@ -134,6 +134,19 @@ for each open profile:
 - at quit, a client waits at most a bounded time (`QUIT_LIMIT`) for the
   worker, so that the drafts and the read markers go out.
 
+the iOS participant screen uses a UIKit navigation stack above the retained
+GPUI source. its Rust session binds a token to the current chat/member and
+exports in-memory JSON snapshots through a bounded ABI. the existing host
+poll refreshes native pages; actions recheck current permissions and route
+to the existing session commands. verification also checks the bound code.
+no new network loop, worker, or stored state is added. while covered, the
+source accepts native editor cleanup but rejects messaging/menu actions. a
+transient Feed gate suppresses automatic read receipts while covered;
+return to the visible feed rechecks reading. it does not change saved
+LastChat navigation state. Back restores the source focus, draft, and prior
+keyboard state. lock, logout, chat switch, and participant removal
+invalidate the native flow.
+
 on iOS, optional
 [background notifications](ios.md#background-notifications) retain the open
 worker and vault in memory. `Session::set_network_active` cancels network
@@ -191,6 +204,15 @@ uses the existing confirmation and worker command. the existing host poll
 validates the menu; no timer, network call, disk write, or worker wait is
 added. inactive and protected-data callbacks dismiss and hide native
 previews before the app retains or closes its session.
+
+native participant menus extend the same token boundary. a target binds
+chat/member identity, current actions, access-block reasons, and painted
+sender/Info-row bounds. native validation and action routing recheck both
+screen coverage and member state. a sender tap queues UIKit primary-menu
+presentation after the Rust callback returns; Info holds use the existing
+context interaction. actions call the existing member operations and
+confirmations. no timer, network call, storage call, or worker wait is
+added to the presenter.
 
 on iOS, the message composer is a visible UIKit text view over a GPUI
 layout anchor. UIKit owns editing positions and marked text. the native

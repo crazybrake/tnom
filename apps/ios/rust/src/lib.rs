@@ -4,6 +4,8 @@
 mod platform;
 mod composer;
 
+mod participant;
+
 use gpui::{
     div, point, px, AnyWindowHandle, App, AppContext, Application,
     ApplicationHandle, Context, Entity, Global, IntoElement, KeyBinding,
@@ -164,6 +166,8 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         cx.set_global(Mobile::default());
         cx.set_global(im_gui::mobile::NativeComposer);
         cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
+        cx.set_global(im_gui::mobile::NativeMemberPresenter(
+            Rc::new(platform::member_menu)));
         let bridge = cx.new(|_| bridge);
         let opened =
             cx.open_window(WindowOptions::default(), |window, cx| {
@@ -279,6 +283,40 @@ pub unsafe extern "C" fn im_ios_message_menu(
                     text,
                     length,
                 );
+            }
+        }
+        true
+    });
+    length
+}
+
+/// The token comes from the native participant-menu presentation queue.
+/// Output pointers are writable for their stated lengths for this call.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_member_menu(
+    token: u64, target: *mut MessageTarget, text: *mut u8, capacity: usize,
+) -> usize {
+    if target.is_null() { return 0; }
+    let mut length = 0;
+    with_active_root(|root, window, cx| {
+        let Some(menu) = root.phone_member_menu(token, window, cx) else {
+            return false;
+        };
+        length = menu.text.len();
+        unsafe {
+            target.write(MessageTarget {
+                x: menu.bounds.origin.x.into(),
+                y: menu.bounds.origin.y.into(),
+                width: menu.bounds.size.width.into(),
+                height: menu.bounds.size.height.into(),
+                token: menu.token, can_delete: false,
+                chat_actions: menu.chat_actions,
+                disabled_actions: menu.disabled_actions,
+                kind: menu.kind, leave_blocked: false,
+            });
+            if !text.is_null() && capacity >= length {
+                std::ptr::copy_nonoverlapping(menu.text.as_ptr(), text,
+                    length);
             }
         }
         true

@@ -46,12 +46,14 @@ const ADMIN_RIGHTS: [(u8, &str); 6] = [
     (Rights::GRANT, "Change roles"),
     (Rights::EDIT, "Edit the group title"),
 ];
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The state of the group part of one info panel.
 pub(crate) struct GroupUi {
     menu: Option<(MemberId, Entity<PopupMenu>, Point<Pixels>)>,
+    pub(crate) native_member: Option<super::member_menu::MemberTarget>,
+    pub(crate) painted_members: Rc<RefCell<Vec<(MemberId, gpui::Hitbox)>>>,
     pub(crate) cursor: Option<usize>,
     alias_for: Option<MemberId>,
     remove: Option<MemberId>,
@@ -69,6 +71,8 @@ impl GroupUi {
     pub(crate) fn new(focus: FocusHandle) -> Self {
         Self {
             menu: None,
+            native_member: None,
+            painted_members: Rc::default(),
             cursor: None,
             alias_for: None,
             remove: None,
@@ -141,6 +145,100 @@ impl InfoPanel {
         cx.notify();
     }
 
+    pub(crate) fn native_member_identity(
+        &self,
+        token: u64,
+    ) -> Option<MemberId> {
+        self.group
+            .native_member
+            .as_ref()
+            .filter(|t| t.snapshot.token == token)
+            .map(|t| t.member.clone())
+    }
+
+    pub(crate) fn has_native_member_token(&self, token: u64) -> bool {
+        self.group
+            .native_member
+            .as_ref()
+            .is_some_and(|t| t.snapshot.token == token)
+    }
+
+    pub(crate) fn native_member_snapshot(
+        &self,
+        token: u64,
+        _window: &Window,
+        cx: &gpui::App,
+    ) -> Option<super::PhoneMessageMenu> {
+        let target = self.group.native_member.as_ref()?;
+        if target.snapshot.token != token
+            || !target
+                .valid(&self.bridge().read(cx).session.state, self.view())
+            || !self.group.painted_members.borrow().iter().any(
+                |(id, h)| {
+                    *id == target.member
+                        && h.bounds.intersect(&h.content_mask.bounds)
+                            == target.snapshot.bounds
+                },
+            )
+        {
+            return None;
+        }
+        Some(target.snapshot.clone())
+    }
+
+    pub(crate) fn native_member_prepare(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<super::PhoneMessageMenu> {
+        let (member, bounds) = self
+            .group
+            .painted_members
+            .borrow()
+            .iter()
+            .find(|(_, hit)| hit.is_hovered_at(at, window))
+            .map(|(id, h)| {
+                (id.clone(), h.bounds.intersect(&h.content_mask.bounds))
+            })?;
+        let target = super::member_menu::MemberTarget::new(
+            &self.bridge().read(cx).session.state,
+            self.view(),
+            member,
+            bounds,
+        )?;
+        let snapshot = target.snapshot.clone();
+        self.group.native_member = Some(target);
+        Some(snapshot)
+    }
+
+    pub(crate) fn native_member_action(
+        &mut self,
+        token: u64,
+        action: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_native_member_token(token) {
+            return false;
+        }
+        if action == 0 {
+            self.group.native_member = None;
+            return true;
+        }
+        let target = self.group.native_member.as_ref().unwrap();
+        let Some(action) = target.action(
+            action,
+            &self.bridge().read(cx).session.state,
+            self.view(),
+        ) else {
+            return false;
+        };
+        let target = self.group.native_member.take().unwrap();
+        self.choose_member(target.member, action, window, cx);
+        true
+    }
+
     pub(crate) fn open_member_menu(
         &mut self,
         member: MemberId,
@@ -148,6 +246,28 @@ impl InfoPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::native_member_menus(cx) {
+            let bounds = self
+                .group
+                .painted_members
+                .borrow()
+                .iter()
+                .find(|(id, _)| *id == member)
+                .map(|(_, h)| h.bounds.intersect(&h.content_mask.bounds));
+            if let Some(bounds) = bounds {
+                if let Some(target) = super::member_menu::MemberTarget::new(
+                    &self.bridge().read(cx).session.state,
+                    self.view(),
+                    member,
+                    bounds,
+                ) {
+                    let token = target.snapshot.token;
+                    self.group.native_member = Some(target);
+                    crate::mobile::present_member_menu(token, cx);
+                }
+            }
+            return;
+        }
         let Some(chat) = self.group_chat(cx) else {
             return;
         };
@@ -270,6 +390,20 @@ impl InfoPanel {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
                     self.group.member_focus = Some(focus);
+                    let editable =
+                        self.group_chat(cx).is_some_and(|chat| {
+                            chat.members.iter().any(|m| {
+                                self.group.sheet_member.as_ref()
+                                    == Some(&m.id)
+                                    && !m.own
+                            })
+                        });
+                    if editable {
+                        self.alias.update(cx, |field, cx| {
+                            field.focus(window, cx)
+                        });
+                        window.request_virtual_keyboard();
+                    }
                 }
             }
             MemberAction::SetAlias => {
@@ -285,6 +419,9 @@ impl InfoPanel {
                     field.focus(window, cx);
                 });
                 self.group.alias_for = Some(member);
+                if crate::mobile::is_phone(cx) {
+                    window.request_virtual_keyboard();
+                }
             }
         }
         cx.notify();
@@ -559,6 +696,9 @@ impl InfoPanel {
             .update(cx, |field, cx| field.set_value(days, window, cx));
         self.link_error = None;
         self.link_open = true;
+        if crate::mobile::is_phone(cx) {
+            window.request_virtual_keyboard();
+        }
         cx.notify();
     }
 
@@ -1059,6 +1199,7 @@ impl InfoPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.group.painted_members.borrow_mut().clear();
         let rows = self.rows(cx);
         let t = theme::text_tokens(cx);
         let theme = cx.theme();
@@ -1146,15 +1287,27 @@ impl InfoPanel {
                 let member = id.clone();
                 line = line.on_click(cx.listener(
                     move |this, _, window, cx| {
-                        this.choose_member(
-                            member.clone(),
-                            MemberAction::More,
-                            window,
-                            cx,
-                        );
+                        if crate::mobile::native_member_menus(cx) {
+                            this.open_member_menu(
+                                member.clone(),
+                                window.mouse_position(),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            this.choose_member(
+                                member.clone(),
+                                MemberAction::More,
+                                window,
+                                cx,
+                            );
+                        }
                     },
                 ));
-                if !row.own && !self.has_dialog() {
+                if !row.own
+                    && !self.has_dialog()
+                    && !crate::mobile::native_member_menus(cx)
+                {
                     let info = cx.weak_entity();
                     line = line.child(
                         canvas(
@@ -1186,6 +1339,27 @@ impl InfoPanel {
                         .inset_0(),
                     );
                 }
+            }
+            if phone {
+                let (painted, member) =
+                    (self.group.painted_members.clone(), row.id.clone());
+                line = line.child(
+                    canvas(
+                        |bounds, window, _| {
+                            window.insert_hitbox(
+                                bounds,
+                                gpui::HitboxBehavior::Normal,
+                            )
+                        },
+                        move |_, hitbox, _, _| {
+                            painted
+                                .borrow_mut()
+                                .push((member.clone(), hitbox));
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
             }
             if at_cursor {
                 let place = self.group.cursor_bounds.clone();
@@ -1654,6 +1828,95 @@ mod tests {
     }
 
     #[gpui::test]
+    fn native_member_menu_does_not_revive_after_returning_to_chat(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(
+                std::rc::Rc::new(|_| {}),
+            ));
+        });
+        let (info, bridge, cx) = info(cx);
+        let at = cx.debug_bounds("member-1").unwrap().center();
+        let token = cx.update(|window, cx| {
+            info.update(cx, |i, cx| {
+                i.open_member_menu(id(2), at, window, cx);
+                i.group.native_member.as_ref().unwrap().snapshot.token
+            })
+        });
+        bridge.update(cx, |b, cx| {
+            let mut other = team(three());
+            other.id = "other".into();
+            b.session.state.snapshot.chats.push(other);
+            b.session.perform(Action::SelectChat("other".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        bridge.update(cx, |b, cx| {
+            b.session.perform(Action::SelectChat("g".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            !info.read_with(cx, |i, _| i.has_native_member_token(token))
+        );
+    }
+
+    #[gpui::test]
+    fn native_member_menu_keyboard_uses_selected_identity(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(
+                std::rc::Rc::new(|_| {}),
+            ));
+        });
+        let (info, _, cx) = info(cx);
+        cx.update(|window, cx| {
+            let focus = info.read(cx).group.focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("down down enter");
+        assert_eq!(
+            info.read_with(cx, |i, _| i
+                .group
+                .native_member
+                .as_ref()
+                .map(|t| t.member.clone())),
+            Some(id(2))
+        );
+    }
+
+    #[gpui::test]
+    fn native_member_menu_info_keeps_remove_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(
+                std::rc::Rc::new(|_| {}),
+            ));
+        });
+        let (info, bridge, cx) = info(cx);
+        let at = cx.debug_bounds("member-1").unwrap().center();
+        cx.update(|window, cx| {
+            info.update(cx, |i, cx| {
+                i.open_member_menu(id(2), at, window, cx);
+                assert!(i.group.menu.is_none());
+                let token =
+                    i.group.native_member.as_ref().unwrap().snapshot.token;
+                assert!(i.native_member_action(token, 8, window, cx));
+                assert_eq!(i.group.remove, Some(id(2)));
+            })
+        });
+        assert!(!performed(&bridge, cx)
+            .iter()
+            .any(|a| a.starts_with("Remove")));
+    }
+
+    #[gpui::test]
     fn the_member_list_shows_each_member(cx: &mut TestAppContext) {
         let (_info, _bridge, cx) = info(cx);
         for n in 0..3 {
@@ -1785,6 +2048,30 @@ mod tests {
         assert!(performed(&bridge, cx).is_empty());
         info.update(cx, |info, cx| info.confirm_remove(true, cx));
         assert_eq!(performed(&bridge, cx), ["RemoveMember"]);
+    }
+
+    #[gpui::test]
+    fn phone_member_forms_accept_input_immediately(
+        cx: &mut TestAppContext,
+    ) {
+        for action in [MemberAction::More, MemberAction::SetAlias] {
+            let (info, _, cx) = info(cx);
+            cx.update(|_, cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+            });
+            choose(&info, id(2), action, cx);
+            cx.simulate_input("New alias");
+            cx.run_until_parked();
+            assert_eq!(
+                info.read_with(cx, |i, cx| i
+                    .alias
+                    .read(cx)
+                    .value()
+                    .to_string()),
+                "New alias",
+                "{action:?} must focus its input field"
+            );
+        }
     }
 
     #[gpui::test]

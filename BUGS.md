@@ -115,23 +115,6 @@ reported group has no local name.
 proposed fix: reproduce the sequence without a local name and compare the
 shared title in Info, the chat snapshot, and the last title event.
 
-## the iOS participant sheet has a confusing layout
-
-reported by the owner on 2026-11-21 in the iOS client, source `5b41762`.
-
-what a person sees: the participant sheet opens without the previously
-reported crash, but the owner finds its layout confusing. the supplied
-screenshot shows a wide sheet at the top of the content area. Make Owner
-and Make Admin share a row; Make Reader wraps to the next row. much of the
-group Info page remains visible below the sheet.
-
-cause: not investigated. the screenshot shows the arrangement, but does not
-establish a focus, scrolling, or touch-routing defect.
-
-proposed fix: not selected. agree on the phone layout after the current
-live checks. the old crash did not reproduce in this owner check; this does
-not establish that every path through the sheet is crash-free.
-
 ## the bar of an ask breaks in a narrow window
 
 found on 2026-11-19 in `tnom-gui`, branch `feat/gateways-c` (`bf05f42`).

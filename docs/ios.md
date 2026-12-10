@@ -171,6 +171,43 @@ keyboard menus retain their existing entry points. opening or closing a
 message menu does not dismiss an already open keyboard or clear its draft.
 UIKit owns menu layout and gestures.
 
+tap a sender name to open a full-screen UIKit participant profile. tapping
+or holding the participant row in Info opens the same screen. the system
+navigation stack pushes it horizontally; Back and an interactive edge swipe
+return to the source. it does not navigate to group Info first.
+
+native grouped lists show names, alias, role, verification, access, and the
+actions allowed by current permissions. Alias opens a native editing page
+with immediate field focus and keyboard, standard Copy/Cut/Paste, Return,
+and Save. leaving it empty removes the alias. Verify opens a native page
+with Emoji, Words, Code, and They match. roles use a native selection list.
+removal and owner transfer need native confirmation. unavailable access
+actions show their reason. there is no chat Send button on these pages.
+
+Rust supplies bounded in-memory snapshots and validates every action
+against the bound chat and member. changing permissions refreshes actions;
+chat switches, member disappearance, lock, and logout invalidate the flow.
+verification confirmation requires the same current identity code. UIKit
+uses the existing host poll; it does not perform network or storage work.
+return preserves the source view, draft, and previous message keyboard
+state. incoming messages stay unread under native participant pages and are
+checked for reading when the chat becomes visible again. alias editing
+opens the keyboard; viewing the profile alone does not. Dynamic Type,
+Return, Esc, and system keyboard navigation use native controls. the owner
+accepted the participant screen on iPhone at source `70acf8c`.
+
+the isolated native fixture has no account or network service. run it on an
+already booted simulator with
+`bash apps/ios/test-participant.sh SIMULATOR-UUID`. it checks native alias
+Return/Save, verification, confirmations, swipe return, large text, and
+landscape via the scene geometry API. hardware Escape skips sessions with a
+software keyboard and remains a physical-keyboard live check.
+
+the group-link form requests the keyboard for its first field. phone
+dialogs hide the chat composer, then restore its draft. the composer keeps
+its own send-code confirmation. normal message entry shows Send only for
+nonblank draft text, and hides it after clearing or sending.
+
 a held chat row keeps the original text and circle size. wide row previews
 crop their trailing edge so the system can place actions nearby without
 shrinking the content. the leading avatar, title, and preview stay at the

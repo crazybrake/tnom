@@ -68,6 +68,50 @@ final class MessageMenuUITests: XCTestCase {
         XCTAssertEqual(input.value as? String, "keep draft!?")
     }
 
+    func testSenderTapShowsNativeParticipantMenu() {
+        let app = XCUIApplication()
+        app.launch()
+        let sender = app.buttons["fixture-sender"]
+        XCTAssertTrue(sender.waitForExistence(timeout: 5))
+        sender.tap()
+        let owner = app.buttons["Make Owner"].firstMatch
+        XCTAssertTrue(owner.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Verify"].firstMatch.isHittable)
+        owner.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "chosen 4")
+    }
+
+    func testSenderTapKeepsKeyboardAndDraft() {
+        let app = XCUIApplication()
+        app.launch()
+        let input = app.textFields["fixture-composer"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("keep draft")
+        app.buttons["fixture-sender"].tap()
+        let more = app.buttons["More…"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        more.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertEqual(input.value as? String, "keep draft")
+        input.typeText("!")
+        XCTAssertEqual(input.value as? String, "keep draft!")
+    }
+
+    func testMemberHoldShowsNativeParticipantMenu() {
+        let app = XCUIApplication()
+        app.launch()
+        let member = app.staticTexts["fixture-message-4"]
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        member.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Verify"].firstMatch
+            .waitForExistence(timeout: 3))
+        app.buttons["More…"].firstMatch.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "chosen 11")
+    }
+
     private func avatarWidth(_ image: UIImage) -> Int {
         guard let cg = image.cgImage else { return 0 }
         let width = cg.width

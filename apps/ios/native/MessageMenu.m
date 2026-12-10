@@ -1,6 +1,8 @@
 #import "MessageMenu.h"
 #import "Bridge.h"
 
+@class ImMemberMenuControl;
+
 @interface ImMessageMenu ()
 @property(nonatomic, weak) UIView *host;
 @property(nonatomic, strong, readwrite)
@@ -14,6 +16,44 @@
 @property(nonatomic, strong) UIView *source;
 @property(nonatomic, strong) UITargetedPreview *preview;
 @property(nonatomic, assign) CGSize hostSize;
+@property(nonatomic, strong) NSDictionary *memberData;
+@property(nonatomic, strong) ImMemberMenuControl *control;
+@property(nonatomic, strong) UIContextMenuConfiguration *configuration;
+@property(nonatomic, strong) UIAlertController *fallback;
+- (UITargetedPreview *)previewForToken:(uint64_t)token;
+- (BOOL)hasToken:(uint64_t)token;
+- (void)clear;
+@end
+
+// A public primary-action context control for a sender-name tap.
+@interface ImMemberMenuControl : UIControl
+@property(nonatomic, weak) ImMessageMenu *owner;
+@end
+@implementation ImMemberMenuControl
+- (UIContextMenuConfiguration *)contextMenuInteraction:
+    (UIContextMenuInteraction *)interaction
+    configurationForMenuAtLocation:(CGPoint)location {
+    return [self.owner hasToken:self.owner.token]
+        ? self.owner.configuration : nil;
+}
+- (UITargetedPreview *)contextMenuInteraction:
+    (UIContextMenuInteraction *)interaction
+    previewForHighlightingMenuWithConfiguration:
+    (UIContextMenuConfiguration *)configuration {
+    return [self.owner previewForToken:self.owner.token];
+}
+- (UITargetedPreview *)contextMenuInteraction:
+    (UIContextMenuInteraction *)interaction
+    previewForDismissingMenuWithConfiguration:
+    (UIContextMenuConfiguration *)configuration {
+    return [self.owner previewForToken:self.owner.token];
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+    willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+    animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [self.owner contextMenuInteraction:interaction
+        willEndForConfiguration:configuration animator:animator];
+}
 @end
 
 @implementation ImMessageMenu
@@ -42,6 +82,40 @@
 - (UIMenu *)menuForToken:(uint64_t)token {
     if (![self hasToken:token]) return [UIMenu menuWithChildren:@[]];
     __weak ImMessageMenu *weakSelf = self;
+    if (self.kind == 3) {
+        NSArray *titles = @[@"", @"Verify", @"Set Alias", @"Remove Alias",
+            @"Make Owner", @"Make Admin", @"Make Member", @"Make Reader",
+            @"Remove", @"Ask for access", @"Invite to my server",
+            @"More…"];
+        NSArray *icons = @[@"", @"checkmark.shield", @"pencil",
+            @"arrow.uturn.backward", @"crown",
+            @"person.badge.shield.checkmark", @"person", @"eye", @"trash",
+            @"key", @"server.rack", @"info.circle"];
+        NSDictionary *reasons = self.memberData[@"reasons"];
+        NSMutableArray<UIMenuElement *> *items = [NSMutableArray new];
+        for (uint32_t code = 1; code <= 11; code++) {
+            if (!(self.chatActions & (1u << code))) continue;
+            NSString *identifier = [NSString stringWithFormat:@"%u", code];
+            UIAction *item = [UIAction actionWithTitle:titles[code]
+                image:[UIImage systemImageNamed:icons[code]]
+                identifier:identifier
+                handler:^(__unused UIAction *action) {
+                    [weakSelf choose:code token:token];
+                }];
+            UIMenuElementAttributes attributes = code == 8
+                ? UIMenuElementAttributesDestructive : 0;
+            if (self.disabledActions & (1u << code)) {
+                attributes |= UIMenuElementAttributesDisabled;
+                NSString *reason = reasons[identifier];
+                if ([reason isKindOfClass:NSString.class])
+                    item.subtitle = reason;
+            }
+            item.attributes = attributes;
+            [items addObject:item];
+        }
+        return [UIMenu menuWithTitle:self.memberData[@"title"] ?: @""
+            children:items];
+    }
     if (self.kind != 0) {
         NSArray *titles = @[@"", @"Info", @"Invite",
             @"Invite to my server", @"Rename…", @"Rename group",
@@ -108,6 +182,27 @@
     NSString *text = [[NSString alloc] initWithBytes:data.bytes
         length:copied encoding:NSUTF8StringEncoding];
     if (!text || target.token == 0) return nil;
+    if (target.kind == 3 && self.participantOpen) {
+        self.participantOpen(target.token);
+        return nil;
+    }
+    return [self configurationWithTarget:target text:text];
+}
+- (UIContextMenuConfiguration *)configurationWithTarget:
+    (ImMessageTarget)target text:(NSString *)text {
+    NSString *label = text;
+    if (target.kind == 3) {
+        id payload = [NSJSONSerialization JSONObjectWithData:
+            [text dataUsingEncoding:NSUTF8StringEncoding]
+            options:0 error:NULL];
+        if (![payload isKindOfClass:NSDictionary.class]
+            || ![payload[@"name"] isKindOfClass:NSString.class]
+            || ![payload[@"title"] isKindOfClass:NSString.class]
+            || ![payload[@"reasons"] isKindOfClass:NSDictionary.class])
+            return nil;
+        self.memberData = payload;
+        label = payload[@"name"];
+    }
     CGRect rect = CGRectIntersection(self.host.bounds,
         CGRectMake(target.x, target.y, target.width, target.height));
     if (CGRectIsEmpty(rect) || CGRectIsNull(rect)) return nil;
@@ -138,7 +233,7 @@
     }
     source.frame = rect;
     source.userInteractionEnabled = NO;
-    source.accessibilityLabel = text;
+    source.accessibilityLabel = label;
     source.isAccessibilityElement = YES;
     source.layer.cornerRadius = 14;
     source.layer.cornerCurve = kCACornerCurveContinuous;
@@ -153,12 +248,70 @@
                                              parameters:parameters];
     uint64_t token = self.token;
     __weak ImMessageMenu *weakSelf = self;
-    return [UIContextMenuConfiguration
+    self.configuration = [UIContextMenuConfiguration
         configurationWithIdentifier:@(token)
         previewProvider:nil
         actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
             return [weakSelf menuForToken:token];
         }];
+    return self.configuration;
+}
+- (void)presentMember:(uint64_t)token {
+    [self dismiss];
+    if (!self.host.window) return;
+    ImMessageTarget target = {0};
+    size_t length = im_ios_member_menu(token, &target, NULL, 0);
+    if (!length || length > 1024 * 1024) return;
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    size_t copied = im_ios_member_menu(token, &target,
+        data.mutableBytes, data.length);
+    if (!copied || copied > data.length || target.token != token) return;
+    NSString *text = [[NSString alloc] initWithBytes:data.bytes
+        length:copied encoding:NSUTF8StringEncoding];
+    if (!text || ![self configurationWithTarget:target text:text]) return;
+    if (@available(iOS 17.4, *)) {
+        ImMemberMenuControl *control = [[ImMemberMenuControl alloc]
+            initWithFrame:CGRectMake(target.x, target.y,
+                target.width, target.height)];
+        control.owner = self;
+        control.contextMenuInteractionEnabled = YES;
+        control.showsMenuAsPrimaryAction = YES;
+        self.control = control;
+        [self.host addSubview:control];
+        [control performPrimaryAction];
+    } else {
+        // Public native fallback for the supported iOS 17.0–17.3 range.
+        UIMenu *menu = [self menuForToken:token];
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:menu.title message:nil
+            preferredStyle:UIAlertControllerStyleActionSheet];
+        __weak ImMessageMenu *weakSelf = self;
+        for (UIAction *item in menu.children) {
+            uint32_t code = item.identifier.intValue;
+            NSString *title = item.subtitle.length
+                ? [NSString stringWithFormat:@"%@ (%@)",
+                    item.title, item.subtitle] : item.title;
+            UIAlertAction *action = [UIAlertAction actionWithTitle:title
+                style:code == 8 ? UIAlertActionStyleDestructive
+                    : UIAlertActionStyleDefault
+                handler:^(__unused UIAlertAction *chosen) {
+                    [weakSelf choose:code token:token];
+                }];
+            action.enabled = !(item.attributes
+                & UIMenuElementAttributesDisabled);
+            [alert addAction:action];
+        }
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+            style:UIAlertActionStyleCancel
+            handler:^(__unused UIAlertAction *action) {
+                [weakSelf dismiss];
+            }]];
+        alert.popoverPresentationController.sourceView = self.host;
+        alert.popoverPresentationController.sourceRect = self.source.frame;
+        self.fallback = alert;
+        [self.host.window.rootViewController presentViewController:alert
+            animated:YES completion:nil];
+    }
 }
 - (UITargetedPreview *)contextMenuInteraction:
     (UIContextMenuInteraction *)interaction
@@ -194,9 +347,16 @@
     [self.source removeFromSuperview];
     self.source = nil;
     self.preview = nil;
+    [self.control removeFromSuperview];
+    self.control = nil;
+    self.configuration = nil;
+    self.memberData = nil;
+    [self.fallback dismissViewControllerAnimated:NO completion:nil];
+    self.fallback = nil;
     if (token) im_ios_message_menu_action(token, 0);
 }
 - (void)dismiss {
+    [self.control.contextMenuInteraction dismissMenu];
     [self.interaction dismissMenu];
     [self clear];
 }

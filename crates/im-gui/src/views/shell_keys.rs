@@ -453,6 +453,28 @@ impl Shell {
         true
     }
 
+    pub(super) fn native_info_member_allowed(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        crate::mobile::is_phone(cx)
+            && !self.covered(cx)
+            && self.layout(window, cx).info == Info::Over
+            && self.info.read(cx).open
+            && !self.info.read(cx).has_dialog()
+            && self.layers(window, cx).iter().all(|l| {
+                *l == Layer::InfoOver
+                    || (*l == Layer::Search
+                        && !self.search.read(cx).results)
+            })
+            && self.phone_back_offset == px(0.)
+            && self.phone_open_timer.is_none()
+            && self.phone_info_open.is_none()
+            && self.phone_info_close.is_none()
+            && self.phone_chat_close.is_none()
+    }
+
     pub(super) fn native_message_allowed(
         &self,
         window: &Window,

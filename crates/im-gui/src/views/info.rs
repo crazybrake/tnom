@@ -199,6 +199,8 @@ impl InfoPanel {
         let active = state.active_chat_of(self.view);
         let id = active.map(|chat| chat.id.clone());
         if id != self.chat {
+            self.group.native_member = None;
+            self.group.painted_members.borrow_mut().clear();
             self.notice = None;
             if crate::mobile::is_phone(cx) {
                 self.invite_open = false;

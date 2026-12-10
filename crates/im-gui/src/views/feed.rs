@@ -67,6 +67,7 @@ struct Place {
 }
 
 /// In-memory selection handed to the native iOS context menu.
+#[derive(Clone)]
 pub struct PhoneMessageMenu {
     pub token: u64,
     pub bounds: Bounds<Pixels>,
@@ -78,12 +79,16 @@ pub struct PhoneMessageMenu {
     pub leave_blocked: bool,
 }
 
+type PaintedSenders =
+    Rc<RefCell<Vec<(MemberId, MessageId, gpui::Hitbox)>>>;
+
 type PaintedMessages = Rc<RefCell<Vec<(Bubble, gpui::Hitbox)>>>;
 
 pub struct Feed {
     bridge: Entity<Bridge>,
     view: ViewId,
     chat: Option<ChatId>,
+    native_covered: bool,
     places: HashMap<ChatId, Place>,
     banners: Vec<Banner>,
     empty: &'static str,
@@ -94,6 +99,8 @@ pub struct Feed {
     popup: Option<Entity<PopupMenu>>,
     painted: PaintedMessages,
     native_menu: Option<(u64, ChatId, Bubble)>,
+    painted_senders: PaintedSenders,
+    native_member: Option<(super::member_menu::MemberTarget, MessageId)>,
     /// The member menu of a sender name and its place.
     pub(crate) member_menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
     pub(crate) focus: FocusHandle,
@@ -120,6 +127,7 @@ pub struct Feed {
 struct Marks {
     hits: HashMap<MessageId, Vec<(Range<usize>, gpui::HighlightStyle)>>,
     painted: PaintedMessages,
+    senders: PaintedSenders,
     current: Option<MessageId>,
     /// The keyboard cursor, while the feed has the focus.
     cursor: Option<MessageId>,
@@ -149,6 +157,7 @@ impl Feed {
             bridge,
             view,
             chat: None,
+            native_covered: false,
             places: HashMap::new(),
             banners: Vec::new(),
             empty: "",
@@ -157,6 +166,8 @@ impl Feed {
             popup: None,
             painted: Rc::default(),
             native_menu: None,
+            painted_senders: Rc::default(),
+            native_member: None,
             member_menu: None,
             focus: cx.focus_handle(),
             cursor: None,
@@ -189,6 +200,8 @@ impl Feed {
         }
         self.seen = Some(seen);
         let Some(chat) = state.active_chat_of(self.view) else {
+            self.native_member = None;
+            self.painted_senders.borrow_mut().clear();
             self.chat = None;
             self.banners.clear();
             cx.notify();
@@ -261,6 +274,8 @@ impl Feed {
             }
         }
         if self.chat.as_ref() != Some(&id) {
+            self.native_member = None;
+            self.painted_senders.borrow_mut().clear();
             self.pill = None;
         }
         self.chat = Some(id);
@@ -344,6 +359,7 @@ impl Feed {
             keyboard_focus: false,
             cursor_bounds: Rc::default(),
             painted: Rc::default(),
+            senders: Rc::default(),
         }
     }
 
@@ -519,6 +535,71 @@ impl Feed {
 
     /// The menu of a sender name: a header with the names, then the
     /// items of the member menu of Info.
+    pub(crate) fn native_member_identity(
+        &self,
+        token: u64,
+    ) -> Option<MemberId> {
+        self.native_member
+            .as_ref()
+            .map(|(t, _)| t)
+            .filter(|t| t.snapshot.token == token)
+            .map(|t| t.member.clone())
+    }
+
+    pub(crate) fn has_native_member_token(&self, token: u64) -> bool {
+        self.native_member
+            .as_ref()
+            .is_some_and(|(t, _)| t.snapshot.token == token)
+    }
+
+    pub(crate) fn native_member_snapshot(
+        &self,
+        token: u64,
+        _window: &Window,
+        cx: &App,
+    ) -> Option<PhoneMessageMenu> {
+        let (target, source) = self.native_member.as_ref()?;
+        if target.snapshot.token != token
+            || !target
+                .valid(&self.bridge.read(cx).session.state, self.view)
+            || !self.painted_senders.borrow().iter().any(|(id, msg, h)| {
+                *id == target.member
+                    && msg == source
+                    && h.bounds.intersect(&h.content_mask.bounds)
+                        == target.snapshot.bounds
+            })
+        {
+            return None;
+        }
+        Some(target.snapshot.clone())
+    }
+
+    pub(crate) fn native_member_action(
+        &mut self,
+        token: u64,
+        action: u32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_native_member_token(token) {
+            return false;
+        }
+        if action == 0 {
+            self.native_member = None;
+            return true;
+        }
+        let (target, _) = self.native_member.as_ref().unwrap();
+        let Some(action) = target.action(
+            action,
+            &self.bridge.read(cx).session.state,
+            self.view,
+        ) else {
+            return false;
+        };
+        let (target, _) = self.native_member.take().unwrap();
+        cx.emit(FeedEvent::Member(target.member, action));
+        true
+    }
+
     pub(crate) fn open_member_menu(
         &mut self,
         member: MemberId,
@@ -526,6 +607,32 @@ impl Feed {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::native_member_menus(cx) {
+            let hit = self
+                .painted_senders
+                .borrow()
+                .iter()
+                .find(|(id, _, hit)| {
+                    *id == member && hit.is_hovered_at(position, window)
+                })
+                .map(|(_, source, hit)| {
+                    (
+                        source.clone(),
+                        hit.bounds.intersect(&hit.content_mask.bounds),
+                    )
+                });
+            if let Some((source, bounds)) = hit {
+                let state = &self.bridge.read(cx).session.state;
+                if let Some(target) = super::member_menu::MemberTarget::new(
+                    state, self.view, member, bounds,
+                ) {
+                    let token = target.snapshot.token;
+                    self.native_member = Some((target, source));
+                    crate::mobile::present_member_menu(token, cx);
+                }
+            }
+            return;
+        }
         let state = &self.bridge.read(cx).session.state;
         let Some(chat) = state.active_chat_of(self.view) else {
             return;
@@ -860,6 +967,23 @@ impl Feed {
         )
     }
 
+    pub(crate) fn cover_native(
+        &mut self,
+        covered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.native_covered = covered;
+        cx.notify();
+    }
+
+    pub(crate) fn read_after_native(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scrolled(window, cx);
+    }
+
     // The state marks a chat read only while the feed is at the bottom
     // and the window is active. It has no other change, so the views
     // do not redraw.
@@ -875,7 +999,7 @@ impl Feed {
                 state.at_bottom = bottom;
             }
         });
-        if bottom && window.is_window_active() {
+        if bottom && window.is_window_active() && !self.native_covered {
             perform_quiet_in(
                 &self.bridge,
                 self.view,
@@ -938,6 +1062,34 @@ fn bubble(
             .child(sender.clone());
         // a click on the name of a known member opens its menu.
         if let Some(member) = bubble.member.clone() {
+            if crate::mobile::is_phone(cx) {
+                let (senders, id, source) = (
+                    marks.senders.clone(),
+                    member.clone(),
+                    bubble.id.clone(),
+                );
+                name = name.relative().child(
+                    canvas(
+                        |bounds, window, _| {
+                            window.insert_hitbox(
+                                bounds,
+                                gpui::HitboxBehavior::Normal,
+                            )
+                        },
+                        move |_, hitbox, _, _| {
+                            let mut names = senders.borrow_mut();
+                            names.retain(|(_, msg, _)| msg != &source);
+                            names.push((
+                                id.clone(),
+                                source.clone(),
+                                hitbox,
+                            ));
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
             let feed = feed.clone();
             name = name
                 .debug_selector(|| format!("sender-{}", bubble.id))
@@ -1323,6 +1475,7 @@ impl Render for Feed {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.painted.borrow_mut().clear();
+        self.painted_senders.borrow_mut().clear();
         let focused = self.focus.is_focused(window);
         let mut column = div()
             .debug_selector(|| "message-feed".into())
@@ -1401,6 +1554,7 @@ impl Render for Feed {
         let id = self.chat.clone().unwrap_or_default();
         let mut marks = self.marks(cx);
         marks.painted = self.painted.clone();
+        marks.senders = self.painted_senders.clone();
         marks.keyboard_focus = crate::mobile::focus_visible(window, cx);
         if focused {
             marks.cursor = self.cursor.clone();
@@ -1605,6 +1759,55 @@ mod tests {
         cx.simulate_resize(gpui::size(px(700.), px(500.)));
         cx.run_until_parked();
         (feed, cx)
+    }
+
+    #[gpui::test]
+    fn native_member_menu_sender_tap_uses_current_name(
+        cx: &mut TestAppContext,
+    ) {
+        let shown = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        let capture = shown.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(
+                std::rc::Rc::new(move |token| capture.set(token)),
+            ));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "hello", false)]);
+        let peer = crate::model::fixtures::member(2, "Amy");
+        let bridge = feed.read_with(cx, |f, _| f.bridge.clone());
+        feed.update(cx, |f, _| f.seen = None);
+        bridge.update(cx, |b, cx| {
+            let c = &mut b.session.state.snapshot.chats[0];
+            c.kind = im_core::group::GroupKind::Group;
+            c.messages[0].sender = Some("Amy".into());
+            c.messages[0].sender_id = Some(peer.id.clone());
+            c.members.push(peer);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("sender-m1").unwrap().center();
+        cx.simulate_mouse_down(
+            at,
+            gpui::MouseButton::Left,
+            Default::default(),
+        );
+        assert_ne!(shown.get(), 0);
+        assert!(feed.read_with(cx, |f, _| f.member_menu.is_none()));
+        bridge.update(cx, |b, cx| {
+            b.session.state.snapshot.chats[0].members.clear();
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            feed.update(cx, |f, cx| {
+                assert!(!f.native_member_action(shown.get(), 1, cx));
+                assert!(f
+                    .native_member_snapshot(shown.get(), window, cx)
+                    .is_none());
+            })
+        });
     }
 
     #[gpui::test]

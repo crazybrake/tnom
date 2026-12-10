@@ -1,3 +1,5 @@
+mod participant;
+
 use super::onboarding::{self, Fields};
 use super::shell::Shell;
 use crate::bridge::Bridge;
@@ -48,6 +50,7 @@ pub struct Root {
     phase: Seen,
     /// The chat screen, made when the profile opens.
     chats: Option<Entity<Shell>>,
+    participant: Option<participant::NativeParticipant>,
     /// The screen whose text field got the focus, so that each screen
     /// focuses its field one time and a click elsewhere stays.
     focused: Option<Screen>,
@@ -164,6 +167,7 @@ impl Root {
             failures,
             phase,
             chats: None,
+            participant: None,
             focused: None,
             _subscriptions: subscriptions,
         };
@@ -179,7 +183,10 @@ impl Root {
         commit: bool,
         offset: f32,
     ) -> bool {
-        if self.phase != Seen::Open || self.flow.shows() {
+        if self.phase != Seen::Open
+            || self.flow.shows()
+            || self.participant.is_some()
+        {
             return false;
         }
         self.chats.as_ref().is_some_and(|shell| {
@@ -195,7 +202,10 @@ impl Root {
         cx: &App,
         include_text: bool,
     ) -> Option<super::NativeComposerSnapshot> {
-        if self.phase != Seen::Open || self.flow.shows() {
+        if self.phase != Seen::Open
+            || self.flow.shows()
+            || self.participant.is_some()
+        {
             return None;
         }
         let shell = self.chats.as_ref()?.read(cx);
@@ -225,7 +235,10 @@ impl Root {
         };
         let shell = shell.read(cx);
         let cleanup = !focused && (command == 4 || command == 2);
-        if !cleanup && !shell.native_message_allowed(window, cx) {
+        if !cleanup
+            && (self.participant.is_some()
+                || !shell.native_message_allowed(window, cx))
+        {
             return false;
         }
         let composer = shell.composer.clone();
@@ -237,16 +250,86 @@ impl Root {
         })
     }
 
+    pub fn phone_member_menu(
+        &self,
+        token: u64,
+        window: &Window,
+        cx: &App,
+    ) -> Option<super::PhoneMessageMenu> {
+        if self.phase != Seen::Open
+            || self.flow.shows()
+            || self.participant.is_some()
+        {
+            return None;
+        }
+        let shell = self.chats.as_ref()?.read(cx);
+        if shell.native_message_allowed(window, cx) {
+            shell.feed.read(cx).native_member_snapshot(token, window, cx)
+        } else if shell.native_info_member_allowed(window, cx) {
+            shell.info.read(cx).native_member_snapshot(token, window, cx)
+        } else {
+            None
+        }
+    }
+
+    fn phone_member_action(
+        &mut self,
+        token: u64,
+        action: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let shell = self.chats.as_ref()?.read(cx);
+        let (feed, info) = (shell.feed.clone(), shell.info.clone());
+        let in_feed = feed.read(cx).has_native_member_token(token);
+        let in_info = info.read(cx).has_native_member_token(token);
+        if !in_feed && !in_info {
+            return None;
+        }
+        if action == Some(0) {
+            return Some(if in_feed {
+                feed.update(cx, |f, cx| {
+                    f.native_member_action(token, 0, cx)
+                })
+            } else {
+                info.update(cx, |i, cx| {
+                    i.native_member_action(token, 0, window, cx)
+                })
+            });
+        }
+        if self.phone_member_menu(token, window, cx).is_none() {
+            return Some(false);
+        }
+        Some(match action {
+            None => true,
+            Some(code) if in_feed => feed.update(cx, |f, cx| {
+                f.native_member_action(token, code, cx)
+            }),
+            Some(code) => info.update(cx, |i, cx| {
+                i.native_member_action(token, code, window, cx)
+            }),
+        })
+    }
+
     pub fn phone_message_menu(
         &mut self,
         at: Point<Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<super::PhoneMessageMenu> {
-        if self.phase != Seen::Open || self.flow.shows() {
+        if self.phase != Seen::Open
+            || self.flow.shows()
+            || self.participant.is_some()
+        {
             return None;
         }
         let shell = self.chats.as_ref()?.clone();
+        if shell.read(cx).native_info_member_allowed(window, cx) {
+            let info = shell.read(cx).info.clone();
+            return info.update(cx, |i, cx| {
+                i.native_member_prepare(at, window, cx)
+            });
+        }
         if shell.read(cx).native_chat_allowed(window, cx) {
             return shell.update(cx, |s, cx| {
                 s.native_chat_prepare(at, window, cx)
@@ -267,6 +350,14 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.participant.is_some() && action != Some(0) {
+            return false;
+        }
+        if let Some(result) =
+            self.phone_member_action(token, action, window, cx)
+        {
+            return result;
+        }
         if let Some(shell) = self.chats.clone() {
             if shell
                 .read(cx)
@@ -368,6 +459,15 @@ impl Root {
             self.run(step, cx);
         }
         if phase != self.phase {
+            if phase != Seen::Open {
+                self.participant = None;
+                if let Some(shell) = &self.chats {
+                    let feed = shell.read(cx).feed.clone();
+                    feed.update(cx, |feed, cx| {
+                        feed.cover_native(false, cx)
+                    });
+                }
+            }
             if crate::mobile::native_composer(cx) && phase != Seen::Open {
                 self.chats = None;
             }
@@ -606,6 +706,286 @@ mod tests {
     use crate::platform::fake::FakePlatform;
     use gpui::{AppContext, TestAppContext};
     use std::sync::Arc;
+
+    #[gpui::test]
+    fn participant_screen_info_return_restores_source_focus(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{group, member, state};
+        use im_app::action::Action;
+        use im_core::group::Rights;
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut chat = group("g", "Team", Rights::ALL);
+            chat.members.push(member(2, "Amy"));
+            b.session.state = state(vec![chat]);
+            b.session.state.dispatch(Action::SelectChat("g".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        root.update_in(cx, |r, window, cx| {
+            r.chats
+                .as_ref()
+                .unwrap()
+                .update(cx, |s, cx| s.show_info(window, cx))
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("member-0").unwrap().center();
+        root.update_in(cx, |r, window, cx| {
+            let source = r.phone_message_menu(at, window, cx).unwrap();
+            let token = r.phone_participant_open(source.token, window, cx);
+            assert_ne!(token, 0);
+            assert!(r.phone_participant_snapshot(token, cx).is_some());
+            assert!(r.phone_message_menu(at, window, cx).is_none());
+            assert!(r.phone_participant_action(token, 2, "A", cx));
+            r.phone_participant_close(token, window, cx);
+            assert!(r.phone_participant_snapshot(token, cx).is_none());
+            let shell = r.chats.as_ref().unwrap().read(cx);
+            let info = shell.info.read(cx);
+            assert!(info.open);
+            assert!(info.group.focus.is_focused(window));
+        });
+        assert!(bridge.read_with(cx, |b, _| b
+            .performed
+            .iter()
+            .any(|a| a == "AliasOf A")));
+    }
+
+    #[gpui::test]
+    fn participant_screen_sender_return_keeps_draft_and_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{group, member, message, state};
+        use im_app::action::Action;
+        use im_core::group::Rights;
+        use std::{cell::Cell, rc::Rc};
+        cx.update(gpui_component::init);
+        let source = Rc::new(Cell::new(0));
+        let shown = source.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+            cx.set_global(crate::mobile::NativeMemberPresenter(Rc::new(
+                move |token| shown.set(token),
+            )));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut chat = group("g", "Team", Rights::ALL);
+            let peer = member(2, "Amy");
+            let mut msg = message("1", "Hello", false);
+            msg.sender = Some("Amy".into());
+            msg.sender_id = Some(peer.id.clone());
+            chat.messages.push(msg);
+            chat.members.push(peer);
+            b.session.state = state(vec![chat]);
+            b.session.state.dispatch(Action::SelectChat("g".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        root.update_in(cx, |r, window, cx| {
+            let composer =
+                r.chats.as_ref().unwrap().read(cx).composer.clone();
+            composer.update(cx, |c, cx| {
+                assert!(c.native_event(
+                    c.native.token,
+                    c.native.revision,
+                    1,
+                    "keep draft",
+                    0,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(c.native_event(
+                    c.native.token,
+                    c.native.revision,
+                    2,
+                    "keep draft",
+                    4,
+                    44.,
+                    true,
+                    window,
+                    cx
+                ));
+                assert!(c.native.focused);
+            });
+        });
+        cx.run_until_parked();
+        let name = cx.debug_bounds("sender-1").unwrap().center();
+        cx.simulate_click(name, Default::default());
+        cx.run_until_parked();
+        assert_ne!(source.get(), 0);
+        let (token, before) = root.update_in(cx, |r, window, cx| {
+            let token = r.phone_participant_open(source.get(), window, cx);
+            assert_ne!(token, 0);
+            assert!(r.phone_composer(window, cx, false).is_none());
+            assert!(!r.phone_back(window, cx, true, 0.));
+            let c = r.chats.as_ref().unwrap().read(cx).composer.clone();
+            (token, c.read(cx).native.focus_request)
+        });
+        bridge.update(cx, |b, cx| {
+            let mut snapshot = b.session.state.snapshot.clone();
+            snapshot.chats[0].unread = 1;
+            snapshot.chats[0].messages.push(message("2", "New", false));
+            b.session
+                .state
+                .apply(im_app::worker::Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        bridge.update(cx, |b, _| {
+            // No hidden Feed must have consumed the read opportunity.
+            let commands = b.session.state.dispatch(Action::MarkRead);
+            assert!(matches!(commands.as_slice(),
+                [im_app::worker::Command::MarkRead(id)] if id == "g"));
+            let snapshot = b.session.state.snapshot.clone();
+            b.session.state.apply(im_app::worker::Event::Read(snapshot));
+        });
+        root.update_in(cx, |r, window, cx| {
+            let c = r.chats.as_ref().unwrap().read(cx).composer.clone();
+            r.phone_participant_close(token, window, cx);
+            assert_eq!(c.read(cx).native.focus_request, before + 1);
+            assert_eq!(c.read(cx).model.text.as_str(), "keep draft");
+        });
+        bridge.update(cx, |b, _| {
+            assert!(b.session.state.dispatch(Action::MarkRead).is_empty());
+        });
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .draft("g")
+                .to_owned()),
+            "keep draft"
+        );
+    }
+
+    #[gpui::test]
+    fn native_member_menu_root_blocks_covered_info_and_keeps_transfer_confirm(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{group, member, state};
+        use crate::model::members::MemberAction;
+        use im_app::{action::Action, view::ViewId};
+        use im_core::group::{Rights, Role};
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let peer = member(2, "Amy");
+        let id = peer.id.clone();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut chat = group("g", "Team", Rights::ALL);
+            chat.role = Some(Role::Owner);
+            chat.members.push(peer);
+            b.session.state = state(vec![chat]);
+            b.session.state.dispatch(Action::SelectChat("g".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.chats
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |s, cx| s.show_info(window, cx));
+            })
+        });
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        let at = cx.debug_bounds("member-0").unwrap().center();
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let menu = r.phone_message_menu(at, window, cx).unwrap();
+                assert_eq!(menu.kind, 3);
+                let info = r.chats.as_ref().unwrap().read(cx).info.clone();
+                info.update(cx, |i, cx| {
+                    i.choose_member(
+                        id.clone(),
+                        MemberAction::SetAlias,
+                        window,
+                        cx,
+                    )
+                });
+                assert!(!r.phone_message_menu_action(
+                    menu.token,
+                    Some(4),
+                    window,
+                    cx
+                ));
+                assert!(r.phone_message_menu_action(
+                    menu.token,
+                    Some(0),
+                    window,
+                    cx
+                ));
+                info.update(cx, |i, cx| i.close_dialog(cx));
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let menu = r.phone_message_menu(at, window, cx).unwrap();
+                assert!(r.phone_message_menu_action(
+                    menu.token,
+                    Some(4),
+                    window,
+                    cx
+                ));
+                assert!(!bridge
+                    .read(cx)
+                    .performed
+                    .iter()
+                    .any(|a| a.starts_with("SetRole")));
+                let info = r.chats.as_ref().unwrap().read(cx).info.clone();
+                assert!(info.read(cx).has_dialog());
+                assert_eq!(
+                    bridge
+                        .read(cx)
+                        .session
+                        .state
+                        .active_chat_of(ViewId::MAIN)
+                        .unwrap()
+                        .members[0]
+                        .role,
+                    Role::Member
+                );
+            })
+        });
+    }
 
     #[gpui::test]
     fn native_input_covered_chat_accepts_cleanup_but_not_send(

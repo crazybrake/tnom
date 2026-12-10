@@ -132,6 +132,16 @@ list keeps its own background through the home indicator area. the mask
 limits solid fills to their visible area to avoid repeated full-screen GPU
 work during navigation.
 
+tap a sender name in iOS to open a full-screen UIKit participant profile.
+the participant row in Info opens the same screen. Back or an interactive
+swipe returns to the source. Alias, verification, and role editing use
+native pages; removing a member and transferring ownership use native
+confirmations. current permissions and disabled-action reasons remain.
+the source chat, draft, and previous message keyboard state are retained.
+
+in normal phone message entry, Send appears only when the draft contains
+nonblank text. phone dialogs hide the chat composer until they close.
+
 hold a message or a chat-list row in iOS to open its native UIKit menu
 beside the lifted content. the preview keeps its appearance and starts at
 the message position, with placement adjusted at the screen edges. wide

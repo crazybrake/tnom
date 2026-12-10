@@ -564,8 +564,11 @@ desktop, and terminal interfaces.
 status: the message composer is the first bounded UIKit step under
 [the approved design](superpowers/specs/2026-12-08-ios-native-composer-design.md).
 the owner gave a positive phone check of native message input on
-2026-12-08. the remaining fields and interface migration are future work
-with no schedule.
+2026-12-08. the owner approved the native participant screen on
+2026-12-10, including alias, verification, roles, and swipe navigation:
+[design](superpowers/specs/2026-12-10-ios-participant-design.md).
+the owner accepted that bounded step on iPhone. other fields
+and interface migration remain future work with no schedule.
 
 ## remove this device and sign out
 
@@ -2099,3 +2102,16 @@ its numbers there.
 - 1000 or 10 000 real clients with crashes.
 - the limit of the server with 10 000 connections (the run stopped at its
   first step).
+
+## native participant hardware Escape needs a live keyboard check
+
+found on 2026-12-10 while testing the UIKit participant screen.
+XCTest `typeKey:XCUIKeyboardKeyEscape` did not navigate from the alias
+field in the software-keyboard simulator session. temporary event tracing
+showed no `UIPress` or custom command eligibility callback in the field;
+the field retained keyboard focus. Return and touch/swipe navigation pass.
+the hardware-Escape UI test skips software-keyboard sessions and remains a
+live check with a physical keyboard. UIKit Escape commands retain native
+editing shortcuts; do not treat a simulated Escape as verified hardware
+input until the responder receives it. the cause of the injection failure
+is not established.

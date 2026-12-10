@@ -54,6 +54,36 @@ extern uint32_t probeDisabled;
     XCTAssertNil([owner contextMenuInteraction:owner.interaction
         configurationForMenuAtLocation:CGPointZero]);
 }
+- (void)testParticipantActionsShareNativeMenuAndDisabledReason {
+    probeValid = YES;
+    probeKind = 3;
+    probeDisabled = 1 << 10;
+    ImMessageMenu *owner = [[ImMessageMenu alloc]
+        initWithView:self.host window:NULL];
+    UIContextMenuConfiguration *config = [owner
+        contextMenuInteraction:owner.interaction
+        configurationForMenuAtLocation:CGPointMake(40, 40)];
+    XCTAssertNotNil(config);
+    UIMenu *menu = [owner menuForToken:probeToken];
+    XCTAssertEqualObjects(menu.title, @"Amy");
+    XCTAssertEqual(menu.children.count, 5u);
+    if (menu.children.count == 5) {
+        XCTAssertEqualObjects(((UIAction *)menu.children[0]).title,
+            @"Verify");
+        XCTAssertEqualObjects(((UIAction *)menu.children[1]).title,
+            @"Make Owner");
+        UIAction *remove = (id)menu.children[2];
+        XCTAssertTrue(remove.attributes
+            & UIMenuElementAttributesDestructive);
+        UIAction *access = (id)menu.children[3];
+        XCTAssertTrue(access.attributes & UIMenuElementAttributesDisabled);
+        XCTAssertEqualObjects(access.subtitle, @"No invitations left");
+    }
+    XCTAssertEqualObjects([owner previewForToken:probeToken]
+        .view.accessibilityLabel, @"Amy");
+    [owner dismiss];
+    probeKind = probeDisabled = 0;
+}
 - (void)testPermissionAndInvalidationRemoveActionsAndPreview {
     probeValid = YES;
     probeKind = 0;

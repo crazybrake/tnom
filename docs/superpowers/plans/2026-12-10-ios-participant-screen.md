@@ -71,5 +71,6 @@ availability; native callbacks send actions through the session token.
 - device build, signing, and strict signature verification passed. the
   first install attempt failed with CoreDevice 4016. after the owner
   unlocked the phone, the retry installed source `70acf8c` in place.
-  the app was not launched; owner visual confirmation is pending.
+  the installer did not launch the app. the owner later accepted the
+  participant screen on iPhone. physical-keyboard Escape remains pending.
   no merge, push, or release-scenario mark change.

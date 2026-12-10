@@ -193,8 +193,8 @@ return preserves the source view, draft, and previous message keyboard
 state. incoming messages stay unread under native participant pages and are
 checked for reading when the chat becomes visible again. alias editing
 opens the keyboard; viewing the profile alone does not. Dynamic Type,
-Return, Esc, and system keyboard navigation use native controls. the signed
-device update requires an owner visual check.
+Return, Esc, and system keyboard navigation use native controls. the owner
+accepted the participant screen on iPhone at source `70acf8c`.
 
 the isolated native fixture has no account or network service. run it on an
 already booted simulator with

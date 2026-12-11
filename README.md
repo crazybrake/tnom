@@ -144,8 +144,13 @@ tap a sender name in iOS to open a full-screen UIKit participant profile.
 the participant row in Info opens the same screen. Back or an interactive
 swipe returns to the source. Alias, verification, and role editing use
 native pages; removing a member and transferring ownership use native
-confirmations. current permissions and disabled-action reasons remain.
-the source chat, draft, and previous message keyboard state are retained.
+confirmations. current permissions and disabled-action reasons remain. the
+source chat, draft, and previous message keyboard state are retained.
+
+tap a personal chat's header to open UIKit Info with the same push and
+swipe navigation. chat name, identity verification, server access, local
+colors, and chat deletion use native pages and confirmations. group
+participant profiles have no appearance controls.
 
 in normal phone message entry, Send appears only when the draft contains
 nonblank text. phone dialogs hide the chat composer until they close.

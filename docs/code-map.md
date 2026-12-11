@@ -373,6 +373,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [participant session](../crates/im-gui/src/views/root/participant.rs):
   binds native navigation to a chat/member, validates actions, exports
   current state, and restores the source focus and keyboard.
+- [direct Info subject](../crates/im-gui/src/views/root/participant/direct.rs):
+  native direct-chat metadata, waiting/ready verification, existing rename,
+  access, local appearance, and delete commands.
 - [UIKit participant flow](../apps/ios/native/Participant.m) and
   [header](../apps/ios/native/Participant.h): grouped profile, alias, role,
   verification, native confirmations, push, and swipe-back navigation.

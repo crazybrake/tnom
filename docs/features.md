@@ -669,6 +669,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   `ParticipantUITests` in
   [the fixture](../apps/ios/tests/participant/ParticipantUITests.m).
   source-bound menu targets remain the validated entry to this flow.
+  direct-chat headers and Info menu actions use the same native flow via
+  [the direct subject](../crates/im-gui/src/views/root/participant/direct.rs).
+  it preserves local rename, verification, server/access details, local
+  colors, and confirmed chat deletion. group participant pages have no
+  appearance item. pending setup disables verification; identity-change
+  warnings and current-code confirmation remain. tests: `direct_info_` in
+  Root and its direct subject, plus `testDirect` native fixture cases.
 
 - phone message controls: dialogs hide the chat composer until they close,
   preserving its draft; the composer keeps its own send-code confirmation.

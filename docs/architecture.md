@@ -232,6 +232,14 @@ context interaction. actions call the existing member operations and
 confirmations. no timer, network call, storage call, or worker wait is
 added to the presenter.
 
+direct-chat Info reuses this native navigation session without a member
+subject. a one-use Shell source token binds the selected direct chat; Root
+checks coverage before opening. snapshots and commands require the same
+active chat and unlocked phase. actions use existing session/worker paths;
+verification also binds ready setup and the current identity code. the
+native palette uses the shared local appearance state. the covered feed
+stays ineligible for reading until return. no additional poll is added.
+
 on iOS, the message composer is a visible UIKit text view over a GPUI
 layout anchor. UIKit owns editing positions and marked text. the native
 adapter sends full UTF-8 edits with a document token, replacement revision,

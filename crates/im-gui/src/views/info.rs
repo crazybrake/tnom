@@ -416,7 +416,7 @@ impl InfoPanel {
     }
 }
 
-fn phone_server_details(
+pub(super) fn phone_server_details(
     gateway: &im_core::client::GatewayView,
 ) -> (String, String) {
     let address = if gateway.endpoint.trim().is_empty() {

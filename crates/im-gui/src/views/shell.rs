@@ -80,6 +80,7 @@ pub struct Shell {
     pub(super) phone_info_close: Option<Task<()>>,
     pub(super) native_chat:
         Option<(u64, ChatId, String, gpui::Bounds<Pixels>)>,
+    pub(super) native_direct_info: Option<(u64, ChatId)>,
     phone_open_sequence: u64,
     phone_circle_chats: Option<Vec<ChatId>>,
     /// A chat window moves when a person drags its header; the press
@@ -164,6 +165,16 @@ impl Shell {
             cx.observe_in(&bridge, window, |this, bridge, window, cx| {
                 this.check_gone(window, cx);
                 let state = &bridge.read(cx).session.state;
+                if this.native_direct_info.as_ref().is_some_and(
+                    |(_, id)| {
+                        state
+                            .active_chat_of(this.view)
+                            .is_none_or(|c| &c.id != id)
+                            || !matches!(state.phase, Phase::Open)
+                    },
+                ) {
+                    this.native_direct_info = None;
+                }
                 let stale_menu = this
                     .phone_chat_actions_chat
                     .as_ref()
@@ -362,6 +373,7 @@ impl Shell {
             phone_info_open: None,
             phone_info_close: None,
             native_chat: None,
+            native_direct_info: None,
             phone_open_sequence: 0,
             phone_circle_chats,
             bar_press: None,
@@ -823,6 +835,22 @@ impl Shell {
             || self.info.read(cx).open
         {
             return;
+        }
+        if crate::mobile::is_phone(cx)
+            && crate::mobile::native_member_menus(cx)
+        {
+            let state = &self.bridge.read(cx).session.state;
+            if let Some(chat) =
+                state.active_chat_of(self.view).filter(|chat| {
+                    chat.kind == im_core::group::GroupKind::Direct
+                })
+            {
+                let token = crate::mobile::native_menu_token();
+                self.native_direct_info = Some((token, chat.id.clone()));
+                crate::mobile::present_member_menu(token, cx);
+                cx.notify();
+                return;
+            }
         }
         if crate::mobile::is_phone(cx) && !cx.reduce_motion() {
             self.phone_info_open = Some(cx.spawn(async |this, cx| {

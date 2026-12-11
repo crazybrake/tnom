@@ -708,6 +708,75 @@ mod tests {
     use std::sync::Arc;
 
     #[gpui::test]
+    fn direct_info_header_opens_native_without_gpui_info(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        use im_app::action::Action;
+        use std::{cell::Cell, rc::Rc};
+        cx.update(gpui_component::init);
+        let shown = Rc::new(Cell::new(0));
+        let source = shown.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+            cx.set_global(crate::mobile::NativeMemberPresenter(Rc::new(
+                move |token| source.set(token),
+            )));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state =
+                state(vec![chat("d", "Ann"), chat("other", "Bob")]);
+            b.session.state.dispatch(Action::SelectChat("d".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        cx.run_until_parked();
+        let at = cx.debug_bounds("chat-info-header").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert_ne!(shown.get(), 0);
+        root.update_in(cx, |r, window, cx| {
+            let token = r.phone_participant_open(shown.get(), window, cx);
+            assert_ne!(token, 0);
+            let data: serde_json::Value = serde_json::from_str(
+                &r.phone_participant_snapshot(token, cx).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(data["direct"], true);
+            assert!(
+                !r.chats.as_ref().unwrap().read(cx).info.read(cx).open
+            );
+            r.phone_participant_close(token, window, cx);
+            assert_eq!(
+                r.phone_participant_open(shown.get(), window, cx),
+                0
+            );
+        });
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        let stale = shown.get();
+        bridge.update(cx, |b, cx| {
+            b.session.perform(Action::SelectChat("other".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |r, window, cx| {
+            assert_eq!(r.phone_participant_open(stale, window, cx), 0)
+        });
+    }
+
+    #[gpui::test]
     fn participant_screen_info_return_restores_source_focus(
         cx: &mut TestAppContext,
     ) {

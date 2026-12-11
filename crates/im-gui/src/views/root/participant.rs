@@ -1,5 +1,7 @@
 //! The in-memory session of the native iOS participant screen.
 
+mod direct;
+
 use super::{Root, Seen};
 use crate::model::members::{
     access_block, chat_balance, chat_registered, member_header,
@@ -11,14 +13,15 @@ use gpui_component::ActiveTheme;
 use im_app::action::Action;
 use im_app::state::{AppState, Panel};
 use im_app::view::ViewId;
-use im_core::client::{ChatId, MemberView};
+use im_core::client::{ChatId, ChatView, MemberView};
+use im_core::group::GroupKind;
 use im_core::group::MemberId;
 use serde_json::{json, Value};
 
 pub(super) struct NativeParticipant {
     token: u64,
     chat: ChatId,
-    member: MemberId,
+    member: Option<MemberId>,
     view: ViewId,
     keyboard: bool,
     verification: Option<String>,
@@ -36,34 +39,71 @@ impl NativeParticipant {
         Some(Self {
             token: crate::mobile::native_menu_token(),
             chat: chat.id.clone(),
-            member,
+            member: Some(member),
             view,
             keyboard,
             verification: None,
         })
     }
 
-    fn found<'a>(&self, state: &'a AppState) -> Option<&'a MemberView> {
+    fn bound_chat<'a>(&self, state: &'a AppState) -> Option<&'a ChatView> {
         if !matches!(state.phase, im_app::state::Phase::Open) {
             return None;
         }
         let chat = state.active_chat_of(self.view)?;
-        if chat.id != self.chat {
-            return None;
-        }
-        chat.members.iter().find(|m| m.id == self.member && !m.own)
+        let kind = if self.member.is_some() {
+            GroupKind::Group
+        } else {
+            GroupKind::Direct
+        };
+        (chat.id == self.chat && chat.kind == kind && !chat.saved)
+            .then_some(chat)
+    }
+
+    fn found<'a>(&self, state: &'a AppState) -> Option<&'a MemberView> {
+        let member = self.member.as_ref()?;
+        self.bound_chat(state)?
+            .members
+            .iter()
+            .find(|m| &m.id == member && !m.own)
     }
 
     fn verifying(&self, state: &AppState) -> bool {
-        let Some(found) = self.found(state) else { return false };
+        let Some(chat) = self.bound_chat(state) else { return false };
+        let code = if self.member.is_some() {
+            let Some(found) = self.found(state) else { return false };
+            &found.code
+        } else {
+            if chat.setup != im_core::client::Setup::Ready {
+                return false;
+            }
+            &chat.verification_code
+        };
         matches!(&state.view_in(self.view).panel,
-            Panel::Verify { chat, member: Some(member), code }
+            Panel::Verify { chat, member, code: shown }
             if chat == &self.chat && member == &self.member
-                && code == &found.code
+                && shown == code
                 && self.verification.as_ref() == Some(code))
     }
 
+    fn verification_data(
+        &self,
+        state: &AppState,
+        code: &str,
+    ) -> Option<Value> {
+        self.verifying(state).then(|| {
+            json!({
+                "emoji": verify_rows(code, VerifyForm::Emoji),
+                "words": verify_rows(code, VerifyForm::Words),
+                "hex": verify_rows(code, VerifyForm::Hex),
+            })
+        })
+    }
+
     fn snapshot(&self, state: &AppState) -> Option<Value> {
+        if self.member.is_none() {
+            return self.direct_snapshot(state);
+        }
         let found = self.found(state)?;
         let chat = state.active_chat_of(self.view)?;
         let row = row(found);
@@ -76,13 +116,7 @@ impl NativeParticipant {
                 "title": action.label(),
                 "reason": access_block(&row, action, balance, registered),
             })).collect();
-        let verification = self.verifying(state).then(|| {
-            json!({
-                "emoji": verify_rows(&found.code, VerifyForm::Emoji),
-                "words": verify_rows(&found.code, VerifyForm::Words),
-                "hex": verify_rows(&found.code, VerifyForm::Hex),
-            })
-        });
+        let verification = self.verification_data(state, &found.code);
         Some(json!({
             "name": row.title, "header": member_header(found),
             "alias": found.alias.as_deref().unwrap_or(""),
@@ -103,14 +137,17 @@ impl NativeParticipant {
         if code == 13 {
             self.verification = None;
             return matches!(&state.view_in(self.view).panel,
-                Panel::Verify { chat, member: Some(member), .. }
+                Panel::Verify { chat, member, .. }
                 if chat == &self.chat && member == &self.member)
             .then_some(Action::ClosePanel);
         }
-        let found = self.found(state)?;
         if code == 12 {
             return self.verifying(state).then_some(Action::ConfirmVerify);
         }
+        if self.member.is_none() {
+            return self.direct_command(code, text, state);
+        }
+        let found = self.found(state)?;
         let chat = state.active_chat_of(self.view)?;
         let row = row(found);
         let action = member_menu(chat, &row)
@@ -126,7 +163,7 @@ impl NativeParticipant {
         {
             return None;
         }
-        let member = self.member.clone();
+        let member = self.member.clone()?;
         Some(match action {
             MemberAction::Verify => {
                 self.verification = Some(found.code.clone());
@@ -157,13 +194,27 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> u64 {
         if self.participant.is_some()
-            || self.phone_member_menu(source, window, cx).is_none()
+            || self.phase != Seen::Open
+            || self.flow.shows()
         {
             return 0;
         }
-        let shell = self.chats.as_ref().unwrap().clone();
-        let (member, view, keyboard) = {
+        let Some(shell) = self.chats.clone() else { return 0 };
+        let (direct, member, view, keyboard) = {
             let shell = shell.read(cx);
+            let direct = shell.native_direct_info.as_ref().is_some_and(
+                |(token, id)| {
+                    *token == source
+                        && shell.native_direct_info_allowed(window, cx)
+                        && self
+                            .bridge
+                            .read(cx)
+                            .session
+                            .state
+                            .active_chat_of(shell.view)
+                            .is_some_and(|chat| &chat.id == id)
+                },
+            );
             let member = shell
                 .feed
                 .read(cx)
@@ -171,19 +222,31 @@ impl Root {
                 .or_else(|| {
                     shell.info.read(cx).native_member_identity(source)
                 });
-            (member, shell.view, shell.composer.read(cx).native.focused)
+            (
+                direct,
+                member,
+                shell.view,
+                shell.composer.read(cx).native.focused,
+            )
         };
-        let Some(member) = member else { return 0 };
-        let Some(target) = NativeParticipant::new(
-            &self.bridge.read(cx).session.state,
-            view,
-            member,
-            keyboard,
-        ) else {
-            return 0;
+        let state = &self.bridge.read(cx).session.state;
+        let target = if direct {
+            NativeParticipant::new_direct(state, view, keyboard)
+        } else {
+            if self.phone_member_menu(source, window, cx).is_none() {
+                return 0;
+            }
+            member.and_then(|member| {
+                NativeParticipant::new(state, view, member, keyboard)
+            })
         };
+        let Some(target) = target else { return 0 };
         let token = target.token;
-        self.phone_member_action(source, Some(0), window, cx);
+        if direct {
+            shell.update(cx, |shell, _| shell.native_direct_info = None);
+        } else {
+            self.phone_member_action(source, Some(0), window, cx);
+        }
         self.participant = Some(target);
         shell.update(cx, |shell, cx| {
             shell.feed.update(cx, |feed, cx| feed.cover_native(true, cx));

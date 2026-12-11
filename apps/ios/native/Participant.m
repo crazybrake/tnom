@@ -1,7 +1,7 @@
 #import "Participant.h"
 
 typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
-    ImProfilePage, ImAliasPage, ImVerifyPage, ImRolePage
+    ImProfilePage, ImAliasPage, ImVerifyPage, ImRolePage, ImAppearancePage
 };
 @class ImParticipantPage;
 @interface ImParticipant ()
@@ -116,7 +116,7 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         if (!self.isShowing) return NO;
         UIAlertController *alert = [UIAlertController
             alertControllerWithTitle:@"Action unavailable"
-            message:@"The participant or permissions changed."
+            message:@"The chat, participant, or permissions changed."
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK"
             style:UIAlertActionStyleCancel handler:nil]];
@@ -174,8 +174,14 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     NSArray *titles = @[@"Participant", @"Alias", @"Verify identity",
-                        @"Role"];
+                        @"Role", @"Appearance"];
     self.title = titles[self.kind];
+    if (self.kind == ImProfilePage && self.owner.data[@"title"]) {
+        self.title = self.owner.data[@"title"];
+    }
+    if (self.kind == ImAliasPage && self.owner.data[@"editor_title"]) {
+        self.title = self.owner.data[@"editor_title"];
+    }
     self.navigationItem.backButtonDisplayMode =
         UINavigationItemBackButtonDisplayModeMinimal;
     self.tableView.keyboardDismissMode =
@@ -190,7 +196,7 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
             UIFontTextStyleBody];
         self.alias.adjustsFontForContentSizeCategory = YES;
         self.alias.text = self.owner.data[@"alias"];
-        self.alias.placeholder = @"Alias";
+        self.alias.placeholder = self.title;
         self.alias.accessibilityIdentifier = @"participant-alias-input";
         self.alias.clearButtonMode = UITextFieldViewModeWhileEditing;
         self.alias.returnKeyType = UIReturnKeyDone;
@@ -266,9 +272,17 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     for (NSDictionary *action in self.owner.data[@"actions"]) {
         if ([action[@"code"] integerValue] == code) return action;
     }
+    for (NSArray *colors in self.owner.data[@"appearance"]) {
+        for (NSDictionary *action in colors) {
+            if ([action[@"code"] integerValue] == code) return action;
+        }
+    }
     return nil;
 }
 - (NSArray<NSArray<NSDictionary *> *> *)groups {
+    if (self.kind == ImAppearancePage) {
+        return self.owner.data[@"appearance"];
+    }
     if (self.kind == ImAliasPage) return @[@[@{@"code": @2}]];
     if (self.kind == ImVerifyPage) return @[
         @[@{@"code": @30}], @[@{@"code": @12}]];
@@ -283,7 +297,11 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
             [details addObject:[self action:code.integerValue]];
         }
     }
-    [details addObject:@{@"code": @20}];
+    if ([self.owner.data[@"direct"] boolValue]) {
+        if ([self action:40]) [details addObject:[self action:40]];
+    } else {
+        [details addObject:@{@"code": @20}];
+    }
     NSMutableArray *groups = [NSMutableArray arrayWithArray:
         @[@[@{@"code": @0}], details]];
     NSMutableArray *access = [NSMutableArray new];
@@ -291,6 +309,9 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         if ([self action:code.integerValue]) {
             [access addObject:[self action:code.integerValue]];
         }
+    }
+    if ([self.owner.data[@"server"] isKindOfClass:NSDictionary.class]) {
+        [groups addObject:@[@{@"code": @41}]];
     }
     if (access.count) [groups addObject:access];
     if ([self action:8]) [groups addObject:@[[self action:8]]];
@@ -304,13 +325,25 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     return self.groups[section].count;
 }
 - (NSString *)tableView:(UITableView *)tableView
+    titleForHeaderInSection:(NSInteger)section {
+    if (self.kind == ImAppearancePage) {
+        return section == 0 ? @"Background" : @"Chat circle";
+    }
+    return nil;
+}
+- (NSString *)tableView:(UITableView *)tableView
     titleForFooterInSection:(NSInteger)section {
     if (self.kind == ImAliasPage) {
-        return @"Only on this device. Leave empty to remove the alias.";
+        return self.owner.data[@"editor_help"]
+            ?: @"Only on this device. Leave empty to remove the alias.";
     }
     if (self.kind == ImVerifyPage && section == 0) {
-        return @"Compare this code with the other person in person "
-                "or on a call. Confirm only when the codes match.";
+        NSString *help = @"Compare this code with the other person in "
+            "person "
+            "or on a call. Confirm only when the codes match.";
+        return [self.owner.data[@"identity_changed"] boolValue]
+            ? [@"The other person's identity changed. "
+                stringByAppendingString:help] : help;
     }
     if (self.kind == ImProfilePage && section == self.groups.count - 1) {
         id notice = self.owner.data[@"notice"];
@@ -349,7 +382,8 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
             }
             content.secondaryText = details.count
                 ? [details componentsJoinedByString:@"\n"]
-                : @"Chat participant";
+                : ([data[@"direct"] boolValue] ? @"Personal chat"
+                    : @"Chat participant");
             content.image = [UIImage systemImageNamed:
                 @"person.crop.circle.fill" withConfiguration:
                     [UIImageSymbolConfiguration
@@ -387,7 +421,8 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
                 cell.accessoryType = UITableViewCellAccessoryNone;
                 return cell;
             }
-            content.text = @"Alias on this device";
+            content.text = [data[@"direct"] boolValue]
+                ? @"Chat name" : @"Alias on this device";
             content.secondaryText = [data[@"alias"] length]
                 ? data[@"alias"] : @"Not set";
             content.image = [UIImage systemImageNamed:@"pencil"];
@@ -395,10 +430,31 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         case 1:
             cell.accessibilityIdentifier = @"participant-verify";
             content.text = @"Verify identity";
-            content.secondaryText = [data[@"verified"] boolValue]
-                ? @"Verified" : @"Not verified";
+            content.secondaryText = data[@"identity"]
+                ?: ([data[@"verified"] boolValue]
+                    ? @"Verified" : @"Not verified");
+            if ([data[@"identity_changed"] boolValue]) {
+                content.secondaryTextProperties.color =
+                    UIColor.systemRedColor;
+            }
             content.image = [UIImage systemImageNamed:@"checkmark.shield"];
             break;
+        case 40:
+            cell.accessibilityIdentifier = @"direct-info-appearance";
+            content.text = @"Appearance";
+            content.image = [UIImage systemImageNamed:@"paintpalette"];
+            break;
+        case 41: {
+            cell.accessibilityIdentifier = @"direct-info-server";
+            content.text = @"Server of this chat";
+            NSDictionary *server = data[@"server"];
+            content.secondaryText = [NSString stringWithFormat:@"%@\n%@",
+                server[@"address"], server[@"invitations"]];
+            content.image = [UIImage systemImageNamed:@"server.rack"];
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            break;
+        }
         case 20:
             cell.accessibilityIdentifier = @"participant-role";
             content.text = @"Role";
@@ -448,12 +504,33 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
             content.secondaryText = reason;
             cell.accessoryType = UITableViewCellAccessoryNone;
             if (code == 8) {
-                content.text = @"Remove from group";
+                content.text = [data[@"direct"] boolValue]
+                    ? @"Delete chat" : @"Remove from group";
                 content.textProperties.color = UIColor.systemRedColor;
                 content.imageProperties.tintColor = UIColor.systemRedColor;
                 cell.accessibilityIdentifier = @"participant-remove";
                 content.image = [UIImage systemImageNamed:
-                    @"person.crop.circle.badge.minus"];
+                    [data[@"direct"] boolValue] ? @"trash"
+                        : @"person.crop.circle.badge.minus"];
+            } else if (code >= 100) {
+                NSDictionary *action = [self action:code];
+                cell.accessibilityIdentifier = [NSString
+                    stringWithFormat:@"direct-info-color-%ld", (long)code];
+                cell.accessoryType = [action[@"selected"] boolValue]
+                    ? UITableViewCellAccessoryCheckmark
+                    : UITableViewCellAccessoryNone;
+                content.image = [UIImage systemImageNamed:@"circle.fill"];
+                id color = action[@"color"];
+                if ([color isKindOfClass:NSNumber.class]) {
+                    uint32_t rgb = [color unsignedIntValue];
+                    content.imageProperties.tintColor = [UIColor
+                        colorWithRed:((rgb >> 16) & 255) / 255.0
+                        green:((rgb >> 8) & 255) / 255.0
+                        blue:(rgb & 255) / 255.0 alpha:1];
+                } else {
+                    content.imageProperties.tintColor =
+                        UIColor.secondaryLabelColor;
+                }
             }
             break;
     }
@@ -468,20 +545,24 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
 }
 - (void)confirm:(NSInteger)code {
     BOOL transfer = code == 4;
+    BOOL direct = [self.owner.data[@"direct"] boolValue];
     NSString *name = self.owner.data[@"name"];
     NSString *message = transfer
         ? [NSString stringWithFormat:@"Make %@ the owner? You become "
             "an admin.", name]
         : [NSString stringWithFormat:@"Remove %@ from this group?", name];
+    if (direct) message = self.owner.data[@"remove_message"];
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:transfer ? @"Transfer ownership?"
-            : @"Remove participant?" message:message
+            : (direct ? @"Delete chat?" : @"Remove participant?")
+        message:message
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
         style:UIAlertActionStyleCancel handler:nil]];
     __weak ImParticipantPage *weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:transfer
-        ? @"Transfer" : @"Remove" style:UIAlertActionStyleDestructive
+        ? @"Transfer" : (direct ? @"Delete" : @"Remove")
+        style:UIAlertActionStyleDestructive
         handler:^(__unused UIAlertAction *action) {
             if ([weakSelf.owner run:(uint32_t)code text:@""]
                 && transfer) [weakSelf goBack];
@@ -495,7 +576,13 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     NSInteger code = [tableView cellForRowAtIndexPath:path].tag;
     id reason = [self action:code][@"reason"];
     if ([reason isKindOfClass:NSString.class]) return;
-    if (code == 0 || code == 30) return;
+    if (code == 0 || code == 30 || code == 41) return;
+    if (code == 40) {
+        if ([self.owner run:40 text:@""]) {
+            [self.owner show:ImAppearancePage];
+        }
+        return;
+    }
     if (code == 2) { [self.owner show:ImAliasPage]; return; }
     if (code == 20) {
         if ([self action:4] || [self action:5]

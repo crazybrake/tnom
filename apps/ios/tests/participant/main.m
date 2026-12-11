@@ -28,7 +28,23 @@ bool im_ios_participant_action(uint64_t token, uint32_t code,
     if (code == 1) fixture[@"verification"] = @{
         @"emoji": @[@"🍎 🔵"], @"words": @[@"apple blue"],
         @"hex": @[@"0123 4567"]};
-    if (code == 12) fixture[@"verified"] = @YES;
+    if (code == 12) {
+        fixture[@"verified"] = @YES;
+        if ([fixture[@"direct"] boolValue]) {
+            fixture[@"identity"] = @"Verified";
+        }
+    }
+    if (code >= 100) {
+        for (NSArray *colors in fixture[@"appearance"]) {
+            NSInteger base = [colors.firstObject[@"code"] intValue] / 100;
+            if (base != code / 100) {
+                continue;
+            }
+            for (NSMutableDictionary *color in colors) {
+                color[@"selected"] = @([color[@"code"] intValue] == code);
+            }
+        }
+    }
     if (code == 12 || code == 13) {
         fixture[@"verification"] = NSNull.null;
     }
@@ -59,6 +75,44 @@ void im_ios_participant_close(uint64_t token) { valid = NO; }
             @{@"code": @8, @"title": @"Remove", @"reason": NSNull.null},
             @{@"code": @10, @"title": @"Invite to my server",
                 @"reason": @"No invitations left"}]} mutableCopy];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--direct"]) {
+        fixture[@"direct"] = @YES;
+        fixture[@"title"] = @"Info";
+        fixture[@"alias"] = @"Amy";
+        fixture[@"editor_title"] = @"Chat name";
+        fixture[@"editor_help"] = @"Only on this device. Leave empty to "
+            "restore the default name.";
+        fixture[@"identity"] = @"Identity changed";
+        fixture[@"identity_changed"] = @YES;
+        fixture[@"remove_message"] = @"The chat and its history go from "
+            "this device. The other person sees that you left, and cannot "
+            "write to you in this chat again.";
+        fixture[@"server"] = @{@"address": @"fixture.example:443",
+            @"invitations": @"Invitations: 2 left"};
+        BOOL pending = [NSProcessInfo.processInfo.arguments
+            containsObject:@"--pending"];
+        fixture[@"actions"] = @[
+            @{@"code": @1, @"title": @"Verify", @"reason": pending
+                ? @"Waiting for the other person to connect."
+                : NSNull.null},
+            @{@"code": @2, @"title": @"Chat name", @"reason": NSNull.null},
+            @{@"code": @40, @"title": @"Appearance",
+                @"reason": NSNull.null},
+            @{@"code": @8, @"title": @"Delete chat",
+                @"reason": NSNull.null},
+            @{@"code": @10, @"title": @"Invite to my server",
+                @"reason": @"No invitations left"}];
+        NSMutableArray *sections = [NSMutableArray new];
+        for (NSNumber *base in @[@100, @200]) {
+            [sections addObject:@[
+                [@{@"code": base, @"title": @"Default",
+                    @"color": NSNull.null,
+                    @"selected": @YES} mutableCopy],
+                [@{@"code": @(base.intValue + 2), @"title": @"Blue",
+                    @"color": @0x1d4ed8, @"selected": @NO} mutableCopy]]];
+        }
+        fixture[@"appearance"] = sections;
+    }
     return YES;
 }
 - (void)connect:(UIWindow *)window {

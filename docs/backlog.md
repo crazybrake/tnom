@@ -564,11 +564,12 @@ desktop, and terminal interfaces.
 status: the message composer is the first bounded UIKit step under
 [the approved design](superpowers/specs/2026-12-08-ios-native-composer-design.md).
 the owner gave a positive phone check of native message input on
-2026-12-08. the owner approved the native participant screen on
-2026-12-10, including alias, verification, roles, and swipe navigation:
+2026-12-08. the owner approved the native participant screen on 2026-12-10,
+including alias, verification, roles, and swipe navigation:
 [design](superpowers/specs/2026-12-10-ios-participant-design.md).
-the owner accepted that bounded step on iPhone. other fields
-and interface migration remain future work with no schedule.
+the owner accepted that bounded step on iPhone. direct-chat Info now has
+[an active native step](superpowers/plans/2026-12-11-ios-direct-info.md).
+other fields and interface migration remain future work with no schedule.
 
 ## remove this device and sign out
 

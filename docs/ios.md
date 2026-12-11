@@ -196,12 +196,25 @@ opens the keyboard; viewing the profile alone does not. Dynamic Type,
 Return, Esc, and system keyboard navigation use native controls. the owner
 accepted the participant screen on iPhone at source `70acf8c`.
 
+personal-chat headers and their Info menu actions open the same UIKit flow
+with a direct-chat subject. Info shows the local chat name, verification,
+server details, access actions, local appearance, and Delete chat. pending
+chats show why verification is unavailable. changed identities retain their
+warning, and confirmation requires the current code and ready setup. Chat
+name focuses a native field; empty restores the default name. Appearance
+uses the existing Background and Chat circle palette with Default reset.
+these local controls are absent from group participant pages. deletion uses
+a native confirmation with the existing leave/history semantics. source
+tokens bind the selected direct chat and are consumed at entry.
+
 the isolated native fixture has no account or network service. run it on an
 already booted simulator with
 `bash apps/ios/test-participant.sh SIMULATOR-UUID`. it checks native alias
 Return/Save, verification, confirmations, swipe return, large text, and
-landscape via the scene geometry API. hardware Escape skips sessions with a
-software keyboard and remains a physical-keyboard live check.
+landscape via the scene geometry API. direct tests cover native name entry,
+waiting verification, identity-change warnings, colors, and deletion
+confirmation. hardware Escape skips sessions with a software keyboard and
+remains a physical-keyboard live check.
 
 the group-link form requests the keyboard for its first field. phone
 dialogs hide the chat composer, then restore its draft. the composer keeps

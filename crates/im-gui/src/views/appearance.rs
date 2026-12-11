@@ -6,7 +6,7 @@ use gpui_component::{ActiveTheme, Colorize, Selectable};
 use im_app::{action::Action, view::ViewId};
 use im_core::client::{Appearance, AppearanceField, ChatId};
 
-const PALETTE: [(&str, u32); 8] = [
+pub(super) const PALETTE: [(&str, u32); 8] = [
     ("Slate", 0x475569),
     ("Blue", 0x1d4ed8),
     ("Teal", 0x0f766e),

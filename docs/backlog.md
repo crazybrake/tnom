@@ -450,17 +450,36 @@ an animated code as in Apple device setup was considered and not chosen:
 
 reopen the idea only with a concrete threat that the animation removes.
 
+## iOS lock by shaking the phone
+
+owner request on 2026-12-11: shaking the iPhone locks the app screen. use
+the existing profile lock lifecycle so that chat contents, native pages,
+and the keyboard are covered immediately and pending writes retain the
+existing close behavior. this records a future task, not an active
+implementation.
+
+before implementation, define shake recognition, accidental-trigger
+handling, whether it needs its own switch, and the behavior while a native
+form or a biometric prompt is open.
+
 ## iOS decoy profile
 
-owner request, 2026-11-28: consider a decoy profile in the iOS app. this is
-an idea for discussion before implementation.
+owner request from 2026-11-28, clarified on 2026-12-11: an optional
+parallel test/decoy profile in the iOS app. the option is off by default.
+when enabled, every app opening shows the decoy profile first and does not
+immediately request authentication for the primary profile.
 
-open questions:
+a pinch gesture in either direction opens the primary-profile
+authentication flow. only then request biometrics or the primary password;
+the gesture itself does not unlock the primary profile. keep the ordinary
+opening flow when this option is off. this is a backlog item, not an
+implementation request for the current Tor stage.
 
-- in which situations should the app enter the decoy profile?
-- how should the person enter it and distinguish this from normal login?
-
-no entry conditions or login method have been selected.
+before implementation, define creation and separate encrypted storage of
+the decoy, return from the primary profile, background and notification
+behavior, failed authentication, and an accessible alternative to the pinch
+gesture. the decoy must not expose the primary chat list or retained native
+pages. resolve these details in its design.
 
 ## iOS push notifications
 

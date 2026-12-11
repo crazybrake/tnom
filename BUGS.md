@@ -3,6 +3,24 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## tnomd takes an empty directory for a profile
+
+owner report on 2026-12-11 (onion server on Linux): `tnomd -p DIR --setup`
+with an existing empty `DIR` asks for the password once and stops with "The
+profile could not open". `DIR` then holds only `profile.lock`.
+
+cause: `tnomd` takes any existing path as a profile (`try_exists`), so
+`--setup` opens it in place of a creation: it asks the password once, not
+twice, takes the lock, and `Vault::open` fails. the cause of the failure is
+dropped (`Err(_)` in `im-server/src/main.rs`), so the text says nothing
+about it.
+
+proposed fix: a directory with no vault is a new profile for `--setup` (and
+an error "No profile in DIR; use --setup" with no `--setup`); a directory
+with other files is refused with its name. the text of an open failure
+names the cause, and the log keeps it. check `tnom` and `tnom-gui` for the
+same case.
+
 ## iOS message cursor and edit position do not match
 
 owner report on 2026-12-08: after moving the cursor in message text, the

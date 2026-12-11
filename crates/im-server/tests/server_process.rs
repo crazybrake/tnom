@@ -987,6 +987,53 @@ mod operator {
     }
 
     #[test]
+    fn the_console_shows_what_the_server_does() {
+        use im_core::mailbox::Mailbox;
+        use std::io::{BufRead, BufReader};
+        let (root, profile, pin) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile);
+        command.args(["-l", "127.0.0.1:0", "-v"]);
+        let mut child = start(command);
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let endpoint = loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+            if let Some(found) = line.trim().strip_prefix("Listening: ") {
+                break found.to_owned();
+            }
+        };
+        let pin: im_wire::Token =
+            serde_json::from_value(serde_json::Value::String(pin.clone()))
+                .unwrap();
+        let mut mailbox =
+            im_net::RemoteMailbox::connect(&endpoint, pin).unwrap();
+        mailbox.request(im_wire::Operation::Hello {}).unwrap();
+        drop(mailbox);
+        std::thread::sleep(Duration::from_millis(300));
+        signal(&child, libc::SIGTERM);
+        let output = child.wait_with_output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        for needle in [
+            "profile opened",
+            "listening",
+            "connection 1 opened",
+            "connection 1: TLS ready",
+            "connection 1: hello ok",
+            "connection 1 closed",
+            "stopping",
+        ] {
+            assert!(text.contains(needle), "{needle}: {text}");
+        }
+        let connections: Vec<_> =
+            text.lines().filter(|l| l.contains("connection")).collect();
+        assert!(
+            connections.iter().all(|l| !l.contains("127.0.0.1")),
+            "a client address in the log: {text}"
+        );
+    }
+
+    #[test]
     fn sigterm_stops_with_exit_0() {
         let (root, profile, _) = prepared();
         let log = root.path().join("log");

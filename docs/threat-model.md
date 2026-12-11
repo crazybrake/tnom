@@ -174,6 +174,10 @@ authenticity in that case.
 - control: SQLCipher with no plaintext fallback, encrypted key wrappers,
   memory-only temporary stores, secret-free errors, protected file modes,
   encrypted backups, and disabled application plaintext exports.
+- control: the log of `tnomd` names a connection by a number of the process
+  and a request by its kind and its outcome; it never writes the address of
+  a client, a token, or a log ID
+  (`the_console_shows_what_the_server_does`).
 - evidence: `wrong_password_does_not_open_profile`,
   `sqlcipher_required_before_schema_access`, and
   `profile_outputs_contain_no_plaintext_markers` while transactions and

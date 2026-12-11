@@ -1,8 +1,8 @@
 use anyhow::{anyhow, Result};
 use clap::{Command, CommandFactory, Parser};
 use im_cli::{
-    init_logs, parse_args, print_meta, read_password_fd, CommonArgs, Exit,
-    LogGuard, VERSION,
+    init_logs_from, parse_args, print_meta, read_password_fd, CommonArgs,
+    Exit, LogGuard, VERSION,
 };
 use im_core::brand;
 use im_core::client::ConnectionInfo;
@@ -767,6 +767,10 @@ fn serve(
             Ok(endpoint) => endpoint,
             Err(text) => return Ok(fail(Exit::Usage, text)),
         };
+    tracing::info!("the codes name the server {endpoint}");
+    if let Some(objects) = &cli.store.objects_endpoint {
+        tracing::info!("the objects endpoint is {objects}");
+    }
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
     let created =
         cli.setup && !cli.rotate_enrollment && enrollment.is_some();
@@ -805,6 +809,7 @@ fn serve(
     }
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);
+    tracing::info!("listening on {}", listener.local_addr()?);
     io::stdout().flush()?;
     run_async(listener, config, service, cli.net.settings(), logs, data)?;
     Ok(Exit::Ok)
@@ -916,7 +921,21 @@ fn run() -> Exit {
     if cli.stats {
         return show_stats(&profile);
     }
-    let logs = match init_logs(&cli.common, brand::SERVER_LOG_ENV, true) {
+    // a running server shows what it does with no -v: the info lines;
+    // -v adds each connection and request. a one-time command stays quiet
+    let one_time = cli.check
+        || cli.print_pin
+        || cli.show_enrollment
+        || cli.voucher.is_some()
+        || cli.rotate_token_keys
+        || cli.stats;
+    let base = u8::from(!one_time);
+    let logs = match init_logs_from(
+        &cli.common,
+        brand::SERVER_LOG_ENV,
+        true,
+        base,
+    ) {
         Ok(logs) => logs,
         Err(exit) => return fail(exit, "The log file could not open"),
     };
@@ -966,6 +985,7 @@ fn run() -> Exit {
     if newer_database(&mut vault) {
         return fail(Exit::Config, &NewerDatabase.to_string());
     }
+    tracing::info!("profile opened: {}", profile.display());
     let creates = cli.setup || cli.rotate_enrollment;
     let mut tls = match tls_record(&mut vault, creates) {
         Ok(record) => record,

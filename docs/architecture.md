@@ -45,8 +45,8 @@ one process on a multi-thread tokio runtime (`run_async` in
 each request runs in the blocking pool of tokio (`spawn_blocking`) under
 one global lock: `Arc<Mutex<QueueService>>`. so the server still handles
 one request at a time, as one transaction of its vault (SQLCipher); a
-request costs 0.3 to 1 ms (`spent_us` in the log of `tnomd -vv`). no lock
-is held across an `.await`.
+request costs 0.3 to 1 ms (`spent_us` in the log of `tnomd -v`). no lock is
+held across an `.await`.
 
 `watch` waits out of the lock: the task puts a waiter on the watched logs
 (`Notices`), runs the check of `QueueService`, and with no news waits for a

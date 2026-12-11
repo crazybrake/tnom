@@ -272,6 +272,16 @@ pub enum UnlockFailure {
     Code(&'static str),
     Storage,
     Connection,
+    /// The code names no `HOST:PORT`.
+    Endpoint,
+    /// The key of the server is not the pin of the code.
+    ServerKey,
+    /// Tor did not reach the onion server.
+    Tor,
+    /// Nothing listens at the address.
+    Refused,
+    /// No answer before the deadline.
+    NoAnswer,
     Service,
     Device(DeviceProblem),
     /// A newer version made the profile; it stays as it is.
@@ -288,6 +298,21 @@ impl UnlockFailure {
             Self::Connection => {
                 "Could not connect securely to the server; \
                  check network access and try again"
+            }
+            Self::Endpoint => crate::onboard::NO_ADDRESS,
+            Self::ServerKey => {
+                "The server key does not match the code; ask for a new \
+                 code"
+            }
+            Self::Tor => {
+                "Tor could not reach the server; check the network and \
+                 try again"
+            }
+            Self::Refused => {
+                "The server refused the connection; it may be down"
+            }
+            Self::NoAnswer => {
+                "The server did not answer in time; try again"
             }
             Self::Service => {
                 "The server refused the setup request; try again later"
@@ -327,13 +352,40 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Device(*problem)
     } else if error.is::<ServiceError>() {
         UnlockFailure::Service
-    } else if error.is::<TransportFailure>() {
-        UnlockFailure::Connection
+    } else if let Some(failure) = error.downcast_ref::<TransportFailure>()
+    {
+        connection_failure(&failure.0)
     } else {
         error
             .downcast_ref::<UnlockFailure>()
             .copied()
             .unwrap_or(UnlockFailure::Other)
+    }
+}
+
+/// The cause of a failed connection, in fixed words: no address, key,
+/// or text of a library goes out.
+fn connection_failure(error: &anyhow::Error) -> UnlockFailure {
+    use std::io::ErrorKind;
+    if error.is::<im_net::InvalidEndpoint>() {
+        return UnlockFailure::Endpoint;
+    }
+    if error.is::<im_core::mailbox::TorNotReady>() {
+        return UnlockFailure::Tor;
+    }
+    if format!("{error:#}").contains(im_net::PIN_MISMATCH) {
+        return UnlockFailure::ServerKey;
+    }
+    let kind = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .map(std::io::Error::kind);
+    match kind {
+        Some(ErrorKind::ConnectionRefused) => UnlockFailure::Refused,
+        Some(ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+            UnlockFailure::NoAnswer
+        }
+        _ => UnlockFailure::Connection,
     }
 }
 
@@ -350,6 +402,12 @@ impl std::error::Error for TransportFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(self.0.as_ref())
     }
+}
+
+/// A connect may take longer than the request: through Tor it waits up
+/// to `BOOTSTRAP_WAIT`. The request then gets its own time again.
+fn after_connect(deadline: Instant, budget: Duration) -> Instant {
+    deadline.max(Instant::now() + budget)
 }
 
 type Dial = Box<
@@ -430,9 +488,13 @@ impl LazyMailbox {
         if self.cancellation.is_cancelled() {
             return Err(anyhow!("network operation cancelled"));
         }
+        let mut deadline = deadline;
         if self.remote.is_none() {
+            let budget =
+                deadline.saturating_duration_since(Instant::now());
             self.remote =
                 Some((self.connect)(&self.connection, deadline)?);
+            deadline = after_connect(deadline, budget);
         }
         let remote = self
             .remote
@@ -452,9 +514,15 @@ impl LazyMailbox {
         operations: Vec<Operation>,
         deadline: Instant,
     ) -> Vec<Result<Reply>> {
+        let mut deadline = deadline;
         if self.remote.is_none() {
+            let budget =
+                deadline.saturating_duration_since(Instant::now());
             match (self.connect)(&self.connection, deadline) {
-                Ok(remote) => self.remote = Some(remote),
+                Ok(remote) => {
+                    self.remote = Some(remote);
+                    deadline = after_connect(deadline, budget);
+                }
                 Err(error) => {
                     let text = format!("{error:#}");
                     return operations
@@ -3020,6 +3088,99 @@ mod tests {
         );
         let error = mailbox.request(Operation::Hello {}).unwrap_err();
         assert_eq!(error.to_string(), "synthetic dial failure");
+    }
+
+    /// A mailbox of the tests that keeps the deadline of its request.
+    struct Recorder(Arc<Mutex<Option<Instant>>>);
+
+    impl Mailbox for Recorder {
+        fn request(&mut self, _: Operation) -> Result<Reply> {
+            Err(anyhow!("recorded"))
+        }
+
+        fn set_deadline(&mut self, deadline: Option<Instant>) {
+            *self.0.lock().unwrap() = deadline;
+        }
+    }
+
+    #[test]
+    fn a_slow_connect_leaves_the_request_its_time() {
+        let seen = Arc::new(Mutex::new(None));
+        let shared = seen.clone();
+        let mut mailbox = LazyMailbox::with_connector(
+            ConnectionInfo {
+                endpoint: "gw.test:7443".into(),
+                pin: Fixed([1; 32]),
+            },
+            Box::new(move |_, _| {
+                // Tor builds its circuit: longer than the request may take
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(Box::new(Recorder(shared.clone())) as Box<dyn Mailbox>)
+            }),
+        );
+        let budget = Duration::from_millis(200);
+        let _ = mailbox.send(Operation::Hello {}, Instant::now() + budget);
+        let deadline = seen.lock().unwrap().expect("a deadline");
+        assert!(
+            deadline > Instant::now() + budget / 2,
+            "the request lost its time to the connect"
+        );
+    }
+
+    #[test]
+    fn a_connection_failure_names_its_cause() {
+        use std::io::{Error as Io, ErrorKind};
+        let failure = |make: fn() -> anyhow::Error| {
+            let mut mailbox = LazyMailbox::with_connector(
+                ConnectionInfo {
+                    endpoint: "gw.test:7443".into(),
+                    pin: Fixed([1; 32]),
+                },
+                Box::new(move |_, _| Err(make())),
+            );
+            let error = mailbox.request(Operation::Hello {}).unwrap_err();
+            failure_of(&error)
+        };
+        assert_eq!(
+            failure(|| anyhow::Error::new(im_net::InvalidEndpoint)),
+            UnlockFailure::Endpoint
+        );
+        assert_eq!(
+            failure(|| anyhow::Error::new(TorNotReady).context("no net")),
+            UnlockFailure::Tor
+        );
+        assert_eq!(
+            failure(|| anyhow!(
+                "TLS handshake failed: {}",
+                im_net::PIN_MISMATCH
+            )),
+            UnlockFailure::ServerKey
+        );
+        assert_eq!(
+            failure(|| Io::from(ErrorKind::ConnectionRefused).into()),
+            UnlockFailure::Refused
+        );
+        assert_eq!(
+            failure(|| Io::from(ErrorKind::TimedOut).into()),
+            UnlockFailure::NoAnswer
+        );
+        assert_eq!(
+            failure(|| anyhow!("other")),
+            UnlockFailure::Connection
+        );
+        for each in [
+            UnlockFailure::Endpoint,
+            UnlockFailure::Tor,
+            UnlockFailure::ServerKey,
+            UnlockFailure::Refused,
+            UnlockFailure::NoAnswer,
+        ] {
+            let text = each.setup_description().unwrap();
+            assert_ne!(
+                text,
+                UnlockFailure::Connection.setup_description().unwrap()
+            );
+        }
     }
 
     #[test]

@@ -1955,6 +1955,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   puts them into the app. tests:
   `opening_a_profile_shows_the_progress_of_tor`,
   `the_settings_set_tor_bridges`.
+- setup failures by cause: `connection_failure` in `im-app/src/worker.rs`
+  (`UnlockFailure::Endpoint`, `ServerKey`, `Tor`, `Refused`, `NoAnswer`;
+  fixed texts), `InvalidEndpoint` and `PIN_MISMATCH` in `im-net`; a voucher
+  with no `HOST:PORT` is refused at entry (`onboard::NO_ADDRESS`); a
+  request after a slow connect (Tor) gets its own time again
+  (`after_connect`). tests: `a_connection_failure_names_its_cause`,
+  `a_slow_connect_leaves_the_request_its_time`,
+  `a_voucher_with_no_port_is_refused_at_once`.
+- server log: `init_logs_from` in `im-cli` (a running `tnomd` shows info
+  with no `-v`), connection lines in `im-server/src/net.rs`. test:
+  `the_console_shows_what_the_server_does`.
+- server: each endpoint is `HOST:PORT` (`has_port`); test:
+  `a_public_endpoint_with_no_port_is_refused`.
 - server: `check_onion` in `im-server/src/main.rs`, `deploy/tor/`. tests:
   `server_process.rs` (`an_onion_public_endpoint_is_accepted`,
   `a_short_onion_name_is_refused`,

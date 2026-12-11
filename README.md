@@ -976,7 +976,7 @@ removes the box characters and line breaks from such a selection.
 | `-h`, `--help` | both | show help with the resolved default profile |
 | `-V`, `--version` | both | show version and commit |
 | `-p`, `--profile NAME-OR-PATH` | both | select a profile |
-| `-v` up to `-vvv`, `-q` | both | info, debug, trace; errors only |
+| `-v` up to `-vvv`, `-q` | both | info, debug, trace; errors only; a running `tnomd` starts at info (default), so its `-v` is debug: each connection, see "the log of the server" |
 | `--log-file PATH` | both | write the log to a file, with mode 0600 |
 | `--log-format text\|json` | both | select the log format |
 | `--color auto\|always\|never` | both | select color use |
@@ -1082,6 +1082,26 @@ tnomd --invite-max 10 --invite-delay-days 3 --token-period-days 14
 in a test,
 `service.set_access_settings(AccessSettings { daily_registrations: 50, ..Default::default() })`
 does the same.
+
+### the log of the server
+
+a running `tnomd` writes its info lines to stderr with no `-v`: "profile
+opened: PATH", "the codes name the server ENDPOINT", "the objects endpoint
+is ...", "listening on ADDRESS", "stopping". `-v` adds each connection
+under a number of the process, with no address of the client:
+
+```text
+connection 17 opened
+connection 17: TLS ready
+connection 17: hello ok
+connection 17: redeem Unauthorized
+connection 17 closed: closed by the client
+```
+
+`-vv` adds trace lines; `-q` leaves only errors. a one-time command
+(`--check`, `--voucher`, `--print-pin`, `--show-enrollment`, `--stats`,
+`--rotate-token-keys`) shows only warnings, as before. the log holds no
+address of a client, no token, and no log ID.
 
 ### connections of the server
 

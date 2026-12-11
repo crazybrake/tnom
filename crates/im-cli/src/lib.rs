@@ -11,5 +11,5 @@ pub use args::{
     LogFormat, VERSION,
 };
 pub use exit::Exit;
-pub use logging::{init_logs, level_filter, LogGuard};
+pub use logging::{init_logs, init_logs_from, level_filter, LogGuard};
 pub use password::read_password_fd;

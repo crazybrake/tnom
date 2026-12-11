@@ -26,6 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The text of a TLS failure for a server key that is not the pin.
+pub const PIN_MISMATCH: &str = "certificate pin mismatch";
+
 #[derive(Debug)]
 struct PinnedCertificate {
     pin: Token,
@@ -42,9 +45,7 @@ impl ServerCertVerifier for PinnedCertificate {
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
         let actual: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
         if actual != self.pin.0 {
-            return Err(rustls::Error::General(
-                "certificate pin mismatch".into(),
-            ));
+            return Err(rustls::Error::General(PIN_MISMATCH.into()));
         }
         Ok(ServerCertVerified::assertion())
     }

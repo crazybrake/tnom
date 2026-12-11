@@ -52,15 +52,23 @@ pub fn is_chat_code(text: &str) -> bool {
 
 /// Checks a voucher code without a network call. The text is a
 /// secret, so the error is a fixed text.
+/// A voucher whose server address has no port: no client reaches it.
+pub const NO_ADDRESS: &str =
+    "The code has no valid server address (HOST:PORT); ask for a new code";
+
 pub fn check_voucher_code(text: &str) -> Result<(), &'static str> {
-    VoucherCode::decode_checked(text).map(|_| ()).map_err(|error| {
+    let code = VoucherCode::decode_checked(text).map_err(|error| {
         match error {
             VoucherError::Invalid => RedeemProblem::Invalid,
             VoucherError::Older => RedeemProblem::Older,
             VoucherError::Newer => RedeemProblem::Newer,
         }
         .description()
-    })
+    })?;
+    if !im_net::valid_endpoint(&code.endpoint) {
+        return Err(NO_ADDRESS);
+    }
+    Ok(())
 }
 
 pub fn check_device_name(name: &str) -> Result<(), &'static str> {
@@ -189,6 +197,20 @@ mod tests {
         assert!(is_voucher_code(&plain(b"IMVCH001")));
         assert!(!is_voucher_code("hello"));
         assert!(is_voucher_code("imv1:damaged"));
+    }
+
+    #[test]
+    fn a_voucher_with_no_port_is_refused_at_once() {
+        use im_wire::{voucher::VoucherCode, Fixed};
+        let text = VoucherCode {
+            endpoint: "abc.onion".into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+        }
+        .encode()
+        .to_string();
+        assert!(is_voucher_code(&text));
+        assert_eq!(check_voucher_code(&text), Err(NO_ADDRESS));
     }
 
     #[test]

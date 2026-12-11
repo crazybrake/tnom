@@ -90,7 +90,7 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   is ready, the connect fails with `TorNotReady`, and the gateway shows
   "waiting for Tor" for that pass.
 - the Tor of a client is Arti (`crates/im-tor`), on its own tokio runtime
-  with one thread, made on the first connection to an onion host of an
+  with two threads, made on the first connection to an onion host of an
   unlocked profile. its bootstrap runs in a task; a dial waits on a std
   channel with the deadline. a Tor stream becomes a `TcpStream` through a
   loopback pipe (`pipe.rs`): a listener on `127.0.0.1:0` takes only the own
@@ -100,8 +100,11 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   is a child process of Arti.
 - the worker holds the Tor (`crates/im-app/src/tor.rs`): a new bridge
   choice stops it, and the next onion connection starts it again; lock and
-  quit stop it. a thread `tor-status` reads its state each 250 ms and sends
-  `Event::Tor` when it changes.
+  quit stop it. a stop waits until the tasks of that Tor end and its client
+  is gone, at most 5 s (`STOP_WAIT`): the old Arti holds the lock of
+  `<profile>.tor/state`, and a new Arti with bridges cannot start without
+  it ("Error setting up the guard manager"). a thread `tor-status` reads
+  its state each 250 ms and sends `Event::Tor` when it changes.
 
 ## the worker and the screens
 
@@ -373,6 +376,7 @@ before `watch-v1`, within about one second plus the round trips.
 | the sync pass | on a wake; 1 s after a command; 300 s heartbeat | `HEARTBEAT`, `POLL_EVERY`, `worker.rs` |
 | the sync pass with no `watch-v1` | each 1 s | `POLL_EVERY`, `worker.rs` |
 | the pause of a watcher | 1 s, doubled up to 5 s, and up to a fifth more | `FIRST_BACKOFF`, `MAX_BACKOFF`, `watcher.rs` |
+| the stop of a Tor | waits for its tasks at most 5 s | `STOP_WAIT`, `im-tor/src/lib.rs` |
 
 the access limits (chat budget, invitations, daily registrations, token
 batches) are flags of `tnomd`; see README.md, "access settings of the

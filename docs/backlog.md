@@ -2120,9 +2120,9 @@ established.
 
 Arti caches the bridges in use in `<profile>.tor/` (not encrypted): an own
 obfs4 or webtunnel line (address and `cert=`) is readable there, also after
-`/tor off` (final review of `feat/tor`). now an accepted exposure in the
-threat model, n1. a fix: keep the cache of own lines in a folder that the
-worker removes at a change of the bridges and at lock, or keep the Arti
+`/tor no-bridges` (final review of `feat/tor`). now an accepted exposure in
+the threat model, n1. a fix: keep the cache of own lines in a folder that
+the worker removes at a change of the bridges and at lock, or keep the Arti
 state in memory only for the mode `Lines`.
 
 ## Tor follow-ups
@@ -2140,8 +2140,8 @@ found in the final review of `feat/tor`:
   with Arti at entry.
 - `ArtiDialer::new` builds its runtime before the check of the bridge
   programs, and the check does not look at the executable bit.
-- `choose` restarts Tor with no change (`/tor off` while off); two quick
-  `/tor bridge` before `Event::Bridges` lose the first line.
+- `choose` restarts Tor with no change (`/tor no-bridges` while off); two
+  quick `/tor bridge` before `Event::Bridges` lose the first line.
 - `tnomd` checks the shape of a v3 onion name, not its checksum: a typo
   gives codes that each client refuses.
 - a client does not use the `objects` reply yet; when it does, it must

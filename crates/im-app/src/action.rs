@@ -50,6 +50,10 @@ pub enum Action {
     ShowTor,
     /// Set the Tor bridges of the profile.
     SetBridges(Bridges),
+    /// Go from Snowflake to no bridge; other bridges stay.
+    DropSnowflake,
+    /// `/tor off`: Tor cannot be turned off, so only say why.
+    TorStaysOn,
     /// Add one own bridge line to the own lines.
     AddBridge(String),
     LoadAppearance,

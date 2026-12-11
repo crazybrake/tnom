@@ -823,7 +823,7 @@ registered people.
 - control: with no bridge, a Tor that makes no progress for 20 s goes to
   Snowflake by itself, so a person in a censored network needs no setting.
   the cost: a short failure of the network moves a profile to Snowflake,
-  which is slower; `/tor off` moves it back.
+  which is slower; `/tor no-snowflake` moves it back.
 - control: bridges (Snowflake, obfs4, webtunnel) reach Tor where the
   network blocks it. the choice of the person is a record of the encrypted
   profile.
@@ -831,8 +831,8 @@ registered people.
   guards and the directory cache) is not encrypted. it shows that the
   profile uses Tor and which guards it has. Arti caches the bridges in use
   there, so a person with the disk reads each own bridge line (address and
-  `cert=`), also after `/tor off`; a private bridge is as safe as the disk.
-  see [backlog](backlog.md), "Tor state on disk".
+  `cert=`), also after `/tor no-bridges`; a private bridge is as safe as
+  the disk. see [backlog](backlog.md), "Tor state on disk".
 - accepted exposure: a bridge sees the network address of the client, and
   the network sees a connection to the bridge (Snowflake: to the broker
   through a front domain, then WebRTC to a volunteer).

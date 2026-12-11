@@ -2367,6 +2367,20 @@ impl AppState {
             Action::SetBridges(bridges) => {
                 return vec![Command::SetBridges(bridges)];
             }
+            Action::DropSnowflake => match &self.bridges {
+                Bridges::Snowflake => {
+                    return vec![Command::SetBridges(Bridges::Off)];
+                }
+                Bridges::Off => self.say("No Snowflake is set"),
+                Bridges::Lines(_) => self.say(
+                    "No Snowflake is set: own bridge lines are in use; \
+                     /tor no-bridges drops them",
+                ),
+            },
+            Action::TorStaysOn => self.fail(
+                "Tor cannot be turned off: an onion server needs it; \
+                 /tor no-bridges uses no bridge",
+            ),
             Action::AddBridge(line) => {
                 let mut lines = match &self.bridges {
                     Bridges::Lines(lines) => lines.clone(),

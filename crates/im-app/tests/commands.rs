@@ -1037,7 +1037,13 @@ fn an_im_word_is_no_code() {
 fn tor_commands_parse() {
     use im_core::client::Bridges;
     assert!(matches!(run("/tor"), Action::ShowTor));
-    assert!(matches!(run("/tor off"), Action::SetBridges(Bridges::Off)));
+    assert!(matches!(run("/tor no-snowflake"), Action::DropSnowflake));
+    assert!(matches!(
+        run("/tor no-bridges"),
+        Action::SetBridges(Bridges::Off)
+    ));
+    // Tor cannot be turned off: an onion server needs it.
+    assert!(matches!(run("/tor off"), Action::TorStaysOn));
     assert!(matches!(
         run("/tor  snowflake "),
         Action::SetBridges(Bridges::Snowflake)
@@ -1051,6 +1057,8 @@ fn tor_commands_parse() {
     assert!(usage("/tor bridge   "));
     assert!(usage("/tor maybe"));
     assert!(usage("/tor off now"));
+    assert!(usage("/tor no-snowflake now"));
+    assert!(usage("/tor no-bridges now"));
 }
 
 #[test]
